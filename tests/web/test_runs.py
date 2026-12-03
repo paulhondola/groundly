@@ -37,9 +37,9 @@ def test_availability_names_why_no_run_can_start(monkeypatch):
     monkeypatch.setattr(shell_path.shutil, "which", lambda name, path=None: None)
     assert run_providers.availability() == (None, "no_host")
     monkeypatch.setattr(shell_path.shutil, "which", lambda name, path=None: "/bin/claude")
-    monkeypatch.setattr(runs.sys, "platform", "win32")
+    monkeypatch.setattr(sys, "platform", "win32")
     assert run_providers.availability() == (None, "unsupported_platform")
-    monkeypatch.setattr(runs.sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "platform", "darwin")
     assert run_providers.availability() == ("/bin/claude", None)
 
 
