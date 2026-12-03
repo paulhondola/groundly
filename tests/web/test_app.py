@@ -14,7 +14,7 @@ from groundly.core.paths import subject_dir
 from groundly.core.store import SubjectStore, TopicWrite
 from groundly.core.subject import Subject
 from groundly.ingestion.extract import ChunkData
-from groundly.web import runs
+from groundly.web import run_providers, runs
 from groundly.web.app import create_app
 from tests.web.conftest import INIT as FAKE_INIT
 from tests.web.conftest import (
@@ -721,7 +721,10 @@ def test_runs_reports_availability_and_no_run(client, seeded, fake_claude, monke
         ({"provider": "codex"}, 503, "provider_unavailable"),
     ],
 )
-def test_invalid_run_selection_never_spawns(client, seeded, fake_claude, selection, status, reason):
+def test_invalid_run_selection_never_spawns(
+    client, seeded, fake_claude, monkeypatch, selection, status, reason
+):
+    monkeypatch.setattr(run_providers, "AGENTS", run_providers.AGENTS[:1])
     result = _runs_post(
         client, {"kind": "write", "topic_id": _leaf(client), "selection": selection}
     )

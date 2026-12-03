@@ -1,5 +1,6 @@
 """Discover CLIs on the serving machine and validate their launch options."""
 
+import os
 import re
 import subprocess
 import sys
@@ -9,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from groundly.web import shell_path
+from groundly.web import codex_app, shell_path
 from groundly.web.schemas import ModelInfo, ProviderInfo, RunSelection
 
 _REQUIRED_FLAGS = {
@@ -26,6 +27,7 @@ _REQUIRED_FLAGS = {
     "--include-partial-messages",
 }
 _TESTED_CLAUDE_VERSION = (2, 1, 318)
+_TESTED_CODEX_VERSION = (0, 172, 0)
 _UNAVAILABLE = {
     "no_host": "No supported agent CLI (Claude Code or Codex) is on PATH",
     "unsupported_platform": "page runs need macOS or Linux",
@@ -98,6 +100,28 @@ def _claude_info(path: str, _identity: tuple[int, int, int, int]) -> ProviderInf
     return ProviderInfo(id="claude", label="Claude Code", models=models)
 
 
+@lru_cache(maxsize=16)
+def _codex_info(path: str, _identity: tuple[int, int, int, int]) -> ProviderInfo:
+    out = subprocess.run(
+        [path, "--version"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        check=True,
+        text=True,
+        errors="replace",
+        timeout=3,
+    ).stdout
+    found = re.search(r"codex-cli (\d+)\.(\d+)\.(\d+)", out)
+    if not found or tuple(map(int, found.groups())) < _TESTED_CODEX_VERSION:
+        raise RunError("incompatible_host", "this Codex executable is older than 0.172.0", 503)
+    try:
+        env = {**os.environ, "PATH": shell_path.agent_path()}
+        models, default = codex_app.model_catalog(path, env)
+    except (codex_app.AppServerError, OSError):
+        return ProviderInfo(id="codex", label="Codex", models=None)
+    return ProviderInfo(id="codex", label="Codex", models=models, default_model=default)
+
+
 @dataclass(frozen=True)
 class Agent:
     """One supported agent CLI. `info` raises RunError; its identity argument keys the cache."""
@@ -108,7 +132,10 @@ class Agent:
     info: Callable[[str, tuple[int, int, int, int]], ProviderInfo]
 
 
-AGENTS: tuple[Agent, ...] = (Agent("claude", "Claude Code", "claude", _claude_info),)
+AGENTS: tuple[Agent, ...] = (
+    Agent("claude", "Claude Code", "claude", _claude_info),
+    Agent("codex", "Codex", "codex", _codex_info),
+)
 
 
 def _installed(agent: Agent, *, refresh: bool = False) -> tuple[str, ProviderInfo]:
@@ -131,14 +158,19 @@ def discover_providers() -> tuple[list[ProviderInfo], str | None]:
     none does, so a CLI installed since startup is found without a restart."""
     reason = None
     for refresh in (False, True):
-        found, reason = [], None
+        found, reasons = [], []
+        if refresh:
+            shell_path.agent_path(refresh=True)  # one login-shell read, shared by every agent
         for agent in AGENTS:
             try:
-                found.append(_installed(agent, refresh=refresh)[1])
+                found.append(_installed(agent)[1])
             except RunError as exc:
-                reason = reason or exc.reason
+                reasons.append(exc.reason)
         if found:
             return found, None
+        reason = reasons[0] if reasons else None
+        if any(r != "no_host" for r in reasons):  # found but unusable: not a PATH problem
+            break
     return [], reason
 
 

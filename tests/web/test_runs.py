@@ -1230,7 +1230,8 @@ def test_the_run_gets_the_merged_path(fake_claude, monkeypatch):
     assert bin_dir in call["path"].split(os.pathsep)
 
 
-def test_unknown_provider_is_unavailable(fake_claude):
+def test_unknown_provider_is_unavailable(fake_claude, monkeypatch):
+    monkeypatch.setattr(run_providers, "AGENTS", run_providers.AGENTS[:1])
     with pytest.raises(runs.RunError) as error:
         run_providers.resolve_provider(RunSelection(provider="codex"))
     assert (error.value.reason, error.value.status) == ("provider_unavailable", 503)

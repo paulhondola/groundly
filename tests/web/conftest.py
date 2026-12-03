@@ -145,6 +145,77 @@ def fake_claude(tmp_path, monkeypatch):
     return FakeClaude(tmp_path, monkeypatch)
 
 
+class FakeCodex:
+    def __init__(self, root: Path, monkeypatch):
+        self.config_file = root / "codex-config.json"
+        self.calls_file = root / "codex-calls.jsonl"
+        monkeypatch.setenv("FAKE_CODEX_CONFIG", str(self.config_file))
+        monkeypatch.setenv("FAKE_CODEX_CALLS", str(self.calls_file))
+        self._config: dict = {"version": "codex-cli 0.172.0", "models": [_MODEL], "steps": []}
+        self._save()
+
+    def _save(self):
+        self.config_file.write_text(json.dumps(self._config))
+
+    def _set(self, **values):
+        self._config.update(values)
+        self._save()
+
+    def script(self, steps):
+        """Notifications sent after `turn/start`, or {"request": {...}} entries the fake sends
+        and then waits for the answer to."""
+        self._set(steps=steps)
+
+    def config(self, mcp_servers: dict):
+        self._set(mcp_servers=mcp_servers)
+
+    def models(self, models: list):
+        self._set(models=models)
+
+    def version(self, text: str):
+        self._set(version=text)
+
+    def calls(self) -> list[dict]:
+        """Every message the fake received: requests with params, and Groundly's responses."""
+        if not self.calls_file.exists():
+            return []
+        entries = [json.loads(line) for line in self.calls_file.read_text().splitlines()]
+        return [e["in"] for e in entries if "in" in e]
+
+    def launches(self) -> list[dict]:
+        if not self.calls_file.exists():
+            return []
+        entries = [json.loads(line) for line in self.calls_file.read_text().splitlines()]
+        return [e for e in entries if "launch" in e]
+
+
+_MODEL = {
+    "id": "gpt-6.2-sol",
+    "displayName": "GPT 6.2 Sol",
+    "hidden": False,
+    "isDefault": True,
+    "supportedReasoningEfforts": [
+        {"reasoningEffort": "low", "description": "fast"},
+        {"reasoningEffort": "high", "description": "deep"},
+    ],
+}
+
+
+@pytest.fixture
+def fake_codex(tmp_path, monkeypatch):
+    """A scripted `codex` first on PATH (its app-server replays the configured script)."""
+    bin_dir = tmp_path / "codexbin"
+    bin_dir.mkdir()
+    exe = bin_dir / "codex"
+    source = (Path(__file__).parent / "fake_codex.py").read_text()
+    exe.write_text(f"#!{sys.executable}\n{source}")
+    exe.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir(exist_ok=True)
+    return FakeCodex(tmp_path, monkeypatch)
+
+
 def wait_until_ended(view, timeout=10.0) -> dict:
     """Poll a run view callable until its status leaves `running`."""
     deadline = time.monotonic() + timeout
@@ -174,3 +245,12 @@ def _no_login_shell(monkeypatch):
 
     monkeypatch.setattr(shell_path, "login_shell_path", lambda timeout=3.0: "")
     monkeypatch.setattr(shell_path, "_cache", None)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_codex(monkeypatch):
+    """The machine's own Codex never takes part in a web test; `fake_codex` adds a scripted one."""
+    kept = [
+        d for d in os.environ.get("PATH", "").split(os.pathsep) if not (Path(d) / "codex").exists()
+    ]
+    monkeypatch.setenv("PATH", os.pathsep.join(kept))
