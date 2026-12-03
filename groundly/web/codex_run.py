@@ -131,27 +131,34 @@ class CodexTurn:
 
     def answer(self, request: dict) -> dict:
         """The response to a server request: accept an allowlisted page tool, refuse the rest.
-        A refusal also records the fault that ends the run."""
+
+        A refusal records the fault that ends the run, and once a run has faulted every request
+        is refused. An unknown method raises, so it is answered with a JSON-RPC error rather
+        than a result a later Codex could read as approval."""
         method = request.get("method")
         params = _dict(request.get("params"))
         if method == "mcpServer/elicitation/request":
-            meta = _dict(params.get("_meta"))
-            server, tool = params.get("serverName"), meta.get("tool_name")
-            if meta.get("codex_approval_kind") == "mcp_tool_call":
-                if self._page_tool(server, tool):
-                    return {"action": "accept", "content": None}
-                self._fail(f"Codex asked to call {server}/{tool}")
-            else:
-                self._fail(f"Codex asked for input for {server}")
-            return {"action": "decline", "content": None}
+            refusal: dict = {"action": "decline", "content": None}
+        elif method in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval"):
+            refusal = {"decision": "decline"}
+        else:
+            raise self._fail(f"Codex asked to {method}")
+        if self.fault is not None:
+            return refusal
         if method == "item/commandExecution/requestApproval":
             self._fail("Codex asked to run a command")
-            return {"decision": "decline"}
-        if method == "item/fileChange/requestApproval":
+        elif method == "item/fileChange/requestApproval":
             self._fail("Codex asked to change files")
-            return {"decision": "decline"}
-        self._fail(f"Codex asked to {method}")
-        return {}
+        else:
+            meta = _dict(params.get("_meta"))
+            server, tool = params.get("serverName"), meta.get("tool_name")
+            if meta.get("codex_approval_kind") != "mcp_tool_call":
+                self._fail(f"Codex asked for input for {server}")
+            elif self._page_tool(server, tool):
+                return {"action": "accept", "content": None}
+            else:
+                self._fail(f"Codex asked to call {server}/{tool}")
+        return refusal
 
     def startup(self, notification: dict) -> bool | None:
         """True once `groundly_page` is ready; raises when it fails or another server starts."""
@@ -233,9 +240,10 @@ class CodexTurn:
             if completed and itype == "agentMessage" and isinstance(text, str):
                 self._summary = text
             return []
-        # ponytail: any other item that completed ran something; an absent status counts as ran
-        if completed and item.get("status") != "declined":
-            raise self._fail(f"Codex ran a {itype}")
+        # Any other item runs something: it ends the run as soon as it starts, so a hanging
+        # command or search never runs on to the timeout. An absent status counts as ran.
+        if item.get("status") != "declined":
+            raise self._fail(f"Codex {'ran' if completed else 'started'} a {itype}")
         return []
 
     def _result(self, params: dict) -> list[dict]:

@@ -124,8 +124,38 @@ def test_gate_accepts_only_allowlisted_groundly_page_tools():
         turn.feed({"method": "item/agentMessage/delta", "params": {"itemId": "m", "delta": "x"}})
 
     turn = CodexTurn("write")
-    assert turn.answer({"id": 3, "method": "item/tool/requestUserInput", "params": {}}) == {}
-    assert turn.fault is not None and turn.fault.reason == "isolation_failed"
+    with pytest.raises(RunFault) as err:
+        turn.answer({"id": 3, "method": "item/tool/requestUserInput", "params": {}})
+    assert turn.fault is err.value and err.value.reason == "isolation_failed"
+
+
+def test_after_a_fault_even_an_allowlisted_call_is_declined():
+    turn = CodexTurn("write")
+    turn.answer({"id": 1, "method": "item/fileChange/requestApproval", "params": {}})
+    assert turn.fault is not None
+    first = turn.fault
+    assert turn.answer(_elicit("groundly_page", "submit_questions")) == {
+        "action": "decline",
+        "content": None,
+    }
+    command = {"id": 2, "method": "item/commandExecution/requestApproval", "params": {}}
+    assert turn.answer(command) == {"decision": "decline"}
+    assert turn.fault is first
+
+
+def test_a_started_command_ends_the_run_before_it_finishes():
+    started = {
+        "method": "item/started",
+        "params": {"item": {"type": "commandExecution", "id": "x", "status": "inProgress"}},
+    }
+    with pytest.raises(RunFault) as err:
+        CodexTurn("write").feed(started)
+    assert err.value.reason == "isolation_failed"
+    declined = {
+        "method": "item/started",
+        "params": {"item": {"type": "webSearch", "id": "w", "status": "declined"}},
+    }
+    assert CodexTurn("write").feed(declined) == []
 
 
 def _tool_item(event, server, tool, status, result=None, item_id="c1"):
