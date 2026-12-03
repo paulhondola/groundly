@@ -17,7 +17,10 @@ _cache: str | None = None
 
 
 def login_shell_path(timeout: float = 3.0) -> str:
-    """PATH as `$SHELL -ilc` sees it; "" on any failure. Stdin is closed so no rc file can prompt."""
+    """PATH as `$SHELL -ilc` sees it; "" on any failure. Stdin is closed so no rc file can prompt.
+
+    Its own session, so an interactive shell cannot take the terminal's foreground process group.
+    """
     shell = os.environ.get("SHELL")
     if not shell:
         return ""
@@ -25,6 +28,7 @@ def login_shell_path(timeout: float = 3.0) -> str:
         done = subprocess.run(
             [shell, "-ilc", f'printf "{_MARK}%s{_MARK}" "$PATH"'],
             check=False,
+            start_new_session=True,
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,

@@ -741,6 +741,7 @@ class Runner:
                         map_subject=subject if kind == "map" else None,
                     ),
                     cwd=run_dir,
+                    env={**os.environ, "PATH": provider.path_env},
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=stderr,

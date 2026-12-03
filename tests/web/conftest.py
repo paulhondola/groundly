@@ -19,7 +19,7 @@ if sys.argv[1:] == ["--help"]:
         "--include-partial-messages", "--permission-mode", "--output-format", "--verbose")))
     sys.exit(0)
 with open(os.environ["FAKE_CLAUDE_ARGV"], "a") as f:
-    f.write(json.dumps({{"argv": sys.argv, "cwd": os.getcwd()}}) + "\\n")
+    f.write(json.dumps({{"argv": sys.argv, "cwd": os.getcwd(), "path": os.environ["PATH"]}}) + "\\n")
 if os.environ.get("FAKE_CLAUDE_PIDS"):
     child = subprocess.Popen(["sleep", "60"], stdout=subprocess.DEVNULL)  # own pipe, as claude gives its MCP server
     with open(os.environ["FAKE_CLAUDE_PIDS"], "w") as f:
