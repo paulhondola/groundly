@@ -153,13 +153,25 @@ def check_store_shape(store_db_path: Path) -> None:
     a row outside a field's fixed shape. A filename is joined to the materials dir, so it must
     stay one path component. Free text (`error`, chunk text, heading paths, and any other
     character the filesystem allows in a filename) is made inert where it is shown. This is
-    the first open, so a version-1 store is upgraded here."""
+    the first open, so an older store is upgraded here, once its views and triggers pass: the
+    upgrade reads tables."""
+    with closing(store.connect(store_db_path, upgrade=False)) as conn:
+        # Subset, not equality: a version-1 store lacks the trigger its upgrade adds.
+        if store.programs(conn) - store.shipped_programs():
+            raise BundleError("bundle store.db holds views or triggers groundly does not ship")
     try:
         conn = store.connect(store_db_path)
     except store.SchemaUpgradeError as exc:
-        raise BundleError(
-            "bundle store.db could not be upgraded — it holds tables groundly did not write"
-        ) from exc
+        if "no such table" in str(exc):
+            reason = "it lacks a table groundly writes"
+        elif "already exists" in str(exc):
+            reason = "it holds tables groundly did not write"
+        else:
+            reason = (
+                "it holds a table groundly did not write in that shape — re-index the subject "
+                "on the source machine and export it again"
+            )
+        raise BundleError(f"bundle store.db could not be upgraded — {reason}") from exc
     try:
         if store.programs(conn) != store.shipped_programs():
             raise BundleError("bundle store.db holds views or triggers groundly does not ship")
@@ -178,6 +190,17 @@ def check_store_shape(store_db_path: Path) -> None:
         ).fetchone()
         if row:
             raise BundleError(f"bundle chunk {row['id']!r} has a page that is not a number")
+        row = conn.execute(
+            "SELECT v.rowid AS id, c.id AS chunk FROM vectors v LEFT JOIN chunks c "
+            "ON c.id = v.rowid WHERE v.material_id IS NOT c.material_id LIMIT 1"
+        ).fetchone()
+        if row:
+            problem = (
+                "has no chunk"
+                if row["chunk"] is None
+                else "is filed under a different material than its chunk"
+            )
+            raise BundleError(f"bundle vector {row['id']!r} {problem} — rejected")
     finally:
         conn.close()
 
@@ -471,15 +494,15 @@ def re_embed(store_db_path: Path, embedder, on_step: OnStep | None = None) -> No
         with conn:
             conn.execute("DELETE FROM vectors")
             conn.execute("DELETE FROM sparse_terms")
-            rows = conn.execute("SELECT id, text FROM chunks ORDER BY id").fetchall()
+            rows = conn.execute("SELECT id, material_id, text FROM chunks ORDER BY id").fetchall()
             total = len(rows)
             for i in range(0, total, _REEMBED_BATCH):
                 batch = rows[i : i + _REEMBED_BATCH]
                 dense, sparse = embedder.encode([r["text"] for r in batch])
                 for row, vec, weights in zip(batch, dense, sparse, strict=True):
                     conn.execute(
-                        "INSERT INTO vectors (rowid, embedding) VALUES (?, ?)",
-                        (row["id"], sqlite_vec.serialize_float32(vec)),
+                        "INSERT INTO vectors (rowid, embedding, material_id) VALUES (?, ?, ?)",
+                        (row["id"], sqlite_vec.serialize_float32(vec), row["material_id"]),
                     )
                     conn.executemany(
                         "INSERT INTO sparse_terms (token_id, chunk_id, weight) VALUES (?, ?, ?)",
