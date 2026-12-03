@@ -36,7 +36,7 @@ The storage backbone for [`overview.md`](overview.md). SQLite (WAL) per subject;
 
 The two tree tables sit in the base schema. The question tables arrived at `user_version = 2` (decision 44); `connect()` upgrades a version-1 store in place under the write lock, adding the empty question tables, and refuses one that already holds an object named like them. Titles and summaries are host-written text, never a citation target; only `topic_citations` rows, which point at verbatim chunks, are citations.
 
-**Schema version 3 (decisions 44, 56).** Two in-place upgrades, run together in one transaction under the write lock when an older `store.db` is opened: version 1 gains the empty question tables, and versions 1 and 2 have `vectors` rebuilt from their own rows with each chunk's `material_id` (a vector with no chunk is dropped). An imported older bundle is upgraded the same way; one that already holds an object named like the question tables, or lacks a table the upgrade reads, is refused.
+**Schema version 3 (decisions 44, 56).** Two in-place upgrades, run together in one transaction under the write lock when an older `store.db` is opened: version 1 gains the empty question tables, and versions 1 and 2 have `vectors` rebuilt from their own rows with each chunk's `material_id` (a vector with no chunk is dropped); another opener waits for a running upgrade, then finds it done. An imported older bundle is upgraded the same way; one that already holds an object named like the question tables, or lacks a table the upgrade reads, is refused.
 
 ## progress.db (never exported)
 

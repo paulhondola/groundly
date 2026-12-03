@@ -17,6 +17,12 @@ from groundly.core.manifest import EMBEDDING_DIM
 
 STORE_USER_VERSION = 3
 
+BUSY_TIMEOUT_MS = 5000
+# Rebuilding `vectors` takes seconds per ten thousand chunks; an opener that finds the store
+# mid-upgrade waits it out, then finds it upgraded. ponytail: one fixed wait, enough for
+# hundreds of thousands of chunks; make it scale with the store if courses outgrow it.
+UPGRADE_BUSY_TIMEOUT_MS = 600_000
+
 # What a stored topic tree may cost: the gate refuses a submission over these and import
 # refuses a bundle over them, so a hostile bundle cannot make `tree()` outgrow memory.
 MAX_TREE_NODES = 1000
@@ -68,8 +74,9 @@ class QuestionWrite:
 
 
 class SchemaUpgradeError(RuntimeError):
-    """A version-1 store could not gain the question tables: it already holds an object of
-    the same name, which groundly never writes there. Nothing was changed."""
+    """An older store could not be upgraded in place: it holds an object named like one the
+    upgrade creates, lacks a table the upgrade reads, or holds one whose rows the upgrade
+    cannot copy (vectors of another size). Nothing was changed."""
 
 
 class StaleTopicError(Exception):
@@ -196,7 +203,9 @@ END;
 _SCHEMA = _BASE_SCHEMA + _QUESTION_SCHEMA
 
 
-def connect(path: Path, create: bool = False) -> sqlite3.Connection:
+def connect(path: Path, create: bool = False, upgrade: bool = True) -> sqlite3.Connection:
+    """Open a store, upgrading an older one in place unless `upgrade` is False: import reads
+    an unchecked store's views and triggers before the upgrade reads any table."""
     if not create and not path.exists():
         # sqlite3.connect would silently create an empty db — surface the real cause
         raise RuntimeError(f"{path.name} is missing from {path.parent} — the subject is damaged")
@@ -206,7 +215,7 @@ def connect(path: Path, create: bool = False) -> sqlite3.Connection:
     sqlite_vec.load(conn)
     conn.enable_load_extension(False)
     conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA busy_timeout = 5000")
+    conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
     conn.execute("PRAGMA foreign_keys = ON")
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     # Stores from before the 1.0 schema reset carry the dropped `decks` table; their
@@ -224,12 +233,12 @@ def connect(path: Path, create: bool = False) -> sqlite3.Connection:
             f"{path.name} has schema version {version}, newer than this groundly "
             f"understands (max {STORE_USER_VERSION}) — upgrade groundly"
         )
-    if 0 < version < STORE_USER_VERSION:  # 0 is a file create_store is about to fill
+    if upgrade and 0 < version < STORE_USER_VERSION:  # 0: a file create_store is about to fill
         try:
             _upgrade(conn)
         except sqlite3.OperationalError as exc:
             conn.close()
-            if "already exists" not in str(exc) and "no such table" not in str(exc):
+            if exc.sqlite_errorcode != sqlite3.SQLITE_ERROR:
                 raise  # a lock or I/O failure keeps its own message
             raise SchemaUpgradeError(
                 f"{path.name} could not be upgraded to schema {STORE_USER_VERSION} — {exc}"
@@ -260,7 +269,11 @@ def _upgrade(conn: sqlite3.Connection) -> None:
     question tables, and versions 1 and 2 have `vectors` rebuilt from its own rows. The
     version is read again under the write lock: another process may have upgraded while this
     one waited."""
-    conn.execute("BEGIN IMMEDIATE")
+    conn.execute(f"PRAGMA busy_timeout = {UPGRADE_BUSY_TIMEOUT_MS}")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+    finally:
+        conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
     try:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         if 0 < version < STORE_USER_VERSION:

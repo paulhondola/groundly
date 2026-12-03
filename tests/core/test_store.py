@@ -732,6 +732,30 @@ def test_the_upgrade_drops_a_vector_with_no_chunk(db, tmp_path, two_materials):
         conn.close()
 
 
+def test_an_opener_waits_out_an_upgrade_longer_than_the_busy_timeout(
+    db, tmp_path, two_materials, monkeypatch
+):
+    """Rebuilding `vectors` can outlast busy_timeout; a second opener waits for it, then finds
+    the store already upgraded, instead of failing with 'database is locked'."""
+    import threading
+    import time
+
+    db.close()
+    path = tmp_path / "store.db"
+    _downgrade_to_v2(path)
+    monkeypatch.setattr(store, "BUSY_TIMEOUT_MS", 50)
+    holder = sqlite3.connect(path, timeout=0, check_same_thread=False)
+    holder.execute("BEGIN IMMEDIATE")  # stands in for a first opener mid-upgrade
+    threading.Thread(target=lambda: (time.sleep(0.5), holder.rollback())).start()
+
+    conn = store.connect(path)
+    try:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == store.STORE_USER_VERSION
+    finally:
+        conn.close()
+        holder.close()
+
+
 def test_the_upgrade_leaves_a_store_another_process_already_upgraded(db, tmp_path, two_materials):
     before = _vectors(db)
     store._upgrade(db)  # a second opener that read an old version before the first one committed

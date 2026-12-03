@@ -1206,6 +1206,63 @@ def test_a_version_2_bundle_without_a_vectors_table_is_refused(tmp_path, monkeyp
     _assert_refused(result, "could not be upgraded", "lacks a table groundly writes")
 
 
+def test_a_version_2_bundle_view_is_refused_before_the_upgrade_reads_it(tmp_path, monkeypatch):
+    _use_home(monkeypatch, tmp_path / "a")
+    init_subject("PDSS")
+    _seed("PDSS")
+    bundle_path = _export(tmp_path)
+    _edit_bundled_store(
+        bundle_path,
+        tmp_path,
+        "DROP TABLE vectors",
+        "CREATE VIEW vectors AS SELECT 1 AS rowid, zeroblob(4) AS embedding",
+        "PRAGMA user_version = 2",
+    )
+    _use_home(monkeypatch, tmp_path / "b")
+
+    result = runner.invoke(app, ["import", str(bundle_path)])
+
+    _assert_refused(result, "views or triggers groundly does not ship")
+
+
+def test_a_version_2_bundle_with_vectors_of_another_size_is_refused_by_name(tmp_path, monkeypatch):
+    _use_home(monkeypatch, tmp_path / "a")
+    init_subject("PDSS")
+    _seed("PDSS")
+    bundle_path = _export(tmp_path)
+    _edit_bundled_store(
+        bundle_path,
+        tmp_path,
+        "DROP TABLE vectors",
+        "CREATE VIRTUAL TABLE vectors USING vec0(embedding float[4])",
+        "INSERT INTO vectors (rowid, embedding) VALUES (1, zeroblob(16))",
+        "PRAGMA user_version = 2",
+    )
+    _use_home(monkeypatch, tmp_path / "b")
+
+    result = runner.invoke(app, ["import", str(bundle_path)])
+
+    _assert_refused(result, "could not be upgraded", "re-index the subject")
+
+
+def test_a_bundle_with_a_vector_that_has_no_chunk_is_refused(tmp_path, monkeypatch):
+    _use_home(monkeypatch, tmp_path / "a")
+    init_subject("PDSS")
+    _seed("PDSS")
+    bundle_path = _export(tmp_path)
+    _edit_bundled_store(
+        bundle_path,
+        tmp_path,
+        "INSERT INTO vectors (rowid, embedding, material_id) "
+        f"VALUES (999, zeroblob({4 * EMBEDDING_DIM}), 1)",
+    )
+    _use_home(monkeypatch, tmp_path / "b")
+
+    result = runner.invoke(app, ["import", str(bundle_path)])
+
+    _assert_refused(result, "bundle vector 999", "has no chunk")
+
+
 def test_a_bundle_with_a_vector_filed_under_another_material_is_refused(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
@@ -1327,9 +1384,10 @@ def test_import_refuses_tables_and_indexes_groundly_does_not_ship(
     _assert_refused(result, "groundly does not ship")
 
 
-def test_a_locked_version_1_store_names_the_lock_not_a_foreign_table(tmp_path):
+def test_a_locked_version_1_store_names_the_lock_not_a_foreign_table(tmp_path, monkeypatch):
     import sqlite3
 
+    monkeypatch.setattr(store, "UPGRADE_BUSY_TIMEOUT_MS", 0)
     path = tmp_path / "store.db"
     store.create_store(path)
     raw = sqlite3.connect(path)
