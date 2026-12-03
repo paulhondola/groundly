@@ -48,12 +48,17 @@
 def test_every_vector_is_filed_under_its_chunks_material(two_materials, tmp_path):
     conn = store.connect(tmp_path / "store.db")
     try:
-        assert conn.execute(
-            "SELECT count(*) FROM vectors v JOIN chunks c ON c.id = v.rowid "
-            "WHERE v.material_id IS NOT c.material_id"
-        ).fetchone()[0] == 0
-        assert conn.execute("SELECT count(*) FROM vectors").fetchone()[0] == \
-            conn.execute("SELECT count(*) FROM chunks").fetchone()[0]
+        assert (
+            conn.execute(
+                "SELECT count(*) FROM vectors v JOIN chunks c ON c.id = v.rowid "
+                "WHERE v.material_id IS NOT c.material_id"
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            conn.execute("SELECT count(*) FROM vectors").fetchone()[0]
+            == conn.execute("SELECT count(*) FROM chunks").fetchone()[0]
+        )
     finally:
         conn.close()
 
