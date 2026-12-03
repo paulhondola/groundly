@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from groundly.web import codex_app, run_providers
+from groundly.web import codex_app, run_providers, shell_path
 from groundly.web.codex_app import AppServer, AppServerError
 
 HIDDEN = {
@@ -61,15 +61,27 @@ def test_codex_catalog_failure_offers_defaults_only(fake_codex, codex_only):
 
 def test_incompatible_agent_does_not_retry_the_login_shell(fake_codex, codex_only, monkeypatch):
     fake_codex.version("codex-cli 0.1.0")
-    seen = []
-    real = run_providers._installed
-    monkeypatch.setattr(
-        run_providers,
-        "_installed",
-        lambda agent, *, refresh=False: seen.append(refresh) or real(agent, refresh=refresh),
-    )
+    reads = []
+    monkeypatch.setattr(shell_path, "login_shell_path", lambda timeout=3.0: reads.append(1) or "")
     run_providers.discover_providers()
-    assert set(seen) == {False}
+    assert len(reads) == 1  # the first read only; a retry would make it 2
+
+
+@pytest.mark.parametrize(
+    "models",
+    [
+        [{"id": "m", "displayName": "M", "supportedReasoningEfforts": []}],  # no "hidden"
+        [{"id": 7, "displayName": "M", "hidden": False, "supportedReasoningEfforts": []}],
+        [{"id": "m", "displayName": "M", "hidden": False, "supportedReasoningEfforts": ["low"]}],
+        ["not a dict"],
+    ],
+)
+def test_malformed_catalog_leaves_claude_offered(fake_codex, fake_claude, models):
+    fake_codex.models(models)
+    providers, reason = run_providers.discover_providers()
+    assert reason is None
+    assert [(p.id, p.models is None) for p in providers if p.id == "codex"] == [("codex", True)]
+    assert "claude" in [p.id for p in providers]
 
 
 def test_app_server_answers_server_requests_and_skips_junk(fake_codex):

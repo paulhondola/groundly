@@ -138,10 +138,10 @@ AGENTS: tuple[Agent, ...] = (
 )
 
 
-def _installed(agent: Agent, *, refresh: bool = False) -> tuple[str, ProviderInfo]:
+def _installed(agent: Agent) -> tuple[str, ProviderInfo]:
     if sys.platform not in {"darwin", "linux"}:
         raise RunError("unsupported_platform", _UNAVAILABLE["unsupported_platform"], 503)
-    found = shell_path.which(agent.executable, refresh=refresh)
+    found = shell_path.which(agent.executable)
     if found is None:
         raise RunError("no_host", _UNAVAILABLE["no_host"], 503)
     try:

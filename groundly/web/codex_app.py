@@ -161,19 +161,20 @@ def model_catalog(
         # stdin stays open until answered: an app-server may exit before replying otherwise.
         server = AppServer(proc, lambda msg: {}, lambda msg: None)
         server.initialize(timeout)
-        data = server.request("model/list", {}, timeout).get("data", [])
-    except (KeyError, TypeError, AttributeError) as exc:
+        data = server.request("model/list", {}, timeout)["data"]
+        shown = [m for m in data if not m["hidden"]]
+        models = [
+            ModelInfo(
+                id=m["id"],
+                label=m["displayName"],
+                efforts=[e["reasoningEffort"] for e in m["supportedReasoningEfforts"]],
+            )
+            for m in shown
+        ]
+        default = next((m["id"] for m in shown if m.get("isDefault")), None)
+    except (KeyError, TypeError, AttributeError, ValueError) as exc:  # ValueError: pydantic
         raise AppServerError("unexpected model/list answer") from exc
     finally:
         proc.kill()
         proc.wait()
-    shown = [m for m in data if not m["hidden"]]
-    models = [
-        ModelInfo(
-            id=m["id"],
-            label=m["displayName"],
-            efforts=[e["reasoningEffort"] for e in m["supportedReasoningEfforts"]],
-        )
-        for m in shown
-    ]
-    return models, next((m["id"] for m in shown if m.get("isDefault")), None)
+    return models, default
