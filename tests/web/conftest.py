@@ -165,3 +165,12 @@ def gone(pid: int, timeout=5.0) -> bool:
             return True
         time.sleep(0.05)
     return False
+
+
+@pytest.fixture(autouse=True)
+def _no_login_shell(monkeypatch):
+    """No web test starts the student's real login shell."""
+    from groundly.web import shell_path
+
+    monkeypatch.setattr(shell_path, "login_shell_path", lambda timeout=3.0: "")
+    monkeypatch.setattr(shell_path, "_cache", None)
