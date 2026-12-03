@@ -151,7 +151,14 @@ def _tool_item(event, server, tool, status, result=None, item_id="c1"):
 def test_unasked_allowlisted_read_only_call_is_a_step_not_a_fault():
     turn = CodexTurn("write")
     started = turn.feed(_tool_item("item/started", "groundly_page", "progress", "inProgress"))
-    assert started == [
+    assert started[0] == {
+        "type": "stream_event",
+        "event": {
+            "type": "content_block_start",
+            "content_block": {"type": "tool_use", "id": "c1", "name": "mcp__groundly__progress"},
+        },
+    }
+    assert started[1:] == [
         {
             "type": "assistant",
             "message": {
@@ -243,6 +250,30 @@ def test_malformed_notifications_for_other_items_do_not_crash():
     ):
         turn.feed(junk)
     assert turn.fault is None
+
+
+def test_passive_items_pass_and_other_items_that_ran_fault():
+    for itype in ("plan", "contextCompaction", "enteredReviewMode", "exitedReviewMode"):
+        item = {"method": "item/completed", "params": {"item": {"type": itype, "id": "p"}}}
+        assert CodexTurn("write").feed(item) == []
+    dynamic = {
+        "method": "item/completed",
+        "params": {"item": {"type": "dynamicToolCall", "id": "d", "status": "completed"}},
+    }
+    with pytest.raises(RunFault):
+        CodexTurn("write").feed(dynamic)
+
+
+def test_a_tool_call_after_a_message_delta_moves_the_phase_off_thinking():
+    turn = CodexTurn("write")
+    tracker = runs.StreamTracker()
+    tracker.on_init()
+    for event in turn.feed(_delta("Let me check.")) + turn.feed(
+        _tool_item("item/started", "groundly_page", "progress", "inProgress")
+    ):
+        tracker.feed(event)
+    assert tracker.phase == "reading"
+    assert tracker.active_tool is not None
 
 
 def _startup(name, status, reason=None):

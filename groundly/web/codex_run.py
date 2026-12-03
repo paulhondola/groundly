@@ -18,7 +18,16 @@ from groundly.web.schemas import RunSelection
 PAGE_SERVER = "groundly_page"
 _PREFIX = "mcp__groundly__"
 _REASONING_DELTAS = ("item/reasoning/summaryTextDelta", "item/reasoning/textDelta")
-_MODEL_OUTPUT = ("agentMessage", "userMessage", "reasoning")
+# Items that only carry model output or turn bookkeeping; any other item that completed ran something.
+_PASSIVE_ITEMS = (
+    "agentMessage",
+    "userMessage",
+    "reasoning",
+    "plan",
+    "contextCompaction",
+    "enteredReviewMode",
+    "exitedReviewMode",
+)
 
 
 class RunFault(Exception):
@@ -198,7 +207,12 @@ class CodexTurn:
                 "name": _PREFIX + str(tool),
                 "input": arguments if isinstance(arguments, dict) else {},
             }
-            return [{"type": "assistant", "message": {"content": [block]}}]
+            # The block start moves StreamTracker's phase to the tool, as Claude's stream does.
+            start = {"type": "tool_use", "id": item_id, "name": block["name"]}
+            return [
+                _stream({"type": "content_block_start", "content_block": start}),
+                {"type": "assistant", "message": {"content": [block]}},
+            ]
         if status not in ("completed", "failed"):
             return []
         content = _dict(item.get("result")).get("content")
@@ -214,7 +228,7 @@ class CodexTurn:
         itype = item.get("type")
         if itype == "mcpToolCall":
             return self._tool_call(item, completed)
-        if itype in _MODEL_OUTPUT:
+        if itype in _PASSIVE_ITEMS:
             text = item.get("text")
             if completed and itype == "agentMessage" and isinstance(text, str):
                 self._summary = text
