@@ -31,7 +31,7 @@ _TESTED_CODEX_VERSION = (0, 172, 0)
 _UNAVAILABLE = {
     "no_host": "No supported agent CLI (Claude Code or Codex) is on PATH",
     "unsupported_platform": "page runs need macOS or Linux",
-    "incompatible_host": "this Claude Code executable does not support isolated page runs",
+    "incompatible_host": "this {label} executable does not support isolated page runs",
 }
 
 
@@ -81,7 +81,9 @@ def _claude_info(path: str, _identity: tuple[int, int, int, int]) -> ProviderInf
         or not _REQUIRED_FLAGS <= flags
         or ("--append-system-prompt-file" not in flags and cli_version < _TESTED_CLAUDE_VERSION)
     ):
-        raise RunError("incompatible_host", _UNAVAILABLE["incompatible_host"], 503)
+        raise RunError(
+            "incompatible_host", _UNAVAILABLE["incompatible_host"].format(label="Claude Code"), 503
+        )
     # These aliases and effort levels are supported by the tested Claude Code line.
     efforts = (
         ["low", "medium", "high"]
@@ -100,8 +102,9 @@ def _claude_info(path: str, _identity: tuple[int, int, int, int]) -> ProviderInf
     return ProviderInfo(id="claude", label="Claude Code", models=models)
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=16)  # a raise is never cached: a failed catalog is asked again next time
 def _codex_info(path: str, _identity: tuple[int, int, int, int]) -> ProviderInfo:
+    """No default launch is verified for Codex, so without its catalog it is not offered."""
     out = subprocess.run(
         [path, "--version"],
         stdin=subprocess.DEVNULL,
@@ -117,8 +120,8 @@ def _codex_info(path: str, _identity: tuple[int, int, int, int]) -> ProviderInfo
     try:
         env = {**os.environ, "PATH": shell_path.agent_path()}
         models, default = codex_app.model_catalog(path, env)
-    except (codex_app.AppServerError, OSError):
-        return ProviderInfo(id="codex", label="Codex", models=None)
+    except (codex_app.AppServerError, OSError) as exc:
+        raise RunError("incompatible_host", f"Codex did not list its models: {exc}", 503) from exc
     return ProviderInfo(id="codex", label="Codex", models=models, default_model=default)
 
 
@@ -150,7 +153,8 @@ def _installed(agent: Agent) -> tuple[str, ProviderInfo]:
         identity = (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
         return path, agent.info(path, identity)
     except (OSError, subprocess.SubprocessError) as exc:
-        raise RunError("incompatible_host", _UNAVAILABLE["incompatible_host"], 503) from exc
+        detail = _UNAVAILABLE["incompatible_host"].format(label=agent.label)
+        raise RunError("incompatible_host", detail, 503) from exc
 
 
 def discover_providers() -> tuple[list[ProviderInfo], str | None]:
@@ -168,7 +172,8 @@ def discover_providers() -> tuple[list[ProviderInfo], str | None]:
                 reasons.append(exc.reason)
         if found:
             return found, None
-        reason = reasons[0] if reasons else None
+        # A found but unusable agent is named over one that is simply absent.
+        reason = next((r for r in reasons if r != "no_host"), reasons[0] if reasons else None)
         if any(r != "no_host" for r in reasons):  # found but unusable: not a PATH problem
             break
     return [], reason

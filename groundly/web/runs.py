@@ -874,7 +874,7 @@ class Runner:
                                 )
                 except Exception as e:  # noqa: BLE001 - an event shape it cannot read fails the run, never hangs it
                     reason = "host_error" if checked else "isolation_failed"
-                    detail = f"unreadable output from claude ({type(e).__name__}: {e})"
+                    detail = f"unreadable output from {label} ({type(e).__name__}: {e})"
                     self._end(proc, run, "failed", (reason, detail))
                     break
         except RunFault as fault:

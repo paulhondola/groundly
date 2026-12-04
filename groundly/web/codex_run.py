@@ -65,12 +65,11 @@ def page_server(kind: str, mcp_url: str | None, map_subject: str | None) -> dict
     if "url" in server:
         out = {"url": server["url"], "http_headers": server["headers"]}
     else:
-        # Codex filters a stdio server's environment, so the page's own home is passed explicitly.
-        out = {
-            "command": server["command"],
-            "args": server["args"],
-            "env": {"GROUNDLY_HOME": str(groundly_home())},
-        }
+        # Codex filters a stdio server's environment, so the page's own home, model cache and
+        # Groundly settings are passed explicitly.
+        env = {k: v for k, v in os.environ.items() if k.startswith(("HF_", "GROUNDLY_"))}
+        env["GROUNDLY_HOME"] = str(groundly_home().resolve())
+        out = {"command": server["command"], "args": server["args"], "env": env}
     out["enabled_tools"] = sorted(allowed_tools(kind))
     return out
 

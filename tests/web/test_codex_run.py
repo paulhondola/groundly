@@ -42,7 +42,7 @@ def test_thread_params_disable_every_configured_server_and_add_groundly_page(tmp
         "groundly_page": {
             "command": sys.executable,
             "args": ["-P", "-m", "groundly", "mcp"],
-            "env": {"GROUNDLY_HOME": str(tmp_path / "home")},
+            "env": {"GROUNDLY_HOME": str((tmp_path / "home").resolve())},
             "enabled_tools": WRITE_BARE,
         },
     }
@@ -68,10 +68,23 @@ def test_page_server_under_start_is_http_with_the_page_run_header():
 
 
 def test_map_page_server_is_the_subject_scoped_stdio(tmp_path, monkeypatch):
-    # Codex filters a stdio server's environment, so the page's home is passed explicitly.
-    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path))
+    # Codex filters a stdio server's environment: the page's home, model cache and Groundly
+    # settings are passed explicitly, and nothing else is.
+    _only_env(
+        monkeypatch,
+        GROUNDLY_HOME=str(tmp_path),
+        GROUNDLY_X="1",
+        HF_HOME="/hf",
+        HF_HUB_OFFLINE="1",
+        OTHER_SECRET="s",
+    )
     server = page_server("map", "http://127.0.0.1:8765/mcp", "apd")
-    assert server["env"] == {"GROUNDLY_HOME": str(tmp_path)}
+    assert server["env"] == {
+        "GROUNDLY_HOME": str(tmp_path.resolve()),
+        "GROUNDLY_X": "1",
+        "HF_HOME": "/hf",
+        "HF_HUB_OFFLINE": "1",
+    }
     assert server["command"] == sys.executable
     assert server["args"][-2:] == ["--page-map-subject", "apd"]
     assert server["enabled_tools"] == MAP_BARE

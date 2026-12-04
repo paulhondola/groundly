@@ -63,10 +63,49 @@ def test_codex_alone_makes_runs_available(fake_codex, codex_only):
     assert ([p.id for p in providers], reason) == (["codex"], None)
 
 
-def test_codex_catalog_failure_offers_defaults_only(fake_codex, codex_only):
+def test_codex_catalog_failure_makes_codex_unavailable(fake_codex, codex_only):
     fake_codex._set(model_list_error=True)
-    (provider,), _ = run_providers.discover_providers()
-    assert (provider.id, provider.models) == ("codex", None)
+    assert run_providers.discover_providers() == ([], "incompatible_host")
+    with pytest.raises(run_providers.RunError) as e:
+        run_providers.resolve_provider(RunSelection(provider="codex"))
+    assert (e.value.reason, e.value.detail) == (
+        "incompatible_host",
+        "Codex did not list its models: catalog broke",
+    )
+
+
+def test_a_failed_catalog_is_retried_by_the_next_discovery(fake_codex, codex_only):
+    fake_codex._set(model_list_error=True)
+    assert run_providers.discover_providers() == ([], "incompatible_host")
+    fake_codex._set(model_list_error=False)
+    providers, reason = run_providers.discover_providers()
+    assert ([p.id for p in providers], reason) == (["codex"], None)
+    assert providers[0].default_model == "gpt-6.2-sol"
+
+
+def _no_claude(monkeypatch):
+    absent = run_providers.Agent("claude", "Claude Code", "claude-not-installed", lambda *a: None)
+    monkeypatch.setattr(run_providers, "AGENTS", (absent, run_providers.AGENTS[1]))
+
+
+def test_a_codex_too_old_is_named_over_an_absent_claude(fake_codex, monkeypatch):
+    _no_claude(monkeypatch)
+    fake_codex.version("codex-cli 0.171.9")
+    assert run_providers.discover_providers() == ([], "incompatible_host")
+
+
+def test_a_codex_that_fails_its_version_probe_is_named_codex(tmp_path, monkeypatch):
+    bin_dir = tmp_path / "brokenbin"
+    bin_dir.mkdir()
+    (bin_dir / "codex").write_text("#!/bin/sh\nexit 1\n")
+    (bin_dir / "codex").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    with pytest.raises(run_providers.RunError) as e:
+        run_providers.resolve_provider(RunSelection(provider="codex"))
+    assert (e.value.reason, e.value.detail) == (
+        "incompatible_host",
+        "this Codex executable does not support isolated page runs",
+    )
 
 
 def test_incompatible_agent_does_not_retry_the_login_shell(fake_codex, codex_only, monkeypatch):
@@ -90,8 +129,7 @@ def test_malformed_catalog_leaves_claude_offered(fake_codex, fake_claude, models
     fake_codex.models(models)
     providers, reason = run_providers.discover_providers()
     assert reason is None
-    assert [(p.id, p.models is None) for p in providers if p.id == "codex"] == [("codex", True)]
-    assert "claude" in [p.id for p in providers]
+    assert [p.id for p in providers] == ["claude"]
 
 
 def test_app_server_answers_server_requests_and_skips_junk(fake_codex):
@@ -288,6 +326,18 @@ def test_settings_codex_did_not_apply_end_the_run_before_any_turn(fake_codex):
         "detail": "Codex did not apply approvalsReviewer: auto_review",
     }
     assert "turn/start" not in _methods(fake_codex)
+
+
+def test_unreadable_output_in_a_codex_run_names_codex(fake_codex, monkeypatch):
+    def broken(event):
+        raise KeyError("result")
+
+    monkeypatch.setattr(runs, "summary_of", broken)
+    fake_codex.script([_turn_completed()])
+    runner = runs.Runner()
+    _start_codex(runner)
+    run = wait_until_ended(runner.view)
+    assert run["error"]["detail"].startswith("unreadable output from codex")
 
 
 def test_groundly_page_never_ready_ends_the_run(fake_codex, monkeypatch):
