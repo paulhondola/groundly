@@ -550,11 +550,11 @@ class Runner:
             self._publish_locked("", None)
             self._subscribers.clear()
 
+    def _queue_state_locked(self) -> dict:
+        return {"queue": self._queue_locked(), "recent": [_copy(run) for run in self._recent]}
+
     def _publish_queue_locked(self) -> None:
-        self._publish_locked(
-            "queue",
-            {"queue": self._queue_locked(), "recent": [_copy(run) for run in self._recent]},
-        )
+        self._publish_locked("queue", self._queue_state_locked())
 
     def subscribe(
         self, loop: asyncio.AbstractEventLoop
@@ -599,7 +599,9 @@ class Runner:
         event_name: str,
         data: dict | None,
         snapshot_fallback: dict | None = None,
+        queue_fallback: dict | None = None,
     ) -> None:
+        """Put one frame; on overflow, drop the stale frames and resync the run and the queue."""
         item: tuple[str, dict | None] | None = None if data is None else (event_name, data)
         try:
             queue.put_nowait(item)
@@ -618,10 +620,12 @@ class Runner:
         if event_name == "done":
             with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(item)
-            return
-        if snapshot_fallback is not None:
+        elif snapshot_fallback is not None:
             with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(("snapshot", snapshot_fallback))
+        if queue_fallback is not None:  # a drained `queue` frame is not lost
+            with contextlib.suppress(asyncio.QueueFull):
+                queue.put_nowait(("queue", queue_fallback))
 
     def _publish_locked(
         self,
@@ -634,9 +638,12 @@ class Runner:
             return
         if snapshot_fallback is None and data is not None and event_name != "done":
             snapshot_fallback = self._snapshot()
+        queue_fallback = None if data is None else self._queue_state_locked()
         for loop, queue in list(self._subscribers):
             try:
-                loop.call_soon_threadsafe(self._enqueue, queue, event_name, data, snapshot_fallback)
+                loop.call_soon_threadsafe(
+                    self._enqueue, queue, event_name, data, snapshot_fallback, queue_fallback
+                )
             except RuntimeError:
                 self._subscribers.discard((loop, queue))
 

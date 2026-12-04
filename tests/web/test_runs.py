@@ -1060,6 +1060,31 @@ async def test_subscriber_queue_overflow_emits_snapshot_resync_without_blocking(
         runner.shutdown()
 
 
+async def test_subscriber_queue_overflow_also_resyncs_the_waiting_list(fake_claude, monkeypatch):
+    monkeypatch.setattr(runs, "SUBSCRIBER_QUEUE_MAX", 2)
+    fake_claude.script([FAKE_INIT, "SLEEP"])
+    loop = asyncio.get_running_loop()
+    runner = runs.Runner()
+    try:
+        first = _working(runner)
+        queued = runner.submit("grade", "PDSS", None, lambda: "grade prompt")
+        _, q = runner.subscribe(loop)
+        assert q is not None
+        for i in range(10):
+            runner._publish(
+                "delta", {"id": first["id"], "channel": "text", "text": str(i), "reset": False}
+            )
+        await asyncio.sleep(0.05)
+        items = []
+        while not q.empty():
+            items.append(q.get_nowait())
+        assert [name for name, _ in items] == ["snapshot", "queue"]
+        assert items[0][1]["id"] == first["id"]
+        assert items[1][1] == {"queue": [queued], "recent": []}
+    finally:
+        runner.shutdown()
+
+
 async def test_shutdown_pushes_sentinel_and_wakes_subscribers(fake_claude):
     fake_claude.script([FAKE_INIT, "SLEEP"])
     loop = asyncio.get_running_loop()
