@@ -3,7 +3,9 @@ written, so these tests pin what it refuses as much as what it serves."""
 
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from starlette.testclient import TestClient
@@ -913,6 +915,76 @@ def _start_working_and_queue(client, fake_claude):
     return r.json()
 
 
+def _stop_body(run):
+    return {"id": run["id"], "started_at": run["started_at"]}
+
+
+def _stop_current(client):
+    return client.post(
+        "/api/runs/stop", json=_stop_body(client.app.state.runner.view()), headers=ORIGIN
+    )
+
+
+def test_a_late_stop_leaves_the_successor_running(client, seeded, fake_claude):
+    queued = _start_working_and_queue(client, fake_claude)
+    first = client.app.state.runner.view()
+    try:
+        assert _stop_current(client).json()["run"]["id"] == first["id"]
+        deadline = time.monotonic() + 5
+        while client.app.state.runner.view()["id"] != queued["id"]:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        for stale in (_stop_body(first), {**_stop_body(first), "id": queued["id"]}):
+            response = client.post("/api/runs/stop", json=stale, headers=ORIGIN)
+            assert (response.status_code, response.json()) == (200, {"run": None})
+        assert client.app.state.runner.view()["status"] == "running"
+    finally:
+        client.app.state.runner.shutdown()
+
+
+def test_slow_click_checks_do_not_let_a_later_request_jump_the_queue(
+    client, seeded, fake_claude, monkeypatch
+):
+    from groundly.web import app as app_module
+
+    prepare = app_module._run_prepare
+    checking, release, later_arrived = threading.Event(), threading.Event(), threading.Event()
+
+    def control_checks(subject, kind, topic_id):
+        check = prepare(subject, kind, topic_id)
+        if subject == "LATER":
+            later_arrived.set()
+        if subject != "FIRST":
+            return check
+
+        def wait_then_check():
+            checking.set()
+            assert release.wait(5)
+            return check()
+
+        return wait_then_check
+
+    monkeypatch.setattr(app_module, "_run_prepare", control_checks)
+    fake_claude.script([FAKE_INIT, "SLEEP"])
+    _unmapped("FIRST")
+    _unmapped("LATER")
+    with client, ThreadPoolExecutor(max_workers=2) as requests:
+        assert _runs_post(client, {"kind": "write", "topic_id": _leaf(client)}).status_code == 202
+        first = requests.submit(_runs_post, client, {"kind": "map"}, subject="FIRST")
+        try:
+            assert checking.wait(5)
+            later = requests.submit(_runs_post, client, {"kind": "map"}, subject="LATER")
+            assert later_arrived.wait(5)
+            assert client.get("/api/runs").json()["queue"] == []
+        finally:
+            release.set()
+        assert first.result(timeout=5).status_code == later.result(timeout=5).status_code == 202
+        assert [item["subject"] for item in client.get("/api/runs").json()["queue"]] == [
+            "FIRST",
+            "LATER",
+        ]
+
+
 def test_a_second_start_while_running_is_queued(client, seeded, fake_claude):
     try:
         queued = _start_working_and_queue(client, fake_claude)
@@ -921,7 +993,7 @@ def test_a_second_start_while_running_is_queued(client, seeded, fake_claude):
         assert info["queue"] == [queued] and info["recent"] == []
         assert len(fake_claude.calls()) == 1
     finally:
-        client.post("/api/runs/stop", json={}, headers=ORIGIN)
+        _stop_current(client)
 
 
 def test_a_duplicate_click_is_409_already_queued(client, seeded, fake_claude):
@@ -930,7 +1002,7 @@ def test_a_duplicate_click_is_409_already_queued(client, seeded, fake_claude):
         r = _runs_post(client, {"kind": "map"}, subject="EMPTY")
         assert (r.status_code, r.json()["error"]) == (409, "already_queued")
     finally:
-        client.post("/api/runs/stop", json={}, headers=ORIGIN)
+        _stop_current(client)
 
 
 def test_a_queued_map_whose_subject_got_mapped_fails_into_recent(client, seeded, fake_claude):
@@ -938,7 +1010,7 @@ def test_a_queued_map_whose_subject_got_mapped_fails_into_recent(client, seeded,
     SubjectStore(subject_dir("EMPTY") / "store.db").replace_tree(
         [TopicWrite(None, "Locks", "Mutual exclusion", [_index("EMPTY", "y.pdf", "e" * 64)[1]])]
     )
-    client.post("/api/runs/stop", json={}, headers=ORIGIN)
+    _stop_current(client)
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         info = client.get("/api/runs").json()
@@ -959,7 +1031,7 @@ def test_remove_route_needs_the_page_origin_and_a_json_body(client, seeded, fake
         assert client.post(url, json={"id": "1"}, headers=ORIGIN).status_code == 400
         assert len(client.get("/api/runs").json()["queue"]) == 1
     finally:
-        client.post("/api/runs/stop", json={}, headers=ORIGIN)
+        _stop_current(client)
 
 
 def test_removing_a_started_item_is_404(client, seeded, fake_claude):
@@ -970,7 +1042,7 @@ def test_removing_a_started_item_is_404(client, seeded, fake_claude):
         assert (r.status_code, r.json()["error"]) == (404, "unknown_run")
         assert client.get("/api/runs").json()["run"]["status"] == "running"
     finally:
-        client.post("/api/runs/stop", json={}, headers=ORIGIN)
+        _stop_current(client)
 
 
 def test_remove_route_returns_the_remaining_queue(client, seeded, fake_claude):
@@ -980,12 +1052,10 @@ def test_remove_route_returns_the_remaining_queue(client, seeded, fake_claude):
         assert (r.status_code, r.json()) == (200, {"queue": []})
         assert client.get("/api/runs").json()["queue"] == []
     finally:
-        client.post("/api/runs/stop", json={}, headers=ORIGIN)
+        _stop_current(client)
 
 
 def test_runs_stream_follows_the_next_queued_run(client, seeded, fake_claude):
-    import threading
-
     queued = _start_working_and_queue(client, fake_claude)
     fake_claude.script([FAKE_INIT, success("ok")])
     # A regression fails instead of hanging: shutdown ends the stream after the deadline.
@@ -999,7 +1069,7 @@ def test_runs_stream_follows_the_next_queued_run(client, seeded, fake_claude):
                 chunks.append(chunk)
                 if not stopped and "event: snapshot" in "".join(chunks):
                     stopped = True
-                    client.post("/api/runs/stop", json={}, headers=ORIGIN)
+                    _stop_current(client)
     finally:
         deadline.cancel()
     body = "".join(chunks)
@@ -1031,9 +1101,12 @@ def test_stop_route_needs_the_page_origin_and_ends_the_run(client, seeded, fake_
     fake_claude.record_pids()
     assert _runs_post(client, {"kind": "write", "topic_id": _leaf(client)}).status_code == 202
     claude_pid, _ = fake_claude.pids()
-    assert client.post("/api/runs/stop", json={}).status_code == 403
+    assert (
+        client.post("/api/runs/stop", json=_stop_body(client.app.state.runner.view())).status_code
+        == 403
+    )
     assert client.get("/api/runs").json()["run"]["status"] == "running"
-    r = client.post("/api/runs/stop", json={}, headers=ORIGIN)
+    r = _stop_current(client)
     assert r.status_code == 200 and r.json()["run"]["status"] == "stopped"
     assert gone(claude_pid)
 
@@ -1044,7 +1117,7 @@ def test_starting_a_run_writes_no_rows_to_store_db(client, seeded, fake_claude):
         before = held.execute("PRAGMA data_version").fetchone()[0]
         assert _runs_post(client, {"kind": "write", "topic_id": _leaf(client)}).status_code == 202
         wait_until_ended(_run_view(client))
-        client.post("/api/runs/stop", json={}, headers=ORIGIN)
+        _stop_current(client)
         after = held.execute("PRAGMA data_version").fetchone()[0]
     finally:
         held.close()
@@ -1115,23 +1188,28 @@ def test_strict_run_request_rejects_bad_ids_and_non_dict_stop(client, seeded, fa
         assert r.json()["detail"] == "expected a valid run kind, topic scope, and agent selection"
     r = client.post("/api/runs/stop", json=["stop"], headers=ORIGIN)
     assert (r.status_code, r.json()["error"]) == (400, "invalid_body")
+    for bad in ({}, {"id": 1}, {"id": "1", "started_at": "timestamp"}):
+        r = client.post("/api/runs/stop", json=bad, headers=ORIGIN)
+        assert (r.status_code, r.json()["error"]) == (400, "invalid_body")
     assert fake_claude.calls() == []
 
 
 def test_runs_stream_closes_immediately_when_idle_or_already_settled(client, seeded, fake_claude):
-    # Review Focus #1: idle or already settled run emits event: snapshot then closes
     r = client.get("/api/runs/stream")
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/event-stream")
     assert r.headers["cache-control"] == "no-cache"
     assert r.headers["x-accel-buffering"] == "no"
-    assert r.text == "event: snapshot\ndata: null\n\n"
+    assert r.text == (
+        'event: snapshot\ndata: null\n\nevent: queue\ndata: {"queue": [], "recent": []}\n\n'
+    )
     leaf = _leaf(client)
     _runs_post(client, {"kind": "write", "topic_id": leaf})
     wait_until_ended(_run_view(client))
     r2 = client.get("/api/runs/stream")
     assert r2.status_code == 200
     assert "event: snapshot\n" in r2.text and '"status": "done"' in r2.text
+    assert '"status": "done"' in r2.text.split("event: queue\n", 1)[1]
 
 
 def test_runs_stream_emits_phase_delta_step_and_done(client, seeded, fake_claude, tmp_path):
@@ -1224,6 +1302,9 @@ def test_runs_stream_unsubscribes_on_early_disconnect(home, seeded, fake_claude)
                 if "event: snapshot" in chunk:
                     assert len(app.state.runner._subscribers) == 1
                     break
+        deadline = time.monotonic() + 2
+        while app.state.runner._subscribers and time.monotonic() < deadline:
+            time.sleep(0.01)
         assert len(app.state.runner._subscribers) == 0
 
 

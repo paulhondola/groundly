@@ -38,7 +38,7 @@ Scope of what queues (Paul): every kind, one shared line. Considered and not cho
 - **Memory only.** The queue lives in the `Runner`, like run state today. Page shutdown drops the queue, then stops the working run as today. Nothing is written to disk.
 - **An item that fails before spawning** (start-time re-check, `no_host`, `host_start_failed`) goes to `recent` only: it never becomes the strip's run, sends no `done` frame, and the runner tries the next item at once, so starting the next item has two entry points (a run's process reaped, and a pre-spawn failure). A map skipped with `map_already_exists` is not shown as a failure on the subjects list — the subject is mapped, which is what the student wanted. (Builder check; Claude's call.)
 - **First click, nothing working, spawn fails:** the route keeps today's synchronous `503 host_start_failed` / `no_host` and records nothing. Only queued items fail into `recent`. (Builder check; Claude's call.)
-- **Remove.** A waiting item can be removed by id. Stop ends only the working run; the next item then starts. (No "clear queue" — see builder's calls.)
+- **Remove.** A waiting item can be removed by id, including while its start checks are in progress. Stop targets the run displayed when clicked. The next item starts when that run exits.
 
 ### Recent outcomes
 
@@ -48,8 +48,9 @@ Today the runner keeps only the most recent run. After a batch, the student need
 
 - `POST /api/subjects/{subject}/runs` (same guards: page `Origin`, JSON body, strict model) returns `202` with the item: a `RunSnapshot` whose `status` is `running` or the new `queued`. New refusals `queue_full`, `already_queued`; `run_in_progress` goes away.
 - `GET /api/runs` adds `queue: list[RunSnapshot]` (status `queued`, in order) and `recent: list[RunSnapshot]` (settled, newest first). `run` stays the working (or last) run.
+- `POST /api/runs/stop` takes `{"id": int, "started_at": str}` with the same page guards. If the displayed run has been replaced, the response is `{"run": null}` and leaves the successor running.
 - `POST /api/runs/queue/remove` with `{"id": int}` — page `Origin`, JSON body. `404 unknown_run` if the id is not waiting.
-- `GET /api/runs/stream`: the page follows the queue live, including over Tailscale on a paired phone — when one run settles and the next starts, the page picks up the new run without a reload, and queue changes (add, remove, start) reach every open page. The wire shape is the builder's call (see below).
+- `GET /api/runs/stream` opens with a `snapshot` and a `queue` frame from one state read. When one run settles and the next starts, open pages follow without reloading, including paired phones. A visible idle page periodically checks the stream for new runs.
 - `web/openapi.json` and `web/src/lib/api/schema.d.ts` regenerated.
 
 ### Page

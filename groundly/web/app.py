@@ -60,6 +60,7 @@ from groundly.web.schemas import (
     CheckAnswerRequest,
     CheckAnswerResponse,
     DrawTestResponse,
+    EmptyRequest,
     ErrorResponse,
     ExportInfoResponse,
     PairDeviceRequest,
@@ -389,6 +390,7 @@ def create_app(
     """The page; with `mcp_app` (FastMCP's HTTP app, routed at `/mcp`) mounted after it, and
     `mcp_url` its address, which a page run uses instead of starting its own Groundly."""
     runner = Runner(mcp_url)
+    run_admission = asyncio.Lock()
     atexit.register(runner.shutdown)  # a forced exit (a second Ctrl-C) skips the lifespan
 
     @asynccontextmanager
@@ -744,9 +746,7 @@ def create_app(
             "providers": providers,
             "reason": reason,
             "target": runs.TARGET_QUESTIONS,
-            "run": request.app.state.runner.view(),
-            "queue": request.app.state.runner.queue_view(),
-            "recent": request.app.state.runner.recent_view(),
+            **request.app.state.runner.state(),
         }
 
     @app.get("/api/runs/stream", responses=_protected_responses(), operation_id="streamRuns")
@@ -774,11 +774,15 @@ def create_app(
             try:
                 if revoke_event is not None and remote is not None:
                     remote.register_stream(loop, revoke_event)
-                snapshot, queue = active_runner.subscribe(loop)
+                initial, queue = active_runner.subscribe(loop)
                 if await _session_revoked():
                     return
                 next_auth_check = loop.time() + runs.SSE_KEEPALIVE_S
-                yield f"event: snapshot\ndata: {json.dumps(snapshot)}\n\n"
+                snapshot = initial.pop("run")
+                yield (
+                    f"event: snapshot\ndata: {json.dumps(snapshot)}\n\n"
+                    f"event: queue\ndata: {json.dumps(initial)}\n\n"
+                )
                 if queue is None:
                     return
                 while True:
@@ -870,8 +874,9 @@ def create_app(
             except runs.RunError as e:
                 return _error(e.reason, e.detail, e.status)
 
-        # Off the event loop: SQL and a fork/exec, while the same loop may serve /mcp.
-        return await run_in_threadpool(start)
+        # Take turns before checks can reorder requests. Waiting requests use no worker thread.
+        async with run_admission:
+            return await run_in_threadpool(start)
 
     @app.post(
         "/api/runs/queue/remove",
@@ -905,12 +910,15 @@ def create_app(
         body: object = Depends(_require_page_json("a run is stopped from this page only")),
     ) -> Any:
         try:
-            StopRunRequest.model_validate(body)
+            payload = StopRunRequest.model_validate(body)
         except ValidationError:
-            return _error("invalid_body", "expected {}")
-        # Stopping waits for the process to exit; off the event loop, which may be serving the
-        # run's own /mcp calls under `groundly start`.
-        return {"run": await run_in_threadpool(request.app.state.runner.stop)}
+            return _error("invalid_body", "expected {id, started_at}")
+        # Waiting for the process to exit must leave the loop free to serve /mcp.
+        return {
+            "run": await run_in_threadpool(
+                request.app.state.runner.stop, (payload.id, payload.started_at)
+            )
+        }
 
     @app.get(
         "/api/auth",
@@ -1007,7 +1015,7 @@ def create_app(
         "/api/remote/devices/{id:int}/revoke",
         response_model=RevokeDeviceResponse,
         responses=_error_responses(400, 403, 404, 413, 415, 500, 503),
-        openapi_extra=_json_body_schema(StopRunRequest),
+        openapi_extra=_json_body_schema(EmptyRequest),
         operation_id="revokeRemoteDevice",
     )
     async def _revoke_remote_device(
@@ -1017,7 +1025,7 @@ def create_app(
         ),
     ) -> Any:
         try:
-            StopRunRequest.model_validate(body)
+            EmptyRequest.model_validate(body)
         except ValidationError:
             return _error("invalid_body", "expected {}")
         if not quiz.is_id(id):
@@ -1039,7 +1047,7 @@ def create_app(
         "/api/remote/revoke-all",
         response_model=RevokeAllResponse,
         responses=_error_responses(400, 403, 404, 413, 415, 500, 503),
-        openapi_extra=_json_body_schema(StopRunRequest),
+        openapi_extra=_json_body_schema(EmptyRequest),
         operation_id="revokeAllRemoteDevices",
     )
     async def _revoke_all_remote_devices(
@@ -1048,7 +1056,7 @@ def create_app(
         ),
     ) -> Any:
         try:
-            StopRunRequest.model_validate(body)
+            EmptyRequest.model_validate(body)
         except ValidationError:
             return _error("invalid_body", "expected {}")
 

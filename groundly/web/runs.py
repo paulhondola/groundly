@@ -534,10 +534,21 @@ class Runner:
         with self._lock:
             return [_copy(run) for run in self._recent]
 
-    def _queue_locked(self) -> list[dict]:
+    def state(self) -> dict:
+        with self._lock:
+            return self._state_locked()
+
+    def _state_locked(self) -> dict:
+        return {"run": self._snapshot(), **self._queue_state_locked()}
+
+    def _waiting_locked(self) -> list[dict]:
         """Waiting items in order, led by the one re-checking at the front: it still waits."""
-        head = [] if self._starting is None else [self._starting]
-        return [_copy(item["run"]) for item in (*head, *self._queue)]
+        head = self._starting
+        front = [head] if head is not None and not head.get("cancelled") else []
+        return [*front, *self._queue]
+
+    def _queue_locked(self) -> list[dict]:
+        return [_copy(item["run"]) for item in self._waiting_locked()]
 
     def _snapshot(self) -> dict | None:
         return None if self._run is None else _copy(self._run)
@@ -560,20 +571,19 @@ class Runner:
 
     def subscribe(
         self, loop: asyncio.AbstractEventLoop
-    ) -> tuple[dict | None, asyncio.Queue[tuple[str, dict | None] | None] | None]:
-        """Snapshot the current run and, while a run works or items wait, register an async
-        subscriber queue."""
+    ) -> tuple[dict, asyncio.Queue[tuple[str, dict | None] | None] | None]:
+        """Capture the run, queue and recent outcomes at the point of subscription."""
         with self._lock:
             if self._run is not None and self._run["status"] == "running":
                 self._flush_deltas_locked(self._run)
-            snapshot = self._snapshot()
+            state = self._state_locked()
             if not self._idle_locked():
                 queue: asyncio.Queue[tuple[str, dict | None] | None] = asyncio.Queue(
                     maxsize=SUBSCRIBER_QUEUE_MAX
                 )
                 self._subscribers.add((loop, queue))
-                return snapshot, queue
-            return snapshot, None
+                return state, queue
+            return state, None
 
     def unsubscribe(
         self,
@@ -794,28 +804,30 @@ class Runner:
                 self._next_id += 1
                 return snapshot
             key = (kind, subject, topic_id)
-            claimed = [item["run"] for item in self._queue]
-            if self._starting is not None:
-                claimed.append(self._starting["run"])
+            waiting = self._waiting_locked()
+            claimed = [item["run"] for item in waiting]
             if self._run is not None and self._run["status"] == "running":
                 claimed.append(self._run)
             if any((r["kind"], r["subject"], r["topic_id"]) == key for r in claimed):
                 raise RunError("already_queued", "this chore is already working or waiting", 409)
-            if len(self._queue) + (self._starting is not None) >= QUEUE_MAX:
+            if len(waiting) >= QUEUE_MAX:
                 raise RunError("queue_full", f"{QUEUE_MAX} runs are already waiting", 409)
             run = _new_run(self._next_id, kind, subject, topic_id, provider.selection.model_dump())
             self._next_id += 1
-            self._queue.append({"run": run, "prepare": prepare, "selection": selection})
+            self._queue.append({"run": run, "prepare": prepare, "selection": provider.selection})
             self._publish_queue_locked()
             return _copy(run)
 
     def remove(self, run_id: int) -> bool:
         """Take a waiting item off the queue; the working run is ended with `stop` instead."""
         with self._lock:
-            item = next((i for i in self._queue if i["run"]["id"] == run_id), None)
+            item = next((i for i in self._waiting_locked() if i["run"]["id"] == run_id), None)
             if item is None:
                 return False
-            self._queue.remove(item)
+            if item is self._starting:
+                item["cancelled"] = True
+            else:
+                self._queue.remove(item)
             self._publish_queue_locked()
             self._close_stream_if_idle_locked()
             return True
@@ -832,33 +844,44 @@ class Runner:
                     return
                 item = self._starting = self._queue.popleft()
             run = item["run"]
+            prepared: tuple[ResolvedProvider, str] | Exception
             try:
-                provider = resolve_provider(item["selection"])
-                prompt = item["prepare"]()
-                with self._lock:
+                prepared = resolve_provider(item["selection"]), item["prepare"]()
+            except Exception as exc:  # noqa: BLE001 - handle the failure under the lock
+                prepared = exc
+            with self._lock:
+                if self._closed:
                     self._starting = None
-                    if self._closed:
-                        return
+                    return
+                if item.get("cancelled"):
+                    self._starting = None
+                    self._close_stream_if_idle_locked()
+                    continue
+                # Keep the reservation through spawn or failure, then publish the new state.
+                try:
+                    if isinstance(prepared, Exception):
+                        raise prepared
+                    provider, prompt = prepared
                     snapshot = self._spawn_locked(
                         run["id"], run["kind"], run["subject"], run["topic_id"], prompt, provider
                     )
+                except Exception as exc:  # noqa: BLE001 - a broken item must not stall the queue
+                    # Restrict unhandled errors to a fixed detail on paired devices.
+                    fault = (
+                        exc
+                        if isinstance(exc, RunError)
+                        else RunError("start_failed", "the run could not start", 500)
+                    )
+                    error = {"reason": fault.reason, "detail": fault.detail}
+                    self._recent.appendleft({**run, "status": "failed", "error": error})
+                    self._starting = None
+                    self._publish_queue_locked()
+                    self._close_stream_if_idle_locked()
+                else:
+                    self._starting = None
                     self._publish_locked("snapshot", snapshot)
                     self._publish_queue_locked()
                     return
-            except RunError as e:
-                fault = e
-            except Exception:  # noqa: BLE001 - a check that breaks fails its item, never stalls the queue
-                # A fixed detail: recent reaches every paired device, and the text of an
-                # exception can carry local paths.
-                fault = RunError("start_failed", "the run could not start", 500)
-            with self._lock:
-                self._starting = None
-                if self._closed:
-                    return
-                error = {"reason": fault.reason, "detail": fault.detail}
-                self._recent.appendleft({**run, "status": "failed", "error": error})
-                self._publish_queue_locked()
-                self._close_stream_if_idle_locked()
 
     def _spawn_locked(
         self,
@@ -1053,11 +1076,12 @@ class Runner:
         finally:
             self._advance()  # a broken tail never stalls the queue
 
-    def stop(self) -> dict | None:
-        """Stop the working run, if any; what the gates already stored stays, and the next
-        waiting item starts once its process has exited."""
+    def stop(self, expected: tuple[int, str] | None = None) -> dict | None:
+        """Stop the matching run, or the current run during shutdown."""
         with self._lock:
             run, proc = self._run, self._proc
+            if expected is not None and (run is None or (run["id"], run["started_at"]) != expected):
+                return None
             live = self._live_locked()
         if run is not None and proc is not None and live:
             self._end(proc, run, "stopped")

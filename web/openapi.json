@@ -1182,7 +1182,7 @@
         "type": "object"
       },
       "RunsInfoResponse": {
-        "description": "Host availability and active run snapshot returned by GET /api/runs.",
+        "description": "Host availability, run state, queue and recent outcomes returned by GET /api/runs.",
         "properties": {
           "available": {
             "title": "Available",
@@ -1938,9 +1938,9 @@
           "content": {
             "application/json": {
               "schema": {
-                "description": "Strict request body for POST /api/runs/stop (empty JSON object allowed).",
+                "description": "JSON object for page actions with no request fields.",
                 "properties": {},
-                "title": "StopRunRequest",
+                "title": "EmptyRequest",
                 "type": "object"
               }
             }
@@ -2049,9 +2049,9 @@
           "content": {
             "application/json": {
               "schema": {
-                "description": "Strict request body for POST /api/runs/stop (empty JSON object allowed).",
+                "description": "JSON object for page actions with no request fields.",
                 "properties": {},
-                "title": "StopRunRequest",
+                "title": "EmptyRequest",
                 "type": "object"
               }
             }
@@ -2328,8 +2328,22 @@
           "content": {
             "application/json": {
               "schema": {
-                "description": "Strict request body for POST /api/runs/stop (empty JSON object allowed).",
-                "properties": {},
+                "additionalProperties": false,
+                "description": "Strict request body for stopping the displayed run.",
+                "properties": {
+                  "id": {
+                    "title": "Id",
+                    "type": "integer"
+                  },
+                  "started_at": {
+                    "title": "Started At",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "started_at"
+                ],
                 "title": "StopRunRequest",
                 "type": "object"
               }

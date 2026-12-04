@@ -777,7 +777,7 @@ export interface components {
     };
     /**
      * RunsInfoResponse
-     * @description Host availability and active run snapshot returned by GET /api/runs.
+     * @description Host availability, run state, queue and recent outcomes returned by GET /api/runs.
      */
     RunsInfoResponse: {
       /** Available */
@@ -1534,7 +1534,12 @@ export interface operations {
     };
     requestBody: {
       content: {
-        "application/json": Record<string, never>;
+        "application/json": {
+          /** Id */
+          id: number;
+          /** Started At */
+          started_at: string;
+        };
       };
     };
     responses: {

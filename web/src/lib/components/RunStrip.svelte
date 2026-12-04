@@ -23,10 +23,13 @@
 
   let { store = runStore, class: className = "" }: Props = $props();
 
-  const activeRun = $derived(store.watchedRun);
+  const activeRun = $derived(store.dismissed ? null : store.watchedRun);
   const working = $derived(activeRun ? activeRun.status === "running" : store.starting);
+  const showRecent = $derived(!store.dismissed && store.recent.length > 0);
   const visible = $derived(
-    store.queue.length > 0 || (!store.dismissed && Boolean(activeRun || store.starting || store.message)),
+    store.queue.length > 0 ||
+      showRecent ||
+      (!store.dismissed && Boolean(activeRun || store.starting || store.message)),
   );
   const heading = $derived(
     activeRun
@@ -93,15 +96,16 @@
 
       <div class="flex items-center gap-2">
         {#if activeRun && working}
+          {@const requested = activeRun}
           <Button
             variant="outline"
             size="sm"
             disabled={store.stopping}
-            onclick={() => void store.stop()}
+            onclick={() => void store.stop(requested)}
           >
             {store.stopping ? "Stopping…" : "Stop"}
           </Button>
-        {:else if !working}
+        {:else if !working && !store.dismissed}
           {#if activeRun?.kind === "map" && (activeRun.map_written || activeRun.error?.reason === "map_already_exists")}
             <Button variant="outline" size="sm" href={pageURL(activeRun.subject)}>Open topic map</Button>
           {/if}
@@ -161,7 +165,7 @@
       </details>
     {/if}
 
-    {#if store.recent.length > 0}
+    {#if showRecent}
       <div class="mt-3">
         <h3 class="text-[11px] font-medium tracking-[0.08em] text-subtle-foreground uppercase">Recent</h3>
         <ol class="recent mt-1 space-y-1.5 text-[13px]">

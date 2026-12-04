@@ -22,6 +22,8 @@ import { authStore } from "./auth.svelte";
 export const MAX_STREAM_CHARS = 2000;
 export const MAX_STEPS = 50;
 export const MAX_STREAM_RETRIES = 2;
+const IDLE_POLL_MS = 3000;
+type RunIdentity = Pick<RunSnapshot, "id" | "started_at">;
 
 export function outcomeText(run: RunSnapshot): string {
   if (run.status === "done") {
@@ -50,7 +52,7 @@ export function createRunStore(qc: QueryClient = queryClient) {
   let run = $state<RunSnapshot | null>(null);
   let watched = $state<number | null>(null);
   let starting = $state(false);
-  let stopping = $state(false);
+  let stoppingRun = $state.raw<RunIdentity | null>(null);
   let message = $state<string | null>(null);
   let dismissed = $state(false);
   let queue = $state<RunSnapshot[]>([]);
@@ -63,6 +65,12 @@ export function createRunStore(qc: QueryClient = queryClient) {
   let endedRunId: number | null = null;
   let streamErrors = 0;
   let stateSeq = 0;
+  let runRevision = 0;
+  let queueRevision = 0;
+  let sessionSeq = 0;
+  let startTail: Promise<RunSnapshot | null> | null = null;
+  let idlePoll: ReturnType<typeof setInterval> | null = null;
+  let wakeEnabled = true;
 
   function closeStream(): void {
     if (source) {
@@ -71,14 +79,8 @@ export function createRunStore(qc: QueryClient = queryClient) {
     }
   }
 
-  // The server ends the stream once nothing works or waits; closing first avoids a reconnect.
-  function closeStreamIfIdle(): void {
-    if (!working && queue.length === 0) {
-      closeStream();
-    }
-  }
-
   function setQueue(info: { queue?: RunSnapshot[]; recent?: RunSnapshot[] }): void {
+    queueRevision += 1;
     queue = info.queue ?? [];
     recent = info.recent ?? [];
   }
@@ -111,19 +113,12 @@ export function createRunStore(qc: QueryClient = queryClient) {
     }
   }
 
-  // A stream frame or a stop response never closes the stream: the server ends it once nothing
-  // works or waits, and that end (an error event) reconciles through GET /api/runs.
-  function applySettled(settled: RunSnapshot, keepStream = false): void {
-    // A late answer about an earlier run never replaces the run the queue started since.
-    if (!(run && run.id !== settled.id && run.status === "running")) {
-      run = settled;
-    }
+  function applySettled(settled: RunSnapshot): void {
+    runRevision += 1;
+    run = settled;
     if (watched === null || watched === settled.id) {
       watched = settled.id;
-      message = outcomeText(settled);
-    }
-    if (!keepStream) {
-      closeStreamIfIdle();
+      if (!dismissed) message = outcomeText(settled);
     }
     notifyEnd(settled.id, settled.subject);
     if (settled.kind === "map") {
@@ -131,42 +126,48 @@ export function createRunStore(qc: QueryClient = queryClient) {
     }
   }
 
-  function openStream(): void {
+  function openStream(idleProbe = false): void {
     closeStream();
     const es = createEventStream("/api/runs/stream");
     if (!es) {
       return;
     }
     source = es;
+    let awaitingQueueBaseline = true;
+    let idleBaseline = false;
 
     es.addEventListener("snapshot", (ev: MessageEvent<string>) => {
       if (source !== es) {
         return;
       }
+      idleBaseline = false;
       const snap = parseEventJSON<RunSnapshot | null>(ev.data);
       if (snap === null) {
-        if (watched !== null) {
+        if (ev.data.trim() === "null") {
+          runRevision += 1;
           run = null;
-          closeStream();
-          message = "Lost track of the run — the page server restarted.";
-          notifyEnd(watched);
-          return;
         }
-        run = null;
-        closeStreamIfIdle();
         return;
       }
+      runRevision += 1;
+      const sameRun = run?.id === snap.id && run.started_at === snap.started_at;
+      if (run?.id === snap.id && !sameRun) {
+        endedRunId = null;
+        watched = null;
+      }
       if (snap.status !== "running") {
-        if (snap.id === endedRunId) {
+        if (snap.id === endedRunId || (sameRun && watched === null && !working)) {
           run = snap;
-          closeStreamIfIdle();
         } else {
           applySettled(snap);
         }
         return;
       }
       run = snap;
-      queue = queue.filter((r) => r.id !== snap.id);
+      if (queue.some((r) => r.id === snap.id)) {
+        queueRevision += 1;
+        queue = queue.filter((r) => r.id !== snap.id);
+      }
       if (watched !== snap.id) {
         // The next queued run started: follow it.
         watched = snap.id;
@@ -184,6 +185,18 @@ export function createRunStore(qc: QueryClient = queryClient) {
         return;
       }
       setQueue(data);
+      idleBaseline = idleProbe && awaitingQueueBaseline && !working && queue.length === 0;
+      if (awaitingQueueBaseline && !working && watched !== null && endedRunId !== watched) {
+        const outcome = recent.find((item) => item.id === watched);
+        if (outcome) {
+          applySettled(outcome);
+        } else {
+          message = "Lost track of the run — the page server restarted.";
+          notifyEnd(watched);
+          watched = null;
+        }
+      }
+      awaitingQueueBaseline = false;
     });
 
     es.addEventListener("phase", (ev: MessageEvent<string>) => {
@@ -195,6 +208,7 @@ export function createRunStore(qc: QueryClient = queryClient) {
         return;
       }
       streamErrors = 0;
+      runRevision += 1;
       run = {
         ...run,
         phase: data.phase,
@@ -211,6 +225,7 @@ export function createRunStore(qc: QueryClient = queryClient) {
         return;
       }
       streamErrors = 0;
+      runRevision += 1;
       const nextThought = data.reset
         ? data.text.slice(-MAX_STREAM_CHARS)
         : (run.thought + data.text).slice(-MAX_STREAM_CHARS);
@@ -230,6 +245,7 @@ export function createRunStore(qc: QueryClient = queryClient) {
         return;
       }
       streamErrors = 0;
+      runRevision += 1;
       run = {
         ...run,
         steps: [...run.steps, data.step].slice(-MAX_STEPS),
@@ -246,19 +262,20 @@ export function createRunStore(qc: QueryClient = queryClient) {
       }
       const snap = parseEventJSON<RunSnapshot>(ev.data);
       if (!snap) {
-        closeStream();
         return;
       }
       streamErrors = 0;
-      applySettled(snap, true);
+      applySettled(snap);
     });
 
     es.onerror = () => {
       if (source !== es) {
         return;
       }
-      streamErrors += 1;
       closeStream();
+      // An idle probe's baseline is complete. Its expected EOF needs no discovery request.
+      if (idleBaseline) return;
+      streamErrors += 1;
       void reconcileAfterStreamError();
     };
   }
@@ -273,19 +290,21 @@ export function createRunStore(qc: QueryClient = queryClient) {
   }
 
   async function reconcileAfterStreamError(): Promise<void> {
-    const seq = stateSeq;
+    const seq = ++stateSeq;
+    const runAtRequest = runRevision;
+    const queueAtRequest = queueRevision;
     let info: RunsInfo;
     try {
       info = unwrap(await apiClient.GET("/api/runs"));
     } catch {
-      if (seq !== stateSeq) {
+      if (seq !== stateSeq || runAtRequest !== runRevision || queueAtRequest !== queueRevision) {
         return;
       }
       run = null;
       message = "Lost the page server — reload the page when it is back.";
       return;
     }
-    if (seq !== stateSeq) {
+    if (seq !== stateSeq || runAtRequest !== runRevision || queueAtRequest !== queueRevision) {
       return;
     }
     available = info.available;
@@ -293,6 +312,7 @@ export function createRunStore(qc: QueryClient = queryClient) {
     reason = info.reason;
     target = info.target;
     setQueue(info);
+    runRevision += 1;
     const current = info.run;
     if (current && current.status === "running") {
       run = current;
@@ -329,12 +349,16 @@ export function createRunStore(qc: QueryClient = queryClient) {
 
   async function attach(options?: { fromWake?: boolean }): Promise<RunsInfo | null> {
     const seq = ++stateSeq;
+    const runAtRequest = runRevision;
+    const queueAtRequest = queueRevision;
     let info: RunsInfo;
     try {
       info = unwrap(await apiClient.GET("/api/runs"));
     } catch {
       if (
         seq === stateSeq &&
+        runAtRequest === runRevision &&
+        queueAtRequest === queueRevision &&
         options?.fromWake &&
         (run?.status === "running" || (watched !== null && endedRunId !== watched))
       ) {
@@ -349,16 +373,20 @@ export function createRunStore(qc: QueryClient = queryClient) {
     if (seq !== stateSeq) {
       return info;
     }
+    available = info.available;
+    providers = info.providers ?? [];
+    reason = info.reason;
+    target = info.target;
+    if (runAtRequest !== runRevision || queueAtRequest !== queueRevision) {
+      if (options?.fromWake) void qc.invalidateQueries({ queryKey: queryKeys.allSubjects() });
+      return info;
+    }
     if (options?.fromWake) {
       streamErrors = 0;
     }
     if (message?.startsWith("Lost ")) {
       message = null;
     }
-    available = info.available;
-    providers = info.providers ?? [];
-    reason = info.reason;
-    target = info.target;
     setQueue(info);
     const incoming = info.run;
     let invalidatedAllSubjects = false;
@@ -381,6 +409,7 @@ export function createRunStore(qc: QueryClient = queryClient) {
     ) {
       return info;
     } else if (incoming && incoming.status === "running") {
+      runRevision += 1;
       run = incoming;
       dismissed = false;
       if (watched !== incoming.id || !source || options?.fromWake) {
@@ -394,17 +423,20 @@ export function createRunStore(qc: QueryClient = queryClient) {
       if (outcome) {
         applySettled(outcome);
       } else {
+        runRevision += 1;
         run = incoming;
-        closeStream();
         message = "Lost track of the run — the page server restarted.";
         notifyEnd(watched);
         watched = null;
         invalidatedAllSubjects = true;
       }
     } else {
+      runRevision += 1;
       run = incoming;
     }
-    if (queue.length > 0 && !source) {
+    if (options?.fromWake && !working && queue.length === 0) {
+      closeStream();
+    } else if (queue.length > 0 && !source) {
       openStream();
     }
     if (options?.fromWake && !invalidatedAllSubjects) {
@@ -413,16 +445,37 @@ export function createRunStore(qc: QueryClient = queryClient) {
     return info;
   }
 
-  async function start(subject: string, body: StartRunBody): Promise<RunSnapshot | null> {
+  function start(subject: string, body: StartRunBody): Promise<RunSnapshot | null> {
+    const session = sessionSeq;
+    const send = () => postStart(subject, body, session);
+    starting = true;
+    const next = (startTail ? startTail.then(send, send) : send()).finally(() => {
+      if (startTail === next) {
+        startTail = null;
+        starting = false;
+      }
+    });
+    startTail = next;
+    return next;
+  }
+
+  async function postStart(
+    subject: string,
+    body: StartRunBody,
+    session: number,
+  ): Promise<RunSnapshot | null> {
+    if (session !== sessionSeq) {
+      return null;
+    }
     // A click while a run works queues behind it; the strip keeps following the working run.
     // The last outcome stays until a run actually starts.
     if (!working) {
-      stateSeq += 1;
       watched = null;
       dismissed = false;
     }
-    starting = true;
     startError = null;
+    const runAtRequest = runRevision;
+    const queueAtRequest = queueRevision;
     try {
       const started = unwrap(
         await apiClient.POST("/api/subjects/{subject}/runs", {
@@ -430,14 +483,33 @@ export function createRunStore(qc: QueryClient = queryClient) {
           body,
         }),
       );
+      if (session !== sessionSeq) {
+        return null;
+      }
       if (started.status === "queued") {
-        queue = [...queue.filter((r) => r.id !== started.id), started];
+        if (
+          queueAtRequest === queueRevision &&
+          run?.id !== started.id &&
+          !recent.some((r) => r.id === started.id) &&
+          !queue.some((r) => r.id === started.id)
+        ) {
+          queueRevision += 1;
+          queue = [...queue, started];
+        }
         if (!source) {
           openStream();
         }
         return started;
       }
-      stateSeq += 1;
+      if (runAtRequest !== runRevision) {
+        const alreadyObserved = run?.id === started.id && run.started_at === started.started_at;
+        if (!source || (!working && !alreadyObserved)) {
+          streamErrors = 0;
+          openStream();
+        }
+        return started;
+      }
+      runRevision += 1;
       endedRunId = null;
       streamErrors = 0;
       message = null;
@@ -451,6 +523,9 @@ export function createRunStore(qc: QueryClient = queryClient) {
       }
       return started;
     } catch (err) {
+      if (session !== sessionSeq) {
+        return null;
+      }
       const detail = err instanceof Error ? err.message : "unknown error";
       message = "Could not start: " + detail;
       if (err instanceof ApiError) {
@@ -462,36 +537,47 @@ export function createRunStore(qc: QueryClient = queryClient) {
         if (err.status === 409) await attach();
       }
       return null;
-    } finally {
-      starting = false;
     }
   }
 
   async function remove(id: number): Promise<void> {
+    const session = sessionSeq;
     try {
-      const res = unwrap(await apiClient.POST("/api/runs/queue/remove", { body: { id } }));
-      queue = res.queue;
+      unwrap(await apiClient.POST("/api/runs/queue/remove", { body: { id } }));
+      if (session === sessionSeq) {
+        queueRevision += 1;
+        queue = queue.filter((item) => item.id !== id);
+      }
     } catch (err) {
+      if (session !== sessionSeq) return;
       const detail = err instanceof Error ? err.message : "unknown error";
       message = "Could not remove: " + detail;
     }
   }
 
-  async function stop(): Promise<void> {
-    if (stopping) {
+  async function stop(requested: RunIdentity): Promise<void> {
+    const { id, started_at } = requested;
+    const matches = (candidate: RunIdentity | null) =>
+      candidate?.id === id && candidate.started_at === started_at;
+    if (!matches(watchedRun) || !working || matches(stoppingRun)) {
       return;
     }
-    stopping = true;
+    const session = sessionSeq;
+    const stillCurrent = () => session === sessionSeq && matches(watchedRun) && working;
+    stoppingRun = requested;
     try {
-      const res = unwrap(await apiClient.POST("/api/runs/stop", { body: {} }));
-      if (res.run && res.run.status !== "running") {
-        applySettled(res.run, true);
+      const { run: stopped } = unwrap(
+        await apiClient.POST("/api/runs/stop", { body: { id, started_at } }),
+      );
+      if (stillCurrent() && stopped && matches(stopped) && stopped.status !== "running") {
+        applySettled(stopped);
       }
     } catch (err) {
+      if (!stillCurrent()) return;
       const detail = err instanceof Error ? err.message : "unknown error";
       message = "Could not stop: " + detail;
     } finally {
-      stopping = false;
+      if (stoppingRun === requested) stoppingRun = null;
     }
   }
 
@@ -502,12 +588,42 @@ export function createRunStore(qc: QueryClient = queryClient) {
 
   function disconnect(): void {
     stateSeq += 1;
+    sessionSeq += 1;
+    wakeEnabled = false;
+    startTail = null;
+    starting = false;
+    stoppingRun = null;
+    if (idlePoll !== null) {
+      clearInterval(idlePoll);
+      idlePoll = null;
+    }
     closeStream();
+  }
+
+  function observe(): () => void {
+    wakeEnabled = true;
+    let initializing = true;
+    void attach().finally(() => {
+      initializing = false;
+    });
+    idlePoll = setInterval(() => {
+      if (
+        authStore.ready &&
+        authStore.paired &&
+        !source &&
+        !starting &&
+        !initializing &&
+        document.visibilityState === "visible"
+      ) {
+        openStream(true);
+      }
+    }, IDLE_POLL_MS);
+    return disconnect;
   }
 
   function onWake(): void {
     // Check authStore lazily to avoid top-level circular ESM access with auth.svelte.ts.
-    if (!authStore.ready || !authStore.paired) {
+    if (!wakeEnabled || !authStore.ready || !authStore.paired) {
       return;
     }
     void attach({ fromWake: true });
@@ -527,7 +643,7 @@ export function createRunStore(qc: QueryClient = queryClient) {
   }
 
   function destroy(): void {
-    closeStream();
+    disconnect();
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", onVisibilityChange);
     }
@@ -565,7 +681,11 @@ export function createRunStore(qc: QueryClient = queryClient) {
       return starting;
     },
     get stopping() {
-      return stopping;
+      return (
+        stoppingRun !== null &&
+        stoppingRun.id === watchedRun?.id &&
+        stoppingRun.started_at === watchedRun.started_at
+      );
     },
     get message() {
       return message;
@@ -584,6 +704,7 @@ export function createRunStore(qc: QueryClient = queryClient) {
       return dismissed;
     },
     attach,
+    observe,
     start,
     stop,
     remove,

@@ -302,6 +302,32 @@ describe("RunStrip text-only safety and status output", () => {
     void unmount(instance);
   });
 
+  it("shows Recent on a fresh idle attach and keeps the strip dismissed after another probe", async () => {
+    const store = createRunStore();
+    const done = makeSnapshot({ id: 79, status: "done", phase: null, summary: "Stored 3." });
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ run: done, recent: [done] }),
+    ) as typeof fetch;
+    const instance = mount(RunStrip, { target: container, props: { store } });
+    try {
+      await store.attach();
+      flushSync();
+      expect(container.querySelector("ol.recent li")?.textContent).toContain("Stored 3.");
+      const dismiss = container.querySelector("button");
+      expect(dismiss?.textContent?.trim()).toBe("Dismiss");
+      dismiss?.click();
+      flushSync();
+      expect(container.querySelector("section")).toBeNull();
+
+      await store.attach();
+      flushSync();
+      expect(container.querySelector("section")).toBeNull();
+    } finally {
+      store.destroy();
+      await unmount(instance);
+    }
+  });
+
   it("hides Dismiss while starting and disables Stop while stopping", async () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     const store = createRunStore();
@@ -346,7 +372,7 @@ describe("RunStrip text-only safety and status output", () => {
     expect(stopBtn?.textContent?.trim()).toBe("Stop");
     expect(stopBtn?.disabled).toBe(false);
 
-    const stopPromise = store.stop();
+    const stopPromise = store.stop(makeSnapshot({ id: 78 }));
     flushSync();
     expect(stopBtn?.disabled).toBe(true);
     expect(stopBtn?.textContent?.trim()).toBe("Stopping…");

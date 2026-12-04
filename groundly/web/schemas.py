@@ -327,7 +327,7 @@ class RunSnapshot(BaseModel):
 
 
 class RunsInfoResponse(BaseModel):
-    """Host availability and active run snapshot returned by GET /api/runs."""
+    """Host availability, run state, queue and recent outcomes returned by GET /api/runs."""
 
     available: bool
     providers: list[ProviderInfo]
@@ -336,6 +336,12 @@ class RunsInfoResponse(BaseModel):
     run: RunSnapshot | None
     queue: list[RunSnapshot]
     recent: list[RunSnapshot]
+
+
+class EmptyRequest(BaseModel):
+    """JSON object for page actions with no request fields."""
+
+    model_config = ConfigDict(strict=True)
 
 
 class StartRunRequest(BaseModel):
@@ -357,9 +363,12 @@ class StartRunRequest(BaseModel):
 
 
 class StopRunRequest(BaseModel):
-    """Strict request body for POST /api/runs/stop (empty JSON object allowed)."""
+    """Strict request body for stopping the displayed run."""
 
-    model_config = ConfigDict(strict=True)
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    id: SqliteId
+    started_at: str
 
 
 class StopRunResponse(BaseModel):
