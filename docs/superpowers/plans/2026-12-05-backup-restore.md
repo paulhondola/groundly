@@ -41,6 +41,7 @@
 
 **Files:**
 - Modify: `groundly/core/config.py` (new `BackupSettings`, `Settings.backup`, string rendering, `_EXPECTED[str]`)
+- Modify: `tests/conftest.py` (add a `home` fixture: sets `GROUNDLY_HOME` to `tmp_path/"home"`, creates it, returns it)
 - Test: `tests/core/test_config.py`
 
 **Interfaces:**
@@ -131,9 +132,9 @@ def test_unsafe_entry_names_each_case():
     - `{dest} holds other files and no backup.json — choose an empty folder or an existing Groundly backup`
     - the missing-parent message from Review Focus 1
   - `run_backup(dest: Path, *, replace_foreign: bool = False, on_course: Callable[[str], None] | None = None) -> BackupResult`. `BackupResult` is a dataclass with `written: list[str]`, `unchanged: list[str]` and `removed: list[str]`.
-  - `STATE_PATH = groundly_home()/"backup-state.json"` (read at call time, not import time), `record_state(**fields) -> None`, `read_state() -> dict`. Fields: `finished_at`, `ok: bool`, `error: str | None`, `blocked_machine: str | None`, `dir: str`.
+  - `state_path() -> Path` (`groundly_home()/"backup-state.json"`), `record_state(**fields) -> None`, `read_state() -> dict` (`{}` when absent or unreadable). Fields: `finished_at`, `ok: bool`, `error: str | None`, `blocked_machine: str | None`, `dir: str`.
 
-- [ ] **Step 1: Write failing tests** (seed courses with `init_subject` + the `_seed` helper pattern from `tests/core/test_bundle.py`; move `_seed` into `tests/conftest.py` as `seed_course` and import it in both)
+- [ ] **Step 1: Write failing tests** (seed courses with `init_subject` + the `_seed` helper pattern from `tests/core/test_bundle.py`; move `_seed` into `tests/conftest.py` as `seed_course` and import it in both; add a `two_homes` fixture returning `(home_a, home_b)` plus a `use(home)` helper that sets `GROUNDLY_HOME`)
 
 ```python
 def test_backup_writes_allowlist_only(home, tmp_path):
@@ -198,8 +199,8 @@ def test_backup_while_store_is_open_is_consistent(home, tmp_path)  # an open wri
     - declared size over the free space of `groundly_home()`: `backup needs {n} free, {m} available`;
     - a folder source holding a symlink anywhere: refused.
   - `CoursePreview` dataclass: `name: str`, `status: Literal["new", "exists"]`, `bytes: int`, `tests: int | None` (None when `check_progress` refuses), `pin_matches: bool`.
-  - `inspect(source: Source) -> list[CoursePreview]`. Read-only: no SQLite file in the source is opened except through `check_progress`'s immutable URI. Course names must pass `validate_subject_name`, or the preview is left out and named in a `problems` list. `inspect` returns `(previews, problems)`.
-  - `restore(source: Source, courses: list[str], *, replace: set[str], restore_config: bool, reembed: Callable[[Path], None] | None, on_course: Callable[[str, str], None] | None = None) -> RestoreResult`. `RestoreResult` holds `restored: list[str]`, `skipped: dict[str, str]` and `failed: dict[str, str]` (name → cause). The whole call holds `machine_lock()`. A course named in neither `courses` nor `replace` that already exists → skipped with `already here — choose replace to overwrite`.
+  - `inspect(source: Source) -> tuple[list[CoursePreview], list[str]]`: the previews and the problems. Read-only: no SQLite file in the source is opened except through `check_progress`'s immutable URI (the manifest is read as JSON for `pin_matches`). A course name that fails `validate_subject_name` is left out of the previews and named in the problems.
+  - `restore(source: Source, courses: list[str], *, replace: set[str], restore_config: bool, reembed: Callable[[Path], None] | None, on_course: Callable[[str, str], None] | None = None) -> RestoreResult`. `RestoreResult` holds `restored: list[str]`, `skipped: dict[str, str]` and `failed: dict[str, str]` (name → cause). The whole call holds `machine_lock()`. `courses` is every name to restore. A name in `courses` that already exists here and is not in `replace` is skipped with `already here — choose replace to overwrite`.
 
 - [ ] **Step 1: Write failing tests** (build sources with Task 3's `run_backup` into a temp home, then switch `GROUNDLY_HOME` to a fresh home)
 
