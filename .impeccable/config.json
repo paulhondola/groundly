@@ -1,0 +1,30 @@
+{
+  "buildPath": "comp",
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "geist",
+        "createdAt": "2026-12-04T19:08:57.955Z",
+        "reason": "project choice: Geist self-hosted with OFL licence in web/src/app.css since reskin bc55ba6"
+      },
+      {
+        "rule": "overused-font",
+        "value": "geist mono",
+        "createdAt": "2026-12-04T19:08:57.971Z",
+        "reason": "project choice: Geist Mono self-hosted beside Geist in web/src/app.css since bc55ba6"
+      },
+      {
+        "rule": "gradient-text",
+        "value": "*",
+        "files": [
+          "groundly/web/static/page.css"
+        ],
+        "createdAt": "2026-12-04T19:08:57.988Z",
+        "reason": "the .shimmer working-state text in web/src/app.css (bc55ba6), a loading indicator with a reduced-motion fallback, not decoration"
+      }
+    ]
+  }
+}
