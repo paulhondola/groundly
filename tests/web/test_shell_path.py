@@ -75,3 +75,40 @@ def test_shell_is_read_once_unless_refreshed(tmp_path, monkeypatch):
     assert len(counter.read_text().splitlines()) == 1
     shell_path.agent_path(refresh=True)
     assert len(counter.read_text().splitlines()) == 2
+
+
+def _gone(pid: int, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_a_background_job_holding_stdout_neither_delays_nor_loses_the_path(tmp_path, monkeypatch):
+    pid_file = tmp_path / "job.pid"
+    fake_shell(
+        tmp_path,
+        RUN_C.format(path="/opt/x/bin") + f'/bin/sleep 30 &\necho $! > "{pid_file}"\n',
+        monkeypatch,
+    )
+    start = time.monotonic()
+    assert shell_path.login_shell_path(timeout=2.0) == "/opt/x/bin"
+    assert time.monotonic() - start < 1.5
+    assert _gone(int(pid_file.read_text()))  # the shell's session is ended with it
+
+
+def test_a_shell_that_times_out_takes_its_jobs_with_it(tmp_path, monkeypatch):
+    pid_file = tmp_path / "job.pid"
+    fake_shell(tmp_path, f'sleep 30 &\necho $! > "{pid_file}"\nwait\n', monkeypatch)
+    assert shell_path.login_shell_path(timeout=0.5) == ""
+    assert _gone(int(pid_file.read_text()))
+
+
+def test_relative_login_shell_entries_are_dropped(tmp_path, monkeypatch):
+    fake_shell(tmp_path, RUN_C.format(path=".:bin:/c:./tools"), monkeypatch)
+    monkeypatch.setenv("PATH", "/a")
+    assert shell_path.agent_path() == "/a:/c"

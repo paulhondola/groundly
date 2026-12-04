@@ -99,20 +99,35 @@ def thread_params(
     servers: list[str],
     cwd: Path | str,
 ) -> dict:
-    """`thread/start`: ephemeral, read-only, asks before acting, Groundly's server only."""
+    """`thread/start`: ephemeral, read-only, asks Groundly (never Codex's own reviewer) before
+    acting, Groundly's server only, and no student `notify` program at turn end."""
     mcp_servers: dict = {name: {"enabled": False} for name in servers}
     mcp_servers[PAGE_SERVER] = page_server(kind, mcp_url, map_subject)
     params = {
         "ephemeral": True,
         "sandbox": "read-only",
         "approvalPolicy": "untrusted",
+        "approvalsReviewer": "user",
         "cwd": str(cwd),
         "developerInstructions": Path(_skill_path(kind)).read_text(encoding="utf-8"),
-        "config": {"web_search": "disabled", "mcp_servers": mcp_servers},
+        "config": {"web_search": "disabled", "notify": [], "mcp_servers": mcp_servers},
     }
     if selection.model is not None:
         params["model"] = selection.model
     return params
+
+
+def check_applied(result: dict) -> None:
+    """Raises unless `thread/start`'s result echoes the isolation Groundly asked for."""
+    sandbox = _dict(result.get("sandbox"))
+    applied = (
+        ("approvalPolicy", result.get("approvalPolicy") == "untrusted"),
+        ("approvalsReviewer", result.get("approvalsReviewer") == "user"),
+        ("sandbox", sandbox.get("type") == "readOnly" and sandbox.get("networkAccess") is False),
+    )
+    for what, ok in applied:
+        if not ok:
+            raise RunFault("isolation_failed", f"Codex did not apply {what}: {result.get(what)}")
 
 
 def turn_params(thread_id: str, prompt: str, selection: RunSelection) -> dict:
@@ -290,6 +305,10 @@ class CodexTurn:
             return self._item(item, method == "item/completed") if isinstance(item, dict) else []
         if method == "hook/started":
             raise self._fail("Codex ran a hook")
+        if method == "mcpServer/startupStatus/updated":
+            name = params.get("name")
+            if name != PAGE_SERVER:
+                raise self._fail(f"the run started another MCP server: {name}")
         if method == "turn/completed":
             return self._result(params)
         return []
@@ -350,6 +369,7 @@ def events(
         thread_id = _dict(_dict(thread).get("thread")).get("id")
         if not isinstance(thread_id, str):
             raise RunFault("host_error", "Codex did not report the run's thread")
+        check_applied(_dict(thread))
 
         deadline = time.monotonic() + SERVER_READY_TIMEOUT_S
         while True:

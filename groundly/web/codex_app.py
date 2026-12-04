@@ -13,13 +13,16 @@ from importlib.metadata import version
 
 from groundly.web.schemas import ModelInfo
 
-# Everything a page run does not need is off; `code_mode_host` stays on.
+# Everything a page run does not need is off; `code_mode_host` stays on. `guardian_approval` is
+# Codex's own approval reviewer: Groundly answers every approval. An unknown name makes
+# app-server exit, so this lists only features the supported Codex knows.
 _DISABLED = [
     "apps",
     "browser_use",
     "browser_use_external",
     "computer_use",
     "goals",
+    "guardian_approval",
     "hooks",
     "image_generation",
     "in_app_browser",

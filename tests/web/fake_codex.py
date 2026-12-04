@@ -2,7 +2,8 @@
 
 FAKE_CODEX_CONFIG names a JSON file with version, models, mcp_servers, startup (notifications
 sent after `thread/start`), steps (played after `turn/start`), preamble, silent,
-model_list_error, config_read_error and turn_start_error; FAKE_CODEX_CALLS is a JSONL file
+model_list_error, config_read_error, turn_start_error and thread_start (fields merged over the
+applied settings `thread/start` echoes); FAKE_CODEX_CALLS is a JSONL file
 every launch and every received message is recorded to."""
 
 import json
@@ -85,7 +86,13 @@ while True:
         "initialize": {"userAgent": "fake"},
         "model/list": {"data": config["models"], "nextCursor": None},
         "config/read": {"config": {"mcp_servers": config.get("mcp_servers", {})}, "origins": {}},
-        "thread/start": {"thread": {"id": "T1"}},
+        "thread/start": {
+            "thread": {"id": "T1"},
+            "approvalPolicy": "untrusted",
+            "approvalsReviewer": "user",
+            "sandbox": {"type": "readOnly", "networkAccess": False},
+            **config.get("thread_start", {}),
+        },
         "turn/start": {"turn": {"id": "U1"}},
     }.get(method, {})
     send({"id": mid, "result": result})

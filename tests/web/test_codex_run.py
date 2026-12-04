@@ -1,5 +1,6 @@
 """The Codex run protocol: launch options, the approval gate and event translation (no process)."""
 
+import os
 import sys
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from groundly.web.codex_run import (
     PAGE_SERVER,
     CodexTurn,
     RunFault,
+    check_applied,
     configured_servers,
     page_server,
     thread_params,
@@ -22,8 +24,17 @@ MAP_BARE = sorted(t.removeprefix("mcp__groundly__") for t in runs.MAP_TOOLS)
 NULL = RunSelection(provider="codex")
 
 
+def _only_env(monkeypatch, **values):
+    """The process environment holds no HF_* or GROUNDLY_* variable but `values`."""
+    for name in list(os.environ):
+        if name.startswith(("HF_", "GROUNDLY_")):
+            monkeypatch.delenv(name)
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+
+
 def test_thread_params_disable_every_configured_server_and_add_groundly_page(tmp_path, monkeypatch):
-    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path / "home"))
+    _only_env(monkeypatch, GROUNDLY_HOME=str(tmp_path / "home"))
     params = thread_params("write", NULL, None, None, ["codegraph", "groundly"], tmp_path)
     assert params["config"]["mcp_servers"] == {
         "codegraph": {"enabled": False},
@@ -38,6 +49,9 @@ def test_thread_params_disable_every_configured_server_and_add_groundly_page(tmp
     assert params["ephemeral"] is True
     assert params["sandbox"] == "read-only"
     assert params["approvalPolicy"] == "untrusted"
+    # Groundly answers every approval, never Codex's own reviewer; no student notify program runs.
+    assert params["approvalsReviewer"] == "user"
+    assert params["config"]["notify"] == []
     assert params["cwd"] == str(tmp_path)
     assert params["config"]["web_search"] == "disabled"
     assert params["developerInstructions"] == Path(runs._skill_path("write")).read_text()
@@ -337,6 +351,52 @@ def test_startup_status():
         turn.startup(_startup("railway", "starting"))
     assert err.value.reason == "isolation_failed"
     assert "railway" in err.value.detail
+
+
+def test_another_server_starting_mid_turn_is_a_fault():
+    turn = CodexTurn("write")
+    assert turn.startup(_startup("groundly_page", "ready")) is True
+    with pytest.raises(RunFault) as err:
+        turn.feed(_startup("railway", "starting"))
+    assert err.value.reason == "isolation_failed"
+    assert err.value.detail == "the run started another MCP server: railway"
+
+
+APPLIED = {
+    "thread": {"id": "T1"},
+    "approvalPolicy": "untrusted",
+    "approvalsReviewer": "user",
+    "sandbox": {"type": "readOnly", "networkAccess": False},
+}
+
+
+def test_applied_settings_that_match_pass():
+    assert check_applied(APPLIED) is None
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "detail"),
+    [
+        ("approvalPolicy", "never", "Codex did not apply approvalPolicy: never"),
+        ("approvalPolicy", None, "Codex did not apply approvalPolicy: None"),
+        ("approvalsReviewer", "auto_review", "Codex did not apply approvalsReviewer: auto_review"),
+        (
+            "sandbox",
+            {"type": "workspaceWrite", "networkAccess": False},
+            "Codex did not apply sandbox: {'type': 'workspaceWrite', 'networkAccess': False}",
+        ),
+        (
+            "sandbox",
+            {"type": "readOnly", "networkAccess": True},
+            "Codex did not apply sandbox: {'type': 'readOnly', 'networkAccess': True}",
+        ),
+        ("sandbox", {"type": "readOnly"}, "Codex did not apply sandbox: {'type': 'readOnly'}"),
+    ],
+)
+def test_settings_codex_did_not_apply_end_the_run(field, value, detail):
+    with pytest.raises(RunFault) as err:
+        check_applied({**APPLIED, field: value})
+    assert (err.value.reason, err.value.detail) == ("isolation_failed", detail)
 
 
 def _delta(text, item="m1", method="item/agentMessage/delta"):

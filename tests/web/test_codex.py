@@ -166,6 +166,9 @@ def test_model_catalog_launches_with_the_disabled_features(fake_codex):
     (launch,) = fake_codex.launches()
     assert launch["launch"][1:] == list(codex_app.APP_SERVER_ARGS)
     assert codex_app.APP_SERVER_ARGS[:3] == ("app-server", "--disable", "apps")
+    # Codex's own approval reviewer is off: Groundly answers every approval.
+    disabled = codex_app.APP_SERVER_ARGS[2::2]
+    assert len(disabled) == 18 and "guardian_approval" in disabled
 
 
 # --- the Runner drives a Codex run ------------------------------------------------------------
@@ -272,6 +275,18 @@ def test_another_server_starting_ends_the_run(fake_codex):
     run = wait_until_ended(runner.view)
     assert (run["status"], run["error"]["reason"]) == ("failed", "isolation_failed")
     assert "railway" in run["error"]["detail"]
+    assert "turn/start" not in _methods(fake_codex)
+
+
+def test_settings_codex_did_not_apply_end_the_run_before_any_turn(fake_codex):
+    fake_codex._set(thread_start={"approvalsReviewer": "auto_review"})
+    runner = runs.Runner()
+    _start_codex(runner)
+    run = wait_until_ended(runner.view)
+    assert run["error"] == {
+        "reason": "isolation_failed",
+        "detail": "Codex did not apply approvalsReviewer: auto_review",
+    }
     assert "turn/start" not in _methods(fake_codex)
 
 
