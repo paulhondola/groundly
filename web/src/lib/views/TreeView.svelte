@@ -2,6 +2,8 @@
   import { createQuery } from "@tanstack/svelte-query";
   import CircleCheck from "@lucide/svelte/icons/circle-check";
   import Search from "@lucide/svelte/icons/search";
+  import Share2 from "@lucide/svelte/icons/share-2";
+  import { Dialog } from "bits-ui";
   import X from "@lucide/svelte/icons/x";
   import { tick } from "svelte";
   import { type TopicNode, apiClient, pageURL, testQuery, unwrap } from "../api/client";
@@ -10,11 +12,13 @@
   import MasteryRing from "../components/MasteryRing.svelte";
   import SourceItem from "../components/SourceItem.svelte";
   import StatusDot from "../components/StatusDot.svelte";
-  import Button from "../components/ui/Button.svelte";
+  import Button, { buttonVariants } from "../components/ui/Button.svelte";
   import Card from "../components/ui/Card.svelte";
   import Select from "../components/ui/Select.svelte";
   import CopyField from "../components/CopyField.svelte";
   import RunAction from "../components/RunAction.svelte";
+  import RunStrip from "../components/RunStrip.svelte";
+  import ShareCard from "../components/ShareCard.svelte";
   import { cn } from "../components/ui/utils";
   import { runStore } from "../run.svelte";
   import { dateTime } from "../time";
@@ -165,40 +169,39 @@
       <h1 class="text-[32px] leading-tight font-semibold tracking-[-0.02em] break-words text-foreground">
         {title || subject}
       </h1>
-      {#if title}
+      {#if title && title !== subject}
         <p class="font-mono text-xs text-subtle-foreground">{subject}</p>
-      {/if}
-      {#if tree.length > 0}
-        <div class="flex flex-wrap items-center gap-4 text-[13px] text-muted-foreground">
-          <span class="flex items-center gap-1.5">
-            <StatusDot state="mastered" />Mastered
-          </span>
-          <span class="flex items-center gap-1.5">
-            <StatusDot state="in_progress" />Learning
-          </span>
-          <span class="flex items-center gap-1.5"><StatusDot state="not_started" />Not tested</span>
-        </div>
       {/if}
     </div>
 
-    <div class="flex w-full flex-wrap gap-2 sm:w-auto">
-      {#if tree.length > 0}
-        <label
-          class="flex h-10 min-w-0 basis-full items-center gap-2 rounded-[10px] border border-input bg-card px-3 focus-within:ring-2 focus-within:ring-ring sm:w-72 sm:basis-auto"
-        >
-          <Search size={16} class="shrink-0 text-subtle-foreground" aria-hidden="true" />
-          <input
-            type="search"
-            bind:value={query}
-            aria-label="Filter topics"
-            placeholder="Filter topics or summaries"
-            class="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-subtle-foreground focus:outline-none"
-          />
-        </label>
-      {/if}
-      <Button variant="outline" size="lg" href={"/connections?subject=" + encodeURIComponent(subject)}>
-        Share
-      </Button>
+    <div class="flex flex-wrap gap-2">
+      <Dialog.Root>
+        <Dialog.Trigger class={buttonVariants({ variant: "outline", size: "lg" })}>
+          <Share2 size={16} aria-hidden="true" />Share
+        </Dialog.Trigger>
+        <Dialog.Portal>
+          <Dialog.Overlay class="fixed inset-0 z-50 bg-black/50" />
+          <Dialog.Content
+            class="fixed top-1/2 left-1/2 z-50 max-h-[calc(100vh-2rem)] w-[28rem] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[14px] border border-border bg-card p-6 text-card-foreground shadow-xl focus:outline-none"
+          >
+            <div class="mb-5 flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <Dialog.Title class="text-lg font-semibold text-foreground">Share this course</Dialog.Title>
+                <Dialog.Description class="text-sm break-words text-muted-foreground">
+                  {title || subject}
+                </Dialog.Description>
+              </div>
+              <Dialog.Close
+                class={buttonVariants({ variant: "ghost", size: "icon" }) + " shrink-0 text-muted-foreground"}
+                aria-label="Close"
+              >
+                <X size={16} aria-hidden="true" />
+              </Dialog.Close>
+            </div>
+            <ShareCard {subject} />
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
       {#if hasAnyQuestions}
         <Button size="lg" href={pageURL(subject, "/test?n=10")} class="primary">
           Test the whole course
@@ -206,6 +209,8 @@
       {/if}
     </div>
   </div>
+
+  <RunStrip />
 
   {#if treeQuery.isPending}
     <p class="text-sm text-muted-foreground">Loading topic map…</p>
@@ -230,14 +235,33 @@
       </p>
     </Card>
   {:else}
-    {#if query.trim() !== ""}
-      <p class="-mt-3 text-xs text-muted-foreground">
-        Showing {visibleTree.length} of {tree.length} topics
-      </p>
-    {/if}
-
     <div class="layout flex flex-wrap items-start gap-6">
       <div class="min-w-0 flex-[999_1_560px] space-y-3">
+        <!-- The filter and the legend act on the topics, so they sit on top of them. -->
+        <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
+          <label
+            class="flex h-10 min-w-0 flex-[1_1_16rem] items-center gap-2 rounded-[10px] border border-input bg-card px-3 focus-within:ring-2 focus-within:ring-ring sm:max-w-sm"
+          >
+            <Search size={16} class="shrink-0 text-subtle-foreground" aria-hidden="true" />
+            <input
+              type="search"
+              bind:value={query}
+              aria-label="Filter topics"
+              placeholder="Filter topics or summaries"
+              class="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-subtle-foreground focus:outline-none"
+            />
+          </label>
+          <div class="flex flex-wrap items-center gap-4 text-[13px] text-muted-foreground">
+            <span class="flex items-center gap-1.5"><StatusDot state="mastered" />Mastered</span>
+            <span class="flex items-center gap-1.5"><StatusDot state="in_progress" />Learning</span>
+            <span class="flex items-center gap-1.5"><StatusDot state="not_started" />Not tested</span>
+          </div>
+        </div>
+        {#if query.trim() !== ""}
+          <p class="text-xs text-muted-foreground">
+            Showing {visibleTree.length} of {tree.length} topics
+          </p>
+        {/if}
         {#if visibleTree.length === 0}
           <Card class="p-6 text-sm text-muted-foreground">
             No topics match "{query.trim()}".

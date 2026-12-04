@@ -9,8 +9,8 @@
   import Moon from "@lucide/svelte/icons/moon";
   import Sun from "@lucide/svelte/icons/sun";
   import Brand from "./lib/components/Brand.svelte";
-  import HostPill from "./lib/components/HostPill.svelte";
-  import RunStrip from "./lib/components/RunStrip.svelte";
+  import DevicesButton from "./lib/components/DevicesButton.svelte";
+  import StatusPill from "./lib/components/StatusPill.svelte";
   import Button from "./lib/components/ui/Button.svelte";
   import Card from "./lib/components/ui/Card.svelte";
   import { isActive, parsePositiveInt, route } from "./lib/router";
@@ -27,9 +27,6 @@
   });
 
   const breadcrumb = $derived.by(() => {
-    if (isActive("/connections")) {
-      return { subject: null, page: "Connections" as const };
-    }
     const subject = route.params.subject || null;
     if (!subject) {
       return null;
@@ -65,8 +62,8 @@
 <QueryClientProvider client={queryClient}>
   <div class="min-h-screen bg-background text-foreground">
     <header class="sticky top-0 z-30 border-b border-border/70 bg-background/90 backdrop-blur">
-      <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
-        <div class="flex min-w-0 flex-wrap items-center gap-2.5">
+      <div class="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-4 sm:px-6">
+        <div class="flex min-w-0 items-center gap-2.5">
           <Brand />
           {#if authStore.ready && authStore.paired && breadcrumb}
             <nav aria-label="Breadcrumb" class="flex min-w-0 items-center gap-2.5 text-sm">
@@ -89,19 +86,12 @@
           {/if}
         </div>
 
-        <div class="flex min-w-0 flex-wrap items-center gap-2">
+        <div class="flex shrink-0 items-center gap-2">
           {#if authStore.ready && authStore.paired}
-            <HostPill />
+            <StatusPill />
           {/if}
           {#if showDevices}
-            <Button variant="outline" href="/connections">
-              Devices
-              {#if authStore.pairedDevices > 0}
-                <span class="rounded-md bg-secondary px-1.5 font-mono text-xs text-muted-foreground">
-                  {authStore.pairedDevices}
-                </span>
-              {/if}
-            </Button>
+            <DevicesButton />
           {/if}
           <Button
             variant="outline"
@@ -141,7 +131,6 @@
           </Card>
         {/if}
       {:else}
-        <RunStrip />
         <Router />
       {/if}
     </main>

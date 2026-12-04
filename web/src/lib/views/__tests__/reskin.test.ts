@@ -14,10 +14,9 @@ vi.hoisted(() => {
 
 import type { DrawTestResponse, TreeResponse } from "../../api/client";
 import { hostLine } from "../../activity.svelte";
-import { authStore } from "../../auth.svelte";
 import ShareCard from "../../components/ShareCard.svelte";
+import StatusPanel from "../../components/StatusPanel.svelte";
 import { ago, dateTime, formatBytes } from "../../time";
-import ConnectionsView from "../ConnectionsView.svelte";
 import TestView from "../TestView.svelte";
 import QueryHarness from "./QueryHarness.svelte";
 import { loadTest, storageKey } from "../test-session";
@@ -231,7 +230,7 @@ describe("ShareCard", () => {
 
     const instance = mount(QueryHarness, {
       target: container,
-      props: { client: client(), component: ShareCard, props: { initial: "pm" } },
+      props: { client: client(), component: ShareCard, props: { subject: "pm" } },
     });
     await vi.waitFor(() => expect(container.textContent).toContain("5.0 MB before compression"));
 
@@ -264,7 +263,7 @@ describe("ShareCard", () => {
   });
 });
 
-describe("ConnectionsView", () => {
+describe("StatusPanel", () => {
   it("renders activity strings as text and falls back quietly when activity fails", async () => {
     const xss = "<img src=x onerror=alert(1)>";
     let activityStatus = 200;
@@ -274,6 +273,24 @@ describe("ConnectionsView", () => {
         if (activityStatus !== 200) return json({ error: "internal" }, activityStatus);
         return json({
           hosts: [
+            {
+              client: "codex-mcp-client",
+              transport: "stdio",
+              started_at: "2026-11-26T09:00:00Z",
+              last_call_at: null,
+              subject: null,
+              orb: "listening",
+              last_done_at: null,
+            },
+            {
+              client: "codex-mcp-client",
+              transport: "stdio",
+              started_at: "2026-11-26T09:30:00Z",
+              last_call_at: null,
+              subject: null,
+              orb: "listening",
+              last_done_at: null,
+            },
             {
               client: xss,
               transport: "stdio",
@@ -307,9 +324,13 @@ describe("ConnectionsView", () => {
     const qc = client();
     const instance = mount(QueryHarness, {
       target: container,
-      props: { client: qc, component: ConnectionsView },
+      props: { client: qc, component: StatusPanel },
     });
     await vi.waitFor(() => expect(container.textContent).toContain("Indexing pm"));
+    const hosts = [...container.querySelectorAll("ul.hosts li")].map((li) =>
+      li.textContent?.replace(/\s+/g, " ").trim(),
+    );
+    expect(hosts).toEqual(["codex-mcp-client ×2 listening", xss + " reading · apd"]);
     expect(container.textContent).toContain(xss + ".pdf");
     expect(container.textContent).toContain("Wrote 3 questions · " + xss);
     expect(container.querySelector("img")).toBeNull();
@@ -323,37 +344,5 @@ describe("ConnectionsView", () => {
       expect(container.textContent).toContain("Activity is not available right now."),
     );
     void unmount(instance);
-  });
-
-  it("hides the devices card from a paired Tailscale device and never asks for /api/remote", async () => {
-    const paths: string[] = [];
-    globalThis.fetch = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
-      const path = pathOf(input);
-      paths.push(path);
-      if (path === "/api/auth") {
-        return json({
-          access: "tailscale",
-          paired: true,
-          tailscale_enabled: true,
-          paired_devices: 1,
-        });
-      }
-      if (path === "/api/activity") return json({ hosts: [], indexing: [], recent: [] });
-      if (path === "/api/subjects") return json([]);
-      return json({});
-    }) as unknown as typeof fetch;
-    authStore.resetForTests();
-    await authStore.bootstrap();
-    expect(authStore.access).toBe("tailscale");
-
-    const instance = mount(QueryHarness, {
-      target: container,
-      props: { client: client(), component: ConnectionsView },
-    });
-    await vi.waitFor(() => expect(container.textContent).toContain("No host connected"));
-    expect(container.textContent).not.toContain("Study on another device");
-    expect(paths).not.toContain("/api/remote");
-    void unmount(instance);
-    authStore.resetForTests();
   });
 });
