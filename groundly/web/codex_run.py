@@ -19,6 +19,7 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
+from groundly.core.paths import groundly_home
 from groundly.web.codex_app import AppServer, AppServerError
 from groundly.web.run_flows import _TOOLS, _skill_path, mcp_config
 from groundly.web.schemas import RunSelection
@@ -64,7 +65,12 @@ def page_server(kind: str, mcp_url: str | None, map_subject: str | None) -> dict
     if "url" in server:
         out = {"url": server["url"], "http_headers": server["headers"]}
     else:
-        out = {"command": server["command"], "args": server["args"]}
+        # Codex filters a stdio server's environment, so the page's own home is passed explicitly.
+        out = {
+            "command": server["command"],
+            "args": server["args"],
+            "env": {"GROUNDLY_HOME": str(groundly_home())},
+        }
     out["enabled_tools"] = sorted(allowed_tools(kind))
     return out
 

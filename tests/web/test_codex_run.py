@@ -22,7 +22,8 @@ MAP_BARE = sorted(t.removeprefix("mcp__groundly__") for t in runs.MAP_TOOLS)
 NULL = RunSelection(provider="codex")
 
 
-def test_thread_params_disable_every_configured_server_and_add_groundly_page(tmp_path):
+def test_thread_params_disable_every_configured_server_and_add_groundly_page(tmp_path, monkeypatch):
+    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path / "home"))
     params = thread_params("write", NULL, None, None, ["codegraph", "groundly"], tmp_path)
     assert params["config"]["mcp_servers"] == {
         "codegraph": {"enabled": False},
@@ -30,6 +31,7 @@ def test_thread_params_disable_every_configured_server_and_add_groundly_page(tmp
         "groundly_page": {
             "command": sys.executable,
             "args": ["-P", "-m", "groundly", "mcp"],
+            "env": {"GROUNDLY_HOME": str(tmp_path / "home")},
             "enabled_tools": WRITE_BARE,
         },
     }
@@ -51,8 +53,11 @@ def test_page_server_under_start_is_http_with_the_page_run_header():
     }
 
 
-def test_map_page_server_is_the_subject_scoped_stdio():
+def test_map_page_server_is_the_subject_scoped_stdio(tmp_path, monkeypatch):
+    # Codex filters a stdio server's environment, so the page's home is passed explicitly.
+    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path))
     server = page_server("map", "http://127.0.0.1:8765/mcp", "apd")
+    assert server["env"] == {"GROUNDLY_HOME": str(tmp_path)}
     assert server["command"] == sys.executable
     assert server["args"][-2:] == ["--page-map-subject", "apd"]
     assert server["enabled_tools"] == MAP_BARE
