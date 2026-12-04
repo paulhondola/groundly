@@ -2,7 +2,10 @@ import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { createRunStore } from "../../run.svelte";
 import type { RunSnapshot } from "../../api/client";
+import { QueryClient } from "@tanstack/svelte-query";
+import QueryHarness from "../../views/__tests__/QueryHarness.svelte";
 import RunStrip from "../RunStrip.svelte";
+import StatusPanel from "../StatusPanel.svelte";
 import SourceItem from "../SourceItem.svelte";
 import Orb from "../orb/Orb.svelte";
 import { frame, geometry, orbModeForHosts } from "../orb/orb";
@@ -251,15 +254,19 @@ describe("RunStrip text-only safety and status output", () => {
     void unmount(instance);
   });
 
-  it("lists recent outcomes newest first, as text only", async () => {
+  it("lists recent outcomes newest first in the status panel, as text only", async () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     const store = createRunStore();
-    globalThis.fetch = vi
-      .fn()
-      .mockResolvedValueOnce(
-        jsonResponse(makeSnapshot({ id: 80, kind: "map", subject: "A", topic_id: null }), 202),
-      ) as unknown as typeof fetch;
-    const instance = mount(RunStrip, { target: container, props: { store } });
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) =>
+      String(input instanceof Request ? input.url : input).includes("/api/activity")
+        ? jsonResponse({ hosts: [], indexing: [], recent: [] })
+        : jsonResponse(makeSnapshot({ id: 80, kind: "map", subject: "A", topic_id: null }), 202),
+    ) as unknown as typeof fetch;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const instance = mount(QueryHarness, {
+      target: container,
+      props: { client, component: StatusPanel, props: { store } },
+    });
     flushSync();
 
     await store.start("A", { kind: "map" });
@@ -302,7 +309,7 @@ describe("RunStrip text-only safety and status output", () => {
     void unmount(instance);
   });
 
-  it("shows Recent on a fresh idle attach and keeps the strip dismissed after another probe", async () => {
+  it("stays hidden on a fresh idle attach: past runs belong to the status pill", async () => {
     const store = createRunStore();
     const done = makeSnapshot({ id: 79, status: "done", phase: null, summary: "Stored 3." });
     globalThis.fetch = vi.fn(async () =>
@@ -312,15 +319,7 @@ describe("RunStrip text-only safety and status output", () => {
     try {
       await store.attach();
       flushSync();
-      expect(container.querySelector("ol.recent li")?.textContent).toContain("Stored 3.");
-      const dismiss = container.querySelector("button");
-      expect(dismiss?.textContent?.trim()).toBe("Dismiss");
-      dismiss?.click();
-      flushSync();
-      expect(container.querySelector("section")).toBeNull();
-
-      await store.attach();
-      flushSync();
+      expect(store.recent).toHaveLength(1);
       expect(container.querySelector("section")).toBeNull();
     } finally {
       store.destroy();

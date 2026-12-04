@@ -5,6 +5,7 @@
   import MasteryBadge from "../components/MasteryBadge.svelte";
   import CopyField from "../components/CopyField.svelte";
   import RunAction from "../components/RunAction.svelte";
+  import RunStrip from "../components/RunStrip.svelte";
   import SourceItem from "../components/SourceItem.svelte";
   import Badge, { type BadgeVariant } from "../components/ui/Badge.svelte";
   import Card from "../components/ui/Card.svelte";
@@ -109,6 +110,8 @@
       <p class="text-sm text-muted-foreground">{scopeTitle} · {dateTime(result.submitted_at)}</p>
     {/if}
   </div>
+
+  <RunStrip />
 
   {#if loading}
     <p class="text-sm text-muted-foreground">Loading results…</p>

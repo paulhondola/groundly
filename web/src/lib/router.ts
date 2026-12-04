@@ -3,7 +3,6 @@ import { createRouter } from "sv-router";
 import AttemptResultRoute from "./routes/AttemptResultRoute.svelte";
 import SubjectTestRoute from "./routes/SubjectTestRoute.svelte";
 import SubjectTreeRoute from "./routes/SubjectTreeRoute.svelte";
-import ConnectionsView from "./views/ConnectionsView.svelte";
 import NotFoundView from "./views/NotFoundView.svelte";
 import SubjectsView from "./views/SubjectsView.svelte";
 
@@ -79,7 +78,7 @@ let redirectHome: (() => Promise<unknown>) | null = null;
 const router = createRouter({
   "/": SubjectsView,
   "/pair": SubjectsView,
-  "/connections": ConnectionsView,
+  "/connections": SubjectsView,
   "/s/:subject": SubjectTreeRoute,
   "/s/:subject/test": SubjectTestRoute,
   "/s/:subject/attempts/:id": AttemptResultRoute,
@@ -89,7 +88,8 @@ const router = createRouter({
       if (isMaterialPath(context.pathname)) {
         return false;
       }
-      if (context.pathname === "/pair" && redirectHome) {
+      // /connections links land home: hosts and runs are in the status pill, devices in the header, sharing on the topic map.
+      if ((context.pathname === "/pair" || context.pathname === "/connections") && redirectHome) {
         throw redirectHome();
       }
     },

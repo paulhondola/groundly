@@ -12,6 +12,7 @@
   import CopyField from "../components/CopyField.svelte";
   import MasteryRing from "../components/MasteryRing.svelte";
   import RunAction from "../components/RunAction.svelte";
+  import RunStrip from "../components/RunStrip.svelte";
   import Orb from "../components/orb/Orb.svelte";
   import Button from "../components/ui/Button.svelte";
   import Card from "../components/ui/Card.svelte";
@@ -111,6 +112,8 @@
       </label>
     {/if}
   </div>
+
+  <RunStrip />
 
   {#if subjectsQuery.isPending}
     <p class="text-sm text-muted-foreground">Loading subjects…</p>

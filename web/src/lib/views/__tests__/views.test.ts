@@ -496,6 +496,7 @@ describe("SubjectsView", () => {
             status: "done",
             summary: "Topic map created.",
             map_written: true,
+            steps: [],
           },
           202,
         );
@@ -569,6 +570,7 @@ describe("SubjectsView", () => {
       topic_id: null,
       started_at: "2026-12-04T09:00:00Z",
       selection: { provider: "claude" },
+      steps: [],
     });
     const first = map(42, "first", "queued");
     const second = map(43, "second", "queued");

@@ -158,7 +158,7 @@ describe("authStore", () => {
   });
 
   it.each(["unpair", "unmount"] as const)(
-    "discovers remote work from the idle Connections page and stops polling after %s",
+    "discovers remote work from an idle page and stops polling after %s",
     async (finish) => {
       vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
       vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
@@ -182,7 +182,8 @@ describe("authStore", () => {
         fetchMock.mock.calls.filter(([request]) => requestPathname(request) === "/api/runs");
       const streams = () =>
         MockEventSource.instances.filter((instance) => instance.url === "/api/runs/stream");
-      await navigate("/connections");
+      // A page that starts no run of its own: only the idle stream check finds remote work.
+      await navigate("/no-such-page" as "/");
       const container = document.createElement("div");
       document.body.appendChild(container);
       const app = mount(App, { target: container });
@@ -479,7 +480,7 @@ describe("authStore", () => {
 
     try {
       await vi.waitFor(() => {
-        expect(container.textContent).toContain("Devices");
+        expect(container.querySelector('[aria-label="Devices: 0 paired"]')).not.toBeNull();
       });
       expect(container.textContent).toContain("No subjects yet.");
     } finally {
@@ -530,7 +531,7 @@ describe("authStore", () => {
       await vi.waitFor(() => {
         expect(container2.textContent).toContain("No subjects yet.");
       });
-      expect(container2.textContent).not.toContain("Devices");
+      expect(container2.querySelector('[aria-label^="Devices"]')).toBeNull();
 
       subjectsStatus = 401;
       await apiClient.GET("/api/subjects");
@@ -547,12 +548,15 @@ describe("authStore", () => {
     }
   });
 
-  it("redirects /pair to / when the paired router is active", async () => {
-    vi.spyOn(window, "scrollTo").mockImplementation(() => {});
-    await navigate("/pair");
-    expect(route.pathname).toBe("/");
-    expect(window.location.pathname).toBe("/");
-  });
+  it.each(["/pair", "/connections"] as const)(
+    "redirects %s to / when the paired router is active",
+    async (path) => {
+      vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+      await navigate(path);
+      expect(route.pathname).toBe("/");
+      expect(window.location.pathname).toBe("/");
+    },
+  );
 
   it("ignores non-/api/pair 401 responses while authStore.ready is false", async () => {
     globalThis.fetch = vi

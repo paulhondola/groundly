@@ -1,9 +1,8 @@
 <script lang="ts">
-  import { createRunStore, outcomeText, runStore } from "../run.svelte";
-  import { type RunSnapshot, type TreeResponse, pageURL } from "../api/client";
-  import { queryClient, queryKeys } from "../api/queries";
-  import { findTopicById } from "../views/tree-filter";
+  import { createRunStore, runStore } from "../run.svelte";
+  import { pageURL } from "../api/client";
   import { selectionLabel } from "../run-selection.svelte";
+  import { KIND_WORDS } from "../run-words";
   import Check from "@lucide/svelte/icons/check";
   import Orb from "./orb/Orb.svelte";
   import { orbModeForRun, phaseLabelFor } from "./orb/orb-state";
@@ -15,22 +14,12 @@
     class?: string;
   }
 
-  const KIND_WORDS = {
-    write: "Writing questions",
-    grade: "Grading written answers",
-    map: "Creating a topic map",
-  } as const;
-
   let { store = runStore, class: className = "" }: Props = $props();
 
   const activeRun = $derived(store.dismissed ? null : store.watchedRun);
   const working = $derived(activeRun ? activeRun.status === "running" : store.starting);
-  const showRecent = $derived(!store.dismissed && store.recent.length > 0);
-  const visible = $derived(
-    store.queue.length > 0 ||
-      showRecent ||
-      (!store.dismissed && Boolean(activeRun || store.starting || store.message)),
-  );
+  // The strip is this page's run and its outcome; the queue and past runs live in the status pill.
+  const visible = $derived(!store.dismissed && Boolean(activeRun || store.starting || store.message));
   const heading = $derived(
     activeRun
       ? KIND_WORDS[activeRun.kind] + " · " + activeRun.subject
@@ -47,14 +36,6 @@
     activeRun?.thought_channel === "text" ? "Response" : "Thinking",
   );
   const recentSteps = $derived(activeRun ? activeRun.steps.slice(-6) : []);
-
-  // A write names its topic when this page has the tree cached; otherwise its subject alone.
-  function scopeOf(item: RunSnapshot): string {
-    if (item.kind !== "write") return item.subject;
-    const tree = queryClient.getQueryData<TreeResponse>(queryKeys.tree(item.subject))?.tree;
-    const topic = tree ? findTopicById(tree, item.topic_id) : null;
-    return item.subject + " · " + (topic ? topic.title : "topic " + item.topic_id);
-  }
 
   let thoughtBox = $state<HTMLPreElement | null>(null);
 
@@ -136,50 +117,6 @@
           </li>
         {/each}
       </ol>
-    {/if}
-
-    {#if store.queue.length > 0}
-      <details class="mt-3 rounded-xl border border-border">
-        <summary class="cursor-pointer px-3 py-2 text-sm font-medium text-foreground">
-          {store.queue.length} waiting
-        </summary>
-        <ol class="space-y-2 px-3 pb-3 text-[13px]">
-          {#each store.queue as item (item.id)}
-            {@const scope = scopeOf(item)}
-            <li class="flex items-center justify-between gap-3">
-              <div class="flex min-w-0 flex-col">
-                <span class="break-words text-foreground">{KIND_WORDS[item.kind] + " · " + scope}</span>
-                <span class="break-words text-xs text-muted-foreground">
-                  {selectionLabel(item.selection, store.providers.find((p) => p.id === item.selection.provider))}
-                </span>
-              </div>
-              <Button
-                size="sm"
-                variant="outline"
-                aria-label={"Remove " + KIND_WORDS[item.kind] + " · " + scope + " from the queue"}
-                onclick={() => void store.remove(item.id)}
-              >Remove</Button>
-            </li>
-          {/each}
-        </ol>
-      </details>
-    {/if}
-
-    {#if showRecent}
-      <!-- Finished runs stay one line until asked for: the strip sits above every page. -->
-      <details class="mt-3 rounded-xl border border-border">
-        <summary class="cursor-pointer px-3 py-2 text-sm font-medium text-foreground">
-          Recent · {store.recent.length}
-        </summary>
-        <ol class="recent space-y-1.5 px-3 pb-3 text-[13px]">
-          {#each store.recent as item (item.id)}
-            <li class="flex min-w-0 flex-col">
-              <span class="break-words text-foreground">{KIND_WORDS[item.kind] + " · " + scopeOf(item)}</span>
-              <span class="break-words text-xs text-muted-foreground">{outcomeText(item)}</span>
-            </li>
-          {/each}
-        </ol>
-      </details>
     {/if}
 
     <p

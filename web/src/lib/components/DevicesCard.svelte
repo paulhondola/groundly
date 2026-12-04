@@ -86,12 +86,9 @@
 <section
   bind:this={sectionEl}
   aria-labelledby="devices-heading"
-  class="flex flex-col gap-5 rounded-2xl border border-border bg-card p-6"
+  class="flex flex-col gap-4"
 >
-  <h2
-    id="devices-heading"
-    class="text-[13px] font-medium tracking-[0.08em] text-subtle-foreground uppercase"
-  >
+  <h2 id="devices-heading" class="text-sm font-medium text-foreground">
     Study on another device
   </h2>
 
