@@ -95,7 +95,7 @@ Criteria 1, 12, 13 and the end-to-end half of 11 are manual and recorded above. 
 16. A second verdict for the same answer and an unknown answer id are refused, and a call with one bad verdict records none.
 17. **End to end on Claude Code:** "write me ten questions on OpenMP reductions", then a test on the page, then "grade my test", with no other instruction.
 
-## Page chores (decisions 46 and 55)
+## Page chores (decisions 46, 55, 57)
 
 **Actor:** A student using the local or paired Groundly page. The serving machine runs the student's supported local CLI with its existing login. The integrations are Claude Code and Codex on macOS and Linux (decisions 55, 57).
 

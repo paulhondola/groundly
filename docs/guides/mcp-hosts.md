@@ -72,7 +72,7 @@ When `claude` or `codex` is on your PATH (macOS or Linux), the page does steps 5
 
 #### Codex runs (decision 57)
 
-A Codex run uses `codex app-server` (Codex 0.172.0 or newer) on your own `CODEX_HOME`. Seventeen Codex features are switched off for the run, among them the shell, file edits, web, plugins, apps, hooks and subagents. The thread is ephemeral, the sandbox read-only and the approval policy `untrusted`; web search is disabled and every MCP server you configured is disabled for the run. Groundly joins as a separate server named `groundly_page`, exposing only the flow's tools. Groundly answers every approval request: anything outside the flow's tools, or any other item that runs, ends the run `isolation_failed`. Antigravity (`agy`) is not offered.
+A Codex run uses `codex app-server` (Codex 0.172.0 or newer) on your own `CODEX_HOME`. Seventeen Codex features are switched off for the run: the shell, browser, computer use, image generation, plugins, apps, hooks and subagents, among others. File changes are not a feature to switch off: they ask first, Groundly refuses, and the sandbox is read-only. The thread is ephemeral and the approval policy `untrusted`; web search is disabled and every MCP server you configured is disabled for the run. Groundly joins as a separate server named `groundly_page`, exposing only the flow's tools. Groundly answers every approval request: anything outside the flow's tools, or any other item that runs, ends the run `isolation_failed`. The boundary is enforced while the run is in progress, not proved before it starts. Antigravity (`agy`) is not offered.
 
 ## Codex
 
