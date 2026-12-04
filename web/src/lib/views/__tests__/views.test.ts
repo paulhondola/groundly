@@ -551,6 +551,72 @@ describe("SubjectsView", () => {
     queryClient.removeQueries({ queryKey: queryKeys.subjects() });
   });
 
+  it("removes a waiting map from its subject card", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const qc = createTestQueryClient();
+    const subjects = ["active", "first", "second"].map((subject) => ({
+      subject,
+      title: subject + " course",
+      has_tree: false,
+      can_map: true,
+    }));
+    const map = (id: number, subject: string, status: "running" | "queued") => ({
+      id,
+      subject,
+      status,
+      kind: "map",
+      topic_id: null,
+      started_at: "2026-12-04T09:00:00Z",
+      selection: { provider: "claude" },
+    });
+    const first = map(42, "first", "queued");
+    const second = map(43, "second", "queued");
+    const removed: unknown[] = [];
+    globalThis.fetch = vi.fn(async (request: Request) => {
+      switch (requestPathname(request)) {
+        case "/api/subjects":
+          return jsonResponse(subjects);
+        case "/api/runs":
+          return jsonResponse({
+            available: true,
+            run: map(41, "active", "running"),
+            queue: [first, second],
+          });
+        case "/api/runs/queue/remove":
+          removed.push({ method: request.method, body: await request.json() });
+          return jsonResponse({ queue: [second] });
+        default:
+          return jsonResponse({ hosts: [], indexing: [], recent: [] });
+      }
+    }) as typeof fetch;
+    const instance = mount(QueryHarness, {
+      target: container,
+      props: { client: qc, component: SubjectsView, props: {} },
+    });
+    function cardButton(subject: string, text: string) {
+      const card = container.querySelector(`a[href="/s/${subject}"]`)?.closest("li");
+      return [...(card?.querySelectorAll("button") ?? [])].find(
+        (button) => button.textContent?.trim() === text,
+      );
+    }
+    try {
+      await vi.waitFor(() => expect(cardButton("first", "Waiting · 1st")?.disabled).toBe(true));
+      expect(cardButton("active", "Remove from queue")).toBeUndefined();
+      const remove = cardButton("first", "Remove from queue");
+      expect(remove?.getAttribute("aria-label")).toBe("Remove from queue for first course");
+      remove?.click();
+
+      await vi.waitFor(() => {
+        expect(cardButton("first", "Create topic map")?.disabled).toBe(false);
+        expect(cardButton("first", "Remove from queue")).toBeUndefined();
+        expect(cardButton("second", "Waiting · 1st")?.disabled).toBe(true);
+      });
+      expect(removed).toEqual([{ method: "POST", body: { id: 42 } }]);
+    } finally {
+      await unmount(instance);
+    }
+  });
+
   it("renders subjects from GET /api/subjects and caches them in QueryClient", async () => {
     const qc = createTestQueryClient();
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {

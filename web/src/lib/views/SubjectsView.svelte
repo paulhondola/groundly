@@ -8,6 +8,7 @@
   import MasteryRing from "../components/MasteryRing.svelte";
   import RunAction from "../components/RunAction.svelte";
   import Orb from "../components/orb/Orb.svelte";
+  import Button from "../components/ui/Button.svelte";
   import Card from "../components/ui/Card.svelte";
   import { runStore } from "../run.svelte";
   import { ago } from "../time";
@@ -181,6 +182,9 @@
         </h2>
         <ul class="grid grid-cols-1 gap-4 sm:grid-cols-[repeat(auto-fill,minmax(280px,1fr))]" role="list">
           {#each unmapped as s (s.subject)}
+            {@const queuedMap = runStore.queue.find((run) => run.kind === "map" && run.subject === s.subject)}
+            {@const isMapping = mapping.has(s.subject)}
+            {@const canLaunch = !s.error && !isMapping && s.can_map && runStore.available}
             <li
               class="flex h-full flex-col gap-4 rounded-[14px] border border-dashed border-ring/30 p-[22px]"
             >
@@ -191,9 +195,9 @@
                 >
                   {s.title || s.subject}
                 </a>
-                {#if mapping.has(s.subject)}
+                {#if isMapping}
                   <Orb mode="mapping" size={32} label="Building the topic map" />
-                {:else if typeof runStore.chorePosition("map", s.subject) === "number"}
+                {:else if queuedMap}
                   <span class="text-xs font-medium text-muted-foreground">Waiting</span>
                 {:else}
                   <span class="font-mono text-xs text-subtle-foreground">{s.subject}</span>
@@ -201,18 +205,32 @@
               </div>
               {#if s.error}
                 <p class="text-[13px] text-destructive" role="alert">{s.error}</p>
-              {:else if mapping.has(s.subject)}
+              {:else if isMapping}
                 <p class="shimmer text-[13px]">Grouping pages into topics…</p>
               {:else}
                 {@const failure = mapFailure(s.subject)}
                 {#if failure}
                   <p class="text-[13px] text-destructive">Last map failed: {failure}</p>
                 {/if}
-                {#if s.can_map && runStore.available}
-                  <RunAction subject={s.subject} kind="map" label="Create topic map" scopeLabel={s.title || s.subject} />
-                {:else if !s.can_map}
+                {#if !s.can_map}
                   <p class="text-xs text-muted-foreground">Index course materials to create a topic map.</p>
                 {/if}
+              {/if}
+              {#if canLaunch || queuedMap}
+                <div class="flex min-w-0 flex-wrap items-center gap-2">
+                  {#if canLaunch}
+                    <RunAction subject={s.subject} kind="map" label="Create topic map" scopeLabel={s.title || s.subject} />
+                  {/if}
+                  {#if queuedMap}
+                    <Button
+                      variant="outline"
+                      aria-label={"Remove from queue for " + (s.title || s.subject)}
+                      onclick={() => void runStore.remove(queuedMap.id)}
+                    >Remove from queue</Button>
+                  {/if}
+                </div>
+              {/if}
+              {#if !s.error && !isMapping}
                 <CopyField text={"Map my " + s.subject + " course."} label="Copy prompt" />
                 <span class="text-xs text-subtle-foreground">
                   Paste into your MCP host (needs <code class="font-mono">groundly skill install</code>)
