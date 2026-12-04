@@ -1032,6 +1032,171 @@ describe("createRunStore", () => {
       expect(store.queue).toEqual([keep]);
     });
 
+    it("a stop response for the old run that lands after the next run started keeps following the next", async () => {
+      const store = makeStore();
+      const es = await working(store);
+      const next = makeSnapshot({ id: 2, kind: "map", subject: "B", topic_id: null });
+      es.emit("queue", { queue: [{ ...next, status: "queued" }], recent: [] });
+      let resolveStop!: (res: Response) => void;
+      fetchMock.mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveStop = resolve;
+          }),
+      );
+
+      const stopping = store.stop();
+      await vi.waitFor(() => {
+        expect(resolveStop).toBeTypeOf("function");
+      });
+      const stopped = makeSnapshot({
+        id: 1,
+        kind: "map",
+        subject: "A",
+        topic_id: null,
+        status: "stopped",
+        phase: null,
+      });
+      es.emit("done", stopped);
+      es.emit("snapshot", next);
+      es.emit("queue", { queue: [], recent: [stopped] });
+      resolveStop(jsonResponse({ run: stopped }));
+      await stopping;
+
+      expect(store.run?.id).toBe(2);
+      expect(store.watched).toBe(2);
+      expect(store.working).toBe(true);
+      expect(es.closed).toBe(false);
+    });
+
+    it("a remove response with an empty queue leaves the stream open for the next run", async () => {
+      const store = makeStore();
+      const es = await working(store);
+      const next = makeSnapshot({ id: 2, kind: "map", subject: "B", topic_id: null });
+      es.emit("queue", {
+        queue: [
+          { ...next, status: "queued" },
+          makeSnapshot({ id: 3, kind: "map", subject: "C", topic_id: null, status: "queued" }),
+        ],
+        recent: [],
+      });
+      es.emit(
+        "done",
+        makeSnapshot({ id: 1, kind: "map", subject: "A", topic_id: null, status: "done" }),
+      );
+      fetchMock.mockResolvedValueOnce(jsonResponse({ queue: [] }));
+
+      await store.remove(3);
+
+      expect(es.closed).toBe(false);
+      es.emit("snapshot", next);
+      expect(store.watched).toBe(2);
+      expect(store.working).toBe(true);
+    });
+
+    it("on wake, a watched run the queue moved past shows its outcome from recent", async () => {
+      authStore.resetForTests({ ready: true });
+      const store = makeStore();
+      await working(store);
+      const outcome = makeSnapshot({
+        id: 1,
+        kind: "map",
+        subject: "A",
+        topic_id: null,
+        status: "done",
+        phase: null,
+        summary: "Mapped A.",
+      });
+      const later = makeSnapshot({
+        id: 2,
+        kind: "map",
+        subject: "B",
+        topic_id: null,
+        status: "failed",
+        phase: null,
+        error: { reason: "host_exit", detail: "claude exited with code 1" },
+      });
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse(runsInfo({ run: later, recent: [later, outcome] })),
+      );
+
+      await store.attach({ fromWake: true });
+
+      expect(store.message).toBe("Mapped A.");
+      expect(store.recent).toEqual([later, outcome]);
+    });
+
+    it("a stream end with a watched run the queue moved past shows its outcome from recent", async () => {
+      const store = makeStore();
+      const es = await working(store);
+      const outcome = makeSnapshot({
+        id: 1,
+        kind: "map",
+        subject: "A",
+        topic_id: null,
+        status: "stopped",
+        phase: null,
+      });
+      const later = makeSnapshot({
+        id: 2,
+        kind: "map",
+        subject: "B",
+        topic_id: null,
+        status: "done",
+        phase: null,
+        summary: "Mapped B.",
+      });
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse(runsInfo({ run: later, recent: [later, outcome] })),
+      );
+
+      es.triggerError();
+
+      await vi.waitFor(() => {
+        expect(store.message).toBe("Stopped. What was already stored stays.");
+      });
+    });
+
+    it("a click that queues keeps the last outcome, and a stream end does not announce it again", async () => {
+      const qc = createAppQueryClient();
+      const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+      const store = makeStore(qc);
+      const es = await working(store);
+      const settled = makeSnapshot({
+        id: 1,
+        kind: "map",
+        subject: "A",
+        topic_id: null,
+        status: "done",
+        phase: null,
+        summary: "Mapped A.",
+      });
+      es.emit("done", settled);
+      expect(store.message).toBe("Mapped A.");
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse(
+          makeSnapshot({ id: 2, kind: "map", subject: "B", topic_id: null, status: "queued" }),
+          202,
+        ),
+      );
+
+      await store.start("B", { kind: "map" });
+
+      expect(store.message).toBe("Mapped A.");
+      store.dismiss();
+      invalidateSpy.mockClear();
+      fetchMock.mockResolvedValueOnce(jsonResponse(runsInfo({ run: settled, recent: [settled] })));
+      es.triggerError();
+      await vi.waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(store.message).toBeNull();
+      expect(invalidateSpy).not.toHaveBeenCalled();
+    });
+
     it("attach shows a queue started elsewhere", async () => {
       const store = makeStore();
       const waiting = makeSnapshot({

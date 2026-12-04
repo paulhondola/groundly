@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { createRunStore, runStore } from "../run.svelte";
+  import { createRunStore, outcomeText, runStore } from "../run.svelte";
   import { type RunSnapshot, type TreeResponse, pageURL } from "../api/client";
   import { queryClient, queryKeys } from "../api/queries";
   import { findTopicById } from "../views/tree-filter";
@@ -159,6 +159,20 @@
           {/each}
         </ol>
       </details>
+    {/if}
+
+    {#if store.recent.length > 0}
+      <div class="mt-3">
+        <h3 class="text-[11px] font-medium tracking-[0.08em] text-subtle-foreground uppercase">Recent</h3>
+        <ol class="recent mt-1 space-y-1.5 text-[13px]">
+          {#each store.recent as item (item.id)}
+            <li class="flex min-w-0 flex-col">
+              <span class="break-words text-foreground">{KIND_WORDS[item.kind] + " · " + scopeOf(item)}</span>
+              <span class="break-words text-xs text-muted-foreground">{outcomeText(item)}</span>
+            </li>
+          {/each}
+        </ol>
+      </div>
     {/if}
 
     <p

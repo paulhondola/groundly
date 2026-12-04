@@ -111,15 +111,18 @@ export function createRunStore(qc: QueryClient = queryClient) {
     }
   }
 
-  // A stream frame never closes the stream: the server ends it once nothing works or waits, and
-  // that end (an error event) reconciles through GET /api/runs.
-  function applySettled(settled: RunSnapshot, fromStream = false): void {
-    run = settled;
+  // A stream frame or a stop response never closes the stream: the server ends it once nothing
+  // works or waits, and that end (an error event) reconciles through GET /api/runs.
+  function applySettled(settled: RunSnapshot, keepStream = false): void {
+    // A late answer about an earlier run never replaces the run the queue started since.
+    if (!(run && run.id !== settled.id && run.status === "running")) {
+      run = settled;
+    }
     if (watched === null || watched === settled.id) {
       watched = settled.id;
       message = outcomeText(settled);
     }
-    if (!fromStream) {
+    if (!keepStream) {
       closeStreamIfIdle();
     }
     notifyEnd(settled.id, settled.subject);
@@ -260,6 +263,15 @@ export function createRunStore(qc: QueryClient = queryClient) {
     };
   }
 
+  // The queue can move past the watched run while the page is away; its outcome then sits in
+  // `recent`. Only a watched id found in neither means the page server restarted.
+  function watchedOutcome(info: RunsInfo): RunSnapshot | undefined {
+    if (info.run && info.run.id === watched) {
+      return info.run;
+    }
+    return (info.recent ?? []).find((r) => r.id === watched);
+  }
+
   async function reconcileAfterStreamError(): Promise<void> {
     const seq = stateSeq;
     let info: RunsInfo;
@@ -293,13 +305,21 @@ export function createRunStore(qc: QueryClient = queryClient) {
       }
       return;
     }
-    if (current && (watched === null || current.id === watched)) {
-      applySettled(current);
+    if (watched === null) {
+      // Show a settled run only if this tab has not shown it already.
+      if (current && current.id !== endedRunId) {
+        applySettled(current);
+      } else {
+        run = current;
+      }
     } else {
-      run = current;
-      if (watched !== null) {
+      const outcome = watchedOutcome(info);
+      if (!outcome) {
+        run = current;
         message = "Lost track of the run — the page server restarted.";
         notifyEnd(watched);
+      } else if (outcome.id !== endedRunId) {
+        applySettled(outcome);
       }
     }
     if (queue.length > 0 && streamErrors <= MAX_STREAM_RETRIES) {
@@ -370,8 +390,9 @@ export function createRunStore(qc: QueryClient = queryClient) {
         openStream();
       }
     } else if (watched !== null && endedRunId !== watched) {
-      if (incoming && incoming.id === watched) {
-        applySettled(incoming);
+      const outcome = watchedOutcome(info);
+      if (outcome) {
+        applySettled(outcome);
       } else {
         run = incoming;
         closeStream();
@@ -394,10 +415,10 @@ export function createRunStore(qc: QueryClient = queryClient) {
 
   async function start(subject: string, body: StartRunBody): Promise<RunSnapshot | null> {
     // A click while a run works queues behind it; the strip keeps following the working run.
+    // The last outcome stays until a run actually starts.
     if (!working) {
       stateSeq += 1;
       watched = null;
-      message = null;
       dismissed = false;
     }
     starting = true;
@@ -450,7 +471,6 @@ export function createRunStore(qc: QueryClient = queryClient) {
     try {
       const res = unwrap(await apiClient.POST("/api/runs/queue/remove", { body: { id } }));
       queue = res.queue;
-      closeStreamIfIdle();
     } catch (err) {
       const detail = err instanceof Error ? err.message : "unknown error";
       message = "Could not remove: " + detail;
@@ -465,7 +485,7 @@ export function createRunStore(qc: QueryClient = queryClient) {
     try {
       const res = unwrap(await apiClient.POST("/api/runs/stop", { body: {} }));
       if (res.run && res.run.status !== "running") {
-        applySettled(res.run);
+        applySettled(res.run, true);
       }
     } catch (err) {
       const detail = err instanceof Error ? err.message : "unknown error";
