@@ -211,3 +211,10 @@ def retrievable_subject(monkeypatch, tmp_path):
         "lec.pdf", "a" * 64, 3, chunks, zip(dense, sparse)
     )
     return "TEST"
+
+
+@pytest.fixture
+def home(monkeypatch, tmp_path):
+    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    return tmp_path / "home"

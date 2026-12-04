@@ -6,12 +6,14 @@ changing them is a full re-index. `tomllib` is read-only, so the writer regenera
 whole template.
 """
 
+import json
 import logging
+import os
 import tomllib
 from pathlib import Path
 from typing import get_args
 
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, ValidationError, field_validator
 
 from groundly.core.paths import groundly_home
 
@@ -36,10 +38,26 @@ class WebSettings(BaseModel):
     tailscale: bool = False  # bind Tailscale interface and enable remote pairing
 
 
+class BackupSettings(BaseModel):
+    dir: str | None = None  # folder a drive client syncs; None = no backup folder
+    auto: bool = False  # hourly backup while groundly start/serve runs
+
+    @field_validator("dir")
+    @classmethod
+    def _absolute(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = os.path.expanduser(v)
+        if not os.path.isabs(v):
+            raise ValueError("backup folder must be an absolute path")
+        return v
+
+
 class Settings(BaseModel):
     ingestion: IngestionSettings = IngestionSettings()
     retrieval: RetrievalSettings = RetrievalSettings()
     web: WebSettings = WebSettings()
+    backup: BackupSettings = BackupSettings()
 
 
 class ConfigKeyError(Exception):
@@ -71,7 +89,12 @@ def _valid_fields(model: type[BaseModel]) -> str:
 
 
 # plain-language names for `config set` errors, keyed by field type
-_EXPECTED: dict[object, str] = {int: "an integer", float: "a number", bool: "true or false"}
+_EXPECTED: dict[object, str] = {
+    int: "an integer",
+    float: "a number",
+    bool: "true or false",
+    str: "a path",
+}
 
 
 def _coerce(model: type[BaseModel], field: str, value: str, section: str):
@@ -84,8 +107,12 @@ def _coerce(model: type[BaseModel], field: str, value: str, section: str):
     if nullable and value.lower() in ("none", "null"):
         return None
     try:
-        return TypeAdapter(annotation).validate_python(value)
-    except ValidationError:
+        # through the model so field validators (backup.dir's path check) run too
+        return getattr(model.model_validate({field: value}), field)
+    except ValidationError as e:
+        err = e.errors()[0].get("ctx", {}).get("error")
+        if isinstance(err, ValueError):
+            raise ConfigKeyError(str(err)) from None
         base = next(a for a in get_args(annotation) or (annotation,) if a is not type(None))
         expected = _EXPECTED[base] + (" or 'none'" if nullable else "")
         raise ConfigKeyError(
@@ -114,9 +141,12 @@ def set_key(dotted_key: str, value: str) -> None:
 
 
 def _toml_value(v) -> str:
-    # ponytail: every setting is a bool or a number; a text setting needs TOML string escaping
+    # ponytail: settings are bool, number or str; a str is a TOML basic string via json.dumps
+    # (same escapes), good until a setting needs a list or table
     if isinstance(v, bool):  # bool before int: bool is an int subclass
         return "true" if v else "false"
+    if isinstance(v, str):
+        return json.dumps(v, ensure_ascii=False)
     return str(v)
 
 
@@ -149,6 +179,14 @@ def render_config_toml(settings: Settings) -> str:
         "",
         "[web]",
         f"tailscale = {_toml_value(settings.web.tailscale)}   # bind Tailscale interface and enable remote pairing",
+        "",
+        "[backup]",
+        (
+            f"dir = {_toml_value(settings.backup.dir)}   # folder a drive client syncs"
+            if settings.backup.dir
+            else "# dir =        # folder a drive client syncs; unset = no backup folder"
+        ),
+        f"auto = {_toml_value(settings.backup.auto)}   # back up every hour while groundly start/serve runs",
         "",
     ]
     return "\n".join(lines)
