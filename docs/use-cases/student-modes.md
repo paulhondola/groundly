@@ -64,7 +64,7 @@ Criteria 1, 12, 13 and the end-to-end half of 11 are manual and recorded above. 
 
 **Alternate / error flows**
 
-- **A1 — No questions in scope:** the page shows the sentence to say to the host, or, with Claude Code on PATH, a **Write questions** button (below).
+- **A1 — No questions in scope:** the page shows the sentence to say to the host, or, with Claude Code or Codex on PATH, a **Write questions** button (below).
 - **A2 — A cited material is removed:** a question left without citations is deleted; one that still cites another material stays.
 - **A3 — A re-map would drop or subdivide a topic holding questions:** `submit_tree` rejects it with `topic_has_questions`; the host keeps the topic or removes its questions first.
 - **A4 — A wrong question:** the result shows each question's number; the host removes it with `remove_questions`. Recorded answers stay.
@@ -97,7 +97,7 @@ Criteria 1, 12, 13 and the end-to-end half of 11 are manual and recorded above. 
 
 ## Page chores (decisions 46 and 55)
 
-**Actor:** A student using the local or paired Groundly page. The serving machine runs the student's supported local CLI with its existing login. The first integration is Claude Code on macOS and Linux.
+**Actor:** A student using the local or paired Groundly page. The serving machine runs the student's supported local CLI with its existing login. The integrations are Claude Code and Codex on macOS and Linux (decisions 55, 57).
 
 **Main flow**
 

@@ -60,13 +60,13 @@ flowchart LR
     web -->|submitted attempts, via agents/quiz| progress
     mcp -->|review_answers verdicts, via agents/quiz| progress
     web -->|PDFs| materials
-    web -->|starts claude -p, decision 46| host
+    web -->|starts claude -p or codex app-server, decisions 46, 57| host
     services --> models
     bundle[.groundly export] --> store
     bundle --> materials
 ```
 
-Everything needs only the local models: no path of Groundly's reaches a provider, and none needs a key (decision 37). A page run is the student's own Claude Code, started by the page; it reaches the student's provider on the student's login, and Groundly only through MCP (decision 46).
+Everything needs only the local models: no path of Groundly's reaches a provider, and none needs a key (decision 37). A page run is the student's own Claude Code or Codex, started by the page; it reaches the student's provider on the student's login, and Groundly only through MCP (decisions 46, 57).
 
 ## Runtime modes & concurrency
 
@@ -77,7 +77,7 @@ Everything needs only the local models: no path of Groundly's reaches a provider
 | Optional HTTP | `groundly mcp --http` | user-run; MCP over Streamable HTTP; binds **127.0.0.1 only**; exists so multiple hosts share one bge-m3 load |
 | Page + HTTP MCP | `groundly start` | user-run; one process on port 8765 by default. The page and `/mcp` listen on loopback. When Tailscale is enabled, paired devices can also open the page on its Tailscale IPv4 address. MCP stays on loopback and host sessions share one model load (decisions 45, 52) |
 | Topic-tree page | `groundly serve` | user-run; FastAPI on uvicorn (`docs_url=None`), loopback by default with an optional paired Tailscale listener (decision 52), all subjects from one process, reads per request, serving the committed Svelte 5 SPA (`groundly/web/static/page.{js,css}`); **loads no model and writes no rows to `store.db`**; it saves submitted attempts to `progress.db` through `agents/quiz.py` and manages device sessions in the private, machine-wide `remote.db`; it may start and stream one page run (below) |
-| Page run | the student's supported local CLI, currently Claude Code, spawned by `serve` or `start` | One run at a time for Create topic map, Write questions, or Grade now. The page remembers the submitted provider, model and effort in browser storage and streams progress through `GET /api/runs/stream`. Stop, timeout after 20 minutes, and process shutdown end the CLI. Write and grade reach Groundly tools through `/mcp` under `start` or stdio under `serve`. Mapping uses a subject-scoped stdio session on both paths (decisions 46, 50, 55). |
+| Page run | the student's supported local CLI, Claude Code or Codex, spawned by `serve` or `start` | One run at a time for Create topic map, Write questions, or Grade now. The page remembers the submitted provider, model and effort in browser storage and streams progress through `GET /api/runs/stream`. Stop, timeout after 20 minutes, and process shutdown end the CLI. Write and grade reach Groundly tools through `/mcp` under `start` or stdio under `serve`. Mapping uses a subject-scoped stdio session on both paths. A Codex run goes through `codex app-server` with the boundary enforced during the run (decisions 46, 50, 55, 57). |
 
 MCP processes (stdio and `/mcp`) and `groundly index` append what they are doing to the machine-wide `activity.db`, best-effort; the page reads it through `GET /api/activity` for the host card, the orb and indexing progress (decision 53). It is private local state, never exported.
 
@@ -91,4 +91,4 @@ Multiple processes may open the same `store.db` (an `index` run while a host-spa
 - **A gate checks every write of host-generated content**: the topic gate for the tree, the question gate for questions, whoever generated it.
 - **The page shows; it never decides.** Grading and mastery are `agents/quiz.py`'s, never the browser's, and a drawn test carries no key. Titles, summaries, questions and chunk text are layer 3 and are inserted as text only.
 - **The host composes answers.** Groundly returns cited chunks and verifies what comes back; it runs no answer-generation loop of its own (decision 33).
-- **The page may start the host, never be it.** A Write questions or Grade now click spawns the student's own Claude Code with Groundly's tools only and the init event checked fail-closed; Groundly passes it no key, no model and no layer-3 text, and the run writes through the same gates as a chat session (decision 46).
+- **The page may start the host, never be it.** A Write questions or Grade now click spawns the student's own Claude Code (init event checked fail-closed) or Codex (every approval request answered by Groundly, anything outside the flow's tools ending the run `isolation_failed`) with Groundly's tools only; Groundly passes it no key and no layer-3 text, and the run writes through the same gates as a chat session (decisions 46, 57).
