@@ -95,7 +95,7 @@ Criteria 1, 12, 13 and the end-to-end half of 11 are manual and recorded above. 
 16. A second verdict for the same answer and an unknown answer id are refused, and a call with one bad verdict records none.
 17. **End to end on Claude Code:** "write me ten questions on OpenMP reductions", then a test on the page, then "grade my test", with no other instruction.
 
-## Page chores (decisions 46, 55, 57)
+## Page chores (decisions 46, 55, 57, 58)
 
 **Actor:** A student using the local or paired Groundly page. The serving machine runs the student's supported local CLI with its existing login. The integrations are Claude Code and Codex on macOS and Linux (decisions 55, 57).
 
@@ -109,7 +109,7 @@ Criteria 1, 12, 13 and the end-to-end half of 11 are manual and recorded above. 
 **Alternate flows**
 
 - An absent or incompatible CLI leaves the manual host prompt available. A stale provider, model, or effort requires a new selection. The page identifies a sign-in or startup failure and keeps the original provider unless the student changes it.
-- If another web run is active, a second request spawns nothing. Stop and timeout preserve completed writes. A failed map with no accepted tree remains eligible to retry. A course with an outline beyond the host's limit can still be mapped from the host chat using **Copy prompt**.
+- If a web run is working, a further click queues behind it, up to 10 waiting, in click order; the run strip lists the waiting runs with **Remove**, and a subject waiting for its map shows **Waiting**. A click matching a working or waiting chore is refused (`already_queued`), an 11th waiting run too (`queue_full`). Each queued run re-checks at start and spawns nothing if it no longer applies. Stop and timeout preserve completed writes. A failed map with no accepted tree remains eligible to retry. A course with an outline beyond the host's limit can still be mapped from the host chat using **Copy prompt**.
 - A subject without indexed chunks must be indexed before the map action is offered. An existing tree, a full question scope, or the absence of pending reviews refuses the corresponding run.
 
 **Acceptance criteria**
