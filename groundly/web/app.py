@@ -265,6 +265,13 @@ def _error_responses(*codes: int) -> dict[int | str, dict[str, Any]]:
     return {code: _ERROR_RESPONSES[code] for code in codes}
 
 
+def _from_another_site(request: Request) -> bool:
+    """A GET another site's page sent. Browsers send Sec-Fetch-Site to loopback. Without it
+    (curl, or the plain-HTTP Tailscale socket, where the SameSite=Strict session cookie keeps
+    other sites out) the request is the page's own."""
+    return request.headers.get("sec-fetch-site", "none") not in ("same-origin", "none")
+
+
 def _protected_responses(*codes: int) -> dict[int | str, dict[str, Any]]:
     return _error_responses(401, 500, 503, *codes)
 
@@ -609,9 +616,7 @@ def create_app(
     )
     def _export(request: Request, subject: str, materials: bool = True) -> Any:
         # A GET any site can trigger: refuse other sites' requests before building anything.
-        # Browsers send Sec-Fetch-Site to loopback. Without it (curl, or the plain-HTTP Tailscale
-        # socket, where the SameSite=Strict session cookie keeps other sites out) it is allowed.
-        if request.headers.get("sec-fetch-site", "none") not in ("same-origin", "none"):
+        if _from_another_site(request):
             return _error("forbidden", "a bundle is downloaded from this page only", 403)
         opened = _exportable(subject)
         if isinstance(opened, JSONResponse):
@@ -671,10 +676,13 @@ def create_app(
     @app.get(
         "/api/runs",
         response_model=RunsInfoResponse,
-        responses=_protected_responses(),
+        responses=_protected_responses(403),
         operation_id="getRuns",
     )
-    def _runs(request: Request) -> dict[str, Any]:
+    def _runs(request: Request) -> Any:
+        # Discovery may start a login shell: no other site's page may trigger it.
+        if _from_another_site(request):
+            return _error("forbidden", "run options are read from this page only", 403)
         providers, reason = discover_providers()
         return {
             "available": reason is None,

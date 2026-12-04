@@ -4,6 +4,7 @@ from it (steps from tool names, never model text). No test calls a model."""
 
 import asyncio
 import json
+import os
 import subprocess
 import sys
 import time
@@ -11,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from groundly.web import run_providers, runs
+from groundly.web import run_providers, runs, shell_path
 from groundly.web.schemas import RunSelection
 from tests.web.conftest import INIT as FAKE_INIT
 from tests.web.conftest import (
@@ -33,12 +34,12 @@ def test_python_dash_m_groundly_runs_the_cli():
 
 
 def test_availability_names_why_no_run_can_start(monkeypatch):
-    monkeypatch.setattr(run_providers.shutil, "which", lambda name: None)
+    monkeypatch.setattr(shell_path.shutil, "which", lambda name, path=None: None)
     assert run_providers.availability() == (None, "no_host")
-    monkeypatch.setattr(run_providers.shutil, "which", lambda name: "/bin/claude")
-    monkeypatch.setattr(runs.sys, "platform", "win32")
+    monkeypatch.setattr(shell_path.shutil, "which", lambda name, path=None: "/bin/claude")
+    monkeypatch.setattr(sys, "platform", "win32")
     assert run_providers.availability() == (None, "unsupported_platform")
-    monkeypatch.setattr(runs.sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "platform", "darwin")
     assert run_providers.availability() == ("/bin/claude", None)
 
 
@@ -57,7 +58,9 @@ def test_launch_records_and_passes_the_selected_model_and_effort(fake_claude):
 def test_launch_rechecks_the_executable_and_selection(fake_claude, monkeypatch):
     exe = fake_claude.root / "bin" / "claude"
     monkeypatch.setattr(
-        run_providers.shutil, "which", lambda name: str(exe) if name == "claude" else None
+        shell_path.shutil,
+        "which",
+        lambda name, path=None: str(exe) if name == "claude" else None,
     )
     assert [provider.id for provider in run_providers.discover_providers()[0]] == ["claude"]
     runner = runs.Runner()
@@ -321,7 +324,7 @@ def test_a_second_start_while_running_raises_run_in_progress(fake_claude):
 
 
 def test_no_claude_on_path_raises_no_host(monkeypatch):
-    monkeypatch.setattr(run_providers.shutil, "which", lambda name: None)
+    monkeypatch.setattr(shell_path.shutil, "which", lambda name, path=None: None)
     with pytest.raises(runs.RunError) as e:
         _start(runs.Runner())
     assert (e.value.reason, e.value.status) == ("no_host", 503)
@@ -1188,3 +1191,47 @@ async def test_non_partial_assistant_fallback_streams_delta_and_phase_to_subscri
         assert items[-1][0] == "done" and items[-1][1]["status"] == "done"
     finally:
         runner.shutdown()
+
+
+def _shell_only(fake_claude, monkeypatch, reads):
+    """The fake claude's dir leaves the process PATH; the login shell yields it per `reads`."""
+    from groundly.web import shell_path
+
+    bin_dir = str(fake_claude.root / "bin")
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    seen = []
+
+    def shell(timeout=3.0):
+        seen.append(1)
+        return reads(len(seen), bin_dir)
+
+    monkeypatch.setattr(shell_path, "login_shell_path", shell)
+    return bin_dir, seen
+
+
+def test_discovery_finds_claude_on_the_login_shell_path_only(fake_claude, monkeypatch):
+    _shell_only(fake_claude, monkeypatch, lambda n, d: d)
+    assert [p.id for p in run_providers.discover_providers()[0]] == ["claude"]
+
+
+def test_discovery_rereads_the_shell_path_when_no_agent_is_found(fake_claude, monkeypatch):
+    _, seen = _shell_only(fake_claude, monkeypatch, lambda n, d: "" if n == 1 else d)
+    providers, reason = run_providers.discover_providers()
+    assert [p.id for p in providers] == ["claude"] and reason is None
+    assert len(seen) == 2
+
+
+def test_the_run_gets_the_merged_path(fake_claude, monkeypatch):
+    bin_dir, _ = _shell_only(fake_claude, monkeypatch, lambda n, d: d)
+    runner = runs.Runner()
+    _start(runner)
+    wait_until_ended(runner.view)
+    (call,) = fake_claude.calls()
+    assert bin_dir in call["path"].split(os.pathsep)
+
+
+def test_unknown_provider_is_unavailable(fake_claude, monkeypatch):
+    monkeypatch.setattr(run_providers, "AGENTS", run_providers.AGENTS[:1])
+    with pytest.raises(runs.RunError) as error:
+        run_providers.resolve_provider(RunSelection(provider="codex"))
+    assert (error.value.reason, error.value.status) == ("provider_unavailable", 503)

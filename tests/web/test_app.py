@@ -14,7 +14,7 @@ from groundly.core.paths import subject_dir
 from groundly.core.store import SubjectStore, TopicWrite
 from groundly.core.subject import Subject
 from groundly.ingestion.extract import ChunkData
-from groundly.web import runs
+from groundly.web import run_providers, runs
 from groundly.web.app import create_app
 from tests.web.conftest import INIT as FAKE_INIT
 from tests.web.conftest import (
@@ -712,6 +712,24 @@ def test_runs_reports_availability_and_no_run(client, seeded, fake_claude, monke
     }
 
 
+@pytest.mark.parametrize("site", ["cross-site", "same-site"])
+def test_runs_from_another_site_are_refused_before_discovery(client, seeded, monkeypatch, site):
+    # Discovery may start a login shell: another site's page must not be able to loop it.
+    from groundly.web import app as web_app
+
+    def never():
+        raise AssertionError("discovery ran")
+
+    monkeypatch.setattr(web_app, "discover_providers", never)
+    r = client.get("/api/runs", headers={"Sec-Fetch-Site": site})
+    assert (r.status_code, r.json()["error"]) == (403, "forbidden")
+
+
+@pytest.mark.parametrize("headers", [{"Sec-Fetch-Site": "same-origin"}, {}])
+def test_runs_from_the_page_or_curl_are_answered(client, seeded, fake_claude, headers):
+    assert client.get("/api/runs", headers=headers).json()["available"] is True
+
+
 @pytest.mark.parametrize(
     ("selection", "status", "reason"),
     [
@@ -721,7 +739,10 @@ def test_runs_reports_availability_and_no_run(client, seeded, fake_claude, monke
         ({"provider": "codex"}, 503, "provider_unavailable"),
     ],
 )
-def test_invalid_run_selection_never_spawns(client, seeded, fake_claude, selection, status, reason):
+def test_invalid_run_selection_never_spawns(
+    client, seeded, fake_claude, monkeypatch, selection, status, reason
+):
+    monkeypatch.setattr(run_providers, "AGENTS", run_providers.AGENTS[:1])
     result = _runs_post(
         client, {"kind": "write", "topic_id": _leaf(client), "selection": selection}
     )
