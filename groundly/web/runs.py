@@ -535,7 +535,9 @@ class Runner:
             return [_copy(run) for run in self._recent]
 
     def _queue_locked(self) -> list[dict]:
-        return [_copy(item["run"]) for item in self._queue]
+        """Waiting items in order, led by the one re-checking at the front: it still waits."""
+        head = [] if self._starting is None else [self._starting]
+        return [_copy(item["run"]) for item in (*head, *self._queue)]
 
     def _snapshot(self) -> dict | None:
         return None if self._run is None else _copy(self._run)
@@ -759,8 +761,9 @@ class Runner:
         run["error"] = error and {"reason": error[0], "detail": error[1]}
         _clear_live(run)
         snapshot = _copy(run)
-        self._publish_locked("done", snapshot, snapshot_fallback=snapshot)
+        # Recorded first, so an overflow resync sent with `done` already lists this run.
         self._recent.appendleft({**snapshot, "steps": []})
+        self._publish_locked("done", snapshot, snapshot_fallback=snapshot)
         self._close_stream_if_idle_locked()
         return True
 
@@ -798,7 +801,7 @@ class Runner:
                 claimed.append(self._run)
             if any((r["kind"], r["subject"], r["topic_id"]) == key for r in claimed):
                 raise RunError("already_queued", "this chore is already working or waiting", 409)
-            if len(self._queue) >= QUEUE_MAX:
+            if len(self._queue) + (self._starting is not None) >= QUEUE_MAX:
                 raise RunError("queue_full", f"{QUEUE_MAX} runs are already waiting", 409)
             run = _new_run(self._next_id, kind, subject, topic_id, provider.selection.model_dump())
             self._next_id += 1
@@ -844,10 +847,10 @@ class Runner:
                     return
             except RunError as e:
                 fault = e
-            except Exception as e:  # noqa: BLE001 - a check that breaks fails its item, never stalls the queue
-                fault = RunError(
-                    "start_failed", f"the run could not start ({type(e).__name__}: {e})", 500
-                )
+            except Exception:  # noqa: BLE001 - a check that breaks fails its item, never stalls the queue
+                # A fixed detail: recent reaches every paired device, and the text of an
+                # exception can carry local paths.
+                fault = RunError("start_failed", "the run could not start", 500)
             with self._lock:
                 self._starting = None
                 if self._closed:
@@ -1032,21 +1035,23 @@ class Runner:
                     else:
                         self._cancel_delta_timer_locked()
                         self._pending_delta = None
-        proc.stdout.close()
-        code = proc.wait()
-        if proc.stdin is not None:
-            with contextlib.suppress(OSError):
-                proc.stdin.close()
-        timer.cancel()
-        _kill(proc)  # children claude left behind
-        stderr.seek(max(0, stderr.seek(0, os.SEEK_END) - _STDERR_TAIL))
-        tail = stderr.read().decode("utf-8", "replace").strip()
-        stderr.close()
-        with self._lock:
-            if self._run is run and run["status"] == "running":
-                detail = f"{label} exited with code {code}" + (f": {tail}" if tail else "")
-                self._settle_locked(run, "failed", error=("host_exit", detail))
-        self._advance()
+        try:
+            proc.stdout.close()
+            code = proc.wait()
+            if proc.stdin is not None:
+                with contextlib.suppress(OSError):
+                    proc.stdin.close()
+            timer.cancel()
+            _kill(proc)  # children claude left behind
+            stderr.seek(max(0, stderr.seek(0, os.SEEK_END) - _STDERR_TAIL))
+            tail = stderr.read().decode("utf-8", "replace").strip()
+            stderr.close()
+            with self._lock:
+                if self._run is run and run["status"] == "running":
+                    detail = f"{label} exited with code {code}" + (f": {tail}" if tail else "")
+                    self._settle_locked(run, "failed", error=("host_exit", detail))
+        finally:
+            self._advance()  # a broken tail never stalls the queue
 
     def stop(self) -> dict | None:
         """Stop the working run, if any; what the gates already stored stays, and the next

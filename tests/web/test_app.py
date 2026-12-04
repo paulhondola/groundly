@@ -984,18 +984,46 @@ def test_remove_route_returns_the_remaining_queue(client, seeded, fake_claude):
 
 
 def test_runs_stream_follows_the_next_queued_run(client, seeded, fake_claude):
+    import threading
+
     queued = _start_working_and_queue(client, fake_claude)
     fake_claude.script([FAKE_INIT, success("ok")])
+    # A regression fails instead of hanging: shutdown ends the stream after the deadline.
+    deadline = threading.Timer(15.0, client.app.state.runner.shutdown)
+    deadline.start()
     chunks = []
-    with client.stream("GET", "/api/runs/stream") as resp:
-        for chunk in resp.iter_text():
-            chunks.append(chunk)
-            if "event: snapshot" in "".join(chunks) and len(chunks) == 1:
-                client.post("/api/runs/stop", json={}, headers=ORIGIN)
+    stopped = False
+    try:
+        with client.stream("GET", "/api/runs/stream") as resp:
+            for chunk in resp.iter_text():
+                chunks.append(chunk)
+                if not stopped and "event: snapshot" in "".join(chunks):
+                    stopped = True
+                    client.post("/api/runs/stop", json={}, headers=ORIGIN)
+    finally:
+        deadline.cancel()
     body = "".join(chunks)
     assert "event: queue\n" in body
     assert f'"id": {queued["id"]}' in body.split("event: queue", 1)[1]
     assert body.count("event: snapshot\n") >= 2
+
+
+def test_a_store_error_at_start_names_no_local_path(client, seeded, fake_claude, monkeypatch):
+    import sqlite3
+
+    from groundly.web import app as app_module
+
+    def broken(*_a, **_kw):
+        raise sqlite3.DatabaseError("file is not a database: /Users/someone/private/store.db")
+
+    monkeypatch.setattr(app_module, "SubjectStore", broken)
+    r = _runs_post(client, {"kind": "grade"})
+    assert r.status_code == 500
+    assert r.json() == {
+        "error": "store_error",
+        "detail": "the subject's database could not be read",
+    }
+    assert fake_claude.calls() == []
 
 
 def test_stop_route_needs_the_page_origin_and_ends_the_run(client, seeded, fake_claude):

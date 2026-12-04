@@ -552,6 +552,85 @@ def test_remove_takes_a_waiting_item_off_and_nothing_else(fake_claude):
         runner.shutdown()
 
 
+def test_an_item_rechecking_at_the_front_still_shows_as_waiting(fake_claude):
+    fake_claude.script([FAKE_INIT, "SLEEP"])
+    checking, release = threading.Event(), threading.Event()
+    calls = []
+
+    def prepare():
+        calls.append(1)
+        if len(calls) > 1:
+            checking.set()
+            release.wait(5)
+        return "grade prompt"
+
+    runner = runs.Runner()
+    try:
+        _working(runner)
+        queued = runner.submit("grade", "PDSS", None, prepare)
+        threading.Thread(target=runner.stop, daemon=True).start()
+        assert checking.wait(5)
+        assert [q["id"] for q in runner.queue_view()] == [queued["id"]]
+        assert runner.queue_view()[0]["status"] == "queued"
+        assert runner.remove(queued["id"]) is False
+        with pytest.raises(runs.RunError) as e:
+            runner.submit("grade", "PDSS", None, prepare)
+        assert e.value.reason == "already_queued"
+        release.set()
+        _wait_until(runner.view, lambda r: r["id"] == queued["id"])
+        assert runner.queue_view() == []
+    finally:
+        release.set()
+        runner.shutdown()
+
+
+def test_a_check_that_breaks_fails_its_item_with_a_fixed_detail(fake_claude):
+    fake_claude.script([FAKE_INIT, "SLEEP"])
+    calls = []
+
+    def prepare():
+        calls.append(1)
+        if len(calls) > 1:
+            raise ValueError("/Users/someone/private/store.db is odd")
+        return "p"
+
+    runner = runs.Runner()
+    try:
+        _working(runner)
+        queued = runner.submit("grade", "PDSS", None, prepare)
+        runner.stop()
+        _eventually(lambda: len(runner.recent_view()) == 2)
+        failed = runner.recent_view()[0]
+        assert failed["id"] == queued["id"]
+        assert failed["error"] == {"reason": "start_failed", "detail": "the run could not start"}
+    finally:
+        runner.shutdown()
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_the_next_item_starts_even_if_the_reader_tail_breaks(fake_claude, tmp_path, monkeypatch):
+    gate = tmp_path / "go"
+    fake_claude.script([FAKE_INIT, f"WAIT:{gate}", success()])
+    real_kill, broke = runs._kill, []
+
+    def kill_once(proc):
+        if not broke:
+            broke.append(1)
+            raise RuntimeError("tail broke")
+        real_kill(proc)
+
+    runner = runs.Runner()
+    try:
+        _working(runner)
+        queued = runner.submit("grade", "PDSS", None, lambda: "grade prompt")
+        monkeypatch.setattr(runs, "_kill", kill_once)
+        gate.write_text("1")
+        _wait_until(runner.view, lambda r: r["id"] == queued["id"])
+        assert broke == [1]
+    finally:
+        runner.shutdown()
+
+
 def test_concurrent_submits_spawn_one_process(fake_claude):
     fake_claude.script([FAKE_INIT, "SLEEP"])
     runner = runs.Runner()
@@ -1092,6 +1171,33 @@ async def test_subscriber_queue_overflow_also_resyncs_the_waiting_list(fake_clau
         assert [name for name, _ in items] == ["snapshot", "queue"]
         assert items[0][1]["id"] == first["id"]
         assert items[1][1] == {"queue": [queued], "recent": []}
+    finally:
+        runner.shutdown()
+
+
+async def test_an_overflow_resync_after_done_lists_the_settled_run_in_recent(
+    fake_claude, monkeypatch
+):
+    fake_claude.script([FAKE_INIT, "SLEEP"])
+    loop = asyncio.get_running_loop()
+    runner = runs.Runner()
+    sent = []
+    real_enqueue = runs.Runner._enqueue
+
+    def record(queue, event_name, data, snapshot_fallback=None, queue_fallback=None):
+        sent.append((event_name, queue_fallback))
+        real_enqueue(queue, event_name, data, snapshot_fallback, queue_fallback)
+
+    monkeypatch.setattr(runs.Runner, "_enqueue", staticmethod(record))
+    try:
+        first = _working(runner)
+        runner.submit("grade", "PDSS", None, lambda: "grade prompt")
+        _, q = runner.subscribe(loop)
+        assert q is not None
+        runner.stop()
+        await asyncio.sleep(0.05)
+        done = next(fallback for name, fallback in sent if name == "done")
+        assert done is not None and done["recent"][0]["id"] == first["id"]
     finally:
         runner.shutdown()
 

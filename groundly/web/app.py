@@ -182,6 +182,11 @@ def _sweep_stale_exports() -> None:
                 f.unlink()
 
 
+# A fixed detail: a queued item's failure reaches every paired device, and a SQLite message can
+# carry local paths.
+_STORE_UNREADABLE = "the subject's database could not be read"
+
+
 def _run_prepare(subject: str, kind: str, topic_id: int | None) -> Callable[[], str]:
     """The checks and prompt for one chore, run at click and again when it reaches the front of
     the queue. Each call opens its own stores and holds none between calls."""
@@ -223,9 +228,9 @@ def _run_prepare(subject: str, kind: str, topic_id: int | None) -> Callable[[], 
                     "try again in a moment",
                     503,
                 ) from e
-            raise runs.RunError("store_error", str(e), 500) from e
+            raise runs.RunError("store_error", _STORE_UNREADABLE, 500) from e
         except (sqlite3.DatabaseError, RuntimeError) as e:
-            raise runs.RunError("store_error", str(e), 500) from e
+            raise runs.RunError("store_error", _STORE_UNREADABLE, 500) from e
 
     return prepare
 
