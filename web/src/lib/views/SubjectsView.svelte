@@ -49,6 +49,13 @@
         : []),
     ]),
   );
+  // A map skipped because the subject is already mapped is not a failure the student needs to see.
+  function mapFailure(subject: string): string | null {
+    const last = runStore.recent.find((r) => r.kind === "map" && r.subject === subject);
+    return last?.status === "failed" && last.error && last.error.reason !== "map_already_exists"
+      ? last.error.detail
+      : null;
+  }
   const completedMap = $derived(
     runStore.watchedRun?.kind === "map" && runStore.watchedRun.status !== "running"
       ? ready.find((s) => s.subject === runStore.watchedRun?.subject)
@@ -186,6 +193,8 @@
                 </a>
                 {#if mapping.has(s.subject)}
                   <Orb mode="mapping" size={32} label="Building the topic map" />
+                {:else if typeof runStore.chorePosition("map", s.subject) === "number"}
+                  <span class="text-xs font-medium text-muted-foreground">Waiting</span>
                 {:else}
                   <span class="font-mono text-xs text-subtle-foreground">{s.subject}</span>
                 {/if}
@@ -195,6 +204,10 @@
               {:else if mapping.has(s.subject)}
                 <p class="shimmer text-[13px]">Grouping pages into topics…</p>
               {:else}
+                {@const failure = mapFailure(s.subject)}
+                {#if failure}
+                  <p class="text-[13px] text-destructive">Last map failed: {failure}</p>
+                {/if}
                 {#if s.can_map && runStore.available}
                   <RunAction subject={s.subject} kind="map" label="Create topic map" scopeLabel={s.title || s.subject} />
                 {:else if !s.can_map}

@@ -42,6 +42,11 @@ class MockEventSource implements EventSourceLike {
   close(): void {
     this.closed = true;
   }
+
+  emit(type: string, data: unknown): void {
+    const event = { data: JSON.stringify(data) } as MessageEvent<string>;
+    for (const cb of this.listeners.get(type) ?? []) cb(event);
+  }
 }
 
 function requestPathname(input: RequestInfo | URL): string {
@@ -151,6 +156,90 @@ describe("authStore", () => {
       container.remove();
     }
   });
+
+  it.each(["unpair", "unmount"] as const)(
+    "discovers remote work from the idle Connections page and stops polling after %s",
+    async (finish) => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+      setEventStreamFactory((url) => new MockEventSource(url));
+      const fetchMock = vi.fn(async (request: Request) => {
+        const path = requestPathname(request);
+        if (path === "/api/auth") {
+          return jsonResponse({
+            access: "tailscale",
+            paired: true,
+            tailscale_enabled: true,
+            paired_devices: 0,
+          });
+        }
+        if (path === "/api/subjects") return jsonResponse([]);
+        return jsonResponse({ available: false, run: null, queue: [], recent: [] });
+      });
+      globalThis.fetch = fetchMock as typeof fetch;
+      const runGets = () =>
+        fetchMock.mock.calls.filter(([request]) => requestPathname(request) === "/api/runs");
+      const streams = () =>
+        MockEventSource.instances.filter((instance) => instance.url === "/api/runs/stream");
+      await navigate("/connections");
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const app = mount(App, { target: container });
+      let mounted = true;
+      try {
+        await vi.waitFor(() => expect(runGets()).toHaveLength(1));
+        expect(streams()).toHaveLength(0);
+
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(streams()).toHaveLength(1);
+        const [idle] = streams();
+        idle.emit("snapshot", null);
+        idle.emit("queue", { queue: [], recent: [] });
+        idle.onerror?.(new Event("error"));
+        expect(idle.closed).toBe(true);
+        expect(runGets()).toHaveLength(1);
+
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(streams()).toHaveLength(2);
+        const active = streams()[1];
+        active.emit("snapshot", {
+          id: 700,
+          kind: "map",
+          subject: "Remote course",
+          topic_id: null,
+          selection: { provider: "claude" },
+          status: "running",
+          phase: "starting",
+          steps: [],
+          started_at: "2026-11-24T10:00:00+00:00",
+        });
+        active.emit("queue", { queue: [], recent: [] });
+        await vi.waitFor(() => expect(container.textContent).toContain("Remote course"));
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(streams()).toHaveLength(2);
+
+        if (finish === "unpair") {
+          authStore.handleUnpaired();
+          await vi.waitFor(() => expect(container.textContent).toContain("Pair this device"));
+        } else {
+          await unmount(app);
+          mounted = false;
+        }
+        expect(active.closed).toBe(true);
+        window.dispatchEvent(new Event("online"));
+        document.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(6000);
+        expect(streams()).toHaveLength(2);
+        expect(runGets()).toHaveLength(1);
+      } finally {
+        if (mounted) await unmount(app);
+        container.remove();
+        vi.useRealTimers();
+        await navigate("/");
+      }
+    },
+  );
 
   it("bootstrap() scrubs /pair#tok123 immediately via history.replaceState and exchanges token via POST /api/pair", async () => {
     const callOrder: string[] = [];

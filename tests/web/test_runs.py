@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -46,7 +47,7 @@ def test_availability_names_why_no_run_can_start(monkeypatch):
 def test_launch_records_and_passes_the_selected_model_and_effort(fake_claude):
     selection = RunSelection(provider="claude", model="sonnet", effort="high")
     runner = runs.Runner()
-    run = runner.start("write", "PDSS", 7, "the prompt", selection=selection)
+    run = runner.submit("write", "PDSS", 7, lambda: "the prompt", selection=selection)
     assert run["selection"] == selection.model_dump()
     assert wait_until_ended(runner.view)["selection"] == run["selection"]
     (call,) = fake_claude.calls()
@@ -66,16 +67,16 @@ def test_launch_rechecks_the_executable_and_selection(fake_claude, monkeypatch):
     runner = runs.Runner()
     unsupported = RunSelection(provider="claude", model="haiku", effort="high")
     with pytest.raises(runs.RunError) as error:
-        runner.start("write", "PDSS", 7, "the prompt", selection=unsupported)
+        runner.submit("write", "PDSS", 7, lambda: "the prompt", selection=unsupported)
     assert error.value.reason == "invalid_selection"
 
     exe.write_text("#!/bin/sh\nprintf 'unrelated executable\\n'\n")
     with pytest.raises(runs.RunError) as error:
-        runner.start("write", "PDSS", 7, "the prompt")
+        runner.submit("write", "PDSS", 7, lambda: "the prompt")
     assert error.value.status == 503
     exe.unlink()
     with pytest.raises(runs.RunError) as error:
-        runner.start("write", "PDSS", 7, "the prompt")
+        runner.submit("write", "PDSS", 7, lambda: "the prompt")
     assert error.value.status == 503
     assert fake_claude.calls() == []
 
@@ -288,7 +289,7 @@ def test_summary_of_success_and_error():
 
 
 def _start(runner, kind="write"):
-    return runner.start(kind, "PDSS", 7, "the prompt")
+    return runner.submit(kind, "PDSS", 7, lambda: "the prompt")
 
 
 def test_a_run_reads_steps_and_summary_then_ends_done(fake_claude, tmp_path):
@@ -308,26 +309,432 @@ def test_a_run_reads_steps_and_summary_then_ends_done(fake_claude, tmp_path):
     assert call["argv"][call["argv"].index("-p") + 1] == "the prompt"
 
 
-def test_a_second_start_while_running_raises_run_in_progress(fake_claude):
+# --- the queue: one working, the rest wait in click order ----------------------------------
+
+
+def _eventually(check, timeout=10.0):
+    deadline = time.monotonic() + timeout
+    while not check():
+        assert time.monotonic() < deadline, "condition never held"
+        time.sleep(0.02)
+
+
+def _working(runner) -> dict:
+    """Start a run and wait until it passed init, so the fake has recorded its argv."""
+    started = _start(runner)
+    _wait_until(runner.view, lambda r: r["phase"] == "thinking")
+    return started
+
+
+def _prompts(fake_claude) -> list[str]:
+    return [c["argv"][c["argv"].index("-p") + 1] for c in fake_claude.calls()]
+
+
+def _refused_at_start(reason="nothing_to_write"):
+    """A prepare that passes at click and fails its re-check at the front of the queue."""
+    seen = []
+
+    def prepare():
+        seen.append(1)
+        if len(seen) > 1:
+            raise runs.RunError(reason, "no longer applies", 409)
+        return "never spawned"
+
+    return prepare
+
+
+def test_a_click_while_working_queues_and_starts_after_the_run_ends(fake_claude):
     fake_claude.script([FAKE_INIT, "SLEEP"])
-    fake_claude.record_pids()
     runner = runs.Runner()
-    _start(runner)
-    fake_claude.pids()  # the fake has written its argv
     try:
+        first = _working(runner)
+        assert first["status"] == "running"
+        second = runner.submit("grade", "PDSS", None, lambda: "grade prompt")
+        assert second["status"] == "queued" and second["id"] == first["id"] + 1
+        assert [q["id"] for q in runner.queue_view()] == [second["id"]]
+        runner.stop()
+        _wait_until(runner.view, lambda r: r["id"] == second["id"] and r["status"] == "running")
+        assert runner.queue_view() == []
+        _eventually(lambda: len(fake_claude.calls()) == 2)
+        assert _prompts(fake_claude) == ["the prompt", "grade prompt"]
+        recent = runner.recent_view()
+        assert recent[0]["id"] == first["id"] and recent[0]["status"] == "stopped"
+        assert recent[0]["steps"] == [] and recent[0]["thought"] == ""
+    finally:
+        runner.shutdown()
+
+
+def test_the_queue_drains_in_click_order_through_failure_timeout_and_stop(
+    fake_claude, monkeypatch, tmp_path
+):
+    gate = tmp_path / "go"
+    fake_claude.script([FAKE_INIT, f"WAIT:{gate}"], exit_code=3)  # run 1 fails once released
+    runner = runs.Runner()
+    try:
+        one = runner.submit("write", "PDSS", 1, lambda: "p1")
+        two = runner.submit("write", "PDSS", 2, lambda: "p2")
+        three = runner.submit("write", "PDSS", 3, lambda: "p3")
+        _wait_until(runner.view, lambda r: r["phase"] == "thinking")  # run 1 read its script
+        fake_claude.script([FAKE_INIT, "SLEEP"])
+        monkeypatch.setattr(runs, "RUN_TIMEOUT_S", 1.0)
+        gate.write_text("1")
+        _wait_until(runner.view, lambda r: r["id"] == two["id"])
+        monkeypatch.setattr(runs, "RUN_TIMEOUT_S", 600)  # run 2 keeps its 1 s limit
+        _wait_until(runner.view, lambda r: r["id"] == three["id"] and r["status"] == "running")
+        _eventually(lambda: len(fake_claude.calls()) == 3)
+        runner.stop()
+        outcomes = [
+            (r["id"], r["status"], r["error"] and r["error"]["reason"])
+            for r in runner.recent_view()
+        ]
+        assert outcomes == [
+            (three["id"], "stopped", None),
+            (two["id"], "failed", "timeout"),
+            (one["id"], "failed", "host_exit"),
+        ]
+        assert _prompts(fake_claude) == ["p1", "p2", "p3"]
+    finally:
+        runner.shutdown()
+
+
+def test_duplicates_are_refused_but_a_retry_after_settling_queues(fake_claude):
+    fake_claude.script([FAKE_INIT, "SLEEP"])
+    runner = runs.Runner()
+    try:
+        _start(runner)
         with pytest.raises(runs.RunError) as e:
-            _start(runner, "grade")
-        assert (e.value.reason, e.value.status) == ("run_in_progress", 409)
+            _start(runner)
+        assert (e.value.reason, e.value.status) == ("already_queued", 409)
+        assert runner.submit("grade", "PDSS", None, lambda: "g")["status"] == "queued"
+        with pytest.raises(runs.RunError) as e:
+            runner.submit("grade", "PDSS", None, lambda: "g")
+        assert (e.value.reason, e.value.status) == ("already_queued", 409)
+        assert runner.submit("write", "PDSS", 8, lambda: "w8")["status"] == "queued"
+    finally:
+        runner.shutdown()
+
+    fake_claude.script([FAKE_INIT, success(), "SLEEP"])  # settles, then lingers
+    lingering = runs.Runner()
+    try:
+        _start(lingering)
+        assert wait_until_ended(lingering.view)["status"] == "done"
+        assert _start(lingering)["status"] == "queued"
+    finally:
+        lingering.shutdown()
+
+
+def test_the_eleventh_waiting_item_is_refused_queue_full(fake_claude):
+    fake_claude.script([FAKE_INIT, "SLEEP"])
+    runner = runs.Runner()
+    try:
+        assert runner.submit("write", "PDSS", 100, lambda: "p")["status"] == "running"
+        _wait_until(runner.view, lambda r: r["phase"] == "thinking")
+        for topic in range(1, runs.QUEUE_MAX + 1):
+            assert runner.submit("write", "PDSS", topic, lambda: "p")["status"] == "queued"
+        with pytest.raises(runs.RunError) as e:
+            runner.submit("write", "PDSS", 11, lambda: "p")
+        assert (e.value.reason, e.value.status) == ("queue_full", 409)
+        assert len(runner.queue_view()) == runs.QUEUE_MAX
         assert len(fake_claude.calls()) == 1
     finally:
         runner.shutdown()
 
 
-def test_no_claude_on_path_raises_no_host(monkeypatch):
-    monkeypatch.setattr(shell_path.shutil, "which", lambda name, path=None: None)
+def test_the_next_item_waits_for_the_last_process_to_exit(fake_claude):
+    fake_claude.script([FAKE_INIT, success(), "SLEEP"])  # reports its result, then lingers
+    fake_claude.record_pids()
+    runner = runs.Runner()
+    try:
+        _start(runner)
+        claude_pid, _ = fake_claude.pids()
+        assert wait_until_ended(runner.view)["status"] == "done"
+        second = runner.submit("grade", "PDSS", None, lambda: "grade prompt")
+        assert second["status"] == "queued"
+        time.sleep(0.3)
+        assert [q["id"] for q in runner.queue_view()] == [second["id"]]
+        assert len(fake_claude.calls()) == 1
+        runner.stop()  # ends the lingering process
+        assert gone(claude_pid)
+        _wait_until(runner.view, lambda r: r["id"] == second["id"])
+    finally:
+        runner.shutdown()
+
+
+def test_an_item_that_fails_its_recheck_goes_to_recent_and_the_next_starts(fake_claude):
+    fake_claude.script([FAKE_INIT, "SLEEP"])
+    runner = runs.Runner()
+    try:
+        _working(runner)
+        mapped = runner.submit("map", "PDSS", None, _refused_at_start("map_already_exists"))
+        third = runner.submit("grade", "PDSS", None, lambda: "grade prompt")
+        runner.stop()
+        _wait_until(runner.view, lambda r: r["id"] == third["id"] and r["status"] == "running")
+        failed = runner.recent_view()[0]
+        assert (failed["id"], failed["kind"], failed["status"]) == (mapped["id"], "map", "failed")
+        assert failed["error"] == {"reason": "map_already_exists", "detail": "no longer applies"}
+        _eventually(lambda: len(fake_claude.calls()) == 2)
+        assert _prompts(fake_claude) == ["the prompt", "grade prompt"]
+    finally:
+        runner.shutdown()
+
+
+def test_a_queue_of_items_that_all_fail_their_recheck_drains_without_spawning(fake_claude):
+    fake_claude.script([FAKE_INIT, "SLEEP"])
+    runner = runs.Runner()
+    try:
+        first = _working(runner)
+        for topic in (1, 2, 3):
+            runner.submit("write", "PDSS", topic, _refused_at_start())
+        runner.stop()
+        _eventually(lambda: len(runner.recent_view()) == 4)
+        assert runner.queue_view() == [] and runner.view()["id"] == first["id"]
+        assert [r["status"] for r in runner.recent_view()] == ["failed"] * 3 + ["stopped"]
+        assert len(fake_claude.calls()) == 1
+    finally:
+        runner.shutdown()
+
+
+def test_a_vanished_agent_fails_the_queued_item_into_recent(fake_claude, monkeypatch):
+    fake_claude.script([FAKE_INIT, "SLEEP"])
+    runner = runs.Runner()
+    try:
+        first = _working(runner)
+        queued = runner.submit("grade", "PDSS", None, lambda: "grade prompt")
+        monkeypatch.setattr(shell_path.shutil, "which", lambda name, path=None: None)
+        runner.stop()
+        _eventually(lambda: len(runner.recent_view()) == 2)
+        failed = runner.recent_view()[0]
+        assert (failed["id"], failed["status"]) == (queued["id"], "failed")
+        assert failed["error"]["reason"] == "no_host"
+        assert runner.view()["id"] == first["id"] and len(fake_claude.calls()) == 1
+    finally:
+        runner.shutdown()
+
+
+def test_prepare_is_called_at_click_and_again_at_start(fake_claude):
+    fake_claude.script([FAKE_INIT, "SLEEP"])
+    counts = {"now": 0, "later": 0}
+
+    def counted(key):
+        def prepare():
+            counts[key] += 1
+            return key
+
+        return prepare
+
+    runner = runs.Runner()
+    try:
+        runner.submit("write", "PDSS", 1, counted("now"))
+        _wait_until(runner.view, lambda r: r["phase"] == "thinking")
+        queued = runner.submit("write", "PDSS", 2, counted("later"))
+        assert counts == {"now": 1, "later": 1}
+        runner.stop()
+        _wait_until(runner.view, lambda r: r["id"] == queued["id"])
+        assert counts == {"now": 1, "later": 2}
+    finally:
+        runner.shutdown()
+
+
+def test_remove_takes_a_waiting_item_off_and_nothing_else(fake_claude):
+    fake_claude.script([FAKE_INIT, "SLEEP"])
+    runner = runs.Runner()
+    try:
+        first = _working(runner)
+        queued = runner.submit("grade", "PDSS", None, lambda: "grade prompt")
+        assert runner.remove(queued["id"]) is True
+        assert runner.remove(queued["id"]) is False
+        assert runner.remove(first["id"]) is False and runner.remove(999) is False
+        assert runner.queue_view() == []
+        runner.stop()
+        time.sleep(0.3)
+        assert runner.view()["id"] == first["id"] and len(fake_claude.calls()) == 1
+    finally:
+        runner.shutdown()
+
+
+def test_an_item_rechecking_at_the_front_can_still_be_removed(fake_claude):
+    fake_claude.script([FAKE_INIT, "SLEEP"])
+    checking, release = threading.Event(), threading.Event()
+    calls = []
+
+    def prepare():
+        calls.append(1)
+        if len(calls) > 1:
+            checking.set()
+            release.wait()
+        return "grade prompt"
+
+    runner = runs.Runner()
+    try:
+        _working(runner)
+        queued = runner.submit("grade", "PDSS", None, prepare)
+        next_up = runner.submit("write", "PDSS", 8, lambda: "next prompt")
+        threading.Thread(target=runner.stop, daemon=True).start()
+        assert checking.wait(5)
+        assert [q["id"] for q in runner.queue_view()] == [queued["id"], next_up["id"]]
+        assert runner.queue_view()[0]["status"] == "queued"
+        with pytest.raises(runs.RunError) as e:
+            runner.submit("grade", "PDSS", None, lambda: "duplicate prompt")
+        assert e.value.reason == "already_queued"
+        assert runner.remove(queued["id"]) is True
+        assert [q["id"] for q in runner.queue_view()] == [next_up["id"]]
+        release.set()
+        _wait_until(runner.view, lambda r: r["id"] == next_up["id"])
+        _eventually(lambda: len(fake_claude.calls()) == 2)
+        assert _prompts(fake_claude) == ["the prompt", "next prompt"]
+        assert runner.queue_view() == []
+    finally:
+        release.set()
+        runner.shutdown()
+
+
+def test_advance_holds_its_reservation_through_a_spawn_failure(fake_claude, monkeypatch):
+    fake_claude.script([FAKE_INIT, "SLEEP"])
+    runner = runs.Runner()
+    spawn = runner._spawn_locked
+    held = []
+
+    def fail_one(run_id, kind, subject, topic_id, prompt, provider):
+        if topic_id == 8:
+            held.append(runner._starting is not None and runner._starting["run"]["id"] == run_id)
+            raise runs.RunError("host_start_failed", "test spawn failure", 503)
+        return spawn(run_id, kind, subject, topic_id, prompt, provider)
+
+    monkeypatch.setattr(runner, "_spawn_locked", fail_one)
+    try:
+        _working(runner)
+        rejected = runner.submit("write", "PDSS", 8, lambda: "fails to spawn")
+        next_up = runner.submit("write", "PDSS", 9, lambda: "next prompt")
+        runner.stop()
+        _wait_until(runner.view, lambda run: run["id"] == next_up["id"])
+        assert held == [True]
+        assert runner.recent_view()[0]["id"] == rejected["id"]
+    finally:
+        runner.shutdown()
+
+
+def test_a_check_that_breaks_fails_its_item_with_a_fixed_detail(fake_claude):
+    fake_claude.script([FAKE_INIT, "SLEEP"])
+    calls = []
+
+    def prepare():
+        calls.append(1)
+        if len(calls) > 1:
+            raise ValueError("/Users/someone/private/store.db is odd")
+        return "p"
+
+    runner = runs.Runner()
+    try:
+        _working(runner)
+        queued = runner.submit("grade", "PDSS", None, prepare)
+        runner.stop()
+        _eventually(lambda: len(runner.recent_view()) == 2)
+        failed = runner.recent_view()[0]
+        assert failed["id"] == queued["id"]
+        assert failed["error"] == {"reason": "start_failed", "detail": "the run could not start"}
+    finally:
+        runner.shutdown()
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_the_next_item_starts_even_if_the_reader_tail_breaks(fake_claude, tmp_path, monkeypatch):
+    gate = tmp_path / "go"
+    fake_claude.script([FAKE_INIT, f"WAIT:{gate}", success()])
+    real_kill, broke = runs._kill, []
+
+    def kill_once(proc):
+        if not broke:
+            broke.append(1)
+            raise RuntimeError("tail broke")
+        real_kill(proc)
+
+    runner = runs.Runner()
+    try:
+        _working(runner)
+        queued = runner.submit("grade", "PDSS", None, lambda: "grade prompt")
+        monkeypatch.setattr(runs, "_kill", kill_once)
+        gate.write_text("1")
+        _wait_until(runner.view, lambda r: r["id"] == queued["id"])
+        assert broke == [1]
+    finally:
+        runner.shutdown()
+
+
+def test_concurrent_submits_spawn_one_process(fake_claude):
+    fake_claude.script([FAKE_INIT, "SLEEP"])
+    runner = runs.Runner()
+    barrier = threading.Barrier(8)
+    results: list[dict] = []
+
+    def click(topic):
+        barrier.wait()
+        results.append(runner.submit("write", "PDSS", topic, lambda: "p"))
+
+    threads = [threading.Thread(target=click, args=(t,)) for t in range(1, 9)]
+    try:
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert sorted(r["status"] for r in results) == ["queued"] * 7 + ["running"]
+        assert len({r["id"] for r in results}) == 8
+        _eventually(lambda: len(fake_claude.calls()) == 1)
+        time.sleep(0.2)
+        assert len(fake_claude.calls()) == 1
+    finally:
+        runner.shutdown()
+
+
+def test_shutdown_drops_the_queue_and_spawns_nothing_more(fake_claude):
+    fake_claude.script([FAKE_INIT, "SLEEP"])
+    runner = runs.Runner()
+    _working(runner)
+    runner.submit("write", "PDSS", 1, lambda: "p")
+    runner.submit("grade", "PDSS", None, lambda: "g")
+    runner.shutdown()
+    assert runner.queue_view() == []
+    time.sleep(0.5)
+    assert len(fake_claude.calls()) == 1
+
+
+def test_a_click_after_shutdown_is_refused_and_spawns_nothing(fake_claude):
+    runner = runs.Runner()
+    runner.shutdown()
     with pytest.raises(runs.RunError) as e:
-        _start(runs.Runner())
+        _start(runner)
+    assert (e.value.reason, e.value.status) == ("page_closing", 503)
+    assert runner.view() is None and runner.queue_view() == []
+    time.sleep(0.3)
+    assert fake_claude.calls() == []
+
+
+def test_recent_keeps_the_last_ten_newest_first(fake_claude):
+    runner = runs.Runner()  # the default script: init, then success
+    try:
+        runner.submit("write", "PDSS", 1, lambda: "p")
+        for topic in range(2, runs.QUEUE_MAX + 2):
+            runner.submit("write", "PDSS", topic, lambda: "p")
+        _wait_until(
+            runner.view, lambda r: r["topic_id"] == runs.QUEUE_MAX + 1 and r["status"] == "done"
+        )
+        last = runner.submit("write", "PDSS", 99, lambda: "p")
+        _wait_until(runner.view, lambda r: r["id"] == last["id"] and r["status"] == "done")
+        recent = runner.recent_view()
+        assert len(recent) == runs.RECENT_MAX
+        assert [r["id"] for r in recent] == list(
+            range(last["id"], last["id"] - runs.RECENT_MAX, -1)
+        )
+    finally:
+        runner.shutdown()
+
+
+def test_first_click_errors_stay_synchronous_and_record_nothing(monkeypatch):
+    monkeypatch.setattr(shell_path.shutil, "which", lambda name, path=None: None)
+    runner = runs.Runner()
+    with pytest.raises(runs.RunError) as e:
+        _start(runner)
     assert (e.value.reason, e.value.status) == ("no_host", 503)
+    assert runner.recent_view() == [] and runner.view() is None and runner.queue_view() == []
 
 
 def test_bash_in_init_kills_the_run_before_any_turn(fake_claude):
@@ -475,22 +882,6 @@ def test_children_claude_leaves_behind_are_ended_when_it_exits(fake_claude):
     assert gone(claude_pid) and gone(child_pid)
 
 
-def test_a_start_is_refused_while_the_last_claude_is_still_exiting(fake_claude):
-    fake_claude.script([FAKE_INIT, success(), "SLEEP"])  # reports its result, then lingers
-    fake_claude.record_pids()
-    runner = runs.Runner()
-    _start(runner)
-    claude_pid, _ = fake_claude.pids()
-    assert wait_until_ended(runner.view)["status"] == "done"
-    try:
-        with pytest.raises(runs.RunError) as e:
-            _start(runner, "grade")
-        assert e.value.reason == "run_in_progress"
-    finally:
-        runner.shutdown()
-    assert gone(claude_pid)
-
-
 def test_build_argv_enables_partial_messages():
     argv = runs.build_argv("/bin/claude", "write", "P", None)
     assert "--include-partial-messages" in argv
@@ -587,7 +978,7 @@ def test_steps_refresh_flag_triggers_only_on_nonempty_gate_writes():
 def test_stream_event_before_init_fails_closed(fake_claude):
     fake_claude.script([stream_delta("text_delta", "hello"), FAKE_INIT, success()])
     runner = runs.Runner()
-    runner.start("write", "PDSS", 7, "the prompt")
+    runner.submit("write", "PDSS", 7, lambda: "the prompt")
     run = wait_until_ended(runner.view)
     assert run["status"] == "failed" and run["error"]["reason"] == "isolation_failed"
     assert run["phase"] is None and run["thought"] == ""
@@ -604,7 +995,7 @@ def test_run_tracks_and_clears_phase_and_thought_on_settlement(fake_claude):
         ]
     )
     runner = runs.Runner()
-    started = runner.start("write", "PDSS", 7, "the prompt")
+    started = runner.submit("write", "PDSS", 7, lambda: "the prompt")
     assert (started["phase"], started["active_tool"], started["thought"]) == (
         "starting",
         None,
@@ -640,7 +1031,7 @@ def test_stop_and_exit_clear_live_phase_and_thought(fake_claude):
         ]
     )
     runner = runs.Runner()
-    runner.start("write", "PDSS", 7, "the prompt")
+    runner.submit("write", "PDSS", 7, lambda: "the prompt")
     try:
         live = _wait_until(
             runner.view,
@@ -671,7 +1062,7 @@ def test_stop_and_exit_clear_live_phase_and_thought(fake_claude):
         ]
     )
     runner_tool = runs.Runner()
-    runner_tool.start("write", "PDSS", 7, "the prompt")
+    runner_tool.submit("write", "PDSS", 7, lambda: "the prompt")
     try:
         live_tool = _wait_until(
             runner_tool.view,
@@ -696,7 +1087,7 @@ def test_stop_and_exit_clear_live_phase_and_thought(fake_claude):
         stderr="crashed",
     )
     runner2 = runs.Runner()
-    runner2.start("write", "PDSS", 7, "the prompt")
+    runner2.submit("write", "PDSS", 7, lambda: "the prompt")
     ended = wait_until_ended(runner2.view)
     assert (
         ended["status"],
@@ -735,10 +1126,11 @@ async def test_runner_subscribe_fans_out_coalesced_deltas_before_phase_and_step(
     )
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
-    runner.start("write", "PDSS", 7, "the prompt")
+    runner.submit("write", "PDSS", 7, lambda: "the prompt")
     try:
         await _await_init(runner)
-        snap, q1 = runner.subscribe(loop)
+        initial, q1 = runner.subscribe(loop)
+        snap = initial["run"]
         _, q2 = runner.subscribe(loop)
         assert snap is not None and q1 is not None and q2 is not None
         gate.write_text("1")
@@ -767,7 +1159,7 @@ async def test_subscriber_queue_overflow_emits_snapshot_resync_without_blocking(
     fake_claude.script([FAKE_INIT, "SLEEP"])
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
-    runner.start("write", "PDSS", 7, "the prompt")
+    runner.submit("write", "PDSS", 7, lambda: "the prompt")
     try:
         await _await_init(runner)
         _, q = runner.subscribe(loop)
@@ -788,11 +1180,63 @@ async def test_subscriber_queue_overflow_emits_snapshot_resync_without_blocking(
         runner.shutdown()
 
 
+async def test_subscriber_queue_overflow_also_resyncs_the_waiting_list(fake_claude, monkeypatch):
+    monkeypatch.setattr(runs, "SUBSCRIBER_QUEUE_MAX", 2)
+    fake_claude.script([FAKE_INIT, "SLEEP"])
+    loop = asyncio.get_running_loop()
+    runner = runs.Runner()
+    try:
+        first = _working(runner)
+        queued = runner.submit("grade", "PDSS", None, lambda: "grade prompt")
+        _, q = runner.subscribe(loop)
+        assert q is not None
+        for i in range(10):
+            runner._publish(
+                "delta", {"id": first["id"], "channel": "text", "text": str(i), "reset": False}
+            )
+        await asyncio.sleep(0.05)
+        items = []
+        while not q.empty():
+            items.append(q.get_nowait())
+        assert [name for name, _ in items] == ["snapshot", "queue"]
+        assert items[0][1]["id"] == first["id"]
+        assert items[1][1] == {"queue": [queued], "recent": []}
+    finally:
+        runner.shutdown()
+
+
+async def test_an_overflow_resync_after_done_lists_the_settled_run_in_recent(
+    fake_claude, monkeypatch
+):
+    fake_claude.script([FAKE_INIT, "SLEEP"])
+    loop = asyncio.get_running_loop()
+    runner = runs.Runner()
+    sent = []
+    real_enqueue = runs.Runner._enqueue
+
+    def record(queue, event_name, data, snapshot_fallback=None, queue_fallback=None):
+        sent.append((event_name, queue_fallback))
+        real_enqueue(queue, event_name, data, snapshot_fallback, queue_fallback)
+
+    monkeypatch.setattr(runs.Runner, "_enqueue", staticmethod(record))
+    try:
+        first = _working(runner)
+        runner.submit("grade", "PDSS", None, lambda: "grade prompt")
+        _, q = runner.subscribe(loop)
+        assert q is not None
+        runner.stop()
+        await asyncio.sleep(0.05)
+        done = next(fallback for name, fallback in sent if name == "done")
+        assert done is not None and done["recent"][0]["id"] == first["id"]
+    finally:
+        runner.shutdown()
+
+
 async def test_shutdown_pushes_sentinel_and_wakes_subscribers(fake_claude):
     fake_claude.script([FAKE_INIT, "SLEEP"])
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
-    runner.start("write", "PDSS", 7, "the prompt")
+    runner.submit("write", "PDSS", 7, lambda: "the prompt")
     try:
         await _await_init(runner)
         _, q = runner.subscribe(loop)
@@ -820,10 +1264,11 @@ async def test_delta_coalescer_flushes_after_40ms_while_process_pauses(fake_clau
     )
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
-    runner.start("write", "PDSS", 7, "the prompt")
+    runner.submit("write", "PDSS", 7, lambda: "the prompt")
     try:
         await _await_init(runner)
-        snap, q = runner.subscribe(loop)
+        initial, q = runner.subscribe(loop)
+        snap = initial["run"]
         assert snap is not None and q is not None
         gate.write_text("1")
         deltas = []
@@ -858,7 +1303,7 @@ async def test_channel_switch_and_reset_flush_prior_buffered_deltas(fake_claude,
     )
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
-    runner.start("write", "PDSS", 7, "the prompt")
+    runner.submit("write", "PDSS", 7, lambda: "the prompt")
     try:
         await _await_init(runner)
         _, q = runner.subscribe(loop)
@@ -911,10 +1356,11 @@ async def test_step_refresh_attaches_only_to_gate_result_step(fake_claude, tmp_p
     )
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
-    runner.start("write", "PDSS", 7, "the prompt")
+    runner.submit("write", "PDSS", 7, lambda: "the prompt")
     try:
         await _await_init(runner)
-        snap, q = runner.subscribe(loop)
+        initial, q = runner.subscribe(loop)
+        snap = initial["run"]
         assert snap is not None and q is not None
         gate.write_text("1")
         items = []
@@ -935,15 +1381,16 @@ async def test_subscribe_lifecycle_unsubscribe_and_closed_loop_handling(fake_cla
     fake_claude.script([FAKE_INIT, "SLEEP"])
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
-    assert runner.subscribe(loop) == (None, None)
+    assert runner.subscribe(loop) == ({"run": None, "queue": [], "recent": []}, None)
 
-    runner.start("write", "PDSS", 7, "the prompt")
+    runner.submit("write", "PDSS", 7, lambda: "the prompt")
     try:
         await _await_init(runner)
         closed_loop = asyncio.new_event_loop()
         closed_loop.close()
         _, q_closed = runner.subscribe(closed_loop)
-        snap, q_live = runner.subscribe(loop)
+        initial, q_live = runner.subscribe(loop)
+        snap = initial["run"]
         _, q_unsub = runner.subscribe(loop)
         assert (
             snap is not None and q_closed is not None and q_live is not None and q_unsub is not None
@@ -960,7 +1407,8 @@ async def test_subscribe_lifecycle_unsubscribe_and_closed_loop_handling(fake_cla
         while (item := await asyncio.wait_for(q_live.get(), timeout=2.0)) is not None:
             items.append(item)
         assert items[-1][0] == "done" and items[-1][1]["status"] == "stopped"
-        settled, q_after = runner.subscribe(loop)
+        initial, q_after = runner.subscribe(loop)
+        settled = initial["run"]
         assert settled is not None and settled["status"] == "stopped" and q_after is None
     finally:
         runner.shutdown()
@@ -971,7 +1419,7 @@ async def test_stop_race_after_result_emits_single_done_and_sentinel(fake_claude
     fake_claude.script([FAKE_INIT, f"WAIT:{gate}", success("Stored."), "SLEEP"])
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
-    runner.start("write", "PDSS", 7, "the prompt")
+    runner.submit("write", "PDSS", 7, lambda: "the prompt")
     try:
         await _await_init(runner)
         _, q = runner.subscribe(loop)
@@ -1012,7 +1460,7 @@ async def test_subscribe_mid_coalesce_flushes_pending_delta_without_duplication(
     )
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
-    runner.start("write", "PDSS", 7, "the prompt")
+    runner.submit("write", "PDSS", 7, lambda: "the prompt")
     try:
         await _await_init(runner)
         _, q1 = runner.subscribe(loop)
@@ -1033,7 +1481,8 @@ async def test_subscribe_mid_coalesce_flushes_pending_delta_without_duplication(
             await asyncio.sleep(0.01)
         assert runner.view()["thought"] == "One two"
 
-        snap2, q2 = runner.subscribe(loop)
+        initial, q2 = runner.subscribe(loop)
+        snap2 = initial["run"]
         assert snap2 is not None and q2 is not None
         assert snap2["thought"] == "One two"
 
@@ -1074,10 +1523,11 @@ async def test_coalesced_deltas_cap_at_max_stream_chars_with_reset(
     )
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
-    runner.start("write", "PDSS", 7, "the prompt")
+    runner.submit("write", "PDSS", 7, lambda: "the prompt")
     try:
         await _await_init(runner)
-        snap, q = runner.subscribe(loop)
+        initial, q = runner.subscribe(loop)
+        snap = initial["run"]
         assert snap is not None and q is not None
         gate.write_text("1")
 
@@ -1097,6 +1547,68 @@ async def test_coalesced_deltas_cap_at_max_stream_chars_with_reset(
         assert len(deltas[0]["text"]) == runs.MAX_STREAM_CHARS
         assert deltas[0]["text"] == ("x" * 1000) + ("y" * 1000)
         assert items[-1][0] == "done" and items[-1][1]["status"] == "done"
+    finally:
+        runner.shutdown()
+
+
+async def _frames_until(q, stop) -> list:
+    """Frames off a subscriber queue up to and including the first one `stop` accepts."""
+    frames = []
+    while True:
+        frame = await asyncio.wait_for(q.get(), timeout=5.0)
+        frames.append(frame)
+        if stop(frame):
+            return frames
+
+
+async def test_the_stream_stays_open_across_the_queue_and_announces_changes(fake_claude):
+    fake_claude.script([FAKE_INIT, "SLEEP"])
+    loop = asyncio.get_running_loop()
+    runner = runs.Runner()
+    try:
+        first = _start(runner)
+        second = runner.submit("grade", "PDSS", None, lambda: "grade prompt")
+        await _await_init(runner)
+        _, q = runner.subscribe(loop)
+        assert q is not None
+        runner.stop()
+        seen = {"snapshot": False, "queue": False}
+
+        def both(frame):
+            if frame is None:
+                return True
+            name, data = frame
+            if name == "snapshot" and data["id"] == second["id"] and data["status"] == "running":
+                seen["snapshot"] = True
+            if name == "queue" and data["queue"] == []:
+                seen["queue"] = True
+            return all(seen.values())
+
+        frames = await _frames_until(q, both)
+        assert None not in frames
+        assert any(f[0] == "done" and f[1]["id"] == first["id"] for f in frames)
+        runner.stop()
+        frames = await _frames_until(q, lambda f: f is None)
+        assert frames[-2][0] == "done" and frames[-2][1]["id"] == second["id"]
+    finally:
+        runner.shutdown()
+
+
+async def test_subscribe_with_only_a_queue_registers_and_closes_when_it_empties(fake_claude):
+    fake_claude.script([FAKE_INIT, success(), "SLEEP"])  # settles, then lingers
+    loop = asyncio.get_running_loop()
+    runner = runs.Runner()
+    try:
+        _start(runner)
+        await asyncio.to_thread(wait_until_ended, runner.view)
+        queued = runner.submit("grade", "PDSS", None, lambda: "grade prompt")
+        initial, q = runner.subscribe(loop)
+        snapshot = initial["run"]
+        assert snapshot is not None and snapshot["status"] == "done" and q is not None
+        assert initial["queue"] == [queued] and initial["recent"] == runner.recent_view()
+        assert runner.remove(queued["id"]) is True
+        frames = await _frames_until(q, lambda f: f is None)
+        assert frames[0] == ("queue", {"queue": [], "recent": runner.recent_view()})
     finally:
         runner.shutdown()
 
@@ -1130,10 +1642,11 @@ async def test_crashing_run_flushes_buffered_delta_before_done(fake_claude, tmp_
     )
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
-    runner.start("write", "PDSS", 7, "the prompt")
+    runner.submit("write", "PDSS", 7, lambda: "the prompt")
     try:
         await _await_init(runner)
-        snap, q = runner.subscribe(loop)
+        initial, q = runner.subscribe(loop)
+        snap = initial["run"]
         assert snap is not None and q is not None
         gate.write_text("1")
         items = []
@@ -1174,10 +1687,11 @@ async def test_non_partial_assistant_fallback_streams_delta_and_phase_to_subscri
     )
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
-    runner.start("write", "PDSS", 7, "the prompt")
+    runner.submit("write", "PDSS", 7, lambda: "the prompt")
     try:
         await _await_init(runner)
-        snap, q = runner.subscribe(loop)
+        initial, q = runner.subscribe(loop)
+        snap = initial["run"]
         assert snap is not None and q is not None
         gate.write_text("1")
         items = []

@@ -315,7 +315,7 @@ class RunSnapshot(BaseModel):
     topic_id: int | None
     selection: RunSelection
     map_written: bool = False
-    status: Literal["running", "done", "failed", "stopped"]
+    status: Literal["queued", "running", "done", "failed", "stopped"]
     phase: Literal["starting", "thinking", "reading", "writing"] | None
     active_tool: str | None
     thought: str
@@ -327,13 +327,21 @@ class RunSnapshot(BaseModel):
 
 
 class RunsInfoResponse(BaseModel):
-    """Host availability and active run snapshot returned by GET /api/runs."""
+    """Host availability, run state, queue and recent outcomes returned by GET /api/runs."""
 
     available: bool
     providers: list[ProviderInfo]
     reason: str | None
     target: int
     run: RunSnapshot | None
+    queue: list[RunSnapshot]
+    recent: list[RunSnapshot]
+
+
+class EmptyRequest(BaseModel):
+    """JSON object for page actions with no request fields."""
+
+    model_config = ConfigDict(strict=True)
 
 
 class StartRunRequest(BaseModel):
@@ -355,15 +363,32 @@ class StartRunRequest(BaseModel):
 
 
 class StopRunRequest(BaseModel):
-    """Strict request body for POST /api/runs/stop (empty JSON object allowed)."""
+    """Strict request body for stopping the displayed run."""
 
-    model_config = ConfigDict(strict=True)
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    id: SqliteId
+    started_at: str
 
 
 class StopRunResponse(BaseModel):
     """Run state returned by POST /api/runs/stop."""
 
     run: RunSnapshot | None
+
+
+class RemoveQueuedRequest(BaseModel):
+    """Strict request body for POST /api/runs/queue/remove."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    id: SqliteId
+
+
+class RemoveQueuedResponse(BaseModel):
+    """Runs still waiting after a removal."""
+
+    queue: list[RunSnapshot]
 
 
 class AuthStatusResponse(BaseModel):

@@ -14,11 +14,16 @@
   import Button from "./lib/components/ui/Button.svelte";
   import Card from "./lib/components/ui/Card.svelte";
   import { isActive, parsePositiveInt, route } from "./lib/router";
+  import { runStore } from "./lib/run.svelte";
   import { type ThemeMode, theme } from "./lib/theme.svelte";
   import PairView from "./lib/views/PairView.svelte";
 
   onMount(() => {
     void authStore.bootstrap();
+  });
+
+  $effect(() => {
+    if (authStore.ready && authStore.paired) return runStore.observe();
   });
 
   const breadcrumb = $derived.by(() => {

@@ -216,7 +216,7 @@ CODEX = RunSelection(provider="codex")
 
 
 def _start_codex(runner, kind="write"):
-    return runner.start(kind, "PDSS", 7, "the prompt", selection=CODEX)
+    return runner.submit(kind, "PDSS", 7, lambda: "the prompt", selection=CODEX)
 
 
 def _item(method, item):
@@ -387,14 +387,9 @@ def test_a_failed_turn_start_ends_the_app_server_so_the_next_run_starts(fake_cod
     assert run["error"] == {"reason": "host_error", "detail": "turn refused"}
     assert gone(pid)
     fake_codex._set(turn_start_error=False)
-    deadline = time.monotonic() + 5
-    while True:  # the ended run releases the runner within moments, not at the run timeout
-        try:
-            assert _start_codex(runner)["status"] == "running"
-            break
-        except runs.RunError as e:
-            assert e.reason == "run_in_progress" and time.monotonic() < deadline
-            time.sleep(0.05)
+    nxt = _start_codex(runner)
+    # the ended run releases the runner within moments, not at the run timeout
+    _wait_for(lambda: (runner.view() or {}).get("id") == nxt["id"], timeout=5.0)
     runner.shutdown()
 
 
@@ -428,9 +423,8 @@ def test_one_run_at_a_time_across_agents(fake_codex, fake_claude):
     runner = runs.Runner()
     _start_codex(runner)
     try:
-        with pytest.raises(runs.RunError) as e:
-            runner.start("grade", "PDSS", None, "the prompt")
-        assert (e.value.reason, e.value.status) == ("run_in_progress", 409)
+        queued = runner.submit("grade", "PDSS", None, lambda: "the prompt")
+        assert queued["status"] == "queued"
         assert fake_claude.calls() == []
     finally:
         runner.shutdown()

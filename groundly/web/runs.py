@@ -16,7 +16,8 @@ import signal
 import subprocess
 import tempfile
 import threading
-from collections.abc import Iterator
+from collections import deque
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -34,7 +35,7 @@ from groundly.web.run_flows import (  # noqa: F401  (re-exported: runs.<name> st
     _skill_path,
     mcp_config,
 )
-from groundly.web.run_providers import AGENTS, RunError, resolve_provider
+from groundly.web.run_providers import AGENTS, ResolvedProvider, RunError, resolve_provider
 from groundly.web.schemas import RunSelection
 
 TARGET_QUESTIONS = MASTERY_WINDOW  # a subtopic is filled to the mastery window
@@ -45,6 +46,8 @@ MAX_STREAM_CHARS = 2000
 DELTA_COALESCE_S = 0.04
 SUBSCRIBER_QUEUE_MAX = 256
 SSE_KEEPALIVE_S = 15.0
+QUEUE_MAX = 10  # waiting items; the one working is not counted
+RECENT_MAX = 10
 _DEFAULT_SELECTION = RunSelection(provider="claude")
 
 _ENDING = (
@@ -469,8 +472,39 @@ _Subscriber = tuple[
 ]
 
 
+def _copy(run: dict) -> dict:
+    error = run["error"]
+    return {
+        **run,
+        "selection": dict(run["selection"]),
+        "steps": list(run["steps"]),
+        "error": error and dict(error),
+    }
+
+
+def _new_run(run_id: int, kind: str, subject: str, topic_id: int | None, selection: dict) -> dict:
+    return {
+        "id": run_id,
+        "kind": kind,
+        "subject": subject,
+        "topic_id": topic_id,
+        "selection": selection,
+        "map_written": False,
+        "status": "queued",
+        "phase": None,
+        "active_tool": None,
+        "thought": "",
+        "thought_channel": None,
+        "steps": [],
+        "summary": None,
+        "error": None,
+        "started_at": datetime.now(UTC).isoformat(timespec="microseconds"),
+    }
+
+
 class Runner:
-    """At most one run at a time across the page. State lives in memory only."""
+    """One run working at a time across the page; up to QUEUE_MAX more wait in click order.
+    State lives in memory only."""
 
     def __init__(self, mcp_url: str | None = None) -> None:
         self.mcp_url = mcp_url
@@ -478,6 +512,12 @@ class Runner:
         self._run: dict | None = None
         self._proc: subprocess.Popen | None = None
         self._next_id = 1
+        # Waiting items: {"run": queued snapshot, "prepare": prompt builder, "selection": …}.
+        self._queue: deque[dict] = deque()
+        # The item taken off the front whose re-check runs outside the lock; it holds the line.
+        self._starting: dict | None = None
+        self._recent: deque[dict] = deque(maxlen=RECENT_MAX)  # settled snapshots, newest first
+        self._closed = False
         self._subscribers: set[_Subscriber] = set()
         self._pending_delta: tuple[str, str, bool] | None = None
         self._delta_timer: threading.Timer | None = None
@@ -486,32 +526,64 @@ class Runner:
         with self._lock:
             return self._snapshot()
 
+    def queue_view(self) -> list[dict]:
+        with self._lock:
+            return self._queue_locked()
+
+    def recent_view(self) -> list[dict]:
+        with self._lock:
+            return [_copy(run) for run in self._recent]
+
+    def state(self) -> dict:
+        with self._lock:
+            return self._state_locked()
+
+    def _state_locked(self) -> dict:
+        return {"run": self._snapshot(), **self._queue_state_locked()}
+
+    def _waiting_locked(self) -> list[dict]:
+        """Waiting items in order, led by the one re-checking at the front: it still waits."""
+        head = self._starting
+        front = [head] if head is not None and not head.get("cancelled") else []
+        return [*front, *self._queue]
+
+    def _queue_locked(self) -> list[dict]:
+        return [_copy(item["run"]) for item in self._waiting_locked()]
+
     def _snapshot(self) -> dict | None:
-        if self._run is None:
-            return None
-        error = self._run["error"]
-        return {
-            **self._run,
-            "selection": dict(self._run["selection"]),
-            "steps": list(self._run["steps"]),
-            "error": error and dict(error),
-        }
+        return None if self._run is None else _copy(self._run)
+
+    def _idle_locked(self) -> bool:
+        """Nothing is working, starting or waiting: the stream has nothing more to say."""
+        running = self._run is not None and self._run["status"] == "running"
+        return not running and self._starting is None and not self._queue
+
+    def _close_stream_if_idle_locked(self) -> None:
+        if self._idle_locked():
+            self._publish_locked("", None)
+            self._subscribers.clear()
+
+    def _queue_state_locked(self) -> dict:
+        return {"queue": self._queue_locked(), "recent": [_copy(run) for run in self._recent]}
+
+    def _publish_queue_locked(self) -> None:
+        self._publish_locked("queue", self._queue_state_locked())
 
     def subscribe(
         self, loop: asyncio.AbstractEventLoop
-    ) -> tuple[dict | None, asyncio.Queue[tuple[str, dict | None] | None] | None]:
-        """Snapshot the current run and, if running, register an async subscriber queue."""
+    ) -> tuple[dict, asyncio.Queue[tuple[str, dict | None] | None] | None]:
+        """Capture the run, queue and recent outcomes at the point of subscription."""
         with self._lock:
             if self._run is not None and self._run["status"] == "running":
                 self._flush_deltas_locked(self._run)
-            snapshot = self._snapshot()
-            if snapshot is not None and snapshot["status"] == "running":
+            state = self._state_locked()
+            if not self._idle_locked():
                 queue: asyncio.Queue[tuple[str, dict | None] | None] = asyncio.Queue(
                     maxsize=SUBSCRIBER_QUEUE_MAX
                 )
                 self._subscribers.add((loop, queue))
-                return snapshot, queue
-            return snapshot, None
+                return state, queue
+            return state, None
 
     def unsubscribe(
         self,
@@ -539,7 +611,9 @@ class Runner:
         event_name: str,
         data: dict | None,
         snapshot_fallback: dict | None = None,
+        queue_fallback: dict | None = None,
     ) -> None:
+        """Put one frame; on overflow, drop the stale frames and resync the run and the queue."""
         item: tuple[str, dict | None] | None = None if data is None else (event_name, data)
         try:
             queue.put_nowait(item)
@@ -558,10 +632,12 @@ class Runner:
         if event_name == "done":
             with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(item)
-            return
-        if snapshot_fallback is not None:
+        elif snapshot_fallback is not None:
             with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(("snapshot", snapshot_fallback))
+        if queue_fallback is not None:  # a drained `queue` frame is not lost
+            with contextlib.suppress(asyncio.QueueFull):
+                queue.put_nowait(("queue", queue_fallback))
 
     def _publish_locked(
         self,
@@ -574,9 +650,12 @@ class Runner:
             return
         if snapshot_fallback is None and data is not None and event_name != "done":
             snapshot_fallback = self._snapshot()
+        queue_fallback = None if data is None else self._queue_state_locked()
         for loop, queue in list(self._subscribers):
             try:
-                loop.call_soon_threadsafe(self._enqueue, queue, event_name, data, snapshot_fallback)
+                loop.call_soon_threadsafe(
+                    self._enqueue, queue, event_name, data, snapshot_fallback, queue_fallback
+                )
             except RuntimeError:
                 self._subscribers.discard((loop, queue))
 
@@ -681,7 +760,8 @@ class Runner:
         error: tuple[str, str] | None = None,
         summary: str | None = None,
     ) -> bool:
-        """Atomically settle ``run`` once, flush buffered deltas, and emit done + sentinel."""
+        """Atomically settle ``run`` once, flush buffered deltas, record it in recent and emit
+        done; the stream ends only if nothing waits."""
         if self._run is not run or run["status"] != "running":
             return False
         self._flush_deltas_locked(run)
@@ -690,90 +770,178 @@ class Runner:
         run["status"] = status
         run["error"] = error and {"reason": error[0], "detail": error[1]}
         _clear_live(run)
-        snapshot = self._snapshot()
-        if snapshot is not None:
-            self._publish_locked("done", snapshot, snapshot_fallback=snapshot)
-        self._publish_locked("", None)
-        self._subscribers.clear()
+        snapshot = _copy(run)
+        # Recorded first, so an overflow resync sent with `done` already lists this run.
+        self._recent.appendleft({**snapshot, "steps": []})
+        self._publish_locked("done", snapshot, snapshot_fallback=snapshot)
+        self._close_stream_if_idle_locked()
         return True
 
-    def start(
+    def submit(
         self,
         kind: str,
         subject: str,
         topic_id: int | None,
-        prompt: str,
+        prepare: Callable[[], str],
         *,
         selection: RunSelection = _DEFAULT_SELECTION,
     ) -> dict:
+        """Start the run now if nothing works or waits, else queue it. `prepare` runs the
+        route's checks and builds the prompt; it runs at click and again when a queued item
+        reaches the front, so a doomed click is refused straight away."""
+        # Outside the lock: resolving the provider can start a login shell.
         provider = resolve_provider(selection)
+        prompt = prepare()
         with self._lock:
+            # A click that was still checking when the page shut down must leave no process behind.
+            if self._closed:
+                raise RunError("page_closing", "the page is shutting down", 503)
             # The process, not the status: after its result event claude may still be exiting.
-            if self._live_locked():
-                raise RunError("run_in_progress", "a run is already working — wait or stop it", 409)
-            # One fixed cwd: Claude Code makes a folder per working directory under
-            # ~/.claude/projects, so a fresh tempdir per run would leave one per click.
-            run_dir = groundly_home() / ".host-run"
-            run_dir.mkdir(parents=True, exist_ok=True)
-            # Anonymous, so claude's stderr is never a file left behind; the reader thread reads
-            # back its tail and closes it.
-            stderr = tempfile.TemporaryFile()  # noqa: SIM115 - outlives this block
-            agent = next(a for a in AGENTS if a.id == provider.id)
-            map_subject = subject if kind == "map" else None
-            codex = provider.id == "codex"
-            if codex:
-                argv = [provider.executable, *APP_SERVER_ARGS]
-            else:
-                argv = build_argv(
-                    provider.executable,
-                    kind,
-                    prompt,
-                    self.mcp_url,
-                    provider.selection,
-                    map_subject=map_subject,
+            if not self._live_locked() and self._starting is None and not self._queue:
+                snapshot = self._spawn_locked(
+                    self._next_id, kind, subject, topic_id, prompt, provider
                 )
-            try:
-                proc = subprocess.Popen(
-                    argv,
-                    cwd=run_dir,
-                    env={**os.environ, "PATH": provider.path_env},
-                    # Codex is driven over stdin; Claude Code reads nothing from it.
-                    stdin=subprocess.PIPE if codex else subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=stderr,
-                    start_new_session=True,  # its own process group, so Stop reaches children
-                )
-            except OSError as exc:
-                stderr.close()
-                raise RunError(
-                    "host_start_failed", f"Could not start {agent.label}: {exc.strerror}", 503
-                ) from exc
-            except BaseException:
-                stderr.close()
-                raise
-            run = {
-                "id": self._next_id,
-                "kind": kind,
-                "subject": subject,
-                "topic_id": topic_id,
-                "selection": provider.selection.model_dump(),
-                "map_written": False,
-                "status": "running",
-                "phase": "starting",
-                "active_tool": None,
-                "thought": "",
-                "thought_channel": None,
-                "steps": [],
-                "summary": None,
-                "error": None,
-                "started_at": datetime.now(UTC).isoformat(timespec="microseconds"),
-            }
+                self._next_id += 1
+                return snapshot
+            key = (kind, subject, topic_id)
+            waiting = self._waiting_locked()
+            claimed = [item["run"] for item in waiting]
+            if self._run is not None and self._run["status"] == "running":
+                claimed.append(self._run)
+            if any((r["kind"], r["subject"], r["topic_id"]) == key for r in claimed):
+                raise RunError("already_queued", "this chore is already working or waiting", 409)
+            if len(waiting) >= QUEUE_MAX:
+                raise RunError("queue_full", f"{QUEUE_MAX} runs are already waiting", 409)
+            run = _new_run(self._next_id, kind, subject, topic_id, provider.selection.model_dump())
             self._next_id += 1
-            self._cancel_delta_timer_locked()
-            self._pending_delta = None
-            self._run, self._proc = run, proc
-            snapshot = self._snapshot()
-        assert snapshot is not None  # self._run was set just above
+            self._queue.append({"run": run, "prepare": prepare, "selection": provider.selection})
+            self._publish_queue_locked()
+            return _copy(run)
+
+    def remove(self, run_id: int) -> bool:
+        """Take a waiting item off the queue; the working run is ended with `stop` instead."""
+        with self._lock:
+            item = next((i for i in self._waiting_locked() if i["run"]["id"] == run_id), None)
+            if item is None:
+                return False
+            if item is self._starting:
+                item["cancelled"] = True
+            else:
+                self._queue.remove(item)
+            self._publish_queue_locked()
+            self._close_stream_if_idle_locked()
+            return True
+
+    def _advance(self) -> None:
+        """Start waiting items in click order once the last process has exited. An item that
+        no longer passes its checks, or whose agent cannot start, settles failed into recent
+        without spawning, and the next is tried."""
+        while True:
+            with self._lock:
+                if self._closed or self._starting is not None or self._live_locked():
+                    return
+                if not self._queue:
+                    return
+                item = self._starting = self._queue.popleft()
+            run = item["run"]
+            prepared: tuple[ResolvedProvider, str] | Exception
+            try:
+                prepared = resolve_provider(item["selection"]), item["prepare"]()
+            except Exception as exc:  # noqa: BLE001 - handle the failure under the lock
+                prepared = exc
+            with self._lock:
+                if self._closed:
+                    self._starting = None
+                    return
+                if item.get("cancelled"):
+                    self._starting = None
+                    self._close_stream_if_idle_locked()
+                    continue
+                # Keep the reservation through spawn or failure, then publish the new state.
+                try:
+                    if isinstance(prepared, Exception):
+                        raise prepared
+                    provider, prompt = prepared
+                    snapshot = self._spawn_locked(
+                        run["id"], run["kind"], run["subject"], run["topic_id"], prompt, provider
+                    )
+                except Exception as exc:  # noqa: BLE001 - a broken item must not stall the queue
+                    # Restrict unhandled errors to a fixed detail on paired devices.
+                    fault = (
+                        exc
+                        if isinstance(exc, RunError)
+                        else RunError("start_failed", "the run could not start", 500)
+                    )
+                    error = {"reason": fault.reason, "detail": fault.detail}
+                    self._recent.appendleft({**run, "status": "failed", "error": error})
+                    self._starting = None
+                    self._publish_queue_locked()
+                    self._close_stream_if_idle_locked()
+                else:
+                    self._starting = None
+                    self._publish_locked("snapshot", snapshot)
+                    self._publish_queue_locked()
+                    return
+
+    def _spawn_locked(
+        self,
+        run_id: int,
+        kind: str,
+        subject: str,
+        topic_id: int | None,
+        prompt: str,
+        provider: ResolvedProvider,
+    ) -> dict:
+        """Start the agent process and its reader; the caller holds the lock and has checked
+        that nothing is live. A start that fails raises RunError and records nothing."""
+        # One fixed cwd: Claude Code makes a folder per working directory under
+        # ~/.claude/projects, so a fresh tempdir per run would leave one per click.
+        run_dir = groundly_home() / ".host-run"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        # Anonymous, so claude's stderr is never a file left behind; the reader thread reads
+        # back its tail and closes it.
+        stderr = tempfile.TemporaryFile()  # noqa: SIM115 - outlives this block
+        agent = next(a for a in AGENTS if a.id == provider.id)
+        map_subject = subject if kind == "map" else None
+        codex = provider.id == "codex"
+        if codex:
+            argv = [provider.executable, *APP_SERVER_ARGS]
+        else:
+            argv = build_argv(
+                provider.executable,
+                kind,
+                prompt,
+                self.mcp_url,
+                provider.selection,
+                map_subject=map_subject,
+            )
+        try:
+            proc = subprocess.Popen(
+                argv,
+                cwd=run_dir,
+                env={**os.environ, "PATH": provider.path_env},
+                # Codex is driven over stdin; Claude Code reads nothing from it.
+                stdin=subprocess.PIPE if codex else subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=stderr,
+                start_new_session=True,  # its own process group, so Stop reaches children
+            )
+        except OSError as exc:
+            stderr.close()
+            raise RunError(
+                "host_start_failed", f"Could not start {agent.label}: {exc.strerror}", 503
+            ) from exc
+        except BaseException:
+            stderr.close()
+            raise
+        run = {
+            **_new_run(run_id, kind, subject, topic_id, provider.selection.model_dump()),
+            "status": "running",
+            "phase": "starting",
+        }
+        self._cancel_delta_timer_locked()
+        self._pending_delta = None
+        self._run, self._proc = run, proc
         timer = threading.Timer(
             RUN_TIMEOUT_S,
             self._end,
@@ -798,7 +966,7 @@ class Runner:
             args=(proc, run, stderr, timer, events, agent.executable),
             daemon=True,
         ).start()
-        return snapshot
+        return _copy(run)
 
     def _end(self, proc, run, status, error=None) -> None:
         """Settle a running run (first settlement wins), then end its process."""
@@ -890,29 +1058,35 @@ class Runner:
                     else:
                         self._cancel_delta_timer_locked()
                         self._pending_delta = None
-        proc.stdout.close()
-        code = proc.wait()
-        if proc.stdin is not None:
-            with contextlib.suppress(OSError):
-                proc.stdin.close()
-        timer.cancel()
-        _kill(proc)  # children claude left behind
-        stderr.seek(max(0, stderr.seek(0, os.SEEK_END) - _STDERR_TAIL))
-        tail = stderr.read().decode("utf-8", "replace").strip()
-        stderr.close()
-        with self._lock:
-            if self._run is run and run["status"] == "running":
-                detail = f"{label} exited with code {code}" + (f": {tail}" if tail else "")
-                self._settle_locked(run, "failed", error=("host_exit", detail))
+        try:
+            proc.stdout.close()
+            code = proc.wait()
+            if proc.stdin is not None:
+                with contextlib.suppress(OSError):
+                    proc.stdin.close()
+            timer.cancel()
+            _kill(proc)  # children claude left behind
+            stderr.seek(max(0, stderr.seek(0, os.SEEK_END) - _STDERR_TAIL))
+            tail = stderr.read().decode("utf-8", "replace").strip()
+            stderr.close()
+            with self._lock:
+                if self._run is run and run["status"] == "running":
+                    detail = f"{label} exited with code {code}" + (f": {tail}" if tail else "")
+                    self._settle_locked(run, "failed", error=("host_exit", detail))
+        finally:
+            self._advance()  # a broken tail never stalls the queue
 
-    def stop(self) -> dict | None:
-        """Stop the running run, if any; what the gates already stored stays."""
+    def stop(self, expected: tuple[int, str] | None = None) -> dict | None:
+        """Stop the matching run, or the current run during shutdown."""
         with self._lock:
             run, proc = self._run, self._proc
+            if expected is not None and (run is None or (run["id"], run["started_at"]) != expected):
+                return None
             live = self._live_locked()
         if run is not None and proc is not None and live:
             self._end(proc, run, "stopped")
-        return self.view()
+        with self._lock:  # this run, not the next one the queue may have started meanwhile
+            return None if run is None else _copy(run)
 
     def _live_locked(self) -> bool:
         """A run is working or its `claude` has not yet exited."""
@@ -924,7 +1098,10 @@ class Runner:
         )
 
     def shutdown(self) -> None:
-        """The page process is exiting: leave no `claude` behind."""
+        """The page process is exiting: drop the queue, then leave no `claude` behind."""
+        with self._lock:
+            self._closed = True
+            self._queue.clear()
         self.stop()
         with self._lock:
             if self._subscribers:

@@ -251,6 +251,83 @@ describe("RunStrip text-only safety and status output", () => {
     void unmount(instance);
   });
 
+  it("lists recent outcomes newest first, as text only", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const store = createRunStore();
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(makeSnapshot({ id: 80, kind: "map", subject: "A", topic_id: null }), 202),
+      ) as unknown as typeof fetch;
+    const instance = mount(RunStrip, { target: container, props: { store } });
+    flushSync();
+
+    await store.start("A", { kind: "map" });
+    const es = MockEventSource.instances[0];
+    const hostile = "<img src=x onerror=alert(1)> no longer applies";
+    es.emit("queue", {
+      queue: [],
+      recent: [
+        makeSnapshot({
+          id: 79,
+          kind: "write",
+          subject: "PDSS",
+          topic_id: 7,
+          status: "failed",
+          phase: null,
+          error: { reason: "nothing_to_write", detail: hostile },
+        }),
+        makeSnapshot({
+          id: 78,
+          kind: "grade",
+          subject: "PDSS",
+          topic_id: null,
+          status: "done",
+          phase: null,
+          summary: "Graded 3 answers.",
+        }),
+      ],
+    });
+    flushSync();
+
+    expect(container.querySelectorAll("img")).toHaveLength(0);
+    const items = [...container.querySelectorAll("ol.recent li")].map((li) => li.textContent);
+    expect(items).toHaveLength(2);
+    expect(items[0]).toContain("Writing questions · PDSS · topic 7");
+    expect(items[0]).toContain("Failed: " + hostile);
+    expect(items[1]).toContain("Grading written answers · PDSS");
+    expect(items[1]).toContain("Graded 3 answers.");
+
+    store.destroy();
+    void unmount(instance);
+  });
+
+  it("shows Recent on a fresh idle attach and keeps the strip dismissed after another probe", async () => {
+    const store = createRunStore();
+    const done = makeSnapshot({ id: 79, status: "done", phase: null, summary: "Stored 3." });
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ run: done, recent: [done] }),
+    ) as typeof fetch;
+    const instance = mount(RunStrip, { target: container, props: { store } });
+    try {
+      await store.attach();
+      flushSync();
+      expect(container.querySelector("ol.recent li")?.textContent).toContain("Stored 3.");
+      const dismiss = container.querySelector("button");
+      expect(dismiss?.textContent?.trim()).toBe("Dismiss");
+      dismiss?.click();
+      flushSync();
+      expect(container.querySelector("section")).toBeNull();
+
+      await store.attach();
+      flushSync();
+      expect(container.querySelector("section")).toBeNull();
+    } finally {
+      store.destroy();
+      await unmount(instance);
+    }
+  });
+
   it("hides Dismiss while starting and disables Stop while stopping", async () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     const store = createRunStore();
@@ -295,7 +372,7 @@ describe("RunStrip text-only safety and status output", () => {
     expect(stopBtn?.textContent?.trim()).toBe("Stop");
     expect(stopBtn?.disabled).toBe(false);
 
-    const stopPromise = store.stop();
+    const stopPromise = store.stop(makeSnapshot({ id: 78 }));
     flushSync();
     expect(stopBtn?.disabled).toBe(true);
     expect(stopBtn?.textContent?.trim()).toBe("Stopping…");

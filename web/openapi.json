@@ -928,6 +928,23 @@
         "title": "RemoteInfoResponse",
         "type": "object"
       },
+      "RemoveQueuedResponse": {
+        "description": "Runs still waiting after a removal.",
+        "properties": {
+          "queue": {
+            "items": {
+              "$ref": "#/components/schemas/RunSnapshot"
+            },
+            "title": "Queue",
+            "type": "array"
+          }
+        },
+        "required": [
+          "queue"
+        ],
+        "title": "RemoveQueuedResponse",
+        "type": "object"
+      },
       "RevokeAllResponse": {
         "description": "Revoked device count returned by POST /api/remote/revoke-all.",
         "properties": {
@@ -1083,6 +1100,7 @@
           },
           "status": {
             "enum": [
+              "queued",
               "running",
               "done",
               "failed",
@@ -1164,7 +1182,7 @@
         "type": "object"
       },
       "RunsInfoResponse": {
-        "description": "Host availability and active run snapshot returned by GET /api/runs.",
+        "description": "Host availability, run state, queue and recent outcomes returned by GET /api/runs.",
         "properties": {
           "available": {
             "title": "Available",
@@ -1177,6 +1195,13 @@
             "title": "Providers",
             "type": "array"
           },
+          "queue": {
+            "items": {
+              "$ref": "#/components/schemas/RunSnapshot"
+            },
+            "title": "Queue",
+            "type": "array"
+          },
           "reason": {
             "anyOf": [
               {
@@ -1187,6 +1212,13 @@
               }
             ],
             "title": "Reason"
+          },
+          "recent": {
+            "items": {
+              "$ref": "#/components/schemas/RunSnapshot"
+            },
+            "title": "Recent",
+            "type": "array"
           },
           "run": {
             "anyOf": [
@@ -1208,7 +1240,9 @@
           "providers",
           "reason",
           "target",
-          "run"
+          "run",
+          "queue",
+          "recent"
         ],
         "title": "RunsInfoResponse",
         "type": "object"
@@ -1904,9 +1938,9 @@
           "content": {
             "application/json": {
               "schema": {
-                "description": "Strict request body for POST /api/runs/stop (empty JSON object allowed).",
+                "description": "JSON object for page actions with no request fields.",
                 "properties": {},
-                "title": "StopRunRequest",
+                "title": "EmptyRequest",
                 "type": "object"
               }
             }
@@ -2015,9 +2049,9 @@
           "content": {
             "application/json": {
               "schema": {
-                "description": "Strict request body for POST /api/runs/stop (empty JSON object allowed).",
+                "description": "JSON object for page actions with no request fields.",
                 "properties": {},
-                "title": "StopRunRequest",
+                "title": "EmptyRequest",
                 "type": "object"
               }
             }
@@ -2167,6 +2201,126 @@
         "summary": " Runs"
       }
     },
+    "/api/runs/queue/remove": {
+      "post": {
+        "operationId": "removeQueuedRun",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "description": "Strict request body for POST /api/runs/queue/remove.",
+                "properties": {
+                  "id": {
+                    "title": "Id",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "title": "RemoveQueuedRequest",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoveQueuedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": " Remove Queued Run"
+      }
+    },
     "/api/runs/stop": {
       "post": {
         "operationId": "stopRun",
@@ -2174,8 +2328,22 @@
           "content": {
             "application/json": {
               "schema": {
-                "description": "Strict request body for POST /api/runs/stop (empty JSON object allowed).",
-                "properties": {},
+                "additionalProperties": false,
+                "description": "Strict request body for stopping the displayed run.",
+                "properties": {
+                  "id": {
+                    "title": "Id",
+                    "type": "integer"
+                  },
+                  "started_at": {
+                    "title": "Started At",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "started_at"
+                ],
                 "title": "StopRunRequest",
                 "type": "object"
               }
