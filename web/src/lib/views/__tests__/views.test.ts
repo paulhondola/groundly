@@ -597,7 +597,7 @@ describe("SubjectsView", () => {
     function cardButton(subject: string, text: string) {
       const card = container.querySelector(`a[href="/s/${subject}"]`)?.closest("li");
       return [...(card?.querySelectorAll("button") ?? [])].find(
-        (button) => button.textContent?.trim() === text,
+        (button) => button.textContent?.trim() === text || button.title === text,
       );
     }
     try {
@@ -665,7 +665,7 @@ describe("SubjectsView", () => {
     const text = container.textContent?.replace(/\s+/g, " ") ?? "";
     expect(text).toContain("Ready to study");
     expect(text).toContain("3 topics");
-    expect(text).toContain("2 of 5 mastered");
+    expect(text).toContain("2/5 mastered");
     expect(text).toContain("Last test 2 d ago");
     expect(container.querySelector('svg[aria-label="2 of 5 mastered"]')).not.toBeNull();
     expect(text).toContain("Indexed, no map yet");
