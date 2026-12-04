@@ -105,7 +105,7 @@
                 <div class="h-full rounded bg-foreground" style={`width:${pct}%`}></div>
               </div>
               {#if run.current_file}
-                <span class="truncate font-mono text-[11px] text-subtle-foreground">
+                <span class="truncate font-mono text-xs text-subtle-foreground">
                   {run.current_file}
                 </span>
               {/if}

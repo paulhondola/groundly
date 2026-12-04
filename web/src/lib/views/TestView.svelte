@@ -2,6 +2,7 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import Check from "@lucide/svelte/icons/check";
   import X from "@lucide/svelte/icons/x";
+  import { tick } from "svelte";
   import { ApiError, type SubmittedAnswer, apiClient, pageURL, unwrap } from "../api/client";
   import { queryKeys, treeQueryOptions } from "../api/queries";
   import SourceItem from "../components/SourceItem.svelte";
@@ -40,6 +41,8 @@
   let loadError = $state<string | null>(null);
   let submitError = $state<string | null>(null);
   let confirming = $state(false);
+  let announcement = $state("");
+  let actionsEl = $state<HTMLElement | null>(null);
   let sending = $state(false);
 
   const courseTitle = $derived(treeQuery.data ? treeQuery.data.title || subject : "");
@@ -229,6 +232,8 @@
     submitError = null;
     checkError = null;
     store();
+    // Focus stays on the control that moved; the new question is read out instead.
+    announcement = "Question " + (index + 1) + " of " + test.questions.length + ": " + test.questions[index].stem;
   }
 
   function setOpenAnswer(questionId: number, value: string): void {
@@ -300,6 +305,7 @@
     }
     if (unansweredCount > 0 && !confirming) {
       confirming = true;
+      void tick().then(() => actionsEl?.parentElement?.querySelector<HTMLElement>("[data-confirm]")?.focus());
       return;
     }
     sending = true;
@@ -447,7 +453,9 @@
       </Card>
     {/if}
 
-    <fieldset class="question space-y-6" disabled={checkResult !== null}>
+    <p class="sr-only" aria-live="polite">{announcement}</p>
+
+    <fieldset class="question min-w-0 space-y-6" disabled={checkResult !== null}>
       <legend class="mb-6 text-2xl leading-snug font-semibold tracking-[-0.01em] text-foreground">
         {currentQuestion.stem}
       </legend>
@@ -467,7 +475,7 @@
             ? (test.answers[currentQuestion.id] as string)
             : ""}
           oninput={(event) => setOpenAnswer(currentQuestion.id, event.currentTarget.value)}
-          class="w-full rounded-xl border border-border bg-card p-4 text-[15px] text-foreground placeholder:text-subtle-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          class="w-full rounded-xl border border-input bg-card p-4 text-[15px] text-foreground placeholder:text-subtle-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           placeholder="Write your answer…"
         ></textarea>
         <p class="text-xs text-subtle-foreground">
@@ -571,36 +579,29 @@
       </div>
     {/if}
 
-    <div class="actions flex flex-wrap items-center justify-between gap-3">
+    {@const last = test.current === total - 1}
+    <!-- Back and Next/Submit stay the same elements across questions, so keyboard focus is never dropped. -->
+    <div bind:this={actionsEl} class="actions flex flex-wrap items-center justify-between gap-3">
       <Button
         variant="outline"
         size="lg"
-        disabled={test.current === 0}
+        aria-disabled={test.current === 0}
+        class="aria-disabled:pointer-events-none aria-disabled:opacity-50"
         onclick={() => test && go(test.current - 1)}
       >
         Back
       </Button>
       <div class="flex flex-wrap items-center gap-2">
-        {#if test.current < total - 1}
-          <Button
-            variant={checkable ? "outline" : "default"}
-            size="lg"
-            class={checkable ? "" : "primary"}
-            onclick={() => test && go(test.current + 1)}
-          >
-            {checkResult ? "Next question" : "Next"}
-          </Button>
-        {:else}
-          <Button
-            variant={checkable ? "outline" : "default"}
-            size="lg"
-            class={checkable ? "" : "primary"}
-            disabled={sending}
-            onclick={() => submit()}
-          >
-            {sending ? "Submitting…" : "Submit"}
-          </Button>
-        {/if}
+        <Button
+          variant={checkable ? "outline" : "default"}
+          size="lg"
+          class={checkable ? "" : "primary"}
+          data-advance
+          disabled={last && sending}
+          onclick={() => (last ? submit() : test && go(test.current + 1))}
+        >
+          {last ? (sending ? "Submitting…" : "Submit") : checkResult ? "Next question" : "Next"}
+        </Button>
         {#if checkable}
           <Button size="lg" class="primary" disabled={!canCheck || checking} onclick={() => void check()}>
             {checking ? "Checking…" : "Check answer"}
@@ -620,10 +621,17 @@
           {unansweredCount === 1 ? " question is" : " questions are"} unanswered and will count as wrong
         </p>
         <div class="flex items-center gap-2">
-          <Button class="primary" size="sm" disabled={sending} onclick={() => submit()}>
+          <Button class="primary" size="sm" data-confirm disabled={sending} onclick={() => submit()}>
             Submit anyway
           </Button>
-          <Button variant="ghost" size="sm" onclick={() => (confirming = false)}>
+          <Button
+            variant="ghost"
+            size="sm"
+            onclick={() => {
+              confirming = false;
+              actionsEl?.querySelector<HTMLElement>("[data-advance]")?.focus();
+            }}
+          >
             Go back
           </Button>
         </div>

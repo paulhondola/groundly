@@ -16,6 +16,7 @@
   import RunAction from "../components/RunAction.svelte";
   import { cn } from "../components/ui/utils";
   import { runStore } from "../run.svelte";
+  import { dateTime } from "../time";
   import {
     dedupeSources,
     filterTree,
@@ -108,15 +109,38 @@
     }
   }
 
-  function closePanel(): void {
+  // Below md the panel is a fixed bottom sheet: while it is open, everything outside it is inert.
+  // ponytail: checked when the sheet opens; resizing across md with it open keeps the old mode until it closes.
+  let sheet = $state(false);
+  $effect(() => {
+    const el = panelEl;
+    if (!selectedTopic || !el || getComputedStyle(el).position !== "fixed") {
+      sheet = false;
+      return;
+    }
+    sheet = true;
+    const inerted: Element[] = [];
+    for (let node: Element = el; node.parentElement && node !== document.body; node = node.parentElement) {
+      for (const sibling of node.parentElement.children) {
+        if (sibling !== node && !sibling.hasAttribute("inert") && !sibling.hasAttribute("data-sheet-backdrop")) {
+          sibling.setAttribute("inert", "");
+          inerted.push(sibling);
+        }
+      }
+    }
+    return () => inerted.forEach((n) => n.removeAttribute("inert"));
+  });
+
+  async function closePanel(): Promise<void> {
     selectedTopicId = null;
+    await tick(); // the sheet's inert background is released first, or focus cannot land on the trigger
     lastTriggerEl?.focus();
   }
 
   function handlePanelKeydown(event: KeyboardEvent): void {
     if (event.key === "Escape" && selectedTopic) {
       event.preventDefault();
-      closePanel();
+      void closePanel();
     }
   }
 
@@ -159,7 +183,7 @@
     <div class="flex w-full flex-wrap gap-2 sm:w-auto">
       {#if tree.length > 0}
         <label
-          class="flex h-10 min-w-0 basis-full items-center gap-2 rounded-[10px] border border-border bg-card px-3 focus-within:ring-2 focus-within:ring-ring sm:w-72 sm:basis-auto"
+          class="flex h-10 min-w-0 basis-full items-center gap-2 rounded-[10px] border border-input bg-card px-3 focus-within:ring-2 focus-within:ring-ring sm:w-72 sm:basis-auto"
         >
           <Search size={16} class="shrink-0 text-subtle-foreground" aria-hidden="true" />
           <input
@@ -299,7 +323,7 @@
                   >
                     <span class="text-foreground">
                       {a.scope_title || "Whole course"}
-                      <span class="ml-2 font-mono text-xs text-subtle-foreground">{a.submitted_at}</span>
+                      <span class="ml-2 text-xs text-subtle-foreground">{dateTime(a.submitted_at)}</span>
                     </span>
                     <span class="text-muted-foreground">
                       {a.score.correct} / {a.score.graded} correct{a.provisional
@@ -314,9 +338,15 @@
         {/if}
       </div>
 
+      {#if selectedTopic}
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+        <div data-sheet-backdrop class="fixed inset-0 z-40 bg-black/40 md:hidden" onclick={() => void closePanel()}></div>
+      {/if}
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <aside
         bind:this={panelEl}
+        role={sheet ? "dialog" : undefined}
+        aria-modal={sheet ? "true" : undefined}
         aria-label="Topic details"
         onkeydown={handlePanelKeydown}
         class={cn(
@@ -340,7 +370,7 @@
                 size="icon"
                 class="close shrink-0 text-muted-foreground"
                 aria-label="Close panel"
-                onclick={closePanel}
+                onclick={() => void closePanel()}
               >
                 <X size={16} aria-hidden="true" />
               </Button>
@@ -360,7 +390,7 @@
             {#if selectedQuestionCount > 0}
               <div class="start flex gap-2">
                 <label
-                  class="flex h-11 items-center gap-2 rounded-[10px] border border-border bg-background pl-3 text-[13px] text-muted-foreground"
+                  class="flex h-11 items-center gap-2 rounded-[10px] border border-input bg-background pl-3 text-[13px] text-muted-foreground"
                 >
                   <span>Questions</span>
                   <Select bind:value={selectedCount} class="h-10 border-0 bg-transparent shadow-none">

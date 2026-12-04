@@ -110,7 +110,7 @@
   <Button disabled={blocked} onclick={primary}>{buttonLabel}</Button>
   <Popover.Root {open} onOpenChange={setOpen}>
     <Popover.Trigger
-      class="inline-flex h-10 max-w-full min-w-0 items-center gap-2 rounded-full border border-input bg-background pr-2.5 pl-3 text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
+      class="inline-flex h-10 max-w-full min-w-0 items-center gap-2 rounded-full border border-border bg-background pr-2.5 pl-3 text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
       aria-label={selection ? "Agent configuration: " + selectionLabel(selection, provider) : "Choose agent"}
     >
       {#if selection}

@@ -10,6 +10,8 @@
   let { text, label = "Copy", class: className = "" }: Props = $props();
 
   let copied = $state(false);
+  let selected = $state(false);
+  let codeEl = $state<HTMLElement | null>(null);
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   $effect(() => () => {
@@ -20,7 +22,16 @@
     try {
       await navigator.clipboard.writeText(text);
     } catch {
-      return; // no clipboard on plain HTTP; the text stays selectable
+      // No clipboard API over plain HTTP (a paired phone): select the text for the browser's own copy.
+      const selection = window.getSelection();
+      if (codeEl && selection) {
+        const range = document.createRange();
+        range.selectNodeContents(codeEl);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        selected = true;
+      }
+      return;
     }
     copied = true;
     if (timer !== null) clearTimeout(timer);
@@ -37,12 +48,13 @@
     className,
   )}
 >
-  <code class="min-w-0 flex-1 truncate font-mono text-xs text-foreground/85 select-all">{text}</code>
+  <code bind:this={codeEl} class="min-w-0 flex-1 font-mono text-xs wrap-anywhere text-foreground/85 select-all">{text}</code>
   <button
     type="button"
+    aria-live="polite"
     onclick={() => void copy()}
     class="h-8 shrink-0 rounded-lg bg-secondary px-2.5 text-xs text-secondary-foreground hover:bg-secondary/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
   >
-    {copied ? "Copied" : label}
+    {copied ? "Copied" : selected ? "Selected, copy it" : label}
   </button>
 </div>

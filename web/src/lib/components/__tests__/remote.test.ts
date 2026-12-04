@@ -166,11 +166,14 @@ describe("DevicesCard", () => {
       expect(container.textContent).toContain("iPad · Safari");
     });
 
-    const revokeAllBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Revoke all",
+    // Revoke all asks first: the first click sends nothing.
+    findButton(container, "Revoke all…")?.click();
+    await vi.waitFor(() => expect(findButton(container, "Revoke all")).toBeDefined());
+    expect(calls).not.toContainEqual({ method: "POST", path: "/api/remote/revoke-all" });
+    expect(findButton(container, "Revoke")?.getAttribute("aria-label")).toBe(
+      "Revoke iPad · Safari",
     );
-    expect(revokeAllBtn).toBeDefined();
-    revokeAllBtn?.click();
+    findButton(container, "Revoke all")?.click();
 
     await vi.waitFor(() => {
       expect(calls).toContainEqual({ method: "POST", path: "/api/remote/revoke-all" });
@@ -304,10 +307,7 @@ describe("DevicesCard", () => {
     });
 
     // 1. Revoke all fails -> clicking per-device Revoke clears the error
-    const revokeAllBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Revoke all",
-    );
-    revokeAllBtn?.click();
+    await confirmRevokeAll(container);
 
     await vi.waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain("Revoke all failed");
@@ -334,7 +334,7 @@ describe("DevicesCard", () => {
     });
 
     failRevokeAll = false;
-    revokeAllBtn?.click();
+    await confirmRevokeAll(container);
 
     await vi.waitFor(() => {
       expect(container.querySelector('[role="alert"]')).toBeNull();
@@ -401,3 +401,15 @@ describe("DevicesCard", () => {
     void unmount(second);
   });
 });
+
+function findButton(container: HTMLElement, text: string): HTMLButtonElement | undefined {
+  return Array.from(container.querySelectorAll("button")).find(
+    (b) => b.textContent?.trim() === text,
+  );
+}
+
+async function confirmRevokeAll(container: HTMLElement): Promise<void> {
+  findButton(container, "Revoke all…")?.click();
+  await vi.waitFor(() => expect(findButton(container, "Revoke all")).toBeDefined());
+  findButton(container, "Revoke all")?.click();
+}

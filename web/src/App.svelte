@@ -97,7 +97,7 @@
             <Button variant="outline" href="/connections">
               Devices
               {#if authStore.pairedDevices > 0}
-                <span class="rounded-md bg-secondary px-1.5 font-mono text-[11px] text-muted-foreground">
+                <span class="rounded-md bg-secondary px-1.5 font-mono text-xs text-muted-foreground">
                   {authStore.pairedDevices}
                 </span>
               {/if}

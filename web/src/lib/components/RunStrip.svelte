@@ -118,7 +118,7 @@
 
     {#if activeRun && activeRun.thought}
       <div class="mt-3 rounded-xl border border-border bg-well p-3">
-        <div class="mb-1 text-[11px] font-medium tracking-[0.08em] text-subtle-foreground uppercase">
+        <div class="mb-1 text-xs font-medium tracking-[0.08em] text-subtle-foreground uppercase">
           {channelLabel}
         </div>
         <pre
@@ -166,9 +166,12 @@
     {/if}
 
     {#if showRecent}
-      <div class="mt-3">
-        <h3 class="text-[11px] font-medium tracking-[0.08em] text-subtle-foreground uppercase">Recent</h3>
-        <ol class="recent mt-1 space-y-1.5 text-[13px]">
+      <!-- Finished runs stay one line until asked for: the strip sits above every page. -->
+      <details class="mt-3 rounded-xl border border-border">
+        <summary class="cursor-pointer px-3 py-2 text-sm font-medium text-foreground">
+          Recent · {store.recent.length}
+        </summary>
+        <ol class="recent space-y-1.5 px-3 pb-3 text-[13px]">
           {#each store.recent as item (item.id)}
             <li class="flex min-w-0 flex-col">
               <span class="break-words text-foreground">{KIND_WORDS[item.kind] + " · " + scopeOf(item)}</span>
@@ -176,7 +179,7 @@
             </li>
           {/each}
         </ol>
-      </div>
+      </details>
     {/if}
 
     <p

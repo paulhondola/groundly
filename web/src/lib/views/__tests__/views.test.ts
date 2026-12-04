@@ -24,6 +24,7 @@ import TestView from "../TestView.svelte";
 import TreeView from "../TreeView.svelte";
 import QueryHarness from "./QueryHarness.svelte";
 import { loadTest, storageKey } from "../test-session";
+import { dateTime } from "../../time";
 
 function createTestQueryClient(): QueryClient {
   return new QueryClient({
@@ -962,7 +963,7 @@ describe("ResultView", () => {
     });
 
     await vi.waitFor(() => {
-      expect(container.textContent).toContain("Deadlocks · 2026-11-24 12:00");
+      expect(container.textContent).toContain("Deadlocks · " + dateTime("2026-11-24 12:00"));
     });
     expect(container.textContent).toContain("grade my test");
     expect(container.textContent).not.toContain("Grade now");
@@ -1121,7 +1122,7 @@ describe("ResultView", () => {
 
     resolveTree(jsonResponse({ title: "Parallel Systems", tree: [makeTopic(7, "Deadlocks", 5)] }));
     await vi.waitFor(() => {
-      expect(container.textContent).toContain("Deadlocks · 2026-11-24 12:00");
+      expect(container.textContent).toContain("Deadlocks · " + dateTime("2026-11-24 12:00"));
     });
 
     void unmount(instance);
