@@ -166,7 +166,7 @@ describe("createRunStore", () => {
     expect(invalidateSpy).toHaveBeenCalledTimes(3);
     expect(invalidateSpy).toHaveBeenLastCalledWith({ queryKey: ["subject", "PDSS"] });
     expect(store.message).toBe("Stored 2 questions.");
-    expect(store.busy).toBe(false);
+    expect(store.working).toBe(false);
     store.destroy();
   });
 
@@ -283,7 +283,7 @@ describe("createRunStore", () => {
     fetchMock
       .mockResolvedValueOnce(
         jsonResponse(
-          { error: "run_in_progress", detail: "a run is already working — wait or stop it" },
+          { error: "already_queued", detail: "this chore is already working or waiting" },
           409,
         ),
       )
@@ -423,7 +423,7 @@ describe("createRunStore", () => {
     await pendingAttach;
 
     expect(store.run?.status).toBe("done");
-    expect(store.busy).toBe(false);
+    expect(store.working).toBe(false);
     expect(invalidateSpy).toHaveBeenCalledTimes(1);
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["subject", "PDSS"] });
     expect(MockEventSource.instances).toHaveLength(1);
@@ -641,7 +641,7 @@ describe("createRunStore", () => {
     expect(MockEventSource.instances).toHaveLength(1);
     expect(store.run?.status).toBe("done");
     expect(store.watched).toBe(101);
-    expect(store.busy).toBe(false);
+    expect(store.working).toBe(false);
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["subject", "PDSS"] });
 
     visibilitySpy.mockRestore();
@@ -739,7 +739,7 @@ describe("createRunStore", () => {
 
     expect(store.message).toContain("Lost ");
     expect(store.run).toBeNull();
-    expect(store.busy).toBe(false);
+    expect(store.working).toBe(false);
 
     // Also: waking up offline from an active stream with no prior message sets "Lost the page server..."
     store.destroy();
@@ -759,7 +759,7 @@ describe("createRunStore", () => {
 
     expect(store2.message).toBe("Lost the page server — reload the page when it is back.");
     expect(store2.run).toBeNull();
-    expect(store2.busy).toBe(false);
+    expect(store2.working).toBe(false);
     expect(es2.closed).toBe(true);
 
     visibilitySpy.mockRestore();
@@ -826,5 +826,184 @@ describe("createRunStore", () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
     visibilitySpy.mockRestore();
+  });
+
+  describe("queue", () => {
+    function runsInfo(overrides: Record<string, unknown> = {}) {
+      return {
+        available: true,
+        providers: [],
+        reason: null,
+        target: 10,
+        run: null,
+        queue: [],
+        recent: [],
+        ...overrides,
+      };
+    }
+
+    async function working(store: ReturnType<typeof createRunStore>, id = 1) {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse(makeSnapshot({ id, kind: "map", subject: "A", topic_id: null }), 202),
+      );
+      await store.start("A", { kind: "map" });
+      const es = MockEventSource.instances[MockEventSource.instances.length - 1];
+      es.emit("snapshot", makeSnapshot({ id, kind: "map", subject: "A", topic_id: null }));
+      return es;
+    }
+
+    it("a start while working returns the queued snapshot and keeps watching the working run", async () => {
+      const store = makeStore();
+      const es = await working(store);
+      const queued = makeSnapshot({
+        id: 2,
+        kind: "map",
+        subject: "B",
+        topic_id: null,
+        status: "queued",
+        phase: null,
+      });
+      fetchMock.mockResolvedValueOnce(jsonResponse(queued, 202));
+
+      const started = await store.start("B", { kind: "map" });
+
+      expect(started?.status).toBe("queued");
+      expect(store.watched).toBe(1);
+      expect(store.run?.id).toBe(1);
+      expect(store.queue.map((r) => r.id)).toEqual([2]);
+      expect(store.working).toBe(true);
+      expect(es.closed).toBe(false);
+      expect(MockEventSource.instances).toHaveLength(1);
+      expect(store.message).toBeNull();
+    });
+
+    it("a queue event replaces queue and recent", async () => {
+      const store = makeStore();
+      const es = await working(store);
+      const waiting = makeSnapshot({
+        id: 3,
+        kind: "map",
+        subject: "C",
+        topic_id: null,
+        status: "queued",
+      });
+      const failed = makeSnapshot({
+        id: 2,
+        kind: "map",
+        subject: "B",
+        topic_id: null,
+        status: "failed",
+        error: { reason: "nothing_to_map", detail: "no materials" },
+      });
+
+      es.emit("queue", { queue: [waiting], recent: [failed] });
+
+      expect(store.queue).toEqual([waiting]);
+      expect(store.recent).toEqual([failed]);
+      expect(es.closed).toBe(false);
+    });
+
+    it("a snapshot of a new running id after done switches watched to it and keeps the stream open", async () => {
+      const qc = createAppQueryClient();
+      const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+      const store = makeStore(qc);
+      const es = await working(store);
+      const next = makeSnapshot({ id: 2, kind: "map", subject: "B", topic_id: null });
+      es.emit("queue", { queue: [{ ...next, status: "queued" }], recent: [] });
+
+      es.emit(
+        "done",
+        makeSnapshot({
+          id: 1,
+          kind: "map",
+          subject: "A",
+          topic_id: null,
+          status: "done",
+          summary: "Mapped A.",
+        }),
+      );
+      expect(es.closed).toBe(false);
+      expect(store.message).toBe("Mapped A.");
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["subject", "A"] });
+
+      es.emit("snapshot", next);
+      es.emit("queue", { queue: [], recent: [] });
+      expect(store.watched).toBe(2);
+      expect(store.watchedRun?.subject).toBe("B");
+      expect(store.message).toBeNull();
+      expect(es.closed).toBe(false);
+
+      es.emit("done", { ...next, status: "done", summary: "Mapped B." });
+      expect(es.closed).toBe(true);
+      expect(store.message).toBe("Mapped B.");
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["subject", "B"] });
+    });
+
+    it("chorePosition reports running, the 1-based queue position, or null", async () => {
+      const store = makeStore();
+      const es = await working(store);
+      es.emit("queue", {
+        queue: [
+          makeSnapshot({ id: 2, kind: "map", subject: "B", topic_id: null, status: "queued" }),
+          makeSnapshot({ id: 3, kind: "write", subject: "A", topic_id: 7, status: "queued" }),
+        ],
+        recent: [],
+      });
+
+      expect(store.chorePosition("map", "A")).toBe("running");
+      expect(store.chorePosition("map", "B")).toBe(1);
+      expect(store.chorePosition("write", "A", 7)).toBe(2);
+      expect(store.chorePosition("write", "A", 8)).toBeNull();
+      expect(store.chorePosition("grade", "A")).toBeNull();
+    });
+
+    it("remove posts the id and applies the returned queue", async () => {
+      const store = makeStore();
+      const es = await working(store);
+      const keep = makeSnapshot({
+        id: 3,
+        kind: "map",
+        subject: "C",
+        topic_id: null,
+        status: "queued",
+      });
+      es.emit("queue", {
+        queue: [
+          makeSnapshot({ id: 2, kind: "map", subject: "B", topic_id: null, status: "queued" }),
+          keep,
+        ],
+        recent: [],
+      });
+      fetchMock.mockResolvedValueOnce(jsonResponse({ queue: [keep] }));
+
+      await store.remove(2);
+
+      const req = fetchMock.mock.calls[fetchMock.mock.calls.length - 1][0] as Request;
+      expect(req.method).toBe("POST");
+      expect(new URL(req.url).pathname).toBe("/api/runs/queue/remove");
+      expect(await req.json()).toEqual({ id: 2 });
+      expect(store.queue).toEqual([keep]);
+    });
+
+    it("attach shows a queue started elsewhere", async () => {
+      const store = makeStore();
+      const waiting = makeSnapshot({
+        id: 4,
+        kind: "map",
+        subject: "D",
+        topic_id: null,
+        status: "queued",
+      });
+      fetchMock.mockResolvedValueOnce(jsonResponse(runsInfo({ queue: [waiting] })));
+
+      await store.attach();
+
+      expect(store.queue).toEqual([waiting]);
+      expect(store.chorePosition("map", "D")).toBe(1);
+      expect(MockEventSource.instances).toHaveLength(1);
+      MockEventSource.instances[0].emit("snapshot", null);
+      expect(store.message).toBeNull();
+      expect(MockEventSource.instances[0].closed).toBe(false);
+    });
   });
 });

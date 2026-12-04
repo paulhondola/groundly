@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/svelte-query";
 import {
   ApiError,
   type ProviderInfo,
+  type RunKind,
   type RunSnapshot,
   type RunsInfo,
   type StartRunBody,
@@ -52,8 +53,10 @@ export function createRunStore(qc: QueryClient = queryClient) {
   let stopping = $state(false);
   let message = $state<string | null>(null);
   let dismissed = $state(false);
+  let queue = $state<RunSnapshot[]>([]);
+  let recent = $state<RunSnapshot[]>([]);
 
-  const busy = $derived(starting || Boolean(run && run.status === "running"));
+  const working = $derived(Boolean(run && run.status === "running"));
   const watchedRun = $derived(run && run.id === watched ? run : null);
 
   let source: EventSourceLike | null = null;
@@ -66,6 +69,32 @@ export function createRunStore(qc: QueryClient = queryClient) {
       source.close();
       source = null;
     }
+  }
+
+  // The server ends the stream once nothing works or waits; closing first avoids a reconnect.
+  function closeStreamIfIdle(): void {
+    if (!working && queue.length === 0) {
+      closeStream();
+    }
+  }
+
+  function setQueue(info: { queue?: RunSnapshot[]; recent?: RunSnapshot[] }): void {
+    queue = info.queue ?? [];
+    recent = info.recent ?? [];
+  }
+
+  function chorePosition(
+    kind: RunKind,
+    subject: string,
+    topicId: number | null = null,
+  ): "running" | number | null {
+    const same = (r: RunSnapshot) =>
+      r.kind === kind && r.subject === subject && r.topic_id === topicId;
+    if (run && run.status === "running" && same(run)) {
+      return "running";
+    }
+    const index = queue.findIndex(same);
+    return index < 0 ? null : index + 1;
   }
 
   function notifyEnd(runId: number | null, runSubject: string | null = null): void {
@@ -88,7 +117,7 @@ export function createRunStore(qc: QueryClient = queryClient) {
       watched = settled.id;
       message = outcomeText(settled);
     }
-    closeStream();
+    closeStreamIfIdle();
     notifyEnd(settled.id, settled.subject);
     if (settled.kind === "map") {
       void qc.invalidateQueries({ queryKey: queryKeys.subjects() });
@@ -117,17 +146,38 @@ export function createRunStore(qc: QueryClient = queryClient) {
           return;
         }
         run = null;
-        closeStream();
+        closeStreamIfIdle();
         return;
       }
       if (snap.status !== "running") {
-        applySettled(snap);
+        if (snap.id === endedRunId) {
+          run = snap;
+          closeStreamIfIdle();
+        } else {
+          applySettled(snap);
+        }
         return;
       }
       run = snap;
-      if (watched === null) {
+      queue = queue.filter((r) => r.id !== snap.id);
+      if (watched !== snap.id) {
+        // The next queued run started: follow it.
         watched = snap.id;
+        message = null;
+        dismissed = false;
       }
+    });
+
+    es.addEventListener("queue", (ev: MessageEvent<string>) => {
+      if (source !== es) {
+        return;
+      }
+      const data = parseEventJSON<{ queue: RunSnapshot[]; recent: RunSnapshot[] }>(ev.data);
+      if (!data) {
+        return;
+      }
+      setQueue(data);
+      closeStreamIfIdle();
     });
 
     es.addEventListener("phase", (ev: MessageEvent<string>) => {
@@ -227,6 +277,7 @@ export function createRunStore(qc: QueryClient = queryClient) {
     providers = info.providers ?? [];
     reason = info.reason;
     target = info.target;
+    setQueue(info);
     const current = info.run;
     if (current && current.status === "running") {
       run = current;
@@ -241,12 +292,15 @@ export function createRunStore(qc: QueryClient = queryClient) {
     }
     if (current && (watched === null || current.id === watched)) {
       applySettled(current);
-      return;
+    } else {
+      run = current;
+      if (watched !== null) {
+        message = "Lost track of the run — the page server restarted.";
+        notifyEnd(watched);
+      }
     }
-    run = current;
-    if (watched !== null) {
-      message = "Lost track of the run — the page server restarted.";
-      notifyEnd(watched);
+    if (queue.length > 0 && streamErrors <= MAX_STREAM_RETRIES) {
+      openStream();
     }
   }
 
@@ -282,6 +336,7 @@ export function createRunStore(qc: QueryClient = queryClient) {
     providers = info.providers ?? [];
     reason = info.reason;
     target = info.target;
+    setQueue(info);
     const incoming = info.run;
     let invalidatedAllSubjects = false;
     if (incoming && incoming.id === endedRunId && incoming.started_at !== run?.started_at) {
@@ -325,6 +380,9 @@ export function createRunStore(qc: QueryClient = queryClient) {
     } else {
       run = incoming;
     }
+    if (queue.length > 0 && !source) {
+      openStream();
+    }
     if (options?.fromWake && !invalidatedAllSubjects) {
       void qc.invalidateQueries({ queryKey: queryKeys.allSubjects() });
     }
@@ -332,16 +390,15 @@ export function createRunStore(qc: QueryClient = queryClient) {
   }
 
   async function start(subject: string, body: StartRunBody): Promise<RunSnapshot | null> {
-    if (busy) return null;
-    stateSeq += 1;
+    // A click while a run works queues behind it; the strip keeps following the working run.
+    if (!working) {
+      stateSeq += 1;
+      watched = null;
+      message = null;
+      dismissed = false;
+    }
     starting = true;
-    watched = null;
-    endedRunId = null;
-    streamErrors = 0;
-    message = null;
     startError = null;
-    dismissed = false;
-    closeStream();
     try {
       const started = unwrap(
         await apiClient.POST("/api/subjects/{subject}/runs", {
@@ -349,6 +406,17 @@ export function createRunStore(qc: QueryClient = queryClient) {
           body,
         }),
       );
+      if (started.status === "queued") {
+        queue = [...queue.filter((r) => r.id !== started.id), started];
+        if (!source) {
+          openStream();
+        }
+        return started;
+      }
+      stateSeq += 1;
+      endedRunId = null;
+      streamErrors = 0;
+      message = null;
       run = started;
       watched = started.id;
       dismissed = false;
@@ -372,6 +440,17 @@ export function createRunStore(qc: QueryClient = queryClient) {
       return null;
     } finally {
       starting = false;
+    }
+  }
+
+  async function remove(id: number): Promise<void> {
+    try {
+      const res = unwrap(await apiClient.POST("/api/runs/queue/remove", { body: { id } }));
+      queue = res.queue;
+      closeStreamIfIdle();
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : "unknown error";
+      message = "Could not remove: " + detail;
     }
   }
 
@@ -468,15 +547,23 @@ export function createRunStore(qc: QueryClient = queryClient) {
     get message() {
       return message;
     },
-    get busy() {
-      return busy;
+    get working() {
+      return working;
     },
+    get queue() {
+      return queue;
+    },
+    get recent() {
+      return recent;
+    },
+    chorePosition,
     get dismissed() {
       return dismissed;
     },
     attach,
     start,
     stop,
+    remove,
     dismiss,
     disconnect,
     destroy,

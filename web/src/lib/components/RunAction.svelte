@@ -21,6 +21,19 @@
   let spread = $state(false);
   let section = $state<"summary" | "model" | "effort">("summary");
   let panel = $state<HTMLDivElement | null>(null);
+  let launching = $state(false);
+
+  const position = $derived(runStore.chorePosition(kind, subject, topicId ?? null));
+  const blocked = $derived(launching || position !== null);
+  const buttonLabel = $derived(
+    position === "running" ? "Working…" : position !== null ? "Waiting · " + ordinal(position) : label,
+  );
+
+  function ordinal(n: number): string {
+    const teen = n % 100 >= 11 && n % 100 <= 13;
+    const suffix = teen ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th";
+    return n + suffix;
+  }
 
   const selection = $derived(runSelection.current);
   const provider = $derived(runStore.providers.find((item) => item.id === selection?.provider));
@@ -90,7 +103,7 @@
   }
 
   async function launch() {
-    if (runStore.busy) return;
+    if (blocked) return;
     if (!selection || problem) {
       pending = true;
       setOpen(true);
@@ -98,7 +111,9 @@
     }
     const requested = { ...selection };
     setOpen(false);
+    launching = true;
     const started = await runStore.start(subject, { kind, topic_id: topicId, selection: requested });
+    launching = false;
     if (started?.selection) {
       runSelection.rememberLaunch(started.selection);
     } else if (runStore.startError && needsChoice.has(runStore.startError)) {
@@ -119,7 +134,7 @@
 </script>
 
 <div class="flex min-w-0 flex-wrap items-center gap-2">
-  <Button disabled={runStore.busy} onclick={primary}>{label}</Button>
+  <Button disabled={blocked} onclick={primary}>{buttonLabel}</Button>
   <Popover.Root {open} onOpenChange={setOpen}>
     <Popover.Trigger
       class={buttonVariants({ variant: "outline", class: "max-w-full justify-between" })}
@@ -192,7 +207,7 @@
             {/if}
             {#if pending}
               <div class="flex justify-end border-t border-border px-2 pt-2">
-                <Button size="sm" disabled={problem !== null || runStore.busy} onclick={() => void launch()}>Run</Button>
+                <Button size="sm" disabled={problem !== null || blocked} onclick={() => void launch()}>Run</Button>
               </div>
             {/if}
           {:else}
