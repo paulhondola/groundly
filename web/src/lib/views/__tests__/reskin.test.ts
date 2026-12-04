@@ -16,7 +16,7 @@ import type { DrawTestResponse, TreeResponse } from "../../api/client";
 import { hostLine } from "../../activity.svelte";
 import { authStore } from "../../auth.svelte";
 import ShareCard from "../../components/ShareCard.svelte";
-import { ago, formatBytes } from "../../time";
+import { ago, dateTime, formatBytes } from "../../time";
 import ConnectionsView from "../ConnectionsView.svelte";
 import TestView from "../TestView.svelte";
 import QueryHarness from "./QueryHarness.svelte";
@@ -69,6 +69,11 @@ describe("time helpers", () => {
     expect(ago("2026-11-25T09:00:00Z", now)).toBe("yesterday");
     expect(ago("2026-11-21T12:00:00Z", now)).toBe("5 d ago");
     expect(ago("not a date", now)).toBe("not a date");
+    // SQLite's datetime('now') carries no zone and is UTC.
+    expect(ago("2026-11-26 09:00:00", now)).toBe("3 h ago");
+    expect(ago("2026-11-26 11:55", now)).toBe("5 min ago");
+    expect(dateTime("2026-11-26 09:00:00")).toBe(dateTime("2026-11-26T09:00:00Z"));
+    expect(dateTime("not a date")).toBe("not a date");
     expect(formatBytes(512)).toBe("512 B");
     expect(formatBytes(1536)).toBe("1.5 KB");
     expect(formatBytes(48_200_000)).toBe("48 MB");

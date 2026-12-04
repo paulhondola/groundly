@@ -10,6 +10,7 @@
   import Card from "../components/ui/Card.svelte";
   import { cn } from "../components/ui/utils";
   import { runStore } from "../run.svelte";
+  import { dateTime } from "../time";
   import { findTopicById } from "./tree-filter";
 
   interface Props {
@@ -105,7 +106,7 @@
     </a>
     {#if !loading && !error && result}
       <h1 class="text-[32px] leading-tight font-semibold tracking-[-0.02em] text-foreground">{courseTitle}</h1>
-      <p class="text-sm text-muted-foreground">{scopeTitle} · {result.submitted_at}</p>
+      <p class="text-sm text-muted-foreground">{scopeTitle} · {dateTime(result.submitted_at)}</p>
     {/if}
   </div>
 
@@ -144,7 +145,7 @@
         >
           <div class="answer-head flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
-              <strong class="text-sm font-semibold text-foreground">{i + 1}.</strong>
+              <h2 class="text-sm font-semibold text-foreground"><span class="sr-only">Question </span>{i + 1}.</h2>
               <Badge variant={badgeVariantFor(a.state)}>{STATE_WORDS[a.state]}</Badge>
             </div>
             <span class="font-mono text-xs text-muted-foreground">Question #{a.question_id}</span>
@@ -168,17 +169,17 @@
             {#if a.kind === "open"}
               <div class="mt-4 space-y-3 text-sm">
                 <div>
-                  <h4 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                  <h3 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                     Your answer
-                  </h4>
+                  </h3>
                   <p class="said mt-1 whitespace-pre-wrap text-foreground">
                     {a.text && a.text.trim() ? a.text : "No answer"}
                   </p>
                 </div>
                 <div>
-                  <h4 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                  <h3 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                     Reference answer
-                  </h4>
+                  </h3>
                   <p class="said mt-1 whitespace-pre-wrap text-foreground">{a.reference_answer}</p>
                 </div>
                 {#if a.state === "awaiting"}
@@ -193,9 +194,9 @@
                   {/if}
                 {:else if a.comment}
                   <div>
-                    <h4 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                    <h3 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                       Review
-                    </h4>
+                    </h3>
                     <p class="said mt-1 whitespace-pre-wrap text-foreground">{a.comment}</p>
                   </div>
                 {/if}
@@ -205,17 +206,17 @@
               {@const right = a.options.filter((o) => o.correct).map((o) => o.text)}
               <div class="mt-4 grid gap-3 text-sm sm:grid-cols-2">
                 <div>
-                  <h4 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                  <h3 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                     Your answer
-                  </h4>
+                  </h3>
                   <p class="said mt-1 text-foreground">
                     {yours.length ? yours.join("; ") : "No answer"}
                   </p>
                 </div>
                 <div>
-                  <h4 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                  <h3 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                     Correct answer
-                  </h4>
+                  </h3>
                   <p class="said mt-1 text-foreground">{right.join("; ")}</p>
                 </div>
               </div>
@@ -240,7 +241,7 @@
 
     {#if result.topics.length > 0}
       <section class="space-y-3" aria-label="Topics">
-        <h3 class="text-lg font-semibold text-foreground">Topics</h3>
+        <h2 class="text-lg font-semibold text-foreground">Topics</h2>
         <ul class="history space-y-2" role="list">
           {#each result.topics as t (t.id)}
             <li class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-sm">

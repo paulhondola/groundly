@@ -1,6 +1,7 @@
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import Smartphone from "@lucide/svelte/icons/smartphone";
+  import { tick } from "svelte";
   import { apiClient, unwrap } from "../api/client";
   import { queryKeys } from "../api/queries";
   import CopyField from "./CopyField.svelte";
@@ -8,6 +9,16 @@
   import Button from "./ui/Button.svelte";
 
   const qc = useQueryClient();
+
+  // Revoke all unpairs every device at once, so it asks first.
+  let confirmingRevokeAll = $state(false);
+  let sectionEl = $state<HTMLElement | null>(null);
+
+  async function askRevokeAll(): Promise<void> {
+    confirmingRevokeAll = true;
+    await tick();
+    sectionEl?.querySelector<HTMLElement>("[data-confirm]")?.focus();
+  }
 
   // Polled so a phone that just scanned shows up, and the single-use QR rotates in view.
   const remoteQuery = createQuery(() => ({
@@ -73,6 +84,7 @@
 </script>
 
 <section
+  bind:this={sectionEl}
   aria-labelledby="devices-heading"
   class="flex flex-col gap-5 rounded-2xl border border-border bg-card p-6"
 >
@@ -111,15 +123,36 @@
     <div class="flex flex-col gap-2">
       <div class="flex items-center justify-between gap-2">
         <h3 class="text-[13px] text-subtle-foreground">Paired · {devices.length}</h3>
-        {#if devices.length > 0}
+        {#if devices.length > 0 && confirmingRevokeAll}
+          <div class="flex flex-wrap items-center justify-end gap-2" role="group" aria-label="Confirm revoke all">
+            <span class="text-xs text-muted-foreground">
+              Unpair {devices.length} {devices.length === 1 ? "device" : "devices"}?
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              data-confirm
+              disabled={mutating}
+              onclick={() => {
+                confirmingRevokeAll = false;
+                revokeAllMutation.mutate();
+              }}
+            >
+              Revoke all
+            </Button>
+            <Button variant="ghost" size="sm" onclick={() => (confirmingRevokeAll = false)}>
+              Cancel
+            </Button>
+          </div>
+        {:else if devices.length > 0}
           <Button
             variant="ghost"
             size="sm"
             class="text-muted-foreground"
             disabled={mutating}
-            onclick={() => revokeAllMutation.mutate()}
+            onclick={() => void askRevokeAll()}
           >
-            Revoke all
+            Revoke all…
           </Button>
         {/if}
       </div>
@@ -137,13 +170,14 @@
               <Smartphone size={20} strokeWidth={1.4} class="shrink-0 text-muted-foreground" aria-hidden="true" />
               <div class="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span class="truncate text-sm text-foreground">{device.label}</span>
-                <span class="truncate font-mono text-[11px] text-subtle-foreground">
+                <span class="truncate font-mono text-xs text-subtle-foreground">
                   {device.peer_ip} · {formatLastSeen(device.last_seen_at)}
                 </span>
               </div>
               <Button
                 variant="outline"
                 size="sm"
+                aria-label={"Revoke " + device.label}
                 disabled={mutating}
                 onclick={() => revokeMutation.mutate(device.id)}
               >

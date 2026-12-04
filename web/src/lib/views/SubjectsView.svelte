@@ -93,7 +93,7 @@
     </div>
     {#if subjects.length > 0}
       <label
-        class="flex h-10 w-full items-center gap-2 rounded-[10px] border border-border bg-card px-3 focus-within:ring-2 focus-within:ring-ring sm:w-72"
+        class="flex h-10 w-full items-center gap-2 rounded-[10px] border border-input bg-card px-3 focus-within:ring-2 focus-within:ring-ring sm:w-72"
       >
         <Search size={16} class="shrink-0 text-subtle-foreground" aria-hidden="true" />
         <span class="sr-only">Search subjects</span>
