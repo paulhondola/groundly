@@ -879,6 +879,9 @@ class Runner:
                     break
         except RunFault as fault:
             self._end(proc, run, "failed", (fault.reason, fault.detail))
+        except Exception as e:  # noqa: BLE001 - an agent driver's bug fails the run, never hangs it
+            detail = f"the {label} run broke ({type(e).__name__}: {e})"
+            self._end(proc, run, "failed", ("host_error", detail))
         finally:
             with self._lock:
                 if self._run is run:

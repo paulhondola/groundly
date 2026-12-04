@@ -2,8 +2,8 @@
 
 FAKE_CODEX_CONFIG names a JSON file with version, models, mcp_servers, startup (notifications
 sent after `thread/start`), steps (played after `turn/start`), preamble, silent,
-model_list_error and config_read_error; FAKE_CODEX_CALLS is a JSONL file every launch and every
-received message is recorded to."""
+model_list_error, config_read_error and turn_start_error; FAKE_CODEX_CALLS is a JSONL file
+every launch and every received message is recorded to."""
 
 import json
 import os
@@ -75,6 +75,9 @@ while True:
             }
         )
         continue
+    if method == "turn/start" and config.get("turn_start_error"):
+        send({"id": mid, "error": {"code": -32603, "message": "turn refused"}})
+        continue  # the app-server stays up, as a real one does
     if method == "config/read" and config.get("config_read_error"):
         send({"id": mid, "error": {"code": -32603, "message": "config broke"}})
         continue

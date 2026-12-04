@@ -316,6 +316,7 @@ def events(
     so the runner reports its exit. Notifications reach this generator through a queue the
     reader thread fills; a fault recorded while answering a request wakes it as soon as the
     refusal is sent."""
+    assert proc.stdin is not None  # opened with PIPE
     turn = CodexTurn(kind)
     inbox: queue.Queue[dict | None] = queue.Queue()
 
@@ -326,47 +327,57 @@ def events(
 
     server = AppServer(proc, turn.answer, inbox.put, lambda: inbox.put(None), on_replied)
     try:
-        server.initialize(HANDSHAKE_TIMEOUT_S)
         try:
-            config = server.request("config/read", {"cwd": cwd}, HANDSHAKE_TIMEOUT_S)
+            server.initialize(HANDSHAKE_TIMEOUT_S)
+            try:
+                config = server.request("config/read", {"cwd": cwd}, HANDSHAKE_TIMEOUT_S)
+            except AppServerError as exc:
+                raise RunFault(
+                    "isolation_failed", f"Codex did not report its configuration: {exc}"
+                ) from exc
+            params = thread_params(
+                kind, selection, mcp_url, map_subject, configured_servers(config), cwd
+            )
+            thread = server.request("thread/start", params, HANDSHAKE_TIMEOUT_S)
         except AppServerError as exc:
-            raise RunFault(
-                "isolation_failed", f"Codex did not report its configuration: {exc}"
-            ) from exc
-        params = thread_params(
-            kind, selection, mcp_url, map_subject, configured_servers(config), cwd
-        )
-        thread = server.request("thread/start", params, HANDSHAKE_TIMEOUT_S)
-    except AppServerError as exc:
-        raise RunFault("host_error", str(exc)) from exc
-    thread_id = _dict(_dict(thread).get("thread")).get("id")
-    if not isinstance(thread_id, str):
-        raise RunFault("host_error", "Codex did not report the run's thread")
+            raise RunFault("host_error", str(exc)) from exc
+        thread_id = _dict(_dict(thread).get("thread")).get("id")
+        if not isinstance(thread_id, str):
+            raise RunFault("host_error", "Codex did not report the run's thread")
 
-    deadline = time.monotonic() + SERVER_READY_TIMEOUT_S
-    while True:
-        try:
-            note = inbox.get(timeout=max(0.0, deadline - time.monotonic()))
-        except queue.Empty:
-            raise RunFault(
-                "groundly_not_connected",
-                f"Groundly's MCP server did not start within {SERVER_READY_TIMEOUT_S:g} s",
-            ) from None
-        if note is None:
-            return
-        turn.feed(note)  # raises a fault recorded on the reader thread
-        if turn.startup(note):
-            break
-    yield turn.init_event()
-
-    try:
-        server.request("turn/start", turn_params(thread_id, prompt, selection), HANDSHAKE_TIMEOUT_S)
-    except AppServerError as exc:
-        yield {"type": "result", "subtype": "error", "is_error": True, "result": str(exc)}
-        return
-    while (note := inbox.get()) is not None:
-        for event in turn.feed(note):
-            yield event
-            if event.get("type") == "result":
-                _finish(proc)
+        deadline = time.monotonic() + SERVER_READY_TIMEOUT_S
+        while True:
+            try:
+                note = inbox.get(timeout=max(0.0, deadline - time.monotonic()))
+            except queue.Empty:
+                raise RunFault(
+                    "groundly_not_connected",
+                    f"Groundly's MCP server did not start within {SERVER_READY_TIMEOUT_S:g} s",
+                ) from None
+            if note is None:
                 return
+            turn.feed(note)  # raises a fault recorded on the reader thread
+            if turn.startup(note):
+                break
+        yield turn.init_event()
+
+        try:
+            server.request(
+                "turn/start", turn_params(thread_id, prompt, selection), HANDSHAKE_TIMEOUT_S
+            )
+        except AppServerError as exc:
+            yield {"type": "result", "subtype": "error", "is_error": True, "result": str(exc)}
+            return
+        while (note := inbox.get()) is not None:
+            for event in turn.feed(note):
+                yield event
+                if event.get("type") == "result":
+                    _finish(proc)
+                    return
+    finally:
+        # Every other way out (a fault, a failed turn/start, a closed generator) ends it now.
+        with contextlib.suppress(OSError):
+            proc.stdin.close()
+        if proc.poll() is None:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, signal.SIGKILL)

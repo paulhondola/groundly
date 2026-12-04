@@ -187,11 +187,10 @@ def _turn_completed(status="completed", error=None):
     return {"method": "turn/completed", "params": {"turn": turn}}
 
 
-def _launched_pid(fake_codex) -> int:
-    deadline = time.monotonic() + 10
-    while not fake_codex.launches() and time.monotonic() < deadline:
-        time.sleep(0.02)
-    return fake_codex.launches()[-1]["pid"]
+def _run_pid(runner) -> int:
+    """The run's own app-server (the fake also logs discovery's short-lived catalog launch)."""
+    assert runner._proc is not None
+    return runner._proc.pid
 
 
 def _methods(fake_codex) -> list:
@@ -254,10 +253,11 @@ def test_a_refused_request_ends_the_run_isolation_failed(fake_codex, monkeypatch
     monkeypatch.setattr(AppServer, "_send", lambda self, msg: sent.append(msg) or send(self, msg))
     runner = runs.Runner()
     _start_codex(runner)
-    pid = _launched_pid(fake_codex)
+    pid = _run_pid(runner)
     run = wait_until_ended(runner.view)
     assert (run["status"], run["error"]["reason"]) == ("failed", "isolation_failed")
-    assert {"id": 51, "result": {"decision": "decline"}} in sent  # sent before the run ended
+    # The refusal is handed to `_send` before the wake-up that ends the run.
+    assert {"id": 51, "result": {"decision": "decline"}} in sent
     assert gone(pid)
 
 
@@ -313,10 +313,46 @@ def test_a_codex_app_server_that_exits_names_its_exit_code(fake_codex):
     assert run["error"]["detail"].startswith("codex exited with code 4")
 
 
+def test_a_failed_turn_start_ends_the_app_server_so_the_next_run_starts(fake_codex):
+    fake_codex._set(turn_start_error=True)  # the fake stays up after refusing the turn
+    runner = runs.Runner()
+    _start_codex(runner)
+    pid = _run_pid(runner)
+    run = wait_until_ended(runner.view)
+    assert run["error"] == {"reason": "host_error", "detail": "turn refused"}
+    assert gone(pid)
+    fake_codex._set(turn_start_error=False)
+    deadline = time.monotonic() + 5
+    while True:  # the ended run releases the runner within moments, not at the run timeout
+        try:
+            assert _start_codex(runner)["status"] == "running"
+            break
+        except runs.RunError as e:
+            assert e.reason == "run_in_progress" and time.monotonic() < deadline
+            time.sleep(0.05)
+    runner.shutdown()
+
+
+def test_an_unexpected_error_in_the_codex_driver_fails_the_run_naming_it(fake_codex, monkeypatch):
+    def broken(*args, **kwargs):
+        raise OSError("skill file missing")
+
+    monkeypatch.setattr(codex_run, "thread_params", broken)
+    runner = runs.Runner()
+    _start_codex(runner)
+    pid = _run_pid(runner)
+    run = wait_until_ended(runner.view)
+    assert run["error"] == {
+        "reason": "host_error",
+        "detail": "the codex run broke (OSError: skill file missing)",
+    }
+    assert gone(pid)
+
+
 def test_stop_ends_a_codex_run_as_stopped(fake_codex):
     runner = runs.Runner()
     _start_codex(runner)
-    pid = _launched_pid(fake_codex)
+    pid = _run_pid(runner)
     _wait_for(lambda: "turn/start" in _methods(fake_codex))
     assert runner.stop()["status"] == "stopped"
     assert gone(pid)
@@ -326,7 +362,6 @@ def test_stop_ends_a_codex_run_as_stopped(fake_codex):
 def test_one_run_at_a_time_across_agents(fake_codex, fake_claude):
     runner = runs.Runner()
     _start_codex(runner)
-    _launched_pid(fake_codex)
     try:
         with pytest.raises(runs.RunError) as e:
             runner.start("grade", "PDSS", None, "the prompt")
