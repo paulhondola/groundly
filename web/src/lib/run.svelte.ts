@@ -111,13 +111,17 @@ export function createRunStore(qc: QueryClient = queryClient) {
     }
   }
 
-  function applySettled(settled: RunSnapshot): void {
+  // A stream frame never closes the stream: the server ends it once nothing works or waits, and
+  // that end (an error event) reconciles through GET /api/runs.
+  function applySettled(settled: RunSnapshot, fromStream = false): void {
     run = settled;
     if (watched === null || watched === settled.id) {
       watched = settled.id;
       message = outcomeText(settled);
     }
-    closeStreamIfIdle();
+    if (!fromStream) {
+      closeStreamIfIdle();
+    }
     notifyEnd(settled.id, settled.subject);
     if (settled.kind === "map") {
       void qc.invalidateQueries({ queryKey: queryKeys.subjects() });
@@ -177,7 +181,6 @@ export function createRunStore(qc: QueryClient = queryClient) {
         return;
       }
       setQueue(data);
-      closeStreamIfIdle();
     });
 
     es.addEventListener("phase", (ev: MessageEvent<string>) => {
@@ -244,7 +247,7 @@ export function createRunStore(qc: QueryClient = queryClient) {
         return;
       }
       streamErrors = 0;
-      applySettled(snap);
+      applySettled(snap, true);
     });
 
     es.onerror = () => {

@@ -162,11 +162,23 @@ describe("createRunStore", () => {
     });
     es.emit("done", settled);
 
-    expect(es.closed).toBe(true);
+    // The server, not the page, ends the stream once nothing works or waits.
+    expect(es.closed).toBe(false);
     expect(invalidateSpy).toHaveBeenCalledTimes(3);
     expect(invalidateSpy).toHaveBeenLastCalledWith({ queryKey: ["subject", "PDSS"] });
     expect(store.message).toBe("Stored 2 questions.");
     expect(store.working).toBe(false);
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ available: true, reason: null, target: 10, run: settled }),
+    );
+    es.triggerError();
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(es.closed).toBe(true);
+    expect(MockEventSource.instances).toHaveLength(1);
+    expect(store.message).toBe("Stored 2 questions.");
+    expect(invalidateSpy).toHaveBeenCalledTimes(3);
     store.destroy();
   });
 
@@ -934,7 +946,42 @@ describe("createRunStore", () => {
       expect(es.closed).toBe(false);
 
       es.emit("done", { ...next, status: "done", summary: "Mapped B." });
-      expect(es.closed).toBe(true);
+      expect(es.closed).toBe(false);
+      expect(store.message).toBe("Mapped B.");
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["subject", "B"] });
+    });
+
+    it("follows a run queued elsewhere that starts after done arrived with an empty local queue", async () => {
+      const qc = createAppQueryClient();
+      const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+      const store = makeStore(qc);
+      const es = await working(store);
+      expect(store.queue).toEqual([]);
+
+      es.emit(
+        "done",
+        makeSnapshot({
+          id: 1,
+          kind: "map",
+          subject: "A",
+          topic_id: null,
+          status: "done",
+          summary: "Mapped A.",
+        }),
+      );
+      expect(es.closed).toBe(false);
+
+      const next = makeSnapshot({ id: 2, kind: "map", subject: "B", topic_id: null });
+      es.emit("queue", { queue: [{ ...next, status: "queued" }], recent: [] });
+      es.emit("snapshot", next);
+      es.emit("queue", { queue: [], recent: [] });
+
+      expect(MockEventSource.instances).toHaveLength(1);
+      expect(store.watched).toBe(2);
+      expect(store.working).toBe(true);
+      expect(store.chorePosition("map", "B")).toBe("running");
+
+      es.emit("done", { ...next, status: "done", summary: "Mapped B." });
       expect(store.message).toBe("Mapped B.");
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["subject", "B"] });
     });
