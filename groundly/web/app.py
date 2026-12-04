@@ -827,11 +827,11 @@ def create_app(
             elif not quiz.pending_reviews(store, progress)["awaiting"]:
                 return _error("nothing_to_grade", "no written answer is awaiting review")
             try:
-                return active_runner.start(
+                return active_runner.submit(
                     payload.kind,
                     subject,
                     topic_id,
-                    runs.build_prompt(payload.kind, subject, topic_id, big),
+                    lambda: runs.build_prompt(payload.kind, subject, topic_id, big),
                     selection=payload.selection,
                 )
             except runs.RunError as e:

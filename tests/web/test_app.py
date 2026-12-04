@@ -899,7 +899,7 @@ def test_a_second_start_while_running_is_409(client, seeded, fake_claude):
     fake_claude.pids()
     try:
         r = _runs_post(client, {"kind": "write", "topic_id": leaf})
-        assert (r.status_code, r.json()["error"]) == (409, "run_in_progress")
+        assert (r.status_code, r.json()["error"]) == (409, "already_queued")
         assert len(fake_claude.calls()) == 1
     finally:
         client.post("/api/runs/stop", json={}, headers=ORIGIN)

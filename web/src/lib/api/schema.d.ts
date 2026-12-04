@@ -736,7 +736,7 @@ export interface components {
        * Status
        * @enum {string}
        */
-      status: "running" | "done" | "failed" | "stopped";
+      status: "queued" | "running" | "done" | "failed" | "stopped";
       /** Steps */
       steps: string[];
       /** Subject */

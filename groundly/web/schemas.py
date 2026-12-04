@@ -315,7 +315,7 @@ class RunSnapshot(BaseModel):
     topic_id: int | None
     selection: RunSelection
     map_written: bool = False
-    status: Literal["running", "done", "failed", "stopped"]
+    status: Literal["queued", "running", "done", "failed", "stopped"]
     phase: Literal["starting", "thinking", "reading", "writing"] | None
     active_tool: str | None
     thought: str
