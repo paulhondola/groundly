@@ -589,6 +589,17 @@ def test_shutdown_drops_the_queue_and_spawns_nothing_more(fake_claude):
     assert len(fake_claude.calls()) == 1
 
 
+def test_a_click_after_shutdown_is_refused_and_spawns_nothing(fake_claude):
+    runner = runs.Runner()
+    runner.shutdown()
+    with pytest.raises(runs.RunError) as e:
+        _start(runner)
+    assert (e.value.reason, e.value.status) == ("page_closing", 503)
+    assert runner.view() is None and runner.queue_view() == []
+    time.sleep(0.3)
+    assert fake_claude.calls() == []
+
+
 def test_recent_keeps_the_last_ten_newest_first(fake_claude):
     runner = runs.Runner()  # the default script: init, then success
     try:

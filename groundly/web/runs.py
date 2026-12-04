@@ -780,6 +780,9 @@ class Runner:
         provider = resolve_provider(selection)
         prompt = prepare()
         with self._lock:
+            # A click that was still checking when the page shut down must leave no process behind.
+            if self._closed:
+                raise RunError("page_closing", "the page is shutting down", 503)
             # The process, not the status: after its result event claude may still be exiting.
             if not self._live_locked() and self._starting is None and not self._queue:
                 snapshot = self._spawn_locked(
