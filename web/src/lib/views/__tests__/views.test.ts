@@ -453,6 +453,15 @@ describe("SubjectsView", () => {
 
   it("confirms the first map launch and sends a subsequent action with the saved settings", async () => {
     queryClient.removeQueries({ queryKey: queryKeys.subjects() });
+    // The effort slider measures its track; jsdom has no ResizeObserver.
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
     const posted: unknown[] = [];
     let savedMap = false;
     globalThis.fetch = vi.fn().mockImplementation(async (request: Request) => {
@@ -519,12 +528,13 @@ describe("SubjectsView", () => {
     await vi.waitFor(() =>
       expect(document.querySelector('[aria-label="Agent configuration"]')).toBeTruthy(),
     );
-    click("Provider");
     expect(document.querySelector('[aria-label="Providers"]')?.textContent).toContain("Codex");
-    click("Model");
     click("Sonnet");
-    click("Effort");
-    click("High");
+    const effort = document.querySelector<HTMLElement>('[role="slider"][aria-label="Effort"]');
+    expect(effort?.getAttribute("aria-valuetext")).toBe("Default");
+    effort?.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    flushSync();
+    expect(effort?.getAttribute("aria-valuetext")).toBe("High");
     click("Run");
     await vi.waitFor(() => {
       expect(posted).toHaveLength(1);
