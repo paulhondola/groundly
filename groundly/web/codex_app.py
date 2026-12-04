@@ -2,7 +2,10 @@
 
 The client holds no credentials: the student's own Codex install authenticates itself."""
 
+import contextlib
 import json
+import os
+import signal
 import subprocess
 import threading
 from collections.abc import Callable
@@ -45,17 +48,23 @@ class AppServerError(Exception):
 
 class AppServer:
     """One reader thread routes responses to waiting requests, server requests to
-    `on_request` (its return is the reply's `result`) and notifications to `on_notification`."""
+    `on_request` (its return is the reply's `result`) and notifications to `on_notification`;
+    `on_replied` runs after each reply is sent and `on_close` once stdout ends. `on_request`
+    runs on the reader thread and must never call `request()`: the reply it waits for could
+    only be read by that same thread."""
 
     def __init__(
         self,
         proc: subprocess.Popen,
         on_request: Callable[[dict], dict],
         on_notification: Callable[[dict], None],
+        on_close: Callable[[], None] = lambda: None,
+        on_replied: Callable[[], None] = lambda: None,
     ) -> None:
         assert proc.stdin is not None and proc.stdout is not None  # opened with PIPE
         self._stdin, self._stdout = proc.stdin, proc.stdout
         self._on_request, self._on_notification = on_request, on_notification
+        self._on_close, self._on_replied = on_close, on_replied
         self._write_lock = threading.Lock()
         self._lock = threading.Lock()
         self._next_id = 1
@@ -80,12 +89,15 @@ class AppServer:
                     continue
                 if isinstance(msg, dict):
                     self._route(msg)
+        except (OSError, ValueError):  # stdout closed under the reader: the server is gone
+            pass
         finally:
             with self._lock:
                 self._closed = True
                 waiting = list(self._pending.values())
             for event, _ in waiting:
                 event.set()
+            self._on_close()
 
     def _route(self, msg: dict) -> None:
         mid, method = msg.get("id"), msg.get("method")
@@ -96,7 +108,8 @@ class AppServer:
                 waiter[1].append(msg)
                 waiter[0].set()
         elif mid is None:
-            self._on_notification(msg)
+            with contextlib.suppress(Exception):  # a handler's bug never stops the reader
+                self._on_notification(msg)
         else:
             try:
                 reply = {"id": mid, "result": self._on_request(msg)}
@@ -106,6 +119,7 @@ class AppServer:
                 self._send(reply)
             except AppServerError:
                 pass
+            self._on_replied()
 
     def request(self, method: str, params: dict, timeout: float) -> dict:
         event, box = threading.Event(), []
@@ -126,6 +140,8 @@ class AppServer:
             raise AppServerError("codex app-server closed")
         if "error" in box[0]:
             error = box[0]["error"]
+            if not isinstance(error, dict):
+                raise AppServerError(str(error))
             raise AppServerError(str(error.get("message", "request failed")), error.get("code"))
         return box[0].get("result") or {}
 
@@ -175,6 +191,8 @@ def model_catalog(
     except (KeyError, TypeError, AttributeError, ValueError) as exc:  # ValueError: pydantic
         raise AppServerError("unexpected model/list answer") from exc
     finally:
-        proc.kill()
-        proc.wait()
+        with contextlib.suppress(ProcessLookupError, PermissionError):  # macOS: zombies only
+            os.killpg(proc.pid, signal.SIGKILL)  # the whole group: anything it started too
+        with proc:  # closes its pipes and waits
+            pass
     return models, default

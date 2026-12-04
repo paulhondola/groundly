@@ -151,7 +151,12 @@ class FakeCodex:
         self.calls_file = root / "codex-calls.jsonl"
         monkeypatch.setenv("FAKE_CODEX_CONFIG", str(self.config_file))
         monkeypatch.setenv("FAKE_CODEX_CALLS", str(self.calls_file))
-        self._config: dict = {"version": "codex-cli 0.172.0", "models": [_MODEL], "steps": []}
+        self._config: dict = {
+            "version": "codex-cli 0.172.0",
+            "models": [_MODEL],
+            "startup": [CODEX_READY],
+            "steps": [],
+        }
         self._save()
 
     def _save(self):
@@ -165,6 +170,10 @@ class FakeCodex:
         """Notifications sent after `turn/start`, or {"request": {...}} entries the fake sends
         and then waits for the answer to."""
         self._set(steps=steps)
+
+    def startup(self, notifications):
+        """Notifications sent after `thread/start` (default: `groundly_page` ready)."""
+        self._set(startup=notifications)
 
     def config(self, mcp_servers: dict):
         self._set(mcp_servers=mcp_servers)
@@ -188,6 +197,11 @@ class FakeCodex:
         entries = [json.loads(line) for line in self.calls_file.read_text().splitlines()]
         return [e for e in entries if "launch" in e]
 
+
+CODEX_READY = {
+    "method": "mcpServer/startupStatus/updated",
+    "params": {"name": "groundly_page", "status": "ready"},
+}
 
 _MODEL = {
     "id": "gpt-6.2-sol",

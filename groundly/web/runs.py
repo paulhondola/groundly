@@ -16,11 +16,15 @@ import signal
 import subprocess
 import tempfile
 import threading
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from groundly.agents.quiz import MASTERY_WINDOW
 from groundly.core.paths import groundly_home
+from groundly.web import codex_run
+from groundly.web.codex_app import APP_SERVER_ARGS
+from groundly.web.codex_run import RunFault
 from groundly.web.run_flows import (  # noqa: F401  (re-exported: runs.<name> stays valid)
     _SKILLS,
     _TOOLS,
@@ -30,7 +34,7 @@ from groundly.web.run_flows import (  # noqa: F401  (re-exported: runs.<name> st
     _skill_path,
     mcp_config,
 )
-from groundly.web.run_providers import RunError, resolve_provider
+from groundly.web.run_providers import AGENTS, RunError, resolve_provider
 from groundly.web.schemas import RunSelection
 
 TARGET_QUESTIONS = MASTERY_WINDOW  # a subtopic is filled to the mastery window
@@ -420,6 +424,18 @@ _MAX_LINE_BYTES = 1_000_000  # a longer line is read in pieces, none of which pa
 _STDERR_TAIL = 500
 
 
+def _claude_events(proc: subprocess.Popen) -> Iterator[dict]:
+    """Claude Code's stream-json: one event per stdout line; junk lines are skipped."""
+    assert proc.stdout is not None  # opened with PIPE
+    for raw in iter(lambda: proc.stdout.readline(_MAX_LINE_BYTES), b""):
+        try:
+            event = json.loads(raw)
+        except (ValueError, RecursionError):  # junk, or nesting too deep to parse
+            continue
+        if isinstance(event, dict):
+            yield event
+
+
 def _limit_words(seconds: float) -> str:
     if seconds >= 60:
         return f"{seconds / 60:g} minute"
@@ -702,19 +718,27 @@ class Runner:
             # Anonymous, so claude's stderr is never a file left behind; the reader thread reads
             # back its tail and closes it.
             stderr = tempfile.TemporaryFile()  # noqa: SIM115 - outlives this block
+            agent = next(a for a in AGENTS if a.id == provider.id)
+            map_subject = subject if kind == "map" else None
+            codex = provider.id == "codex"
+            if codex:
+                argv = [provider.executable, *APP_SERVER_ARGS]
+            else:
+                argv = build_argv(
+                    provider.executable,
+                    kind,
+                    prompt,
+                    self.mcp_url,
+                    provider.selection,
+                    map_subject=map_subject,
+                )
             try:
                 proc = subprocess.Popen(
-                    build_argv(
-                        provider.executable,
-                        kind,
-                        prompt,
-                        self.mcp_url,
-                        provider.selection,
-                        map_subject=subject if kind == "map" else None,
-                    ),
+                    argv,
                     cwd=run_dir,
                     env={**os.environ, "PATH": provider.path_env},
-                    stdin=subprocess.DEVNULL,
+                    # Codex is driven over stdin; Claude Code reads nothing from it.
+                    stdin=subprocess.PIPE if codex else subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=stderr,
                     start_new_session=True,  # its own process group, so Stop reaches children
@@ -722,7 +746,7 @@ class Runner:
             except OSError as exc:
                 stderr.close()
                 raise RunError(
-                    "host_start_failed", f"Could not start Claude Code: {exc.strerror}", 503
+                    "host_start_failed", f"Could not start {agent.label}: {exc.strerror}", 503
                 ) from exc
             except BaseException:
                 stderr.close()
@@ -762,7 +786,18 @@ class Runner:
         )
         timer.daemon = True
         timer.start()
-        threading.Thread(target=self._read, args=(proc, run, stderr, timer), daemon=True).start()
+        events = (
+            codex_run.events(
+                proc, kind, prompt, provider.selection, self.mcp_url, map_subject, str(run_dir)
+            )
+            if codex
+            else _claude_events(proc)
+        )
+        threading.Thread(
+            target=self._read,
+            args=(proc, run, stderr, timer, events, agent.executable),
+            daemon=True,
+        ).start()
         return snapshot
 
     def _end(self, proc, run, status, error=None) -> None:
@@ -771,18 +806,12 @@ class Runner:
             self._settle_locked(run, status, error=error)
         _kill(proc)
 
-    def _read(self, proc, run, stderr, timer) -> None:
+    def _read(self, proc, run, stderr, timer, events: Iterator[dict], label: str) -> None:
         steps = Steps()
         tracker = StreamTracker()
         checked = False
         try:
-            for raw in iter(lambda: proc.stdout.readline(_MAX_LINE_BYTES), b""):
-                try:
-                    event = json.loads(raw)
-                except (ValueError, RecursionError):  # junk, or nesting too deep to parse
-                    continue
-                if not isinstance(event, dict):
-                    continue
+            for event in events:
                 with self._lock:
                     if self._run is not run or run["status"] != "running":
                         continue
@@ -848,6 +877,8 @@ class Runner:
                     detail = f"unreadable output from claude ({type(e).__name__}: {e})"
                     self._end(proc, run, "failed", (reason, detail))
                     break
+        except RunFault as fault:
+            self._end(proc, run, "failed", (fault.reason, fault.detail))
         finally:
             with self._lock:
                 if self._run is run:
@@ -858,6 +889,9 @@ class Runner:
                         self._pending_delta = None
         proc.stdout.close()
         code = proc.wait()
+        if proc.stdin is not None:
+            with contextlib.suppress(OSError):
+                proc.stdin.close()
         timer.cancel()
         _kill(proc)  # children claude left behind
         stderr.seek(max(0, stderr.seek(0, os.SEEK_END) - _STDERR_TAIL))
@@ -865,7 +899,7 @@ class Runner:
         stderr.close()
         with self._lock:
             if self._run is run and run["status"] == "running":
-                detail = f"claude exited with code {code}" + (f": {tail}" if tail else "")
+                detail = f"{label} exited with code {code}" + (f": {tail}" if tail else "")
                 self._settle_locked(run, "failed", error=("host_exit", detail))
 
     def stop(self) -> dict | None:

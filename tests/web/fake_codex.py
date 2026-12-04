@@ -1,7 +1,8 @@
 """A scripted `codex app-server`: installed as an executable named `codex` by the fixture.
 
-FAKE_CODEX_CONFIG names a JSON file with version, models, mcp_servers, steps, preamble,
-silent and model_list_error; FAKE_CODEX_CALLS is a JSONL file every launch and every
+FAKE_CODEX_CONFIG names a JSON file with version, models, mcp_servers, startup (notifications
+sent after `thread/start`), steps (played after `turn/start`), preamble, silent,
+model_list_error and config_read_error; FAKE_CODEX_CALLS is a JSONL file every launch and every
 received message is recorded to."""
 
 import json
@@ -28,7 +29,7 @@ if sys.argv[1:] == ["--version"]:
     print(config["version"])
     sys.exit(0)
 
-record({"launch": sys.argv, "path": os.environ.get("PATH", "")})
+record({"launch": sys.argv, "path": os.environ.get("PATH", ""), "pid": os.getpid()})
 for line in config.get("preamble", []):
     send(line)
 
@@ -44,6 +45,9 @@ def receive():
 
 def play(steps):
     for step in steps:
+        if step == "EXIT":
+            sys.stderr.write("bye")
+            sys.exit(4)
         if "request" in step:
             send(step["request"])
             while receive().get("id") != step["request"]["id"]:
@@ -63,7 +67,16 @@ while True:
     if mid is None or method is None:
         continue
     if method == "model/list" and config.get("model_list_error"):
-        send({"id": mid, "error": {"code": -32603, "message": "catalog broke"}})
+        error = config["model_list_error"]  # True, or the raw `error` value to send
+        send(
+            {
+                "id": mid,
+                "error": {"code": -32603, "message": "catalog broke"} if error is True else error,
+            }
+        )
+        continue
+    if method == "config/read" and config.get("config_read_error"):
+        send({"id": mid, "error": {"code": -32603, "message": "config broke"}})
         continue
     result = {
         "initialize": {"userAgent": "fake"},
@@ -73,5 +86,7 @@ while True:
         "turn/start": {"turn": {"id": "U1"}},
     }.get(method, {})
     send({"id": mid, "result": result})
+    if method == "thread/start":
+        play(config.get("startup", []))
     if method == "turn/start":
         play(config.get("steps", []))

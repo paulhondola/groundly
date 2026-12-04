@@ -10,12 +10,22 @@ frames whichever agent ran. Every field Codex sends is read defensively; a tool 
 be read is a fault, never a pass.
 """
 
+import contextlib
+import os
+import queue
+import signal
+import subprocess
+import time
+from collections.abc import Iterator
 from pathlib import Path
 
+from groundly.web.codex_app import AppServer, AppServerError
 from groundly.web.run_flows import _TOOLS, _skill_path, mcp_config
 from groundly.web.schemas import RunSelection
 
 PAGE_SERVER = "groundly_page"
+HANDSHAKE_TIMEOUT_S = 30.0
+SERVER_READY_TIMEOUT_S = 60.0
 _PREFIX = "mcp__groundly__"
 _REASONING_DELTAS = ("item/reasoning/summaryTextDelta", "item/reasoning/textDelta")
 # Items that only carry model output or turn bookkeeping; any other item that completed ran something.
@@ -277,3 +287,86 @@ class CodexTurn:
         if method == "turn/completed":
             return self._result(params)
         return []
+
+
+def _finish(proc: subprocess.Popen) -> None:
+    """The turn is over: end of input asks the app-server to exit; a lingering one is killed."""
+    assert proc.stdin is not None  # opened with PIPE
+    with contextlib.suppress(OSError):
+        proc.stdin.close()
+    try:
+        proc.wait(5)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
+
+
+def events(
+    proc: subprocess.Popen,
+    kind: str,
+    prompt: str,
+    selection: RunSelection,
+    mcp_url: str | None,
+    map_subject: str | None,
+    cwd: str,
+) -> Iterator[dict]:
+    """The run as Claude stream-json events: init once `groundly_page` is ready, then the turn.
+
+    Raises the run's `RunFault`; ends without a result when the app-server's stdout closes,
+    so the runner reports its exit. Notifications reach this generator through a queue the
+    reader thread fills; a fault recorded while answering a request wakes it as soon as the
+    refusal is sent."""
+    turn = CodexTurn(kind)
+    inbox: queue.Queue[dict | None] = queue.Queue()
+
+    def on_replied() -> None:
+        # Once the refusal is on its way, `feed` raises the recorded fault on any item.
+        if turn.fault is not None:
+            inbox.put({})
+
+    server = AppServer(proc, turn.answer, inbox.put, lambda: inbox.put(None), on_replied)
+    try:
+        server.initialize(HANDSHAKE_TIMEOUT_S)
+        try:
+            config = server.request("config/read", {"cwd": cwd}, HANDSHAKE_TIMEOUT_S)
+        except AppServerError as exc:
+            raise RunFault(
+                "isolation_failed", f"Codex did not report its configuration: {exc}"
+            ) from exc
+        params = thread_params(
+            kind, selection, mcp_url, map_subject, configured_servers(config), cwd
+        )
+        thread = server.request("thread/start", params, HANDSHAKE_TIMEOUT_S)
+    except AppServerError as exc:
+        raise RunFault("host_error", str(exc)) from exc
+    thread_id = _dict(_dict(thread).get("thread")).get("id")
+    if not isinstance(thread_id, str):
+        raise RunFault("host_error", "Codex did not report the run's thread")
+
+    deadline = time.monotonic() + SERVER_READY_TIMEOUT_S
+    while True:
+        try:
+            note = inbox.get(timeout=max(0.0, deadline - time.monotonic()))
+        except queue.Empty:
+            raise RunFault(
+                "groundly_not_connected",
+                f"Groundly's MCP server did not start within {SERVER_READY_TIMEOUT_S:g} s",
+            ) from None
+        if note is None:
+            return
+        turn.feed(note)  # raises a fault recorded on the reader thread
+        if turn.startup(note):
+            break
+    yield turn.init_event()
+
+    try:
+        server.request("turn/start", turn_params(thread_id, prompt, selection), HANDSHAKE_TIMEOUT_S)
+    except AppServerError as exc:
+        yield {"type": "result", "subtype": "error", "is_error": True, "result": str(exc)}
+        return
+    while (note := inbox.get()) is not None:
+        for event in turn.feed(note):
+            yield event
+            if event.get("type") == "result":
+                _finish(proc)
+                return
