@@ -24,6 +24,15 @@
         ],
         "createdAt": "2026-12-04T19:08:57.988Z",
         "reason": "the .shimmer working-state text in web/src/app.css (bc55ba6), a loading indicator with a reduced-motion fallback, not decoration"
+      },
+      {
+        "rule": "gradient-text",
+        "value": "*",
+        "files": [
+          "groundly/web/page.html"
+        ],
+        "createdAt": "2026-12-04T21:58:07.001Z",
+        "reason": "agent judgment: the only gradient text is .shimmer in web/src/app.css, the documented 'a host is working' loading treatment; it becomes solid muted text under reduced motion"
       }
     ]
   }
