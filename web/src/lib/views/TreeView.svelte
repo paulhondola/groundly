@@ -1,5 +1,6 @@
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
+  import CircleCheck from "@lucide/svelte/icons/circle-check";
   import Search from "@lucide/svelte/icons/search";
   import X from "@lucide/svelte/icons/x";
   import { tick } from "svelte";
@@ -263,13 +264,19 @@
                   )}
                 >
                   <span class="text-base font-medium text-foreground">{topic.title}</span>
-                  <span class="text-xs text-subtle-foreground">
-                    {#if topic.sources.length === 0}
-                      sources removed
-                    {:else}
-                      {progressLine(topic.progress)}
+                  {#if topic.sources.length === 0}
+                    <span class="text-xs text-subtle-foreground">sources removed</span>
+                  {:else if topic.subtopics.length > 0}
+                    <!-- The chips' dots already show each subtopic's state; only full mastery earns a mark here. -->
+                    {#if topic.progress?.state === "mastered"}
+                      <CircleCheck size={16} class="shrink-0 text-mastered" aria-hidden="true" />
                     {/if}
-                  </span>
+                    <span class="sr-only">, {progressLine(topic.progress)}</span>
+                  {:else}
+                    <span class="inline-flex items-center gap-1.5 text-xs text-subtle-foreground">
+                      <StatusDot state={topic.progress?.state} />{progressLine(topic.progress)}
+                    </span>
+                  {/if}
                 </button>
 
                 {#if topic.subtopics.length > 0}
@@ -377,7 +384,7 @@
             </div>
 
             <div class="flex items-center gap-3.5">
-              <MasteryRing ratio={progressRatio(selectedTopic.progress) / 100} size={44} label={progressLine(selectedTopic.progress)} />
+              <MasteryRing ratio={progressRatio(selectedTopic.progress) / 100} size={44} tested={(selectedTopic.progress?.state ?? "not_started") !== "not_started"} label={progressLine(selectedTopic.progress)} />
               <div class="flex flex-col gap-0.5">
                 <span class="text-[15px] text-foreground">{progressLine(selectedTopic.progress)}</span>
                 <span class="text-[13px] text-muted-foreground">

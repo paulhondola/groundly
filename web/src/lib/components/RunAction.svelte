@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, ChevronDown } from "@lucide/svelte";
+  import { Bot, Check, ChevronDown } from "@lucide/svelte";
   import { Popover } from "bits-ui";
   import type { RunKind, RunSelection } from "../api/client";
   import { providerLabel, runSelection, selectionLabel } from "../run-selection.svelte";
@@ -106,16 +106,17 @@
   }
 </script>
 
-<div class="flex min-w-0 flex-wrap items-center gap-2">
-  <Button disabled={blocked} onclick={primary}>{buttonLabel}</Button>
+<!-- One split control: the run, then the agent it runs on (mark and effort bars; the model is in the name). -->
+<div class="inline-flex max-w-full min-w-0">
+  <Button disabled={blocked} onclick={primary} class="rounded-r-none">{buttonLabel}</Button>
   <Popover.Root {open} onOpenChange={setOpen}>
     <Popover.Trigger
-      class="inline-flex h-10 max-w-full min-w-0 items-center gap-2 rounded-full border border-border bg-background pr-2.5 pl-3 text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
+      class="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-r-[10px] border border-border bg-background pr-2 pl-2.5 text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
       aria-label={selection ? "Agent configuration: " + selectionLabel(selection, provider) : "Choose agent"}
+      title={selection ? selectionLabel(selection, provider) : "Choose agent"}
     >
       {#if selection}
         <ProviderMark provider={selection.provider} />
-        <span class="max-w-[12ch] truncate">{model?.label ?? selection.model ?? "Default"}</span>
         <span class="flex h-3 items-end gap-[2px]" aria-hidden="true">
           {#each [1, 2, 3, 4] as bar (bar)}
             <span
@@ -125,7 +126,7 @@
           {/each}
         </span>
       {:else}
-        <span>Choose agent</span>
+        <Bot size={16} class="shrink-0 text-muted-foreground" aria-hidden="true" />
       {/if}
       <ChevronDown size={14} class="shrink-0 text-muted-foreground" aria-hidden="true" />
     </Popover.Trigger>

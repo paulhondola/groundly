@@ -1,6 +1,11 @@
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
+  import ChevronRight from "@lucide/svelte/icons/chevron-right";
+  import CircleCheck from "@lucide/svelte/icons/circle-check";
+  import Clock from "@lucide/svelte/icons/clock";
+  import Layers from "@lucide/svelte/icons/layers";
   import Search from "@lucide/svelte/icons/search";
+  import X from "@lucide/svelte/icons/x";
   import { useActivity } from "../activity.svelte";
   import { apiClient, pageURL, unwrap } from "../api/client";
   import { queryKeys } from "../api/queries";
@@ -149,21 +154,36 @@
                     <span class="text-base leading-snug font-medium break-words text-foreground">
                       {s.title || s.subject}
                     </span>
-                    <span class="font-mono text-xs text-subtle-foreground">{s.subject}</span>
+                    {#if s.title && s.title !== s.subject}
+                      <span class="font-mono text-xs text-subtle-foreground">{s.subject}</span>
+                    {/if}
                   </div>
                   <MasteryRing
                     ratio={leaves > 0 ? mastered / leaves : 0}
-                    label={mastered + " of " + leaves + " mastered"}
+                    tested={Boolean(s.last_test_at)}
+                    label={(s.last_test_at ? "" : "Not tested yet, ") + mastered + " of " + leaves + " mastered"}
                   />
                 </div>
-                <div class="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-muted-foreground">
+                <!-- Icons stand for words that repeat on every card; each keeps its words for screen readers. -->
+                <div class="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-muted-foreground tabular-nums">
                   {#if s.topics != null}
-                    <span>{s.topics} {s.topics === 1 ? "topic" : "topics"}</span>
+                    <span class="inline-flex items-center gap-1.5" title="Topics">
+                      <Layers size={14} class="text-subtle-foreground" aria-hidden="true" />
+                      {s.topics}<span class="sr-only">{s.topics === 1 ? " topic" : " topics"}</span>
+                    </span>
                   {/if}
                   {#if s.leaves != null}
-                    <span>{mastered} of {leaves} mastered</span>
+                    <span class="inline-flex items-center gap-1.5" title="Subtopics mastered">
+                      <CircleCheck size={14} class="text-subtle-foreground" aria-hidden="true" />
+                      {mastered}/{leaves}<span class="sr-only">{" mastered"}</span>
+                    </span>
                   {/if}
-                  <span>{s.last_test_at ? "Last test " + ago(s.last_test_at) : "Not tested yet"}</span>
+                  {#if s.last_test_at}
+                    <span class="inline-flex items-center gap-1.5" title="Last test">
+                      <Clock size={14} class="text-subtle-foreground" aria-hidden="true" />
+                      <span class="sr-only">{"Last test "}</span>{ago(s.last_test_at)}
+                    </span>
+                  {/if}
                 </div>
               </a>
             </li>
@@ -199,7 +219,7 @@
                   <Orb mode="mapping" size={32} label="Building the topic map" />
                 {:else if queuedMap}
                   <span class="text-xs font-medium text-muted-foreground">Waiting</span>
-                {:else}
+                {:else if s.title && s.title !== s.subject}
                   <span class="font-mono text-xs text-subtle-foreground">{s.subject}</span>
                 {/if}
               </div>
@@ -224,17 +244,30 @@
                   {#if queuedMap}
                     <Button
                       variant="outline"
+                      size="icon"
                       aria-label={"Remove from queue for " + (s.title || s.subject)}
+                      title="Remove from queue"
                       onclick={() => void runStore.remove(queuedMap.id)}
-                    >Remove from queue</Button>
+                    ><X size={16} aria-hidden="true" /></Button>
                   {/if}
                 </div>
               {/if}
               {#if !s.error && !isMapping}
-                <CopyField text={"Map my " + s.subject + " course."} label="Copy prompt" />
-                <span class="text-xs text-subtle-foreground">
-                  Paste into your MCP host (needs <code class="font-mono">groundly skill install</code>)
-                </span>
+                <!-- Collapsed, not icon-only: over plain HTTP the copy falls back to selecting the visible prompt. -->
+                <details class="group mt-auto">
+                  <summary
+                    class="inline-flex cursor-pointer list-none items-center gap-1 rounded-md text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden"
+                  >
+                    <ChevronRight size={14} class="transition-transform group-open:rotate-90" aria-hidden="true" />
+                    Or map it from your MCP host
+                  </summary>
+                  <div class="mt-2 space-y-2">
+                    <CopyField text={"Map my " + s.subject + " course."} label="Copy prompt" />
+                    <p class="text-xs text-subtle-foreground">
+                      Needs <code class="font-mono">groundly skill install</code>.
+                    </p>
+                  </div>
+                </details>
               {/if}
             </li>
           {/each}
