@@ -119,6 +119,7 @@ Criteria 1, 12, 13 and the end-to-end half of 11 are manual and recorded above. 
 3. On a course the size of apd, a real page run creates a two-level map. A concurrent external write during topic retrieval is preserved. Scoped tools cannot access another subject or overwrite the winning map. The page refreshes for a committed map even when Stop arrives first.
 4. A real **Write questions** run can populate a thin topic. A drawn test with a written answer can be submitted and reviewed via **Grade now**. The page refreshes the question count and verdicts from storage.
 5. The runner stays ephemeral, passes only validated options, and fails closed at its tool boundary. The page opens no direct model connection. Groundly stores no provider credentials and writes no course rows from its REST views.
+6. A click while a run works queues it; up to 10 wait and start in click order, one at a time. A click matching a working or waiting chore is refused `already_queued` and an 11th waiting run `queue_full`. A waiting run re-checks at start and spawns nothing if it no longer applies, failing with that reason into the recent outcomes. The page, a paired phone's included, follows the next run without a reload, and **Remove** takes a waiting run off the queue.
 
 The [design](../superpowers/specs/2026-11-27-web-agent-switcher-design.md) lists the provider qualification and UI requirements.
 
