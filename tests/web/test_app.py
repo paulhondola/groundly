@@ -701,6 +701,8 @@ def test_runs_reports_availability_and_no_run(client, seeded, fake_claude, monke
         "reason": None,
         "target": runs.TARGET_QUESTIONS,
         "run": None,
+        "queue": [],
+        "recent": [],
     }
     monkeypatch.setenv("PATH", "/nonexistent")
     assert client.get("/api/runs").json() == {
@@ -709,6 +711,8 @@ def test_runs_reports_availability_and_no_run(client, seeded, fake_claude, monke
         "reason": "no_host",
         "target": runs.TARGET_QUESTIONS,
         "run": None,
+        "queue": [],
+        "recent": [],
     }
 
 
@@ -891,18 +895,107 @@ def test_start_refuses_text_plain_an_unknown_subject_and_no_host(
     assert fake_claude.calls() == []
 
 
-def test_a_second_start_while_running_is_409(client, seeded, fake_claude):
+def _unmapped(name="EMPTY"):
+    """A second subject with indexed material and no map: a distinct chore to queue."""
+    Subject(name).initialize()
+    _index(name, "x.pdf", "d" * 64)
+
+
+def _start_working_and_queue(client, fake_claude):
+    """A write run working on PDSS and a map of EMPTY waiting behind it; returns the queued run."""
     fake_claude.script([FAKE_INIT, "SLEEP"])
     fake_claude.record_pids()
-    leaf = _leaf(client)
-    assert _runs_post(client, {"kind": "write", "topic_id": leaf}).status_code == 202
+    assert _runs_post(client, {"kind": "write", "topic_id": _leaf(client)}).status_code == 202
     fake_claude.pids()
+    _unmapped()
+    r = _runs_post(client, {"kind": "map"}, subject="EMPTY")
+    assert r.status_code == 202
+    return r.json()
+
+
+def test_a_second_start_while_running_is_queued(client, seeded, fake_claude):
     try:
-        r = _runs_post(client, {"kind": "write", "topic_id": leaf})
-        assert (r.status_code, r.json()["error"]) == (409, "already_queued")
+        queued = _start_working_and_queue(client, fake_claude)
+        assert queued["status"] == "queued"
+        info = client.get("/api/runs").json()
+        assert info["queue"] == [queued] and info["recent"] == []
         assert len(fake_claude.calls()) == 1
     finally:
         client.post("/api/runs/stop", json={}, headers=ORIGIN)
+
+
+def test_a_duplicate_click_is_409_already_queued(client, seeded, fake_claude):
+    try:
+        _start_working_and_queue(client, fake_claude)
+        r = _runs_post(client, {"kind": "map"}, subject="EMPTY")
+        assert (r.status_code, r.json()["error"]) == (409, "already_queued")
+    finally:
+        client.post("/api/runs/stop", json={}, headers=ORIGIN)
+
+
+def test_a_queued_map_whose_subject_got_mapped_fails_into_recent(client, seeded, fake_claude):
+    _start_working_and_queue(client, fake_claude)
+    SubjectStore(subject_dir("EMPTY") / "store.db").replace_tree(
+        [TopicWrite(None, "Locks", "Mutual exclusion", [_index("EMPTY", "y.pdf", "e" * 64)[1]])]
+    )
+    client.post("/api/runs/stop", json={}, headers=ORIGIN)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        info = client.get("/api/runs").json()
+        if info["queue"] == [] and len(info["recent"]) == 2:
+            break
+        time.sleep(0.05)
+    failed = info["recent"][0]
+    assert failed["status"] == "failed" and failed["error"]["reason"] == "map_already_exists"
+    assert len(fake_claude.calls()) == 1
+
+
+def test_remove_route_needs_the_page_origin_and_a_json_body(client, seeded, fake_claude):
+    try:
+        queued = _start_working_and_queue(client, fake_claude)
+        url = "/api/runs/queue/remove"
+        assert client.post(url, json={"id": queued["id"]}).status_code == 403
+        assert client.post(url, content="x", headers=ORIGIN).status_code == 415
+        assert client.post(url, json={"id": "1"}, headers=ORIGIN).status_code == 400
+        assert len(client.get("/api/runs").json()["queue"]) == 1
+    finally:
+        client.post("/api/runs/stop", json={}, headers=ORIGIN)
+
+
+def test_removing_a_started_item_is_404(client, seeded, fake_claude):
+    try:
+        _start_working_and_queue(client, fake_claude)
+        working = client.get("/api/runs").json()["run"]
+        r = client.post("/api/runs/queue/remove", json={"id": working["id"]}, headers=ORIGIN)
+        assert (r.status_code, r.json()["error"]) == (404, "unknown_run")
+        assert client.get("/api/runs").json()["run"]["status"] == "running"
+    finally:
+        client.post("/api/runs/stop", json={}, headers=ORIGIN)
+
+
+def test_remove_route_returns_the_remaining_queue(client, seeded, fake_claude):
+    try:
+        queued = _start_working_and_queue(client, fake_claude)
+        r = client.post("/api/runs/queue/remove", json={"id": queued["id"]}, headers=ORIGIN)
+        assert (r.status_code, r.json()) == (200, {"queue": []})
+        assert client.get("/api/runs").json()["queue"] == []
+    finally:
+        client.post("/api/runs/stop", json={}, headers=ORIGIN)
+
+
+def test_runs_stream_follows_the_next_queued_run(client, seeded, fake_claude):
+    queued = _start_working_and_queue(client, fake_claude)
+    fake_claude.script([FAKE_INIT, success("ok")])
+    chunks = []
+    with client.stream("GET", "/api/runs/stream") as resp:
+        for chunk in resp.iter_text():
+            chunks.append(chunk)
+            if "event: snapshot" in "".join(chunks) and len(chunks) == 1:
+                client.post("/api/runs/stop", json={}, headers=ORIGIN)
+    body = "".join(chunks)
+    assert "event: queue\n" in body
+    assert f'"id": {queued["id"]}' in body.split("event: queue", 1)[1]
+    assert body.count("event: snapshot\n") >= 2
 
 
 def test_stop_route_needs_the_page_origin_and_ends_the_run(client, seeded, fake_claude):

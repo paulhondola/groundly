@@ -65,6 +65,8 @@ from groundly.web.schemas import (
     PairDeviceRequest,
     PairDeviceResponse,
     RemoteInfoResponse,
+    RemoveQueuedRequest,
+    RemoveQueuedResponse,
     RevokeAllResponse,
     RevokeDeviceResponse,
     RunsInfoResponse,
@@ -178,6 +180,54 @@ def _sweep_stale_exports() -> None:
         with suppress(OSError):  # another user's file in a shared /tmp, or already gone
             if f.lstat().st_mtime < cutoff:
                 f.unlink()
+
+
+def _run_prepare(subject: str, kind: str, topic_id: int | None) -> Callable[[], str]:
+    """The checks and prompt for one chore, run at click and again when it reaches the front of
+    the queue. Each call opens its own stores and holds none between calls."""
+
+    def prepare() -> str:
+        def check(store: SubjectStore, progress: ProgressStore) -> str:
+            big = False
+            if kind == "write":
+                assert topic_id is not None  # guaranteed by StartRunRequest._validate_scope
+                leaves = quiz.scope_leaves(store, topic_id)
+                bank = store.question_ids_by_topic()
+                if all(len(bank.get(leaf, ())) >= runs.TARGET_QUESTIONS for leaf in leaves):
+                    detail = f"every topic in scope has {runs.TARGET_QUESTIONS} or more questions"
+                    raise runs.RunError("nothing_to_write", detail, 400)
+                big = leaves != [topic_id]
+            elif kind == "map":
+                if store.topic_ids():
+                    raise runs.RunError("map_already_exists", "this subject already has a map", 409)
+                if not _has_indexed_material(store):
+                    raise runs.RunError(
+                        "nothing_to_map", "index course materials before mapping", 400
+                    )
+            elif not quiz.pending_reviews(store, progress)["awaiting"]:
+                raise runs.RunError("nothing_to_grade", "no written answer is awaiting review", 400)
+            return runs.build_prompt(kind, subject, topic_id, big)
+
+        opened = _open_subject(subject)
+        if opened is None:
+            raise runs.RunError("unknown_subject", f"unknown subject {subject!r}", 404)
+        try:
+            return check(SubjectStore(opened.store_db_path), ProgressStore(opened.progress_db_path))
+        except quiz.QuizError as e:
+            raise runs.RunError(e.reason, e.detail, 400) from e
+        except sqlite3.OperationalError as e:
+            if "locked" in str(e) or "busy" in str(e):
+                raise runs.RunError(
+                    "busy",
+                    "the subject's database is busy — another groundly process is writing; "
+                    "try again in a moment",
+                    503,
+                ) from e
+            raise runs.RunError("store_error", str(e), 500) from e
+        except (sqlite3.DatabaseError, RuntimeError) as e:
+            raise runs.RunError("store_error", str(e), 500) from e
+
+    return prepare
 
 
 def _has_indexed_material(store: SubjectStore) -> bool:
@@ -690,6 +740,8 @@ def create_app(
             "reason": reason,
             "target": runs.TARGET_QUESTIONS,
             "run": request.app.state.runner.view(),
+            "queue": request.app.state.runner.queue_view(),
+            "recent": request.app.state.runner.recent_view(),
         }
 
     @app.get("/api/runs/stream", responses=_protected_responses(), operation_id="streamRuns")
@@ -722,7 +774,7 @@ def create_app(
                     return
                 next_auth_check = loop.time() + runs.SSE_KEEPALIVE_S
                 yield f"event: snapshot\ndata: {json.dumps(snapshot)}\n\n"
-                if queue is None or snapshot is None or snapshot["status"] != "running":
+                if queue is None:
                     return
                 while True:
                     if revoke_event is None:
@@ -770,11 +822,6 @@ def create_app(
                         break
                     event_name, payload = item
                     yield f"event: {event_name}\ndata: {json.dumps(payload)}\n\n"
-                    if event_name == "done" or (
-                        event_name == "snapshot"
-                        and (payload is None or payload.get("status") != "running")
-                    ):
-                        break
             finally:
                 if queue is not None:
                     active_runner.unsubscribe(loop, queue)
@@ -808,37 +855,38 @@ def create_app(
                 "invalid_body", "expected a valid run kind, topic scope, and agent selection"
             )
         active_runner: Runner = request.app.state.runner
+        prepare = _run_prepare(subject, payload.kind, payload.topic_id)
 
-        def start(store: SubjectStore, progress: ProgressStore) -> Any:
-            topic_id, big = payload.topic_id, False
-            if payload.kind == "write":
-                assert topic_id is not None  # guaranteed by StartRunRequest._validate_scope
-                leaves = quiz.scope_leaves(store, topic_id)
-                bank = store.question_ids_by_topic()
-                if all(len(bank.get(leaf, ())) >= runs.TARGET_QUESTIONS for leaf in leaves):
-                    detail = f"every topic in scope has {runs.TARGET_QUESTIONS} or more questions"
-                    return _error("nothing_to_write", detail)
-                big = leaves != [topic_id]
-            elif payload.kind == "map":
-                if store.topic_ids():
-                    return _error("map_already_exists", "this subject already has a map", 409)
-                if not _has_indexed_material(store):
-                    return _error("nothing_to_map", "index course materials before mapping")
-            elif not quiz.pending_reviews(store, progress)["awaiting"]:
-                return _error("nothing_to_grade", "no written answer is awaiting review")
+        def start() -> Any:
             try:
                 return active_runner.submit(
-                    payload.kind,
-                    subject,
-                    topic_id,
-                    lambda: runs.build_prompt(payload.kind, subject, topic_id, big),
-                    selection=payload.selection,
+                    payload.kind, subject, payload.topic_id, prepare, selection=payload.selection
                 )
             except runs.RunError as e:
                 return _error(e.reason, e.detail, e.status)
 
         # Off the event loop: SQL and a fork/exec, while the same loop may serve /mcp.
-        return await run_in_threadpool(_quiz, subject, start)
+        return await run_in_threadpool(start)
+
+    @app.post(
+        "/api/runs/queue/remove",
+        response_model=RemoveQueuedResponse,
+        responses=_protected_responses(400, 403, 404, 413, 415),
+        openapi_extra=_json_body_schema(RemoveQueuedRequest),
+        operation_id="removeQueuedRun",
+    )
+    async def _remove_queued_run(
+        request: Request,
+        body: object = Depends(_require_page_json("a queued run is removed from this page only")),
+    ) -> Any:
+        try:
+            payload = RemoveQueuedRequest.model_validate(body)
+        except ValidationError:
+            return _error("invalid_body", "expected {id}")
+        active_runner: Runner = request.app.state.runner
+        if not await run_in_threadpool(active_runner.remove, payload.id):
+            return _error("unknown_run", "that run is not waiting", 404)
+        return {"queue": active_runner.queue_view()}
 
     @app.post(
         "/api/runs/stop",

@@ -334,6 +334,8 @@ class RunsInfoResponse(BaseModel):
     reason: str | None
     target: int
     run: RunSnapshot | None
+    queue: list[RunSnapshot]
+    recent: list[RunSnapshot]
 
 
 class StartRunRequest(BaseModel):
@@ -364,6 +366,20 @@ class StopRunResponse(BaseModel):
     """Run state returned by POST /api/runs/stop."""
 
     run: RunSnapshot | None
+
+
+class RemoveQueuedRequest(BaseModel):
+    """Strict request body for POST /api/runs/queue/remove."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    id: SqliteId
+
+
+class RemoveQueuedResponse(BaseModel):
+    """Runs still waiting after a removal."""
+
+    queue: list[RunSnapshot]
 
 
 class AuthStatusResponse(BaseModel):
