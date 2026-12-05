@@ -15,7 +15,7 @@ import sqlite_vec
 
 from groundly.core.manifest import EMBEDDING_DIM
 
-STORE_USER_VERSION = 3
+STORE_USER_VERSION = 4
 
 BUSY_TIMEOUT_MS = 5000
 # Rebuilding `vectors` takes seconds per ten thousand chunks; an opener that finds the store
@@ -103,6 +103,19 @@ class QuestionConflictError(Exception):
 # upgraded store matches a fresh one exactly.
 _VECTORS_DDL = f"CREATE VIRTUAL TABLE vectors USING vec0(embedding float[{EMBEDDING_DIM}], material_id integer)"
 
+_SPARSE_DDL: tuple[str, ...] = (
+    (
+        "CREATE TABLE sparse_terms (\n"
+        "    token_id INTEGER NOT NULL,\n"
+        "    chunk_id INTEGER NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,\n"
+        "    weight REAL NOT NULL,\n"
+        "    PRIMARY KEY (token_id, chunk_id)\n"
+        ") WITHOUT ROWID"
+    ),
+    "CREATE INDEX idx_sparse_chunk ON sparse_terms(chunk_id)",
+)
+_SPARSE_SCHEMA = ";\n".join(_SPARSE_DDL) + ";"
+
 _BASE_SCHEMA = f"""
 CREATE TABLE materials (
     id INTEGER PRIMARY KEY,
@@ -127,13 +140,7 @@ CREATE INDEX idx_chunks_material ON chunks(material_id);
 
 {_VECTORS_DDL};
 
-CREATE TABLE sparse_terms (
-    token_id INTEGER NOT NULL,
-    chunk_id INTEGER NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,
-    weight REAL NOT NULL
-);
-CREATE INDEX idx_sparse_token ON sparse_terms(token_id);
-CREATE INDEX idx_sparse_chunk ON sparse_terms(chunk_id);
+{_SPARSE_SCHEMA}
 
 CREATE VIRTUAL TABLE chunks_fts USING fts5(text, content='chunks', content_rowid='id');
 CREATE TRIGGER chunks_ai AFTER INSERT ON chunks BEGIN
@@ -240,9 +247,12 @@ def connect(path: Path, create: bool = False, upgrade: bool = True) -> sqlite3.C
     if upgrade and 0 < version < STORE_USER_VERSION:  # 0: a file create_store is about to fill
         try:
             _upgrade(conn)
-        except sqlite3.OperationalError as exc:
+        except (sqlite3.OperationalError, sqlite3.IntegrityError) as exc:
             conn.close()
-            if exc.sqlite_errorcode != sqlite3.SQLITE_ERROR:
+            if (
+                isinstance(exc, sqlite3.OperationalError)
+                and exc.sqlite_errorcode != sqlite3.SQLITE_ERROR
+            ):
                 raise  # a lock or I/O failure keeps its own message
             raise SchemaUpgradeError(
                 f"{path.name} could not be upgraded to schema {STORE_USER_VERSION} — {exc}"
@@ -267,12 +277,31 @@ _VECTORS_REBUILD = (
     "DROP TABLE temp.upgrade_vectors",
 )
 
+# Rebuilds `sparse_terms` as WITHOUT ROWID (token_id, chunk_id), deduplicating repeated
+# pairs via MAX(weight) and dropping NULLs or orphan chunk rows.
+_SPARSE_REBUILD = (
+    (
+        "CREATE TEMP TABLE upgrade_sparse AS "
+        "SELECT st.token_id AS token_id, st.chunk_id AS chunk_id, MAX(st.weight) AS weight "
+        "FROM sparse_terms st JOIN chunks c ON c.id = st.chunk_id "
+        "WHERE st.token_id IS NOT NULL AND st.weight IS NOT NULL "
+        "GROUP BY st.token_id, st.chunk_id"
+    ),
+    "DROP TABLE sparse_terms",
+    *_SPARSE_DDL,
+    (
+        "INSERT INTO sparse_terms (token_id, chunk_id, weight) "
+        "SELECT token_id, chunk_id, weight FROM temp.upgrade_sparse"
+    ),
+    "DROP TABLE temp.upgrade_sparse",
+)
+
 
 def _upgrade(conn: sqlite3.Connection) -> None:
     """Bring an older store to this schema in one transaction: version 1 gains the empty
-    question tables, and versions 1 and 2 have `vectors` rebuilt from its own rows. The
-    version is read again under the write lock: another process may have upgraded while this
-    one waited."""
+    question tables, versions 1 and 2 rebuild `vectors`, and versions 1..3 rebuild
+    `sparse_terms` as WITHOUT ROWID. The version is read again under the write lock:
+    another process may have upgraded while this one waited."""
     conn.execute(f"PRAGMA busy_timeout = {UPGRADE_BUSY_TIMEOUT_MS}")
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -284,8 +313,12 @@ def _upgrade(conn: sqlite3.Connection) -> None:
             if version == 1:
                 for statement in _statements(_QUESTION_SCHEMA):
                     conn.execute(statement)
-            for statement in _VECTORS_REBUILD:
-                conn.execute(statement)
+            if version < 3:
+                for statement in _VECTORS_REBUILD:
+                    conn.execute(statement)
+            if version < 4:
+                for statement in _SPARSE_REBUILD:
+                    conn.execute(statement)
             conn.execute(f"PRAGMA user_version = {STORE_USER_VERSION}")
         conn.execute("COMMIT")
     except BaseException:

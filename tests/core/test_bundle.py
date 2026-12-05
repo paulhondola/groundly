@@ -1011,7 +1011,27 @@ def _shipped_trigger_sql():
     return sql
 
 
+_SPARSE_TO_V3 = (
+    "CREATE TEMP TABLE old_sparse AS SELECT token_id, chunk_id, weight FROM sparse_terms",
+    "DROP TABLE sparse_terms",
+    (
+        "CREATE TABLE sparse_terms ("
+        "    token_id INTEGER NOT NULL,"
+        "    chunk_id INTEGER NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,"
+        "    weight REAL NOT NULL"
+        ")"
+    ),
+    "CREATE INDEX idx_sparse_token ON sparse_terms(token_id)",
+    "CREATE INDEX idx_sparse_chunk ON sparse_terms(chunk_id)",
+    (
+        "INSERT INTO sparse_terms (token_id, chunk_id, weight) "
+        "SELECT token_id, chunk_id, weight FROM temp.old_sparse"
+    ),
+    "DROP TABLE temp.old_sparse",
+)
+
 _VECTORS_TO_V2 = (
+    *_SPARSE_TO_V3,
     "CREATE TEMP TABLE old AS SELECT rowid AS id, embedding FROM vectors",
     "DROP TABLE vectors",
     f"CREATE VIRTUAL TABLE vectors USING vec0(embedding float[{EMBEDDING_DIM}])",
@@ -1199,6 +1219,41 @@ def test_a_version_2_bundle_without_a_vectors_table_is_refused(tmp_path, monkeyp
     _seed("PDSS")
     bundle_path = _export(tmp_path)
     _edit_bundled_store(bundle_path, tmp_path, "DROP TABLE vectors", "PRAGMA user_version = 2")
+    _use_home(monkeypatch, tmp_path / "b")
+
+    result = runner.invoke(app, ["import", str(bundle_path)])
+
+    _assert_refused(result, "could not be upgraded", "lacks a table groundly writes")
+
+
+def test_a_version_3_bundle_is_upgraded_on_import(tmp_path, monkeypatch):
+    _use_home(monkeypatch, tmp_path / "a")
+    init_subject("PDSS")
+    _seed("PDSS")
+    counts_a = _row_counts(subject_dir("PDSS") / "store.db")
+    bundle_path = _export(tmp_path)
+    _edit_bundled_store(bundle_path, tmp_path, *_SPARSE_TO_V3, "PRAGMA user_version = 3")
+    _use_home(monkeypatch, tmp_path / "b")
+
+    result = runner.invoke(app, ["import", str(bundle_path)])
+
+    assert result.exit_code == 0, result.output
+    path = Subject("PDSS").store_db_path
+    assert _row_counts(path) == counts_a
+    conn = store.connect(path)
+    try:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == store.STORE_USER_VERSION
+        assert store.schema_problem(conn) is None
+    finally:
+        conn.close()
+
+
+def test_a_version_3_bundle_without_sparse_terms_is_refused(tmp_path, monkeypatch):
+    _use_home(monkeypatch, tmp_path / "a")
+    init_subject("PDSS")
+    _seed("PDSS")
+    bundle_path = _export(tmp_path)
+    _edit_bundled_store(bundle_path, tmp_path, "DROP TABLE sparse_terms", "PRAGMA user_version = 3")
     _use_home(monkeypatch, tmp_path / "b")
 
     result = runner.invoke(app, ["import", str(bundle_path)])

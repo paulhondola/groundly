@@ -152,8 +152,24 @@ def test_every_vector_is_filed_under_its_chunks_material(db, tmp_path):
     assert _misfiled_vectors(db) == 0
 
 
-def test_a_fresh_store_is_version_3():
-    assert store.STORE_USER_VERSION == 3
+def test_a_fresh_store_is_version_4(db):
+    assert store.STORE_USER_VERSION == 4
+    sql = db.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='sparse_terms'"
+    ).fetchone()[0]
+    assert "WITHOUT ROWID" in sql
+    assert (
+        db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_sparse_token'"
+        ).fetchone()
+        is None
+    )
+    assert (
+        db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_sparse_chunk'"
+        ).fetchone()
+        is not None
+    )
 
 
 def test_find_materials_by_filename_or_sha_prefix(db, tmp_path):
@@ -645,8 +661,30 @@ def _raw(path):
     return conn
 
 
+def _downgrade_to_v3(path):
+    """Give `sparse_terms` its version-3 shape: rowid table with idx_sparse_token."""
+    conn = _raw(path)
+    conn.executescript(
+        "CREATE TEMP TABLE old_sparse AS SELECT token_id, chunk_id, weight FROM sparse_terms;"
+        "DROP TABLE sparse_terms;"
+        "CREATE TABLE sparse_terms ("
+        "    token_id INTEGER NOT NULL,"
+        "    chunk_id INTEGER NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,"
+        "    weight REAL NOT NULL"
+        ");"
+        "CREATE INDEX idx_sparse_token ON sparse_terms(token_id);"
+        "CREATE INDEX idx_sparse_chunk ON sparse_terms(chunk_id);"
+        "INSERT INTO sparse_terms (token_id, chunk_id, weight) "
+        "SELECT token_id, chunk_id, weight FROM temp.old_sparse;"
+        "DROP TABLE temp.old_sparse;"
+        "PRAGMA user_version = 3;"
+    )
+    conn.close()
+
+
 def _downgrade_to_v2(path):
     """Give `vectors` its version-2 shape: no material_id column."""
+    _downgrade_to_v3(path)
     conn = _raw(path)
     conn.executescript(
         "CREATE TEMP TABLE old AS SELECT rowid AS id, embedding FROM vectors;"
@@ -761,6 +799,80 @@ def test_the_upgrade_leaves_a_store_another_process_already_upgraded(db, tmp_pat
     store._upgrade(db)  # a second opener that read an old version before the first one committed
     assert db.execute("PRAGMA user_version").fetchone()[0] == store.STORE_USER_VERSION
     assert _vectors(db) == before
+
+
+def test_a_version_3_store_is_upgraded_keeping_sparse_results_and_dropping_orphans_and_duplicates(
+    db, tmp_path, two_materials
+):
+    s = SubjectStore(tmp_path / "store.db")
+    before = s.sparse_search({1: 1.0, 2: 0.5}, k=10)
+    other_id = two_materials["other"]
+    db.close()
+    path = tmp_path / "store.db"
+    _downgrade_to_v3(path)
+    raw = _raw(path)
+    with raw:
+        raw.execute("PRAGMA foreign_keys = OFF")
+        raw.execute(
+            "INSERT INTO sparse_terms (token_id, chunk_id, weight) VALUES (1, ?, 9.5)",
+            (other_id,),
+        )
+        raw.execute("INSERT INTO sparse_terms (token_id, chunk_id, weight) VALUES (1, 999999, 5.0)")
+    raw.close()
+
+    conn = s.connect()
+    try:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == store.STORE_USER_VERSION
+        assert store.schema_problem(conn) is None
+        assert (
+            conn.execute("SELECT COUNT(*) FROM sparse_terms WHERE chunk_id = 999999").fetchone()[0]
+            == 0
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM sparse_terms WHERE token_id = 1 AND chunk_id = ?",
+                (other_id,),
+            ).fetchone()[0]
+            == 1
+        )
+        assert conn.execute(
+            "SELECT weight FROM sparse_terms WHERE token_id = 1 AND chunk_id = ?",
+            (other_id,),
+        ).fetchone()[0] == pytest.approx(9.5)
+    finally:
+        conn.close()
+    assert s.sparse_search({1: 1.0, 2: 0.5}, k=10) == before
+
+
+def test_a_version_3_store_with_null_sparse_rows_drops_them_on_upgrade(db, tmp_path, two_materials):
+    db.close()
+    path = tmp_path / "store.db"
+    raw = _raw(path)
+    raw.executescript(
+        "CREATE TEMP TABLE old_sparse AS SELECT token_id, chunk_id, weight FROM sparse_terms;"
+        "DROP TABLE sparse_terms;"
+        "CREATE TABLE sparse_terms (token_id INTEGER, chunk_id INTEGER, weight REAL);"
+        "INSERT INTO sparse_terms (token_id, chunk_id, weight) "
+        "SELECT token_id, chunk_id, weight FROM temp.old_sparse;"
+        "DROP TABLE temp.old_sparse;"
+        "INSERT INTO sparse_terms (token_id, chunk_id, weight) VALUES (NULL, 1, 1.0);"
+        "INSERT INTO sparse_terms (token_id, chunk_id, weight) VALUES (1, 1, NULL);"
+        "PRAGMA user_version = 3;"
+    )
+    raw.close()
+
+    conn = store.connect(path)
+    try:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == store.STORE_USER_VERSION
+        assert store.schema_problem(conn) is None
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM sparse_terms WHERE token_id IS NULL OR weight IS NULL"
+            ).fetchone()[0]
+            == 0
+        )
+    finally:
+        conn.close()
 
 
 # --- writers re-check under the write lock --------------------------------------------
