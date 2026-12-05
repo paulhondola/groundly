@@ -82,7 +82,8 @@ def _convert_calls(monkeypatch, mlx):
     monkeypatch.setattr(embeddings, "cached_snapshot", lambda *a: None)
     monkeypatch.setattr(embeddings, "ensure_downloaded", lambda *a, force=False: Path("/snap"))
     monkeypatch.setattr(mlx_xlmr, "mlx_available", lambda: mlx)
-    monkeypatch.setattr(convert, "ensure_converted", lambda *a: calls.append(a))
+    monkeypatch.setattr(convert, "ensure_converted", lambda *a: calls.append(("emb", *a)))
+    monkeypatch.setattr(convert, "ensure_reranker_converted", lambda *a: calls.append(("rer", *a)))
     return calls
 
 
@@ -90,7 +91,9 @@ def test_models_install_converts_bge_m3_when_mlx_is_available(monkeypatch):
     calls = _convert_calls(monkeypatch, mlx=True)
     result = runner.invoke(app, ["models", "install"])
     assert result.exit_code == 0, result.output
-    assert len(calls) == 1 and calls[0][0] == Path("/snap")
+    assert len(calls) == 2
+    assert calls[0][:2] == ("emb", Path("/snap"))
+    assert calls[1][:2] == ("rer", Path("/snap"))
 
 
 def test_models_install_does_not_convert_without_mlx(monkeypatch):
@@ -205,3 +208,17 @@ def test_uninstall_prompt_names_converted_weights_when_only_they_exist(home, mon
     assert result.exit_code == 0, result.output
     assert "remove the converted bge-m3 weights?" in result.output
     assert not convert.converted_dir().exists()
+
+
+def test_uninstall_removes_reranker_converted_weights(home, monkeypatch):
+    from groundly.llm import convert
+
+    monkeypatch.setattr(embeddings, "cached_snapshot", lambda *a: Path("/fake/cached"))
+    _record_removals(monkeypatch)
+    convert.converted_dir().mkdir(parents=True)
+    convert.reranker_converted_dir().mkdir(parents=True)
+    (convert.reranker_converted_dir() / "model.safetensors").write_bytes(b"x")
+    result = runner.invoke(app, ["models", "uninstall", "-y"])
+    assert result.exit_code == 0, result.output
+    assert not convert.converted_dir().exists()
+    assert not convert.reranker_converted_dir().exists()

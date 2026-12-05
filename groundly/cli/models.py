@@ -71,9 +71,9 @@ def install(
     ] = False,
 ) -> None:
     """Download the bge-m3 embedding model and the bge-reranker-v2-m3 cross-encoder
-    into the local Hugging Face cache; on Apple Silicon, also convert bge-m3 for MLX."""
+    into the local Hugging Face cache; on Apple Silicon, also convert weights for MLX."""
     from groundly.llm import embeddings
-    from groundly.llm.convert import ensure_converted
+    from groundly.llm.convert import ensure_converted, ensure_reranker_converted
     from groundly.llm.mlx_xlmr import mlx_available
 
     names = " and ".join(model for model, _ in _models())
@@ -84,8 +84,11 @@ def install(
     try:
         for model, revision in _models():
             snapshot = embeddings.ensure_downloaded(model, revision, force=force)
-            if model == embeddings.EMBEDDING_MODEL and mlx_available():
-                ensure_converted(snapshot, revision)
+            if mlx_available():
+                if model == embeddings.EMBEDDING_MODEL:
+                    ensure_converted(snapshot, revision)
+                else:
+                    ensure_reranker_converted(snapshot, revision)
     except embeddings.ModelDownloadError as exc:
         _fail(str(exc))
     console.print(f"{names} ready")
@@ -95,26 +98,32 @@ def install(
 def uninstall(
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Skip the confirmation prompt.")] = False,
 ) -> None:
-    """Remove bge-m3 and bge-reranker-v2-m3 from the local Hugging Face cache, and the
-    converted bge-m3 weights."""
+    """Remove bge-m3 and bge-reranker-v2-m3 from the local Hugging Face cache, and any
+    converted MLX weights."""
     from groundly.llm import embeddings
-    from groundly.llm.convert import converted_dir
+    from groundly.llm.convert import converted_dir, reranker_converted_dir
 
     cached = [model for model, revision in _models() if embeddings.cached_snapshot(model, revision)]
-    converted = converted_dir()
-    if not cached and not converted.exists():
+    present_converted = [
+        (path, label)
+        for path, label in (
+            (converted_dir(), "the converted bge-m3 weights"),
+            (reranker_converted_dir(), "the converted bge-reranker-v2-m3 weights"),
+        )
+        if path.exists()
+    ]
+    if not cached and not present_converted:
         console.print("no models cached — nothing to do")
         return
 
     if not yes:
         targets = [f"{m} from the local Hugging Face cache" for m in cached]
-        if converted.exists():
-            targets.append("the converted bge-m3 weights")
+        targets.extend(label for _, label in present_converted)
         typer.confirm(f"remove {' and '.join(targets)}?", abort=True)
 
     for model in cached:
         embeddings.remove_cached(model)
         console.print(f"removed {model} from the cache")
-    if converted.exists():
-        shutil.rmtree(converted)
-        console.print("removed the converted bge-m3 weights")
+    for path, label in present_converted:
+        shutil.rmtree(path)
+        console.print(f"removed {label}")

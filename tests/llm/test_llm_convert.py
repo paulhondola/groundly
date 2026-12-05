@@ -66,3 +66,84 @@ def test_a_failed_conversion_names_the_model(tmp_path, monkeypatch):
     (tmp_path / "empty").mkdir()
     with pytest.raises(ModelDownloadError, match="bge-m3"):
         convert.ensure_converted(tmp_path / "empty", revision="r3")
+
+
+def _fake_reranker_snapshot(tmp_path):
+    from safetensors.numpy import save_file
+
+    snap = tmp_path / "rer-snap"
+    snap.mkdir()
+    save_file(
+        {
+            "roberta.embeddings.word_embeddings.weight": np.ones((4, 2), dtype=np.float32),
+            "roberta.embeddings.position_ids": np.arange(4, dtype=np.int64),
+            "classifier.out_proj.weight": np.ones((1, 2), dtype=np.float32),
+        },
+        snap / "model.safetensors",
+    )
+    return snap
+
+
+def test_converts_reranker_once_to_f16_safetensors_without_position_ids(tmp_path, monkeypatch):
+    from safetensors.numpy import load_file
+
+    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path / "home"))
+    out = convert.ensure_reranker_converted(_fake_reranker_snapshot(tmp_path), revision="rr1")
+    weights = load_file(out / "model.safetensors")
+    assert set(weights) == {
+        "roberta.embeddings.word_embeddings.weight",
+        "classifier.out_proj.weight",
+    }
+    assert weights["roberta.embeddings.word_embeddings.weight"].dtype == np.float16
+    assert weights["classifier.out_proj.weight"].dtype == np.float16
+    mtime = (out / "model.safetensors").stat().st_mtime_ns
+    assert convert.ensure_reranker_converted(tmp_path / "rer-snap", revision="rr1") == out
+    assert (out / "model.safetensors").stat().st_mtime_ns == mtime
+
+
+def test_a_half_finished_reranker_conversion_is_never_used(tmp_path, monkeypatch):
+    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path / "home"))
+    partial = convert.reranker_converted_dir("rr1").parent / "bge-reranker-v2-m3-rr1.tmp-dead"
+    partial.mkdir(parents=True)
+    (partial / "model.safetensors").write_bytes(b"trunc")
+    out = convert.ensure_reranker_converted(_fake_reranker_snapshot(tmp_path), revision="rr1")
+    assert out == convert.reranker_converted_dir("rr1") and (out / "model.safetensors").exists()
+
+
+def test_reranker_conversion_never_imports_torch_in_caller_or_child(tmp_path):
+    snap = _fake_reranker_snapshot(tmp_path)
+    out = tmp_path / "child-out"
+    out.mkdir()
+    parent_probe = (
+        "import sys, groundly.llm.convert as c; from pathlib import Path;"
+        f"c.ensure_reranker_converted(Path({str(snap)!r}), revision='rr2');"
+        "print('torch' in sys.modules)"
+    )
+    r_parent = subprocess.run(
+        [sys.executable, "-c", parent_probe],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "GROUNDLY_HOME": str(tmp_path / "home")},
+    )
+    assert r_parent.stdout.strip() == "False"
+
+    child_probe = (
+        "import sys, groundly.llm.convert as c; from pathlib import Path;"
+        f"c.main_reranker(Path({str(snap)!r}), Path({str(out)!r}));"
+        "print('torch' in sys.modules)"
+    )
+    r_child = subprocess.run(
+        [sys.executable, "-c", child_probe],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert r_child.stdout.strip() == "False"
+
+
+def test_a_failed_reranker_conversion_names_the_model(tmp_path, monkeypatch):
+    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path / "home"))
+    (tmp_path / "empty").mkdir()
+    with pytest.raises(ModelDownloadError, match="bge-reranker-v2-m3"):
+        convert.ensure_reranker_converted(tmp_path / "empty", revision="rr3")

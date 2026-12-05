@@ -5,6 +5,7 @@ the resolved hf_revision, same interchange-compatibility contract as bge-m3."""
 
 import threading
 
+from groundly.llm.convert import ensure_reranker_converted
 from groundly.llm.embeddings import (
     FORWARD_BATCH,
     LazyModel,
@@ -28,7 +29,10 @@ class BgeReranker(LazyModel):
         local = ensure_downloaded(RERANKER_MODEL, RERANKER_HF_REVISION)
         try:
             if mlx_available():
-                return MlxReranker(local)
+                return MlxReranker(
+                    ensure_reranker_converted(local, RERANKER_HF_REVISION),
+                    local / "tokenizer.json",
+                )
             from FlagEmbedding import FlagReranker
 
             return FlagReranker(str(local), use_fp16=False)

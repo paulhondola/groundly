@@ -86,3 +86,20 @@ def test_packed_forward_equals_one_input_per_pass():
     )
     assert packed.shape == (7, 32)
     assert np.allclose(packed, alone, atol=1e-2)
+
+
+@needs_mlx
+def test_load_mmaps_word_embeddings_from_safetensors_and_matches_mx_weights(tmp_path):
+    from safetensors.numpy import save_file
+
+    from groundly.llm.mlx_xlmr import _load
+
+    w_mx = _tiny_weights(layers=2, hidden=32, vocab=50)
+    path = tmp_path / "model.safetensors"
+    save_file({k: np.array(v) for k, v in w_mx.items()}, path)
+
+    w_mmap = _load(path)
+    assert isinstance(w_mmap["embeddings.word_embeddings.weight"], np.memmap)
+    out_mmap = np.array(forward(w_mmap, [0, 5, 7, 2], [4], heads=2))
+    out_mx = np.array(forward(w_mx, [0, 5, 7, 2], [4], heads=2))
+    assert np.array_equal(out_mmap, out_mx)

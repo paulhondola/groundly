@@ -58,9 +58,28 @@ def test_build_uses_mlx_when_available(monkeypatch):
 
     monkeypatch.setattr("groundly.llm.rerank.ensure_downloaded", lambda *a, **k: Path("/fake"))
     monkeypatch.setattr("groundly.llm.rerank.mlx_available", lambda: True)
+    monkeypatch.setattr(
+        "groundly.llm.rerank.ensure_reranker_converted", lambda *a, **k: Path("/conv-rer")
+    )
     monkeypatch.setattr("groundly.llm.rerank.MlxReranker", lambda *a, **k: ("mlx-model", a))
     with BgeReranker()._use() as model:
-        assert model == ("mlx-model", (Path("/fake"),))
+        assert model == ("mlx-model", (Path("/conv-rer"), Path("/fake/tokenizer.json")))
+
+
+def test_build_wraps_reranker_conversion_failure_in_model_download_error(monkeypatch):
+    from pathlib import Path
+
+    from groundly.llm.embeddings import ModelDownloadError
+
+    monkeypatch.setattr("groundly.llm.rerank.ensure_downloaded", lambda *a, **k: Path("/fake"))
+    monkeypatch.setattr("groundly.llm.rerank.mlx_available", lambda: True)
+
+    def fail(*a, **k):
+        raise ModelDownloadError("converting bge-reranker-v2-m3 weights failed: boom")
+
+    monkeypatch.setattr("groundly.llm.rerank.ensure_reranker_converted", fail)
+    with pytest.raises(ModelDownloadError, match="boom"), BgeReranker()._use():
+        pass
 
 
 def test_shared_reranker_is_a_process_singleton_used_by_vector_retriever_default(monkeypatch):

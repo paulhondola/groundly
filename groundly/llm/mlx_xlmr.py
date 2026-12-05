@@ -6,10 +6,15 @@ block-diagonal mask keeps each input's attention to itself. Importable without M
 """
 
 import functools
+import json
+import math
+import struct
 import threading
 from pathlib import Path
 
 import numpy as np
+
+_SAFETENSORS_DTYPES = {"F16": np.float16, "F32": np.float32}
 
 PACK_TOKENS = 1024  # tokens per packed forward pass
 CACHE_LIMIT_BYTES = (
@@ -64,6 +69,14 @@ def _linear(w: dict, x, p: str):
     return mx.addmm(w[p + ".bias"], x, w[p + ".weight"].T)
 
 
+def _gather_words(word_emb, ids):
+    import mlx.core as mx
+
+    if isinstance(word_emb, np.ndarray):
+        return mx.array(np.asarray(word_emb[np.asarray(ids, dtype=np.int32)], dtype=np.float16))
+    return word_emb[mx.array(ids)]
+
+
 def forward(weights: dict, ids: list[int], lens: list[int], heads: int = 16):
     """[sum(lens), hidden] hidden states for inputs packed end to end."""
     import mlx.core as mx
@@ -87,7 +100,7 @@ def forward(weights: dict, ids: list[int], lens: list[int], heads: int = 16):
         seg = mx.array([s for s, length in enumerate(lens) for _ in range(length)])
         mask = (seg[:, None] == seg[None, :])[None, None]
     x = ln(
-        w["embeddings.word_embeddings.weight"][mx.array(ids)]
+        _gather_words(w["embeddings.word_embeddings.weight"], ids)
         + w["embeddings.position_embeddings.weight"][pos]
         + w["embeddings.token_type_embeddings.weight"][0],
         "embeddings.LayerNorm",
@@ -107,19 +120,42 @@ def forward(weights: dict, ids: list[int], lens: list[int], heads: int = 16):
     return x
 
 
+def _mmap_word_embeddings(path: Path, key: str) -> np.ndarray | None:
+    """Map `key` directly inside a .safetensors file so the vocab stays off Metal GPU RAM."""
+    with path.open("rb") as fh:
+        header_len = struct.unpack("<Q", fh.read(8))[0]
+        header = json.loads(fh.read(header_len))
+    meta = header.get(key)
+    if not meta:
+        return None
+    dtype = _SAFETENSORS_DTYPES.get(meta.get("dtype"))
+    if dtype is None:
+        return None
+    start, end = meta["data_offsets"]
+    shape = tuple(meta["shape"])
+    if end - start != math.prod(shape) * np.dtype(dtype).itemsize:
+        return None
+    return np.memmap(path, dtype=dtype, mode="r", offset=8 + header_len + start, shape=shape)
+
+
 def _load(path: Path, prefix: str = "") -> dict:
-    """f16 weights with `prefix` stripped; position-id buffers are skipped (positions are computed)."""
+    """f16 weights with `prefix` stripped; position-id buffers are skipped (positions are
+    computed) and word_embeddings is memory-mapped from the .safetensors file."""
     import mlx.core as mx
 
+    emb_key = f"{prefix}embeddings.word_embeddings.weight"
+    word_mmap = _mmap_word_embeddings(path, emb_key)
     with _FORWARD_LOCK:  # the eval shares MLX's stream with every running forward
         loaded = mx.load(str(path))
         assert isinstance(loaded, dict)  # a .safetensors file always loads as a dict
-        w = {
+        w: dict = {
             k.removeprefix(prefix): v.astype(mx.float16)
             for k, v in loaded.items()
-            if not k.endswith("position_ids")
+            if not k.endswith("position_ids") and (word_mmap is None or k != emb_key)
         }
         mx.eval(list(w.values()))
+    if word_mmap is not None:
+        w["embeddings.word_embeddings.weight"] = word_mmap
     return w
 
 
@@ -194,13 +230,13 @@ class MlxBgeM3:
 class MlxReranker:
     """Duck-types FlagEmbedding's `FlagReranker.compute_score`: raw logits, one per pair."""
 
-    def __init__(self, model_dir: Path) -> None:
+    def __init__(self, model_dir: Path, tokenizer_json: Path | None = None) -> None:
         import mlx.core as mx
 
         with _FORWARD_LOCK:
             mx.set_cache_limit(CACHE_LIMIT_BYTES)
         self._w = _load(model_dir / "model.safetensors", "roberta.")
-        self._tok = _tokenizer(model_dir / "tokenizer.json", None)
+        self._tok = _tokenizer(tokenizer_json or (model_dir / "tokenizer.json"), None)
 
     def compute_score(self, pairs, batch_size: int = 1) -> list[float]:
         import mlx.core as mx
