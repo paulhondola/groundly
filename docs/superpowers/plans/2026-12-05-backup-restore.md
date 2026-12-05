@@ -50,15 +50,25 @@
 - [ ] **Step 1: Write failing tests**
 
 ```python
-def test_backup_settings_default_off(home): assert load_settings().backup == BackupSettings(dir=None, auto=False)
+def test_backup_settings_default_off(home):
+    assert load_settings().backup == BackupSettings(dir=None, auto=False)
+
+
 def test_backup_dir_expands_tilde_and_refuses_relative(home):
     set_key("backup.dir", "~/My Drive/Groundly")
     assert load_settings().backup.dir == str(Path.home() / "My Drive" / "Groundly")
-    with pytest.raises(ConfigKeyError, match="backup folder must be an absolute path"): set_key("backup.dir", "rel/dir")
+    with pytest.raises(ConfigKeyError, match="backup folder must be an absolute path"):
+        set_key("backup.dir", "rel/dir")
+
+
 def test_backup_dir_with_quotes_and_backslash_round_trips(home):
-    set_key("backup.dir", '/tmp/a "b" \\c'); assert load_settings().backup.dir == '/tmp/a "b" \\c'
+    set_key("backup.dir", '/tmp/a "b" \\c')
+    assert load_settings().backup.dir == '/tmp/a "b" \\c'
+
+
 def test_backup_auto_set_and_rendered(home):
-    set_key("backup.auto", "true"); assert "auto = true" in config_path().read_text()
+    set_key("backup.auto", "true")
+    assert "auto = true" in config_path().read_text()
 ```
 
 - [ ] **Step 2: Run** `uv run pytest tests/core/test_config.py -v`. Expected: the new tests FAIL (unknown section `backup`).
@@ -91,8 +101,13 @@ def test_backup_auto_set_and_rendered(home):
 - [ ] **Step 1: Write failing tests**
 
 ```python
-def test_check_store_runs_shape_check_first(tmp_path, monkeypatch):  # reuse the hostile-view fixture of test_import_names_a_hostile_schema…
-    with pytest.raises(bundle.BundleError, match="views or triggers"): bundle.check_store(hostile_store, manifest)
+def test_check_store_runs_shape_check_first(
+    tmp_path, monkeypatch
+):  # reuse the hostile-view fixture of test_import_names_a_hostile_schema…
+    with pytest.raises(bundle.BundleError, match="views or triggers"):
+        bundle.check_store(hostile_store, manifest)
+
+
 def test_unsafe_entry_names_each_case():
     assert "escapes the bundle root" in bundle.unsafe_entry(zipfile.ZipInfo("../x"))
     assert bundle.unsafe_entry(zipfile.ZipInfo("apd/store.db")) is None
