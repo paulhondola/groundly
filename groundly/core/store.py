@@ -6,8 +6,9 @@ share the file. Keep progress.db accessors out of this module: that file never s
 
 import json
 import sqlite3
+import threading
 from collections.abc import Iterable, Iterator, Sequence
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -411,19 +412,28 @@ class SubjectStore:
 
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
+        self._local = threading.local()
 
     def connect(self) -> sqlite3.Connection:
         return connect(self.db_path)
 
     @contextmanager
-    def _open(self) -> Iterator[sqlite3.Connection]:
-        """Open and always close. A writer's nested `with conn:` is sqlite3's commit context,
-        which commits or rolls back but never closes, so writers use both."""
+    def open(self) -> Iterator[sqlite3.Connection]:
+        """Open and always close (re-entrant per thread). A writer's nested `with conn:` is
+        sqlite3's commit context, which commits or rolls back but never closes."""
+        existing = getattr(self._local, "conn", None)
+        if existing is not None:
+            yield existing
+            return
         conn = self.connect()
+        self._local.conn = conn
         try:
             yield conn
         finally:
+            self._local.conn = None
             conn.close()
+
+    _open = open
 
     def list_materials(self) -> list[sqlite3.Row]:
         with self._open() as conn:
@@ -471,7 +481,11 @@ class SubjectStore:
             )
 
     def dense_search(
-        self, embedding: list[float], k: int, material_id: int | None = None
+        self,
+        embedding: list[float],
+        k: int,
+        material_id: int | None = None,
+        conn: sqlite3.Connection | None = None,
     ) -> list[int]:
         """Exact KNN over the dense channel (sqlite-vec brute force). Chunk ids
         nearest-first; `material_id` scopes the KNN through vec0's metadata column."""
@@ -480,34 +494,69 @@ class SubjectStore:
         if material_id is not None:
             sql += " AND material_id = ?"
             params += (material_id,)
-        with self._open() as conn:
-            rows = conn.execute(sql + " ORDER BY distance", params).fetchall()
+        with nullcontext(conn) if conn is not None else self.open() as active:
+            rows = active.execute(sql + " ORDER BY distance", params).fetchall()
             return [r["rowid"] for r in rows]
 
     def sparse_search(
-        self, weights: dict[int, float], k: int, material_id: int | None = None
+        self,
+        weights: dict[int, float],
+        k: int,
+        material_id: int | None = None,
+        conn: sqlite3.Connection | None = None,
     ) -> list[int]:
         """Learned-sparse channel: sum of weight * query_weight per chunk, best-first."""
         if not weights:
             return []
-        with self._open() as conn:
-            query_json = json.dumps({str(token_id): w for token_id, w in weights.items()})
-            rows = conn.execute(
-                """
-                SELECT st.chunk_id AS chunk_id, SUM(st.weight * qw.value) AS score
-                FROM sparse_terms st
-                JOIN json_each(?) AS qw ON CAST(qw.key AS INTEGER) = st.token_id
-                JOIN chunks c ON c.id = st.chunk_id
-                WHERE ? IS NULL OR c.material_id = ?
-                GROUP BY st.chunk_id
-                ORDER BY score DESC
-                LIMIT ?
-                """,
-                (query_json, material_id, material_id, k),
-            ).fetchall()
+        with nullcontext(conn) if conn is not None else self.open() as active:
+            if len(weights) <= 450:
+                values_sql = ",".join("(?,?)" for _ in weights)
+                params: list[object] = [item for pair in weights.items() for item in pair]
+                if material_id is None:
+                    rows = active.execute(
+                        f"WITH qw(token_id, val) AS (VALUES {values_sql}) "
+                        "SELECT st.chunk_id AS chunk_id, SUM(st.weight * qw.val) AS score "
+                        "FROM sparse_terms st JOIN qw ON qw.token_id = st.token_id "
+                        "GROUP BY st.chunk_id ORDER BY score DESC LIMIT ?",
+                        (*params, k),
+                    ).fetchall()
+                else:
+                    rows = active.execute(
+                        f"WITH qw(token_id, val) AS (VALUES {values_sql}) "
+                        "SELECT st.chunk_id AS chunk_id, SUM(st.weight * qw.val) AS score "
+                        "FROM sparse_terms st JOIN qw ON qw.token_id = st.token_id "
+                        "JOIN chunks c ON c.id = st.chunk_id WHERE c.material_id = ? "
+                        "GROUP BY st.chunk_id ORDER BY score DESC LIMIT ?",
+                        (*params, material_id, k),
+                    ).fetchall()
+            else:
+                query_json = json.dumps({str(token_id): w for token_id, w in weights.items()})
+                if material_id is None:
+                    rows = active.execute(
+                        "SELECT st.chunk_id AS chunk_id, SUM(st.weight * qw.value) AS score "
+                        "FROM sparse_terms st "
+                        "JOIN json_each(?) AS qw ON CAST(qw.key AS INTEGER) = st.token_id "
+                        "GROUP BY st.chunk_id ORDER BY score DESC LIMIT ?",
+                        (query_json, k),
+                    ).fetchall()
+                else:
+                    rows = active.execute(
+                        "SELECT st.chunk_id AS chunk_id, SUM(st.weight * qw.value) AS score "
+                        "FROM sparse_terms st "
+                        "JOIN json_each(?) AS qw ON CAST(qw.key AS INTEGER) = st.token_id "
+                        "JOIN chunks c ON c.id = st.chunk_id WHERE c.material_id = ? "
+                        "GROUP BY st.chunk_id ORDER BY score DESC LIMIT ?",
+                        (query_json, material_id, k),
+                    ).fetchall()
             return [r["chunk_id"] for r in rows]
 
-    def bm25_search(self, query: str, k: int, material_id: int | None = None) -> list[int]:
+    def bm25_search(
+        self,
+        query: str,
+        k: int,
+        material_id: int | None = None,
+        conn: sqlite3.Connection | None = None,
+    ) -> list[int]:
         """FTS5 BM25 channel. Each term is individually double-quoted before joining
         with OR — an unescaped query string is FTS5 query syntax, not a literal, and
         raises on stray quotes/operators (query-injection safety)."""
@@ -515,8 +564,8 @@ class SubjectStore:
         if not terms:
             return []
         match_expr = " OR ".join('"' + t.replace('"', '""') + '"' for t in terms)
-        with self._open() as conn:
-            rows = conn.execute(
+        with nullcontext(conn) if conn is not None else self.open() as active:
+            rows = active.execute(
                 "SELECT chunks_fts.rowid AS rowid FROM chunks_fts "
                 "JOIN chunks c ON c.id = chunks_fts.rowid "
                 "WHERE chunks_fts MATCH ? AND (? IS NULL OR c.material_id = ?) "
@@ -525,13 +574,15 @@ class SubjectStore:
             ).fetchall()
             return [r["rowid"] for r in rows]
 
-    def chunk_details(self, chunk_ids: list[int]) -> list[sqlite3.Row]:
+    def chunk_details(
+        self, chunk_ids: list[int], conn: sqlite3.Connection | None = None
+    ) -> list[sqlite3.Row]:
         """Resolve chunk ids to citation targets: document + page + heading path."""
         if not chunk_ids:
             return []
-        with self._open() as conn:
+        with nullcontext(conn) if conn is not None else self.open() as active:
             placeholders = ",".join("?" for _ in chunk_ids)
-            return conn.execute(
+            return active.execute(
                 f"""
                 SELECT c.id AS chunk_id, c.page, c.heading_path, c.text, m.filename
                 FROM chunks c JOIN materials m ON m.id = c.material_id

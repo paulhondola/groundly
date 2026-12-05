@@ -266,6 +266,20 @@ def test_sparse_search_sums_weighted_overlap(db, tmp_path, ranked):
     assert ranked["far"] not in ids  # no overlap on token 1
 
 
+def test_sparse_search_values_and_json_fallback_agree_for_unscoped_and_scoped(
+    two_materials, tmp_path
+):
+    s = SubjectStore(tmp_path / "store.db")
+    mid = two_materials["lec_id"]
+    assert s.sparse_search({}, k=5) == []
+    big_weights = {i: 0.01 for i in range(1000, 1500)}  # > 450 terms -> json_each fallback
+    big_weights[1] = 2.0
+    assert s.sparse_search(big_weights, k=5) == s.sparse_search({1: 2.0}, k=5)
+    assert s.sparse_search(big_weights, k=5, material_id=mid) == s.sparse_search(
+        {1: 2.0}, k=5, material_id=mid
+    )
+
+
 def test_bm25_search_finds_repeated_term_first(db, tmp_path, ranked):
     store_obj = SubjectStore(tmp_path / "store.db")
     ids = store_obj.bm25_search("deadlock", k=3)

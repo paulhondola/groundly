@@ -3,6 +3,7 @@ fusion, then an optional cross-encoder rerank. `search()` is the zero-key shared
 behind `groundly search` and the MCP `search` tool."""
 
 import logging
+from contextlib import nullcontext
 
 from groundly.core.store import SubjectStore
 from groundly.retrieval.hits import Hit
@@ -11,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 CHANNEL_K = 50  # candidates pulled per channel before fusion
 RRF_K = 60  # standard reciprocal-rank-fusion constant
-RERANK_POOL = 20  # fused candidates handed to the cross-encoder
+RERANK_POOL = 12  # fused candidates handed to the cross-encoder
 
 
 def rrf(rankings: list[list[int]], k: int = RRF_K) -> list[tuple[int, float]]:
@@ -73,55 +74,85 @@ class VectorRetriever:
             self._reranker = shared_reranker()
         return self._reranker
 
-    def retrieve(self, query: str, material_id: int | None = None) -> list[Hit]:
-        """Ranked hits for `query`; `material_id` scopes every channel to one material."""
-        dense, sparse = self.embedder.encode([query])  # one pass feeds both channels
-
-        dense_ids = self.store.dense_search(dense[0], CHANNEL_K, material_id)
-        sparse_ids = self.store.sparse_search(sparse[0], CHANNEL_K, material_id)
-        bm25_ids = self.store.bm25_search(query, CHANNEL_K, material_id)
-        logger.debug(
-            "channel hits: dense=%d sparse=%d bm25=%d",
-            len(dense_ids),
-            len(sparse_ids),
-            len(bm25_ids),
-        )
-
-        fused = rrf([dense_ids, sparse_ids, bm25_ids])[: self.rerank_pool]
-        logger.debug("fused pool size=%d rerank=%s", len(fused), self.rerank)
-        if not fused:
+    def retrieve_many(self, queries: list[str], material_id: int | None = None) -> list[list[Hit]]:
+        """Ranked hits for every query in `queries`, sharing one store connection for
+        channels and chunk details before releasing it ahead of any reranker pass."""
+        if not queries:
             return []
+        dense_vecs, sparse_vecs = self.embedder.encode(queries)
+        pool = max(self.rerank_pool, self.top_k) if self.rerank else self.top_k
 
-        fused_ids = [doc_id for doc_id, _ in fused]
-        fused_scores = dict(fused)
-        details = {row["chunk_id"]: row for row in self.store.chunk_details(fused_ids)}
+        store_ctx = self.store.open() if hasattr(self.store, "open") else nullcontext(None)
+        per_query_fused: list[list[tuple[int, float]]] = []
+        with store_ctx:
+            for query, dense, sparse in zip(queries, dense_vecs, sparse_vecs, strict=True):
+                dense_ids = self.store.dense_search(dense, CHANNEL_K, material_id)
+                sparse_ids = self.store.sparse_search(sparse, CHANNEL_K, material_id)
+                bm25_ids = self.store.bm25_search(query, CHANNEL_K, material_id)
+                logger.debug(
+                    "channel hits: dense=%d sparse=%d bm25=%d",
+                    len(dense_ids),
+                    len(sparse_ids),
+                    len(bm25_ids),
+                )
+                fused = rrf([dense_ids, sparse_ids, bm25_ids])[:pool]
+                logger.debug("fused pool size=%d rerank=%s", len(fused), self.rerank)
+                per_query_fused.append(fused)
+
+            all_ids = sorted({doc_id for fused in per_query_fused for doc_id, _ in fused})
+            details = (
+                {row["chunk_id"]: row for row in self.store.chunk_details(all_ids)}
+                if all_ids
+                else {}
+            )
 
         if self.rerank:
-            live_ids = [cid for cid in fused_ids if cid in details]  # scores align with these
-            pairs = [(query, details[cid]["text"]) for cid in live_ids]
-            scores = self.reranker.compute_score(pairs)
-            ranked = sorted(zip(live_ids, scores), key=lambda cs: cs[1], reverse=True)
-        else:
-            ranked = [(cid, fused_scores[cid]) for cid in fused_ids]
-
-        hits = []
-        for chunk_id, score in ranked[: self.top_k]:
-            row = details.get(chunk_id)
-            if row is None:  # removed between fusion and detail lookup — skip, don't crash
-                logger.debug("chunk %s vanished between fusion and detail lookup", chunk_id)
-                continue
-            hits.append(
-                Hit(
-                    chunk_id=chunk_id,
-                    text=row["text"],
-                    filename=row["filename"],
-                    page=row["page"],
-                    heading_path=row["heading_path"],
-                    score=float(score),
+            per_query_live = [
+                [cid for cid, _ in fused if cid in details] for fused in per_query_fused
+            ]
+            all_pairs = [
+                (query, details[cid]["text"])
+                for query, live_ids in zip(queries, per_query_live, strict=True)
+                for cid in live_ids
+            ]
+            all_scores = list(self.reranker.compute_score(all_pairs)) if all_pairs else []
+            per_query_ranked: list[list[tuple[int, float]]] = []
+            offset = 0
+            for live_ids in per_query_live:
+                n = len(live_ids)
+                scores = all_scores[offset : offset + n]
+                offset += n
+                per_query_ranked.append(
+                    sorted(zip(live_ids, scores, strict=True), key=lambda cs: cs[1], reverse=True)
                 )
-            )
-        logger.debug("top=%s", [(h.chunk_id, h.score) for h in hits])
-        return hits
+        else:
+            per_query_ranked = per_query_fused
+
+        results: list[list[Hit]] = []
+        for ranked in per_query_ranked:
+            hits: list[Hit] = []
+            for chunk_id, score in ranked[: self.top_k]:
+                row = details.get(chunk_id)
+                if row is None:  # removed between fusion and detail lookup — skip, don't crash
+                    logger.debug("chunk %s vanished between fusion and detail lookup", chunk_id)
+                    continue
+                hits.append(
+                    Hit(
+                        chunk_id=chunk_id,
+                        text=row["text"],
+                        filename=row["filename"],
+                        page=row["page"],
+                        heading_path=row["heading_path"],
+                        score=float(score),
+                    )
+                )
+            logger.debug("top=%s", [(h.chunk_id, h.score) for h in hits])
+            results.append(hits)
+        return results
+
+    def retrieve(self, query: str, material_id: int | None = None) -> list[Hit]:
+        """Ranked hits for `query`; `material_id` scopes every channel to one material."""
+        return self.retrieve_many([query], material_id=material_id)[0]
 
 
 def search(
