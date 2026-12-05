@@ -1,12 +1,12 @@
-# Tier 1 Performance Implementation Plan
+# Performance Implementation Plan — Storage v4, MLX Vocab mmap & Micro-Batching, Pool=12, Worker Footprint
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Speed up Groundly's retrieval, gate verification, and extraction while shrinking Metal/worker RAM by moving `sparse_terms` to `WITHOUT ROWID` (schema v4), batching multi-query retrieval over one `SubjectStore.open()` handle, switching `MlxReranker` to length-sorted padded micro-batches under a `256 MiB` cache limit, and replacing `AutoTokenizer` with direct `tokenizers.Tokenizer` at `PAGE_BATCH = 32`.
+**Goal:** Speed up Groundly's retrieval, gate verification, model load, and extraction while shrinking Metal/worker RAM by moving `sparse_terms` to `WITHOUT ROWID` (schema v4), lowering `RERANK_POOL`/`GATE_RERANK_POOL` to `12` with safe `top_k` guarding, batching multi-query retrieval over one `SubjectStore.open()` handle, `np.memmap`-ing `word_embeddings` directly inside `.safetensors` with a torch-free `f16` reranker conversion, switching `MlxReranker` to length-sorted padded micro-batches under a `256 MiB` cache limit, and replacing `AutoTokenizer` with direct `tokenizers.Tokenizer` at `PAGE_BATCH = 32`.
 
-**Architecture:** `SubjectStore` remains stateless across calls while `open()` becomes re-entrant per thread so `VectorRetriever.retrieve_many()` runs all three channels and `chunk_details` on one SQLite connection and closes it before GPU reranking runs. `MlxReranker` replaces `[1, N]` masked attention packing with length-sorted padded `[B, L_max]` micro-batches (`forward_padded`) while `MlxBgeM3` keeps consecutive `pack_groups` (`1024`) for bit-identical stored vectors, and `extract_worker.py` loads `tokenizer.json` directly via `tokenizers` and `BaseTokenizer`.
+**Architecture:** `SubjectStore` remains stateless across calls while `open()` becomes re-entrant per thread so `VectorRetriever.retrieve_many()` runs all three channels and `chunk_details` on one SQLite connection (slicing `rrf(...)` by `max(rerank_pool, top_k)` when `rerank=True` and `top_k` when `rerank=False`) and closes it before GPU reranking runs. `groundly/llm/convert.py` gains an atomic `safetensors`-only `--reranker` `f16` conversion path (`ensure_reranker_converted`) with zero `torch` import, while `mlx_xlmr.py`'s `_load()` excludes `word_embeddings.weight` from MLX buffer allocation and maps it read-only via `np.memmap` at its raw `.safetensors` byte offset. `MlxReranker` replaces `[1, N]` masked attention packing with length-sorted padded `[B, L_max]` micro-batches (`forward_padded`), `MlxBgeM3` keeps consecutive `pack_groups` (`1024`) for bit-identical stored vectors, and `extract_worker.py` loads `tokenizer.json` directly via `tokenizers` and `BaseTokenizer`.
 
-**Tech Stack:** Python 3.11+, stdlib `sqlite3`, `sqlite-vec`, `mlx` 0.32.4 (macOS arm64), `tokenizers`, `huggingface_hub`, `docling` 2.115.0, `pytest`, `pyrefly`, `import-linter`, `ruff`.
+**Tech Stack:** Python 3.11+, stdlib `sqlite3`, `sqlite-vec`, `mlx` 0.32.4 (macOS arm64), `safetensors`, `numpy`, `tokenizers`, `huggingface_hub`, `docling` 2.115.0, `pytest`, `pyrefly`, `import-linter`, `ruff`.
 
 **Spec:** `docs/superpowers/specs/2026-12-05-tier1-performance-design.md`
 
@@ -16,6 +16,9 @@
 - `STORE_USER_VERSION = 4`; no `FORMAT_VERSION` bump; never run `VACUUM` inside `store.connect()`.
 - Schema upgrades run inside `_upgrade(conn)` under `BEGIN IMMEDIATE` + `UPGRADE_BUSY_TIMEOUT_MS`, re-reading `PRAGMA user_version` under the lock; `connect()` maps both `sqlite3.OperationalError` (`SQLITE_ERROR`) and `sqlite3.IntegrityError` from `_upgrade` to `SchemaUpgradeError`.
 - Never hold an open SQLite connection during `embedder.encode(...)` or `reranker.compute_score(...)`.
+- `RERANK_POOL = 12` and `GATE_RERANK_POOL = 12`, **but** `retrieve_many` MUST slice fused RRF results with `pool = max(self.rerank_pool, self.top_k) if self.rerank else self.top_k` so `submit_questions` (`rerank=False, top_k=20`) and `search(..., k=15)` never get truncated at `12`.
+- Never import `torch` in either the parent or child process during `--reranker` safetensors conversion, and never mutate `~/.groundly/models/bge-m3-<rev>/model.safetensors` schema.
+- `_gather_words` handles both `np.ndarray` (`np.memmap`) and `mx.array` (used by `_tiny_weights` in unit tests).
 - Structural or missing-chunk rejections in `submit_tree` and `submit_questions` never touch `embedder` or `reranker`.
 - `MlxBgeM3.encode` keeps `forward` + consecutive `pack_groups(PACK_TOKENS = 1024)` so stored embeddings are bit-identical; `pyproject.toml` dependency pins stay untouched (`.claude/hooks/guard-pins.sh`).
 - Comments and docstrings state intent and invariants only — no history or measurement tables in code (`.claude/rules/conventions.md`).
@@ -24,10 +27,12 @@
 ## Review Focus
 
 - **Monkeypatched 1-arg `store.chunk_details` (`lambda ids: ...` in `tests/retrieval/test_retrieval_vector.py`):** `retrieve_many` reuses one connection via re-entrant `with store.open():` without passing unexpected keyword arguments to `store.chunk_details(ids)` — pinned in Task 2.
+- **`top_k > RERANK_POOL` (`VERIFY_TOP_K = 20` in `submit_questions`, `search(..., k=15)`):** `retrieve_many` computes `pool = max(self.rerank_pool, self.top_k) if self.rerank else self.top_k` instead of slicing blindly by `self.rerank_pool` — pinned in Task 2.
+- **`_convert_calls` monkeypatch & `models uninstall` prompt in `tests/cli/test_cli_models.py`:** `models install` must keep converting via explicit module functions mocked in tests (`convert.ensure_converted`, `convert.ensure_reranker_converted`), and `models uninstall` must keep exact `"remove the converted bge-m3 weights?"` wording when only `bge-m3` converted weights exist — pinned in Task 3.
 - **Pre-v4 stores with duplicate `(token_id, chunk_id)` rows, `NULL`s, or orphan `chunk_id`s:** `_SPARSE_REBUILD` deduplicates via `MAX(weight)` and drops orphans/`NULL`s instead of failing PK/FK checks on open or bundle import — pinned in Task 1.
 - **Sparse queries with `> 450` non-zero tokens or `weights == {}`:** `sparse_search` returns `[]` on `{}` and falls back cleanly from `VALUES` CTE to `json_each(?)` above 450 terms (unscoped and material-scoped) — pinned in Task 2.
-- **Intra-batch duplicate stem in `submit_questions` where item 0 fails re-retrieval and item 1 has the same stem with a valid citation:** item 0's rejected stem is not added to `stems`, so item 1 is accepted rather than falsely rejected as `duplicate_question` — pinned in Task 4.
-- **Plain-text files with trailing whitespace or pure whitespace (`"   \n\n"`) under `_BgeM3Tokenizer`:** `text.rstrip()` keeps `"".join(c["text"] for c in chunks) == source.rstrip()` on normal files and produces `[]` (`EXIT_NO_TEXT`) without `IndexError` on whitespace-only files — pinned in Task 5.
+- **Intra-batch duplicate stem in `submit_questions` where item 0 fails re-retrieval and item 1 has the same stem with a valid citation:** item 0's rejected stem is not added to `stems`, so item 1 is accepted rather than falsely rejected as `duplicate_question` — pinned in Task 5.
+- **Plain-text files with trailing whitespace or pure whitespace (`"   \n\n"`) under `_BgeM3Tokenizer`:** `text.rstrip()` keeps `"".join(c["text"] for c in chunks) == source.rstrip()` on normal files and produces `[]` (`EXIT_NO_TEXT`) without `IndexError` on whitespace-only files — pinned in Task 6.
 
 ---
 
@@ -109,11 +114,11 @@ git commit -m "feat(store): migrate sparse_terms to WITHOUT ROWID (schema v4)"
 
 ---
 
-### Task 2: Fast `VALUES` CTE `sparse_search`, Re-entrant `SubjectStore.open()`, and `VectorRetriever.retrieve_many()`
+### Task 2: Fast `VALUES` CTE `sparse_search`, Re-entrant `SubjectStore.open()`, `RERANK_POOL = 12`, and `VectorRetriever.retrieve_many()`
 
 **Files:**
 - Modify: `groundly/core/store.py` (`SubjectStore.__init__`, `open`, `_open`, `dense_search`, `sparse_search`, `bm25_search`, `chunk_details`)
-- Modify: `groundly/retrieval/vector.py` (`VectorRetriever.retrieve_many`, `VectorRetriever.retrieve`)
+- Modify: `groundly/retrieval/vector.py` (`RERANK_POOL`, `VectorRetriever.retrieve_many`, `VectorRetriever.retrieve`)
 - Test: `tests/core/test_store.py`, `tests/retrieval/test_retrieval_vector.py`
 
 **Interfaces:**
@@ -121,7 +126,7 @@ git commit -m "feat(store): migrate sparse_terms to WITHOUT ROWID (schema v4)"
 - Produces:
   - `SubjectStore.open(self) -> Iterator[sqlite3.Connection]` (thread-local re-entrant: outermost entry opens/closes; nested entry yields the active connection).
   - `SubjectStore.{dense_search,sparse_search,bm25_search,chunk_details}(..., conn: sqlite3.Connection | None = None)`.
-  - `VectorRetriever.retrieve_many(self, queries: list[str], material_id: int | None = None) -> list[list[Hit]]`.
+  - `vector.RERANK_POOL = 12` and `VectorRetriever.retrieve_many(self, queries: list[str], material_id: int | None = None) -> list[list[Hit]]`.
 
 - [ ] **Step 1: Write failing tests in `tests/core/test_store.py` and `tests/retrieval/test_retrieval_vector.py`**
 
@@ -138,6 +143,27 @@ def test_sparse_search_values_and_json_fallback_agree_for_unscoped_and_scoped(tw
 ```
 In `tests/retrieval/test_retrieval_vector.py`:
 ```python
+def test_rerank_pool_is_12_and_high_top_k_not_truncated(subject):
+    from groundly.core.manifest import EMBEDDING_DIM
+    from groundly.ingestion.extract import ChunkData
+    from groundly.retrieval import vector
+
+    assert vector.RERANK_POOL == 12
+    store_obj = SubjectStore(subject_dir(subject) / "store.db")
+    chunks = [ChunkData(f"deadlock item {i}", "Sec", 1, 4) for i in range(20)]
+    vecs = [([1.0, 0.0] + [0.0] * (EMBEDDING_DIM - 2), {1: 1.0}) for _ in range(20)]
+    store_obj.add_indexed("bulk.pdf", "d" * 64, 1, chunks, vecs)
+
+    emb = _near_embedder()
+    unreranked = VectorRetriever(store_obj, embedder=emb, rerank=False, top_k=20).retrieve("deadlock")
+    assert len(unreranked) == 20
+
+    reranked = VectorRetriever(
+        store_obj, embedder=emb, reranker=StubReranker(), rerank=True, top_k=15
+    ).retrieve("deadlock")
+    assert len(reranked) == 15
+
+
 def test_retrieve_many_opens_the_store_once_and_closes_before_rerank(retrievable_subject, monkeypatch):
     store_obj = SubjectStore(subject_dir(retrievable_subject) / "store.db")
     opens = []
@@ -174,18 +200,20 @@ def test_retrieve_many_empty_queries_touches_neither_model_nor_store(retrievable
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `uv run pytest -q tests/core/test_store.py -k "json_fallback" tests/retrieval/test_retrieval_vector.py -k "retrieve_many"`
-Expected: FAIL (`AttributeError: 'VectorRetriever' object has no attribute 'retrieve_many'`).
+Run: `uv run pytest -q tests/core/test_store.py -k "json_fallback" tests/retrieval/test_retrieval_vector.py -k "retrieve_many or rerank_pool"`
+Expected: FAIL (`AttributeError: 'VectorRetriever' object has no attribute 'retrieve_many'` and `RERANK_POOL == 20`).
 
-- [ ] **Step 3: Implement `SubjectStore.open`, fast `sparse_search`, and `VectorRetriever.retrieve_many`**
+- [ ] **Step 3: Implement `SubjectStore.open`, fast `sparse_search`, `RERANK_POOL = 12`, and `VectorRetriever.retrieve_many`**
   - In `SubjectStore.__init__`: `self._local = threading.local()`.
   - Rename `_open` → `open` (keep `_open = open` for internal/test compatibility). If `getattr(self._local, "conn", None)` is not `None`, yield it without closing; otherwise open via `self.connect()`, store in `self._local.conn`, yield, and clear/close in `finally`.
   - Add `conn: sqlite3.Connection | None = None` to `dense_search`, `sparse_search`, `bm25_search`, and `chunk_details`, opening `nullcontext(conn) if conn is not None else self.open()`.
   - In `sparse_search`: return `[]` if `not weights`. When `len(weights) <= 450`, use `WITH qw(token_id, val) AS (VALUES (?,?),...)` and join `chunks c ON c.id = st.chunk_id WHERE c.material_id = ?` *only* when `material_id is not None`. When `len(weights) > 450`, keep the `json_each(?)` path (also skipping `JOIN chunks` when `material_id is None`).
+  - In `groundly/retrieval/vector.py`: set `RERANK_POOL = 12`.
   - In `VectorRetriever.retrieve_many(self, queries, material_id=None)`:
     - Return `[]` if `not queries`.
     - `dense_vecs, sparse_vecs = self.embedder.encode(queries)` (outside any SQLite connection).
-    - Open `self.store.open() if hasattr(self.store, "open") else nullcontext(None)`: loop over `(q, dv, sw)` calling `dense_search`, `sparse_search`, `bm25_search` and `rrf(...)[: self.rerank_pool]`; fetch `chunk_details(sorted(all_fused_ids))` **once** via a 1-arg call `self.store.chunk_details(all_ids)` (so 1-arg monkeypatches like `test_retrieval_vector.py:120` continue working while re-entrant `open()` reuses the active connection!). Close the `with` block before reranking.
+    - Compute `pool = max(self.rerank_pool, self.top_k) if self.rerank else self.top_k` (never truncates `top_k = 20` for `submit_questions` or `k = 15` in `search`).
+    - Open `self.store.open() if hasattr(self.store, "open") else nullcontext(None)`: loop over `(q, dv, sw)` calling `dense_search`, `sparse_search`, `bm25_search` and `rrf(...)[:pool]`; fetch `chunk_details(sorted(all_fused_ids))` **once** via a 1-arg call `self.store.chunk_details(all_ids)` (so 1-arg monkeypatches like `test_retrieval_vector.py:120` continue working while re-entrant `open()` reuses the active connection!). Close the `with` block before reranking.
     - If `self.rerank`: flatten `(query, details[cid]["text"])` across queries, call `self.reranker.compute_score(pairs)` once when `pairs` is non-empty, slice scores back per query, sort descending, and build `Hit` lists up to `self.top_k`.
   - Delegate `retrieve(self, query, material_id=None)` to `self.retrieve_many([query], material_id=material_id)[0]`.
 
@@ -198,12 +226,84 @@ Expected: PASS (including `test_a_chunk_vanishing_before_rerank_does_not_shift_s
 
 ```bash
 git add groundly/core/store.py groundly/retrieval/vector.py tests/core/test_store.py tests/retrieval/test_retrieval_vector.py
-git commit -m "perf(retrieval): reuse store connection, VALUES sparse query, and retrieve_many"
+git commit -m "perf(retrieval): reuse store connection, VALUES sparse query, pool=12, and retrieve_many"
 ```
 
 ---
 
-### Task 3: MLX `256 MiB` Cache, Vectorized `MlxBgeM3` Sparse Extraction, and `forward_padded` Micro-Batch `MlxReranker`
+### Task 3: Direct `.safetensors` `np.memmap` Vocab & Torch-Free `f16` Reranker Conversion
+
+**Files:**
+- Modify: `groundly/llm/convert.py` (`_run_convert`, `reranker_converted_dir`, `ensure_reranker_converted`, `--reranker` CLI entrypoint)
+- Modify: `groundly/llm/mlx_xlmr.py` (`_mmap_word_embeddings`, `_gather_words`, `_load`, `forward`, `MlxReranker.__init__`)
+- Modify: `groundly/llm/rerank.py` (`BgeReranker._build`)
+- Modify: `groundly/cli/models.py` (`install`, `uninstall`)
+- Test: `tests/llm/test_llm_convert.py`, `tests/llm/test_llm_mlx.py`, `tests/llm/test_llm_rerank.py`, `tests/cli/test_cli_models.py`
+
+**Interfaces:**
+- Produces:
+  - `convert.reranker_converted_dir(revision: str = ...) -> Path` (`groundly_home() / "models" / f"bge-reranker-v2-m3-{revision}"`).
+  - `convert.ensure_reranker_converted(snapshot: Path, revision: str = ...) -> Path` (reads `snapshot / "model.safetensors"` via `safetensors`, casts `F32 -> float16` skipping `*.position_ids`, atomic temp-dir rename, zero `torch` in caller or child).
+  - `mlx_xlmr._mmap_word_embeddings(path: Path, key: str) -> np.ndarray | None` and `mlx_xlmr._gather_words(word_emb, ids)`.
+  - `MlxReranker(model_dir: Path, tokenizer_json: Path | None = None)` defaulting `tokenizer_json` to `model_dir / "tokenizer.json"`.
+
+- [ ] **Step 1: Write failing tests across `test_llm_convert.py`, `test_llm_mlx.py`, `test_llm_rerank.py`, and `test_cli_models.py`**
+
+In `tests/llm/test_llm_convert.py`:
+- Add `_fake_reranker_snapshot(tmp_path)` creating `model.safetensors` (`safetensors.numpy.save_file` with `roberta.embeddings.word_embeddings.weight` in `np.float32`, `roberta.embeddings.position_ids`, and a classifier weight) without `torch`.
+- Add:
+  - `test_converts_reranker_once_to_f16_safetensors_without_position_ids` (reuses directory on second call via mtime check, skips `position_ids`, casts `F32 -> float16`).
+  - `test_a_half_finished_reranker_conversion_is_never_used`.
+  - `test_reranker_conversion_never_imports_torch_in_caller_or_child` (assert `torch` is not in `sys.modules` in parent or `--reranker` child!).
+  - `test_a_failed_reranker_conversion_names_the_model` (empty snapshot raises `ModelDownloadError` matching `bge-reranker-v2-m3`).
+
+In `tests/llm/test_llm_mlx.py`:
+- Add `test_load_mmaps_word_embeddings_from_safetensors_and_matches_mx_weights(tmp_path)`: save `_tiny_weights(...)` via `safetensors.numpy.save_file`, load with `_load(path)`, verify `isinstance(w["embeddings.word_embeddings.weight"], np.memmap)`, and verify `forward(w, [0, 5, 7, 2], [4], heads=2)` matches `mx.array`-backed `_tiny_weights` identically.
+
+In `tests/llm/test_llm_rerank.py`:
+- Update `test_build_uses_mlx_when_available` to stub `groundly.llm.rerank.ensure_reranker_converted` returning `Path("/conv-rer")` and assert `MlxReranker` receives `(Path("/conv-rer"), Path("/fake/tokenizer.json"))`.
+- Add `test_build_wraps_reranker_conversion_failure_in_model_download_error` mirroring `test_llm_embeddings.py::test_build_wraps_an_mlx_load_failure_in_model_download_error`.
+
+In `tests/cli/test_cli_models.py`:
+- Update `_convert_calls(monkeypatch, mlx)` to stub both `convert.ensure_converted` and `convert.ensure_reranker_converted`, appending `("emb", *a)` / `("rer", *a)`, and update `test_models_install_converts_bge_m3_when_mlx_is_available` to verify both models convert when `mlx_available()` is `True`.
+- Add `test_uninstall_removes_reranker_converted_weights` confirming `models uninstall -y` removes both `converted_dir()` and `reranker_converted_dir(...)`, while `test_uninstall_prompt_names_converted_weights_when_only_they_exist` still passes with exact `"remove the converted bge-m3 weights?"` wording.
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `uv run pytest -q tests/llm/test_llm_convert.py tests/llm/test_llm_mlx.py tests/llm/test_llm_rerank.py tests/cli/test_cli_models.py -k "reranker or mmap or converts_bge_m3 or uninstall_removes"`
+Expected: FAIL (`ensure_reranker_converted` / `_mmap_word_embeddings` missing, `assert isinstance(..., np.memmap)` fails).
+
+- [ ] **Step 3: Implement `.safetensors` `np.memmap` vocab & `f16` reranker conversion**
+  - In `groundly/llm/convert.py`:
+    - Extract `_run_convert(final: Path, model_label: str, argv: list[str]) -> Path` from `ensure_converted` (preserving `torch`-free parent semantics and temp-dir cleanup/rename race handling).
+    - Add `reranker_converted_dir(revision: str)` -> `groundly_home() / "models" / f"bge-reranker-v2-m3-{revision}"` and `ensure_reranker_converted(snapshot: Path, revision: str) -> Path` invoking `[sys.executable, "-m", "groundly.llm.convert", "--reranker", str(snapshot), str(tmp)]` (importing `RERANKER_HF_REVISION` locally inside defaults or accepting `revision: str` cleanly so layer rules hold).
+    - Implement `main_reranker(snapshot: Path, out: Path) -> None` using `safetensors.safe_open(snapshot / "model.safetensors", framework="np")` + `safetensors.numpy.save_file` (casting every non-`position_ids` tensor to `np.float16` contiguous) — never imports `torch`.
+  - In `groundly/llm/mlx_xlmr.py`:
+    - Implement `_mmap_word_embeddings(path: Path, key: str) -> np.ndarray | None`: unpacks 8-byte header size from `path`, parses JSON header, looks up `key`, and maps `np.memmap(path, dtype=..., mode="r", offset=8 + header_len + start, shape=tuple(meta["shape"]))` for `F16` / `F32`.
+    - Update `_load(path: Path, prefix: str = "")`: probe `emb_key = f"{prefix}embeddings.word_embeddings.weight"` with `_mmap_word_embeddings(path, emb_key)`; skip loading/evaluating `emb_key` in MLX when mapped, `mx.eval(list(w.values()))`, and assign `w["embeddings.word_embeddings.weight"] = word_mmap`.
+    - Add `_gather_words(word_emb, ids)` handling both `np.ndarray` (`mx.array(np.asarray(word_emb[np.asarray(ids, dtype=np.int32)], dtype=np.float16))`) and `mx.array` (`word_emb[mx.array(ids)]`); wire `forward()` and `MlxBgeM3.encode` dimension lookup cleanly (`shape[1]` works for both).
+    - Update `MlxReranker.__init__(self, model_dir: Path, tokenizer_json: Path | None = None)` to read `tokenizer_json or (model_dir / "tokenizer.json")`.
+  - In `groundly/llm/rerank.py`:
+    - Import `ensure_reranker_converted` from `groundly.llm.convert`; inside `BgeReranker._build()`, call `MlxReranker(ensure_reranker_converted(local, RERANKER_HF_REVISION), local / "tokenizer.json")` when `mlx_available()`.
+  - In `groundly/cli/models.py`:
+    - In `install()`: convert `EMBEDDING_MODEL` via `ensure_converted(snapshot, revision)` and `RERANKER_MODEL` via `ensure_reranker_converted(snapshot, revision)` when `mlx_available()`.
+    - In `uninstall()`: inspect and remove both `converted_dir()` (`"the converted bge-m3 weights"`) and `reranker_converted_dir(RERANKER_HF_REVISION)` (`"the converted bge-reranker-v2-m3 weights"`), keeping `"remove {' and '.join(targets)}?"` phrasing intact.
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `uv run pytest -q tests/llm/test_llm_convert.py tests/llm/test_llm_mlx.py tests/llm/test_llm_rerank.py tests/cli/test_cli_models.py`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add groundly/llm/convert.py groundly/llm/mlx_xlmr.py groundly/llm/rerank.py groundly/cli/models.py tests/llm/test_llm_convert.py tests/llm/test_llm_mlx.py tests/llm/test_llm_rerank.py tests/cli/test_cli_models.py
+git commit -m "perf(llm): mmap safetensors word_embeddings and cache f16 reranker weights"
+```
+
+---
+
+### Task 4: MLX `256 MiB` Cache, Vectorized `MlxBgeM3` Sparse Extraction, and `forward_padded` Micro-Batch `MlxReranker`
 
 **Files:**
 - Modify: `groundly/llm/mlx_xlmr.py` (`CACHE_LIMIT_BYTES`, `RERANK_SEARCH_BATCH`, `RERANK_GATE_BATCH`, `forward_padded`, `MlxBgeM3.encode`, `MlxReranker.compute_score`)
@@ -243,14 +343,14 @@ Expected: FAIL (`CACHE_LIMIT_BYTES == 1 << 30`, `forward_padded` not defined).
 
 - [ ] **Step 3: Implement MLX optimizations in `groundly/llm/mlx_xlmr.py`**
   - Set `CACHE_LIMIT_BYTES = 1 << 28`, `RERANK_SEARCH_BATCH = 4`, `RERANK_GATE_BATCH = 8`.
-  - Implement `forward_padded(weights, ids_batch, heads=16)`: pad sequences to `[B, L_max]` with `<pad> = 1`, compute `valid = ar < lens[:, None]`, `pos = mx.where(valid, ar + 2, 1)`, key-padding mask `mask = valid[:, None, None, :]`, run all encoder layers (counting layers cleanly), and return CLS `x[:, 0, :]`.
+  - Implement `forward_padded(weights, ids_batch, heads=16)`: pad sequences to `[B, L_max]` with `<pad> = 1`, use `_gather_words(w["embeddings.word_embeddings.weight"], pad_np)` (or `pad_ids`), compute `valid = ar < lens[:, None]`, `pos = mx.where(valid, ar + 2, 1)`, key-padding mask `mask = valid[:, None, None, :]`, run all encoder layers, and return CLS `x[:, 0, :]`.
   - In `MlxBgeM3.encode`: keep `forward` + consecutive `pack_groups(PACK_TOKENS = 1024)` unchanged; replace the per-token Python loop with NumPy masking `(seg_sp > 0.0) & (seg_ids > 3)`.
   - In `MlxReranker.compute_score`: return `[]` if `not pairs`; pre-tokenize unique queries once via `self._tok.encode_batch(unique_queries, add_special_tokens=False)` and passages once via `self._tok.encode_batch(passages, add_special_tokens=False)` to build pair token IDs; sort indices by length, run `forward_padded` + classifier projection in micro-batches of `RERANK_SEARCH_BATCH` (when `len(pairs) <= 32`) or `RERANK_GATE_BATCH` (when `> 32`) under `_FORWARD_LOCK`, and restore original order.
 
 - [ ] **Step 4: Run tests to verify they pass**
 
 Run: `uv run pytest -q tests/llm/test_llm_mlx.py tests/llm/test_llm_embeddings.py tests/llm/test_llm_rerank.py`
-Expected: PASS. (On Apple Silicon, also run `uv run pytest -m slow tests/llm/test_slow_models.py` to confirm real weights pass.)
+Expected: PASS. (On Apple Silicon, also run `uv run pytest -m slow tests/llm/test_slow_models.py` to confirm real weights pass with `0.0` mmap parity.)
 
 - [ ] **Step 5: Commit**
 
@@ -261,20 +361,20 @@ git commit -m "perf(llm): 256 MiB MLX cache, vectorized sparse, padded rerank mi
 
 ---
 
-### Task 4: Batched `submit_tree` and Two-Pass `submit_questions` Gates
+### Task 5: Batched `submit_tree` (`GATE_RERANK_POOL = 12`) and Two-Pass `submit_questions` Gates
 
 **Files:**
-- Modify: `groundly/agents/topics.py` (`submit_tree`)
+- Modify: `groundly/agents/topics.py` (`GATE_RERANK_POOL`, `submit_tree`)
 - Modify: `groundly/agents/verifier.py` (`submit_questions`)
 - Test: `tests/agents/test_topics.py`, `tests/agents/test_verifier.py`
 
 **Interfaces:**
 - Consumes: `VectorRetriever.retrieve_many(queries)` (Task 2), `SubjectStore.chunk_details(ids)` (Task 2).
-- Preserves: `submit_tree(store, tree, *, embedder=None, reranker=None, if_unmapped=False)` and `submit_questions(store, topic_id, questions, *, embedder=None)` signatures, return payloads, and rejection reasons.
+- Preserves: `submit_tree(store, tree, *, embedder=None, reranker=None, if_unmapped=False)` and `submit_questions(store, topic_id, questions, *, embedder=None)` signatures, return payloads, and rejection reasons (`VERIFY_TOP_K = 20` unaffected via Task 2's `pool` guard).
 
-- [ ] **Step 1: Write failing tests in `tests/agents/test_topics.py` and `tests/agents/test_verifier.py`**
+- [ ] **Step 1: Write/update failing tests in `tests/agents/test_topics.py` and `tests/agents/test_verifier.py`**
 
-In `tests/agents/test_topics.py`:
+In `tests/agents/test_topics.py`, update `test_constants` line 120 for `GATE_RERANK_POOL == 12` and add:
 ```python
 def test_submit_tree_batches_all_nodes_into_one_encode_and_one_rerank(store):
     class _CountingEmbedder(_Embedder):
@@ -321,10 +421,11 @@ def test_submit_questions_batches_surviving_items_into_one_encode_and_ignores_fa
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `uv run pytest -q tests/agents/test_topics.py -k "batches_all_nodes" tests/agents/test_verifier.py -k "batches_surviving"`
-Expected: FAIL (`emb.calls == 4` / `emb.calls == 3` and index 1 falsely rejected as `duplicate_question`).
+Run: `uv run pytest -q tests/agents/test_topics.py -k "batches_all_nodes or test_constants" tests/agents/test_verifier.py -k "batches_surviving"`
+Expected: FAIL (`GATE_RERANK_POOL == 20`, `emb.calls == 4` / `emb.calls == 3`, and index 1 falsely rejected as `duplicate_question`).
 
-- [ ] **Step 3: Implement batched gates in `groundly/agents/topics.py` and `groundly/agents/verifier.py`**
+- [ ] **Step 3: Implement batched gates and `GATE_RERANK_POOL = 12` in `groundly/agents/topics.py` and `groundly/agents/verifier.py`**
+  - In `groundly/agents/topics.py`: lower `GATE_RERANK_POOL = 12`.
   - In `submit_tree`: after `_structural_rejections`, collect `(title, summary, node)` across `tree` depth-first; if non-empty, call `retriever.retrieve_many([f"{title}\n{summary}" for ...])` once and walk the tree consuming hits in order to populate `rejections` and `TopicWrite`s. (When `tree == []`, skip `retriever.retrieve_many` so `replace_tree([])` runs without loading models.)
   - In `submit_questions`:
     - **Pass 1:** Validate `_structure(raw)` per question; reject if `text_key(q.stem) in stems` (`duplicate_question`) or `stored >= MAX_QUESTIONS_PER_TOPIC` (`bank_full`). Collect the union of `chunk_ids` across surviving candidates, resolve them in **one** `store.chunk_details(list(all_chunk_ids))` call, and reject candidates with unresolved IDs. If no candidates remain, return immediately without calling `retriever`.
@@ -339,12 +440,12 @@ Expected: PASS (all `test_topics.py`, `test_verifier.py`, `test_quiz.py` green, 
 
 ```bash
 git add groundly/agents/topics.py groundly/agents/verifier.py tests/agents/test_topics.py tests/agents/test_verifier.py
-git commit -m "perf(gates): batch retrieval in submit_tree and submit_questions"
+git commit -m "perf(gates): batch retrieval in submit_tree and submit_questions with pool=12"
 ```
 
 ---
 
-### Task 5: Extraction Worker Direct `tokenizers`, `PAGE_BATCH = 32`, and `first`-Batch Release
+### Task 6: Extraction Worker Direct `tokenizers`, `PAGE_BATCH = 32`, and `first`-Batch Release
 
 **Files:**
 - Modify: `groundly/ingestion/extract_worker.py` (`PAGE_BATCH`, `_bge_m3_tokenizer`, `_chunker`, `docling_pages`)
@@ -425,26 +526,30 @@ git commit -m "perf(ingestion): direct tokenizers in worker and PAGE_BATCH=32"
 
 ---
 
-### Task 6: Decision 60 Across Docs & Rules, `graphify update .`, and Full Gate
+### Task 7: Decision 60 Across Docs & Rules, `graphify update .`, and Full Gate
 
 **Files:**
 - Modify: `docs/groundly-spec.md` (§4 Extraction & §7 Decision 60)
 - Modify: `docs/tech-stack/tech-stack.md`
 - Modify: `docs/architecture/data-model.md` (`sparse_terms` `WITHOUT ROWID` & schema v4)
-- Modify: `.claude/rules/architecture.md` (v4 upgrade rule & `32-page batch`)
+- Modify: `docs/architecture/retrieval.md` (`fused top-12`)
+- Modify: `docs/architecture/agents.md` (batched `submit_tree` at `GATE_RERANK_POOL = 12`)
+- Modify: `.claude/rules/architecture.md` (v4 upgrade rule, `32-page batch`, both MLX models converted to safetensors)
 
 - [ ] **Step 1: Update docs via `/decision` rules**
 
-Record **Decision 60** consistently across all four files:
-- `docs/groundly-spec.md`: update §4 Extraction (`32-page batch`) and add Decision 60 in §7 (amending Decisions 48, 49, 56 — `store.db` v4 `WITHOUT ROWID` `sparse_terms` + `VALUES` CTE, single-connection `retrieve_many`, `256 MiB` MLX cache + padded micro-batch reranker + batched gates, direct `tokenizers` + `PAGE_BATCH = 32`, and why `pyturso 0.8.4` and `libsql 0.1.11` were not adopted).
-- `docs/tech-stack/tech-stack.md`: update Engine per platform (`256 MiB` MLX cache, padded `[B, L_max]` reranker), Document extraction (`32-page batch`, direct `tokenizers`), and Storage alternatives (`pyturso` / `libsql` findings).
+Record **Decision 60** consistently across all six files:
+- `docs/groundly-spec.md`: update §4 Extraction (`32-page batch`) and add Decision 60 in §7 (amending Decisions 48, 49, 56 — `store.db` v4 `WITHOUT ROWID` `sparse_terms` + `VALUES` CTE, single-connection `retrieve_many`, `RERANK_POOL = GATE_RERANK_POOL = 12`, `256 MiB` MLX cache + `.safetensors` `np.memmap` vocab + torch-free `f16` reranker conversion + padded micro-batch reranker + batched gates, direct `tokenizers` + `PAGE_BATCH = 32`, and why `pyturso 0.8.4`, `libsql 0.1.11`, and `IngestionPipeline` prefetch overlap were not adopted).
+- `docs/tech-stack/tech-stack.md`: update Engine per platform (`256 MiB` MLX cache, `.safetensors` `np.memmap` vocab, `f16` reranker conversion, padded `[B, L_max]` reranker), Document extraction (`32-page batch`, direct `tokenizers`), and Storage alternatives (`pyturso` / `libsql` findings).
 - `docs/architecture/data-model.md`: update `sparse_terms` note (`WITHOUT ROWID`) and add the **Schema version 4** paragraph (`v1/v2/v3 → v4` in-place upgrade).
-- `.claude/rules/architecture.md`: update `PAGE_BATCH` (`32-page batch`) and schema upgrades (`v3 → v4` rebuilds `sparse_terms` as `WITHOUT ROWID`).
+- `docs/architecture/retrieval.md`: update rerank candidate count (`fused top-12`, down from `top-20`).
+- `docs/architecture/agents.md`: note `submit_tree` batches its node retrieval (replacing "scores each node in turn") at `GATE_RERANK_POOL = 12`.
+- `.claude/rules/architecture.md`: update `PAGE_BATCH` (`32-page batch`), schema upgrades (`v3 → v4` rebuilds `sparse_terms` as `WITHOUT ROWID`), and Apple Silicon safetensors conversion note (`bge-m3` and `bge-reranker-v2-m3` converted to safetensors in child processes).
 
 - [ ] **Step 2: Check for stale doc/rule references**
 
-Run: `grep -rn "16-page batch\|Schema version 3\|user_version = 3" docs/ .claude/rules/`
-Expected: Only historical Decision 49/56 entries where appropriate; live descriptions reflect v4 and 32-page batches.
+Run: `grep -rn "16-page batch\|Schema version 3\|user_version = 3\|fused top-20\|scores each node in turn" docs/ .claude/rules/`
+Expected: Only historical Decision 49/56 entries where appropriate; live descriptions reflect v4, `fused top-12`, batched gates, and 32-page batches.
 
 - [ ] **Step 3: Refresh knowledge graph and run full verification gate**
 
