@@ -86,7 +86,11 @@ def read_manifest(zf: zipfile.ZipFile) -> Manifest:
             f"bundle manifest.json declares {info.file_size} bytes — too large for a "
             "groundly manifest, rejected"
         )
-    raw = zf.read("manifest.json")
+    return parse_manifest(zf.read("manifest.json"))
+
+
+def parse_manifest(raw: bytes) -> Manifest:
+    """Validate manifest bytes (already size-checked by the caller)."""
     try:
         manifest = Manifest.model_validate_json(raw)
     except ValidationError as exc:
@@ -101,19 +105,27 @@ def read_manifest(zf: zipfile.ZipFile) -> Manifest:
     return manifest
 
 
+def unsafe_entry(info: zipfile.ZipInfo) -> str | None:
+    """Why this entry's path must not be extracted, or None when it is safe."""
+    name = info.filename
+    posix = PurePosixPath(name)
+    if posix.is_absolute() or "\\" in name or (len(name) > 1 and name[1] == ":"):
+        return f"bundle entry {name!r} is an unsafe path — rejected"
+    if ".." in posix.parts:
+        return f"bundle entry {name!r} escapes the bundle root — rejected"
+    if stat.S_ISLNK(info.external_attr >> 16):
+        return f"bundle entry {name!r} is a symlink — rejected"
+    return None
+
+
 def validate_entries(zf: zipfile.ZipFile) -> None:
     """Zip-slip gate: reject, never sanitize. Also blocks anything outside the
     export allowlist, so a smuggled non-allowlisted file cannot be extracted."""
     total_size = 0
     for info in zf.infolist():
         name = info.filename
-        posix = PurePosixPath(name)
-        if posix.is_absolute() or "\\" in name or (len(name) > 1 and name[1] == ":"):
-            raise BundleError(f"bundle entry {name!r} is an unsafe path — rejected")
-        if ".." in posix.parts:
-            raise BundleError(f"bundle entry {name!r} escapes the bundle root — rejected")
-        if stat.S_ISLNK(info.external_attr >> 16):
-            raise BundleError(f"bundle entry {name!r} is a symlink — rejected")
+        if reason := unsafe_entry(info):
+            raise BundleError(reason)
         if name not in _ALLOWED_TOP and not name.startswith(_ALLOWED_PREFIXES):
             raise BundleError(f"bundle entry {name!r} is outside the export allowlist — rejected")
         total_size += info.file_size
@@ -136,6 +148,15 @@ def extract_bundle(bundle_path: Path, dest_dir: Path, on_file: OnFile | None = N
             if on_file:
                 on_file(info.filename)
     return manifest
+
+
+def check_store(store_db_path: Path, manifest: Manifest) -> None:
+    """The per-course checks, shape first: every later check reads tables, and a
+    hostile view runs when it is read."""
+    check_store_shape(store_db_path)
+    check_counts(store_db_path, manifest)
+    check_tree(store_db_path)
+    check_questions(store_db_path)
 
 
 def check_counts(store_db_path: Path, manifest: Manifest) -> None:

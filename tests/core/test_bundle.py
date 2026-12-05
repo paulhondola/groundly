@@ -1415,3 +1415,37 @@ def test_import_refuses_a_bank_whose_cited_text_is_too_large(tmp_path, monkeypat
     result = _export_then_import(tmp_path, monkeypatch)
 
     _assert_refused(result, "bundle questions cite", "limit is 10")
+
+
+# --- Shared per-course checks (import and restore) ---------------------------------
+
+
+def test_check_store_runs_shape_check_first(tmp_path, monkeypatch):
+    _use_home(monkeypatch, tmp_path / "a")
+    init_subject("PDSS")
+    _seed("PDSS")
+    _seed("PDSS", filename="other.pdf", sha256="b" * 64)
+    _tamper(
+        "PDSS",
+        "ALTER TABLE materials RENAME TO m0",
+        "CREATE VIEW materials AS SELECT * FROM m0 WHERE 0",
+    )
+    manifest = Manifest.model_validate_json(Subject("PDSS").manifest_path.read_text())
+
+    with pytest.raises(bundle.BundleError, match="views or triggers"):
+        bundle.check_store(subject_dir("PDSS") / "store.db", manifest)
+
+
+def test_unsafe_entry_names_each_case():
+    assert "escapes the bundle root" in bundle.unsafe_entry(zipfile.ZipInfo("../x"))
+    assert "unsafe path" in bundle.unsafe_entry(zipfile.ZipInfo("/x"))
+    assert "unsafe path" in bundle.unsafe_entry(zipfile.ZipInfo("C:x"))
+    link = zipfile.ZipInfo("materials/l")
+    link.external_attr = (stat.S_IFLNK | 0o777) << 16
+    assert "symlink" in bundle.unsafe_entry(link)
+    assert bundle.unsafe_entry(zipfile.ZipInfo("apd/store.db")) is None
+
+
+def test_parse_manifest_rejects_garbage():
+    with pytest.raises(bundle.BundleError, match="manifest.json is invalid"):
+        bundle.parse_manifest(b"{}")
