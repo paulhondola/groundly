@@ -189,8 +189,7 @@ def submit_questions(
 
     stems = {text_key(s) for s in store.question_stems(topic_id)}
     stored = len(stems)
-    retriever = VectorRetriever(store, embedder=embedder, rerank=False, top_k=VERIFY_TOP_K)
-    passed: list[tuple[int, QuestionWrite]] = []
+    structured: list[tuple[int, QuestionWrite]] = []
     rejected: list[dict] = []
 
     for index, raw in enumerate(questions):
@@ -198,17 +197,47 @@ def submit_questions(
             question = _structure(raw)
             if text_key(question.stem) in stems:
                 raise _Reject("duplicate_question", _BANK_DETAIL["duplicate_question"])
+            if stored >= MAX_QUESTIONS_PER_TOPIC:
+                raise _Reject("bank_full", _BANK_DETAIL["bank_full"])
+        except _Reject as fault:
+            rejected.append({"index": index, "reason": fault.reason, "detail": fault.detail})
+            continue
+        structured.append((index, question))
+
+    all_chunk_ids = sorted({cid for _, q in structured for cid in q.chunk_ids})
+    resolved = (
+        {row["chunk_id"] for row in store.chunk_details(all_chunk_ids)} if all_chunk_ids else set()
+    )
+    candidates: list[tuple[int, QuestionWrite]] = []
+    for index, question in structured:
+        missing = [cid for cid in question.chunk_ids if cid not in resolved]
+        if missing:
+            rejected.append(
+                {
+                    "index": index,
+                    "reason": "not_answerable_from_chunks",
+                    "detail": (
+                        f"chunk_ids {missing} do not resolve to any chunk in this subject — "
+                        "cite only chunk_id values returned by search"
+                    ),
+                }
+            )
+            continue
+        candidates.append((index, question))
+
+    if not candidates:
+        return {"accepted": [], "rejected": sorted(rejected, key=lambda r: r["index"])}
+
+    retriever = VectorRetriever(store, embedder=embedder, rerank=False, top_k=VERIFY_TOP_K)
+    hits_per_q = retriever.retrieve_many([_retrieval_text(q) for _, q in candidates])
+    passed: list[tuple[int, QuestionWrite]] = []
+    for (index, question), hits in zip(candidates, hits_per_q, strict=True):
+        try:
+            if text_key(question.stem) in stems:
+                raise _Reject("duplicate_question", _BANK_DETAIL["duplicate_question"])
             if stored + len(passed) >= MAX_QUESTIONS_PER_TOPIC:
                 raise _Reject("bank_full", _BANK_DETAIL["bank_full"])
-            resolved = {row["chunk_id"] for row in store.chunk_details(question.chunk_ids)}
-            missing = [cid for cid in question.chunk_ids if cid not in resolved]
-            if missing:
-                raise _Reject(
-                    "not_answerable_from_chunks",
-                    f"chunk_ids {missing} do not resolve to any chunk in this subject — "
-                    "cite only chunk_id values returned by search",
-                )
-            retrieved = {h.chunk_id for h in retriever.retrieve(_retrieval_text(question))}
+            retrieved = {h.chunk_id for h in hits}
             if not (set(question.chunk_ids) & retrieved):
                 raise _Reject(
                     "not_answerable_from_chunks",

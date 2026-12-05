@@ -343,3 +343,30 @@ def test_code_is_capped_at_the_length_it_is_stored_with():
     with pytest.raises(verifier_mod._Reject) as err:
         verifier_mod._structure({**CODE_READING, "code": "\t" * 30 + "x" * 1990})
     assert err.value.reason == "invalid_text" and "2020 characters" in err.value.detail
+
+
+def test_submit_questions_batches_surviving_items_into_one_encode_and_ignores_failed_sibling_stem(
+    gate, monkeypatch
+):
+    monkeypatch.setattr(verifier_mod, "VERIFY_TOP_K", 1)
+    store, leaf, _ = gate
+
+    class _CountingEmbedder(AlignedEmbedder):
+        def __init__(self):
+            super().__init__([1.0, 0.0] + [0.0] * (EMBEDDING_DIM - 2), {1: 0.9})
+            self.calls = 0
+
+        def encode(self, texts):
+            self.calls += 1
+            return super().encode(texts)
+
+    emb = _CountingEmbedder()
+    q_bad_cite = {**SINGLE, "stem": "Shared stem?", "chunk_ids": [2]}
+    q_good = {**SINGLE, "stem": "Shared stem?", "chunk_ids": [1]}
+    q_other = {**OPEN, "chunk_ids": [1]}
+    res = submit_questions(store, leaf, [q_bad_cite, q_good, q_other], embedder=emb)
+    assert emb.calls == 1
+    assert [(r["index"], r["reason"]) for r in res["rejected"]] == [
+        (0, "not_answerable_from_chunks")
+    ]
+    assert [a["index"] for a in res["accepted"]] == [1, 2]

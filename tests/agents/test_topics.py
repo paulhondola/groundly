@@ -117,7 +117,7 @@ def test_constants():
         MAX_TITLE_CHARS,
         MAX_TREE_NODES,
         GATE_RERANK_POOL,
-    ) == (1.0, 5, 500, 200, 1000, 20)
+    ) == (1.0, 5, 500, 200, 1000, 12)
 
 
 def test_accepted_tree_stores_up_to_five_sources_chosen_by_search(store):
@@ -408,3 +408,23 @@ def test_an_unhashable_id_on_a_subdivided_node_is_a_rejection(with_questions):
         _node("Semaphores", "Counting locks", id=other["id"]),
     ]
     assert "unknown_topic_id" in _reasons(_submit(store, tree))
+
+
+def test_submit_tree_batches_all_nodes_into_one_encode_and_one_rerank(store):
+    class _CountingEmbedder(_Embedder):
+        def __init__(self):
+            self.calls = 0
+
+        def encode(self, texts):
+            self.calls += 1
+            return super().encode(texts)
+
+    emb = _CountingEmbedder()
+    rer = _FnReranker(lambda _q, _t: 3.0)
+    tree = [
+        _node("Topic A", subtopics=[_node("Sub A1"), _node("Sub A2")]),
+        _node("Topic B", subtopics=[_node("Sub B1")]),
+    ]
+    res = submit_tree(store, tree, embedder=emb, reranker=rer)
+    assert res["accepted"] is True
+    assert emb.calls == 1 and rer.calls == 1
