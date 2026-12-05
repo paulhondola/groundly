@@ -196,3 +196,69 @@ def test_retrieve_scoped_returns_only_that_material(retrievable_subject):
     retriever = VectorRetriever(store_obj, embedder=_near_embedder(), rerank=False, top_k=10)
     hits = retriever.retrieve("deadlock", material_id=lec_id)
     assert hits and {h.filename for h in hits} == {"lec.pdf"}
+
+
+def test_rerank_pool_is_12_and_high_top_k_not_truncated(subject):
+    from groundly.core.manifest import EMBEDDING_DIM
+    from groundly.ingestion.extract import ChunkData
+    from groundly.retrieval import vector
+
+    assert vector.RERANK_POOL == 12
+    store_obj = SubjectStore(subject_dir(subject) / "store.db")
+    chunks = [ChunkData(f"deadlock item {i}", "Sec", 1, 4) for i in range(20)]
+    vecs = [([1.0, 0.0] + [0.0] * (EMBEDDING_DIM - 2), {1: 1.0}) for _ in range(20)]
+    store_obj.add_indexed("bulk.pdf", "d" * 64, 1, chunks, vecs)
+
+    emb = _near_embedder()
+    unreranked = VectorRetriever(store_obj, embedder=emb, rerank=False, top_k=20).retrieve(
+        "deadlock"
+    )
+    assert len(unreranked) == 20
+
+    reranked = VectorRetriever(
+        store_obj, embedder=emb, reranker=StubReranker(), rerank=True, top_k=15
+    ).retrieve("deadlock")
+    assert len(reranked) == 15
+
+
+def test_retrieve_many_opens_the_store_once_and_closes_before_rerank(
+    retrievable_subject, monkeypatch
+):
+    store_obj = SubjectStore(subject_dir(retrievable_subject) / "store.db")
+    opens = []
+    real_connect = store_obj.connect
+
+    def counting_connect():
+        opens.append("open")
+        return real_connect()
+
+    monkeypatch.setattr(store_obj, "connect", counting_connect)
+    open_during_rerank = []
+    reranker = StubReranker()
+    reranker.compute_score = lambda pairs: (
+        open_during_rerank.append(getattr(store_obj._local, "conn", None) is not None),
+        [1.0 for _ in pairs],
+    )[1]
+
+    emb = _near_embedder()
+    hits_list = VectorRetriever(
+        store_obj, embedder=emb, reranker=reranker, rerank=True
+    ).retrieve_many(["deadlock", "semaphores"])
+    assert len(hits_list) == 2 and emb.calls == 1 and len(opens) == 1
+    assert open_during_rerank == [False]
+
+
+def test_retrieve_many_empty_queries_touches_neither_model_nor_store(
+    retrievable_subject, monkeypatch
+):
+    store_obj = SubjectStore(subject_dir(retrievable_subject) / "store.db")
+    monkeypatch.setattr(
+        store_obj, "connect", lambda: (_ for _ in ()).throw(AssertionError("no open"))
+    )
+    emb = _near_embedder()
+    reranker = StubReranker(fail=True)
+    assert (
+        VectorRetriever(store_obj, embedder=emb, reranker=reranker, rerank=True).retrieve_many([])
+        == []
+    )
+    assert emb.calls == 0

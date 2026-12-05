@@ -6,8 +6,9 @@ share the file. Keep progress.db accessors out of this module: that file never s
 
 import json
 import sqlite3
+import threading
 from collections.abc import Iterable, Iterator, Sequence
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -15,7 +16,7 @@ import sqlite_vec
 
 from groundly.core.manifest import EMBEDDING_DIM
 
-STORE_USER_VERSION = 3
+STORE_USER_VERSION = 4
 
 BUSY_TIMEOUT_MS = 5000
 # Rebuilding `vectors` takes seconds per ten thousand chunks; an opener that finds the store
@@ -103,6 +104,19 @@ class QuestionConflictError(Exception):
 # upgraded store matches a fresh one exactly.
 _VECTORS_DDL = f"CREATE VIRTUAL TABLE vectors USING vec0(embedding float[{EMBEDDING_DIM}], material_id integer)"
 
+_SPARSE_DDL: tuple[str, ...] = (
+    (
+        "CREATE TABLE sparse_terms (\n"
+        "    token_id INTEGER NOT NULL,\n"
+        "    chunk_id INTEGER NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,\n"
+        "    weight REAL NOT NULL,\n"
+        "    PRIMARY KEY (token_id, chunk_id)\n"
+        ") WITHOUT ROWID"
+    ),
+    "CREATE INDEX idx_sparse_chunk ON sparse_terms(chunk_id)",
+)
+_SPARSE_SCHEMA = ";\n".join(_SPARSE_DDL) + ";"
+
 _BASE_SCHEMA = f"""
 CREATE TABLE materials (
     id INTEGER PRIMARY KEY,
@@ -127,13 +141,7 @@ CREATE INDEX idx_chunks_material ON chunks(material_id);
 
 {_VECTORS_DDL};
 
-CREATE TABLE sparse_terms (
-    token_id INTEGER NOT NULL,
-    chunk_id INTEGER NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,
-    weight REAL NOT NULL
-);
-CREATE INDEX idx_sparse_token ON sparse_terms(token_id);
-CREATE INDEX idx_sparse_chunk ON sparse_terms(chunk_id);
+{_SPARSE_SCHEMA}
 
 CREATE VIRTUAL TABLE chunks_fts USING fts5(text, content='chunks', content_rowid='id');
 CREATE TRIGGER chunks_ai AFTER INSERT ON chunks BEGIN
@@ -240,9 +248,12 @@ def connect(path: Path, create: bool = False, upgrade: bool = True) -> sqlite3.C
     if upgrade and 0 < version < STORE_USER_VERSION:  # 0: a file create_store is about to fill
         try:
             _upgrade(conn)
-        except sqlite3.OperationalError as exc:
+        except (sqlite3.OperationalError, sqlite3.IntegrityError) as exc:
             conn.close()
-            if exc.sqlite_errorcode != sqlite3.SQLITE_ERROR:
+            if (
+                isinstance(exc, sqlite3.OperationalError)
+                and exc.sqlite_errorcode != sqlite3.SQLITE_ERROR
+            ):
                 raise  # a lock or I/O failure keeps its own message
             raise SchemaUpgradeError(
                 f"{path.name} could not be upgraded to schema {STORE_USER_VERSION} — {exc}"
@@ -267,12 +278,31 @@ _VECTORS_REBUILD = (
     "DROP TABLE temp.upgrade_vectors",
 )
 
+# Rebuilds `sparse_terms` as WITHOUT ROWID (token_id, chunk_id), deduplicating repeated
+# pairs via MAX(weight) and dropping NULLs or orphan chunk rows.
+_SPARSE_REBUILD = (
+    (
+        "CREATE TEMP TABLE upgrade_sparse AS "
+        "SELECT st.token_id AS token_id, st.chunk_id AS chunk_id, MAX(st.weight) AS weight "
+        "FROM sparse_terms st JOIN chunks c ON c.id = st.chunk_id "
+        "WHERE st.token_id IS NOT NULL AND st.weight IS NOT NULL "
+        "GROUP BY st.token_id, st.chunk_id"
+    ),
+    "DROP TABLE sparse_terms",
+    *_SPARSE_DDL,
+    (
+        "INSERT INTO sparse_terms (token_id, chunk_id, weight) "
+        "SELECT token_id, chunk_id, weight FROM temp.upgrade_sparse"
+    ),
+    "DROP TABLE temp.upgrade_sparse",
+)
+
 
 def _upgrade(conn: sqlite3.Connection) -> None:
     """Bring an older store to this schema in one transaction: version 1 gains the empty
-    question tables, and versions 1 and 2 have `vectors` rebuilt from its own rows. The
-    version is read again under the write lock: another process may have upgraded while this
-    one waited."""
+    question tables, versions 1 and 2 rebuild `vectors`, and versions 1..3 rebuild
+    `sparse_terms` as WITHOUT ROWID. The version is read again under the write lock:
+    another process may have upgraded while this one waited."""
     conn.execute(f"PRAGMA busy_timeout = {UPGRADE_BUSY_TIMEOUT_MS}")
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -284,8 +314,12 @@ def _upgrade(conn: sqlite3.Connection) -> None:
             if version == 1:
                 for statement in _statements(_QUESTION_SCHEMA):
                     conn.execute(statement)
-            for statement in _VECTORS_REBUILD:
-                conn.execute(statement)
+            if version < 3:
+                for statement in _VECTORS_REBUILD:
+                    conn.execute(statement)
+            if version < 4:
+                for statement in _SPARSE_REBUILD:
+                    conn.execute(statement)
             conn.execute(f"PRAGMA user_version = {STORE_USER_VERSION}")
         conn.execute("COMMIT")
     except BaseException:
@@ -378,19 +412,28 @@ class SubjectStore:
 
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
+        self._local = threading.local()
 
     def connect(self) -> sqlite3.Connection:
         return connect(self.db_path)
 
     @contextmanager
-    def _open(self) -> Iterator[sqlite3.Connection]:
-        """Open and always close. A writer's nested `with conn:` is sqlite3's commit context,
-        which commits or rolls back but never closes, so writers use both."""
+    def open(self) -> Iterator[sqlite3.Connection]:
+        """Open and always close (re-entrant per thread). A writer's nested `with conn:` is
+        sqlite3's commit context, which commits or rolls back but never closes."""
+        existing = getattr(self._local, "conn", None)
+        if existing is not None:
+            yield existing
+            return
         conn = self.connect()
+        self._local.conn = conn
         try:
             yield conn
         finally:
+            self._local.conn = None
             conn.close()
+
+    _open = open
 
     def list_materials(self) -> list[sqlite3.Row]:
         with self._open() as conn:
@@ -438,7 +481,11 @@ class SubjectStore:
             )
 
     def dense_search(
-        self, embedding: list[float], k: int, material_id: int | None = None
+        self,
+        embedding: list[float],
+        k: int,
+        material_id: int | None = None,
+        conn: sqlite3.Connection | None = None,
     ) -> list[int]:
         """Exact KNN over the dense channel (sqlite-vec brute force). Chunk ids
         nearest-first; `material_id` scopes the KNN through vec0's metadata column."""
@@ -447,34 +494,69 @@ class SubjectStore:
         if material_id is not None:
             sql += " AND material_id = ?"
             params += (material_id,)
-        with self._open() as conn:
-            rows = conn.execute(sql + " ORDER BY distance", params).fetchall()
+        with nullcontext(conn) if conn is not None else self.open() as active:
+            rows = active.execute(sql + " ORDER BY distance", params).fetchall()
             return [r["rowid"] for r in rows]
 
     def sparse_search(
-        self, weights: dict[int, float], k: int, material_id: int | None = None
+        self,
+        weights: dict[int, float],
+        k: int,
+        material_id: int | None = None,
+        conn: sqlite3.Connection | None = None,
     ) -> list[int]:
         """Learned-sparse channel: sum of weight * query_weight per chunk, best-first."""
         if not weights:
             return []
-        with self._open() as conn:
-            query_json = json.dumps({str(token_id): w for token_id, w in weights.items()})
-            rows = conn.execute(
-                """
-                SELECT st.chunk_id AS chunk_id, SUM(st.weight * qw.value) AS score
-                FROM sparse_terms st
-                JOIN json_each(?) AS qw ON CAST(qw.key AS INTEGER) = st.token_id
-                JOIN chunks c ON c.id = st.chunk_id
-                WHERE ? IS NULL OR c.material_id = ?
-                GROUP BY st.chunk_id
-                ORDER BY score DESC
-                LIMIT ?
-                """,
-                (query_json, material_id, material_id, k),
-            ).fetchall()
+        with nullcontext(conn) if conn is not None else self.open() as active:
+            if len(weights) <= 450:
+                values_sql = ",".join("(?,?)" for _ in weights)
+                params: list[object] = [item for pair in weights.items() for item in pair]
+                if material_id is None:
+                    rows = active.execute(
+                        f"WITH qw(token_id, val) AS (VALUES {values_sql}) "
+                        "SELECT st.chunk_id AS chunk_id, SUM(st.weight * qw.val) AS score "
+                        "FROM sparse_terms st JOIN qw ON qw.token_id = st.token_id "
+                        "GROUP BY st.chunk_id ORDER BY score DESC LIMIT ?",
+                        (*params, k),
+                    ).fetchall()
+                else:
+                    rows = active.execute(
+                        f"WITH qw(token_id, val) AS (VALUES {values_sql}) "
+                        "SELECT st.chunk_id AS chunk_id, SUM(st.weight * qw.val) AS score "
+                        "FROM sparse_terms st JOIN qw ON qw.token_id = st.token_id "
+                        "JOIN chunks c ON c.id = st.chunk_id WHERE c.material_id = ? "
+                        "GROUP BY st.chunk_id ORDER BY score DESC LIMIT ?",
+                        (*params, material_id, k),
+                    ).fetchall()
+            else:
+                query_json = json.dumps({str(token_id): w for token_id, w in weights.items()})
+                if material_id is None:
+                    rows = active.execute(
+                        "SELECT st.chunk_id AS chunk_id, SUM(st.weight * qw.value) AS score "
+                        "FROM sparse_terms st "
+                        "JOIN json_each(?) AS qw ON CAST(qw.key AS INTEGER) = st.token_id "
+                        "GROUP BY st.chunk_id ORDER BY score DESC LIMIT ?",
+                        (query_json, k),
+                    ).fetchall()
+                else:
+                    rows = active.execute(
+                        "SELECT st.chunk_id AS chunk_id, SUM(st.weight * qw.value) AS score "
+                        "FROM sparse_terms st "
+                        "JOIN json_each(?) AS qw ON CAST(qw.key AS INTEGER) = st.token_id "
+                        "JOIN chunks c ON c.id = st.chunk_id WHERE c.material_id = ? "
+                        "GROUP BY st.chunk_id ORDER BY score DESC LIMIT ?",
+                        (query_json, material_id, k),
+                    ).fetchall()
             return [r["chunk_id"] for r in rows]
 
-    def bm25_search(self, query: str, k: int, material_id: int | None = None) -> list[int]:
+    def bm25_search(
+        self,
+        query: str,
+        k: int,
+        material_id: int | None = None,
+        conn: sqlite3.Connection | None = None,
+    ) -> list[int]:
         """FTS5 BM25 channel. Each term is individually double-quoted before joining
         with OR — an unescaped query string is FTS5 query syntax, not a literal, and
         raises on stray quotes/operators (query-injection safety)."""
@@ -482,8 +564,8 @@ class SubjectStore:
         if not terms:
             return []
         match_expr = " OR ".join('"' + t.replace('"', '""') + '"' for t in terms)
-        with self._open() as conn:
-            rows = conn.execute(
+        with nullcontext(conn) if conn is not None else self.open() as active:
+            rows = active.execute(
                 "SELECT chunks_fts.rowid AS rowid FROM chunks_fts "
                 "JOIN chunks c ON c.id = chunks_fts.rowid "
                 "WHERE chunks_fts MATCH ? AND (? IS NULL OR c.material_id = ?) "
@@ -492,13 +574,15 @@ class SubjectStore:
             ).fetchall()
             return [r["rowid"] for r in rows]
 
-    def chunk_details(self, chunk_ids: list[int]) -> list[sqlite3.Row]:
+    def chunk_details(
+        self, chunk_ids: list[int], conn: sqlite3.Connection | None = None
+    ) -> list[sqlite3.Row]:
         """Resolve chunk ids to citation targets: document + page + heading path."""
         if not chunk_ids:
             return []
-        with self._open() as conn:
+        with nullcontext(conn) if conn is not None else self.open() as active:
             placeholders = ",".join("?" for _ in chunk_ids)
-            return conn.execute(
+            return active.execute(
                 f"""
                 SELECT c.id AS chunk_id, c.page, c.heading_path, c.text, m.filename
                 FROM chunks c JOIN materials m ON m.id = c.material_id

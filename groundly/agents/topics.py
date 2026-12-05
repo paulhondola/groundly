@@ -17,7 +17,7 @@ from groundly.core.store import (
 from groundly.retrieval.vector import VectorRetriever
 
 TOPIC_RELEVANCE_CUTOFF = 1.0  # minimum reranker score for a hit to count as a source
-GATE_RERANK_POOL = 20  # fused candidates the gate's reranker scores per node
+GATE_RERANK_POOL = 12  # fused candidates the gate's reranker scores per node
 
 
 def outline(store: SubjectStore) -> dict:
@@ -234,12 +234,22 @@ def submit_tree(
         top_k=MAX_SOURCES,
     )
 
+    queries: list[str] = []
+
+    def collect(nodes: list[dict]) -> None:
+        for node in nodes:
+            queries.append(node["title"].strip() + "\n" + node["summary"].strip())
+            collect(node.get("subtopics") or [])
+
+    collect(tree)
+    hits_iter = iter(retriever.retrieve_many(queries)) if queries else iter(())
+
     def convert(nodes: list[dict], path: list[str]) -> list[TopicWrite]:
         out = []
         for node in nodes:
             title, summary = node["title"].strip(), node["summary"].strip()
             node_path = [*path, title]
-            hits = retriever.retrieve(title + "\n" + summary)
+            hits = next(hits_iter)
             if not hits or hits[0].score < TOPIC_RELEVANCE_CUTOFF:
                 top = hits[0] if hits else None
                 rejections.append(

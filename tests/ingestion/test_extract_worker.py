@@ -3,6 +3,8 @@ the subprocess (extract.py) boundary."""
 
 import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -409,6 +411,88 @@ def test_plain_text_keeps_whitespace_with_the_real_tokenizer(tmp_path):
     assert len(chunks) > 1
     assert "".join(c["text"] for c in chunks) == source.rstrip()
     assert all(c["token_count"] <= CHUNK_MAX_TOKENS for c in chunks)
+
+
+def test_plain_text_extraction_imports_neither_transformers_nor_torch(tmp_path):
+    from tokenizers import Tokenizer, models, pre_tokenizers
+
+    tok_file = tmp_path / "tokenizer.json"
+    tok = Tokenizer(
+        models.WordLevel({"<unk>": 0, "def": 1, "hi():": 2, "return": 3, "1": 4}, unk_token="<unk>")
+    )
+    tok.pre_tokenizer = pre_tokenizers.Whitespace()
+    tok.save(str(tok_file))
+
+    code = (
+        "import sys, huggingface_hub; from pathlib import Path; "
+        "huggingface_hub.hf_hub_download = lambda *a, **k: sys.argv[2]; "
+        "from groundly.ingestion import extract_worker; "
+        "res = extract_worker._extract_plain_text(Path(sys.argv[1])); "
+        "bad = [m for m in ('transformers', 'torch') if m in sys.modules]; "
+        "assert res['chunks'] and not bad, bad"
+    )
+    sample = tmp_path / "hello.py"
+    sample.write_text("def hi():\n    return 1\n")
+    proc = subprocess.run(
+        [sys.executable, "-c", code, str(sample), str(tok_file)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_whitespace_only_plain_text_returns_no_chunks(monkeypatch, tmp_path):
+    from tokenizers import Tokenizer, models, pre_tokenizers
+
+    from groundly.ingestion import extract_worker
+
+    tok = Tokenizer(models.WordLevel({"<unk>": 0, "a": 1}, unk_token="<unk>"))
+    tok.pre_tokenizer = pre_tokenizers.Whitespace()
+    monkeypatch.setattr(
+        extract_worker, "_bge_m3_tokenizer", lambda: extract_worker._BgeM3Tokenizer(tok)
+    )
+    p = tmp_path / "blank.txt"
+    p.write_text("   \n\t\n  ")
+    assert extract_worker._extract_plain_text(p)["chunks"] == []
+
+
+@pytest.mark.slow
+def test_rust_docling_tokenizer_matches_overlength_paragraph_chunks():
+    from docling.chunking import HybridChunker
+    from docling_core.transforms.chunker.tokenizer.huggingface import HuggingFaceTokenizer
+    from docling_core.types.doc import DocItemLabel, DoclingDocument
+    from transformers import AutoTokenizer
+
+    from groundly.core.manifest import EMBEDDING_MODEL, HF_REVISION
+
+    doc = DoclingDocument(name="long")
+    doc.add_heading("Deadlocks", level=1)
+    doc.add_text(
+        DocItemLabel.TEXT,
+        (
+            "Deadlock requires mutual exclusion, hold and wait, no preemption, and circular wait. "
+            * 120
+        ).strip(),
+    )
+
+    mine = extract_worker.chunk_document(doc)
+    hf_tok = HuggingFaceTokenizer(
+        tokenizer=AutoTokenizer.from_pretrained(EMBEDDING_MODEL, revision=HF_REVISION),
+        max_tokens=CHUNK_MAX_TOKENS,
+    )
+    hf_chunker = HybridChunker(tokenizer=hf_tok, merge_peers=True)
+    ref = [
+        {
+            "text": (t := hf_chunker.contextualize(c)),
+            "heading_path": " > ".join(getattr(c.meta, "headings", None) or []) or None,
+            "page": None,
+            "token_count": hf_tok.count_tokens(t),
+        }
+        for c in hf_chunker.chunk(doc)
+    ]
+    assert len(mine) > 1
+    assert mine == ref
 
 
 def _notebook(path, cells):
