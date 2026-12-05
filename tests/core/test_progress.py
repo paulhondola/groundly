@@ -163,3 +163,73 @@ def test_every_connection_is_wal_with_a_busy_timeout(db):
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     finally:
         conn.close()
+
+
+def _tamper(path, *statements):
+    conn = sqlite3.connect(path)
+    try:
+        for s in statements:
+            conn.execute(s)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize(
+    ("statements", "cause"),
+    [
+        (["CREATE VIEW v AS SELECT * FROM attempts"], "views or triggers"),
+        (
+            ["CREATE TRIGGER t AFTER INSERT ON attempts BEGIN DELETE FROM answers; END"],
+            "views or triggers",
+        ),
+        (["CREATE TABLE extra (x)"], "tables groundly does not write"),
+        (["ALTER TABLE answers ADD COLUMN extra TEXT"], "columns groundly does not write"),
+        ([f"PRAGMA user_version = {progress.PROGRESS_USER_VERSION + 1}"], "newer than"),
+        (
+            [
+                "PRAGMA foreign_keys = OFF",
+                (
+                    "INSERT INTO answers (attempt_id, position, question_id, topic_id, kind, "
+                    "response) VALUES (99, 0, 1, 1, 'open', '\"x\"')"
+                ),
+            ],
+            "no matching attempt",
+        ),
+    ],
+)
+def test_check_progress_refuses_view_trigger_extra_table_newer_version(tmp_path, statements, cause):
+    path = tmp_path / "progress.db"
+    progress.create_progress(path)
+    _tamper(path, *statements)
+    with pytest.raises(RuntimeError, match=cause):
+        progress.check_progress(path)
+
+
+def test_check_progress_refuses_a_file_that_is_not_a_database(tmp_path):
+    path = tmp_path / "progress.db"
+    path.write_bytes(b"not sqlite" * 100)
+    with pytest.raises(RuntimeError, match="progress.db"):
+        progress.check_progress(path)
+
+
+def test_check_progress_accepts_fresh_and_v1(tmp_path):
+    fresh = tmp_path / "fresh.db"
+    progress.create_progress(fresh)
+    ProgressStore(fresh).add_attempt("token-0001", 2, _answers())
+    progress.check_progress(fresh)
+
+    v1 = tmp_path / "v1.db"
+    _tamper(v1, "PRAGMA user_version = 1")
+    progress.check_progress(v1)
+
+
+def test_check_progress_writes_nothing_beside_the_file(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    progress.create_progress(tmp_path / "made.db")
+    (tmp_path / "made.db").rename(src / "progress.db")
+    for side in ("-wal", "-shm"):
+        (tmp_path / f"made.db{side}").unlink(missing_ok=True)
+    progress.check_progress(src / "progress.db")
+    assert [p.name for p in src.iterdir()] == ["progress.db"]

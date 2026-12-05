@@ -8,7 +8,7 @@ history survives a question or topic that is later removed.
 import json
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -113,6 +113,53 @@ def connect(path: Path) -> sqlite3.Connection:
             conn.close()  # a lock timeout on BEGIN must not leak the connection either
             raise
     return conn
+
+
+def connect_immutable(path: Path) -> sqlite3.Connection:
+    """Read a file that may sit in a synced folder: no lock, no WAL or SHM written beside it."""
+    return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)
+
+
+def _columns() -> dict[str, list[str]]:
+    with closing(sqlite3.connect(":memory:")) as conn:
+        _create_tables(conn)
+        return {
+            t: [r[1] for r in conn.execute(f"PRAGMA table_info({t})")]
+            for t in ("attempts", "answers")
+        }
+
+
+def check_progress(path: Path) -> None:
+    """Refuse a progress.db groundly could not have written, before anything reads its rows.
+    Opens read-only and immutable; sqlite_master is read before any table, so a view or
+    trigger never runs. An older file must be empty: connect gives it its tables."""
+    try:
+        with closing(connect_immutable(path)) as conn:
+            _check_progress(conn, path.name)
+    except sqlite3.DatabaseError as exc:
+        raise RuntimeError(f"{path.name} is not a readable progress database: {exc}") from exc
+
+
+def _check_progress(conn: sqlite3.Connection, name: str) -> None:
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version > PROGRESS_USER_VERSION:
+        raise RuntimeError(
+            f"{name} has schema version {version}, newer than this groundly "
+            f"understands (max {PROGRESS_USER_VERSION}) — upgrade groundly"
+        )
+    objects = conn.execute("SELECT type, name FROM sqlite_master").fetchall()
+    if any(kind in ("view", "trigger") for kind, _ in objects):
+        raise RuntimeError(f"{name} holds views or triggers groundly does not write")
+    expected = _columns() if version == PROGRESS_USER_VERSION else {}
+    tables = {n for kind, n in objects if kind == "table"} - {"sqlite_sequence"}
+    if tables != expected.keys():
+        raise RuntimeError(f"{name} holds tables groundly does not write")
+    for table, columns in expected.items():
+        if [r[1] for r in conn.execute(f"PRAGMA table_info({table})")] != columns:
+            raise RuntimeError(f"{name} table {table} holds columns groundly does not write")
+    dangling = conn.execute("PRAGMA foreign_key_check").fetchall()
+    if dangling:
+        raise RuntimeError(f"{name} is damaged — {len(dangling)} answers have no matching attempt")
 
 
 def _answer(row: sqlite3.Row) -> dict:

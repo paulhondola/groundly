@@ -1,0 +1,471 @@
+"""Restoring a backup: a folder or Drive's zips of one, checked course by course against
+backup.json and the import checks, each course placed whole or not at all. Backups are made
+with run_backup in home A, then restored into home B."""
+
+import errno
+import hashlib
+import json
+import shutil
+import sqlite3
+import stat
+import zipfile
+
+import pytest
+
+from groundly.core import backup, bundle
+from groundly.core import restore as restore_mod
+from groundly.core.backup import BackupError, BusyError, machine_lock, read_index, run_backup
+from groundly.core.config import load_settings, set_key
+from groundly.core.manifest import Embedding, Manifest
+from groundly.core.paths import groundly_home, subject_dir
+from groundly.core.progress import AnswerWrite, ProgressStore
+from groundly.core.restore import CoursePreview, inspect, open_source, restore
+from groundly.core.subject import Subject
+from groundly.retrieval.vector import search
+from tests.conftest import StubEmbedder, seed_course, use
+
+PAGE_PIN = (
+    "built with a different embedding model — run `groundly restore` in a terminal to re-embed it"
+)
+
+
+def _sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _backup(home_a, dest, names=("apd", "gac")):
+    use(home_a)
+    for name in names:
+        seed_course(name, content=f"{name} lecture".encode())
+    ProgressStore(subject_dir("apd") / "progress.db").add_attempt(
+        "tok", None, [AnswerWrite(1, 1, "single", [0], True)]
+    )
+    run_backup(dest)
+    return read_index(dest)
+
+
+def _restore(paths, courses=("apd", "gac"), **kw):
+    kw.setdefault("replace", set())
+    kw.setdefault("restore_config", False)
+    kw.setdefault("reembed", None)
+    with open_source(paths) as src:
+        return restore(src, list(courses), **kw)
+
+
+def _restamp(dest, name, field, path):
+    """Record path's current hash in backup.json, as a tamperer would."""
+    raw = json.loads((dest / "backup.json").read_text())
+    raw["courses"][name][field] = _sha(path)
+    (dest / "backup.json").write_text(json.dumps(raw))
+
+
+def _edit_db(path, *statements):
+    conn = sqlite3.connect(path)
+    try:
+        for s in statements:
+            conn.execute(s)
+        conn.commit()
+    finally:
+        conn.close()
+    for side in ("-wal", "-shm"):
+        path.with_name(path.name + side).unlink(missing_ok=True)
+
+
+def _imports_left():
+    imports = groundly_home() / ".imports"
+    return list(imports.iterdir()) if imports.exists() else []
+
+
+def test_round_trip_restores_courses_and_history(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    use(home_b)
+
+    with open_source([dest]) as src:
+        previews, problems = inspect(src)
+        assert problems == []
+        assert [(p.name, p.status, p.tests, p.pin_matches) for p in previews] == [
+            ("apd", "new", 1, True),
+            ("gac", "new", 0, True),
+        ]
+        assert all(p.bytes > 0 for p in previews)
+        result = restore(
+            src,
+            ["apd", "gac"],
+            replace=set(),
+            restore_config=False,
+            reembed=lambda p: pytest.fail("a matching pin must not re-embed"),
+        )
+
+    assert result.restored == ["apd", "gac"]
+    assert result.skipped == {} and result.failed == {}
+    for name in ("apd", "gac"):
+        a, b = (
+            ProgressStore(home_a / name / "progress.db"),
+            ProgressStore(home_b / name / "progress.db"),
+        )
+        assert a.attempts() == b.attempts()
+        assert a.answers() == b.answers()
+        assert (home_b / name / "materials" / "lec.pdf").read_bytes() == f"{name} lecture".encode()
+    assert len(ProgressStore(home_b / "apd" / "progress.db").attempts()) == 1
+    assert search("apd", "deadlock", rerank=False, embedder=StubEmbedder())
+    assert _imports_left() == []
+
+
+def test_restore_from_split_zips(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    parts = tmp_path / "Groundly-001.zip", tmp_path / "Groundly-002.zip"
+    files = sorted(p for p in dest.rglob("*") if p.is_file())
+    with zipfile.ZipFile(parts[0], "w") as z1, zipfile.ZipFile(parts[1], "w") as z2:
+        z1.writestr("Groundly/", "")  # Drive lists folders as entries too
+        for i, path in enumerate(files):
+            (z1, z2)[i % 2].write(path, "Groundly/" + path.relative_to(dest).as_posix())
+    use(home_b)
+
+    result = _restore(list(parts))
+
+    assert result.restored == ["apd", "gac"], result.failed
+    assert len(ProgressStore(home_b / "apd" / "progress.db").attempts()) == 1
+    assert _imports_left() == []
+
+
+def test_restore_names_a_share_bundle(home, tmp_path):
+    seed_course("apd")
+    bundle.export_subject(Subject("apd"), tmp_path / "apd.groundly")
+
+    _refused(
+        [tmp_path / "apd.groundly"], "this is a share bundle — import it with `groundly import`"
+    )
+
+
+def _refused(paths, match):
+    with pytest.raises(BackupError, match=match), open_source(paths):
+        pass
+
+
+def _zip_with(path, *entries):
+    with zipfile.ZipFile(path, "w") as zf:
+        for entry in entries:
+            if isinstance(entry, zipfile.ZipInfo):
+                zf.writestr(entry, "lec.pdf")
+            else:
+                zf.writestr(entry, "{}")
+    return path
+
+
+def _symlink_entry(name):
+    info = zipfile.ZipInfo(name)
+    info.external_attr = (stat.S_IFLNK | 0o777) << 16
+    return info
+
+
+@pytest.mark.filterwarnings("ignore:Duplicate name")
+@pytest.mark.parametrize(
+    ("entry", "cause"),
+    [
+        ("../x", "escapes"),
+        ("/etc/passwd", "unsafe path"),
+        ("apd/evil.sh", "'apd/evil.sh' is outside the backup allowlist — rejected"),
+        ("apd/materials/sub/x.pdf", "outside the backup allowlist"),
+        ("bad name/store.db", "outside the backup allowlist"),
+        ("remote.db", "outside the backup allowlist"),
+        ("apd/store.db-wal", "outside the backup allowlist"),
+        (_symlink_entry("apd/materials/l.pdf"), "symlink"),
+        ("backup.json", "appears twice"),
+    ],
+)
+def test_zip_slip_and_allowlist_refused(home, tmp_path, entry, cause):
+    path = _zip_with(tmp_path / "bk.zip", "backup.json", entry)
+    _refused([path], cause)
+    assert _imports_left() == []
+
+
+def test_duplicate_across_parts_refused(home, tmp_path):
+    z1 = _zip_with(tmp_path / "1.zip", "Groundly/backup.json", "Groundly/apd/store.db")
+    z2 = _zip_with(tmp_path / "2.zip", "Groundly/apd/store.db")
+    _refused([z1, z2], "'apd/store.db' appears twice")
+
+
+def test_not_a_backup_refused(home, tmp_path):
+    z = _zip_with(tmp_path / "x.zip", "apd/store.db")
+    _refused([z], r"is not a Groundly backup \(no backup.json\)")
+    (tmp_path / "folder").mkdir()
+    _refused([tmp_path / "folder"], r"is not a Groundly backup \(no backup.json\)")
+
+
+def test_folder_with_a_symlink_refused(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    (dest / "apd" / "materials" / "l.pdf").symlink_to(tmp_path / "elsewhere")
+    use(home_b)
+    _refused([dest], "symlink")
+
+
+def test_folder_reached_through_a_symlink_is_read(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    (tmp_path / "link").symlink_to(dest)
+    use(home_b)
+    assert _restore([tmp_path / "link"]).restored == ["apd", "gac"]
+
+
+def test_zip_larger_than_free_space_refused(home, tmp_path, monkeypatch):
+    path = _zip_with(tmp_path / "bk.zip", "backup.json", "apd/store.db")
+    monkeypatch.setattr(
+        restore_mod.shutil, "disk_usage", lambda p: shutil._ntuple_diskusage(10, 9, 1)
+    )
+    _refused([path], "backup needs 4 B free, 1 B available")
+
+
+def test_hash_mismatch_refuses_only_that_course(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    shutil.copyfile(home_a / "gac" / "progress.db", dest / "apd" / "progress.db")
+    use(home_b)
+
+    result = _restore([dest])
+
+    assert "do not match the backup" in result.failed["apd"]
+    assert result.restored == ["gac"]
+    assert not (home_b / "apd").exists()
+    assert _imports_left() == []
+
+
+def test_missing_material_refuses_course(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    (dest / "apd" / "materials" / "lec.pdf").unlink()
+    use(home_b)
+
+    with open_source([dest]) as src:
+        previews, problems = inspect(src)
+    assert [p.name for p in previews] == ["gac"]
+    assert len(problems) == 1 and problems[0].startswith("apd: ")
+
+    result = _restore([dest])
+    assert result.failed["apd"].startswith("1 course files missing or changed")
+    assert result.restored == ["gac"]
+    assert not (home_b / "apd").exists()
+
+
+def test_changed_material_refuses_course(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    (dest / "apd" / "materials" / "lec.pdf").write_bytes(b"half-synced")
+    use(home_b)
+    assert _restore([dest]).failed["apd"].startswith("1 course files missing or changed")
+
+
+def test_hostile_progress_refused(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    progress_db = dest / "apd" / "progress.db"
+    _edit_db(progress_db, "CREATE VIEW v AS SELECT * FROM attempts")
+    _restamp(dest, "apd", "progress", progress_db)
+    use(home_b)
+
+    result = _restore([dest])
+
+    assert "views or triggers" in result.failed["apd"]
+    assert result.restored == ["gac"]
+
+
+def test_manifest_naming_another_course_refused(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    shutil.copyfile(dest / "gac" / "manifest.json", dest / "apd" / "manifest.json")
+    _restamp(dest, "apd", "manifest", dest / "apd" / "manifest.json")
+    use(home_b)
+    assert "'gac'" in _restore([dest]).failed["apd"]
+
+
+def test_existing_course_kept_unless_replaced(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    use(home_b)
+    seed_course("apd", content=b"mine")
+
+    with open_source([dest]) as src:
+        assert [p.status for p in inspect(src)[0]] == ["exists", "new"]
+    result = _restore([dest])
+    assert result.skipped == {"apd": "already here — choose replace to overwrite"}
+    assert result.restored == ["gac"]
+    assert (home_b / "apd" / "materials" / "lec.pdf").read_bytes() == b"mine"
+
+    result = _restore([dest], courses=["apd"], replace={"apd"})
+    assert result.restored == ["apd"]
+    assert (home_b / "apd" / "materials" / "lec.pdf").read_bytes() == b"apd lecture"
+    assert len(ProgressStore(home_b / "apd" / "progress.db").attempts()) == 1
+    assert _imports_left() == []
+
+
+def test_restore_copy_failure_leaves_no_partial_course(two_homes, tmp_path, monkeypatch):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    use(home_b)
+    real = shutil.copyfile
+
+    def copyfile(src, dst, **kw):
+        if "apd" in str(src) and str(src).endswith("lec.pdf"):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(src, dst, **kw)
+
+    monkeypatch.setattr(shutil, "copyfile", copyfile)
+    result = _restore([dest])
+
+    assert "No space left on device" in result.failed["apd"]
+    assert result.restored == ["gac"]
+    assert not (home_b / "apd").exists()
+    assert _imports_left() == []
+
+
+def _other_pin(dest):
+    path = dest / "apd" / "manifest.json"
+    raw = json.loads(path.read_text())
+    raw["embedding"]["hf_revision"] = "0" * 40
+    path.write_text(json.dumps(raw))
+    _restamp(dest, "apd", "manifest", path)
+
+
+def test_pin_mismatch_skipped_without_reembed(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    _other_pin(dest)
+    use(home_b)
+
+    with open_source([dest]) as src:
+        assert [p.pin_matches for p in inspect(src)[0]] == [False, True]
+    result = _restore([dest])
+
+    assert result.skipped == {"apd": PAGE_PIN}
+    assert result.restored == ["gac"]
+    assert not (home_b / "apd").exists()
+
+
+def test_pin_mismatch_reembeds_with_callable(two_homes, tmp_path, stub_embedder):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    _other_pin(dest)
+    use(home_b)
+    embedder, seen = stub_embedder(), []
+
+    def reembed(path):
+        seen.append(path.name)
+        bundle.re_embed(path, embedder)
+
+    result = _restore([dest], reembed=reembed)
+
+    assert result.restored == ["apd", "gac"]
+    assert seen == ["store.db"]
+    assert len(embedder.encoded) == 2
+    assert Manifest.load(home_b / "apd" / "manifest.json").embedding == Embedding()
+
+
+_SOURCE_CONFIG = """
+[ingestion]
+max_pages = 500
+timeout_seconds = "soon"
+
+[retrieval]
+top_k = 12
+bogus = 1
+
+[web]
+tailscale = true
+
+[backup]
+dir = "/somewhere/else"
+auto = true
+"""
+
+
+def test_config_restores_only_ingestion_and_retrieval(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    use(home_a)
+    seed_course("apd")
+    (home_a / "config.toml").write_text(_SOURCE_CONFIG)
+    run_backup(dest)
+    use(home_b)
+    set_key("backup.dir", "/mine")
+
+    kept = (home_b / "config.toml").read_text()
+    result = _restore([dest], courses=["apd"])
+    assert (home_b / "config.toml").read_text() == kept
+    assert "config.toml" not in result.skipped
+
+    result = _restore([dest], courses=[], restore_config=True)
+    settings = load_settings()
+    assert settings.ingestion.max_pages == 500
+    assert settings.ingestion.timeout_seconds == 300
+    assert settings.retrieval.top_k == 12
+    assert settings.web.tailscale is False
+    assert (settings.backup.dir, settings.backup.auto) == ("/mine", False)
+    assert "ingestion.timeout_seconds" in result.skipped["config.toml"]
+    assert "retrieval.bogus" in result.skipped["config.toml"]
+
+
+def test_config_restored_when_this_home_has_none(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    use(home_a)
+    seed_course("apd")
+    set_key("retrieval.top_k", "12")
+    run_backup(dest)
+    use(home_b)
+
+    _restore([dest], courses=[])
+
+    assert load_settings().retrieval.top_k == 12
+
+
+def test_restore_adopts_install_id(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    index = _backup(home_a, dest)
+    use(home_b)
+    own = backup.install_id()
+
+    _restore([dest], courses=[])
+    assert backup.install_id() == own
+
+    _restore([dest])
+    assert backup.install_id() == index.install_id
+
+
+def test_restore_takes_the_lock(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    use(home_b)
+    with open_source([dest]) as src, machine_lock(), pytest.raises(BusyError):
+        restore(src, ["apd"], replace=set(), restore_config=False, reembed=None)
+    assert not (home_b / "apd").exists()
+
+
+def test_inspect_writes_nothing_beside_source_files(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    use(home_b)
+    before = sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*"))
+
+    with open_source([dest]) as src:
+        previews, _ = inspect(src)
+
+    assert isinstance(previews[0], CoursePreview)
+    assert sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*")) == before
