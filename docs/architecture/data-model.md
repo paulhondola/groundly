@@ -26,7 +26,7 @@ The storage backbone for [`overview.md`](overview.md). SQLite (WAL) per subject;
 | materials | filename, sha-256, status (`indexed`/`extraction_failed`), page count | unique hash per subject = duplicate rejection |
 | chunks | material FK, page ref, **heading path**, text, token count | the citation unit; ids are never reused, so a stored citation can't come to mean a different chunk; heading path from the slide-title rule on text-layer slide pages, docling's layout model elsewhere |
 | vectors | sqlite-vec virtual table, bge-m3 dense (1024-d) plus the chunk's `material_id` (metadata column) | exact KNN (brute force — an upgrade over approximate HNSW), scoped to one material by that column |
-| sparse_terms | inverted index of bge-m3 learned sparse weights | same forward pass as dense |
+| sparse_terms | `WITHOUT ROWID` inverted index of bge-m3 learned sparse weights (`PRIMARY KEY (token_id, chunk_id)`) + `idx_sparse_chunk` | same forward pass as dense; covering B-tree replaces rowid + `idx_sparse_token` (decision 60) |
 | chunks_fts | FTS5 index over chunk text | BM25 channel |
 | topics | parent FK (null = big topic), position, title, summary | the topic tree, exactly two levels; ids are never reused, so progress can key on them later; a parent's deletion cascades to its subtopics |
 | questions | topic FK `ON DELETE CASCADE`, kind (`single`/`multiple`/`open`), stem, code, reference answer | the question bank, written only through the question gate; ids are never reused, so a recorded answer cannot come to mean another question |
@@ -37,6 +37,8 @@ The storage backbone for [`overview.md`](overview.md). SQLite (WAL) per subject;
 The two tree tables sit in the base schema. The question tables arrived at `user_version = 2` (decision 44); `connect()` upgrades a version-1 store in place under the write lock, adding the empty question tables, and refuses one that already holds an object named like them. Titles and summaries are host-written text, never a citation target; only `topic_citations` rows, which point at verbatim chunks, are citations.
 
 **Schema version 3 (decisions 44, 56).** Two in-place upgrades, run together in one transaction under the write lock when an older `store.db` is opened: version 1 gains the empty question tables, and versions 1 and 2 have `vectors` rebuilt from their own rows with each chunk's `material_id` (a vector with no chunk is dropped); another opener waits for a running upgrade, then finds it done. An imported older bundle is upgraded the same way; one that already holds an object named like the question tables, or lacks a table the upgrade reads, is refused.
+
+**Schema version 4 (decision 60).** Extends the same single-transaction `BEGIN IMMEDIATE` upgrade for any store with `0 < user_version < 4`: `sparse_terms` is rebuilt as a `WITHOUT ROWID` table keyed by `(token_id, chunk_id)` with `idx_sparse_chunk` (dropping `idx_sparse_token`), deduplicating repeated `(token_id, chunk_id)` pairs via `MAX(weight)` and dropping `NULL` or orphan `chunk_id` rows. `connect()` maps both `IntegrityError` and `OperationalError` (`SQLITE_ERROR`) during `_upgrade` to `SchemaUpgradeError` so damaged pre-v4 bundles fail cleanly at `bundle.check_store_shape()` without bumping `format_version`.
 
 ## progress.db (never exported)
 
