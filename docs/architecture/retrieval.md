@@ -23,7 +23,7 @@ server-side answer generation: the host agent composes and cites.
 3. **BM25** — SQLite FTS5 over chunk text; free, exact-phrase capable.
 
 Fusion is three-way reciprocal rank fusion, ties broken by how many channels found the
-id. Rerank is `bge-reranker-v2-m3` over the fused top-12 (decision 60; guarded by
+id. Rerank is `bge-reranker-v2-m3` over the fused top-12 (decision 61; guarded by
 `max(rerank_pool, top_k)` when `rerank=True` and `top_k` when `rerank=False`), default ON
 (`--no-rerank` for weak hardware). `sparse_search` uses a `VALUES` CTE (falling back to
 `json_each` above 450 terms) and `VectorRetriever.retrieve_many()` reuses one

@@ -20,7 +20,7 @@ dependencies = [
 	"sqlite-vec>=0.1",
 	"sentence-transformers==6.2.0",
 	"FlagEmbedding==1.4.2",         # bge-m3 dense + learned sparse, one forward pass
-	"transformers>=5",           # docling/FlagEmbedding dependency; 5.x verified (decision 39; extract_worker uses tokenizers directly since decision 60)
+	"transformers>=5",           # docling/FlagEmbedding dependency; 5.x verified (decision 39; extract_worker uses tokenizers directly since decision 61)
 	"docling==2.115.0",             # includes bundled RapidOCR — OCR enabled
 	"rapidocr==3.10.0",              # load-bearing: docling's OCR engine, local/offline
 	"onnxruntime>=1.31",            # RapidOCR's backend (extract_worker.py pins it)

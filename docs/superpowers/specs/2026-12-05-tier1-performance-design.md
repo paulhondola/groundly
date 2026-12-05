@@ -1,6 +1,6 @@
 # Performance Design — Storage v4, MLX Vocab mmap & Micro-Batching, Pool=12, Worker Footprint
 
-Date: 2026-12-05 · Status: design, awaiting review · Becomes **Decision 60** (`/decision`, amending Decisions 48, 49, and 56) when implemented.
+Date: 2026-12-05 · Status: design, awaiting review · Becomes **Decision 61** (`/decision`, amending Decisions 48, 49, and 56) when implemented.
 
 ## Intent
 

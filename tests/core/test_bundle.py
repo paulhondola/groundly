@@ -1213,7 +1213,7 @@ def test_a_version_2_bundle_without_a_vectors_table_is_refused(tmp_path, monkeyp
 def test_a_version_3_bundle_is_upgraded_on_import(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     counts_a = _row_counts(subject_dir("PDSS") / "store.db")
     bundle_path = _export(tmp_path)
     _edit_bundled_store(bundle_path, tmp_path, *_SPARSE_TO_V3, "PRAGMA user_version = 3")
@@ -1235,7 +1235,7 @@ def test_a_version_3_bundle_is_upgraded_on_import(tmp_path, monkeypatch):
 def test_a_version_3_bundle_without_sparse_terms_is_refused(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     bundle_path = _export(tmp_path)
     _edit_bundled_store(bundle_path, tmp_path, "DROP TABLE sparse_terms", "PRAGMA user_version = 3")
     _use_home(monkeypatch, tmp_path / "b")
@@ -1252,7 +1252,7 @@ def test_a_version_3_bundle_hitting_integrity_error_during_upgrade_is_refused(
 
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     bundle_path = _export(tmp_path)
     _edit_bundled_store(bundle_path, tmp_path, *_SPARSE_TO_V3, "PRAGMA user_version = 3")
     _use_home(monkeypatch, tmp_path / "b")

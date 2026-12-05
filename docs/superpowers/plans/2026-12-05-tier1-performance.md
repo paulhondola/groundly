@@ -52,10 +52,22 @@ Update `tests/core/test_store.py::test_a_fresh_store_is_version_3` → `test_a_f
 ```python
 def test_a_fresh_store_is_version_4(db):
     assert store.STORE_USER_VERSION == 4
-    sql = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='sparse_terms'").fetchone()[0]
+    sql = db.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='sparse_terms'"
+    ).fetchone()[0]
     assert "WITHOUT ROWID" in sql
-    assert db.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_sparse_token'").fetchone() is None
-    assert db.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_sparse_chunk'").fetchone() is not None
+    assert (
+        db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_sparse_token'"
+        ).fetchone()
+        is None
+    )
+    assert (
+        db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_sparse_chunk'"
+        ).fetchone()
+        is not None
+    )
 ```
 Add `_downgrade_to_v3(path)` in `tests/core/test_store.py` (rebuilding `sparse_terms` as rowid table with `idx_sparse_token` + `idx_sparse_chunk` and `PRAGMA user_version = 3`), update `_downgrade_to_v2` to call `_downgrade_to_v3(path)` first, and add:
 ```python
@@ -79,9 +91,19 @@ def test_a_version_3_store_is_upgraded_keeping_sparse_results_and_dropping_orpha
     try:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == store.STORE_USER_VERSION
         assert store.schema_problem(conn) is None
-        assert conn.execute("SELECT COUNT(*) FROM sparse_terms WHERE chunk_id = 999999").fetchone()[0] == 0
-        assert conn.execute("SELECT COUNT(*) FROM sparse_terms WHERE token_id = 1 AND chunk_id = 1").fetchone()[0] == 1
-        assert conn.execute("SELECT weight FROM sparse_terms WHERE token_id = 1 AND chunk_id = 1").fetchone()[0] == pytest.approx(9.5)
+        assert (
+            conn.execute("SELECT COUNT(*) FROM sparse_terms WHERE chunk_id = 999999").fetchone()[0]
+            == 0
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM sparse_terms WHERE token_id = 1 AND chunk_id = 1"
+            ).fetchone()[0]
+            == 1
+        )
+        assert conn.execute(
+            "SELECT weight FROM sparse_terms WHERE token_id = 1 AND chunk_id = 1"
+        ).fetchone()[0] == pytest.approx(9.5)
     finally:
         conn.close()
     assert s.sparse_search({1: 1.0, 2: 0.5}, k=10) == before
@@ -132,14 +154,18 @@ git commit -m "feat(store): migrate sparse_terms to WITHOUT ROWID (schema v4)"
 
 In `tests/core/test_store.py`:
 ```python
-def test_sparse_search_values_and_json_fallback_agree_for_unscoped_and_scoped(two_materials, tmp_path):
+def test_sparse_search_values_and_json_fallback_agree_for_unscoped_and_scoped(
+    two_materials, tmp_path
+):
     s = SubjectStore(tmp_path / "store.db")
     mid = two_materials["lec_id"]
     assert s.sparse_search({}, k=5) == []
     big_weights = {i: 0.01 for i in range(1000, 1500)}  # > 450 terms -> json_each fallback
     big_weights[1] = 2.0
     assert s.sparse_search(big_weights, k=5) == s.sparse_search({1: 2.0}, k=5)
-    assert s.sparse_search(big_weights, k=5, material_id=mid) == s.sparse_search({1: 2.0}, k=5, material_id=mid)
+    assert s.sparse_search(big_weights, k=5, material_id=mid) == s.sparse_search(
+        {1: 2.0}, k=5, material_id=mid
+    )
 ```
 In `tests/retrieval/test_retrieval_vector.py`:
 ```python
@@ -155,7 +181,9 @@ def test_rerank_pool_is_12_and_high_top_k_not_truncated(subject):
     store_obj.add_indexed("bulk.pdf", "d" * 64, 1, chunks, vecs)
 
     emb = _near_embedder()
-    unreranked = VectorRetriever(store_obj, embedder=emb, rerank=False, top_k=20).retrieve("deadlock")
+    unreranked = VectorRetriever(store_obj, embedder=emb, rerank=False, top_k=20).retrieve(
+        "deadlock"
+    )
     assert len(unreranked) == 20
 
     reranked = VectorRetriever(
@@ -164,7 +192,9 @@ def test_rerank_pool_is_12_and_high_top_k_not_truncated(subject):
     assert len(reranked) == 15
 
 
-def test_retrieve_many_opens_the_store_once_and_closes_before_rerank(retrievable_subject, monkeypatch):
+def test_retrieve_many_opens_the_store_once_and_closes_before_rerank(
+    retrievable_subject, monkeypatch
+):
     store_obj = SubjectStore(subject_dir(retrievable_subject) / "store.db")
     opens = []
     real_connect = store_obj.connect
@@ -182,19 +212,26 @@ def test_retrieve_many_opens_the_store_once_and_closes_before_rerank(retrievable
     )[1]
 
     emb = _near_embedder()
-    hits_list = VectorRetriever(store_obj, embedder=emb, reranker=reranker, rerank=True).retrieve_many(
-        ["deadlock", "semaphores"]
-    )
+    hits_list = VectorRetriever(
+        store_obj, embedder=emb, reranker=reranker, rerank=True
+    ).retrieve_many(["deadlock", "semaphores"])
     assert len(hits_list) == 2 and emb.calls == 1 and len(opens) == 1
     assert open_during_rerank == [False]
 
 
-def test_retrieve_many_empty_queries_touches_neither_model_nor_store(retrievable_subject, monkeypatch):
+def test_retrieve_many_empty_queries_touches_neither_model_nor_store(
+    retrievable_subject, monkeypatch
+):
     store_obj = SubjectStore(subject_dir(retrievable_subject) / "store.db")
-    monkeypatch.setattr(store_obj, "connect", lambda: (_ for _ in ()).throw(AssertionError("no open")))
+    monkeypatch.setattr(
+        store_obj, "connect", lambda: (_ for _ in ()).throw(AssertionError("no open"))
+    )
     emb = _near_embedder()
     reranker = StubReranker(fail=True)
-    assert VectorRetriever(store_obj, embedder=emb, reranker=reranker, rerank=True).retrieve_many([]) == []
+    assert (
+        VectorRetriever(store_obj, embedder=emb, reranker=reranker, rerank=True).retrieve_many([])
+        == []
+    )
     assert emb.calls == 0
 ```
 
@@ -397,7 +434,9 @@ def test_submit_tree_batches_all_nodes_into_one_encode_and_one_rerank(store):
 ```
 In `tests/agents/test_verifier.py`:
 ```python
-def test_submit_questions_batches_surviving_items_into_one_encode_and_ignores_failed_sibling_stem(gate):
+def test_submit_questions_batches_surviving_items_into_one_encode_and_ignores_failed_sibling_stem(
+    gate,
+):
     store, leaf, _ = gate
 
     class _CountingEmbedder(AlignedEmbedder):
@@ -410,12 +449,18 @@ def test_submit_questions_batches_surviving_items_into_one_encode_and_ignores_fa
             return super().encode(texts)
 
     emb = _CountingEmbedder()
-    q_bad_cite = {**SINGLE, "stem": "Shared stem?", "chunk_ids": [2]}  # chunk 2 does not match chunk1 embedder
+    q_bad_cite = {
+        **SINGLE,
+        "stem": "Shared stem?",
+        "chunk_ids": [2],
+    }  # chunk 2 does not match chunk1 embedder
     q_good = {**SINGLE, "stem": "Shared stem?", "chunk_ids": [1]}
     q_other = {**OPEN, "chunk_ids": [1]}
     res = submit_questions(store, leaf, [q_bad_cite, q_good, q_other], embedder=emb)
     assert emb.calls == 1
-    assert [(r["index"], r["reason"]) for r in res["rejected"]] == [(0, "not_answerable_from_chunks")]
+    assert [(r["index"], r["reason"]) for r in res["rejected"]] == [
+        (0, "not_answerable_from_chunks")
+    ]
     assert [a["index"] for a in res["accepted"]] == [1, 2]
 ```
 
@@ -468,7 +513,9 @@ def test_plain_text_extraction_imports_neither_transformers_nor_torch(tmp_path):
     from tokenizers import Tokenizer, models, pre_tokenizers
 
     tok_file = tmp_path / "tokenizer.json"
-    tok = Tokenizer(models.WordLevel({"<unk>": 0, "def": 1, "hi():": 2, "return": 3, "1": 4}, unk_token="<unk>"))
+    tok = Tokenizer(
+        models.WordLevel({"<unk>": 0, "def": 1, "hi():": 2, "return": 3, "1": 4}, unk_token="<unk>")
+    )
     tok.pre_tokenizer = pre_tokenizers.Whitespace()
     tok.save(str(tok_file))
 
