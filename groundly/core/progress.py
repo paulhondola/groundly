@@ -124,7 +124,7 @@ def _columns() -> dict[str, list[str]]:
     with closing(sqlite3.connect(":memory:")) as conn:
         _create_tables(conn)
         return {
-            t: [r[1] for r in conn.execute(f"PRAGMA table_info({t})")]
+            t: [r[1] for r in conn.execute(f"PRAGMA table_xinfo({t})")]
             for t in ("attempts", "answers")
         }
 
@@ -155,7 +155,7 @@ def _check_progress(conn: sqlite3.Connection, name: str) -> None:
     if tables != expected.keys():
         raise RuntimeError(f"{name} holds tables groundly does not write")
     for table, columns in expected.items():
-        if [r[1] for r in conn.execute(f"PRAGMA table_info({table})")] != columns:
+        if [r[1] for r in conn.execute(f"PRAGMA table_xinfo({table})")] != columns:
             raise RuntimeError(f"{name} table {table} holds columns groundly does not write")
     dangling = conn.execute("PRAGMA foreign_key_check").fetchall()
     if dangling:

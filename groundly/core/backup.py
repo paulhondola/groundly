@@ -17,6 +17,7 @@ import secrets
 import shutil
 import socket
 import sqlite3
+import stat
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field
@@ -65,9 +66,14 @@ def _course_name(name: str) -> str:
 
 def _file_name(name: str) -> str:
     # one path component: the index is read from a synced folder and steers deletes
-    if name in ("", ".", "..") or re.search(r"[/\\\x00]", name):
+    if not bundle.plain_file_name(name):
         raise ValueError(f"material name {name!r} is not a plain file name")
     return name
+
+
+def _first_error(exc: ValidationError) -> str:
+    err = exc.errors()[0]
+    return f"{'.'.join(map(str, err['loc'])) or 'value'}: {err['msg']}"
 
 
 _Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -86,8 +92,8 @@ class BackupIndex(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     format: int
-    groundly_version: str
-    created_at: str
+    groundly_version: Annotated[str, Field(max_length=64)]
+    created_at: Annotated[str, Field(max_length=64)]
     install_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
     machine: Annotated[str, Field(max_length=64)]
     courses: dict[Annotated[str, AfterValidator(_course_name)], CourseIndex]
@@ -98,6 +104,7 @@ class BackupResult:
     written: list[str] = field(default_factory=list)
     unchanged: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
+    failed: dict[str, str] = field(default_factory=dict)  # course → cause
 
 
 def read_index(folder: Path) -> BackupIndex | None:
@@ -111,6 +118,8 @@ def read_index(folder: Path) -> BackupIndex | None:
         raise BackupError(f"{path} is {size} bytes — too large for a Groundly backup index")
     try:
         raw = json.loads(path.read_bytes())
+    except RecursionError:
+        raise BackupError(f"{path} is damaged — nested too deeply") from None
     except (OSError, ValueError) as exc:
         raise BackupError(f"{path} is unreadable: {exc}") from exc
     fmt = raw.get("format") if isinstance(raw, dict) else None
@@ -122,15 +131,18 @@ def read_index(folder: Path) -> BackupIndex | None:
     try:
         return BackupIndex.model_validate(raw)
     except ValidationError as exc:
-        raise BackupError(f"{path} is damaged: {exc}") from exc
+        raise BackupError(f"{path} is damaged — {_first_error(exc)}") from None
 
 
 def _write_private(path: Path, text: str) -> None:
     tmp = path.with_name(f".{path.name}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(text)
-    os.replace(tmp, path)
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def install_id() -> str:
@@ -142,6 +154,8 @@ def install_id() -> str:
             return value
     except FileNotFoundError:
         pass
+    except (OSError, UnicodeDecodeError) as exc:
+        raise BackupError(f"{path} is not a readable install id file: {exc}") from exc
     value = secrets.token_hex(16)
     adopt_install_id(value)
     return value
@@ -151,8 +165,12 @@ def adopt_install_id(value: str) -> None:
     """Take another home's id, so this home may overwrite the backup it restored from."""
     if not _INSTALL_ID.fullmatch(value):
         raise ValueError(f"install id {value!r} is not 32 hex digits")
-    groundly_home().mkdir(parents=True, exist_ok=True)
-    _write_private(groundly_home() / "install-id", value + "\n")
+    path = groundly_home() / "install-id"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _write_private(path, value + "\n")
+    except OSError as exc:
+        raise BackupError(f"could not write {path}: {exc}") from exc
 
 
 @contextmanager
@@ -188,10 +206,10 @@ def machine_lock() -> Iterator[None]:
 
 def check_destination(dest: Path) -> None:
     """Refuse a folder backup must not write into; creates nothing."""
-    home, target = groundly_home().resolve(), dest.resolve()
-    if target.is_relative_to(home):
+    home = groundly_home()
+    if _within(dest, home):
         raise BackupError("backup folder must not be inside Groundly's own folder")
-    if home.is_relative_to(target):
+    if _within(home, dest):
         raise BackupError("backup folder must not contain Groundly's own folder")
     if not dest.exists():
         if not dest.parent.is_dir():
@@ -209,6 +227,15 @@ def check_destination(dest: Path) -> None:
             f"{dest} holds other files and no backup.json — choose an empty folder or an "
             "existing Groundly backup"
         )
+
+
+def _within(inner: Path, outer: Path) -> bool:
+    """inner is outer or below it. Compared by path, then by file identity for each existing
+    ancestor: a case-insensitive volume (APFS, NTFS) names one folder many ways."""
+    inner, outer = inner.resolve(), outer.resolve()
+    return inner.is_relative_to(outer) or any(
+        _same_entry(p, outer) for p in (inner, *inner.parents)
+    )
 
 
 def state_path() -> Path:
@@ -233,7 +260,24 @@ def _sha256(path: Path) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def _real_dir(path: Path) -> None:
+    """Refuse a folder in the backup that is a symlink or not a folder: backup writes and
+    deletes only inside the folder it was given, never through a link out of it."""
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
+        raise BackupError(f"{path} is a symlink or not a folder — backup writes only real folders")
+
+
+def _not_link(path: Path) -> None:
+    if path.is_symlink():
+        raise BackupError(f"{path} is a symlink — backup never writes or deletes through one")
+
+
 def _put(target: Path, src: Path | None = None, data: bytes | None = None) -> None:
+    _not_link(target)
     tmp = target.with_name(f".{target.name}.tmp")
     try:
         if src is not None:
@@ -283,15 +327,19 @@ def _back_up_course(
     else:
         progress.create_progress(work / "progress.db")
     manifest = subj.manifest_path.read_bytes()
-    with closing(sqlite3.connect(f"file:{work / 'store.db'}?mode=ro", uri=True)) as conn:
+    uri = f"{(work / 'store.db').resolve().as_uri()}?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as conn:
         rows = dict(conn.execute("SELECT filename, sha256 FROM materials").fetchall())
     files = {f.name: f for f in bundle.material_files(subj) if f.parent == subj.materials_dir}
-    index = CourseIndex(
-        manifest=hashlib.sha256(manifest).hexdigest(),
-        store=_sha256(work / "store.db"),
-        progress=_sha256(work / "progress.db"),
-        materials={name: rows[name] for name in files if name in rows},
-    )
+    try:
+        index = CourseIndex(
+            manifest=hashlib.sha256(manifest).hexdigest(),
+            store=_sha256(work / "store.db"),
+            progress=_sha256(work / "progress.db"),
+            materials={name: rows[name] for name in files if name in rows},
+        )
+    except ValidationError as exc:
+        raise BackupError(_first_error(exc)) from None
     out = dest / subj.name
     needed = [out / "manifest.json", out / "store.db", out / "progress.db"]
     needed += [out / "materials" / name for name in index.materials]
@@ -303,25 +351,38 @@ def _back_up_course(
     if unchanged and all(p.exists() for p in needed):
         return None
 
-    (out / "materials").mkdir(parents=True, exist_ok=True)
-    before = prev.materials if prev else {}
-    renamed = _case_renames(out / "materials", before, index.materials)
-    for name, sha in index.materials.items():
-        target = out / "materials" / name
-        if before.get(renamed.get(name, name)) != sha or not target.exists():
-            _put(target, src=files[name])
-    for name in before.keys() - index.materials.keys() - set(renamed.values()):
-        (out / "materials" / name).unlink(missing_ok=True)
-    _put(out / "store.db", src=work / "store.db")
-    _put(out / "progress.db", src=work / "progress.db")
-    _put(out / "manifest.json", data=manifest)
+    _real_dir(out)
+    _real_dir(out / "materials")
+    try:  # every read is done: a failure from here on leaves the folder partly rewritten
+        (out / "materials").mkdir(parents=True, exist_ok=True)
+        before = prev.materials if prev else {}
+        renamed = _case_renames(out / "materials", before, index.materials)
+        for name, sha in index.materials.items():
+            target = out / "materials" / name
+            if before.get(renamed.get(name, name)) != sha or not target.exists():
+                _put(target, src=files[name])
+        for name in before.keys() - index.materials.keys() - set(renamed.values()):
+            _not_link(out / "materials" / name)
+            (out / "materials" / name).unlink(missing_ok=True)
+        _put(out / "store.db", src=work / "store.db")
+        _put(out / "progress.db", src=work / "progress.db")
+        _put(out / "manifest.json", data=manifest)
+    except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
+        raise _PartlyWritten(str(exc) or type(exc).__name__) from exc
     return index
+
+
+class _PartlyWritten(BackupError):
+    """A course failed after some of its files in the folder were rewritten."""
 
 
 def _prune_course(out: Path, prev: CourseIndex) -> None:
     """Delete a removed course's files; anything the index does not name stays."""
+    _real_dir(out)
+    _real_dir(out / "materials")
     named = [out / "materials" / n for n in prev.materials]
     for path in [*named, out / "store.db", out / "progress.db", out / "manifest.json"]:
+        _not_link(path)
         path.unlink(missing_ok=True)
     for folder in (out / "materials", out):
         with suppress(OSError):  # not empty: it holds files backup never wrote
@@ -350,16 +411,31 @@ def _write_backup(
             prev = before.get(renamed.get(name, name))
             try:
                 index = _back_up_course(Subject(name), work / name, dest, prev)
+            except _PartlyWritten as exc:
+                # its folder no longer matches prev: dropped, restore lists it as absent
+                # rather than as damaged, and the next run rewrites it whole
+                result.failed[name] = str(exc)
+                continue
             except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
-                raise BackupError(f"course {name} could not be backed up: {exc}") from exc
+                # nothing was written: its previous copy stays restorable
+                result.failed[name] = str(exc) or type(exc).__name__
+                if prev:
+                    courses[name] = prev
+                continue
             assert index or prev  # None means it matched prev
             courses[name] = index or prev
             (result.written if index else result.unchanged).append(name)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
-    for name in sorted(before.keys() - courses.keys() - set(renamed.values())):
-        _prune_course(dest / name, before[name])
+    gone = before.keys() - courses.keys() - result.failed.keys() - set(renamed.values())
+    for name in sorted(gone):
+        try:
+            _prune_course(dest / name, before[name])
+        except (OSError, BackupError) as exc:
+            result.failed[name] = str(exc)
+            courses[name] = before[name]  # still named, so the next run tries again
+            continue
         result.removed.append(name)
     if config_path().exists():
         _put(dest / "config.toml", src=config_path())
@@ -375,19 +451,33 @@ def _write_backup(
     return result
 
 
+def failures(result: BackupResult) -> str | None:
+    """The courses a run could not back up, each with its cause; None when there are none."""
+    return (
+        "; ".join(f"course {n} could not be backed up: {c}" for n, c in result.failed.items())
+        or None
+    )
+
+
 def run_backup(
     dest: Path,
     *,
     replace_foreign: bool = False,
     on_course: Callable[[str], None] | None = None,
 ) -> BackupResult:
-    """Back up every course into dest and record the outcome for the page. A run refused
-    with BusyError records nothing: the run holding the lock records its own."""
+    """Back up every course into dest and record the outcome for the page. A course that
+    fails is named in result.failed and the run goes on; the run is then recorded not ok. A
+    run refused with BusyError records nothing: the run holding the lock records its own."""
     with machine_lock():
         error: str | None = None
         blocked: str | None = None
         try:
-            return _write_backup(dest, replace_foreign, on_course)
+            try:
+                result = _write_backup(dest, replace_foreign, on_course)
+            except OSError as exc:
+                raise BackupError(f"backup to {dest} failed: {exc}") from exc
+            error = failures(result)
+            return result
         except ForeignBackupError as exc:
             error, blocked = str(exc), exc.machine
             raise

@@ -185,6 +185,10 @@ def _tamper(path, *statements):
         ),
         (["CREATE TABLE extra (x)"], "tables groundly does not write"),
         (["ALTER TABLE answers ADD COLUMN extra TEXT"], "columns groundly does not write"),
+        (
+            ["ALTER TABLE answers ADD COLUMN hidden GENERATED ALWAYS AS (1) VIRTUAL"],
+            "columns groundly does not write",
+        ),
         ([f"PRAGMA user_version = {progress.PROGRESS_USER_VERSION + 1}"], "newer than"),
         (
             [

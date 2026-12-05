@@ -186,3 +186,10 @@ def test_backup_dir_none_clears(home):
     set_key("backup.dir", "/tmp/x")
     set_key("backup.dir", "none")
     assert load_settings().backup.dir is None
+
+
+def test_a_backup_dir_with_control_characters_round_trips(home):
+    folder = '/Volumes/d\x7fr\x01"\\ive/Groundly'
+    set_key("backup.dir", folder)
+    assert load_settings().backup.dir == folder
+    assert [p.name for p in home.iterdir()] == ["config.toml"]  # no tmp file left

@@ -6,9 +6,9 @@ changing them is a full re-index. `tomllib` is read-only, so the writer regenera
 whole template.
 """
 
-import json
 import logging
 import os
+import re
 import tomllib
 from pathlib import Path
 from typing import get_args
@@ -135,18 +135,30 @@ def set_key(dotted_key: str, value: str) -> None:
     model = Settings.model_fields[section].annotation
     assert isinstance(model, type) and issubclass(model, BaseModel)  # every field is a model
     data.setdefault(section, {})[field] = _coerce(model, field, value, section)
+    write_config(Settings.model_validate(data))
+
+
+def write_config(settings: Settings) -> None:
+    """Rewrite config.toml whole. tmp + os.replace: an interrupted or full-disk write never
+    truncates the config every later command reads."""
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(render_config_toml(Settings.model_validate(data)))
+    tmp = path.with_name(f".{path.name}.tmp")
+    try:
+        tmp.write_text(render_config_toml(settings), encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _toml_value(v) -> str:
-    # ponytail: settings are bool, number or str; a str is a TOML basic string via json.dumps
-    # (same escapes), good until a setting needs a list or table
+    # ponytail: settings are bool, number or str, good until a setting needs a list or table
     if isinstance(v, bool):  # bool before int: bool is an int subclass
         return "true" if v else "false"
     if isinstance(v, str):
-        return json.dumps(v, ensure_ascii=False)
+        # a TOML basic string: every control character escaped, or tomllib refuses the file
+        body = v.replace("\\", "\\\\").replace('"', '\\"')
+        return '"' + re.sub(r"[\x00-\x1f\x7f]", lambda m: f"\\u{ord(m[0]):04X}", body) + '"'
     return str(v)
 
 

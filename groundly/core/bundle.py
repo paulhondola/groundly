@@ -9,7 +9,7 @@ import stat
 import zipfile
 from collections.abc import Callable
 from contextlib import closing
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import sqlite_vec
 from pydantic import ValidationError
@@ -29,7 +29,19 @@ _REEMBED_BATCH = 32
 _MANIFEST_MAX_BYTES = 1024 * 1024  # 1 MB; a real manifest is ~600 bytes
 _BUNDLE_MAX_BYTES = 20 * 1024**3  # 20 GiB declared uncompressed total
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
-_UNSAFE_FILENAME_CHARS = re.compile(r"[/\\\x00]")  # backslash separates paths on Windows
+# backslash separates paths on Windows, and a colon names a drive there (`C:x` joins to C:)
+_UNSAFE_FILENAME_CHARS = re.compile(r"[/\\\x00:]")
+
+
+def plain_file_name(name: object) -> bool:
+    """One path component on every platform: joined to a folder, it stays inside it."""
+    return (
+        isinstance(name, str)
+        and name not in ("", ".", "..")
+        and not _UNSAFE_FILENAME_CHARS.search(name)
+        and PureWindowsPath(name).name == name
+        and PurePosixPath(name).name == name
+    )
 
 
 class BundleError(RuntimeError):
@@ -228,7 +240,7 @@ def check_store_shape(store_db_path: Path) -> None:
 
 def _material_problem(row) -> str | None:
     name = row["filename"]
-    if not isinstance(name, str) or name in ("", ".", "..") or _UNSAFE_FILENAME_CHARS.search(name):
+    if not plain_file_name(name):
         return "an unsafe filename"
     if not isinstance(row["sha256"], str) or not _SHA256_HEX.fullmatch(row["sha256"]):
         return "a sha256 that is not 64 hex digits"

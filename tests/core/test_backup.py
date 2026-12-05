@@ -395,3 +395,126 @@ def test_install_id_is_stable_private_and_adoptable(home):
     assert (home / "install-id").stat().st_mode & 0o777 == 0o600
     backup.adopt_install_id("b" * 32)
     assert install_id() == "b" * 32
+
+
+def _raw_index(**over):
+    raw = {
+        "format": 1,
+        "groundly_version": "1",
+        "created_at": "2026-12-05T00:00:00+00:00",
+        "install_id": "a" * 32,
+        "machine": "m",
+        "courses": {},
+    }
+    return json.dumps({**raw, **over})
+
+
+@pytest.mark.parametrize("name", ["C:x", "a:b"])
+def test_index_material_names_naming_a_drive_are_refused(home, tmp_path, name):
+    good = {"manifest": "a" * 64, "store": "a" * 64, "progress": "a" * 64}
+    course = {**good, "materials": {name: "a" * 64}}
+    (tmp_path / "backup.json").write_text(_raw_index(courses={"apd": course}))
+    with pytest.raises(BackupError, match="not a plain file name"):
+        read_index(tmp_path)
+
+
+def test_a_damaged_index_names_its_first_error_only(home, tmp_path):
+    (tmp_path / "backup.json").write_text(_raw_index(install_id="nope"))
+    with pytest.raises(BackupError) as exc:
+        read_index(tmp_path)
+    assert "install_id" in str(exc.value)
+    assert "errors.pydantic.dev" not in str(exc.value)
+
+    (tmp_path / "backup.json").write_text(_raw_index(created_at="x" * 65))
+    with pytest.raises(BackupError, match="created_at"):
+        read_index(tmp_path)
+
+    (tmp_path / "backup.json").write_text("[" * 100_000 + "]" * 100_000)
+    with pytest.raises(BackupError, match="nested too deeply"):
+        read_index(tmp_path)
+
+
+def test_an_install_id_that_is_not_a_file_is_named(home):
+    (home / "install-id").mkdir()
+    with pytest.raises(BackupError, match="install-id is not a readable install id file"):
+        install_id()
+
+
+def test_one_broken_course_leaves_the_others_backed_up(two_homes, tmp_path):
+    from groundly.core.restore import open_source, restore
+
+    _, home_b = two_homes
+    dest = tmp_path / "bk"
+    for name in ("apd", "bad", "gac"):
+        seed_course(name)
+    run_backup(dest)
+    _add_attempt("apd")
+    _add_attempt("gac")
+    store_db = subject_dir("bad") / "store.db"
+    for side in ("-wal", "-shm"):
+        store_db.with_name(store_db.name + side).unlink(missing_ok=True)
+    store_db.write_bytes(b"not a database" * 100)
+
+    result = run_backup(dest)
+
+    assert result.written == ["apd", "gac"] and list(result.failed) == ["bad"]
+    state = read_state()
+    assert state["ok"] is False and "course bad could not be backed up" in state["error"]
+    assert "bad" in read_index(dest).courses  # its previous copy is still restorable
+    use(home_b)
+    with open_source([dest]) as src:
+        restored = restore(
+            src, ["apd", "bad", "gac"], replace=set(), restore_config=False, reembed=None
+        )
+    assert restored.restored == ["apd", "bad", "gac"]
+
+
+def test_a_symlinked_materials_folder_is_never_written_or_pruned_through(home, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "lec.pdf").write_bytes(b"someone else's file")
+    seed_course("apd")
+    seed_course("gac")
+    dest = tmp_path / "bk"
+    run_backup(dest)
+    shutil.rmtree(dest / "apd" / "materials")
+    (dest / "apd" / "materials").symlink_to(outside)
+
+    _add_attempt("apd")
+    result = run_backup(dest)
+    assert "is a symlink or not a folder" in result.failed["apd"]
+
+    shutil.rmtree(subject_dir("apd"))
+    result = run_backup(dest)
+    assert "is a symlink or not a folder" in result.failed["apd"]
+    assert (outside / "lec.pdf").read_bytes() == b"someone else's file"
+
+
+def test_an_unwritable_folder_is_a_named_backup_error(home, tmp_path):
+    seed_course("apd")
+    parent = tmp_path / "locked"
+    parent.mkdir()
+    parent.chmod(0o500)
+    try:
+        with pytest.raises(BackupError, match=f"backup to {parent / 'bk'} failed"):
+            run_backup(parent / "bk")
+    finally:
+        parent.chmod(0o700)
+
+
+def test_home_named_in_another_case_is_still_groundlys_folder(home, tmp_path):
+    other_case = home.parent / home.name.upper()
+    if not other_case.exists():
+        pytest.skip("case-sensitive filesystem")
+    seed_course("apd")
+    with pytest.raises(BackupError, match="must not be inside Groundly's own folder"):
+        run_backup(other_case / "sub")
+
+
+def test_a_home_path_with_uri_characters_backs_up(monkeypatch, tmp_path):
+    home = tmp_path / "a?b#c"
+    home.mkdir()
+    monkeypatch.setenv("GROUNDLY_HOME", str(home))
+    seed_course("apd")
+    run_backup(tmp_path / "bk")
+    assert read_index(tmp_path / "bk").courses["apd"].materials

@@ -740,6 +740,8 @@ def _export(tmp_path):
         ("filename, sha256, status", "'a/b.pdf', '{sha}', 'extraction_failed'"),
         ("filename, sha256, status", "'a\\b.pdf', '{sha}', 'extraction_failed'"),
         ("filename, sha256, status", "'..', '{sha}', 'extraction_failed'"),
+        ("filename, sha256, status", "'C:x', '{sha}', 'extraction_failed'"),
+        ("filename, sha256, status", "'a:b', '{sha}', 'extraction_failed'"),
         ("filename, sha256, status", "'', '{sha}', 'extraction_failed'"),
         ("filename, sha256, status", "'a' || char(0) || '.pdf', '{sha}', 'extraction_failed'"),
         ("filename, sha256, status", "x'00ff', '{sha}', 'extraction_failed'"),

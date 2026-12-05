@@ -333,14 +333,14 @@ def test_restore_copy_failure_leaves_no_partial_course(two_homes, tmp_path, monk
     dest = tmp_path / "bk"
     _backup(home_a, dest)
     use(home_b)
-    real = shutil.copyfile
+    real = restore_mod._copy_in
 
-    def copyfile(src, dst, **kw):
-        if "apd" in str(src) and str(src).endswith("lec.pdf"):
+    def copy_in(root, rel, out):
+        if rel == "apd/materials/lec.pdf":
             raise OSError(errno.ENOSPC, "No space left on device")
-        return real(src, dst, **kw)
+        return real(root, rel, out)
 
-    monkeypatch.setattr(shutil, "copyfile", copyfile)
+    monkeypatch.setattr(restore_mod, "_copy_in", copy_in)
     result = _restore([dest])
 
     assert "No space left on device" in result.failed["apd"]
@@ -437,7 +437,7 @@ def test_config_restores_only_ingestion_and_retrieval(two_homes, tmp_path):
     assert "retrieval.bogus" in result.skipped["config.toml"]
 
 
-def test_config_restored_when_this_home_has_none(two_homes, tmp_path):
+def test_config_merged_only_when_asked_even_on_a_fresh_home(two_homes, tmp_path):
     home_a, home_b = two_homes
     dest = tmp_path / "bk"
     use(home_a)
@@ -447,11 +447,13 @@ def test_config_restored_when_this_home_has_none(two_homes, tmp_path):
     use(home_b)
 
     _restore([dest], courses=[])
+    assert not (home_b / "config.toml").exists()
 
+    _restore([dest], courses=[], restore_config=True)
     assert load_settings().retrieval.top_k == 12
 
 
-def test_restore_adopts_install_id(two_homes, tmp_path):
+def test_restore_adopts_install_id_only_when_every_course_is_here(two_homes, tmp_path):
     home_a, home_b = two_homes
     dest = tmp_path / "bk"
     index = _backup(home_a, dest)
@@ -461,7 +463,13 @@ def test_restore_adopts_install_id(two_homes, tmp_path):
     _restore([dest], courses=[])
     assert backup.install_id() == own
 
-    _restore([dest])
+    assert _restore([dest], courses=["apd"]).restored == ["apd"]
+    assert backup.install_id() == own
+    with pytest.raises(backup.ForeignBackupError):  # gac's only copy is never pruned
+        run_backup(dest)
+    assert read_index(dest).install_id == index.install_id
+
+    _restore([dest], courses=["gac"])
     assert backup.install_id() == index.install_id
 
 
@@ -594,6 +602,125 @@ def test_a_course_named_like_groundlys_own_folder_is_refused(two_homes, tmp_path
     }
     assert sorted(p.name for p in (home_b / "models").iterdir()) == ["w.bin"]
     assert (home_b / "models" / "w.bin").read_bytes() == b"weights"
+
+
+@pytest.mark.parametrize("names", [("models", "Install-ID"), ("MODELS", "install-id")])
+def test_groundlys_own_names_are_refused_on_a_fresh_home(two_homes, tmp_path, names):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    raw = json.loads((dest / "backup.json").read_text())
+    for old, new in zip(("apd", "gac"), names):
+        (dest / old).rename(dest / new)
+        raw["courses"][new] = raw["courses"].pop(old)
+    (dest / "backup.json").write_text(json.dumps(raw))
+    use(home_b)
+
+    with open_source([dest]) as src:
+        previews, problems = inspect(src)
+    taken = [f"{n} is the name of one of Groundly's own folders — not restored" for n in names]
+    assert previews == [] and problems == taken
+
+    result = _restore([dest], courses=names)
+    assert result.failed == dict(zip(names, taken))
+    assert sorted(p.name for p in home_b.iterdir() if not p.name.startswith(".")) == ["backup.lock"]
+    assert len(backup.install_id()) == 32
+
+
+def test_a_course_appearing_mid_restore_is_not_replaced(two_homes, tmp_path, monkeypatch):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    use(home_b)
+    real = restore_mod._assemble
+
+    def assemble(*args):
+        skip = real(*args)
+        seed_course("apd", content=b"made here meanwhile")  # an index run, no lock
+        return skip
+
+    monkeypatch.setattr(restore_mod, "_assemble", assemble)
+    result = _restore([dest], courses=["apd"])
+
+    assert "appeared here while restoring" in result.failed["apd"]
+    assert (home_b / "apd" / "materials" / "lec.pdf").read_bytes() == b"made here meanwhile"
+
+
+def test_an_interrupted_replace_puts_the_original_back(two_homes, tmp_path, monkeypatch):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    use(home_b)
+    seed_course("apd", content=b"mine")
+    real = restore_mod.Path.rename
+
+    def rename(self, target):
+        if self.name == "apd" and "restore-" in str(self):  # the checked course, going in
+            raise KeyboardInterrupt
+        return real(self, target)
+
+    monkeypatch.setattr(restore_mod.Path, "rename", rename)
+    with pytest.raises(KeyboardInterrupt):
+        _restore([dest], courses=["apd"], replace={"apd"})
+    monkeypatch.undo()
+
+    assert (home_b / "apd" / "materials" / "lec.pdf").read_bytes() == b"mine"
+
+
+@pytest.mark.parametrize("rel", ["apd/store.db", "apd/materials/lec.pdf"])
+def test_a_symlink_swapped_in_after_inspect_is_not_followed(two_homes, tmp_path, rel):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    use(home_b)
+    secret = tmp_path / "secret"
+    secret.write_bytes(b"not course material")
+
+    with open_source([dest]) as src:
+        inspect(src)
+        (dest / rel).unlink()
+        (dest / rel).symlink_to(secret)
+        result = restore(src, ["apd"], replace=set(), restore_config=False, reembed=None)
+
+    assert "is a symlink" in result.failed["apd"]
+    assert not (home_b / "apd").exists()
+
+
+def test_a_symlinked_config_is_not_read(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    use(home_b)
+    (tmp_path / "other.toml").write_text("[retrieval]\ntop_k = 3\n")
+
+    with open_source([dest]) as src:
+        (dest / "config.toml").unlink()
+        (dest / "config.toml").symlink_to(tmp_path / "other.toml")
+        result = restore(src, [], replace=set(), restore_config=True, reembed=None)
+
+    assert "symlink" in result.skipped["config.toml"]
+    assert load_settings().retrieval.top_k == 8
+
+
+def test_an_encrypted_zip_entry_is_named(home, tmp_path):
+    path = tmp_path / "bk.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("backup.json", "{}")
+        zf.writestr("apd/store.db", b"x")
+    raw = bytearray(path.read_bytes())
+    # set the encrypted flag on every local and central header
+    for sig, off in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+        at = raw.find(sig)
+        while at != -1:
+            raw[at + off] |= 1
+            at = raw.find(sig, at + 4)
+    path.write_bytes(bytes(raw))
+    _refused([path], "is encrypted")
+
+
+@pytest.mark.parametrize("name", ["C:x", "a:b"])
+def test_a_material_name_naming_a_drive_is_refused(home, tmp_path, name):
+    _refused([_zip_with(tmp_path / "bk.zip", "backup.json", f"apd/materials/{name}")], "allowlist")
 
 
 def test_a_failed_config_write_keeps_the_old_config(two_homes, tmp_path, monkeypatch):

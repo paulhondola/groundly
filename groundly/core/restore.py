@@ -9,7 +9,6 @@ stops the others.
 """
 
 import os
-import re
 import shutil
 import sqlite3
 import tempfile
@@ -34,7 +33,7 @@ from groundly.core.backup import (
     machine_lock,
     read_index,
 )
-from groundly.core.config import Settings, config_path, load_settings, render_config_toml
+from groundly.core.config import Settings, load_settings, write_config
 from groundly.core.manifest import Embedding, Manifest
 from groundly.core.paths import groundly_home, validate_subject_name
 
@@ -48,7 +47,9 @@ _MISMATCH = (
 )
 _COURSE_FILES = ("manifest.json", "store.db", "progress.db")
 _CONFIG_MAX_BYTES = 1024 * 1024
-_UNSAFE_FILENAME = re.compile(r"[/\\\x00]")
+# Every dotless name Groundly itself creates in its home: a course is never placed there.
+# Compared case-folded, as APFS and NTFS compare names.
+_RESERVED = frozenset({"models", "install-id"})
 
 
 def _incomplete(n: int) -> str:
@@ -121,7 +122,7 @@ def _check_free(need: int) -> None:
         where = where.parent
     free = shutil.disk_usage(where).free
     if need > free:
-        raise BackupError(f"backup needs {_size(need)} free, {_size(free)} available")
+        raise BackupError(f"backup needs {format_size(need)} free, {format_size(free)} available")
 
 
 def _read_folder(root: Path, label: str) -> BackupIndex:
@@ -154,14 +155,10 @@ def _allowed(name: str) -> bool:
     if rest in _COURSE_FILES:
         return True
     folder, _, filename = rest.partition("/")
-    return (
-        folder == "materials"
-        and filename not in ("", ".", "..")
-        and not _UNSAFE_FILENAME.search(filename)
-    )
+    return folder == "materials" and bundle.plain_file_name(filename)
 
 
-def _size(n: float) -> str:
+def format_size(n: float) -> str:
     unit = "B"
     for unit in ("B", "KB", "MB", "GB", "TB"):
         if n < 1000 or unit == "TB":
@@ -210,6 +207,10 @@ def _extract(paths: list[Path], dest: Path) -> None:
                 )
             if name in seen:
                 raise BackupError(f"backup entry {name!r} appears twice — rejected")
+            if info.flag_bits & 0x1:
+                raise BackupError(
+                    f"backup entry {name!r} is encrypted — Groundly backups never are, rejected"
+                )
             seen.add(name)
         # extracted once, then each course copied once more before the extraction is removed
         _check_free(2 * sum(info.file_size for _, info in files))
@@ -253,6 +254,8 @@ def _taken(name: str) -> str:
 def _here(name: str) -> Literal["new", "exists", "taken"]:
     """A course here is a folder holding manifest.json (as discover_subjects counts them);
     any other entry by that name (models/, a leftover folder) is never replaced."""
+    if name.casefold() in _RESERVED:
+        return "taken"
     folder = groundly_home() / name
     if (folder / "manifest.json").is_file():
         return "exists"
@@ -303,8 +306,10 @@ def restore(
     on_course: Callable[[str, str], None] | None = None,
 ) -> RestoreResult:
     """Restore the named courses, each whole or not at all. An existing course is replaced
-    only when named in `replace`. Config's [ingestion] and [retrieval] are merged when
-    asked, or when this home has no config.toml. `on_course(name, step)` reports progress."""
+    only when named in `replace`. Config's [ingestion] and [retrieval] are merged only when
+    `restore_config` asks. The source's install id is adopted only when every course it
+    holds is here afterwards, so this home's next backup never prunes the only copy of a
+    course that did not come back. `on_course(name, step)` reports progress."""
     result = RestoreResult()
     with machine_lock():
         imports = groundly_home() / ".imports"
@@ -323,13 +328,21 @@ def restore(
                 result.skipped[name] = _EXISTS
                 continue
             work = Path(tempfile.mkdtemp(prefix="restore-", dir=imports))
-            stranded = False
+            stranded = placed = False
             try:
-                skip = _assemble(source.root / name, name, entry, work / name, reembed, on_course)
+                skip = _assemble(source.root, name, entry, work / name, reembed, on_course)
                 if skip:
                     result.skipped[name] = skip
                     continue
+                # index and import run without the lock: a course may have appeared here
+                # since it was first checked, and is never replaced unasked
+                now = _here(name)
+                if now == "taken":
+                    raise BackupError(_taken(name))
+                if now == "exists" and name not in replace:
+                    raise BackupError(f"{name} appeared here while restoring — not replaced")
                 _place(work / name, target, work / "replaced")
+                placed = True
                 result.restored.append(name)
             except _Stranded as exc:
                 stranded = True  # work holds the original course: never delete it
@@ -337,12 +350,13 @@ def restore(
             except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
                 result.failed[name] = str(exc) or type(exc).__name__
             finally:
-                if not stranded:
+                # an interrupt mid-place may leave the original under work: keep it there
+                if not stranded and (placed or not (work / "replaced").exists()):
                     shutil.rmtree(work, ignore_errors=True)
-        if result.restored:
+        if all(_here(n) == "exists" for n in source.index.courses):
             adopt_install_id(source.index.install_id)
         config = source.root / "config.toml"
-        if (restore_config or not config_path().exists()) and config.is_file():
+        if restore_config and config.is_file():
             try:
                 dropped = _restore_config(config)
             except (OSError, ValueError) as exc:
@@ -352,8 +366,22 @@ def restore(
     return result
 
 
+def _copy_in(root: Path, rel: str, out: Path) -> None:
+    """Copy root/rel to out, refusing a symlink anywhere below root: the source may sit open
+    for minutes between inspect and restore, and a link swapped in meanwhile would point the
+    copy at any file on this machine."""
+    path = root
+    for part in PurePosixPath(rel).parts:
+        path = path / part
+        if path.is_symlink():
+            raise BackupError(f"{path} is a symlink — a backup holds none, rejected")
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "rb") as src, open(out, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+
+
 def _assemble(
-    src: Path,
+    root: Path,
     name: str,
     entry: CourseIndex,
     out: Path,
@@ -371,7 +399,7 @@ def _assemble(
     out.mkdir()
     for filename, want in zip(_COURSE_FILES, (entry.manifest, entry.store, entry.progress)):
         try:
-            shutil.copyfile(src / filename, out / filename)
+            _copy_in(root, f"{name}/{filename}", out / filename)
         except FileNotFoundError:
             raise BackupError(_MISMATCH) from None
         if _sha256(out / filename) != want:
@@ -409,7 +437,7 @@ def _assemble(
             continue
         copy = out / "materials" / filename
         try:
-            shutil.copyfile(src / "materials" / filename, copy)
+            _copy_in(root, f"{name}/materials/{filename}", copy)
         except FileNotFoundError:
             bad += 1
             continue
@@ -433,12 +461,13 @@ class _Stranded(BackupError):
 
 def _place(new: Path, target: Path, aside: Path) -> None:
     """Rename the checked course into place. A course it replaces is moved aside first and
-    put back if the rename fails, so a course is never lost between the two."""
-    if target.exists():
-        target.rename(aside)
+    put back if the rename fails or is interrupted, so a course is never lost between the
+    two."""
     try:
+        if target.exists():
+            target.rename(aside)
         new.rename(target)
-    except OSError as exc:
+    except BaseException as exc:
         if aside.exists():
             try:
                 aside.rename(target)
@@ -454,9 +483,14 @@ def _place(new: Path, target: Path, aside: Path) -> None:
 def _restore_config(path: Path) -> str | None:
     """Merge the source's [ingestion] and [retrieval] into this home's config field by field;
     [web] and [backup] always stay this machine's. Returns the dropped fields, if any."""
-    if path.stat().st_size > _CONFIG_MAX_BYTES:
+    if path.is_symlink():
+        raise ValueError(f"{path} is a symlink — rejected")
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "rb") as f:
+        text = f.read(_CONFIG_MAX_BYTES + 1)
+    if len(text) > _CONFIG_MAX_BYTES:
         raise ValueError("config.toml is too large for a groundly config")
-    raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    raw = tomllib.loads(text.decode("utf-8"))
     data = load_settings().model_dump()
     dropped, taken = [], 0
     for section in ("ingestion", "retrieval"):
@@ -476,14 +510,5 @@ def _restore_config(path: Path) -> str | None:
                     pass
             dropped.append(f"{section}.{key}")
     if taken:
-        # tmp + os.replace: an interrupted or full-disk write never truncates the config
-        # every later command reads
-        out = config_path()
-        out.parent.mkdir(parents=True, exist_ok=True)
-        tmp = out.with_name(f".{out.name}.tmp")
-        try:
-            tmp.write_text(render_config_toml(Settings.model_validate(data)))
-            os.replace(tmp, out)
-        finally:
-            tmp.unlink(missing_ok=True)
+        write_config(Settings.model_validate(data))
     return f"dropped {', '.join(dropped)} — not valid settings here" if dropped else None
