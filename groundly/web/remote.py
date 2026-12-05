@@ -456,6 +456,13 @@ class _SocketPerimeterMiddleware:
                 status_code=404,
             )(scope, receive, send)
             return
+        if path in ("/api/backup", "/api/restore") or path.startswith(
+            ("/api/backup/", "/api/restore/")
+        ):
+            await JSONResponse(
+                {"error": "not_found", "detail": "backup is local only"}, status_code=404
+            )(scope, receive, send)
+            return
 
         method = scope.get("method", "GET").upper()
         if method in ("GET", "HEAD") and path.startswith("/static/"):

@@ -10,6 +10,7 @@ from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
+from groundly.core.bundle import safe_file_name
 from groundly.core.config import load_settings
 from groundly.core.manifest import sync_counts
 from groundly.core.store import SubjectStore
@@ -82,13 +83,15 @@ def _sha256(path: Path) -> str:
 
 
 def _copy_to_materials(src: Path, sha256: str, materials_dir: Path) -> str:
-    """Original files are the citation targets; they ship in exports."""
-    dest = materials_dir / src.name
+    """Original files are the citation targets; they ship in exports, under a name every
+    platform keeps inside materials/."""
+    name = Path(safe_file_name(src.name))
+    dest = materials_dir / name
     if dest.exists():
         if dest.samefile(src):  # orphan already in materials/ — or a hard link to it
             return dest.name
         if _sha256(dest) != sha256:
-            dest = materials_dir / f"{src.stem}-{sha256[:8]}{src.suffix}"
+            dest = materials_dir / f"{name.stem}-{sha256[:8]}{name.suffix}"
     shutil.copy2(src, dest)
     return dest.name
 
@@ -218,7 +221,7 @@ class IngestionPipeline:
             return FileResult(path, Status.ERROR, f"extractor unavailable: {exc}")
         except ExtractionFailure as failure:
             try:
-                self.store.add_extraction_failed(path.name, sha, str(failure))
+                self.store.add_extraction_failed(safe_file_name(path.name), sha, str(failure))
             except sqlite3.IntegrityError:
                 pass  # sha256 UNIQUE lost a race: a concurrent run recorded this content first
             self.on_event(path, Status.EXTRACTION_FAILED)

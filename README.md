@@ -74,6 +74,15 @@ groundly import os.groundly        # run on the recipient's computer
 
 The bundle includes the searchable index, topic map, question bank, and original materials by default. When the pinned embedding configuration matches, the recipient can reuse the index immediately. Personal attempts, written answers, mastery, and paired device sessions stay private. `--no-materials` omits the original files and still includes searchable excerpts.
 
+## Back up to your drive
+
+```sh
+groundly backup --to "$HOME/Library/CloudStorage/GoogleDrive-…/My Drive/Groundly"
+groundly restore "<that folder>"   # on the new computer, or the zips the drive's website gives
+```
+
+A backup holds every course with its test history and settings, in a folder your drive's desktop client syncs; paired devices and models are left out. The page's backup button sets the folder, backs up now or every hour while `groundly start` or `serve` runs, and restores. Groundly itself never contacts the drive.
+
 ## Documentation
 
 - [MCP host setup and study skills](https://github.com/paulhondola/groundly/blob/main/docs/guides/mcp-hosts.md)

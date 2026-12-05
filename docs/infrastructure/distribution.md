@@ -23,6 +23,10 @@ Connect your host first, then install the skills that map a course, write questi
 
 stdio servers are spawned and killed by the host — there is no daemon to manage. Students running several host sessions run `groundly start`, so the models load once and the page is served alongside (decisions 45, 54). Hosts stay registered over stdio and share that load: while `start` runs, each `groundly mcp` forwards the tools that need the models to it, and serves them itself when `start` is not running (decision 54). A host that can only connect by URL points at `http://127.0.0.1:8765/mcp` (streamable HTTP, `127.0.0.1` only; `groundly start --http` prints the command) and needs `start` running.
 
+## Backups (decision 60)
+
+`groundly config set backup.dir "<a folder your drive client syncs>"` and `groundly config set backup.auto true` back every course up hourly while `groundly start` or `groundly serve` runs; the page's backup button sets the same two keys. With neither running, schedule `groundly backup` yourself: a `launchd` agent on macOS or a `cron` entry elsewhere (`0 * * * * /full/path/to/groundly backup`, from `command -v groundly`: both start jobs with a minimal PATH). A run that finds another backup or restore in progress exits with "a backup or restore is already running", so a scheduled run and a running server never collide. On the new computer, `groundly restore "<that folder>"` (or the zips the drive's website gave) brings the courses back without re-embedding.
+
 ## Requirements
 
 - macOS / Linux / Windows; ~6GB disk (deps + models); 8GB RAM comfortable (indexing peaks with Docling + embedding in memory; files are processed one at a time, in one extraction worker per run, which bounds it).

@@ -16,8 +16,7 @@ from groundly.core.manifest import EMBEDDING_DIM, HF_REVISION, Manifest, sync_co
 from groundly.core.paths import groundly_home, subject_dir
 from groundly.core.store import SubjectStore, TopicWrite
 from groundly.core.subject import Subject
-from groundly.ingestion.extract import ChunkData
-from tests.conftest import init_subject
+from tests.conftest import init_subject, seed_course
 
 runner = CliRunner()
 
@@ -26,23 +25,6 @@ def _use_home(monkeypatch, path):
     path.mkdir(exist_ok=True)
     monkeypatch.setenv("GROUNDLY_HOME", str(path))
     return path
-
-
-def _seed(name, filename="lec.pdf", content=b"lecture bytes", sha256="a" * 64, n_chunks=2):
-    sdir = subject_dir(name)
-    (sdir / "materials" / filename).write_bytes(content)
-    chunks = [
-        ChunkData(f"deadlock needs mutual exclusion {i}", "Intro > Motivation", i + 1, 10)
-        for i in range(n_chunks)
-    ]
-    dense = [[0.1] * EMBEDDING_DIM for _ in chunks]
-    sparse = [{1: 0.5} for _ in chunks]
-    SubjectStore(sdir / "store.db").add_indexed(filename, sha256, 3, chunks, zip(dense, sparse))
-    conn = store.connect(sdir / "store.db")
-    try:
-        sync_counts(conn, sdir / "manifest.json")
-    finally:
-        conn.close()
 
 
 def _row_counts(store_db_path):
@@ -85,7 +67,7 @@ def _rewrite_zip_manifest(bundle_path, **embedding_overrides):
 def test_export_import_roundtrip_preserves_data_and_resets_progress(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     (subject_dir("PDSS") / "progress.db").write_bytes(b"private study state")
     original_material = (subject_dir("PDSS") / "materials" / "lec.pdf").read_bytes()
     counts_a = _row_counts(subject_dir("PDSS") / "store.db")
@@ -120,7 +102,7 @@ def test_export_excludes_orphan_material_with_no_store_row(tmp_path, monkeypatch
     files sit in materials/."""
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")  # indexes lec.pdf (has a materials row)
+    seed_course("PDSS")  # indexes lec.pdf (has a materials row)
     orphan = subject_dir("PDSS") / "materials" / "leaked-secret.pdf"
     orphan.write_bytes(b"un-indexed original that failed to embed")
 
@@ -137,7 +119,7 @@ def test_export_never_ships_a_leftover_graph_dir(tmp_path, monkeypatch):
     not part of the bundle."""
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     graph_dir = subject_dir("PDSS") / "graph"
     graph_dir.mkdir()
     (graph_dir / "entities.parquet").write_bytes(b"parquet data")
@@ -155,7 +137,7 @@ def test_export_never_ships_a_leftover_graph_dir(tmp_path, monkeypatch):
 def test_import_pin_mismatch_confirm_yes_reembeds(tmp_path, monkeypatch, stub_embedder):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     bundle_path = tmp_path / "PDSS.groundly"
     runner.invoke(app, ["export", "PDSS", "-o", str(bundle_path)])
     _rewrite_zip_manifest(bundle_path, hf_revision="stale-revision")
@@ -183,7 +165,7 @@ def test_import_pin_mismatch_confirm_yes_reembeds(tmp_path, monkeypatch, stub_em
 def test_import_pin_mismatch_confirm_no_installs_nothing(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     bundle_path = tmp_path / "PDSS.groundly"
     runner.invoke(app, ["export", "PDSS", "-o", str(bundle_path)])
     _rewrite_zip_manifest(bundle_path, hf_revision="stale-revision")
@@ -198,7 +180,7 @@ def test_import_pin_mismatch_confirm_no_installs_nothing(tmp_path, monkeypatch):
 
 
 def _seed_tree(name, n_chunks=2):
-    _seed(name, n_chunks=n_chunks)
+    seed_course(name, n_chunks=n_chunks)
     sub = [TopicWrite(None, "Conditions", "The four", [2])]
     SubjectStore(subject_dir(name) / "store.db").replace_tree(
         [TopicWrite(None, "Deadlock", "Why it happens", [1], sub)]
@@ -276,7 +258,7 @@ def test_import_refuses_a_three_level_tree(tmp_path, monkeypatch):
 def test_import_refuses_a_store_without_topic_tables(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     _tamper("PDSS", "DROP TABLE topic_citations", "DROP TABLE topics")
 
     result = _export_then_import(tmp_path, monkeypatch)
@@ -371,7 +353,7 @@ def test_import_refuses_dangling_references_in_a_store_that_declares_no_keys(
 ):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     _tamper("PDSS", *_NO_FK_TOPICS, extra)
     # The anti-joins stand behind the schema comparison, which refuses such a store first.
     with pytest.raises(bundle.BundleError, match=f"{phrase}.*no matching"):
@@ -423,7 +405,7 @@ def test_import_names_a_hostile_schema_and_removes_the_temp_dir(tmp_path, monkey
 def test_import_of_a_legacy_bundle_ignores_its_graph(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     bundle_path = tmp_path / "PDSS.groundly"
     runner.invoke(app, ["export", "PDSS", "-o", str(bundle_path)])
     with zipfile.ZipFile(bundle_path) as zf:
@@ -488,7 +470,7 @@ def test_validate_entries_rejects_oversized_declared_total(tmp_path):
 def test_hostile_import_leaves_existing_subject_untouched(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     progress_path = subject_dir("PDSS") / "progress.db"
     original_progress = progress_path.read_bytes()
     original_material = (subject_dir("PDSS") / "materials" / "lec.pdf").read_bytes()
@@ -504,7 +486,7 @@ def test_hostile_import_leaves_existing_subject_untouched(tmp_path, monkeypatch)
 def test_export_never_reads_progress_db_and_bundle_module_never_names_it(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     (subject_dir("PDSS") / "progress.db").write_bytes(b"\xff" * 4096)  # garbage-fill
 
     out_path = tmp_path / "PDSS.groundly"
@@ -525,7 +507,7 @@ def test_export_never_reads_progress_db_and_bundle_module_never_names_it(tmp_pat
 def test_import_collision_without_yes_aborts_and_leaves_original(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS", filename="original.pdf")
+    seed_course("PDSS", filename="original.pdf")
     original = (subject_dir("PDSS") / "materials" / "original.pdf").read_bytes()
     bundle_path = tmp_path / "PDSS.groundly"
     runner.invoke(app, ["export", "PDSS", "-o", str(bundle_path)])
@@ -538,7 +520,7 @@ def test_import_collision_without_yes_aborts_and_leaves_original(tmp_path, monke
 def test_import_yes_replaces_existing_subject(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS", filename="original.pdf")
+    seed_course("PDSS", filename="original.pdf")
     bundle_path = tmp_path / "PDSS.groundly"
     runner.invoke(app, ["export", "PDSS", "-o", str(bundle_path)])
 
@@ -553,7 +535,7 @@ def test_import_yes_replaces_existing_subject(tmp_path, monkeypatch):
 def test_import_as_creates_second_subject_alongside_original(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     bundle_path = tmp_path / "PDSS.groundly"
     runner.invoke(app, ["export", "PDSS", "-o", str(bundle_path)])
 
@@ -566,7 +548,7 @@ def test_import_as_creates_second_subject_alongside_original(tmp_path, monkeypat
 def test_title_survives_export_import_as_and_count_syncs(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     assert runner.invoke(app, ["title", "PDSS", "Parallel Systems"]).exit_code == 0
     conn = SubjectStore(subject_dir("PDSS") / "store.db").connect()
     try:
@@ -589,7 +571,7 @@ def test_title_survives_export_import_as_and_count_syncs(tmp_path, monkeypatch):
 def test_import_refuses_a_bad_title_and_installs_nothing(tmp_path, monkeypatch, title):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     bundle_path = tmp_path / "PDSS.groundly"
     runner.invoke(app, ["export", "PDSS", "-o", str(bundle_path)])
     with zipfile.ZipFile(bundle_path) as zf:
@@ -610,7 +592,7 @@ def test_import_refuses_a_bad_title_and_installs_nothing(tmp_path, monkeypatch, 
 def test_import_onto_leftover_dir_without_manifest_fails_cleanly(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     bundle_path = tmp_path / "PDSS.groundly"
     runner.invoke(app, ["export", "PDSS", "-o", str(bundle_path)])
 
@@ -681,7 +663,7 @@ def test_read_manifest_rejects_newer_format_version(tmp_path):
 def test_export_no_materials_excludes_originals(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     bundle_path = tmp_path / "PDSS.groundly"
     result = runner.invoke(app, ["export", "PDSS", "-o", str(bundle_path), "--no-materials"])
     assert result.exit_code == 0, result.output
@@ -698,7 +680,7 @@ def test_export_no_materials_excludes_originals(tmp_path, monkeypatch):
 def test_import_yes_skips_pin_mismatch_prompt(tmp_path, monkeypatch, stub_embedder):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     bundle_path = tmp_path / "PDSS.groundly"
     runner.invoke(app, ["export", "PDSS", "-o", str(bundle_path)])
     _rewrite_zip_manifest(bundle_path, hf_revision="stale-revision")
@@ -712,7 +694,7 @@ def test_import_yes_skips_pin_mismatch_prompt(tmp_path, monkeypatch, stub_embedd
 def test_import_replace_prompt_names_progress_not_notes(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     bundle_path = tmp_path / "PDSS.groundly"
     runner.invoke(app, ["export", "PDSS", "-o", str(bundle_path)])
     result = runner.invoke(app, ["import", str(bundle_path)], input="n\n")
@@ -758,6 +740,8 @@ def _export(tmp_path):
         ("filename, sha256, status", "'a/b.pdf', '{sha}', 'extraction_failed'"),
         ("filename, sha256, status", "'a\\b.pdf', '{sha}', 'extraction_failed'"),
         ("filename, sha256, status", "'..', '{sha}', 'extraction_failed'"),
+        ("filename, sha256, status", "'C:x', '{sha}', 'extraction_failed'"),
+        ("filename, sha256, status", "'a:b', '{sha}', 'extraction_failed'"),
         ("filename, sha256, status", "'', '{sha}', 'extraction_failed'"),
         ("filename, sha256, status", "'a' || char(0) || '.pdf', '{sha}', 'extraction_failed'"),
         ("filename, sha256, status", "x'00ff', '{sha}', 'extraction_failed'"),
@@ -866,7 +850,7 @@ def test_import_refuses_a_view_before_any_check_reads_through_it(tmp_path, monke
     """A view runs when it is read, and one can be written never to finish. This one only
     changes the row count, so the counts check would name the wrong cause if it ran first."""
     _seed_exportable(tmp_path, monkeypatch)
-    _seed("PDSS", filename="other.pdf", sha256="b" * 64)
+    seed_course("PDSS", filename="other.pdf", sha256="b" * 64)
     _tamper(
         "PDSS",
         "ALTER TABLE materials RENAME TO m0",
@@ -886,7 +870,7 @@ def test_export_status_shows_a_filename_as_plain_text(tmp_path, monkeypatch):
 
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS", filename=":warning:.pdf")
+    seed_course("PDSS", filename=":warning:.pdf")
     seen = []
     real_update = Status.update
 
@@ -950,7 +934,7 @@ def test_export_survives_markup_in_a_material_path(tmp_path, monkeypatch):
     """A nested entry an earlier import extracted: its stored path reads as a closing tag."""
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS", filename="nosuch].pdf")
+    seed_course("PDSS", filename="nosuch].pdf")
     materials = subject_dir("PDSS") / "materials"
     (materials / "[").mkdir()
     (materials / "nosuch].pdf").rename(materials / "[" / "nosuch].pdf")
@@ -1195,7 +1179,7 @@ def _misfiled_vectors(store_db_path) -> int:
 def test_a_version_2_bundle_is_upgraded_on_import(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     counts_a = _row_counts(subject_dir("PDSS") / "store.db")
     bundle_path = _export(tmp_path)
     _edit_bundled_store(bundle_path, tmp_path, *_VECTORS_TO_V2, "PRAGMA user_version = 2")
@@ -1216,7 +1200,7 @@ def test_a_version_2_bundle_is_upgraded_on_import(tmp_path, monkeypatch):
 def test_a_version_2_bundle_without_a_vectors_table_is_refused(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     bundle_path = _export(tmp_path)
     _edit_bundled_store(bundle_path, tmp_path, "DROP TABLE vectors", "PRAGMA user_version = 2")
     _use_home(monkeypatch, tmp_path / "b")
@@ -1290,7 +1274,7 @@ def test_a_version_3_bundle_hitting_integrity_error_during_upgrade_is_refused(
 def test_a_version_2_bundle_view_is_refused_before_the_upgrade_reads_it(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     bundle_path = _export(tmp_path)
     _edit_bundled_store(
         bundle_path,
@@ -1309,7 +1293,7 @@ def test_a_version_2_bundle_view_is_refused_before_the_upgrade_reads_it(tmp_path
 def test_a_version_2_bundle_with_vectors_of_another_size_is_refused_by_name(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     bundle_path = _export(tmp_path)
     _edit_bundled_store(
         bundle_path,
@@ -1329,7 +1313,7 @@ def test_a_version_2_bundle_with_vectors_of_another_size_is_refused_by_name(tmp_
 def test_a_bundle_with_a_vector_that_has_no_chunk_is_refused(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
+    seed_course("PDSS")
     bundle_path = _export(tmp_path)
     _edit_bundled_store(
         bundle_path,
@@ -1347,8 +1331,8 @@ def test_a_bundle_with_a_vector_that_has_no_chunk_is_refused(tmp_path, monkeypat
 def test_a_bundle_with_a_vector_filed_under_another_material_is_refused(tmp_path, monkeypatch):
     _use_home(monkeypatch, tmp_path / "a")
     init_subject("PDSS")
-    _seed("PDSS")
-    _seed("PDSS", filename="other.pdf", content=b"other bytes", sha256="b" * 64)
+    seed_course("PDSS")
+    seed_course("PDSS", filename="other.pdf", content=b"other bytes", sha256="b" * 64)
     bundle_path = _export(tmp_path)
     _edit_bundled_store(bundle_path, tmp_path, "UPDATE vectors SET material_id = 2 WHERE rowid = 1")
     _use_home(monkeypatch, tmp_path / "b")
@@ -1496,3 +1480,37 @@ def test_import_refuses_a_bank_whose_cited_text_is_too_large(tmp_path, monkeypat
     result = _export_then_import(tmp_path, monkeypatch)
 
     _assert_refused(result, "bundle questions cite", "limit is 10")
+
+
+# --- Shared per-course checks (import and restore) ---------------------------------
+
+
+def test_check_store_runs_shape_check_first(tmp_path, monkeypatch):
+    _use_home(monkeypatch, tmp_path / "a")
+    init_subject("PDSS")
+    seed_course("PDSS")
+    seed_course("PDSS", filename="other.pdf", sha256="b" * 64)
+    _tamper(
+        "PDSS",
+        "ALTER TABLE materials RENAME TO m0",
+        "CREATE VIEW materials AS SELECT * FROM m0 WHERE 0",
+    )
+    manifest = Manifest.model_validate_json(Subject("PDSS").manifest_path.read_text())
+
+    with pytest.raises(bundle.BundleError, match="views or triggers"):
+        bundle.check_store(subject_dir("PDSS") / "store.db", manifest)
+
+
+def test_unsafe_entry_names_each_case():
+    assert "escapes the bundle root" in bundle.unsafe_entry(zipfile.ZipInfo("../x"))
+    assert "unsafe path" in bundle.unsafe_entry(zipfile.ZipInfo("/x"))
+    assert "unsafe path" in bundle.unsafe_entry(zipfile.ZipInfo("C:x"))
+    link = zipfile.ZipInfo("materials/l")
+    link.external_attr = (stat.S_IFLNK | 0o777) << 16
+    assert "symlink" in bundle.unsafe_entry(link)
+    assert bundle.unsafe_entry(zipfile.ZipInfo("apd/store.db")) is None
+
+
+def test_parse_manifest_rejects_garbage():
+    with pytest.raises(bundle.BundleError, match="manifest.json is invalid"):
+        bundle.parse_manifest(b"{}")

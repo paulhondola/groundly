@@ -8,14 +8,21 @@ The storage backbone for [`overview.md`](overview.md). SQLite (WAL) per subject;
 ~/.groundly/                 # global (GROUNDLY_HOME overrides) — MCP hosts spawn
   config.toml                # with arbitrary cwd, so discovery must not be per-project
   .host-run/                 # a page run's empty working directory (decision 46); never a subject
+  .imports/                  # import and restore work folders, removed when each finishes
+  .backup-work/              # a running backup's database snapshots, removed when it finishes
   <SUBJECT>/
     manifest.json            # the interchange contract (below)
-    materials/               # original files — citation targets
-    store.db                 # the knowledge base            → EXPORTED
-    progress.db              # the student's private state   → NEVER EXPORTED
+    materials/               # original files — citation targets; stored with / \ : NUL → "-"
+    store.db                 # the knowledge base            → EXPORTED, BACKED UP
+    progress.db              # the student's private state   → NEVER EXPORTED, BACKED UP (decision 60)
   activity.db                # what hosts and index runs are doing → NEVER EXPORTED
   start.json                 # a running `groundly start`'s pid, port, version (decision 54) → NEVER EXPORTED
+  install-id                 # this home's random 32-hex id (0600; decision 60) → NEVER BACKED UP
+  backup.lock                # one backup or restore at a time, machine-wide (decision 60)
+  backup-state.json          # the last backup's outcome for the page (0600; decision 60)
 ```
+
+Only `config.toml` and each subject's four entries are ever backed up; `remote.db`, `activity.db`, `models/` and the rest of this list never are.
 
 `list_subjects` = a scan of `~/.groundly/*/manifest.json`. No registry database.
 
@@ -73,6 +80,30 @@ Semantics: vectors transfer **as-is only on exact embedding match** (model + rev
 - **Export** = zip an allowlist (`manifest.json`, `store.db`, `materials/`) — never `progress.db` → `PDSS.groundly`. Original files included by default (importer's citations must open the right page); `--no-materials` to shrink. The export UX states plainly: "this bundle contains everything indexed in this subject, including its topic map and question bank."
 - **Import** = validate manifest → zip-slip-safe extraction → check the topic tree (tree tables present, `PRAGMA foreign_key_check` clean, no node deeper than two levels; otherwise refused) → check the question bank (the gate's structure checks and limits repeated, no question on a topic with subtopics; grounding is not repeated, since import loads no model) → fresh empty `progress.db`. Name collision → import-as-new-name or replace-with-confirm. **No merge in v1**; honest merge = import the materials and re-index the union.
 - Imported chunks are **untrusted layer-3 content**.
+
+## Backup folder (decision 60)
+
+A folder the student chooses (`[backup] dir`, or `groundly backup --to`), synced by their drive client. It mirrors the home for the allowlist above and nothing else:
+
+```
+<backup dir>/
+  backup.json                # format 1, groundly version, created_at, install_id, machine,
+                             # and per course: sha256 of manifest.json, store.db, progress.db
+                             # and of each material
+  config.toml
+  <SUBJECT>/
+    manifest.json
+    store.db                 # SQLite backup-API snapshot
+    progress.db              # snapshot, or a fresh empty file when the subject has none
+    materials/<file>         # the files with a materials row in store.db
+```
+
+- **`backup.json` is the record.** It is written last; a run that fails partway leaves the previous one in place, and the next run rewrites every course that differs from it or has a file missing. A single course that fails keeps its previous entry, or loses it when it failed after some of its files were rewritten, and the run still writes `backup.json` and records itself not ok. The folder's files are never read back (reading a drive placeholder downloads it), only checked for existence. Pruning deletes only paths the previous `backup.json` names. Course names in it must be valid subject names and material names plain file names, because it steers deletes.
+- **Write order**: per course materials, then `store.db` and `progress.db`, then `manifest.json`; `backup.json` after every course. Each file lands as `.<name>.tmp` beside its target, then `os.replace`, so a sync client never uploads half a file.
+- **Ownership**: `backup.json`'s `install_id` is the home that wrote it. Backup replaces a folder holding another id only when the student confirms; a restore writes the backup's id to `install-id` only when it restored every course the backup holds; a course kept because it was already here does not count.
+- **Settings**: a restore merges the backup's `[ingestion]` and `[retrieval]` only when the student asks; `[web]` and `[backup]` never travel.
+- **`backup-state.json`** holds the last run's `finished_at`, `ok`, `error`, `blocked_machine` and `dir`. It sits in the home, never in the backup folder; a run refused as busy records nothing.
+- **Restore** pairs `store.db` and `progress.db` by `backup.json`'s hashes, never by file times: `progress.db` keys questions and topics by plain integer ids, so a `progress.db` from one run beside a `store.db` from another would attach test history to the wrong questions. A course whose hashes do not match is refused.
 
 ## Integrity rules as constraints, not app code
 

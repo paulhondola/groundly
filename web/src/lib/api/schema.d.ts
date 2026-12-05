@@ -38,6 +38,57 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/backup": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Backup Info */
+    get: operations["getBackup"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/backup/run": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Run Backup */
+    post: operations["runBackup"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/backup/settings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Backup Settings */
+    post: operations["setBackupSettings"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/pair": {
     parameters: {
       query?: never;
@@ -100,6 +151,41 @@ export interface paths {
     put?: never;
     /** Revoke All Remote Devices */
     post: operations["revokeAllRemoteDevices"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/restore": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Restore Status */
+    get: operations["getRestore"];
+    put?: never;
+    /** Start Restore */
+    post: operations["startRestore"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/restore/inspect": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Inspect Restore */
+    post: operations["inspectRestore"];
     delete?: never;
     options?: never;
     head?: never;
@@ -545,6 +631,39 @@ export interface components {
       tailscale_enabled: boolean;
     };
     /**
+     * BackupInfoResponse
+     * @description Backup settings and state returned by GET /api/backup.
+     */
+    BackupInfoResponse: {
+      /** Auto */
+      auto: boolean;
+      /** Courses */
+      courses: number;
+      /** Dir */
+      dir: string | null;
+      /** Error */
+      error: string | null;
+      last: components["schemas"]["BackupLast"] | null;
+      /** Running */
+      running: boolean;
+      /** Suggested Dir */
+      suggested_dir: string | null;
+    };
+    /**
+     * BackupLast
+     * @description The outcome of the last backup on this computer, from any process.
+     */
+    BackupLast: {
+      /** Blocked Machine */
+      blocked_machine: string | null;
+      /** Error */
+      error: string | null;
+      /** Finished At */
+      finished_at: string | null;
+      /** Ok */
+      ok: boolean | null;
+    };
+    /**
      * CheckAnswerResponse
      * @description One choice answer graded before submit: whether it is right, the key, and the
      *     question's cited sources. Nothing is recorded.
@@ -556,6 +675,25 @@ export interface components {
       key: number[];
       /** Sources */
       sources: components["schemas"]["SourceItem"][];
+    };
+    /**
+     * CoursePreview
+     * @description One course a restore would bring.
+     */
+    CoursePreview: {
+      /** Bytes */
+      bytes: number;
+      /** Name */
+      name: string;
+      /** Pin Matches */
+      pin_matches: boolean;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "new" | "exists";
+      /** Tests */
+      tests: number | null;
     };
     /**
      * DrawTestResponse
@@ -608,6 +746,22 @@ export interface components {
       materials_bytes: number;
       /** Store Bytes */
       store_bytes: number;
+    };
+    /**
+     * ForeignBackupErrorResponse
+     * @description A refusal; for `foreign_backup`, the other machine's backup the folder holds.
+     */
+    ForeignBackupErrorResponse: {
+      /** Courses */
+      courses?: number | null;
+      /** Created At */
+      created_at?: string | null;
+      /** Detail */
+      detail?: string | null;
+      /** Error */
+      error: string;
+      /** Machine */
+      machine?: string | null;
     };
     /** HTTPValidationError */
     HTTPValidationError: {
@@ -693,6 +847,42 @@ export interface components {
     RemoveQueuedResponse: {
       /** Queue */
       queue: components["schemas"]["RunSnapshot"][];
+    };
+    /**
+     * RestoreInspectResponse
+     * @description What a backup holds, returned by POST /api/restore/inspect.
+     */
+    RestoreInspectResponse: {
+      /** Courses */
+      courses: components["schemas"]["CoursePreview"][];
+      /** Created At */
+      created_at: string;
+      /** Machine */
+      machine: string;
+      /** Problems */
+      problems: string[];
+    };
+    /**
+     * RestoreStatusResponse
+     * @description The page's restore job, returned by GET /api/restore.
+     */
+    RestoreStatusResponse: {
+      /** Current */
+      current: string | null;
+      /** Error */
+      error: string | null;
+      /** Failed */
+      failed: {
+        [key: string]: string;
+      };
+      /** Restored */
+      restored: string[];
+      /** Running */
+      running: boolean;
+      /** Skipped */
+      skipped: {
+        [key: string]: string;
+      };
     };
     /**
      * RevokeAllResponse
@@ -813,6 +1003,17 @@ export interface components {
       pdf: boolean;
       /** Text */
       text: string;
+    };
+    /**
+     * StartedResponse
+     * @description A background backup or restore job has started.
+     */
+    StartedResponse: {
+      /**
+       * Started
+       * @constant
+       */
+      started: true;
     };
     /**
      * StopRunResponse
@@ -1021,6 +1222,220 @@ export interface operations {
       };
       /** @description Service Unavailable */
       503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  getBackup: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BackupInfoResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  runBackup: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          /**
+           * Replace Foreign
+           * @default false
+           */
+          replace_foreign?: boolean;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["StartedResponse"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ForeignBackupErrorResponse"];
+        };
+      };
+      /** @description Content Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unsupported Media Type */
+      415: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  setBackupSettings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          /** Auto */
+          auto: boolean;
+          /** Dir */
+          dir: string | null;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BackupInfoResponse"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Content Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unsupported Media Type */
+      415: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
         headers: {
           [name: string]: unknown;
         };
@@ -1361,6 +1776,207 @@ export interface operations {
       };
       /** @description Service Unavailable */
       503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  getRestore: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RestoreStatusResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  startRestore: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          /** Courses */
+          courses: string[];
+          /**
+           * Replace
+           * @default []
+           */
+          replace?: string[];
+          /**
+           * Restore Config
+           * @default false
+           */
+          restore_config?: boolean;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["StartedResponse"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Content Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unsupported Media Type */
+      415: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  inspectRestore: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          /** Paths */
+          paths: string[];
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RestoreInspectResponse"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Content Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unsupported Media Type */
+      415: {
         headers: {
           [name: string]: unknown;
         };
