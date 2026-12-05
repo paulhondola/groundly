@@ -86,7 +86,7 @@
     {#if info.running}
       <p class="shimmer text-sm" role="status">Backing up…</p>
     {:else if status}
-      <p class={status.bad ? "text-sm text-destructive" : "text-sm text-foreground/85"} role={status.bad ? "alert" : undefined}>
+      <p class={(status.bad ? "text-sm text-destructive" : "text-sm text-foreground/85") + " break-words [overflow-wrap:anywhere]"} role={status.bad ? "alert" : undefined}>
         {status.text}
       </p>
     {/if}
@@ -125,7 +125,7 @@
 
     {#if foreign}
       <div class="flex flex-col gap-2 rounded-lg border border-destructive/40 p-3" role="alert">
-        <p class="text-sm text-foreground">
+        <p class="text-sm break-words [overflow-wrap:anywhere] text-foreground">
           this folder holds a backup from {foreign.machine ?? "another computer"}, {foreign.courses ?? "?"} courses, made {foreign.created_at ? dateTime(foreign.created_at) : "earlier"} — replace it with this computer's {info.courses} courses?
         </p>
         <div class="flex gap-2">
@@ -136,7 +136,7 @@
     {/if}
 
     {#if failure}
-      <p class="text-sm text-destructive" role="alert">{failure}</p>
+      <p class="text-sm break-words [overflow-wrap:anywhere] text-destructive" role="alert">{failure}</p>
     {/if}
 
     <div class="flex gap-2">

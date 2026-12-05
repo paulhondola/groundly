@@ -87,6 +87,9 @@
   });
 </script>
 
+<!-- Outside the empty-state card: the first restored course empties that branch, not the dialog. -->
+<RestoreDialog bind:open={restoreOpen} />
+
 <div class="space-y-8">
   <div class="flex flex-wrap items-end justify-between gap-4">
     <div class="space-y-2">
@@ -130,7 +133,6 @@
         <div>
           <Button onclick={() => (restoreOpen = true)}>Restore from backup</Button>
         </div>
-        <RestoreDialog bind:open={restoreOpen} />
       {/if}
       <p>No subjects yet. Index a folder of course files:</p>
       <CopyField text="groundly index <folder>" class="max-w-md" />

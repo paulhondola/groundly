@@ -119,15 +119,15 @@
         {/if}
 
         {#if failure}
-          <p class="text-sm text-destructive" role="alert">{failure}</p>
+          <p class="text-sm break-words [overflow-wrap:anywhere] text-destructive" role="alert">{failure}</p>
         {/if}
 
         {#if preview && !started}
-          <p class="text-sm text-muted-foreground">
+          <p class="text-sm break-words [overflow-wrap:anywhere] text-muted-foreground">
             Backup from {preview.machine}, made {dateTime(preview.created_at)}
           </p>
           {#each preview.problems as problem (problem)}
-            <p class="text-sm text-destructive">{problem}</p>
+            <p class="text-sm break-words [overflow-wrap:anywhere] text-destructive">{problem}</p>
           {/each}
           <ul class="flex flex-col gap-2" role="list">
             {#each preview.courses as c (c.name)}
@@ -147,7 +147,7 @@
                       {formatBytes(c.bytes)}{c.tests != null ? " · " + c.tests + (c.tests === 1 ? " test" : " tests") : ""}
                     </span>
                     {#if !c.pin_matches}
-                      <span class="block text-xs text-destructive">
+                      <span class="block text-xs break-words [overflow-wrap:anywhere] text-destructive">
                         built with a different embedding model — run `groundly restore` in a terminal to re-embed it
                       </span>
                     {/if}
@@ -161,10 +161,12 @@
             Also restore course settings
           </label>
 
-          {#if confirming}
+          {#if replacing.length > 0}
             <p class="text-sm text-destructive" role="alert">
               Replacing deletes this course's questions and test history on this computer.
             </p>
+          {/if}
+          {#if confirming}
             <div class="flex gap-2">
               <Button variant="destructive" disabled={start.isPending} onclick={restore}>
                 Replace and restore
@@ -191,17 +193,17 @@
           {/if}
           {#if status.data && !status.data.running}
             {#if status.data.error}
-              <p class="text-sm text-destructive" role="alert">{status.data.error}</p>
+              <p class="text-sm break-words [overflow-wrap:anywhere] text-destructive" role="alert">{status.data.error}</p>
             {/if}
             <p class="text-sm text-foreground">
               Restored {status.data.restored.length} {status.data.restored.length === 1 ? "course" : "courses"}.
             </p>
             <ul class="flex flex-col gap-1.5" role="list">
               {#each Object.entries(status.data.skipped) as [name, cause] (name)}
-                <li class="text-sm text-muted-foreground">Skipped {name}: {cause}</li>
+                <li class="text-sm break-words [overflow-wrap:anywhere] text-muted-foreground">Skipped {name}: {cause}</li>
               {/each}
               {#each Object.entries(status.data.failed) as [name, cause] (name)}
-                <li class="text-sm text-destructive">Failed {name}: {cause}</li>
+                <li class="text-sm break-words [overflow-wrap:anywhere] text-destructive">Failed {name}: {cause}</li>
               {/each}
             </ul>
             <div>

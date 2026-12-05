@@ -171,14 +171,14 @@ describe("backup UI", () => {
     const boxes = [...document.querySelectorAll<HTMLInputElement>('li input[type="checkbox"]')];
     expect(boxes.map((b) => b.checked)).toEqual([true, false]);
     expect(button("Restore 1 course")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("Replacing deletes");
     boxes[1]!.click();
     flushSync();
-    button("Restore 2 courses")!.click();
-    await vi.waitFor(() =>
-      expect(document.body.textContent).toContain(
-        "Replacing deletes this course's questions and test history on this computer.",
-      ),
+    expect(document.body.textContent).toContain(
+      "Replacing deletes this course's questions and test history on this computer.",
     );
+    button("Restore 2 courses")!.click();
+    await vi.waitFor(() => expect(button("Replace and restore")).toBeTruthy());
     expect(calls.some((c) => c.path === "/api/restore" && c.method === "POST")).toBe(false);
     button("Replace and restore")!.click();
     await vi.waitFor(() =>
@@ -218,5 +218,44 @@ describe("backup UI", () => {
     routes["GET /api/subjects"] = () => json([]);
     mountIt(SubjectsView);
     await vi.waitFor(() => expect(button("Restore from backup")).toBeTruthy());
+  });
+
+  it("empty page keeps the restore summary open after subjects fill in", async () => {
+    let restored = false;
+    routes["GET /api/subjects"] = () =>
+      json(
+        restored
+          ? [{ subject: "fresh", title: "", has_tree: false, error: null, can_map: true }]
+          : [],
+      );
+    routes["POST /api/restore/inspect"] = () => json(inspected);
+    routes["POST /api/restore"] = () => {
+      restored = true;
+      return json({ started: true }, 202);
+    };
+    routes["GET /api/restore"] = () =>
+      json({
+        running: false,
+        current: null,
+        restored: ["fresh"],
+        skipped: { old: "cause-xyz" },
+        failed: {},
+        error: null,
+      });
+    mountIt(SubjectsView);
+    await vi.waitFor(() => expect(button("Restore from backup")).toBeTruthy());
+    button("Restore from backup")!.click();
+    await vi.waitFor(() => expect(document.querySelector("textarea")).not.toBeNull());
+    const area = document.querySelector("textarea")!;
+    area.value = "/b";
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+    button("Read")!.click();
+    await vi.waitFor(() => expect(button("Restore 1 course")).toBeTruthy());
+    button("Restore 1 course")!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Skipped old: cause-xyz"));
+    await vi.waitFor(() => expect(container.textContent).not.toContain("No subjects yet"));
+    expect(document.body.textContent).toContain("Restored 1 course.");
+    expect(document.body.textContent).toContain("Skipped old: cause-xyz");
   });
 });
