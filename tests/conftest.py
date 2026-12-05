@@ -2,19 +2,60 @@
 fixtures defined here for every test module in this directory — test modules
 request them by parameter name, they never import from this file."""
 
+import hashlib
+import os
 from pathlib import Path
 
 import pytest
 
 from groundly.core import store
-from groundly.core.manifest import EMBEDDING_DIM
+from groundly.core.manifest import EMBEDDING_DIM, sync_counts
 from groundly.core.paths import subject_dir
+from groundly.core.store import SubjectStore
 from groundly.core.subject import Subject
 
 
 def init_subject(name: str) -> tuple[Path, bool]:
     subject = Subject(name)
     return subject.root_dir, subject.initialize()
+
+
+def seed_course(name, filename="lec.pdf", content=b"lecture bytes", sha256=None, n_chunks=2):
+    """An initialized course with one indexed material. Its row carries the content's real
+    sha256 unless one is given."""
+    from groundly.ingestion.extract import ChunkData
+
+    init_subject(name)
+    sdir = subject_dir(name)
+    (sdir / "materials" / filename).write_bytes(content)
+    chunks = [
+        ChunkData(f"deadlock needs mutual exclusion {i}", "Intro > Motivation", i + 1, 10)
+        for i in range(n_chunks)
+    ]
+    dense = [[0.1] * EMBEDDING_DIM for _ in chunks]
+    sparse = [{1: 0.5} for _ in chunks]
+    sha256 = sha256 or hashlib.sha256(content).hexdigest()
+    SubjectStore(sdir / "store.db").add_indexed(filename, sha256, 3, chunks, zip(dense, sparse))
+    conn = store.connect(sdir / "store.db")
+    try:
+        sync_counts(conn, sdir / "manifest.json")
+    finally:
+        conn.close()
+
+
+@pytest.fixture
+def two_homes(monkeypatch, tmp_path):
+    """Two Groundly homes, A and B, with A active. `use(home)` switches between them."""
+    homes = tmp_path / "home_a", tmp_path / "home_b"
+    for h in homes:
+        h.mkdir()
+    monkeypatch.setenv("GROUNDLY_HOME", str(homes[0]))
+    return homes
+
+
+def use(home: Path) -> Path:
+    os.environ["GROUNDLY_HOME"] = str(home)
+    return home
 
 
 class StubEmbedder:
