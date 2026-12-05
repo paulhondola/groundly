@@ -6,6 +6,8 @@
   import Layers from "@lucide/svelte/icons/layers";
   import Search from "@lucide/svelte/icons/search";
   import X from "@lucide/svelte/icons/x";
+  import { authStore } from "../auth.svelte";
+  import RestoreDialog from "../components/RestoreDialog.svelte";
   import { useActivity } from "../activity.svelte";
   import { apiClient, pageURL, unwrap } from "../api/client";
   import { queryKeys } from "../api/queries";
@@ -26,6 +28,7 @@
   const activity = useActivity();
 
   let filter = $state("");
+  let restoreOpen = $state(false);
   let seenActivity: string | undefined;
 
   const subjects = $derived(subjectsQuery.data ?? []);
@@ -84,6 +87,9 @@
   });
 </script>
 
+<!-- Outside the empty-state card: the first restored course empties that branch, not the dialog. -->
+<RestoreDialog bind:open={restoreOpen} />
+
 <div class="space-y-8">
   <div class="flex flex-wrap items-end justify-between gap-4">
     <div class="space-y-2">
@@ -123,6 +129,11 @@
     </Card>
   {:else if subjects.length === 0}
     <Card class="space-y-3 p-6 text-sm text-muted-foreground">
+      {#if authStore.access === "loopback"}
+        <div>
+          <Button onclick={() => (restoreOpen = true)}>Restore from backup</Button>
+        </div>
+      {/if}
       <p>No subjects yet. Index a folder of course files:</p>
       <CopyField text="groundly index <folder>" class="max-w-md" />
     </Card>

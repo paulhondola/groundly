@@ -8,6 +8,7 @@
   import Monitor from "@lucide/svelte/icons/monitor";
   import Moon from "@lucide/svelte/icons/moon";
   import Sun from "@lucide/svelte/icons/sun";
+  import BackupButton from "./lib/components/BackupButton.svelte";
   import Brand from "./lib/components/Brand.svelte";
   import DevicesButton from "./lib/components/DevicesButton.svelte";
   import StatusPill from "./lib/components/StatusPill.svelte";
@@ -49,6 +50,8 @@
       (authStore.tailscaleEnabled || authStore.pairedDevices > 0),
   );
 
+  const showBackup = $derived(authStore.ready && authStore.paired && authStore.access === "loopback");
+
   const NEXT_THEME: Record<ThemeMode, ThemeMode> = { system: "dark", dark: "light", light: "system" };
   const THEME_WORDS: Record<ThemeMode, string> = { system: "system", dark: "dark", light: "light" };
 </script>
@@ -89,6 +92,9 @@
         <div class="flex shrink-0 items-center gap-2">
           {#if authStore.ready && authStore.paired}
             <StatusPill />
+          {/if}
+          {#if showBackup}
+            <BackupButton />
           {/if}
           {#if showDevices}
             <DevicesButton />

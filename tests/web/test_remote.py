@@ -967,3 +967,34 @@ def test_a_paired_phone_may_read_activity_and_an_unpaired_one_may_not(monkeypatc
         token = runtime.pairing_url.split("#", 1)[1]
         assert phone.post("/api/pair", json={"token": token}, headers=ts_origin).status_code == 200
         assert phone.get("/api/activity").json() == {"hosts": [], "indexing": [], "recent": []}
+
+
+@pytest.mark.parametrize(
+    "method, path",
+    [
+        ("GET", "/api/backup"),
+        ("POST", "/api/backup/settings"),
+        ("POST", "/api/backup/run"),
+        ("POST", "/api/restore/inspect"),
+        ("POST", "/api/restore"),
+        ("GET", "/api/restore"),
+    ],
+)
+def test_backup_and_restore_routes_are_404_on_tailscale(monkeypatch, tmp_path, method, path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    ts_info = TailscaleInfo(ipv4="100.101.102.103", dns_name="macbook.tail1234.ts.net")
+    runtime = RemoteRuntime(ts_info, 8765)
+    app = create_app(remote=runtime)
+    ts_origin = {"Origin": "http://macbook.tail1234.ts.net:8765"}
+
+    with TestClient(
+        _socket_wrapper(app, ts_info.ipv4, "100.64.0.10"),
+        base_url="http://macbook.tail1234.ts.net:8765",
+    ) as phone:
+        token = runtime.pairing_url.split("#", 1)[1]
+        assert phone.post("/api/pair", json={"token": token}, headers=ts_origin).status_code == 200
+        r = phone.request(method, path, json={}, headers=ts_origin)
+        assert r.status_code == 404
+        assert r.json() == {"error": "not_found", "detail": "backup is local only"}

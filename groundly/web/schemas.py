@@ -1,5 +1,6 @@
 """Strict Pydantic v2 request and response schemas for Groundly's local web API."""
 
+import os
 import re
 from typing import Annotated, Any, Literal
 
@@ -442,3 +443,111 @@ class RevokeAllResponse(BaseModel):
     """Revoked device count returned by POST /api/remote/revoke-all."""
 
     revoked: int
+
+
+class BackupLast(BaseModel):
+    """The outcome of the last backup on this computer, from any process."""
+
+    finished_at: str | None
+    ok: bool | None
+    error: str | None
+    blocked_machine: str | None
+
+
+class BackupInfoResponse(BaseModel):
+    """Backup settings and state returned by GET /api/backup."""
+
+    dir: str | None
+    auto: bool
+    suggested_dir: str | None
+    courses: int
+    running: bool
+    error: str | None  # why this page's last backup could not start, when no run recorded it
+    last: BackupLast | None
+
+
+class BackupSettingsRequest(BaseModel):
+    """Strict request body for POST /api/backup/settings."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    dir: str | None = Field(max_length=4096)
+    auto: bool
+
+
+class RunBackupRequest(BaseModel):
+    """Strict request body for POST /api/backup/run."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    replace_foreign: bool = False
+
+
+class StartedResponse(BaseModel):
+    """A background backup or restore job has started."""
+
+    started: Literal[True]
+
+
+class ForeignBackupErrorResponse(ErrorResponse):
+    """A refusal; for `foreign_backup`, the other machine's backup the folder holds."""
+
+    machine: str | None = None
+    courses: int | None = None
+    created_at: str | None = None
+
+
+def _absolute(path: str) -> str:
+    if not os.path.isabs(path):
+        raise ValueError("a backup path must be absolute")
+    return path
+
+
+class RestoreInspectRequest(BaseModel):
+    """Strict request body for POST /api/restore/inspect: one folder or every zip part."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    paths: list[Annotated[str, Field(max_length=4096), AfterValidator(_absolute)]] = Field(
+        min_length=1, max_length=20
+    )
+
+
+class CoursePreview(BaseModel):
+    """One course a restore would bring."""
+
+    name: str
+    status: Literal["new", "exists"]
+    bytes: int
+    tests: int | None
+    pin_matches: bool
+
+
+class RestoreInspectResponse(BaseModel):
+    """What a backup holds, returned by POST /api/restore/inspect."""
+
+    machine: str
+    created_at: str
+    courses: list[CoursePreview]
+    problems: list[str]
+
+
+class StartRestoreRequest(BaseModel):
+    """Strict request body for POST /api/restore."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    courses: list[str]
+    replace: list[str] = []
+    restore_config: bool = False
+
+
+class RestoreStatusResponse(BaseModel):
+    """The page's restore job, returned by GET /api/restore."""
+
+    running: bool
+    current: str | None
+    restored: list[str]
+    skipped: dict[str, str]
+    failed: dict[str, str]
+    error: str | None  # why the restore as a whole could not run

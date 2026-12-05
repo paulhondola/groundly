@@ -9,7 +9,7 @@ import stat
 import zipfile
 from collections.abc import Callable
 from contextlib import closing
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import sqlite_vec
 from pydantic import ValidationError
@@ -29,7 +29,25 @@ _REEMBED_BATCH = 32
 _MANIFEST_MAX_BYTES = 1024 * 1024  # 1 MB; a real manifest is ~600 bytes
 _BUNDLE_MAX_BYTES = 20 * 1024**3  # 20 GiB declared uncompressed total
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
-_UNSAFE_FILENAME_CHARS = re.compile(r"[/\\\x00]")  # backslash separates paths on Windows
+# backslash separates paths on Windows, and a colon names a drive there (`C:x` joins to C:)
+_UNSAFE_FILENAME_CHARS = re.compile(r"[/\\\x00:]")
+
+
+def plain_file_name(name: object) -> bool:
+    """One path component on every platform: joined to a folder, it stays inside it."""
+    return (
+        isinstance(name, str)
+        and name not in ("", ".", "..")
+        and not _UNSAFE_FILENAME_CHARS.search(name)
+        and PureWindowsPath(name).name == name
+        and PurePosixPath(name).name == name
+    )
+
+
+def safe_file_name(name: str) -> str:
+    """The name indexing stores a material under: unsafe characters become "-", so every
+    stored name passes plain_file_name and backup, restore and import accept it."""
+    return _UNSAFE_FILENAME_CHARS.sub("-", name)
 
 
 class BundleError(RuntimeError):
@@ -86,7 +104,11 @@ def read_manifest(zf: zipfile.ZipFile) -> Manifest:
             f"bundle manifest.json declares {info.file_size} bytes — too large for a "
             "groundly manifest, rejected"
         )
-    raw = zf.read("manifest.json")
+    return parse_manifest(zf.read("manifest.json"))
+
+
+def parse_manifest(raw: bytes) -> Manifest:
+    """Validate manifest bytes (already size-checked by the caller)."""
     try:
         manifest = Manifest.model_validate_json(raw)
     except ValidationError as exc:
@@ -101,19 +123,27 @@ def read_manifest(zf: zipfile.ZipFile) -> Manifest:
     return manifest
 
 
+def unsafe_entry(info: zipfile.ZipInfo) -> str | None:
+    """Why this entry's path must not be extracted, or None when it is safe."""
+    name = info.filename
+    posix = PurePosixPath(name)
+    if posix.is_absolute() or "\\" in name or (len(name) > 1 and name[1] == ":"):
+        return f"bundle entry {name!r} is an unsafe path — rejected"
+    if ".." in posix.parts:
+        return f"bundle entry {name!r} escapes the bundle root — rejected"
+    if stat.S_ISLNK(info.external_attr >> 16):
+        return f"bundle entry {name!r} is a symlink — rejected"
+    return None
+
+
 def validate_entries(zf: zipfile.ZipFile) -> None:
     """Zip-slip gate: reject, never sanitize. Also blocks anything outside the
     export allowlist, so a smuggled non-allowlisted file cannot be extracted."""
     total_size = 0
     for info in zf.infolist():
         name = info.filename
-        posix = PurePosixPath(name)
-        if posix.is_absolute() or "\\" in name or (len(name) > 1 and name[1] == ":"):
-            raise BundleError(f"bundle entry {name!r} is an unsafe path — rejected")
-        if ".." in posix.parts:
-            raise BundleError(f"bundle entry {name!r} escapes the bundle root — rejected")
-        if stat.S_ISLNK(info.external_attr >> 16):
-            raise BundleError(f"bundle entry {name!r} is a symlink — rejected")
+        if reason := unsafe_entry(info):
+            raise BundleError(reason)
         if name not in _ALLOWED_TOP and not name.startswith(_ALLOWED_PREFIXES):
             raise BundleError(f"bundle entry {name!r} is outside the export allowlist — rejected")
         total_size += info.file_size
@@ -136,6 +166,15 @@ def extract_bundle(bundle_path: Path, dest_dir: Path, on_file: OnFile | None = N
             if on_file:
                 on_file(info.filename)
     return manifest
+
+
+def check_store(store_db_path: Path, manifest: Manifest) -> None:
+    """The per-course checks, shape first: every later check reads tables, and a
+    hostile view runs when it is read."""
+    check_store_shape(store_db_path)
+    check_counts(store_db_path, manifest)
+    check_tree(store_db_path)
+    check_questions(store_db_path)
 
 
 def check_counts(store_db_path: Path, manifest: Manifest) -> None:
@@ -207,7 +246,7 @@ def check_store_shape(store_db_path: Path) -> None:
 
 def _material_problem(row) -> str | None:
     name = row["filename"]
-    if not isinstance(name, str) or name in ("", ".", "..") or _UNSAFE_FILENAME_CHARS.search(name):
+    if not plain_file_name(name):
         return "an unsafe filename"
     if not isinstance(row["sha256"], str) or not _SHA256_HEX.fullmatch(row["sha256"]):
         return "a sha256 that is not 64 hex digits"

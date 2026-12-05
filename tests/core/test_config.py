@@ -1,8 +1,11 @@
 """groundly/core/config.py: settings + the config-set writer."""
 
+from pathlib import Path
+
 import pytest
 
 from groundly.core.config import (
+    BackupSettings,
     ConfigKeyError,
     Settings,
     config_path,
@@ -156,3 +159,37 @@ def test_unknown_section_lists_web(home):
     with pytest.raises(ConfigKeyError) as exc:
         set_key("nope.field", "x")
     assert "web" in str(exc.value)
+
+
+def test_backup_settings_default_off(home):
+    assert load_settings().backup == BackupSettings(dir=None, auto=False)
+
+
+def test_backup_dir_expands_tilde_and_refuses_relative(home):
+    set_key("backup.dir", "~/My Drive/Groundly")
+    assert load_settings().backup.dir == str(Path.home() / "My Drive" / "Groundly")
+    with pytest.raises(ConfigKeyError, match="backup folder must be an absolute path"):
+        set_key("backup.dir", "rel/dir")
+
+
+def test_backup_dir_with_quotes_and_backslash_round_trips(home):
+    set_key("backup.dir", '/tmp/a "b" \\c')
+    assert load_settings().backup.dir == '/tmp/a "b" \\c'
+
+
+def test_backup_auto_set_and_rendered(home):
+    set_key("backup.auto", "true")
+    assert "auto = true" in config_path().read_text()
+
+
+def test_backup_dir_none_clears(home):
+    set_key("backup.dir", "/tmp/x")
+    set_key("backup.dir", "none")
+    assert load_settings().backup.dir is None
+
+
+def test_a_backup_dir_with_control_characters_round_trips(home):
+    folder = '/Volumes/d\x7fr\x01"\\ive/Groundly'
+    set_key("backup.dir", folder)
+    assert load_settings().backup.dir == folder
+    assert [p.name for p in home.iterdir()] == ["config.toml"]  # no tmp file left

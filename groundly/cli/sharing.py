@@ -108,11 +108,7 @@ def import_(
                 status.update(Text(f"extracting {_visible(fname)}…"))
 
             manifest = bundle.extract_bundle(bundle_path, tmp_dir, on_file=on_file)
-            # First: every later check reads tables, and a hostile view runs when it is read.
-            bundle.check_store_shape(tmp_dir / "store.db")
-            bundle.check_counts(tmp_dir / "store.db", manifest)
-            bundle.check_tree(tmp_dir / "store.db")
-            bundle.check_questions(tmp_dir / "store.db")
+            bundle.check_store(tmp_dir / "store.db", manifest)
 
             if manifest.embedding != Embedding():
                 if not yes:

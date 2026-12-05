@@ -568,3 +568,18 @@ def test_run_closes_the_extractor_it_created(
         [course / "notes.txt"]
     )
     assert injected not in closed
+
+
+def test_a_name_with_a_colon_or_backslash_is_stored_safely(
+    subject, course, stub_embedder, stub_extractor
+):
+    # Finder stores a typed "/" as ":"; ":" names a drive on Windows and "\\" separates paths
+    subj = Subject(subject)
+    pipe = IngestionPipeline(subject=subj, extractor=stub_extractor(), embedder=stub_embedder())
+    (course / "Week 1: Intro.txt").write_text("intro notes\n")
+    (course / "a\\b.txt").write_text("other notes\n")
+    results = pipe.run([course / "Week 1: Intro.txt", course / "a\\b.txt"])
+
+    assert [r.status for r in results] == [Status.INDEXED] * 2
+    stored = sorted(p.name for p in subj.materials_dir.iterdir())
+    assert stored == ["Week 1- Intro.txt", "a-b.txt"]
