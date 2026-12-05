@@ -366,6 +366,12 @@ def restore(
     return result
 
 
+def _read_flags() -> int:
+    """Binary (Windows opens text-mode descriptors by default) and never through a final
+    symlink."""
+    return os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+
+
 def _copy_in(root: Path, rel: str, out: Path) -> None:
     """Copy root/rel to out, refusing a symlink anywhere below root: the source may sit open
     for minutes between inspect and restore, and a link swapped in meanwhile would point the
@@ -375,7 +381,7 @@ def _copy_in(root: Path, rel: str, out: Path) -> None:
         path = path / part
         if path.is_symlink():
             raise BackupError(f"{path} is a symlink — a backup holds none, rejected")
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    fd = os.open(path, _read_flags())
     with os.fdopen(fd, "rb") as src, open(out, "wb") as dst:
         shutil.copyfileobj(src, dst)
 
@@ -485,7 +491,7 @@ def _restore_config(path: Path) -> str | None:
     [web] and [backup] always stay this machine's. Returns the dropped fields, if any."""
     if path.is_symlink():
         raise ValueError(f"{path} is a symlink — rejected")
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    fd = os.open(path, _read_flags())
     with os.fdopen(fd, "rb") as f:
         text = f.read(_CONFIG_MAX_BYTES + 1)
     if len(text) > _CONFIG_MAX_BYTES:

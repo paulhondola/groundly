@@ -5,6 +5,7 @@ with run_backup in home A, then restored into home B."""
 import errno
 import hashlib
 import json
+import os
 import shutil
 import sqlite3
 import stat
@@ -787,3 +788,24 @@ def test_a_material_name_escaping_the_course_is_never_joined(two_homes, tmp_path
     assert result.failed["apd"].startswith("1 course files missing or changed")
     assert not any("escape" in s or "escape" in d for s, d in copied)
     assert not (home_b / "apd").exists()
+
+
+def test_restore_opens_sources_in_binary_mode(two_homes, tmp_path, monkeypatch):
+    # Windows descriptors default to text mode, which rewrites CRLF and stops at 0x1A.
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    use(home_b)
+    monkeypatch.setattr(os, "O_BINARY", 0x40000000, raising=False)
+    seen, real_open = [], os.open
+
+    def spy(path, flags, *args, **kw):
+        if str(path).startswith(str(dest)):
+            seen.append(flags)
+        return real_open(path, flags & ~0x40000000, *args, **kw)
+
+    monkeypatch.setattr(os, "open", spy)
+    result = _restore([dest])
+
+    assert result.restored == ["apd", "gac"]
+    assert seen and all(f & 0x40000000 for f in seen)
