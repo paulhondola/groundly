@@ -307,9 +307,10 @@ def restore(
 ) -> RestoreResult:
     """Restore the named courses, each whole or not at all. An existing course is replaced
     only when named in `replace`. Config's [ingestion] and [retrieval] are merged only when
-    `restore_config` asks. The source's install id is adopted only when every course it
-    holds is here afterwards, so this home's next backup never prunes the only copy of a
-    course that did not come back. `on_course(name, step)` reports progress."""
+    `restore_config` asks. The source's install id is adopted only when this run restored
+    every course it holds; otherwise this home's next backup to that folder must be
+    confirmed, so it never prunes a course that did not come back or overwrites one this
+    home kept. `on_course(name, step)` reports progress."""
     result = RestoreResult()
     with machine_lock():
         imports = groundly_home() / ".imports"
@@ -353,7 +354,7 @@ def restore(
                 # an interrupt mid-place may leave the original under work: keep it there
                 if not stranded and (placed or not (work / "replaced").exists()):
                     shutil.rmtree(work, ignore_errors=True)
-        if all(_here(n) == "exists" for n in source.index.courses):
+        if set(source.index.courses) <= set(result.restored):
             adopt_install_id(source.index.install_id)
         config = source.root / "config.toml"
         if restore_config and config.is_file():

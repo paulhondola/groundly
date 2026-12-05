@@ -44,6 +44,12 @@ def plain_file_name(name: object) -> bool:
     )
 
 
+def safe_file_name(name: str) -> str:
+    """The name indexing stores a material under: unsafe characters become "-", so every
+    stored name passes plain_file_name and backup, restore and import accept it."""
+    return _UNSAFE_FILENAME_CHARS.sub("-", name)
+
+
 class BundleError(RuntimeError):
     """Every failure names its specific cause; the CLI maps this to _fail."""
 

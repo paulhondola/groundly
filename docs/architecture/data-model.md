@@ -12,7 +12,7 @@ The storage backbone for [`overview.md`](overview.md). SQLite (WAL) per subject;
   .backup-work/              # a running backup's database snapshots, removed when it finishes
   <SUBJECT>/
     manifest.json            # the interchange contract (below)
-    materials/               # original files — citation targets
+    materials/               # original files — citation targets; stored with / \ : NUL → "-"
     store.db                 # the knowledge base            → EXPORTED, BACKED UP
     progress.db              # the student's private state   → NEVER EXPORTED, BACKED UP (decision 60)
   activity.db                # what hosts and index runs are doing → NEVER EXPORTED
@@ -98,7 +98,7 @@ A folder the student chooses (`[backup] dir`, or `groundly backup --to`), synced
 
 - **`backup.json` is the record.** It is written last; a run that fails partway leaves the previous one in place, and the next run rewrites every course that differs from it or has a file missing. A single course that fails keeps its previous entry, or loses it when it failed after some of its files were rewritten, and the run still writes `backup.json` and records itself not ok. The folder's files are never read back (reading a drive placeholder downloads it), only checked for existence. Pruning deletes only paths the previous `backup.json` names. Course names in it must be valid subject names and material names plain file names, because it steers deletes.
 - **Write order**: per course materials, then `store.db` and `progress.db`, then `manifest.json`; `backup.json` after every course. Each file lands as `.<name>.tmp` beside its target, then `os.replace`, so a sync client never uploads half a file.
-- **Ownership**: `backup.json`'s `install_id` is the home that wrote it. Backup replaces a folder holding another id only when the student confirms; a restore writes the backup's id to `install-id` only when every course the backup holds is in this home afterwards.
+- **Ownership**: `backup.json`'s `install_id` is the home that wrote it. Backup replaces a folder holding another id only when the student confirms; a restore writes the backup's id to `install-id` only when it restored every course the backup holds; a course kept because it was already here does not count.
 - **Settings**: a restore merges the backup's `[ingestion]` and `[retrieval]` only when the student asks; `[web]` and `[backup]` never travel.
 - **`backup-state.json`** holds the last run's `finished_at`, `ok`, `error`, `blocked_machine` and `dir`. It sits in the home, never in the backup folder; a run refused as busy records nothing.
 - **Restore** pairs `store.db` and `progress.db` by `backup.json`'s hashes, never by file times: `progress.db` keys questions and topics by plain integer ids, so a `progress.db` from one run beside a `store.db` from another would attach test history to the wrong questions. A course whose hashes do not match is refused.

@@ -454,7 +454,7 @@ def test_config_merged_only_when_asked_even_on_a_fresh_home(two_homes, tmp_path)
     assert load_settings().retrieval.top_k == 12
 
 
-def test_restore_adopts_install_id_only_when_every_course_is_here(two_homes, tmp_path):
+def test_restore_adopts_install_id_only_when_it_brought_back_every_course(two_homes, tmp_path):
     home_a, home_b = two_homes
     dest = tmp_path / "bk"
     index = _backup(home_a, dest)
@@ -470,7 +470,15 @@ def test_restore_adopts_install_id_only_when_every_course_is_here(two_homes, tmp
         run_backup(dest)
     assert read_index(dest).install_id == index.install_id
 
-    _restore([dest], courses=["gac"])
+    # apd is here but this run kept it: the next backup must ask before overwriting
+    # the backup's copy of apd with this home's
+    assert _restore([dest], courses=["gac"]).restored == ["gac"]
+    assert backup.install_id() == own
+    with pytest.raises(backup.ForeignBackupError):
+        run_backup(dest)
+
+    result = _restore([dest], courses=["apd", "gac"], replace={"apd", "gac"})
+    assert result.restored == ["apd", "gac"]
     assert backup.install_id() == index.install_id
 
 
