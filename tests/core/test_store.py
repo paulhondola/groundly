@@ -889,6 +889,21 @@ def test_a_version_3_store_with_null_sparse_rows_drops_them_on_upgrade(db, tmp_p
         conn.close()
 
 
+def test_an_integrity_error_during_upgrade_raises_schema_upgrade_error(
+    db, tmp_path, two_materials, monkeypatch
+):
+    db.close()
+    path = tmp_path / "store.db"
+    _downgrade_to_v3(path)
+    monkeypatch.setattr(
+        store,
+        "_upgrade",
+        lambda _conn: (_ for _ in ()).throw(sqlite3.IntegrityError("constraint failed")),
+    )
+    with pytest.raises(store.SchemaUpgradeError, match="could not be upgraded"):
+        store.connect(path)
+
+
 # --- writers re-check under the write lock --------------------------------------------
 
 

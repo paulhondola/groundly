@@ -73,17 +73,34 @@ def install(
     """Download the bge-m3 embedding model and the bge-reranker-v2-m3 cross-encoder
     into the local Hugging Face cache; on Apple Silicon, also convert weights for MLX."""
     from groundly.llm import embeddings
-    from groundly.llm.convert import ensure_converted, ensure_reranker_converted
+    from groundly.llm.convert import (
+        converted_dir,
+        ensure_converted,
+        ensure_reranker_converted,
+        reranker_converted_dir,
+    )
     from groundly.llm.mlx_xlmr import mlx_available
 
     names = " and ".join(model for model, _ in _models())
-    if not force and all(embeddings.cached_snapshot(m, r) for m, r in _models()):
+    snapshots = [
+        (model, revision, embeddings.cached_snapshot(model, revision))
+        for model, revision in _models()
+    ]
+    all_cached = all(snap is not None for _, _, snap in snapshots)
+    needs_convert = mlx_available() and not (
+        converted_dir().is_dir() and reranker_converted_dir().is_dir()
+    )
+    if not force and all_cached and not needs_convert:
         console.print(f"{names} already cached — Nothing to do (use --force to re-verify)")
         return
 
     try:
-        for model, revision in _models():
-            snapshot = embeddings.ensure_downloaded(model, revision, force=force)
+        for model, revision, cached in snapshots:
+            snapshot = (
+                cached
+                if not force and cached is not None
+                else embeddings.ensure_downloaded(model, revision, force=force)
+            )
             if mlx_available():
                 if model == embeddings.EMBEDDING_MODEL:
                     ensure_converted(snapshot, revision)

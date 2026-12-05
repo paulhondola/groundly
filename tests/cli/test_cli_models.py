@@ -103,6 +103,29 @@ def test_models_install_does_not_convert_without_mlx(monkeypatch):
     assert calls == []
 
 
+def test_models_install_converts_missing_mlx_weights_without_redownloading_cached_snapshots(
+    home, monkeypatch
+):
+    from groundly.llm import convert, mlx_xlmr
+
+    calls = []
+    monkeypatch.setattr(embeddings, "cached_snapshot", lambda *a: Path("/snap"))
+    monkeypatch.setattr(
+        embeddings,
+        "ensure_downloaded",
+        lambda *a, force=False: (_ for _ in ()).throw(AssertionError("must not redownload")),
+    )
+    monkeypatch.setattr(mlx_xlmr, "mlx_available", lambda: True)
+    convert.converted_dir().mkdir(parents=True)
+    monkeypatch.setattr(convert, "ensure_converted", lambda *a: calls.append(("emb", *a)))
+    monkeypatch.setattr(convert, "ensure_reranker_converted", lambda *a: calls.append(("rer", *a)))
+
+    result = runner.invoke(app, ["models", "install"])
+    assert result.exit_code == 0, result.output
+    assert "ready" in result.output
+    assert [c[:2] for c in calls] == [("emb", Path("/snap")), ("rer", Path("/snap"))]
+
+
 def test_models_install_force_downloads_even_if_cached(monkeypatch):
     monkeypatch.setattr(embeddings, "cached_snapshot", lambda *a: Path("/fake/cached"))
     calls = []
