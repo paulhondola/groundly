@@ -2,10 +2,11 @@
 
 The folder mirrors Groundly's home for a fixed allowlist: per course manifest.json, store.db,
 progress.db and the indexed materials, plus config.toml. backup.json indexes it by sha256 and
-is written last, so a folder whose index lags its files is mended by the next run. Every file
-lands as `.<name>.tmp` beside its target, then os.replace. Files in the folder are never read
-to compare (reading a drive placeholder downloads it): the previous index is the only record
-of what is there, and pruning deletes only paths it names.
+is written last: a run that fails partway leaves the previous index in place, and the next
+run rewrites every course that differs from it or has a file missing from the folder. Every
+file lands as `.<name>.tmp` beside its target, then os.replace. Files in the folder are never
+read (reading a drive placeholder downloads it), only checked for existence: the previous
+index is the record of their contents, and pruning deletes only paths it names.
 """
 
 import hashlib
@@ -16,7 +17,7 @@ import secrets
 import shutil
 import socket
 import sqlite3
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -250,6 +251,27 @@ def _snapshot(conn: sqlite3.Connection, out: Path) -> None:
         conn.backup(copy)
 
 
+def _case_renames(folder: Path, old: Iterable[str], new: Iterable[str]) -> dict[str, str]:
+    """Give entries whose names changed only by case their new name, where the filesystem
+    holds both names as one entry (case-insensitive: APFS, Windows, drive mounts). Without
+    this, pruning the old name would delete the new one. Returns {new name: old name}."""
+    gone = {n.casefold(): n for n in old}
+    renamed = {}
+    for name in new:
+        was = gone.get(name.casefold())
+        if was and was != name and _same_entry(folder / was, folder / name):
+            os.rename(folder / was, folder / name)
+            renamed[name] = was
+    return renamed
+
+
+def _same_entry(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
 def _back_up_course(
     subj: Subject, work: Path, dest: Path, prev: CourseIndex | None
 ) -> CourseIndex | None:
@@ -270,20 +292,25 @@ def _back_up_course(
         progress=_sha256(work / "progress.db"),
         materials={name: rows[name] for name in files if name in rows},
     )
-    if prev and (prev.manifest, prev.store, prev.progress) == (
+    out = dest / subj.name
+    needed = [out / "manifest.json", out / "store.db", out / "progress.db"]
+    needed += [out / "materials" / name for name in index.materials]
+    unchanged = prev and (prev.manifest, prev.store, prev.progress) == (
         index.manifest,
         index.store,
         index.progress,
-    ):
+    )
+    if unchanged and all(p.exists() for p in needed):
         return None
 
-    out = dest / subj.name
     (out / "materials").mkdir(parents=True, exist_ok=True)
+    before = prev.materials if prev else {}
+    renamed = _case_renames(out / "materials", before, index.materials)
     for name, sha in index.materials.items():
         target = out / "materials" / name
-        if prev is None or prev.materials.get(name) != sha or not target.exists():
+        if before.get(renamed.get(name, name)) != sha or not target.exists():
             _put(target, src=files[name])
-    for name in (prev.materials if prev else {}).keys() - index.materials.keys():
+    for name in before.keys() - index.materials.keys() - set(renamed.values()):
         (out / "materials" / name).unlink(missing_ok=True)
     _put(out / "store.db", src=work / "store.db")
     _put(out / "progress.db", src=work / "progress.db")
@@ -314,20 +341,24 @@ def _write_backup(
     result, courses = BackupResult(), {}
     work = groundly_home() / ".backup-work"
     shutil.rmtree(work, ignore_errors=True)
+    local = discover_subjects()
+    renamed = _case_renames(dest, before, local)
     try:
-        for name in discover_subjects():
+        for name in local:
             if on_course:
                 on_course(name)
+            prev = before.get(renamed.get(name, name))
             try:
-                index = _back_up_course(Subject(name), work / name, dest, before.get(name))
+                index = _back_up_course(Subject(name), work / name, dest, prev)
             except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
                 raise BackupError(f"course {name} could not be backed up: {exc}") from exc
-            courses[name] = index or before[name]
+            assert index or prev  # None means it matched prev
+            courses[name] = index or prev
             (result.written if index else result.unchanged).append(name)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
-    for name in sorted(before.keys() - courses.keys()):
+    for name in sorted(before.keys() - courses.keys() - set(renamed.values())):
         _prune_course(dest / name, before[name])
         result.removed.append(name)
     if config_path().exists():

@@ -105,6 +105,62 @@ def test_progress_change_rewrites_course(home, tmp_path):
     assert read_index(dest).courses["apd"].progress == _sha(dest / "apd" / "progress.db")
 
 
+def _assert_index_matches_files(dest):
+    index = read_index(dest)
+    expected = ["backup.json", "config.toml"]
+    for name, course in index.courses.items():
+        expected += [f"{name}/{f}" for f in ("manifest.json", "progress.db", "store.db")]
+        expected += [f"{name}/materials/{m}" for m in course.materials]
+        for m, sha in course.materials.items():
+            assert _sha(dest / name / "materials" / m) == sha
+    assert _files(dest) == sorted(expected)
+
+
+def test_course_renamed_by_case_only_stays_backed_up(home, tmp_path):
+    seed_course("APD")
+    dest = tmp_path / "bk"
+    run_backup(dest)
+    os.rename(subject_dir("APD"), home / "apd-tmp")
+    os.rename(home / "apd-tmp", home / "apd")
+
+    run_backup(dest)
+
+    assert set(read_index(dest).courses) == {"apd"}
+    _assert_index_matches_files(dest)
+
+
+def test_material_renamed_by_case_only_stays_backed_up(home, tmp_path):
+    seed_course("apd", filename="Lec.pdf")
+    dest = tmp_path / "bk"
+    run_backup(dest)
+    materials = subject_dir("apd") / "materials"
+    os.rename(materials / "Lec.pdf", materials / "tmp.pdf")
+    os.rename(materials / "tmp.pdf", materials / "lec.pdf")
+    conn = sqlite3.connect(subject_dir("apd") / "store.db")
+    conn.execute("UPDATE materials SET filename = 'lec.pdf'")
+    conn.commit()
+    conn.close()
+
+    run_backup(dest)
+
+    assert list(read_index(dest).courses["apd"].materials) == ["lec.pdf"]
+    _assert_index_matches_files(dest)
+
+
+def test_files_missing_from_the_folder_are_written_again(home, tmp_path):
+    seed_course("apd")
+    dest = tmp_path / "bk"
+    run_backup(dest)
+    (dest / "apd" / "store.db").unlink()
+    (dest / "apd" / "materials" / "lec.pdf").unlink()
+
+    result = run_backup(dest)
+
+    assert result.written == ["apd"]
+    _assert_index_matches_files(dest)
+    assert read_index(dest).courses["apd"].store == _sha(dest / "apd" / "store.db")
+
+
 def test_course_without_progress_db_gets_an_empty_one(home, tmp_path):
     seed_course("apd")
     (subject_dir("apd") / "progress.db").unlink()
