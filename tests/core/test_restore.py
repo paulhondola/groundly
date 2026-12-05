@@ -20,6 +20,7 @@ from groundly.core.manifest import Embedding, Manifest
 from groundly.core.paths import groundly_home, subject_dir
 from groundly.core.progress import AnswerWrite, ProgressStore
 from groundly.core.restore import CoursePreview, inspect, open_source, restore
+from groundly.core.store import SubjectStore
 from groundly.core.subject import Subject
 from groundly.retrieval.vector import search
 from tests.conftest import StubEmbedder, seed_course, use
@@ -214,12 +215,29 @@ def test_folder_reached_through_a_symlink_is_read(two_homes, tmp_path):
     assert _restore([tmp_path / "link"]).restored == ["apd", "gac"]
 
 
-def test_zip_larger_than_free_space_refused(home, tmp_path, monkeypatch):
-    path = _zip_with(tmp_path / "bk.zip", "backup.json", "apd/store.db")
+def _free(monkeypatch, n):
     monkeypatch.setattr(
-        restore_mod.shutil, "disk_usage", lambda p: shutil._ntuple_diskusage(10, 9, 1)
+        restore_mod.shutil, "disk_usage", lambda p: shutil._ntuple_diskusage(10**12, 0, n)
     )
-    _refused([path], "backup needs 4 B free, 1 B available")
+
+
+def test_zip_needs_twice_its_size_free(home, tmp_path, monkeypatch):
+    path = _zip_with(tmp_path / "bk.zip", "backup.json", "apd/store.db")  # 4 bytes declared
+    _free(monkeypatch, 5)
+    _refused([path], "backup needs 8 B free, 5 B available")
+
+
+def test_folder_needs_its_size_free(two_homes, tmp_path, monkeypatch):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    use(home_b)
+    size = sum(p.stat().st_size for p in dest.rglob("*") if p.is_file())
+    _free(monkeypatch, size - 1)
+    _refused([dest], "backup needs")
+    _free(monkeypatch, size)
+    with open_source([dest]):
+        pass
 
 
 def test_hash_mismatch_refuses_only_that_course(two_homes, tmp_path):
@@ -469,3 +487,52 @@ def test_inspect_writes_nothing_beside_source_files(two_homes, tmp_path):
 
     assert isinstance(previews[0], CoursePreview)
     assert sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*")) == before
+
+
+def test_index_omitting_an_indexed_material_fails_course(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    raw = json.loads((dest / "backup.json").read_text())
+    raw["courses"]["apd"]["materials"] = {}
+    (dest / "backup.json").write_text(json.dumps(raw))
+    (dest / "apd" / "materials" / "lec.pdf").unlink()
+    use(home_b)
+
+    result = _restore([dest])
+
+    assert result.failed["apd"].startswith("1 course files missing or changed")
+    assert result.restored == ["gac"]
+
+
+def test_failed_extraction_needs_no_file(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    use(home_a)
+    seed_course("apd")
+    SubjectStore(subject_dir("apd") / "store.db").add_extraction_failed("scan.pdf", "b" * 64, "x")
+    run_backup(dest)
+    use(home_b)
+
+    assert _restore([dest], courses=["apd"]).restored == ["apd"]
+
+
+def test_hidden_entries_are_skipped(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    for hidden in (dest / ".DS_Store", dest / "apd" / ".DS_Store"):
+        hidden.write_bytes(b"finder")
+    (dest / "apd" / "materials" / ".hidden-link").symlink_to(tmp_path / "elsewhere")
+    zipped = tmp_path / "Groundly.zip"
+    with zipfile.ZipFile(zipped, "w") as zf:
+        for path in sorted(p for p in dest.rglob("*") if p.is_file() and not p.is_symlink()):
+            zf.write(path, "Groundly/" + path.relative_to(dest).as_posix())
+    use(home_b)
+
+    assert _restore([dest]).restored == ["apd", "gac"]
+    assert not list((home_b).rglob(".DS_Store"))
+    shutil.rmtree(home_b / "apd")
+    shutil.rmtree(home_b / "gac")
+    assert _restore([zipped]).restored == ["apd", "gac"]
+    assert not list((home_b).rglob(".DS_Store"))

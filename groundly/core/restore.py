@@ -106,17 +106,34 @@ def _index(root: Path, label: str) -> BackupIndex:
     return index
 
 
+def _hidden(name: str) -> bool:
+    """Finder's and drive clients' dotfiles (.DS_Store, temp files): never restored, so
+    never a reason to refuse a backup."""
+    return PurePosixPath(name).name.startswith(".")
+
+
+def _check_free(need: int) -> None:
+    free = shutil.disk_usage(groundly_home()).free
+    if need > free:
+        raise BackupError(f"backup needs {_size(need)} free, {_size(free)} available")
+
+
 def _read_folder(root: Path, label: str) -> BackupIndex:
     """root is already resolved: the folder may be reached through a symlink (a drive
-    mount), but nothing inside it may be one, or a "backup" could point restore at any file
-    on this machine."""
+    mount), but nothing restore reads inside it may be one, or a "backup" could point
+    restore at any file on this machine. Hidden entries are never read, so never checked."""
+    need = 0
     for folder, dirs, files in os.walk(root):  # never follows a symlinked folder
+        dirs[:] = [d for d in dirs if not _hidden(d)]
         for name in dirs + files:
-            if os.path.islink(os.path.join(folder, name)):
-                raise BackupError(
-                    f"{os.path.join(folder, name)} is a symlink — a backup folder holds none, "
-                    "rejected"
-                )
+            path = os.path.join(folder, name)
+            if _hidden(name):
+                continue
+            if os.path.islink(path):
+                raise BackupError(f"{path} is a symlink — a backup folder holds none, rejected")
+            if name in files:
+                need += os.lstat(path).st_size
+    _check_free(need)  # each course is copied once, into .imports/
     return _index(root, label)
 
 
@@ -164,8 +181,10 @@ def _extract(paths: list[Path], dest: Path) -> None:
         for _, info in entries:
             if reason := bundle.unsafe_entry(info):
                 raise BackupError(reason)
-        files = [(zf, info) for zf, info in entries if not info.is_dir()]
-        tops = {PurePosixPath(n).parts[0] for n in names if PurePosixPath(n).parts}
+        files = [
+            (zf, info) for zf, info in entries if not info.is_dir() and not _hidden(info.filename)
+        ]
+        tops = {PurePosixPath(i.filename).parts[0] for _, i in files}
         wrapped = (
             "backup.json" not in names
             and len(tops) == 1
@@ -186,10 +205,8 @@ def _extract(paths: list[Path], dest: Path) -> None:
             if name in seen:
                 raise BackupError(f"backup entry {name!r} appears twice — rejected")
             seen.add(name)
-        need = sum(info.file_size for _, info in files)
-        free = shutil.disk_usage(groundly_home()).free
-        if need > free:
-            raise BackupError(f"backup needs {_size(need)} free, {_size(free)} available")
+        # extracted once, then each course copied once more before the extraction is removed
+        _check_free(2 * sum(info.file_size for _, info in files))
         for zf, info in files:
             name = info.filename[cut:]
             target = dest / name
@@ -339,18 +356,25 @@ def _assemble(
     progress.check_progress(out / "progress.db")
 
     step("copying materials")
+    # The store decides completeness, not backup.json: an indexed material is a file a
+    # citation opens. A failed extraction has no file.
     with closing(store.connect(out / "store.db")) as conn:
-        rows = {r[0]: r[1] for r in conn.execute("SELECT filename, sha256 FROM materials")}
+        rows = conn.execute(
+            "SELECT filename, sha256 FROM materials WHERE status = 'indexed'"
+        ).fetchall()
     (out / "materials").mkdir()
     bad = 0
-    for filename, want in entry.materials.items():
+    for filename, want in rows:
         copy = out / "materials" / filename
+        if _hidden(filename):  # hidden entries are never restored
+            bad += 1
+            continue
         try:
             shutil.copyfile(src / "materials" / filename, copy)
         except FileNotFoundError:
             bad += 1
             continue
-        if rows.get(filename) != want or _sha256(copy) != want:
+        if _sha256(copy) != want:
             bad += 1
     if bad:
         raise BackupError(_incomplete(bad))
