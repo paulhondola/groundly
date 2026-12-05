@@ -79,7 +79,7 @@ class BackupService:
 
     def info(self) -> dict[str, Any]:
         settings = load_settings().backup
-        state = read_state()
+        state = _state_for(settings.dir)
         last = (
             {k: state.get(k) for k in ("finished_at", "ok", "error", "blocked_machine")}
             if state
@@ -132,17 +132,21 @@ class BackupService:
             self._release()
 
     def tick(self) -> None:
-        """One timer pass: back up when auto is on and the last backup is an hour old.
-        Never raises; a failed pass is recorded by run_backup and the next pass tries again."""
+        """One timer pass: back up when auto is on and the last backup to this folder is an
+        hour old. Never raises. A failed pass is recorded by run_backup with its finished_at,
+        so the next try comes an hour later."""
         try:
             settings = load_settings().backup
         except (OSError, ValueError) as exc:  # a hand-edited config.toml the model refuses
             logger.warning("hourly backup skipped: config.toml is invalid: %s", exc)
             return
-        if not (settings.auto and settings.dir) or not _due(read_state().get("finished_at")):
+        if not (settings.auto and settings.dir):
+            return
+        if not _due(_state_for(settings.dir).get("finished_at")):
             return
         if not self._claim("backup"):
             return
+        self._backup_error = None  # this run's outcome replaces the last one's
         try:
             # never replaces another machine's backup: run_backup records it as blocked
             run_backup(Path(settings.dir), replace_foreign=False)
@@ -265,6 +269,13 @@ def _precheck(dest: Path, replace_foreign: bool) -> None:
         )
 
 
+def _state_for(dir: str | None) -> dict[str, Any]:
+    """The last recorded run, only when it went to this folder: a run to another folder says
+    nothing about this one."""
+    state = read_state()
+    return state if dir and state.get("dir") == str(Path(dir)) else {}
+
+
 def _due(finished_at: object) -> bool:
     if not isinstance(finished_at, str):
         return True
@@ -273,4 +284,4 @@ def _due(finished_at: object) -> bool:
         age = (datetime.now(UTC) - last).total_seconds()
     except (ValueError, TypeError):  # unparseable or without a timezone
         return True
-    return age >= BACKUP_EVERY_SECONDS
+    return age < 0 or age >= BACKUP_EVERY_SECONDS  # a future time is a clock that moved back

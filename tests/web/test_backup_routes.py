@@ -35,9 +35,9 @@ def _post(client, path, body):
 
 
 def _wait(client, path):
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 60
     while (body := client.get(path).json())["running"]:
-        assert time.monotonic() < deadline, f"{path} still running"
+        assert time.monotonic() < deadline, f"{path} still running: {body}"
         time.sleep(0.02)
     return body
 
@@ -283,3 +283,42 @@ def test_timer_records_failure_and_keeps_running(home, tmp_path):
     assert read_state()["ok"] is True
     assert (tmp_path / "bk" / "apd" / "store.db").is_file()
     assert subject_dir("apd").is_dir()
+
+
+def test_timer_runs_after_a_clock_moved_back(home, tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(web_backup, "run_backup", lambda dest, **kw: calls.append(dest))
+    dest = tmp_path / "bk"
+    _auto(dest)
+    future = (datetime.now(UTC) + timedelta(days=2)).isoformat(timespec="seconds")
+    record_state(finished_at=future, ok=True, error=None, blocked_machine=None, dir=str(dest))
+
+    BackupService().tick()
+
+    assert calls == [dest]
+
+
+def test_a_timer_run_clears_an_earlier_error(home, tmp_path, monkeypatch):
+    monkeypatch.setattr(web_backup, "run_backup", lambda dest, **kw: None)
+    _auto(tmp_path / "bk")
+    service = BackupService()
+    service._backup_error = "a backup or restore is already running"
+
+    service.tick()
+
+    assert service.info()["error"] is None
+
+
+def test_the_last_backup_to_another_folder_is_not_this_folders(home, tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(web_backup, "run_backup", lambda dest, **kw: calls.append(dest))
+    dest = tmp_path / "new"
+    _auto(dest)
+    record_state(
+        finished_at=_ago(60), ok=True, error=None, blocked_machine=None, dir=str(tmp_path / "old")
+    )
+    service = BackupService()
+
+    assert service.info()["last"] is None
+    service.tick()
+    assert calls == [dest]

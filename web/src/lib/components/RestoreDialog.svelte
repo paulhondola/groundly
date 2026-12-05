@@ -116,6 +116,9 @@
           <div>
             <Button variant="outline" disabled={paths.trim() === "" || inspect.isPending} onclick={read}>Read</Button>
           </div>
+          {#if inspect.isPending}
+            <p class="shimmer text-sm" role="status">Reading the backup…</p>
+          {/if}
         {/if}
 
         {#if failure}

@@ -156,6 +156,23 @@ describe("backup UI", () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain("fresh"));
   }
 
+  it("restore dialog says it is reading while Read runs", async () => {
+    let answer!: (r: Response) => void;
+    routes["POST /api/restore/inspect"] = () =>
+      new Promise<Response>((resolve) => (answer = resolve)) as unknown as Response;
+    mountIt(RestoreDialog, { open: true });
+    await vi.waitFor(() => expect(document.querySelector("textarea")).not.toBeNull());
+    const area = document.querySelector("textarea")!;
+    area.value = "/b";
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+    button("Read")!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Reading the backup…"));
+    answer(json(inspected));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("fresh"));
+    expect(document.body.textContent).not.toContain("Reading the backup…");
+  });
+
   it("restore dialog ticks new courses, leaves existing unticked, and confirms replacement", async () => {
     routes["POST /api/restore"] = () => json({ started: true }, 202);
     routes["GET /api/restore"] = () =>
