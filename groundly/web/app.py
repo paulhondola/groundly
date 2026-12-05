@@ -40,6 +40,7 @@ from groundly.core.progress import ProgressStore
 from groundly.core.store import SubjectStore
 from groundly.core.subject import Subject
 from groundly.web import runs
+from groundly.web.backup import BackupRefused, BackupService
 from groundly.web.remote import (
     SESSION_COOKIE,
     SESSION_TTL_S,
@@ -57,21 +58,30 @@ from groundly.web.schemas import (
     AttemptResultResponse,
     AttemptSummary,
     AuthStatusResponse,
+    BackupInfoResponse,
+    BackupSettingsRequest,
     CheckAnswerRequest,
     CheckAnswerResponse,
     DrawTestResponse,
     EmptyRequest,
     ErrorResponse,
     ExportInfoResponse,
+    ForeignBackupErrorResponse,
     PairDeviceRequest,
     PairDeviceResponse,
     RemoteInfoResponse,
     RemoveQueuedRequest,
     RemoveQueuedResponse,
+    RestoreInspectRequest,
+    RestoreInspectResponse,
+    RestoreStatusResponse,
     RevokeAllResponse,
     RevokeDeviceResponse,
+    RunBackupRequest,
     RunsInfoResponse,
     RunSnapshot,
+    StartedResponse,
+    StartRestoreRequest,
     StartRunRequest,
     StopRunRequest,
     StopRunResponse,
@@ -155,6 +165,12 @@ def _stored_pdf(subject: Subject, filename: object) -> Path | None:
 
 def _error(error: str, detail: str, status_code: int = 400) -> JSONResponse:
     return JSONResponse({"error": error, "detail": detail}, status_code=status_code)
+
+
+def _refused(exc: BackupRefused) -> JSONResponse:
+    return JSONResponse(
+        {"error": exc.error, "detail": exc.detail, **exc.extra}, status_code=exc.status
+    )
 
 
 def _exportable(name: str) -> Subject | JSONResponse:
@@ -392,9 +408,11 @@ def create_app(
     runner = Runner(mcp_url)
     run_admission = asyncio.Lock()
     atexit.register(runner.shutdown)  # a forced exit (a second Ctrl-C) skips the lifespan
+    backups = BackupService()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        timer = asyncio.create_task(backups.timer())
         try:
             mcp_router = getattr(mcp_app, "router", None)
             if mcp_router is None:
@@ -403,6 +421,8 @@ def create_app(
                 async with mcp_router.lifespan_context(app):
                     yield
         finally:
+            timer.cancel()
+            backups.close()
             runner.shutdown()  # no `claude` outlives the page
 
     app = _GroundlyApp(
@@ -420,6 +440,7 @@ def create_app(
         ],
     )
     app.state.runner = runner
+    app.state.backups = backups
 
     @app.exception_handler(_PageJsonError)
     async def _page_json_error_handler(_: Request, exc: _PageJsonError) -> JSONResponse:
@@ -1072,6 +1093,127 @@ def create_app(
             return {"revoked": count}
 
         return await run_in_threadpool(revoke_all)
+
+    @app.get(
+        "/api/backup",
+        response_model=BackupInfoResponse,
+        responses=_error_responses(404, 500),
+        operation_id="getBackup",
+    )
+    def _backup_info() -> Any:
+        try:
+            return backups.info()
+        except (OSError, ValueError) as exc:
+            return _error("config_error", f"config.toml could not be read: {exc}", 500)
+
+    @app.post(
+        "/api/backup/settings",
+        response_model=BackupInfoResponse,
+        responses=_error_responses(400, 403, 404, 413, 415, 500),
+        openapi_extra=_json_body_schema(BackupSettingsRequest),
+        operation_id="setBackupSettings",
+    )
+    async def _backup_settings(
+        body: object = Depends(_require_page_json("backup is set up from this page only")),
+    ) -> Any:
+        try:
+            payload = BackupSettingsRequest.model_validate(body)
+        except ValidationError:
+            return _error("invalid_body", "expected {dir, auto}")
+
+        def save() -> Any:
+            try:
+                backups.save_settings(payload.dir, payload.auto)
+                return backups.info()
+            except BackupRefused as exc:
+                return _refused(exc)
+            except (OSError, ValueError) as exc:
+                return _error("config_error", f"config.toml could not be written: {exc}", 500)
+
+        return await run_in_threadpool(save)
+
+    @app.post(
+        "/api/backup/run",
+        status_code=202,
+        response_model=StartedResponse,
+        responses={
+            **_error_responses(400, 403, 404, 413, 415, 500),
+            409: {"model": ForeignBackupErrorResponse},
+        },
+        openapi_extra=_json_body_schema(RunBackupRequest),
+        operation_id="runBackup",
+    )
+    async def _run_backup(
+        body: object = Depends(_require_page_json("a backup is started from this page only")),
+    ) -> Any:
+        try:
+            payload = RunBackupRequest.model_validate(body)
+        except ValidationError:
+            return _error("invalid_body", "expected {replace_foreign}")
+
+        def start() -> Any:
+            try:
+                backups.start_backup(payload.replace_foreign)
+            except BackupRefused as exc:
+                return _refused(exc)
+            except (OSError, ValueError) as exc:
+                return _error("config_error", f"config.toml could not be read: {exc}", 500)
+            return JSONResponse({"started": True}, status_code=202)
+
+        return await run_in_threadpool(start)
+
+    @app.post(
+        "/api/restore/inspect",
+        response_model=RestoreInspectResponse,
+        responses=_error_responses(400, 403, 404, 409, 413, 415),
+        openapi_extra=_json_body_schema(RestoreInspectRequest),
+        operation_id="inspectRestore",
+    )
+    async def _inspect_restore(
+        body: object = Depends(_require_page_json("a backup is opened from this page only")),
+    ) -> Any:
+        try:
+            payload = RestoreInspectRequest.model_validate(body)
+        except ValidationError:
+            return _error("invalid_body", "expected {paths}: 1 to 20 absolute paths")
+
+        def run() -> Any:
+            try:
+                return backups.inspect([Path(p) for p in payload.paths])
+            except BackupRefused as exc:
+                return _refused(exc)
+
+        return await run_in_threadpool(run)
+
+    @app.post(
+        "/api/restore",
+        status_code=202,
+        response_model=StartedResponse,
+        responses=_error_responses(400, 403, 404, 409, 413, 415),
+        openapi_extra=_json_body_schema(StartRestoreRequest),
+        operation_id="startRestore",
+    )
+    async def _start_restore(
+        body: object = Depends(_require_page_json("a restore is started from this page only")),
+    ) -> Any:
+        try:
+            payload = StartRestoreRequest.model_validate(body)
+        except ValidationError:
+            return _error("invalid_body", "expected {courses, replace, restore_config}")
+        try:
+            backups.start_restore(payload.courses, set(payload.replace), payload.restore_config)
+        except BackupRefused as exc:
+            return _refused(exc)
+        return JSONResponse({"started": True}, status_code=202)
+
+    @app.get(
+        "/api/restore",
+        response_model=RestoreStatusResponse,
+        responses=_error_responses(404),
+        operation_id="getRestore",
+    )
+    def _restore_status() -> Any:
+        return backups.restore_status()
 
     if mcp_app is not None:
         # A Route, not Mount(""): a catch-all mount would answer wrong-method page requests
