@@ -10,6 +10,8 @@ export const queryKeys = {
   attempt: (subject: string, attemptId: number) =>
     ["subject", subject, "attempts", attemptId] as const,
   remote: () => ["remote"] as const,
+  backup: () => ["backup"] as const,
+  restore: () => ["restore"] as const,
   activity: () => ["activity"] as const,
   exportInfo: (subject: string) => ["subject", subject, "export"] as const,
 };
