@@ -103,3 +103,23 @@ def test_load_mmaps_word_embeddings_from_safetensors_and_matches_mx_weights(tmp_
     out_mmap = np.array(forward(w_mmap, [0, 5, 7, 2], [4], heads=2))
     out_mx = np.array(forward(w_mx, [0, 5, 7, 2], [4], heads=2))
     assert np.array_equal(out_mmap, out_mx)
+
+
+def test_cache_limit_is_256_mib():
+    from groundly.llm import mlx_xlmr
+
+    assert mlx_xlmr.CACHE_LIMIT_BYTES == 1 << 28
+
+
+@needs_mlx
+def test_padded_forward_equals_one_input_per_pass():
+    from groundly.llm.mlx_xlmr import forward_padded
+
+    w = _tiny_weights(layers=2, hidden=32, vocab=50)
+    a, b = [0, 5, 7, 2], [0, 9, 2]
+    cls_batched = np.array(forward_padded(w, [a, b], heads=2))
+    cls_a = np.array(forward(w, a, [4], heads=2))[0]
+    cls_b = np.array(forward(w, b, [3], heads=2))[0]
+    assert cls_batched.shape == (2, 32)
+    assert np.allclose(cls_batched[0], cls_a, atol=1e-2)
+    assert np.allclose(cls_batched[1], cls_b, atol=1e-2)
