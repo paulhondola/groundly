@@ -429,8 +429,9 @@ def test_a_damaged_index_names_its_first_error_only(home, tmp_path):
     with pytest.raises(BackupError, match="created_at"):
         read_index(tmp_path)
 
+    # a deep stack parses this and fails the shape check; a shallow one hits RecursionError
     (tmp_path / "backup.json").write_text("[" * 100_000 + "]" * 100_000)
-    with pytest.raises(BackupError, match="nested too deeply"):
+    with pytest.raises(BackupError, match="backup.json is damaged — "):
         read_index(tmp_path)
 
 
