@@ -200,7 +200,10 @@ def check_destination(dest: Path) -> None:
         return
     if not dest.is_dir():
         raise BackupError(f"{dest} is a file, not a folder")
-    if not (dest / _INDEX).exists() and any(dest.iterdir()):
+    # Hidden entries (.DS_Store, drive temp files) don't count: pruning never touches
+    # a path the previous index doesn't name.
+    visible = (p for p in dest.iterdir() if not p.name.startswith("."))
+    if not (dest / _INDEX).exists() and any(visible):
         raise BackupError(
             f"{dest} holds other files and no backup.json — choose an empty folder or an "
             "existing Groundly backup"

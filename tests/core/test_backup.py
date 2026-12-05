@@ -146,6 +146,18 @@ def test_removed_course_and_material_are_pruned(home, tmp_path):
     assert set(read_index(dest).courses) == {"os"}
 
 
+def test_hidden_files_leave_a_folder_empty(home, tmp_path):
+    seed_course("apd")
+    dest = tmp_path / "bk"
+    dest.mkdir()
+    (dest / ".DS_Store").write_bytes(b"finder")
+
+    run_backup(dest)
+
+    assert (dest / ".DS_Store").read_bytes() == b"finder"
+    assert read_index(dest) is not None
+
+
 def test_backup_refuses_non_empty_folder_without_index(home, tmp_path):
     seed_course("apd")
     dest = tmp_path / "Documents"
