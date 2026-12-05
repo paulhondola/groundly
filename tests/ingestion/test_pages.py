@@ -74,9 +74,9 @@ PDF = Path("lec.pdf")
 
 
 def test_reads_every_page_in_batches(install):
-    stub = install(_StubConverter(20))
-    assert [n for n, _ in extract_worker.docling_pages(PDF, None, None)] == list(range(1, 21))
-    assert stub.calls == [(1, 16), (17, 20)]
+    stub = install(_StubConverter(40))
+    assert [n for n, _ in extract_worker.docling_pages(PDF, None, None)] == list(range(1, 41))
+    assert stub.calls == [(1, 32), (33, 40)]
 
 
 def test_each_page_document_holds_only_its_page(install):
@@ -86,9 +86,9 @@ def test_each_page_document_holds_only_its_page(install):
 
 
 def test_page_count_a_multiple_of_the_batch_makes_one_call(install):
-    stub = install(_StubConverter(16))
+    stub = install(_StubConverter(32))
     list(extract_worker.docling_pages(PDF, None, None))
-    assert stub.calls == [(1, 16)]
+    assert stub.calls == [(1, 32)]
 
 
 def test_requested_pages_are_read_in_contiguous_runs(install):
@@ -99,13 +99,13 @@ def test_requested_pages_are_read_in_contiguous_runs(install):
 
 def test_a_document_over_the_page_ceiling_is_refused_before_any_page(install, monkeypatch, capsys):
     stub = install(_StubConverter(50))
-    monkeypatch.setenv("GROUNDLY_MAX_PAGES", "20")
+    monkeypatch.setenv("GROUNDLY_MAX_PAGES", "40")
     read: list[int] = []
     with pytest.raises(SystemExit) as exc:
         read += [n for n, _ in extract_worker.docling_pages(PDF, None, None)]
     assert exc.value.code == extract_worker.EXIT_INPUT_TOO_LARGE
-    assert read == [] and stub.calls == [(1, 16)]
-    assert "too many pages — 50 exceeds the 20-page limit" in capsys.readouterr().err
+    assert read == [] and stub.calls == [(1, 32)]
+    assert "too many pages — 50 exceeds the 40-page limit" in capsys.readouterr().err
 
 
 def test_a_document_at_the_page_ceiling_is_read(install, monkeypatch):

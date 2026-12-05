@@ -20,7 +20,7 @@ import tempfile
 import traceback
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, TextIO
+from typing import TYPE_CHECKING, Any, TextIO
 
 from groundly.ingestion.formats import (
     DOCLING_FORMATS,
@@ -51,16 +51,41 @@ MAX_PAGES = 2000
 INFERENCE_THREADS = 8
 # Pages per docling conversion: the worker reports progress (and the parent's timeout
 # restarts) once per batch, so a batch of slow OCR pages must finish within the timeout.
-PAGE_BATCH = 16
+PAGE_BATCH = 32
+
+
+class _BgeM3Tokenizer:
+    """Direct Rust tokenizer wrapper matching AutoTokenizer's trailing-whitespace
+    handling while keeping transformers and torch out of the worker process."""
+
+    def __init__(self, raw) -> None:
+        self.raw = raw
+
+    def __call__(
+        self,
+        text: str,
+        add_special_tokens: bool = False,
+        return_offsets_mapping: bool = False,
+    ) -> dict:
+        return {
+            "offset_mapping": self.raw.encode(
+                text.rstrip(), add_special_tokens=add_special_tokens
+            ).offsets
+        }
 
 
 @functools.cache
 def _bge_m3_tokenizer():
-    from transformers import AutoTokenizer
+    from huggingface_hub import hf_hub_download
+    from tokenizers import Tokenizer
 
     from groundly.core.manifest import EMBEDDING_MODEL, HF_REVISION
 
-    return AutoTokenizer.from_pretrained(EMBEDDING_MODEL, revision=HF_REVISION)
+    path = hf_hub_download(EMBEDDING_MODEL, "tokenizer.json", revision=HF_REVISION)
+    tok = Tokenizer.from_file(path)
+    tok.no_truncation()
+    tok.no_padding()
+    return _BgeM3Tokenizer(tok)
 
 
 def _model_step(fn):
@@ -141,13 +166,34 @@ def _converter(ocr_lang: str | None):
 def _chunker():
     """The bge-m3 token-budget tokenizer and HybridChunker, built once per process."""
     from docling.chunking import HybridChunker
-    from docling_core.transforms.chunker.tokenizer.huggingface import HuggingFaceTokenizer
+    from docling_core.transforms.chunker.tokenizer.base import BaseTokenizer
+    from pydantic import ConfigDict
 
     from groundly.core.manifest import CHUNK_MAX_TOKENS
 
-    tokenizer = HuggingFaceTokenizer(
-        tokenizer=_model_step(_bge_m3_tokenizer), max_tokens=CHUNK_MAX_TOKENS
-    )
+    class _RustDoclingTokenizer(BaseTokenizer):
+        model_config = ConfigDict(arbitrary_types_allowed=True)
+        tok: Any
+        max_tokens: int
+
+        def count_tokens(self, text: str) -> int:
+            if hasattr(self.tok, "encode"):
+                return len(self.tok.encode(text.rstrip(), add_special_tokens=False).ids)
+            return len(
+                self.tok(text, add_special_tokens=False, return_offsets_mapping=True)[
+                    "offset_mapping"
+                ]
+            )
+
+        def get_max_tokens(self) -> int:
+            return self.max_tokens
+
+        def get_tokenizer(self) -> Any:
+            return self.tok
+
+    loaded = _model_step(_bge_m3_tokenizer)
+    raw = getattr(loaded, "raw", loaded)
+    tokenizer = _RustDoclingTokenizer(tok=raw, max_tokens=CHUNK_MAX_TOKENS)
     return tokenizer, HybridChunker(tokenizer=tokenizer, merge_peers=True)
 
 
@@ -258,6 +304,7 @@ def docling_pages(
         )
         sys.exit(EXIT_INPUT_TOO_LARGE)
     yield from split(first, 1, PAGE_BATCH)
+    del first
     for start in range(PAGE_BATCH + 1, total + 1, PAGE_BATCH):
         end = min(start + PAGE_BATCH - 1, total)
         yield from split(convert(start, end), start, end)
