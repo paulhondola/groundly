@@ -536,3 +536,127 @@ def test_hidden_entries_are_skipped(two_homes, tmp_path):
     shutil.rmtree(home_b / "gac")
     assert _restore([zipped]).restored == ["apd", "gac"]
     assert not list((home_b).rglob(".DS_Store"))
+
+
+def test_folder_restore_into_a_home_that_does_not_exist_yet(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    fresh = use(home_b / "not" / "yet")
+
+    assert _restore([dest]).restored == ["apd", "gac"]
+    assert (fresh / "apd" / "manifest.json").is_file()
+
+
+def test_a_failed_put_back_keeps_the_original_course(two_homes, tmp_path, monkeypatch):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    use(home_b)
+    seed_course("apd", content=b"mine")
+    target = home_b / "apd"
+    real = restore_mod.Path.rename
+
+    def rename(self, to):
+        if restore_mod.Path(to) == target:
+            raise OSError(errno.EIO, "I/O error")
+        return real(self, to)
+
+    monkeypatch.setattr(restore_mod.Path, "rename", rename)
+    result = _restore([dest], courses=["apd"], replace={"apd"})
+    monkeypatch.undo()
+
+    cause = result.failed["apd"]
+    kept = next(p for p in (home_b / ".imports").rglob("lec.pdf") if p.read_bytes() == b"mine")
+    assert str(kept.parent.parent) in cause
+    assert (kept.parent.parent / "manifest.json").is_file()
+    assert not target.exists()
+
+
+def test_a_course_named_like_groundlys_own_folder_is_refused(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    use(home_a)
+    seed_course("models")
+    run_backup(dest)
+    use(home_b)
+    (home_b / "models").mkdir()
+    (home_b / "models" / "w.bin").write_bytes(b"weights")
+
+    with open_source([dest]) as src:
+        previews, problems = inspect(src)
+    assert previews == []
+    assert problems == ["models is the name of one of Groundly's own folders — not restored"]
+
+    result = _restore([dest], courses=["models"], replace={"models"})
+    assert result.failed == {
+        "models": "models is the name of one of Groundly's own folders — not restored"
+    }
+    assert sorted(p.name for p in (home_b / "models").iterdir()) == ["w.bin"]
+    assert (home_b / "models" / "w.bin").read_bytes() == b"weights"
+
+
+def test_a_failed_config_write_keeps_the_old_config(two_homes, tmp_path, monkeypatch):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    use(home_a)
+    seed_course("apd")
+    set_key("retrieval.top_k", "12")
+    run_backup(dest)
+    use(home_b)
+    set_key("backup.dir", "/mine")
+    before = (home_b / "config.toml").read_text()
+    real = restore_mod.Path.write_text
+
+    def write_text(self, data, *a, **kw):
+        real(self, data[: len(data) // 2], *a, **kw)
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(restore_mod.Path, "write_text", write_text)
+    result = _restore([dest], courses=[], restore_config=True)
+    monkeypatch.undo()
+
+    assert "No space left on device" in result.skipped["config.toml"]
+    assert (home_b / "config.toml").read_text() == before
+    assert sorted(p.name for p in home_b.iterdir() if "config" in p.name) == ["config.toml"]
+
+
+def test_config_not_rewritten_when_the_source_adds_nothing(two_homes, tmp_path):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    use(home_a)
+    seed_course("apd")
+    (home_a / "config.toml").write_text("[web]\ntailscale = true\n")
+    run_backup(dest)
+    use(home_b)
+    (home_b / "config.toml").write_text("# mine\n")
+
+    _restore([dest], courses=[], restore_config=True)
+
+    assert (home_b / "config.toml").read_text() == "# mine\n"
+
+
+def test_a_material_name_escaping_the_course_is_never_joined(two_homes, tmp_path, monkeypatch):
+    home_a, home_b = two_homes
+    dest = tmp_path / "bk"
+    _backup(home_a, dest)
+    (dest / "escape").write_bytes(b"outside")
+    store_db = dest / "apd" / "store.db"
+    _edit_db(
+        store_db,
+        "UPDATE materials SET filename = '../../escape', "
+        f"sha256 = '{hashlib.sha256(b'outside').hexdigest()}'",
+    )
+    _restamp(dest, "apd", "store", store_db)
+    use(home_b)
+    monkeypatch.setattr(restore_mod.bundle, "check_store", lambda *a: None)
+    copied, real = [], shutil.copyfile
+    monkeypatch.setattr(
+        shutil, "copyfile", lambda s, d, **kw: copied.append((str(s), str(d))) or real(s, d, **kw)
+    )
+
+    result = _restore([dest], courses=["apd"])
+
+    assert result.failed["apd"].startswith("1 course files missing or changed")
+    assert not any("escape" in s or "escape" in d for s, d in copied)
+    assert not (home_b / "apd").exists()

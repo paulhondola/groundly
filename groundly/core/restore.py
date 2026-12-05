@@ -28,6 +28,7 @@ from groundly.core.backup import (
     BackupError,
     BackupIndex,
     CourseIndex,
+    _file_name,
     _sha256,
     adopt_install_id,
     machine_lock,
@@ -113,7 +114,12 @@ def _hidden(name: str) -> bool:
 
 
 def _check_free(need: int) -> None:
-    free = shutil.disk_usage(groundly_home()).free
+    # Measured on the nearest folder that exists: opening a backup on a computer with no
+    # Groundly home yet creates nothing; restore creates the home.
+    where = groundly_home()
+    while not where.exists():
+        where = where.parent
+    free = shutil.disk_usage(where).free
     if need > free:
         raise BackupError(f"backup needs {_size(need)} free, {_size(free)} available")
 
@@ -240,6 +246,19 @@ def _count_tests(path: Path) -> int | None:
         return None
 
 
+def _taken(name: str) -> str:
+    return f"{name} is the name of one of Groundly's own folders — not restored"
+
+
+def _here(name: str) -> Literal["new", "exists", "taken"]:
+    """A course here is a folder holding manifest.json (as discover_subjects counts them);
+    any other entry by that name (models/, a leftover folder) is never replaced."""
+    folder = groundly_home() / name
+    if (folder / "manifest.json").is_file():
+        return "exists"
+    return "taken" if os.path.lexists(folder) else "new"
+
+
 def inspect(source: Source) -> tuple[list[CoursePreview], list[str]]:
     """What a restore would bring, and the courses it cannot. Reads only: the manifest as
     JSON, progress.db through an immutable URI, and file sizes."""
@@ -253,6 +272,10 @@ def inspect(source: Source) -> tuple[list[CoursePreview], list[str]]:
         if missing:
             problems.append(f"{name}: {_incomplete(missing)}")
             continue
+        status = _here(name)
+        if status == "taken":
+            problems.append(_taken(name))
+            continue
         try:
             manifest = _read_manifest(folder / "manifest.json")
         except (OSError, bundle.BundleError) as exc:
@@ -261,7 +284,7 @@ def inspect(source: Source) -> tuple[list[CoursePreview], list[str]]:
         previews.append(
             CoursePreview(
                 name=name,
-                status="exists" if (groundly_home() / name).exists() else "new",
+                status=status,
                 bytes=sum(f.stat().st_size for f in files),
                 tests=_count_tests(folder / "progress.db"),
                 pin_matches=manifest.embedding == Embedding(),
@@ -292,10 +315,15 @@ def restore(
                 result.failed[name] = "not in this backup"
                 continue
             target = groundly_home() / name  # an index key: a valid subject name
-            if target.exists() and name not in replace:
+            here = _here(name)
+            if here == "taken":
+                result.failed[name] = _taken(name)
+                continue
+            if here == "exists" and name not in replace:
                 result.skipped[name] = _EXISTS
                 continue
             work = Path(tempfile.mkdtemp(prefix="restore-", dir=imports))
+            stranded = False
             try:
                 skip = _assemble(source.root / name, name, entry, work / name, reembed, on_course)
                 if skip:
@@ -303,10 +331,14 @@ def restore(
                     continue
                 _place(work / name, target, work / "replaced")
                 result.restored.append(name)
+            except _Stranded as exc:
+                stranded = True  # work holds the original course: never delete it
+                result.failed[name] = str(exc)
             except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
                 result.failed[name] = str(exc) or type(exc).__name__
             finally:
-                shutil.rmtree(work, ignore_errors=True)
+                if not stranded:
+                    shutil.rmtree(work, ignore_errors=True)
         if result.restored:
             adopt_install_id(source.index.install_id)
         config = source.root / "config.toml"
@@ -365,10 +397,17 @@ def _assemble(
     (out / "materials").mkdir()
     bad = 0
     for filename, want in rows:
-        copy = out / "materials" / filename
+        try:
+            # one plain path component, checked here and not only by check_store: the name
+            # is joined to paths on both sides of the copy
+            _file_name(filename)
+        except (ValueError, TypeError):
+            bad += 1
+            continue
         if _hidden(filename):  # hidden entries are never restored
             bad += 1
             continue
+        copy = out / "materials" / filename
         try:
             shutil.copyfile(src / "materials" / filename, copy)
         except FileNotFoundError:
@@ -388,6 +427,10 @@ def _assemble(
     return None
 
 
+class _Stranded(BackupError):
+    """The replaced course could not be put back; it stays where the message says."""
+
+
 def _place(new: Path, target: Path, aside: Path) -> None:
     """Rename the checked course into place. A course it replaces is moved aside first and
     put back if the rename fails, so a course is never lost between the two."""
@@ -395,9 +438,16 @@ def _place(new: Path, target: Path, aside: Path) -> None:
         target.rename(aside)
     try:
         new.rename(target)
-    except OSError:
+    except OSError as exc:
         if aside.exists():
-            aside.rename(target)
+            try:
+                aside.rename(target)
+            except OSError:
+                raise _Stranded(
+                    f"could not put the restored course in place ({exc}) nor the existing one "
+                    f"back — the existing course is kept at {aside}; move it to {target} to "
+                    "recover it"
+                ) from exc
         raise
 
 
@@ -408,7 +458,7 @@ def _restore_config(path: Path) -> str | None:
         raise ValueError("config.toml is too large for a groundly config")
     raw = tomllib.loads(path.read_text(encoding="utf-8"))
     data = load_settings().model_dump()
-    dropped = []
+    dropped, taken = [], 0
     for section in ("ingestion", "retrieval"):
         values = raw.get(section, {})
         if not isinstance(values, dict):
@@ -420,11 +470,20 @@ def _restore_config(path: Path) -> str | None:
             if key in model.model_fields:
                 try:
                     Settings.model_validate(trial)
-                    data = trial
+                    data, taken = trial, taken + 1
                     continue
                 except ValidationError:
                     pass
             dropped.append(f"{section}.{key}")
-    config_path().parent.mkdir(parents=True, exist_ok=True)
-    config_path().write_text(render_config_toml(Settings.model_validate(data)))
+    if taken:
+        # tmp + os.replace: an interrupted or full-disk write never truncates the config
+        # every later command reads
+        out = config_path()
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_name(f".{out.name}.tmp")
+        try:
+            tmp.write_text(render_config_toml(Settings.model_validate(data)))
+            os.replace(tmp, out)
+        finally:
+            tmp.unlink(missing_ok=True)
     return f"dropped {', '.join(dropped)} — not valid settings here" if dropped else None
