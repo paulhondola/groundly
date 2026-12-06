@@ -107,4 +107,26 @@ describe("run selection", () => {
       ]),
     ).toBe("invalid_selection");
   });
+
+  it("ignores unknown active providers while preserving valid stored provider entries", () => {
+    const memory = memoryStorage();
+    memory.setItem(
+      "groundly-run-selection",
+      JSON.stringify({
+        version: 1,
+        active: "unknown",
+        byProvider: {
+          claude: { model: "sonnet", effort: "high" },
+          unknown: { model: "mystery", effort: "low" },
+        },
+      }),
+    );
+
+    const state = createRunSelectionStore(memory);
+    expect(state.configured).toBe(false);
+    expect(state.current).toBeNull();
+
+    state.selectProvider("claude");
+    expect(state.current).toEqual({ provider: "claude", model: "sonnet", effort: "high" });
+  });
 });

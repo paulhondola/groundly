@@ -231,11 +231,32 @@ def main() -> None:
     if cfg.get("exit_on_launch") is not None:
         sys.exit(int(cfg["exit_on_launch"]))
     if pid_file := cfg.get("spawn_sleeper_file"):
-        child = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(60)"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        if cfg.get("sleeper_ignore_sigterm"):
+            child = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-c",
+                    (
+                        "import signal, sys, time; "
+                        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                        "sys.stdout.write('ready\\n'); sys.stdout.flush(); "
+                        "time.sleep(60)"
+                    ),
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            )
+            assert child.stdout is not None
+            child.stdout.readline()
+            child.stdout.close()
+        else:
+            child = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(60)"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
         Path(pid_file).write_text(f"{os.getpid()} {child.pid}", encoding="utf-8")
     asyncio.run(acp.run_agent(FakeAcpAgent(cfg), use_unstable_protocol=True))
 

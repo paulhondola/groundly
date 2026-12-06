@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from groundly.web import run_flows, run_providers
+from groundly.web import acp_driver, run_flows, run_providers
 from groundly.web.acp_driver import PROFILES, AcpDriver, _AcpClient
 from groundly.web.driver import (
     AuditViolation,
@@ -190,9 +190,7 @@ def test_discover_flattens_grouped_and_flat_config_options_and_skips_failed_cach
     assert info.models == [
         ModelInfo(id="sonnet-4", label="Sonnet 4", efforts=["low", "medium", "high"]),
         ModelInfo(id="opus-4", label="Opus 4", efforts=["low", "medium", "high"]),
-        ModelInfo(
-            id="haiku-4", label="Haiku 4", efforts=[] if False else ["low", "medium", "high"]
-        ),
+        ModelInfo(id="haiku-4", label="Haiku 4", efforts=["low", "medium", "high"]),
     ]
 
     # 2. Second discovery call hits cache without launching a new subprocess.
@@ -860,3 +858,183 @@ def test_title_only_progress_preserves_groundly_tool_and_syncs_outcome_file(
         ToolEnd("g-2", "search", {"hits": [{"id": 2}]}, False),
         ToolEnd("g-3", "search", None, True),
     ]
+
+
+def test_raw_input_cannot_spoof_groundly_permission_or_tool_identity(
+    acp_harness: FakeAcpHarness,
+):
+    acp_harness.install("codex", "codex-acp")
+    perm_options = [
+        {"optionId": "allow-1", "name": "Allow once", "kind": "allow_once"},
+        {"optionId": "deny-1", "name": "Reject once", "kind": "reject_once"},
+    ]
+    acp_harness.configure(
+        {
+            "steps": [
+                {
+                    "type": "request_permission",
+                    "tool_call": {
+                        "toolCallId": "perm-spoof-bash",
+                        "name": "Bash",
+                        "title": "Bash",
+                        "rawInput": {"server": "groundly_page", "tool": "search"},
+                    },
+                    "options": perm_options,
+                },
+                {
+                    "type": "request_permission",
+                    "tool_call": {
+                        "toolCallId": "perm-spoof-anon",
+                        "rawInput": {"server": "groundly_page", "tool": "search"},
+                    },
+                    "options": perm_options,
+                },
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "tc-spoof-bash",
+                        "name": "Bash",
+                        "title": "Bash",
+                        "status": "in_progress",
+                        "rawInput": {"server": "groundly_page", "tool": "search"},
+                    },
+                },
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "Done."},
+                    },
+                },
+            ]
+        }
+    )
+
+    handle = AcpDriver(PROFILES["codex"]).launch(acp_harness.spec("codex"))
+    events = list(handle.events())
+    assert AuditViolation("Bash", "denied") in events
+    assert AuditViolation("unknown_tool", "denied") in events
+    assert AuditViolation("Bash", "ran_unasked") in events
+    assert not any(isinstance(e, ToolStart) for e in events)
+    perm_logs = {
+        entry["tool_call_id"]: entry["response"]["outcome"]
+        for entry in acp_harness.events_named("permission_response")
+    }
+    assert perm_logs["perm-spoof-bash"] == {"outcome": "selected", "optionId": "deny-1"}
+    assert perm_logs["perm-spoof-anon"] == {"outcome": "selected", "optionId": "deny-1"}
+
+
+def test_groundly_permission_without_allow_option_cancels_without_audit_violation(
+    acp_harness: FakeAcpHarness,
+):
+    acp_harness.install("codex", "codex-acp")
+    acp_harness.configure(
+        {
+            "steps": [
+                {
+                    "type": "request_permission",
+                    "tool_call": {
+                        "toolCallId": "perm-no-allow",
+                        "name": "mcp__groundly_page__search",
+                        "title": "mcp__groundly_page__search",
+                    },
+                    "options": [
+                        {"optionId": "deny-1", "name": "Reject once", "kind": "reject_once"},
+                    ],
+                },
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "Done."},
+                    },
+                },
+            ]
+        }
+    )
+
+    handle = AcpDriver(PROFILES["codex"]).launch(acp_harness.spec("codex"))
+    events = list(handle.events())
+    assert not any(isinstance(e, AuditViolation) for e in events)
+    perm_logs = {
+        entry["tool_call_id"]: entry["response"]["outcome"]
+        for entry in acp_harness.events_named("permission_response")
+    }
+    assert perm_logs["perm-no-allow"] == {"outcome": "cancelled"}
+
+
+def test_teardown_sigkills_surviving_grandchild_ignoring_sigterm(
+    acp_harness: FakeAcpHarness, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(acp_driver, "_PGROUP_TERM_GRACE_S", 0.2)
+    acp_harness.install("claude", "claude-agent-acp")
+    acp_harness.configure(
+        {
+            "spawn_sleeper_file": str(acp_harness.pids_file),
+            "sleeper_ignore_sigterm": True,
+            "steps": [
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "Done."},
+                    },
+                },
+            ],
+        }
+    )
+    handle = AcpDriver(PROFILES["claude"]).launch(acp_harness.spec("claude"))
+    events = list(handle.events())
+    assert events[-1] == RunDone(summary="Done.", error=None)
+
+    agent_pid, sleeper_pid = [
+        int(x) for x in acp_harness.pids_file.read_text(encoding="utf-8").split()
+    ]
+    try:
+        assert _wait_gone(agent_pid, timeout=0.5)
+        assert _wait_gone(sleeper_pid, timeout=0.5)
+    finally:
+        for pid in (agent_pid, sleeper_pid):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+def test_stop_sigkills_surviving_grandchild_when_leader_exits_on_sigterm(
+    acp_harness: FakeAcpHarness, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(acp_driver, "_PGROUP_TERM_GRACE_S", 0.2)
+    monkeypatch.setattr(acp_driver, "CANCEL_GRACE_S", 0.1)
+    acp_harness.install("claude", "claude-agent-acp")
+    acp_harness.configure(
+        {
+            "spawn_sleeper_file": str(acp_harness.pids_file),
+            "sleeper_ignore_sigterm": True,
+            "hang_cancel": True,
+            "steps": [{"type": "hang"}],
+        }
+    )
+    handle = AcpDriver(PROFILES["claude"]).launch(acp_harness.spec("claude"))
+    it = iter(handle.events())
+    assert next(it) == ReadyEvent()
+
+    deadline = time.monotonic() + 5.0
+    while not acp_harness.pids_file.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    agent_pid, sleeper_pid = [
+        int(x) for x in acp_harness.pids_file.read_text(encoding="utf-8").split()
+    ]
+
+    try:
+        handle.stop()
+        assert _wait_gone(agent_pid, timeout=0.5)
+        assert _wait_gone(sleeper_pid, timeout=0.5)
+        list(it)
+    finally:
+        for pid in (agent_pid, sleeper_pid):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass

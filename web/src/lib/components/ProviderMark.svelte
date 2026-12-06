@@ -10,6 +10,11 @@
   let { provider, size = 16 }: Props = $props();
   // The marks are single-colour black SVGs, inverted in dark mode; a generic glyph stands in until they are installed.
   let failed = $state(false);
+
+  $effect(() => {
+    void provider;
+    failed = false;
+  });
 </script>
 
 {#if failed}

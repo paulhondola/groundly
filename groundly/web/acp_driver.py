@@ -44,6 +44,7 @@ DISCOVER_TIMEOUT_S = 20.0
 HANDSHAKE_TIMEOUT_S = 30.0
 CANCEL_GRACE_S = 2.0
 TERM_GRACE_S = 5.0
+_PGROUP_TERM_GRACE_S = 2.0
 _SUBPROCESS_LINE_LIMIT = 10_000_000
 _PAGE_SERVER_NAME = "groundly_page"
 _SERVER_PREFIXES = (
@@ -255,6 +256,29 @@ def _kill_process_group(pgid: int, sig: int) -> None:
         os.killpg(pgid, sig)
 
 
+def _pgroup_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+async def _wait_pgroup_exit(pgid: int, grace_s: float) -> None:
+    deadline = time.monotonic() + max(0.0, grace_s)
+    while _pgroup_alive(pgid):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            _kill_process_group(pgid, signal.SIGKILL)
+            kill_deadline = time.monotonic() + 1.0
+            while _pgroup_alive(pgid) and time.monotonic() < kill_deadline:
+                await asyncio.sleep(0.01)
+            return
+        await asyncio.sleep(min(0.02, remaining))
+
+
 async def _terminate_proc(
     proc: asyncio.subprocess.Process,
     conn: Any | None,
@@ -267,22 +291,29 @@ async def _terminate_proc(
     if proc.stdin is not None:
         with contextlib.suppress(Exception):
             proc.stdin.close()
+    pgroup_grace = min(term_grace_s, _PGROUP_TERM_GRACE_S)
     if proc.returncode is not None:
         _kill_process_group(proc.pid, signal.SIGTERM)
+        await _wait_pgroup_exit(proc.pid, pgroup_grace)
         return proc.returncode
     try:
         code = await asyncio.wait_for(proc.wait(), timeout=1.0)
         _kill_process_group(proc.pid, signal.SIGTERM)
+        await _wait_pgroup_exit(proc.pid, pgroup_grace)
         return code
     except TimeoutError:
         pass
     _kill_process_group(proc.pid, signal.SIGTERM)
+    sigterm_at = time.monotonic()
     try:
-        return await asyncio.wait_for(proc.wait(), timeout=term_grace_s)
+        code = await asyncio.wait_for(proc.wait(), timeout=term_grace_s)
+        await _wait_pgroup_exit(proc.pid, pgroup_grace - (time.monotonic() - sigterm_at))
+        return code
     except TimeoutError:
         _kill_process_group(proc.pid, signal.SIGKILL)
         with contextlib.suppress(Exception):
-            return await asyncio.wait_for(proc.wait(), timeout=2.0)
+            await asyncio.wait_for(proc.wait(), timeout=2.0)
+        await _wait_pgroup_exit(proc.pid, 0.0)
     return proc.returncode
 
 
@@ -437,6 +468,8 @@ def _parse_tool_call(
     tool_call: Any,
     allowed_tools: frozenset[str],
     existing: tuple[str | None, str] | None = None,
+    *,
+    allow_raw_input: bool = True,
 ) -> tuple[str | None, str]:
     name = getattr(tool_call, "name", None)
     title = getattr(tool_call, "title", None)
@@ -453,11 +486,20 @@ def _parse_tool_call(
             if isinstance(val, str) and val.strip():
                 candidates.append(val.strip())
         claude_meta = meta.get("claudeCode")
-        if isinstance(claude_meta, dict) and isinstance(claude_meta.get("toolName"), str):
-            candidates.append(claude_meta["toolName"].strip())
+        if (
+            isinstance(claude_meta, dict)
+            and isinstance(claude_meta.get("toolName"), str)
+            and (stripped := claude_meta["toolName"].strip())
+        ):
+            candidates.append(stripped)
         if meta.get("server") == _PAGE_SERVER_NAME and isinstance(meta.get("tool"), str):
             candidates.append(f"{_PAGE_SERVER_NAME}:{meta['tool'].strip()}")
-    if isinstance(raw_input, dict) and raw_input.get("server") == _PAGE_SERVER_NAME:
+    if (
+        allow_raw_input
+        and not candidates
+        and isinstance(raw_input, dict)
+        and raw_input.get("server") == _PAGE_SERVER_NAME
+    ):
         tool_val = raw_input.get("tool") or raw_input.get("name")
         if isinstance(tool_val, str) and tool_val.strip():
             candidates.append(f"{_PAGE_SERVER_NAME}:{tool_val.strip()}")
@@ -650,7 +692,9 @@ class _AcpClient:
         options: list[schema.PermissionOption],
         **kwargs: Any,
     ) -> schema.RequestPermissionResponse:
-        groundly_name, display_name = _parse_tool_call(tool_call, self._spec.allowed_tools)
+        groundly_name, display_name = _parse_tool_call(
+            tool_call, self._spec.allowed_tools, allow_raw_input=False
+        )
         if groundly_name is not None:
             allow = next((o for o in options if o.kind == "allow_once"), None)
             if allow is not None:
@@ -662,6 +706,11 @@ class _AcpClient:
                 return schema.RequestPermissionResponse(
                     outcome=schema.AllowedOutcome(option_id=allow_any.option_id)
                 )
+            logger.warning(
+                "ACP agent offered no allow option for Groundly tool %r; cancelling request",
+                display_name,
+            )
+            return schema.RequestPermissionResponse(outcome=schema.DeniedOutcome())
 
         logger.warning("Audit mode denied permission for non-Groundly tool %r", display_name)
         self._emit(AuditViolation(tool=display_name, action="denied"))
@@ -1075,6 +1124,7 @@ class AcpRunHandle:
                 _kill_process_group(proc.pid, signal.SIGTERM)
                 if not self._proc_exited.wait(timeout=TERM_GRACE_S):
                     _kill_process_group(proc.pid, signal.SIGKILL)
+                    self._proc_exited.wait(timeout=1.0)
             self._thread.join(timeout=2.0)
         finally:
             self._teardown_done.set()

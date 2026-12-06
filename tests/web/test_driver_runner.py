@@ -374,9 +374,9 @@ async def test_runner_queue_advances_and_fans_out_sse_events(tmp_path, monkeypat
         calls += 1
         if calls == 1:
             yield ReadyEvent()
+            gate.wait(timeout=2.0)
             yield DeltaBlockStart("thinking")
             yield DeltaChunk("thinking", "planning")
-            gate.wait(timeout=2.0)
             yield AuditViolation("Bash", "denied")
             yield ToolStart("t1", "submit_questions", {"questions": [{}]})
             yield ToolEnd("t1", "submit_questions", {"accepted": [1], "rejected": []}, False)
