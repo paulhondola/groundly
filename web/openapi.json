@@ -1056,7 +1056,8 @@
           "id": {
             "enum": [
               "claude",
-              "codex"
+              "codex",
+              "agy"
             ],
             "title": "Id",
             "type": "string"
@@ -1348,7 +1349,8 @@
           "provider": {
             "enum": [
               "claude",
-              "codex"
+              "codex",
+              "agy"
             ],
             "title": "Provider",
             "type": "string"

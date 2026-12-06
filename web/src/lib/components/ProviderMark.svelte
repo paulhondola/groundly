@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Aperture, Asterisk } from "@lucide/svelte";
+  import { Aperture, Asterisk, Sparkles } from "@lucide/svelte";
   import type { RunSelection } from "../api/client";
 
   interface Props {
@@ -15,6 +15,8 @@
 {#if failed}
   {#if provider === "claude"}
     <Asterisk {size} class="shrink-0" aria-hidden="true" />
+  {:else if provider === "agy"}
+    <Sparkles {size} class="shrink-0" aria-hidden="true" />
   {:else}
     <Aperture {size} class="shrink-0" aria-hidden="true" />
   {/if}

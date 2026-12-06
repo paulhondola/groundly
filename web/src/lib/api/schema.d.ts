@@ -810,7 +810,7 @@ export interface components {
        * Id
        * @enum {string}
        */
-      id: "claude" | "codex";
+      id: "claude" | "codex" | "agy";
       /** Label */
       label: string;
       /** Models */
@@ -920,7 +920,7 @@ export interface components {
        * Provider
        * @enum {string}
        */
-      provider: "claude" | "codex";
+      provider: "claude" | "codex" | "agy";
     };
     /**
      * RunSnapshot
