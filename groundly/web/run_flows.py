@@ -22,6 +22,12 @@ MAP_TOOLS = tuple(
 )
 _TOOLS = {"write": WRITE_TOOLS, "grade": GRADE_TOOLS, "map": MAP_TOOLS}
 _SKILLS = {"write": "groundly-questions", "grade": "groundly-grade", "map": "groundly-map"}
+_PREFIX = "mcp__groundly__"
+
+
+def flow_tools(kind: str) -> frozenset[str]:
+    """Return bare Groundly tool names permitted for a page-run flow."""
+    return frozenset(name.removeprefix(_PREFIX) for name in _TOOLS[kind])
 
 
 def mcp_config(mcp_url: str | None, *, map_subject: str | None = None) -> dict:

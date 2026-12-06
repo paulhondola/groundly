@@ -1,41 +1,51 @@
-"""A page button starts the student's own Claude Code headless on one flow's packaged skill.
+"""Page-run orchestration: fixed prompts, tool-derived steps, live stream tracking, and queueing.
 
-Groundly holds no key and builds no client: the run is the student's `claude` on the student's
-login. What the run may touch is fixed here, never by the student's settings: only Groundly's
-MCP server, no built-in tools, a per-flow tool allowlist and that flow's skill. The prompt
-carries only the flow, the subject name and a topic id; titles, summaries and other layer-3
-text reach the run through tools, as data. The page learns what the run did from tool names
-and counts, never from model text, except the final summary, which it shows as text.
+Groundly holds no key and builds no client: the page delegates a fixed chore (map, write, or grade)
+to a resolved AgentDriver on the student's local CLI. The prompt carries only the flow, subject
+name, and optional topic id; course text reaches the run solely through MCP tools. The page learns
+what the run did from neutral RunEvent tool outcomes and audit events, never from model prose,
+except the final summary shown as text.
 """
 
 import asyncio
 import contextlib
-import json
 import os
-import signal
-import subprocess
 import tempfile
 import threading
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
 
 from groundly.agents.quiz import MASTERY_WINDOW
 from groundly.core.paths import groundly_home
-from groundly.web import codex_run
-from groundly.web.codex_app import APP_SERVER_ARGS
-from groundly.web.codex_run import RunFault
-from groundly.web.run_flows import (  # noqa: F401  (re-exported: runs.<name> stays valid)
+from groundly.web.driver import (
+    AgentDriver,
+    AuditViolation,
+    DeltaBlockStart,
+    DeltaChunk,
+    ReadyEvent,
+    RunDone,
+    RunEvent,
+    RunFault,
+    RunHandle,
+    RunSpec,
+    ToolEnd,
+    ToolStart,
+)
+from groundly.web.run_flows import (  # noqa: F401
     _SKILLS,
     _TOOLS,
     GRADE_TOOLS,
     MAP_TOOLS,
     WRITE_TOOLS,
     _skill_path,
+    flow_tools,
     mcp_config,
 )
-from groundly.web.run_providers import AGENTS, ResolvedProvider, RunError, resolve_provider
+from groundly.web.run_providers import RunError
 from groundly.web.schemas import RunSelection
 
 TARGET_QUESTIONS = MASTERY_WINDOW  # a subtopic is filled to the mastery window
@@ -48,7 +58,11 @@ SUBSCRIBER_QUEUE_MAX = 256
 SSE_KEEPALIVE_S = 15.0
 QUEUE_MAX = 10  # waiting items; the one working is not counted
 RECENT_MAX = 10
+_STDERR_TAIL = 500
 _DEFAULT_SELECTION = RunSelection(provider="claude")
+
+RunKind = Literal["write", "grade", "map"]
+Resolver = Callable[[RunSelection], tuple[AgentDriver, str]]
 
 _ENDING = (
     " Finish with at most three plain sentences for the student: what was stored or graded,"
@@ -89,90 +103,7 @@ def build_prompt(kind: str, subject: str, topic_id: int | None, big: bool) -> st
     return _PAGE_RUN + prompt + _ENDING
 
 
-def build_argv(
-    claude: str,
-    kind: str,
-    prompt: str,
-    mcp_url: str | None,
-    selection: RunSelection | None = None,
-    *,
-    map_subject: str | None = None,
-) -> list[str]:
-    """The isolated run: none of the student's settings, no built-in tools, this flow's tools."""
-    argv = [
-        claude,
-        "-p",
-        prompt,
-        "--strict-mcp-config",
-        "--mcp-config",
-        json.dumps(mcp_config(mcp_url, map_subject=map_subject)),
-        "--setting-sources",
-        "",
-        "--tools",
-        "",
-        "--allowedTools",
-        ",".join(_TOOLS[kind]),
-        "--permission-mode",
-        "dontAsk",
-        "--append-system-prompt-file",
-        _skill_path(kind),
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--include-partial-messages",
-        "--no-session-persistence",
-    ]
-    if selection is not None:
-        if selection.model is not None:
-            argv.extend(["--model", selection.model])
-        if selection.effort is not None:
-            argv.extend(["--effort", selection.effort])
-    return argv
-
-
-def check_init(event: dict, *, allowed: tuple[str, ...] | None = None) -> tuple[str, str] | None:
-    """None when the run holds only Groundly's tools and a connected Groundly server; else the
-    failure reason and what appeared. Checked rather than assumed: another `claude` build may
-    honour the isolation flags differently, or report them in another shape."""
-    tools, servers = event.get("tools"), event.get("mcp_servers")
-    if not (
-        isinstance(tools, list)
-        and isinstance(servers, list)
-        and all(isinstance(s, dict) for s in servers)
-    ):
-        return "isolation_failed", "the run's init event did not list its tools and MCP servers"
-    extra = [
-        str(t)
-        for t in tools
-        if not str(t).startswith("mcp__groundly__") or (allowed is not None and t not in allowed)
-    ]
-    if extra:
-        return "isolation_failed", "the run had tools other than Groundly's: " + ", ".join(extra)
-    others = [s.get("name") for s in servers if s.get("name") != "groundly"]
-    if others:
-        return "isolation_failed", "the run had MCP servers other than Groundly: " + ", ".join(
-            map(str, others)
-        )
-    status = next((s.get("status") for s in servers if s.get("name") == "groundly"), "missing")
-    if status != "connected":
-        return "groundly_not_connected", f"Groundly's MCP server did not connect (status: {status})"
-    return None
-
-
-def _payload(content) -> dict | None:
-    """A tool result's JSON object: a string or text blocks, possibly wrapped as {"result": …}."""
-    if isinstance(content, list):
-        content = "".join(b.get("text", "") for b in content if isinstance(b, dict))
-    try:
-        data = json.loads(content)
-    except (TypeError, ValueError):
-        return None
-    if isinstance(data, dict) and isinstance(data.get("result"), dict):
-        data = data["result"]
-    return data if isinstance(data, dict) else None
-
-
-def _count(value) -> int:
+def _count(value: object) -> int:
     return len(value) if isinstance(value, list) else 0
 
 
@@ -188,7 +119,7 @@ _USE_WORDS = {
 
 
 class Steps:
-    """Turns stream-json events into plain-word steps from tool names and counts only."""
+    """Turns neutral RunEvents into plain-word steps from tool names, counts, and audit events."""
 
     def __init__(self) -> None:
         self._names: dict[str, str] = {}
@@ -201,10 +132,10 @@ class Steps:
             out.append((step, refresh))
             self._last = step
 
-    def _use(self, block: dict) -> str | None:
-        name = str(block.get("name", "")).removeprefix("mcp__groundly__")
-        self._names[str(block.get("id"))] = name
-        tool_input = block.get("input") or {}
+    def _start_step(self, event: ToolStart) -> str | None:
+        name = event.name.removeprefix("mcp__groundly__")
+        self._names[event.call_id] = name
+        tool_input = event.arguments or {}
         if name == "submit_questions":
             return f"Submitting {_count(tool_input.get('questions'))} questions"
         if name == "review_answers":
@@ -214,12 +145,14 @@ class Steps:
             return "Reading answers awaiting review"
         return _USE_WORDS.get(name)
 
-    def _result(self, block: dict) -> tuple[str | None, bool]:
-        if block.get("is_error"):
+    def _end_step(self, event: ToolEnd) -> tuple[str | None, bool]:
+        if event.is_error:
             return "A tool call failed", False
-        name = self._names.get(str(block.get("tool_use_id")))
-        data = _payload(block.get("content"))
-        if data is None:
+        name = self._names.get(event.call_id) or event.name.removeprefix("mcp__groundly__")
+        data = event.output
+        if isinstance(data, dict) and isinstance(data.get("result"), dict):
+            data = data["result"]
+        if not isinstance(data, dict):
             return None, False
         if name == "submit_questions":
             accepted, rejected = _count(data.get("accepted")), _count(data.get("rejected"))
@@ -241,25 +174,20 @@ class Steps:
             return "Topic map needs changes", False
         return None, False
 
-    def feed_items(self, event: dict) -> list[tuple[str, bool]]:
-        """Consume one stream-json event and return ``(step_text, refresh)`` pairs."""
+    def feed(self, event: RunEvent) -> list[tuple[str, bool]]:
+        """Consume one RunEvent and return ``(step_text, refresh)`` pairs."""
         out: list[tuple[str, bool]] = []
-        if event.get("type") not in ("assistant", "user"):
-            return out
-        content = (event.get("message") or {}).get("content")
-        for block in content if isinstance(content, list) else []:
-            if not isinstance(block, dict):
-                continue
-            if block.get("type") == "tool_use":
-                self._emit(self._use(block), out, False)
-            elif block.get("type") == "tool_result":
-                step, block_refresh = self._result(block)
-                self._emit(step, out, block_refresh)
+        if isinstance(event, ToolStart):
+            self._emit(self._start_step(event), out, False)
+        elif isinstance(event, ToolEnd):
+            step, block_refresh = self._end_step(event)
+            self._emit(step, out, block_refresh)
+        elif isinstance(event, AuditViolation):
+            if event.action == "denied":
+                self._emit(f"[audit] Denied {event.tool}", out, False)
+            else:
+                self._emit(f"[audit] Unasked tool: {event.tool}", out, False)
         return out
-
-    def feed(self, event: dict) -> tuple[list[str], bool]:
-        items = self.feed_items(event)
-        return [step for step, _ in items], any(refresh for _, refresh in items)
 
 
 @dataclass(frozen=True)
@@ -299,13 +227,6 @@ class StreamTracker:
         self.active_tool: str | None = None
         self.thought: str = ""
         self.thought_channel: str | None = None
-        self._saw_stream_for_turn = False
-
-    def on_init(self) -> PhaseEvent:
-        """Transition from starting to initial thinking after system/init passes."""
-        self.phase = "thinking"
-        self.active_tool = None
-        return PhaseEvent(self.phase, self.active_tool)
 
     def reset_settled(self) -> None:
         """Clear live streaming state once the run reaches any terminal status."""
@@ -313,7 +234,6 @@ class StreamTracker:
         self.active_tool = None
         self.thought = ""
         self.thought_channel = None
-        self._saw_stream_for_turn = False
 
     def _append_thought(self, channel: str, text: str) -> DeltaEvent | None:
         if not text:
@@ -322,141 +242,39 @@ class StreamTracker:
         self.thought_channel = channel
         return DeltaEvent(channel, text)
 
-    def _feed_stream(self, event: dict) -> list[PhaseEvent | DeltaEvent]:
-        inner = event.get("event") or {}
-        if not isinstance(inner, dict):
-            return []
-        etype = inner.get("type")
-        if etype == "content_block_start":
-            block = inner.get("content_block") or {}
-            if not isinstance(block, dict):
+    def feed(self, event: RunEvent) -> list[PhaseEvent | DeltaEvent]:
+        """Consume one RunEvent and return any PhaseEvent or DeltaEvent updates."""
+        if isinstance(event, ReadyEvent):
+            self.phase = "thinking"
+            self.active_tool = None
+            return [PhaseEvent(self.phase, self.active_tool)]
+        if isinstance(event, DeltaBlockStart):
+            self.phase = "thinking"
+            self.active_tool = None
+            self.thought = ""
+            self.thought_channel = event.channel
+            return [PhaseEvent("thinking", None), DeltaEvent(event.channel, "", reset=True)]
+        if isinstance(event, DeltaChunk):
+            ev = self._append_thought(event.channel, event.text)
+            return [ev] if ev is not None else []
+        if isinstance(event, ToolStart):
+            name = event.name.removeprefix("mcp__groundly__")
+            phase, active_tool = _tool_phase(name, event.arguments)
+            if (phase, active_tool) == (self.phase, self.active_tool):
                 return []
-            btype = block.get("type")
-            if btype in ("thinking", "text"):
-                self._saw_stream_for_turn = True
-                self.phase = "thinking"
-                self.active_tool = None
-                self.thought = ""
-                self.thought_channel = btype
-                return [PhaseEvent("thinking", None), DeltaEvent(btype, "", reset=True)]
-            if btype == "tool_use":
-                self._saw_stream_for_turn = True
-                name = str(block.get("name", "")).removeprefix("mcp__groundly__")
-                self.phase, self.active_tool = _tool_phase(name)
-                return [PhaseEvent(self.phase, self.active_tool)]
-            return []
-        if etype == "content_block_delta":
-            delta = inner.get("delta") or {}
-            if not isinstance(delta, dict):
-                return []
-            dtype = delta.get("type")
-            if dtype == "thinking_delta":
-                self._saw_stream_for_turn = True
-                ev = self._append_thought("thinking", str(delta.get("thinking") or ""))
-                return [ev] if ev is not None else []
-            if dtype == "text_delta":
-                self._saw_stream_for_turn = True
-                ev = self._append_thought("text", str(delta.get("text") or ""))
-                return [ev] if ev is not None else []
-            if dtype == "input_json_delta":
-                self._saw_stream_for_turn = True
-                return []
+            self.phase, self.active_tool = phase, active_tool
+            return [PhaseEvent(phase, active_tool)]
+        if isinstance(event, ToolEnd):
+            self.phase = "thinking"
+            self.active_tool = None
+            return [PhaseEvent("thinking", None)]
         return []
-
-    def _feed_assistant(self, event: dict) -> list[PhaseEvent | DeltaEvent]:
-        out: list[PhaseEvent | DeltaEvent] = []
-        content = (event.get("message") or {}).get("content")
-        saw_stream = self._saw_stream_for_turn
-        self._saw_stream_for_turn = False
-        for block in content if isinstance(content, list) else []:
-            if not isinstance(block, dict):
-                continue
-            btype = block.get("type")
-            if not saw_stream and btype in ("thinking", "text"):
-                text = block.get(btype)
-                if isinstance(text, str) and text:
-                    self.phase = "thinking"
-                    self.active_tool = None
-                    self.thought = text[-MAX_STREAM_CHARS:]
-                    self.thought_channel = btype
-                    out.append(PhaseEvent("thinking", None))
-                    out.append(DeltaEvent(btype, self.thought, reset=True))
-            elif btype == "tool_use":
-                name = str(block.get("name", "")).removeprefix("mcp__groundly__")
-                if saw_stream and name != "review_answers":
-                    continue
-                tool_input = block.get("input")
-                phase, active_tool = _tool_phase(
-                    name, tool_input if isinstance(tool_input, dict) else None
-                )
-                if not saw_stream or (phase, active_tool) != (self.phase, self.active_tool):
-                    self.phase, self.active_tool = phase, active_tool
-                    out.append(PhaseEvent(phase, active_tool))
-        return out
-
-    def _feed_user(self, event: dict) -> list[PhaseEvent | DeltaEvent]:
-        content = (event.get("message") or {}).get("content")
-        for block in content if isinstance(content, list) else []:
-            if isinstance(block, dict) and block.get("type") == "tool_result":
-                self.phase = "thinking"
-                self.active_tool = None
-                return [PhaseEvent("thinking", None)]
-        return []
-
-    def feed(self, event: dict) -> list[PhaseEvent | DeltaEvent]:
-        """Consume one stream-json event and return any PhaseEvent or DeltaEvent updates."""
-        etype = event.get("type")
-        if etype == "stream_event":
-            return self._feed_stream(event)
-        if etype == "assistant":
-            return self._feed_assistant(event)
-        if etype == "user":
-            return self._feed_user(event)
-        return []
-
-
-def summary_of(event: dict) -> tuple[str | None, tuple[str, str] | None]:
-    """The final `result` event: the summary shown to the student, or the host's error."""
-    text = str(event.get("result") or "")[:MAX_SUMMARY_CHARS]
-    if event.get("is_error") or event.get("subtype") != "success":
-        return None, ("host_error", text or str(event.get("subtype") or "the run failed"))
-    return text, None
-
-
-_MAX_LINE_BYTES = 1_000_000  # a longer line is read in pieces, none of which parses
-_STDERR_TAIL = 500
-
-
-def _claude_events(proc: subprocess.Popen) -> Iterator[dict]:
-    """Claude Code's stream-json: one event per stdout line; junk lines are skipped."""
-    assert proc.stdout is not None  # opened with PIPE
-    for raw in iter(lambda: proc.stdout.readline(_MAX_LINE_BYTES), b""):
-        try:
-            event = json.loads(raw)
-        except (ValueError, RecursionError):  # junk, or nesting too deep to parse
-            continue
-        if isinstance(event, dict):
-            yield event
 
 
 def _limit_words(seconds: float) -> str:
     if seconds >= 60:
         return f"{seconds / 60:g} minute"
     return f"{seconds:g} second"
-
-
-def _kill(proc: subprocess.Popen) -> None:
-    """End the run's whole process group: `claude` and the stdio `groundly mcp` it started,
-    which may outlive `claude` itself."""
-    try:
-        os.killpg(proc.pid, signal.SIGTERM)
-        proc.wait(5)
-    except (ProcessLookupError, PermissionError):  # no group left; macOS: only zombies left
-        return
-    except subprocess.TimeoutExpired:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(proc.pid, signal.SIGKILL)
-        proc.wait()
 
 
 def _clear_live(run: dict) -> None:
@@ -506,13 +324,14 @@ class Runner:
     """One run working at a time across the page; up to QUEUE_MAX more wait in click order.
     State lives in memory only."""
 
-    def __init__(self, mcp_url: str | None = None) -> None:
+    def __init__(self, mcp_url: str | None = None, resolver: Resolver | None = None) -> None:
         self.mcp_url = mcp_url
+        self._resolver = resolver
         self._lock = threading.Lock()
         self._run: dict | None = None
-        self._proc: subprocess.Popen | None = None
+        self._handle: RunHandle | None = None
         self._next_id = 1
-        # Waiting items: {"run": queued snapshot, "prepare": prompt builder, "selection": …}.
+        # Waiting items: {"run": queued snapshot, "prepare": prompt builder, "selection": ...}.
         self._queue: deque[dict] = deque()
         # The item taken off the front whose re-check runs outside the lock; it holds the line.
         self._starting: dict | None = None
@@ -521,6 +340,15 @@ class Runner:
         self._subscribers: set[_Subscriber] = set()
         self._pending_delta: tuple[str, str, bool] | None = None
         self._delta_timer: threading.Timer | None = None
+
+    def _resolve(self, selection: RunSelection) -> tuple[AgentDriver, str]:
+        if self._resolver is None:
+            raise RunError(
+                "provider_unavailable",
+                f"{selection.provider} is unavailable for page runs",
+                503,
+            )
+        return self._resolver(selection)
 
     def view(self) -> dict | None:
         with self._lock:
@@ -779,7 +607,7 @@ class Runner:
 
     def submit(
         self,
-        kind: str,
+        kind: RunKind,
         subject: str,
         topic_id: int | None,
         prepare: Callable[[], str],
@@ -789,17 +617,17 @@ class Runner:
         """Start the run now if nothing works or waits, else queue it. `prepare` runs the
         route's checks and builds the prompt; it runs at click and again when a queued item
         reaches the front, so a doomed click is refused straight away."""
-        # Outside the lock: resolving the provider can start a login shell.
-        provider = resolve_provider(selection)
+        # Outside the lock: resolving the driver can inspect PATH or probe a CLI.
+        driver, path_env = self._resolve(selection)
         prompt = prepare()
         with self._lock:
             # A click that was still checking when the page shut down must leave no process behind.
             if self._closed:
                 raise RunError("page_closing", "the page is shutting down", 503)
-            # The process, not the status: after its result event claude may still be exiting.
+            # Check handle liveness too: after settling, the subprocess may still be exiting.
             if not self._live_locked() and self._starting is None and not self._queue:
                 snapshot = self._spawn_locked(
-                    self._next_id, kind, subject, topic_id, prompt, provider
+                    self._next_id, kind, subject, topic_id, prompt, driver, selection, path_env
                 )
                 self._next_id += 1
                 return snapshot
@@ -812,9 +640,9 @@ class Runner:
                 raise RunError("already_queued", "this chore is already working or waiting", 409)
             if len(waiting) >= QUEUE_MAX:
                 raise RunError("queue_full", f"{QUEUE_MAX} runs are already waiting", 409)
-            run = _new_run(self._next_id, kind, subject, topic_id, provider.selection.model_dump())
+            run = _new_run(self._next_id, kind, subject, topic_id, selection.model_dump())
             self._next_id += 1
-            self._queue.append({"run": run, "prepare": prepare, "selection": provider.selection})
+            self._queue.append({"run": run, "prepare": prepare, "selection": selection})
             self._publish_queue_locked()
             return _copy(run)
 
@@ -833,7 +661,7 @@ class Runner:
             return True
 
     def _advance(self) -> None:
-        """Start waiting items in click order once the last process has exited. An item that
+        """Start waiting items in click order once the last handle has exited. An item that
         no longer passes its checks, or whose agent cannot start, settles failed into recent
         without spawning, and the next is tried."""
         while True:
@@ -844,9 +672,10 @@ class Runner:
                     return
                 item = self._starting = self._queue.popleft()
             run = item["run"]
-            prepared: tuple[ResolvedProvider, str] | Exception
+            prepared: tuple[AgentDriver, str, str] | Exception
             try:
-                prepared = resolve_provider(item["selection"]), item["prepare"]()
+                driver, path_env = self._resolve(item["selection"])
+                prepared = driver, path_env, item["prepare"]()
             except Exception as exc:  # noqa: BLE001 - handle the failure under the lock
                 prepared = exc
             with self._lock:
@@ -861,9 +690,16 @@ class Runner:
                 try:
                     if isinstance(prepared, Exception):
                         raise prepared
-                    provider, prompt = prepared
+                    driver, path_env, prompt = prepared
                     snapshot = self._spawn_locked(
-                        run["id"], run["kind"], run["subject"], run["topic_id"], prompt, provider
+                        run["id"],
+                        run["kind"],
+                        run["subject"],
+                        run["topic_id"],
+                        prompt,
+                        driver,
+                        item["selection"],
+                        path_env,
                     )
                 except Exception as exc:  # noqa: BLE001 - a broken item must not stall the queue
                     # Restrict unhandled errors to a fixed detail on paired devices.
@@ -886,67 +722,63 @@ class Runner:
     def _spawn_locked(
         self,
         run_id: int,
-        kind: str,
+        kind: RunKind,
         subject: str,
         topic_id: int | None,
         prompt: str,
-        provider: ResolvedProvider,
+        driver: AgentDriver,
+        selection: RunSelection,
+        path_env: str,
     ) -> dict:
-        """Start the agent process and its reader; the caller holds the lock and has checked
-        that nothing is live. A start that fails raises RunError and records nothing."""
-        # One fixed cwd: Claude Code makes a folder per working directory under
-        # ~/.claude/projects, so a fresh tempdir per run would leave one per click.
+        """Launch the driver handle and reader thread under the lock.
+
+        A start that fails removes the temporary outcome file, raises RunError, and records nothing.
+        """
         run_dir = groundly_home() / ".host-run"
         run_dir.mkdir(parents=True, exist_ok=True)
-        # Anonymous, so claude's stderr is never a file left behind; the reader thread reads
-        # back its tail and closes it.
-        stderr = tempfile.TemporaryFile()  # noqa: SIM115 - outlives this block
-        agent = next(a for a in AGENTS if a.id == provider.id)
-        map_subject = subject if kind == "map" else None
-        codex = provider.id == "codex"
-        if codex:
-            argv = [provider.executable, *APP_SERVER_ARGS]
-        else:
-            argv = build_argv(
-                provider.executable,
-                kind,
-                prompt,
-                self.mcp_url,
-                provider.selection,
-                map_subject=map_subject,
-            )
+        with tempfile.NamedTemporaryFile(
+            prefix="groundly-outcomes-", suffix=".jsonl", delete=False
+        ) as fh:
+            outcome_file = Path(fh.name)
+        os.chmod(outcome_file, 0o600)
+        spec = RunSpec(
+            kind=kind,
+            subject=subject,
+            topic_id=topic_id,
+            prompt=prompt,
+            skill_path=_skill_path(kind),
+            allowed_tools=flow_tools(kind),
+            selection=selection,
+            cwd=run_dir,
+            path_env=path_env,
+            mcp_url=self.mcp_url,
+            outcome_file=outcome_file,
+        )
         try:
-            proc = subprocess.Popen(
-                argv,
-                cwd=run_dir,
-                env={**os.environ, "PATH": provider.path_env},
-                # Codex is driven over stdin; Claude Code reads nothing from it.
-                stdin=subprocess.PIPE if codex else subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=stderr,
-                start_new_session=True,  # its own process group, so Stop reaches children
-            )
+            handle = driver.launch(spec)
         except OSError as exc:
-            stderr.close()
+            with contextlib.suppress(OSError):
+                outcome_file.unlink(missing_ok=True)
             raise RunError(
-                "host_start_failed", f"Could not start {agent.label}: {exc.strerror}", 503
+                "host_start_failed", f"Could not start {driver.label}: {exc.strerror}", 503
             ) from exc
         except BaseException:
-            stderr.close()
+            with contextlib.suppress(OSError):
+                outcome_file.unlink(missing_ok=True)
             raise
         run = {
-            **_new_run(run_id, kind, subject, topic_id, provider.selection.model_dump()),
+            **_new_run(run_id, kind, subject, topic_id, selection.model_dump()),
             "status": "running",
             "phase": "starting",
         }
         self._cancel_delta_timer_locked()
         self._pending_delta = None
-        self._run, self._proc = run, proc
+        self._run, self._handle = run, handle
         timer = threading.Timer(
             RUN_TIMEOUT_S,
             self._end,
             (
-                proc,
+                handle,
                 run,
                 "failed",
                 ("timeout", f"the run passed the {_limit_words(RUN_TIMEOUT_S)} limit"),
@@ -954,102 +786,100 @@ class Runner:
         )
         timer.daemon = True
         timer.start()
-        events = (
-            codex_run.events(
-                proc, kind, prompt, provider.selection, self.mcp_url, map_subject, str(run_dir)
-            )
-            if codex
-            else _claude_events(proc)
-        )
-        threading.Thread(
-            target=self._read,
-            args=(proc, run, stderr, timer, events, agent.executable),
-            daemon=True,
-        ).start()
+        try:
+            threading.Thread(
+                target=self._read,
+                args=(handle, run, timer, driver.label, outcome_file),
+                daemon=True,
+            ).start()
+        except BaseException:
+            timer.cancel()
+            self._run, self._handle = None, None
+            with contextlib.suppress(Exception):
+                handle.stop()
+            with contextlib.suppress(OSError):
+                outcome_file.unlink(missing_ok=True)
+            raise
         return _copy(run)
 
-    def _end(self, proc, run, status, error=None) -> None:
-        """Settle a running run (first settlement wins), then end its process."""
+    def _end(
+        self,
+        handle: RunHandle,
+        run: dict,
+        status: str,
+        error: tuple[str, str] | None = None,
+    ) -> None:
+        """Settle a running run (first settlement wins), then stop its handle."""
         with self._lock:
             self._settle_locked(run, status, error=error)
-        _kill(proc)
+        handle.stop()
 
-    def _read(self, proc, run, stderr, timer, events: Iterator[dict], label: str) -> None:
+    def _read(
+        self,
+        handle: RunHandle,
+        run: dict,
+        timer: threading.Timer,
+        label: str,
+        outcome_file: Path,
+    ) -> None:
         steps = Steps()
         tracker = StreamTracker()
-        checked = False
         try:
-            for event in events:
+            for event in handle.events():
                 with self._lock:
                     if self._run is not run or run["status"] != "running":
                         continue
                 try:
-                    if not checked:
-                        # The init event must come first and list the run's tools; anything else
-                        # before it is a run whose isolation cannot be shown.
-                        is_init = event.get("type") == "system" and event.get("subtype") == "init"
-                        allowed = MAP_TOOLS if run["kind"] == "map" else None
-                        fault = check_init(event, allowed=allowed) if is_init else None
-                        if is_init and fault is None:
-                            checked = True
-                            phase_ev = tracker.on_init()
-                            with self._lock:
-                                if self._run is run and run["status"] == "running":
-                                    self._apply_tracker_events_locked(run, [phase_ev])
-                            continue
-                        if not is_init and event.get("type") not in (
-                            "stream_event",
-                            "assistant",
-                            "user",
-                            "result",
-                        ):
-                            continue  # other system events (e.g. hooks) carry no tool use
-                        self._end(
-                            proc,
-                            run,
-                            "failed",
-                            fault or ("isolation_failed", "the run did not report its tools first"),
-                        )
-                        break
-                    step_items = steps.feed_items(event)
+                    step_items = steps.feed(event)
                     tracker_events = tracker.feed(event)
-                    with self._lock:
-                        if self._run is run and run["status"] == "running":
-                            if event.get("type") == "user":
-                                run["map_written"] = steps.map_written
-                                self._apply_steps_locked(run, step_items)
+                    if isinstance(event, RunDone):
+                        summary = (
+                            event.summary[:MAX_SUMMARY_CHARS] if event.summary is not None else None
+                        )
+                        error = event.error
+                        if error is not None:
+                            summary = None
+                        elif run["kind"] == "map" and not steps.map_written:
+                            error = (
+                                ("map_already_exists", "This subject already has a map.")
+                                if steps.map_conflict
+                                else (
+                                    "no_map_written",
+                                    "The agent ended without storing a topic map.",
+                                )
+                            )
+                            summary = None
+                        with contextlib.suppress(OSError):
+                            outcome_file.unlink(missing_ok=True)
+                        with self._lock:
+                            if self._run is run and run["status"] == "running":
                                 self._apply_tracker_events_locked(run, tracker_events)
-                            else:
-                                self._apply_tracker_events_locked(run, tracker_events)
                                 self._apply_steps_locked(run, step_items)
-                            if event.get("type") == "result":
-                                summary, error = summary_of(event)
-                                if run["kind"] == "map" and not error and not steps.map_written:
-                                    error = (
-                                        ("map_already_exists", "This subject already has a map.")
-                                        if steps.map_conflict
-                                        else (
-                                            "no_map_written",
-                                            "The agent ended without storing a topic map.",
-                                        )
-                                    )
-                                    summary = None
                                 self._settle_locked(
                                     run,
                                     "failed" if error else "done",
                                     error=error,
                                     summary=summary,
                                 )
-                except Exception as e:  # noqa: BLE001 - an event shape it cannot read fails the run, never hangs it
-                    reason = "host_error" if checked else "isolation_failed"
+                        continue
+                    with self._lock:
+                        if self._run is run and run["status"] == "running":
+                            if isinstance(event, ToolEnd):
+                                run["map_written"] = steps.map_written
+                                self._apply_steps_locked(run, step_items)
+                                self._apply_tracker_events_locked(run, tracker_events)
+                            else:
+                                self._apply_tracker_events_locked(run, tracker_events)
+                                self._apply_steps_locked(run, step_items)
+                except Exception as e:  # noqa: BLE001 - unreadable driver event fails the run
                     detail = f"unreadable output from {label} ({type(e).__name__}: {e})"
-                    self._end(proc, run, "failed", (reason, detail))
+                    self._end(handle, run, "failed", ("host_error", detail))
                     break
         except RunFault as fault:
-            self._end(proc, run, "failed", (fault.reason, fault.detail))
+            self._end(handle, run, "failed", (fault.reason, fault.detail))
         except Exception as e:  # noqa: BLE001 - an agent driver's bug fails the run, never hangs it
             detail = f"the {label} run broke ({type(e).__name__}: {e})"
-            self._end(proc, run, "failed", ("host_error", detail))
+            self._end(handle, run, "failed", ("host_error", detail))
         finally:
             with self._lock:
                 if self._run is run:
@@ -1059,46 +889,46 @@ class Runner:
                         self._cancel_delta_timer_locked()
                         self._pending_delta = None
         try:
-            proc.stdout.close()
-            code = proc.wait()
-            if proc.stdin is not None:
-                with contextlib.suppress(OSError):
-                    proc.stdin.close()
-            timer.cancel()
-            _kill(proc)  # children claude left behind
-            stderr.seek(max(0, stderr.seek(0, os.SEEK_END) - _STDERR_TAIL))
-            tail = stderr.read().decode("utf-8", "replace").strip()
-            stderr.close()
+            code = handle.wait()
+            if handle.alive():
+                handle.stop()
+            tail = handle.stderr_tail(_STDERR_TAIL).strip()
             with self._lock:
                 if self._run is run and run["status"] == "running":
                     detail = f"{label} exited with code {code}" + (f": {tail}" if tail else "")
                     self._settle_locked(run, "failed", error=("host_exit", detail))
         finally:
+            timer.cancel()
+            with contextlib.suppress(OSError):
+                outcome_file.unlink(missing_ok=True)
+            with self._lock:
+                if self._handle is handle:
+                    self._handle = None
             self._advance()  # a broken tail never stalls the queue
 
     def stop(self, expected: tuple[int, str] | None = None) -> dict | None:
         """Stop the matching run, or the current run during shutdown."""
         with self._lock:
-            run, proc = self._run, self._proc
+            run, handle = self._run, self._handle
             if expected is not None and (run is None or (run["id"], run["started_at"]) != expected):
                 return None
             live = self._live_locked()
-        if run is not None and proc is not None and live:
-            self._end(proc, run, "stopped")
+        if run is not None and handle is not None and live:
+            self._end(handle, run, "stopped")
         with self._lock:  # this run, not the next one the queue may have started meanwhile
             return None if run is None else _copy(run)
 
     def _live_locked(self) -> bool:
-        """A run is working or its `claude` has not yet exited."""
-        run, proc = self._run, self._proc
+        """A run is working or its handle has not yet exited."""
+        run, handle = self._run, self._handle
         return (
             run is not None
-            and proc is not None
-            and (run["status"] == "running" or proc.poll() is None)
+            and handle is not None
+            and (run["status"] == "running" or handle.alive())
         )
 
     def shutdown(self) -> None:
-        """The page process is exiting: drop the queue, then leave no `claude` behind."""
+        """The page process is exiting: drop the queue, then stop any live handle."""
         with self._lock:
             self._closed = True
             self._queue.clear()
