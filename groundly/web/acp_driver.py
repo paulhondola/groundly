@@ -464,7 +464,7 @@ def _parse_tool_call(
         if bare is not None and bare in allowed_tools:
             return bare, bare
 
-    if existing is not None and not candidates:
+    if existing is not None and (existing[0] is not None or not candidates):
         return existing
     display = candidates[0] if candidates else (existing[1] if existing else "unknown_tool")
     return None, display
@@ -599,12 +599,12 @@ class _AcpClient:
 
     def _read_outcome_fallback(
         self, tool_name: str, status: str | None
-    ) -> tuple[dict[str, Any] | None, bool]:
+    ) -> tuple[bool, dict[str, Any] | None, bool]:
         default_err = status == "failed"
         try:
             lines = self._spec.outcome_file.read_text(encoding="utf-8").splitlines()
         except OSError:
-            return None, default_err
+            return False, None, default_err
         for idx, raw_line in enumerate(lines):
             if idx in self._consumed_outcome_lines:
                 continue
@@ -621,20 +621,24 @@ class _AcpClient:
             is_err = bool(row.get("is_error", default_err))
             result = row.get("result")
             if isinstance(result, dict):
-                return result, is_err
+                return True, result, is_err
             if result is not None:
-                return {"result": result}, is_err
-            return None, is_err
-        return None, default_err
+                return True, {"result": result}, is_err
+            return True, None, is_err
+        return False, None, default_err
 
     def _resolve_tool_output(
         self, tool_name: str, raw_output: Any, status: str | None
     ) -> tuple[dict[str, Any] | None, bool]:
         parsed, parsed_err = _parse_raw_output(raw_output)
+        # Always advance outcome_file cursor in lockstep with completed Groundly calls.
+        found, fb_output, fb_err = self._read_outcome_fallback(tool_name, status)
         if parsed is not None:
             is_err = parsed_err if parsed_err is not None else (status == "failed")
             return parsed, is_err
-        return self._read_outcome_fallback(tool_name, status)
+        if found:
+            return fb_output, fb_err or bool(parsed_err)
+        return None, bool(parsed_err) or (status == "failed")
 
     async def request_permission(
         self,

@@ -742,3 +742,121 @@ def test_runner_handles_map_and_crash(acp_harness: FakeAcpHarness):
     assert crashed["status"] == "failed"
     assert crashed["error"]["reason"] == "host_exit"
     assert "2" in crashed["error"]["detail"] and "boom" in crashed["error"]["detail"]
+
+
+def test_title_only_progress_preserves_groundly_tool_and_syncs_outcome_file(
+    acp_harness: FakeAcpHarness,
+):
+    acp_harness.install("agy")
+    acp_harness.configure(
+        {
+            "steps": [
+                # 1. Call 1: ToolCallStart resolves to Groundly `search`; ToolCallProgress updates
+                #    only `title` to human prose ("Found 1 chunk") and provides JSON rawOutput while
+                #    PageFlowMiddleware also wrote Call 1's row to outcome_file.
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "g-1",
+                        "title": "mcp__groundly_page__search",
+                        "name": "mcp__groundly_page__search",
+                        "status": "in_progress",
+                        "rawInput": {"subject": "PDSS", "query": "first"},
+                    },
+                },
+                {
+                    "type": "write_outcome",
+                    "lines": [
+                        json.dumps(
+                            {
+                                "tool": "search",
+                                "is_error": False,
+                                "result": {"hits": [{"id": 1}]},
+                            }
+                        )
+                    ],
+                },
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": "g-1",
+                        "title": "Found 1 chunk",
+                        "status": "completed",
+                        "rawOutput": {"structuredContent": {"result": {"hits": [{"id": 1}]}}},
+                    },
+                },
+                # 2. Call 2 on the same tool (`search`) with rawOutput=None must read Call 2's row,
+                #    not Call 1's stale row.
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "g-2",
+                        "title": "mcp_groundly_page_search",
+                        "name": "mcp_groundly_page_search",
+                        "status": "in_progress",
+                        "rawInput": {"subject": "PDSS", "query": "second"},
+                    },
+                },
+                {
+                    "type": "write_outcome",
+                    "lines": [
+                        json.dumps(
+                            {
+                                "tool": "search",
+                                "is_error": False,
+                                "result": {"hits": [{"id": 2}]},
+                            }
+                        )
+                    ],
+                },
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": "g-2",
+                        "title": "Found 2nd chunk",
+                        "status": "completed",
+                        "rawOutput": None,
+                    },
+                },
+                # 3. Call 3 with plain-text error in rawOutput (`isError=True`, `status="completed"`)
+                #    and no matching outcome_file row must preserve `is_error=True`.
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "g-3",
+                        "title": "mcp__groundly_page__search",
+                        "name": "mcp__groundly_page__search",
+                        "status": "in_progress",
+                        "rawInput": {"subject": "PDSS", "query": "third"},
+                    },
+                },
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": "g-3",
+                        "status": "completed",
+                        "rawOutput": {
+                            "isError": True,
+                            "content": [{"type": "text", "text": "plain text error"}],
+                        },
+                    },
+                },
+            ]
+        }
+    )
+
+    handle = AcpDriver(PROFILES["agy"]).launch(acp_harness.spec("agy"))
+    events = list(handle.events())
+    assert not any(isinstance(e, AuditViolation) for e in events)
+    tool_ends = [e for e in events if isinstance(e, ToolEnd)]
+    assert tool_ends == [
+        ToolEnd("g-1", "search", {"hits": [{"id": 1}]}, False),
+        ToolEnd("g-2", "search", {"hits": [{"id": 2}]}, False),
+        ToolEnd("g-3", "search", None, True),
+    ]
