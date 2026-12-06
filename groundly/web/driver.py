@@ -5,9 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from groundly.web.schemas import ProviderInfo, RunSelection
-
-ProviderId = Literal["claude", "codex", "agy"]
+from groundly.web.schemas import ProviderId, ProviderInfo, RunSelection
 
 
 @dataclass(frozen=True)
@@ -77,6 +75,16 @@ class RunFault(Exception):
         super().__init__(detail)
         self.reason = reason
         self.detail = detail
+
+
+class RunError(Exception):
+    """A run that cannot start, with a reason and HTTP status for the page route."""
+
+    def __init__(self, reason: str, detail: str, status: int) -> None:
+        super().__init__(detail)
+        self.reason = reason
+        self.detail = detail
+        self.status = status
 
 
 @dataclass(frozen=True)

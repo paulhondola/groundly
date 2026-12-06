@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from groundly.web import run_flows, runs
+from groundly.web import run_flows, run_providers, runs
 from groundly.web.driver import (
     AuditViolation,
     DeltaBlockStart,
@@ -345,6 +345,7 @@ def test_runner_stop_timeout_fault_crash_and_shutdown(tmp_path, monkeypatch):
 
 def test_runner_without_resolver_and_launch_error_cleanup(tmp_path, monkeypatch):
     monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path))
+    monkeypatch.setattr(run_providers, "DRIVERS", ())
     no_resolver = Runner()
     with pytest.raises(RunError) as exc:
         no_resolver.submit("write", "os", 1, lambda: "prompt")

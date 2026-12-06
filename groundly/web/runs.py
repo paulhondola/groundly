@@ -21,6 +21,7 @@ from typing import Literal
 
 from groundly.agents.quiz import MASTERY_WINDOW
 from groundly.core.paths import groundly_home
+from groundly.web import run_providers
 from groundly.web.driver import (
     AgentDriver,
     AuditViolation,
@@ -343,11 +344,7 @@ class Runner:
 
     def _resolve(self, selection: RunSelection) -> tuple[AgentDriver, str]:
         if self._resolver is None:
-            raise RunError(
-                "provider_unavailable",
-                f"{selection.provider} is unavailable for page runs",
-                503,
-            )
+            return run_providers.resolve_driver(selection)
         return self._resolver(selection)
 
     def view(self) -> dict | None:
