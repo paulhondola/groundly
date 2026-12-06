@@ -247,6 +247,8 @@ Live decisions only, one line each where possible. Gaps in the numbering are ret
 
 ## 8. Roadmap
 
+**Design drafts for review** · [1. Architecture and ACP](superpowers/specs/2026-12-06-01-architecture-design.md) → [2. Local traces and viewer comparison](superpowers/specs/2026-12-06-02-observability-design.md) → [3. Isolated research workspace](superpowers/specs/2026-12-06-03-research-design.md). These proposals leave the decisions in §7 unchanged.
+
 P1–P5 shipped (indexing, interchange, MCP surface, the measured comparison). The original P6–P7 are superseded by the sub-projects below, each getting its own spec before implementation.
 
 | # | Sub-project | Status |
