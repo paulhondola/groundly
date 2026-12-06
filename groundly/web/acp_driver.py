@@ -268,9 +268,12 @@ async def _terminate_proc(
         with contextlib.suppress(Exception):
             proc.stdin.close()
     if proc.returncode is not None:
+        _kill_process_group(proc.pid, signal.SIGTERM)
         return proc.returncode
     try:
-        return await asyncio.wait_for(proc.wait(), timeout=1.0)
+        code = await asyncio.wait_for(proc.wait(), timeout=1.0)
+        _kill_process_group(proc.pid, signal.SIGTERM)
+        return code
     except TimeoutError:
         pass
     _kill_process_group(proc.pid, signal.SIGTERM)
