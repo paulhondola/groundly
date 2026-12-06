@@ -1,236 +1,541 @@
-"""A fake `claude` on PATH: replays a scripted stream-json run so no test calls a model."""
+"""Shared fake-ACP fixtures and polling helpers for Groundly web tests."""
 
 import json
 import os
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-_FAKE = """#!{python}
-import json, os, subprocess, sys, time
-if sys.argv[1:] == ["--version"]:
-    print("2.1.318 (Claude Code)")
-    sys.exit(0)
-if sys.argv[1:] == ["--help"]:
-    print("\\n".join(("--model", "--effort", "--print", "--mcp-config", "--strict-mcp-config",
-        "--setting-sources", "--tools", "--allowedTools", "--no-session-persistence",
-        "--include-partial-messages", "--permission-mode", "--output-format", "--verbose")))
-    sys.exit(0)
-with open(os.environ["FAKE_CLAUDE_ARGV"], "a") as f:
-    f.write(json.dumps({{"argv": sys.argv, "cwd": os.getcwd(), "path": os.environ["PATH"]}}) + "\\n")
-if os.environ.get("FAKE_CLAUDE_PIDS"):
-    child = subprocess.Popen(["sleep", "60"], stdout=subprocess.DEVNULL)  # own pipe, as claude gives its MCP server
-    with open(os.environ["FAKE_CLAUDE_PIDS"], "w") as f:
-        f.write(f"{{os.getpid()}} {{child.pid}}")
-for line in open(os.environ["FAKE_CLAUDE_SCRIPT"]).read().splitlines():
-    if line == "SLEEP":
-        time.sleep(30)
-        continue
-    if line.startswith("WAIT:"):
-        target = line.removeprefix("WAIT:")
-        deadline = time.monotonic() + 5.0
-        while not os.path.exists(target) and time.monotonic() < deadline:
-            time.sleep(0.01)
-        continue
-    print(line, flush=True)
-sys.stderr.write(os.environ.get("FAKE_CLAUDE_STDERR", ""))
-sys.exit(int(os.environ.get("FAKE_CLAUDE_EXIT", "0")))
+_TESTS_WEB_DIR = Path(__file__).resolve().parent
+_AGENT_BINS = ("claude", "claude-agent-acp", "codex", "codex-acp", "agy", "npx")
+
+_SHIM_TEMPLATE = """#!{python}
+import asyncio
+import os
+import subprocess
+import sys
+import time
+from collections.abc import Iterator
+from pathlib import Path
+
+sys.path.insert(0, {tests_web_dir!r})
+import acp  # noqa: E402
+from acp import schema  # noqa: E402
+import fake_acp  # noqa: E402
+
+
+def _resolved_cfg() -> dict:
+    base = fake_acp._load_config()
+    by_provider = base.get("by_provider")
+    if not isinstance(by_provider, dict):
+        return base
+    name = Path(sys.argv[0]).name
+    provider = {{
+        "claude": "claude",
+        "claude-agent-acp": "claude",
+        "codex": "codex",
+        "codex-acp": "codex",
+        "agy": "agy",
+    }}.get(name)
+    if provider and isinstance(by_provider.get(provider), dict):
+        merged = {{**by_provider[provider], **{{k: v for k, v in base.items() if k != "by_provider"}}}}
+        return merged
+    return base
+
+
+class ScriptedAcpAgent(fake_acp.FakeAcpAgent):
+    def __init__(self, cfg: dict) -> None:
+        super().__init__(cfg)
+        self.is_run = False
+
+    async def new_session(
+        self,
+        cwd: str,
+        additional_directories=None,
+        mcp_servers=None,
+        system_prompt=None,
+        config_options=None,
+        **kwargs,
+    ):
+        resp = await super().new_session(
+            cwd,
+            additional_directories=additional_directories,
+            mcp_servers=mcp_servers,
+            system_prompt=system_prompt,
+            config_options=config_options,
+            **kwargs,
+        )
+        if mcp_servers:
+            self.is_run = True
+            if pid_file := self._cfg.get("sleeper_file"):
+                child = subprocess.Popen(
+                    [sys.executable, "-c", "import time; time.sleep(60)"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                Path(pid_file).write_text(f"{{os.getpid()}} {{child.pid}}", encoding="utf-8")
+            fake_acp._log(
+                {{
+                    "event": "run_start",
+                    "pid": os.getpid(),
+                    "argv": sys.argv,
+                    "cwd": cwd,
+                    "path": os.environ.get("PATH", ""),
+                    "mcp_servers": self._mcp_servers,
+                    "system_prompt": (
+                        system_prompt.model_dump(by_alias=True, exclude_none=True)
+                        if system_prompt
+                        else None
+                    ),
+                    "meta": kwargs,
+                }}
+            )
+        return resp
+
+    async def set_session_mode(self, session_id: str, mode_id: str, **kwargs):
+        resp = await super().set_session_mode(session_id, mode_id, **kwargs)
+        if self.is_run:
+            fake_acp._log({{"event": "run_mode", "pid": os.getpid(), "mode_id": mode_id}})
+        return resp
+
+    async def set_config_option(self, config_id: str, session_id: str, value, **kwargs):
+        resp = await super().set_config_option(config_id, session_id, value, **kwargs)
+        if self.is_run:
+            fake_acp._log(
+                {{"event": "run_config", "pid": os.getpid(), "config_id": config_id, "value": value}}
+            )
+        return resp
+
+    async def _run_chunk(self, session_id: str, prompt, steps: list, *, first: bool, **kwargs):
+        orig_cfg = self._cfg
+        orig_log = fake_acp._log
+        if not first:
+            self._cfg = {{
+                k: v
+                for k, v in orig_cfg.items()
+                if k not in ("auth_error", "send_auth_status_update")
+            }}
+            fake_acp._log = lambda _entry: None
+        self._cfg = {{**self._cfg, "steps": steps}}
+        try:
+            return await super().prompt(session_id, prompt, **kwargs)
+        finally:
+            self._cfg = orig_cfg
+            fake_acp._log = orig_log
+
+    async def prompt(self, session_id: str, prompt, **kwargs):
+        if self.is_run:
+            fake_acp._log(
+                {{
+                    "event": "run_prompt",
+                    "pid": os.getpid(),
+                    "prompt": "".join(getattr(b, "text", "") for b in prompt),
+                }}
+            )
+        all_steps = list(self._cfg.get("steps", []))
+        intercept_hang = not self._cfg.get("hang_cancel")
+        if not any(
+            s.get("type") == "wait" or (intercept_hang and s.get("type") == "hang")
+            for s in all_steps
+        ):
+            return await super().prompt(session_id, prompt, **kwargs)
+
+        chunks: list[tuple[list, dict | None]] = []
+        buf: list = []
+        for step in all_steps:
+            kind = step.get("type")
+            if kind == "wait" or (intercept_hang and kind == "hang"):
+                chunks.append((buf, step))
+                buf = []
+            else:
+                buf.append(step)
+        chunks.append((buf, None))
+
+        resp = schema.PromptResponse(stop_reason="end_turn")
+        for idx, (chunk, ctrl) in enumerate(chunks):
+            resp = await self._run_chunk(session_id, prompt, chunk, first=(idx == 0), **kwargs)
+            if self._cancelled.is_set():
+                return schema.PromptResponse(stop_reason="cancelled")
+            if ctrl is not None and ctrl.get("type") == "wait":
+                target = Path(ctrl["path"])
+                deadline = time.monotonic() + 10.0
+                while not target.exists() and time.monotonic() < deadline:
+                    if self._cancelled.is_set():
+                        return schema.PromptResponse(stop_reason="cancelled")
+                    await asyncio.sleep(0.01)
+            elif ctrl is not None and ctrl.get("type") == "hang":
+                try:
+                    await asyncio.wait_for(self._cancelled.wait(), timeout=60.0)
+                except TimeoutError:
+                    pass
+                return schema.PromptResponse(stop_reason="cancelled")
+        return resp
+
+
+def main() -> None:
+    cfg = _resolved_cfg()
+    fake_acp._log({{"event": "launch", "argv": sys.argv, "cwd": os.getcwd(), "pid": os.getpid()}})
+    if sys.argv[1:] == ["--version"] and cfg.get("version_stdout"):
+        print(cfg["version_stdout"])
+        sys.exit(0)
+    if stderr := cfg.get("stderr"):
+        sys.stderr.write(stderr)
+        sys.stderr.flush()
+    if cfg.get("exit_on_launch") is not None:
+        sys.exit(int(cfg["exit_on_launch"]))
+    agent = ScriptedAcpAgent(cfg)
+    asyncio.run(acp.run_agent(agent, use_unstable_protocol=True))
+    if agent.is_run and cfg.get("linger_s") and not agent._cancelled.is_set():
+        time.sleep(float(cfg["linger_s"]))
+
+
+if __name__ == "__main__":
+    main()
 """
 
-INIT = {
-    "type": "system",
-    "subtype": "init",
-    "tools": ["mcp__groundly__search", "mcp__groundly__submit_questions"],
-    "mcp_servers": [{"name": "groundly", "status": "connected"}],
+_DEFAULT_BY_PROVIDER: dict[str, dict[str, Any]] = {
+    "claude": {
+        "modes": {
+            "currentModeId": "ask",
+            "availableModes": [
+                {"id": "ask", "name": "Ask"},
+                {"id": "default", "name": "Default"},
+            ],
+        },
+        "config_options": [
+            {
+                "type": "select",
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "currentValue": "sonnet",
+                "options": [
+                    {"value": "sonnet", "name": "Sonnet"},
+                    {"value": "opus", "name": "Opus"},
+                ],
+            },
+            {
+                "type": "select",
+                "id": "effort",
+                "name": "Effort",
+                "category": "thought_level",
+                "currentValue": "medium",
+                "options": [
+                    {"value": "low", "name": "Low"},
+                    {"value": "medium", "name": "Medium"},
+                    {"value": "high", "name": "High"},
+                ],
+            },
+        ],
+    },
+    "codex": {
+        "modes": {
+            "currentModeId": "auto",
+            "availableModes": [
+                {"id": "auto", "name": "Auto"},
+                {"id": "read-only", "name": "Read Only"},
+            ],
+        },
+        "config_options": [
+            {
+                "type": "select",
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "currentValue": "gpt-5",
+                "options": [{"value": "gpt-5", "name": "GPT 5"}],
+            },
+            {
+                "type": "select",
+                "id": "reasoning_effort",
+                "name": "Reasoning Effort",
+                "category": "thought_level",
+                "currentValue": "medium",
+                "options": [
+                    {"value": "low", "name": "Low"},
+                    {"value": "medium", "name": "Medium"},
+                    {"value": "high", "name": "High"},
+                ],
+            },
+        ],
+    },
+    "agy": {
+        "agent_capabilities": {"_meta": {"antigravity": {"systemPrompt": {}}}},
+        "modes": {
+            "currentModeId": "default",
+            "availableModes": [{"id": "default", "name": "Default"}],
+        },
+        "config_options": [
+            {
+                "type": "select",
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "currentValue": "gemini-3",
+                "options": [{"value": "gemini-3", "name": "Gemini 3"}],
+            },
+            {
+                "type": "select",
+                "id": "thought_level",
+                "name": "Thought Level",
+                "category": "thought_level",
+                "currentValue": "medium",
+                "options": [
+                    {"value": "low", "name": "Low"},
+                    {"value": "medium", "name": "Medium"},
+                    {"value": "high", "name": "High"},
+                ],
+            },
+        ],
+    },
 }
 
 
-def success(text="Stored 10 questions."):
-    return {"type": "result", "subtype": "success", "is_error": False, "result": text}
-
-
-def use(tool_id, name, tool_input=None):
-    block = {"type": "tool_use", "id": tool_id, "name": name, "input": tool_input or {}}
-    return {"type": "assistant", "message": {"content": [block]}}
-
-
-_DELTA_KEY = {
-    "thinking_delta": "thinking",
-    "text_delta": "text",
-    "input_json_delta": "partial_json",
-}
-
-
-def stream_start(block_type: str, *, name: str | None = None) -> dict:
-    block: dict = {"type": block_type}
-    if name is not None:
-        block["name"] = name
+def thought(text: str) -> dict[str, Any]:
+    """Build a scripted ACP agent_thought_chunk update step."""
     return {
-        "type": "stream_event",
-        "event": {"type": "content_block_start", "content_block": block},
-    }
-
-
-def stream_delta(delta_type: str, value: str) -> dict:
-    return {
-        "type": "stream_event",
-        "event": {
-            "type": "content_block_delta",
-            "delta": {"type": delta_type, _DELTA_KEY[delta_type]: value},
+        "type": "session_update",
+        "update": {
+            "sessionUpdate": "agent_thought_chunk",
+            "content": {"type": "text", "text": text},
         },
     }
 
 
-def tool_result(tool_id: str, payload, *, is_error: bool = False) -> dict:
-    text = payload if isinstance(payload, str) else json.dumps(payload)
-    block = {
-        "type": "tool_result",
-        "tool_use_id": tool_id,
-        "content": [{"type": "text", "text": text}],
-        "is_error": is_error,
+def message(text: str) -> dict[str, Any]:
+    """Build a scripted ACP agent_message_chunk update step."""
+    return {
+        "type": "session_update",
+        "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": text},
+        },
     }
-    return {"type": "user", "message": {"content": [block]}}
 
 
-class FakeClaude:
-    def __init__(self, root: Path, monkeypatch):
+def tool_call(
+    call_id: str,
+    name: str,
+    raw_input: dict[str, Any] | None = None,
+    *,
+    status: str = "in_progress",
+) -> dict[str, Any]:
+    """Build a scripted ACP tool_call update step."""
+    return {
+        "type": "session_update",
+        "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": call_id,
+            "title": name,
+            "name": name,
+            "status": status,
+            "rawInput": raw_input or {},
+        },
+    }
+
+
+def tool_done(
+    call_id: str,
+    output: Any = None,
+    *,
+    is_error: bool = False,
+    status: str | None = None,
+) -> dict[str, Any]:
+    """Build a scripted ACP tool_call_update completion step."""
+    raw_output: Any
+    if output is None and not is_error:
+        raw_output = None
+    elif isinstance(output, dict):
+        raw_output = {"structuredContent": output, **({"isError": True} if is_error else {})}
+    else:
+        raw_output = {
+            "isError": is_error,
+            "content": [{"type": "text", "text": str(output or "")}],
+        }
+    return {
+        "type": "session_update",
+        "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": call_id,
+            "status": status or ("failed" if is_error and output is None else "completed"),
+            "rawOutput": raw_output,
+        },
+    }
+
+
+def permission(
+    call_id: str,
+    name: str,
+    raw_input: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build a scripted ACP request_permission step."""
+    return {
+        "type": "request_permission",
+        "tool_call": {
+            "toolCallId": call_id,
+            "name": name,
+            "title": name,
+            "rawInput": raw_input or {},
+        },
+        "options": [
+            {"optionId": "allow-1", "name": "Allow once", "kind": "allow_once"},
+            {"optionId": "deny-1", "name": "Reject once", "kind": "reject_once"},
+        ],
+    }
+
+
+class FakeAcp:
+    """Ergonomic controller for fake ACP binaries installed on PATH."""
+
+    def __init__(self, root: Path, bin_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.root = root
-        self.monkeypatch = monkeypatch
-        self.calls_file = root / "argv.jsonl"
-        self.script_file = root / "script.txt"
-        self.pids_file = root / "pids.txt"
-        monkeypatch.setenv("FAKE_CLAUDE_ARGV", str(self.calls_file))
-        monkeypatch.setenv("FAKE_CLAUDE_SCRIPT", str(self.script_file))
-        self.script([INIT, success()])
+        self.bin_dir = bin_dir
+        self.config_file = root / "fake-acp-config.json"
+        self.log_file = root / "fake-acp-log.jsonl"
+        self.pids_file = root / "fake-acp-pids.txt"
+        self._sleeper_enabled = False
+        self._cfg: dict[str, Any] = {"by_provider": _DEFAULT_BY_PROVIDER, "steps": []}
+        monkeypatch.setenv("FAKE_ACP_CONFIG", str(self.config_file))
+        monkeypatch.setenv("FAKE_ACP_LOG", str(self.log_file))
+        self.script([message("Stored 10 questions.")])
 
-    def script(self, lines, *, exit_code=0, stderr=""):
-        """Lines are events (dicts), raw strings, "SLEEP" (30 s), or "WAIT:<path>" (up to 5 s)."""
-        text = "\n".join(json.dumps(x) if isinstance(x, dict) else x for x in lines)
-        self.script_file.write_text(text + "\n")
-        self.monkeypatch.setenv("FAKE_CLAUDE_EXIT", str(exit_code))
-        self.monkeypatch.setenv("FAKE_CLAUDE_STDERR", stderr)
+    def _save(self) -> None:
+        self.config_file.write_text(json.dumps(self._cfg), encoding="utf-8")
 
-    def record_pids(self):
-        self.monkeypatch.setenv("FAKE_CLAUDE_PIDS", str(self.pids_file))
+    def install(self, *names: str) -> dict[str, Path]:
+        """Install fake ACP shim executables into bin_dir."""
+        body = _SHIM_TEMPLATE.format(
+            python=sys.executable,
+            tests_web_dir=str(_TESTS_WEB_DIR),
+        )
+        installed: dict[str, Path] = {}
+        for name in names:
+            exe = self.bin_dir / name
+            exe.write_text(body, encoding="utf-8")
+            exe.chmod(0o755)
+            installed[name] = exe
+        return installed
+
+    def configure(self, cfg: dict[str, Any]) -> None:
+        """Merge configuration into FAKE_ACP_CONFIG while keeping provider catalogs and sleeper."""
+        merged: dict[str, Any] = {"by_provider": _DEFAULT_BY_PROVIDER, **cfg}
+        if self._sleeper_enabled:
+            merged["sleeper_file"] = str(self.pids_file)
+        self._cfg = merged
+        self._save()
+
+    def script(
+        self,
+        steps: list[dict[str, Any] | str],
+        *,
+        exit_code: int = 0,
+        stderr: str = "",
+        auth_error: str | None = None,
+    ) -> None:
+        """Configure prompt steps from dicts, 'SLEEP', 'LINGER', or 'WAIT:<path>' markers."""
+        compiled: list[dict[str, Any]] = []
+        linger_s: float | None = None
+        for item in steps:
+            if item == "SLEEP":
+                compiled.append({"type": "hang"})
+            elif item == "LINGER":
+                linger_s = 3.0
+            elif isinstance(item, str) and item.startswith("WAIT:"):
+                compiled.append({"type": "wait", "path": item.removeprefix("WAIT:")})
+            elif isinstance(item, dict):
+                compiled.append(item)
+            else:
+                raise ValueError(f"Unsupported fake ACP step: {item!r}")
+        if exit_code != 0:
+            compiled.append({"type": "crash", "exit_code": exit_code, "stderr": stderr})
+        cfg: dict[str, Any] = {"steps": compiled}
+        if linger_s is not None:
+            cfg["linger_s"] = linger_s
+        if auth_error is not None:
+            cfg["auth_error"] = auth_error
+        self.configure(cfg)
+
+    def record_pids(self) -> None:
+        """Record launched run process PID and spawned sleeper child PID."""
+        self._sleeper_enabled = True
+        self.pids_file.unlink(missing_ok=True)
+        self._cfg["sleeper_file"] = str(self.pids_file)
+        self._save()
 
     def pids(self) -> list[int]:
-        deadline = time.monotonic() + 10
+        """Wait for and return [agent_pid, child_pid] recorded by the launched run."""
+        deadline = time.monotonic() + 10.0
         while not self.pids_file.exists() and time.monotonic() < deadline:
             time.sleep(0.05)
-        return [int(p) for p in self.pids_file.read_text().split()]
+        return [int(p) for p in self.pids_file.read_text(encoding="utf-8").split()]
 
-    def calls(self) -> list[dict]:
-        if not self.calls_file.exists():
+    def logs(self) -> list[dict[str, Any]]:
+        """Read all raw JSONL log entries written by fake ACP processes."""
+        if not self.log_file.exists():
             return []
-        return [json.loads(line) for line in self.calls_file.read_text().splitlines()]
+        return [
+            json.loads(line)
+            for line in self.log_file.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+
+    def calls(self) -> list[dict[str, Any]]:
+        """Return one summary dict per launched run (excluding capability-discovery probes)."""
+        by_pid: dict[int, dict[str, Any]] = {}
+        order: list[int] = []
+        for entry in self.logs():
+            ev = entry.get("event")
+            pid = entry.get("pid")
+            if not isinstance(pid, int):
+                continue
+            if ev == "run_start":
+                by_pid[pid] = {
+                    "pid": pid,
+                    "argv": entry["argv"],
+                    "cwd": entry["cwd"],
+                    "path": entry["path"],
+                    "mcp_servers": entry["mcp_servers"],
+                    "system_prompt": entry["system_prompt"],
+                    "meta": entry["meta"],
+                    "mode": None,
+                    "config_options": [],
+                    "prompt": None,
+                }
+                order.append(pid)
+            elif pid in by_pid:
+                if ev == "run_mode":
+                    by_pid[pid]["mode"] = entry["mode_id"]
+                elif ev == "run_config":
+                    by_pid[pid]["config_options"].append((entry["config_id"], entry["value"]))
+                elif ev == "run_prompt":
+                    by_pid[pid]["prompt"] = entry["prompt"]
+        return [by_pid[pid] for pid in order]
 
     def prompt(self) -> str:
-        argv = self.calls()[-1]["argv"]
-        return argv[argv.index("-p") + 1]
+        """Return the prompt text from the most recent launched run."""
+        prompt_text = self.calls()[-1]["prompt"]
+        assert isinstance(prompt_text, str)
+        return prompt_text
 
 
 @pytest.fixture
-def fake_claude(tmp_path, monkeypatch):
-    """A `claude` first on PATH, and GROUNDLY_HOME in tmp_path (where the run dir goes)."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    exe = bin_dir / "claude"
-    exe.write_text(_FAKE.format(python=sys.executable))
-    exe.chmod(0o755)
+def fake_acp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeAcp:
+    """Install fake ACP shims for all providers first on PATH with isolated GROUNDLY_HOME."""
+    bin_dir = tmp_path / "acpbin"
+    bin_dir.mkdir(exist_ok=True)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
     monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path / "home"))
     (tmp_path / "home").mkdir(exist_ok=True)
-    return FakeClaude(tmp_path, monkeypatch)
+    harness = FakeAcp(tmp_path, bin_dir, monkeypatch)
+    harness.install("claude", "claude-agent-acp", "codex", "codex-acp", "agy")
+    return harness
 
 
-class FakeCodex:
-    def __init__(self, root: Path, monkeypatch):
-        self.config_file = root / "codex-config.json"
-        self.calls_file = root / "codex-calls.jsonl"
-        monkeypatch.setenv("FAKE_CODEX_CONFIG", str(self.config_file))
-        monkeypatch.setenv("FAKE_CODEX_CALLS", str(self.calls_file))
-        self._config: dict = {
-            "version": "codex-cli 0.172.0",
-            "models": [_MODEL],
-            "startup": [CODEX_READY],
-            "steps": [],
-        }
-        self._save()
-
-    def _save(self):
-        self.config_file.write_text(json.dumps(self._config))
-
-    def _set(self, **values):
-        self._config.update(values)
-        self._save()
-
-    def script(self, steps):
-        """Notifications sent after `turn/start`, or {"request": {...}} entries the fake sends
-        and then waits for the answer to."""
-        self._set(steps=steps)
-
-    def startup(self, notifications):
-        """Notifications sent after `thread/start` (default: `groundly_page` ready)."""
-        self._set(startup=notifications)
-
-    def config(self, mcp_servers: dict):
-        self._set(mcp_servers=mcp_servers)
-
-    def models(self, models: list):
-        self._set(models=models)
-
-    def version(self, text: str):
-        self._set(version=text)
-
-    def calls(self) -> list[dict]:
-        """Every message the fake received: requests with params, and Groundly's responses."""
-        if not self.calls_file.exists():
-            return []
-        entries = [json.loads(line) for line in self.calls_file.read_text().splitlines()]
-        return [e["in"] for e in entries if "in" in e]
-
-    def launches(self) -> list[dict]:
-        if not self.calls_file.exists():
-            return []
-        entries = [json.loads(line) for line in self.calls_file.read_text().splitlines()]
-        return [e for e in entries if "launch" in e]
-
-
-CODEX_READY = {
-    "method": "mcpServer/startupStatus/updated",
-    "params": {"name": "groundly_page", "status": "ready"},
-}
-
-_MODEL = {
-    "id": "gpt-6.2-sol",
-    "displayName": "GPT 6.2 Sol",
-    "hidden": False,
-    "isDefault": True,
-    "supportedReasoningEfforts": [
-        {"reasoningEffort": "low", "description": "fast"},
-        {"reasoningEffort": "high", "description": "deep"},
-    ],
-}
-
-
-@pytest.fixture
-def fake_codex(tmp_path, monkeypatch):
-    """A scripted `codex` first on PATH (its app-server replays the configured script)."""
-    bin_dir = tmp_path / "codexbin"
-    bin_dir.mkdir()
-    exe = bin_dir / "codex"
-    source = (Path(__file__).parent / "fake_codex.py").read_text()
-    exe.write_text(f"#!{sys.executable}\n{source}")
-    exe.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
-    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path / "home"))
-    (tmp_path / "home").mkdir(exist_ok=True)
-    return FakeCodex(tmp_path, monkeypatch)
-
-
-def wait_until_ended(view, timeout=10.0) -> dict:
+def wait_until_ended(view, timeout: float = 10.0) -> dict[str, Any]:
     """Poll a run view callable until its status leaves `running`."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -241,7 +546,8 @@ def wait_until_ended(view, timeout=10.0) -> dict:
     raise AssertionError(f"run still running after {timeout}s: {view()}")
 
 
-def gone(pid: int, timeout=5.0) -> bool:
+def gone(pid: int, timeout: float = 5.0) -> bool:
+    """Return True once the given OS process id no longer exists."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
@@ -253,7 +559,7 @@ def gone(pid: int, timeout=5.0) -> bool:
 
 
 @pytest.fixture(autouse=True)
-def _no_login_shell(monkeypatch):
+def _no_login_shell(monkeypatch: pytest.MonkeyPatch) -> None:
     """No web test starts the student's real login shell."""
     from groundly.web import shell_path
 
@@ -262,9 +568,18 @@ def _no_login_shell(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _no_real_codex(monkeypatch):
-    """The machine's own Codex never takes part in a web test; `fake_codex` adds a scripted one."""
+def _no_real_agents(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Real agent CLIs never take part in web tests, and discovery cache stays isolated."""
+    from groundly.web import acp_driver
+
     kept = [
-        d for d in os.environ.get("PATH", "").split(os.pathsep) if not (Path(d) / "codex").exists()
+        d
+        for d in os.environ.get("PATH", "").split(os.pathsep)
+        if d and not any((Path(d) / name).exists() for name in _AGENT_BINS)
     ]
     monkeypatch.setenv("PATH", os.pathsep.join(kept))
+    with acp_driver._CACHE_LOCK:
+        acp_driver._DISCOVERY_CACHE.clear()
+    yield
+    with acp_driver._CACHE_LOCK:
+        acp_driver._DISCOVERY_CACHE.clear()

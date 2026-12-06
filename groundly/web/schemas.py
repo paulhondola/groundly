@@ -286,10 +286,13 @@ class RunErrorDetail(BaseModel):
     detail: str
 
 
+ProviderId = Literal["claude", "codex", "agy"]
+
+
 class RunSelection(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
 
-    provider: Literal["claude", "codex"]
+    provider: ProviderId
     model: str | None = None
     effort: str | None = None
 
@@ -301,7 +304,7 @@ class ModelInfo(BaseModel):
 
 
 class ProviderInfo(BaseModel):
-    id: Literal["claude", "codex"]
+    id: ProviderId
     label: str
     models: list[ModelInfo] | None
     default_model: str | None = None

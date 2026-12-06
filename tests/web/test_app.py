@@ -18,14 +18,13 @@ from groundly.core.subject import Subject
 from groundly.ingestion.extract import ChunkData
 from groundly.web import run_providers, runs
 from groundly.web.app import create_app
-from tests.web.conftest import INIT as FAKE_INIT
 from tests.web.conftest import (
     gone,
-    stream_delta,
-    stream_start,
-    success,
-    tool_result,
-    use,
+    message,
+    permission,
+    thought,
+    tool_call,
+    tool_done,
     wait_until_ended,
 )
 
@@ -691,12 +690,16 @@ def _leaf(client):
     return client.get("/api/subjects/PDSS/tree").json()["tree"][0]["id"]
 
 
-def test_runs_reports_availability_and_no_run(client, seeded, fake_claude, monkeypatch):
+def test_runs_reports_availability_and_no_run(client, seeded, fake_acp, monkeypatch):
     available = client.get("/api/runs").json()
     providers = available.pop("providers")
-    assert [provider["id"] for provider in providers] == ["claude"]
+    assert [provider["id"] for provider in providers] == ["claude", "codex", "agy"]
+    by_id = {provider["id"]: provider for provider in providers}
     assert {"id": "sonnet", "label": "Sonnet", "efforts": ["low", "medium", "high"]} in (
-        providers[0]["models"]
+        by_id["claude"]["models"]
+    )
+    assert {"id": "gemini-3", "label": "Gemini 3", "efforts": ["low", "medium", "high"]} in (
+        by_id["agy"]["models"]
     )
     assert available == {
         "available": True,
@@ -732,7 +735,7 @@ def test_runs_from_another_site_are_refused_before_discovery(client, seeded, mon
 
 
 @pytest.mark.parametrize("headers", [{"Sec-Fetch-Site": "same-origin"}, {}])
-def test_runs_from_the_page_or_curl_are_answered(client, seeded, fake_claude, headers):
+def test_runs_from_the_page_or_curl_are_answered(client, seeded, fake_acp, headers):
     assert client.get("/api/runs", headers=headers).json()["available"] is True
 
 
@@ -741,24 +744,53 @@ def test_runs_from_the_page_or_curl_are_answered(client, seeded, fake_claude, he
     [
         ({"provider": "custom"}, 400, "invalid_body"),
         ({"provider": "claude", "model": "/tmp/model"}, 400, "invalid_selection"),
-        ({"provider": "claude", "effort": "high"}, 400, "invalid_selection"),
+        ({"provider": "claude", "model": "sonnet", "effort": "ultra"}, 400, "invalid_selection"),
+        ({"provider": "agy", "model": "/tmp/model"}, 400, "invalid_selection"),
+        ({"provider": "agy", "model": "gemini-3", "effort": "ultra"}, 400, "invalid_selection"),
         ({"provider": "codex"}, 503, "provider_unavailable"),
     ],
 )
 def test_invalid_run_selection_never_spawns(
-    client, seeded, fake_claude, monkeypatch, selection, status, reason
+    client, seeded, fake_acp, monkeypatch, selection, status, reason
 ):
-    monkeypatch.setattr(run_providers, "AGENTS", run_providers.AGENTS[:1])
+    monkeypatch.setattr(
+        run_providers,
+        "DRIVERS",
+        tuple(d for d in run_providers.DRIVERS if d.id != "codex"),
+    )
     result = _runs_post(
         client, {"kind": "write", "topic_id": _leaf(client), "selection": selection}
     )
     assert result.status_code == status
     assert result.json()["error"] == reason
-    assert fake_claude.calls() == []
+    assert fake_acp.calls() == []
+
+
+def test_unavailable_agy_returns_503_and_never_spawns(client, seeded, fake_acp, monkeypatch):
+    leaf = _leaf(client)
+    (fake_acp.bin_dir / "agy").unlink()
+    missing_bin = _runs_post(
+        client, {"kind": "write", "topic_id": leaf, "selection": {"provider": "agy"}}
+    )
+    assert (missing_bin.status_code, missing_bin.json()["error"]) == (503, "no_host")
+
+    monkeypatch.setattr(
+        run_providers,
+        "DRIVERS",
+        tuple(d for d in run_providers.DRIVERS if d.id != "agy"),
+    )
+    missing_driver = _runs_post(
+        client, {"kind": "write", "topic_id": leaf, "selection": {"provider": "agy"}}
+    )
+    assert (missing_driver.status_code, missing_driver.json()["error"]) == (
+        503,
+        "provider_unavailable",
+    )
+    assert fake_acp.calls() == []
 
 
 def test_write_on_a_thin_leaf_starts_one_run_whose_prompt_names_only_the_id(
-    client, seeded, fake_claude
+    client, seeded, fake_acp
 ):
     leaf = _leaf(client)
     _tamper(
@@ -771,29 +803,28 @@ def test_write_on_a_thin_leaf_starts_one_run_whose_prompt_names_only_the_id(
     r = _runs_post(client, {"kind": "write", "topic_id": leaf})
     assert r.status_code == 202 and r.json()["status"] == "running"
     assert wait_until_ended(_run_view(client))["status"] == "done"
-    prompt = fake_claude.prompt()
+    prompt = fake_acp.prompt()
     assert f"topic id {leaf}" in prompt and '"PDSS"' in prompt
     assert "script" not in prompt and "ignore previous" not in prompt
 
 
-def test_map_starts_only_for_an_indexed_subject_without_a_tree(client, seeded, fake_claude):
-    from tests.web.conftest import INIT
-
+def test_map_starts_only_for_an_indexed_subject_without_a_tree(client, seeded, fake_acp):
     body = {"kind": "map", "selection": {"provider": "claude"}}
     assert _runs_post(client, body).json()["error"] == "map_already_exists"
     Subject("empty").initialize()
     assert _runs_post(client, body, subject="empty").json()["error"] == "nothing_to_map"
-    assert fake_claude.calls() == []
+    assert fake_acp.calls() == []
     Subject("unmapped").initialize()
     _index("unmapped", "lec.pdf", "a" * 64)
-    fake_claude.script([{**INIT, "tools": ["mcp__groundly__outline"]}, success("All done.")])
+    fake_acp.script([message("All done.")])
     start = _runs_post(client, body, subject="unmapped")
     assert start.status_code == 202 and start.json()["topic_id"] is None
     run = wait_until_ended(_run_view(client))
     assert run["error"]["reason"] == "no_map_written"
-    argv = fake_claude.calls()[0]["argv"]
-    assert "--page-map-subject" in argv[argv.index("--mcp-config") + 1]
-    assert '"unmapped"' in fake_claude.prompt()
+    mcp_args = fake_acp.calls()[0]["mcp_servers"][0]["args"]
+    assert ["--page-flow", "map", "--page-subject", "unmapped"] == mcp_args[4:8]
+    assert "--page-outcome-file" in mcp_args
+    assert '"unmapped"' in fake_acp.prompt()
 
 
 def _two_level():
@@ -818,7 +849,7 @@ def _two_level():
 
 
 def test_write_on_a_big_topic_uses_the_big_prompt_and_refuses_when_all_subtopics_are_full(
-    client, seeded, fake_claude
+    client, seeded, fake_acp
 ):
     s, big, chunk = _two_level()
     options = [("yes", True), ("no", False)]
@@ -837,14 +868,14 @@ def test_write_on_a_big_topic_uses_the_big_prompt_and_refuses_when_all_subtopics
     leaf = big["subtopics"][0]["id"]
     r = _runs_post(client, {"kind": "write", "topic_id": leaf})
     assert (r.status_code, r.json()["error"]) == (400, "nothing_to_write")
-    assert fake_claude.calls() == []
+    assert fake_acp.calls() == []
     s.remove_questions([s.questions()[0]["id"]])
     assert _runs_post(client, {"kind": "write", "topic_id": big["id"]}).status_code == 202
     wait_until_ended(_run_view(client))
-    assert f"each subtopic of topic id {big['id']}" in fake_claude.prompt()
+    assert f"each subtopic of topic id {big['id']}" in fake_acp.prompt()
 
 
-def test_grade_starts_only_when_answers_await_review(client, seeded, fake_claude):
+def test_grade_starts_only_when_answers_await_review(client, seeded, fake_acp):
     leaf, questions = _bank(seeded)
     r = _runs_post(client, {"kind": "grade"})
     assert (r.status_code, r.json()["error"]) == (400, "nothing_to_grade")
@@ -856,9 +887,10 @@ def test_grade_starts_only_when_answers_await_review(client, seeded, fake_claude
     )
     assert _runs_post(client, {"kind": "grade"}).status_code == 202
     wait_until_ended(_run_view(client))
-    argv = fake_claude.calls()[-1]["argv"]
-    assert set(argv[argv.index("--allowedTools") + 1].split(",")) == set(runs.GRADE_TOOLS)
-    assert "groundly-grade" in fake_claude.prompt()
+    call = fake_acp.calls()[-1]
+    assert call["mcp_servers"][0]["args"][4:8] == ["--page-flow", "grade", "--page-subject", "PDSS"]
+    assert "name: groundly-grade" in call["system_prompt"]["content"][0]["text"]
+    assert "groundly-grade" in fake_acp.prompt()
 
 
 @pytest.mark.parametrize(
@@ -874,16 +906,14 @@ def test_grade_starts_only_when_answers_await_review(client, seeded, fake_claude
         (ORIGIN, {"kind": "write", "topic_id": 999}, 400, "unknown_topic_id"),
     ],
 )
-def test_start_refuses_and_spawns_nothing(
-    client, seeded, fake_claude, headers, body, status, error
-):
+def test_start_refuses_and_spawns_nothing(client, seeded, fake_acp, headers, body, status, error):
     r = client.post("/api/subjects/PDSS/runs", json=body, headers=headers)
     assert (r.status_code, r.json()["error"]) == (status, error)
-    assert fake_claude.calls() == []
+    assert fake_acp.calls() == []
 
 
 def test_start_refuses_text_plain_an_unknown_subject_and_no_host(
-    client, seeded, fake_claude, monkeypatch
+    client, seeded, fake_acp, monkeypatch
 ):
     plain = {**ORIGIN, "Content-Type": "text/plain"}
     r = client.post("/api/subjects/PDSS/runs", content=b'{"kind": "grade"}', headers=plain)
@@ -894,7 +924,7 @@ def test_start_refuses_text_plain_an_unknown_subject_and_no_host(
     monkeypatch.setenv("PATH", "/nonexistent")
     r = _runs_post(client, {"kind": "write", "topic_id": leaf})
     assert (r.status_code, r.json()["error"]) == (503, "no_host")
-    assert fake_claude.calls() == []
+    assert fake_acp.calls() == []
 
 
 def _unmapped(name="EMPTY"):
@@ -903,12 +933,12 @@ def _unmapped(name="EMPTY"):
     _index(name, "x.pdf", "d" * 64)
 
 
-def _start_working_and_queue(client, fake_claude):
+def _start_working_and_queue(client, fake_acp):
     """A write run working on PDSS and a map of EMPTY waiting behind it; returns the queued run."""
-    fake_claude.script([FAKE_INIT, "SLEEP"])
-    fake_claude.record_pids()
+    fake_acp.script(["SLEEP"])
+    fake_acp.record_pids()
     assert _runs_post(client, {"kind": "write", "topic_id": _leaf(client)}).status_code == 202
-    fake_claude.pids()
+    fake_acp.pids()
     _unmapped()
     r = _runs_post(client, {"kind": "map"}, subject="EMPTY")
     assert r.status_code == 202
@@ -925,8 +955,8 @@ def _stop_current(client):
     )
 
 
-def test_a_late_stop_leaves_the_successor_running(client, seeded, fake_claude):
-    queued = _start_working_and_queue(client, fake_claude)
+def test_a_late_stop_leaves_the_successor_running(client, seeded, fake_acp):
+    queued = _start_working_and_queue(client, fake_acp)
     first = client.app.state.runner.view()
     try:
         assert _stop_current(client).json()["run"]["id"] == first["id"]
@@ -943,7 +973,7 @@ def test_a_late_stop_leaves_the_successor_running(client, seeded, fake_claude):
 
 
 def test_slow_click_checks_do_not_let_a_later_request_jump_the_queue(
-    client, seeded, fake_claude, monkeypatch
+    client, seeded, fake_acp, monkeypatch
 ):
     from groundly.web import app as app_module
 
@@ -965,7 +995,7 @@ def test_slow_click_checks_do_not_let_a_later_request_jump_the_queue(
         return wait_then_check
 
     monkeypatch.setattr(app_module, "_run_prepare", control_checks)
-    fake_claude.script([FAKE_INIT, "SLEEP"])
+    fake_acp.script(["SLEEP"])
     _unmapped("FIRST")
     _unmapped("LATER")
     with client, ThreadPoolExecutor(max_workers=2) as requests:
@@ -985,28 +1015,28 @@ def test_slow_click_checks_do_not_let_a_later_request_jump_the_queue(
         ]
 
 
-def test_a_second_start_while_running_is_queued(client, seeded, fake_claude):
+def test_a_second_start_while_running_is_queued(client, seeded, fake_acp):
     try:
-        queued = _start_working_and_queue(client, fake_claude)
+        queued = _start_working_and_queue(client, fake_acp)
         assert queued["status"] == "queued"
         info = client.get("/api/runs").json()
         assert info["queue"] == [queued] and info["recent"] == []
-        assert len(fake_claude.calls()) == 1
+        assert len(fake_acp.calls()) == 1
     finally:
         _stop_current(client)
 
 
-def test_a_duplicate_click_is_409_already_queued(client, seeded, fake_claude):
+def test_a_duplicate_click_is_409_already_queued(client, seeded, fake_acp):
     try:
-        _start_working_and_queue(client, fake_claude)
+        _start_working_and_queue(client, fake_acp)
         r = _runs_post(client, {"kind": "map"}, subject="EMPTY")
         assert (r.status_code, r.json()["error"]) == (409, "already_queued")
     finally:
         _stop_current(client)
 
 
-def test_a_queued_map_whose_subject_got_mapped_fails_into_recent(client, seeded, fake_claude):
-    _start_working_and_queue(client, fake_claude)
+def test_a_queued_map_whose_subject_got_mapped_fails_into_recent(client, seeded, fake_acp):
+    _start_working_and_queue(client, fake_acp)
     SubjectStore(subject_dir("EMPTY") / "store.db").replace_tree(
         [TopicWrite(None, "Locks", "Mutual exclusion", [_index("EMPTY", "y.pdf", "e" * 64)[1]])]
     )
@@ -1019,12 +1049,12 @@ def test_a_queued_map_whose_subject_got_mapped_fails_into_recent(client, seeded,
         time.sleep(0.05)
     failed = info["recent"][0]
     assert failed["status"] == "failed" and failed["error"]["reason"] == "map_already_exists"
-    assert len(fake_claude.calls()) == 1
+    assert len(fake_acp.calls()) == 1
 
 
-def test_remove_route_needs_the_page_origin_and_a_json_body(client, seeded, fake_claude):
+def test_remove_route_needs_the_page_origin_and_a_json_body(client, seeded, fake_acp):
     try:
-        queued = _start_working_and_queue(client, fake_claude)
+        queued = _start_working_and_queue(client, fake_acp)
         url = "/api/runs/queue/remove"
         assert client.post(url, json={"id": queued["id"]}).status_code == 403
         assert client.post(url, content="x", headers=ORIGIN).status_code == 415
@@ -1034,9 +1064,9 @@ def test_remove_route_needs_the_page_origin_and_a_json_body(client, seeded, fake
         _stop_current(client)
 
 
-def test_removing_a_started_item_is_404(client, seeded, fake_claude):
+def test_removing_a_started_item_is_404(client, seeded, fake_acp):
     try:
-        _start_working_and_queue(client, fake_claude)
+        _start_working_and_queue(client, fake_acp)
         working = client.get("/api/runs").json()["run"]
         r = client.post("/api/runs/queue/remove", json={"id": working["id"]}, headers=ORIGIN)
         assert (r.status_code, r.json()["error"]) == (404, "unknown_run")
@@ -1045,9 +1075,9 @@ def test_removing_a_started_item_is_404(client, seeded, fake_claude):
         _stop_current(client)
 
 
-def test_remove_route_returns_the_remaining_queue(client, seeded, fake_claude):
+def test_remove_route_returns_the_remaining_queue(client, seeded, fake_acp):
     try:
-        queued = _start_working_and_queue(client, fake_claude)
+        queued = _start_working_and_queue(client, fake_acp)
         r = client.post("/api/runs/queue/remove", json={"id": queued["id"]}, headers=ORIGIN)
         assert (r.status_code, r.json()) == (200, {"queue": []})
         assert client.get("/api/runs").json()["queue"] == []
@@ -1055,9 +1085,9 @@ def test_remove_route_returns_the_remaining_queue(client, seeded, fake_claude):
         _stop_current(client)
 
 
-def test_runs_stream_follows_the_next_queued_run(client, seeded, fake_claude):
-    queued = _start_working_and_queue(client, fake_claude)
-    fake_claude.script([FAKE_INIT, success("ok")])
+def test_runs_stream_follows_the_next_queued_run(client, seeded, fake_acp):
+    queued = _start_working_and_queue(client, fake_acp)
+    fake_acp.script([message("ok")])
     # A regression fails instead of hanging: shutdown ends the stream after the deadline.
     deadline = threading.Timer(15.0, client.app.state.runner.shutdown)
     deadline.start()
@@ -1078,7 +1108,7 @@ def test_runs_stream_follows_the_next_queued_run(client, seeded, fake_claude):
     assert body.count("event: snapshot\n") >= 2
 
 
-def test_a_store_error_at_start_names_no_local_path(client, seeded, fake_claude, monkeypatch):
+def test_a_store_error_at_start_names_no_local_path(client, seeded, fake_acp, monkeypatch):
     import sqlite3
 
     from groundly.web import app as app_module
@@ -1093,14 +1123,14 @@ def test_a_store_error_at_start_names_no_local_path(client, seeded, fake_claude,
         "error": "store_error",
         "detail": "the subject's database could not be read",
     }
-    assert fake_claude.calls() == []
+    assert fake_acp.calls() == []
 
 
-def test_stop_route_needs_the_page_origin_and_ends_the_run(client, seeded, fake_claude):
-    fake_claude.script([FAKE_INIT, "SLEEP"])
-    fake_claude.record_pids()
+def test_stop_route_needs_the_page_origin_and_ends_the_run(client, seeded, fake_acp):
+    fake_acp.script(["SLEEP"])
+    fake_acp.record_pids()
     assert _runs_post(client, {"kind": "write", "topic_id": _leaf(client)}).status_code == 202
-    claude_pid, _ = fake_claude.pids()
+    agent_pid, _ = fake_acp.pids()
     assert (
         client.post("/api/runs/stop", json=_stop_body(client.app.state.runner.view())).status_code
         == 403
@@ -1108,10 +1138,10 @@ def test_stop_route_needs_the_page_origin_and_ends_the_run(client, seeded, fake_
     assert client.get("/api/runs").json()["run"]["status"] == "running"
     r = _stop_current(client)
     assert r.status_code == 200 and r.json()["run"]["status"] == "stopped"
-    assert gone(claude_pid)
+    assert gone(agent_pid)
 
 
-def test_starting_a_run_writes_no_rows_to_store_db(client, seeded, fake_claude):
+def test_starting_a_run_writes_no_rows_to_store_db(client, seeded, fake_acp):
     held = store.connect(subject_dir("PDSS") / "store.db")
     try:
         before = held.execute("PRAGMA data_version").fetchone()[0]
@@ -1124,14 +1154,14 @@ def test_starting_a_run_writes_no_rows_to_store_db(client, seeded, fake_claude):
     assert after == before
 
 
-def test_app_shutdown_stops_a_running_run(home, seeded, fake_claude):
-    fake_claude.script([FAKE_INIT, "SLEEP"])
-    fake_claude.record_pids()
+def test_app_shutdown_stops_a_running_run(home, seeded, fake_acp):
+    fake_acp.script(["SLEEP"])
+    fake_acp.record_pids()
     with TestClient(create_app(), base_url="http://127.0.0.1") as c:
         leaf = c.get("/api/subjects/PDSS/tree").json()["tree"][0]["id"]
         assert _runs_post(c, {"kind": "write", "topic_id": leaf}).status_code == 202
-        claude_pid, child_pid = fake_claude.pids()
-    assert gone(claude_pid) and gone(child_pid)
+        agent_pid, child_pid = fake_acp.pids()
+    assert gone(agent_pid) and gone(child_pid)
 
 
 def test_openapi_and_docs_are_disabled_at_runtime_but_work_offline(client):
@@ -1142,9 +1172,7 @@ def test_openapi_and_docs_are_disabled_at_runtime_but_work_offline(client):
     assert "/api/subjects/{subject}/runs" in schema["paths"]
 
 
-def test_page_json_enforces_origin_then_content_type_then_size_then_json(
-    client, seeded, fake_claude
-):
+def test_page_json_enforces_origin_then_content_type_then_size_then_json(client, seeded, fake_acp):
     huge = b'{"kind": "' + b"x" * 300_000 + b'"}'
     # 1. Missing/foreign Origin fails with 403 even when Content-Type and size are also invalid
     r = client.post(
@@ -1174,10 +1202,10 @@ def test_page_json_enforces_origin_then_content_type_then_size_then_json(
         headers={**ORIGIN, "Content-Type": "application/json"},
     )
     assert (r.status_code, r.json()["error"]) == (400, "invalid_body")
-    assert fake_claude.calls() == []
+    assert fake_acp.calls() == []
 
 
-def test_strict_run_request_rejects_bad_ids_and_non_dict_stop(client, seeded, fake_claude):
+def test_strict_run_request_rejects_bad_ids_and_non_dict_stop(client, seeded, fake_acp):
     for bad in (
         {"kind": "write", "topic_id": 2**70},
         {"kind": "write", "topic_id": None},
@@ -1191,10 +1219,10 @@ def test_strict_run_request_rejects_bad_ids_and_non_dict_stop(client, seeded, fa
     for bad in ({}, {"id": 1}, {"id": "1", "started_at": "timestamp"}):
         r = client.post("/api/runs/stop", json=bad, headers=ORIGIN)
         assert (r.status_code, r.json()["error"]) == (400, "invalid_body")
-    assert fake_claude.calls() == []
+    assert fake_acp.calls() == []
 
 
-def test_runs_stream_closes_immediately_when_idle_or_already_settled(client, seeded, fake_claude):
+def test_runs_stream_closes_immediately_when_idle_or_already_settled(client, seeded, fake_acp):
     r = client.get("/api/runs/stream")
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/event-stream")
@@ -1212,17 +1240,16 @@ def test_runs_stream_closes_immediately_when_idle_or_already_settled(client, see
     assert '"status": "done"' in r2.text.split("event: queue\n", 1)[1]
 
 
-def test_runs_stream_emits_phase_delta_step_and_done(client, seeded, fake_claude, tmp_path):
+def test_runs_stream_emits_phase_delta_step_audit_and_done(client, seeded, fake_acp, tmp_path):
     gate = tmp_path / "go"
-    fake_claude.script(
+    fake_acp.script(
         [
-            FAKE_INIT,
             f"WAIT:{gate}",
-            stream_start("thinking"),
-            stream_delta("thinking_delta", "Reading notes"),
-            use("t1", "mcp__groundly__submit_questions", {"questions": [1]}),
-            tool_result("t1", {"accepted": [{}], "rejected": []}),
-            success("Stored 1."),
+            thought("Reading notes"),
+            permission("p-bash", "Bash", {"command": "ls"}),
+            tool_call("t1", "mcp__groundly_page__submit_questions", {"questions": [1]}),
+            tool_done("t1", {"accepted": [{}], "rejected": []}),
+            message("Stored 1."),
         ]
     )
     leaf = _leaf(client)
@@ -1237,16 +1264,16 @@ def test_runs_stream_emits_phase_delta_step_and_done(client, seeded, fake_claude
     assert "event: snapshot\n" in body
     assert "event: phase\n" in body
     assert "event: delta\n" in body
-    assert "event: step\n" in body and '"refresh": true' in body
+    assert "event: step\n" in body and "[audit] Denied Bash" in body and '"refresh": true' in body
     assert "event: done\n" in body
 
 
 def test_runs_stream_emits_keepalive_before_settling(
-    client, seeded, fake_claude, tmp_path, monkeypatch
+    client, seeded, fake_acp, tmp_path, monkeypatch
 ):
     monkeypatch.setattr(runs, "SSE_KEEPALIVE_S", 0.05)
     gate = tmp_path / "go"
-    fake_claude.script([FAKE_INIT, f"WAIT:{gate}", success("Done.")])
+    fake_acp.script([f"WAIT:{gate}", message("Done.")])
     leaf = _leaf(client)
     assert _runs_post(client, {"kind": "write", "topic_id": leaf}).status_code == 202
     chunks = []
@@ -1260,14 +1287,14 @@ def test_runs_stream_emits_keepalive_before_settling(
     assert "event: done\n" in body
 
 
-def test_runs_stream_closes_promptly_on_runner_shutdown(home, seeded, fake_claude):
-    fake_claude.script([FAKE_INIT, "SLEEP"])
-    fake_claude.record_pids()
+def test_runs_stream_closes_promptly_on_runner_shutdown(home, seeded, fake_acp):
+    fake_acp.script(["SLEEP"])
+    fake_acp.record_pids()
     app = create_app()
     with TestClient(app, base_url="http://127.0.0.1") as c:
         leaf = c.get("/api/subjects/PDSS/tree").json()["tree"][0]["id"]
         assert _runs_post(c, {"kind": "write", "topic_id": leaf}).status_code == 202
-        claude_pid, child_pid = fake_claude.pids()
+        agent_pid, child_pid = fake_acp.pids()
         chunks = []
         t0: float | None = None
         with c.stream("GET", "/api/runs/stream") as resp:
@@ -1281,7 +1308,7 @@ def test_runs_stream_closes_promptly_on_runner_shutdown(home, seeded, fake_claud
     body = "".join(chunks)
     assert "event: snapshot\n" in body
     assert "event: done\n" in body and '"status": "stopped"' in body
-    assert gone(claude_pid) and gone(child_pid)
+    assert gone(agent_pid) and gone(child_pid)
 
 
 def test_runs_stream_refuses_writes_with_405(client):
@@ -1289,14 +1316,14 @@ def test_runs_stream_refuses_writes_with_405(client):
         assert getattr(client, method)("/api/runs/stream").status_code == 405
 
 
-def test_runs_stream_unsubscribes_on_early_disconnect(home, seeded, fake_claude):
-    fake_claude.script([FAKE_INIT, "SLEEP"])
-    fake_claude.record_pids()
+def test_runs_stream_unsubscribes_on_early_disconnect(home, seeded, fake_acp):
+    fake_acp.script(["SLEEP"])
+    fake_acp.record_pids()
     app = create_app()
     with TestClient(app, base_url="http://127.0.0.1") as c:
         leaf = c.get("/api/subjects/PDSS/tree").json()["tree"][0]["id"]
         assert _runs_post(c, {"kind": "write", "topic_id": leaf}).status_code == 202
-        fake_claude.pids()
+        fake_acp.pids()
         with c.stream("GET", "/api/runs/stream") as resp:
             for chunk in resp.iter_text():
                 if "event: snapshot" in chunk:
@@ -1308,9 +1335,7 @@ def test_runs_stream_unsubscribes_on_early_disconnect(home, seeded, fake_claude)
         assert len(app.state.runner._subscribers) == 0
 
 
-def test_chunked_and_malformed_content_length_oversized_bodies_return_413(
-    client, seeded, fake_claude
-):
+def test_chunked_and_malformed_content_length_oversized_bodies_return_413(client, seeded, fake_acp):
     for extra_headers in ({}, {"Content-Length": "not-a-number"}):
         r = client.post(
             "/api/subjects/PDSS/runs",
@@ -1318,7 +1343,7 @@ def test_chunked_and_malformed_content_length_oversized_bodies_return_413(
             headers={**ORIGIN, "Content-Type": "application/json", **extra_headers},
         )
         assert (r.status_code, r.json()["error"]) == (413, "too_large")
-    assert fake_claude.calls() == []
+    assert fake_acp.calls() == []
 
 
 # --- check one answer ----------------------------------------------------------------------

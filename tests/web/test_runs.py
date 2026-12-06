@@ -1,10 +1,13 @@
-"""A page button starts the student's own Claude Code headless. These tests pin what that run
-may touch (only Groundly's tools, none of the student's settings) and what the page learns
-from it (steps from tool names, never model text). No test calls a model."""
+"""Page-run tests against AgentDriver, AcpDriver, Runner, and scripted fake ACP agents.
+
+These tests pin what a run may touch (only Groundly's MCP tools in audit mode, never the
+student's settings) and what the page learns from it (steps from neutral RunEvent tool outcomes
+and audit events, never model prose). No test calls a real CLI or model.
+"""
 
 import asyncio
-import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -13,16 +16,23 @@ from pathlib import Path
 
 import pytest
 
-from groundly.web import run_providers, runs, shell_path
+from groundly.web import acp_driver, run_flows, run_providers, runs, shell_path
+from groundly.web.driver import (
+    AuditViolation,
+    DeltaBlockStart,
+    DeltaChunk,
+    ReadyEvent,
+    ToolEnd,
+    ToolStart,
+)
 from groundly.web.schemas import RunSelection
-from tests.web.conftest import INIT as FAKE_INIT
 from tests.web.conftest import (
     gone,
-    stream_delta,
-    stream_start,
-    success,
-    tool_result,
-    use,
+    message,
+    permission,
+    thought,
+    tool_call,
+    tool_done,
     wait_until_ended,
 )
 
@@ -34,113 +44,120 @@ def test_python_dash_m_groundly_runs_the_cli():
     assert r.returncode == 0 and "mcp" in r.stdout
 
 
-def test_availability_names_why_no_run_can_start(monkeypatch):
-    monkeypatch.setattr(shell_path.shutil, "which", lambda name, path=None: None)
-    assert run_providers.availability() == (None, "no_host")
-    monkeypatch.setattr(shell_path.shutil, "which", lambda name, path=None: "/bin/claude")
+def test_discover_providers_names_why_no_run_can_start(fake_acp, monkeypatch):
+    monkeypatch.setenv("PATH", "/nonexistent")
+    assert run_providers.discover_providers() == ([], "no_host")
+
     monkeypatch.setattr(sys, "platform", "win32")
-    assert run_providers.availability() == (None, "unsupported_platform")
+    assert run_providers.discover_providers() == ([], "unsupported_platform")
+
     monkeypatch.setattr(sys, "platform", "darwin")
-    assert run_providers.availability() == ("/bin/claude", None)
+    monkeypatch.setenv("PATH", f"{fake_acp.bin_dir}{os.pathsep}/usr/bin")
+    fake_acp.configure({"initialize_error": "bad handshake"})
+    assert run_providers.discover_providers() == ([], "incompatible_host")
+
+    fake_acp.configure({})
+    providers, reason = run_providers.discover_providers()
+    assert reason is None
+    assert [p.id for p in providers] == ["claude", "codex", "agy"]
 
 
-def test_launch_records_and_passes_the_selected_model_and_effort(fake_claude):
-    selection = RunSelection(provider="claude", model="sonnet", effort="high")
+def test_launch_records_and_passes_the_selected_model_and_effort(fake_acp):
     runner = runs.Runner()
-    run = runner.submit("write", "PDSS", 7, lambda: "the prompt", selection=selection)
-    assert run["selection"] == selection.model_dump()
+    claude_sel = RunSelection(provider="claude", model="sonnet", effort="high")
+    run = runner.submit("write", "PDSS", 7, lambda: "the prompt", selection=claude_sel)
+    assert run["selection"] == claude_sel.model_dump()
     assert wait_until_ended(runner.view)["selection"] == run["selection"]
-    (call,) = fake_claude.calls()
-    argv = call["argv"]
-    assert argv[argv.index("--model") + 1] == "sonnet"
-    assert argv[argv.index("--effort") + 1] == "high"
+
+    agy_sel = RunSelection(provider="agy", model="gemini-3", effort="low")
+    agy_run = runner.submit("write", "PDSS", 8, lambda: "agy prompt", selection=agy_sel)
+    assert wait_until_ended(runner.view)["selection"] == agy_run["selection"]
+
+    claude_call, agy_call = fake_acp.calls()
+    assert ("model", "sonnet") in claude_call["config_options"]
+    assert ("effort", "high") in claude_call["config_options"]
+    assert ("model", "gemini-3") in agy_call["config_options"]
+    assert ("thought_level", "low") in agy_call["config_options"]
 
 
-def test_launch_rechecks_the_executable_and_selection(fake_claude, monkeypatch):
-    exe = fake_claude.root / "bin" / "claude"
-    monkeypatch.setattr(
-        shell_path.shutil,
-        "which",
-        lambda name, path=None: str(exe) if name == "claude" else None,
-    )
-    assert [provider.id for provider in run_providers.discover_providers()[0]] == ["claude"]
+def test_launch_rechecks_the_executable_and_selection(fake_acp):
+    assert [p.id for p in run_providers.discover_providers()[0]] == ["claude", "codex", "agy"]
     runner = runs.Runner()
-    unsupported = RunSelection(provider="claude", model="haiku", effort="high")
-    with pytest.raises(runs.RunError) as error:
-        runner.submit("write", "PDSS", 7, lambda: "the prompt", selection=unsupported)
-    assert error.value.reason == "invalid_selection"
 
-    exe.write_text("#!/bin/sh\nprintf 'unrelated executable\\n'\n")
+    for bad in (
+        RunSelection(provider="claude", model="haiku", effort="high"),
+        RunSelection(provider="agy", model="gemini-unknown", effort="low"),
+        RunSelection(provider="agy", model="gemini-3", effort="ultra"),
+    ):
+        with pytest.raises(runs.RunError) as error:
+            runner.submit("write", "PDSS", 7, lambda: "the prompt", selection=bad)
+        assert (error.value.reason, error.value.status) == ("invalid_selection", 400)
+
+    agy_exe = fake_acp.bin_dir / "agy"
+    agy_exe.write_text("#!/bin/sh\nprintf 'unrelated executable\\n'\n", encoding="utf-8")
+    agy_exe.chmod(0o755)
     with pytest.raises(runs.RunError) as error:
-        runner.submit("write", "PDSS", 7, lambda: "the prompt")
-    assert error.value.status == 503
-    exe.unlink()
+        runner.submit(
+            "write", "PDSS", 7, lambda: "the prompt", selection=RunSelection(provider="agy")
+        )
+    assert (error.value.reason, error.value.status) == ("incompatible_host", 503)
+
+    agy_exe.unlink()
     with pytest.raises(runs.RunError) as error:
-        runner.submit("write", "PDSS", 7, lambda: "the prompt")
-    assert error.value.status == 503
-    assert fake_claude.calls() == []
+        runner.submit(
+            "write", "PDSS", 7, lambda: "the prompt", selection=RunSelection(provider="agy")
+        )
+    assert (error.value.reason, error.value.status) == ("no_host", 503)
+    assert fake_acp.calls() == []
 
 
-def test_discovery_requires_permission_mode_support(fake_claude):
-    exe = fake_claude.root / "bin" / "claude"
-    exe.write_text(exe.read_text().replace("--permission-mode", ""))
+def test_discovery_requires_acp_handshake(fake_acp):
+    fake_acp.configure({"initialize_error": "not an ACP agent"})
     providers, reason = run_providers.discover_providers()
     assert providers == [] and reason == "incompatible_host"
 
 
-def test_mcp_config_is_the_running_mcp_or_this_installations_stdio():
-    assert runs.mcp_config("http://127.0.0.1:8765/mcp") == {
-        "mcpServers": {
-            "groundly": {
-                "type": "http",
-                "url": "http://127.0.0.1:8765/mcp",
-                "headers": {"X-Groundly-Page-Run": "1"},
-            }
-        }
+def test_write_run_is_isolated_and_allows_only_the_write_tools(fake_acp):
+    runner = runs.Runner()
+    runner.submit("write", "PDSS", 7, lambda: "P", selection=RunSelection(provider="claude"))
+    assert wait_until_ended(runner.view)["status"] == "done"
+
+    (call,) = fake_acp.calls()
+    assert call["mode"] == "default"
+    assert call["meta"]["claudeCode"]["options"] == {
+        "settingSources": [],
+        "tools": [],
+        "strictMcpConfig": True,
+        "persistSession": False,
+        "permissionMode": "default",
     }
-    assert runs.mcp_config(None) == {
-        "mcpServers": {
-            "groundly": {"command": sys.executable, "args": ["-P", "-m", "groundly", "mcp"]}
-        }
-    }
+    assert [srv["name"] for srv in call["mcp_servers"]] == ["groundly_page"]
+    mcp_srv = call["mcp_servers"][0]
+    assert mcp_srv["command"] == sys.executable
+    assert mcp_srv["args"][:6] == ["-P", "-m", "groundly", "mcp", "--page-flow", "write"]
+    assert "--page-subject" in mcp_srv["args"] and "PDSS" in mcp_srv["args"]
+    assert "--page-outcome-file" in mcp_srv["args"]
+
+    skill_text = call["system_prompt"]["content"][0]["text"]
+    assert "name: groundly-questions" in skill_text
+
+    allowed = run_flows.flow_tools("write")
+    assert "topic" in allowed
+    assert not {"remove_questions", "submit_tree", "review_answers"} & allowed
 
 
-def test_write_argv_is_isolated_and_allows_only_the_write_tools():
-    argv = runs.build_argv("/bin/claude", "write", "P", None)
-    assert argv[:3] == ["/bin/claude", "-p", "P"]
-    for flag, value in [
-        ("--setting-sources", ""),
-        ("--tools", ""),
-        ("--permission-mode", "dontAsk"),
-        ("--output-format", "stream-json"),
-    ]:
-        assert argv[argv.index(flag) + 1] == value
-    for flag in ("--strict-mcp-config", "--verbose", "--no-session-persistence"):
-        assert flag in argv
-    assert "--model" not in argv
-    allowed = argv[argv.index("--allowedTools") + 1].split(",")
-    assert set(allowed) == set(runs.WRITE_TOOLS)
-    assert not {
-        "mcp__groundly__remove_questions",
-        "mcp__groundly__submit_tree",
-        "mcp__groundly__review_answers",
-    } & set(allowed)
-    skill = Path(argv[argv.index("--append-system-prompt-file") + 1])
-    assert skill.parent.name == "groundly-questions" and skill.name == "SKILL.md"
-    assert "name: groundly-questions" in skill.read_text()
-    assert "mcp__groundly__topic" in allowed
-    assert json.loads(argv[argv.index("--mcp-config") + 1]) == runs.mcp_config(None)
+def test_grade_run_allows_only_the_grade_tools(fake_acp):
+    runner = runs.Runner()
+    runner.submit("grade", "PDSS", None, lambda: "P", selection=RunSelection(provider="claude"))
+    assert wait_until_ended(runner.view)["status"] == "done"
 
-
-def test_grade_argv_allows_only_the_grade_tools():
-    argv = runs.build_argv("/bin/claude", "grade", "P", "http://127.0.0.1:8765/mcp")
-    assert set(argv[argv.index("--allowedTools") + 1].split(",")) == set(runs.GRADE_TOOLS)
-    skill = Path(argv[argv.index("--append-system-prompt-file") + 1])
-    assert skill.parent.name == "groundly-grade" and "name: groundly-grade" in skill.read_text()
-    assert "mcp__groundly__topic" not in runs.GRADE_TOOLS
-    assert json.loads(argv[argv.index("--mcp-config") + 1]) == runs.mcp_config(
-        "http://127.0.0.1:8765/mcp"
-    )
+    (call,) = fake_acp.calls()
+    mcp_srv = call["mcp_servers"][0]
+    assert mcp_srv["args"][:6] == ["-P", "-m", "groundly", "mcp", "--page-flow", "grade"]
+    skill_text = call["system_prompt"]["content"][0]["text"]
+    assert "name: groundly-grade" in skill_text
+    assert "topic" not in run_flows.flow_tools("grade")
+    assert run_flows.flow_tools("grade") == frozenset({"review_answers", "get_page"})
 
 
 def test_prompts_carry_only_the_flow_the_subject_and_the_topic_id():
@@ -152,137 +169,103 @@ def test_prompts_carry_only_the_flow_the_subject_and_the_topic_id():
     assert "each subtopic of topic id 3" in big and "fewer than 10" in big
     assert "groundly-grade" in grade and "`remaining` is 0" in grade
     for p in (leaf, big, grade):
-        assert (
-            '"apd"' in p and "verified" in p
-        )  # the closing line forbids calling anything verified
-        assert p.startswith("This is a page run.")  # the skills' page-run branches key on it
+        assert '"apd"' in p and "verified" in p
+        assert p.startswith("This is a page run.")
 
 
 def test_reading_a_topic_is_a_plain_word_step():
-    assert runs.Steps().feed(use("t1", "mcp__groundly__topic", {"topic_id": 27})) == (
-        ["Reading the topic"],
-        False,
+    assert runs.Steps().feed(ToolStart("t1", "topic", {"topic_id": 27})) == [
+        ("Reading the topic", False)
+    ]
+
+
+def test_audit_mode_denies_non_groundly_permission_and_records_audit_step(fake_acp):
+    fake_acp.script(
+        [
+            permission("p-ok", "mcp__groundly_page__search", {"subject": "PDSS", "query": "locks"}),
+            permission("p-bash", "Bash", {"command": "ls /"}),
+            tool_call("t-ok", "mcp__groundly_page__search", {"subject": "PDSS", "query": "locks"}),
+            tool_done("t-ok", {"hits": []}),
+            tool_call("t-bad", "run_command", {"command": "id"}),
+            tool_done("t-bad"),
+            message("Stored 0."),
+        ]
     )
-
-
-INIT = {
-    "type": "system",
-    "subtype": "init",
-    "tools": ["mcp__groundly__search", "mcp__groundly__progress"],
-    "mcp_servers": [{"name": "groundly", "status": "connected"}],
-}
-
-
-def test_init_check_passes_only_groundly():
-    assert runs.check_init(INIT) is None
-    assert runs.check_init({**INIT, "tools": INIT["tools"] + ["Bash", "Read"]}) == (
-        "isolation_failed",
-        "the run had tools other than Groundly's: Bash, Read",
-    )
-    other = {
-        **INIT,
-        "mcp_servers": INIT["mcp_servers"] + [{"name": "github", "status": "connected"}],
+    runner = runs.Runner()
+    _start(runner)
+    run = wait_until_ended(runner.view)
+    assert run["status"] == "done"
+    assert run["steps"] == [
+        "[audit] Denied Bash",
+        "Reading the course",
+        "[audit] Unasked tool: run_command",
+    ]
+    perm_logs = {
+        entry["tool_call_id"]: entry["response"]["outcome"]
+        for entry in fake_acp.logs()
+        if entry.get("event") == "permission_response"
     }
-    assert runs.check_init(other) == (
-        "isolation_failed",
-        "the run had MCP servers other than Groundly: github",
-    )
+    assert perm_logs["p-ok"] == {"outcome": "selected", "optionId": "allow-1"}
+    assert perm_logs["p-bash"] == {"outcome": "selected", "optionId": "deny-1"}
 
 
-def test_init_check_names_a_groundly_server_that_did_not_connect():
-    failed = {**INIT, "mcp_servers": [{"name": "groundly", "status": "failed"}]}
-    assert runs.check_init(failed) == (
-        "groundly_not_connected",
-        "Groundly's MCP server did not connect (status: failed)",
-    )
-    assert runs.check_init({**INIT, "mcp_servers": []})[0] == "groundly_not_connected"
-
-
-@pytest.mark.parametrize(
-    "init",
-    [
-        {k: v for k, v in INIT.items() if k != "tools"},
-        {**INIT, "tools": None},
-        {k: v for k, v in INIT.items() if k != "mcp_servers"},
-        {**INIT, "mcp_servers": ["groundly"]},
-    ],
-    ids=["no tools", "null tools", "no servers", "servers not objects"],
-)
-def test_init_check_fails_closed_on_an_init_it_cannot_read(init):
-    # A build that reports its tools differently must not pass the check vacuously.
-    assert runs.check_init(init) == (
-        "isolation_failed",
-        "the run's init event did not list its tools and MCP servers",
-    )
-
-
-def _text(text):
-    return {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}
-
-
-def _use(tool_id, name, tool_input):
-    block = {"type": "tool_use", "id": tool_id, "name": name, "input": tool_input}
-    return {"type": "assistant", "message": {"content": [block]}}
-
-
-def _result(tool_id, payload, is_error=False):
-    text = payload if isinstance(payload, str) else json.dumps(payload)
-    block = {
-        "type": "tool_result",
-        "tool_use_id": tool_id,
-        "content": [{"type": "text", "text": text}],
-        "is_error": is_error,
-    }
-    return {"type": "user", "message": {"content": [block]}}
+def test_acp_handshake_error_fails_the_run(fake_acp):
+    run_providers.discover_providers()
+    fake_acp.configure({"new_session_error": "session rejected"})
+    runner = runs.Runner()
+    _start(runner)
+    run = wait_until_ended(runner.view)
+    assert run["status"] == "failed"
+    assert run["error"]["reason"] == "host_error"
+    assert "session rejected" in run["error"]["detail"]
+    assert run["steps"] == [] and run["summary"] is None
 
 
 def test_steps_come_from_tool_names_and_counts_never_model_text():
     s = runs.Steps()
-    assert s.feed(_text("I will now write <script>")) == ([], False)
-    assert s.feed(_use("t1", "mcp__groundly__search", {})) == (["Reading the course"], False)
-    assert s.feed(_use("t2", "mcp__groundly__search", {})) == (
-        [],
-        False,
-    )  # consecutive repeats collapse
-    assert s.feed(_use("t3", "mcp__groundly__submit_questions", {"questions": [1, 2, 3]})) == (
-        ["Submitting 3 questions"],
-        False,
-    )
-    assert s.feed(_result("t3", {"accepted": [{}, {}], "rejected": [{}]})) == (
-        ["2 stored, 1 rejected"],
-        True,
-    )
-    assert s.feed(_use("t4", "mcp__groundly__review_answers", {"reviews": [1, 2]})) == (
-        ["Recording 2 verdicts"],
-        False,
-    )
-    assert s.feed(_result("t4", {"recorded": [7, 8], "awaiting": [], "remaining": 0})) == (
-        ["2 verdicts recorded"],
-        True,
-    )
-    assert s.feed(_result("t9", "boom", is_error=True)) == (["A tool call failed"], False)
-
-
-def test_steps_read_a_result_wrapped_as_result_or_given_as_a_plain_string():
-    s = runs.Steps()
-    s.feed(_use("t1", "mcp__groundly__submit_questions", {"questions": [1]}))
-    wrapped = _result("t1", {"result": {"accepted": [{}], "rejected": []}})
-    wrapped["message"]["content"][0]["content"] = wrapped["message"]["content"][0]["content"][0][
-        "text"
+    assert s.feed(DeltaChunk("text", "I will now write <script>")) == []
+    assert s.feed(ToolStart("t1", "search", {})) == [("Reading the course", False)]
+    assert s.feed(ToolStart("t2", "search", {})) == []  # consecutive repeats collapse
+    assert s.feed(ToolStart("t3", "submit_questions", {"questions": [1, 2, 3]})) == [
+        ("Submitting 3 questions", False)
     ]
-    assert s.feed(wrapped) == (["1 stored, 0 rejected"], True)
+    assert s.feed(
+        ToolEnd("t3", "submit_questions", {"accepted": [{}, {}], "rejected": [{}]}, False)
+    ) == [("2 stored, 1 rejected", True)]
+    assert s.feed(ToolStart("t4", "review_answers", {"reviews": [1, 2]})) == [
+        ("Recording 2 verdicts", False)
+    ]
+    assert s.feed(
+        ToolEnd("t4", "review_answers", {"recorded": [7, 8], "awaiting": [], "remaining": 0}, False)
+    ) == [("2 verdicts recorded", True)]
+    assert s.feed(ToolEnd("t9", "search", None, True)) == [("A tool call failed", False)]
+    assert s.feed(AuditViolation("Bash", "denied")) == [("[audit] Denied Bash", False)]
 
 
-def test_summary_of_success_and_error():
-    long = {"type": "result", "subtype": "success", "is_error": False, "result": "x" * 5000}
-    assert runs.summary_of(long) == ("x" * runs.MAX_SUMMARY_CHARS, None)
-    login = {
-        "type": "result",
-        "subtype": "success",
-        "is_error": True,
-        "result": "Please run /login",
-    }
-    assert runs.summary_of(login) == (None, ("host_error", "Please run /login"))
+def test_steps_read_a_result_wrapped_as_result():
+    s = runs.Steps()
+    s.feed(ToolStart("t1", "submit_questions", {"questions": [1]}))
+    assert s.feed(
+        ToolEnd("t1", "submit_questions", {"result": {"accepted": [{}], "rejected": []}}, False)
+    ) == [("1 stored, 0 rejected", True)]
+
+
+def test_summary_caps_at_max_chars_and_auth_error_maps_to_host_error(fake_acp):
+    fake_acp.script([message("x" * 5000)])
+    runner = runs.Runner()
+    _start(runner)
+    done = wait_until_ended(runner.view)
+    assert done["status"] == "done"
+    assert done["summary"] == "x" * runs.MAX_SUMMARY_CHARS
+
+    fake_acp.script([], auth_error="Please run /login")
+    second = runner.submit("write", "PDSS", 8, lambda: "the prompt")
+    failed = _wait_until(
+        runner.view, lambda r: r["id"] == second["id"] and r["status"] != "running"
+    )
+    assert failed["status"] == "failed"
+    assert failed["error"]["reason"] == "host_error"
+    assert "Please run /login" in failed["error"]["detail"]
 
 
 # --- the Runner: one process, read on a thread, fail closed ---------------------------------
@@ -292,8 +275,14 @@ def _start(runner, kind="write"):
     return runner.submit(kind, "PDSS", 7, lambda: "the prompt")
 
 
-def test_a_run_reads_steps_and_summary_then_ends_done(fake_claude, tmp_path):
-    fake_claude.script([FAKE_INIT, use("t1", "mcp__groundly__search"), success("Stored 10.")])
+def test_a_run_reads_steps_and_summary_then_ends_done(fake_acp, tmp_path):
+    fake_acp.script(
+        [
+            tool_call("t1", "mcp__groundly_page__search"),
+            tool_done("t1", {"hits": []}),
+            message("Stored 10."),
+        ]
+    )
     runner = runs.Runner()
     started = _start(runner)
     assert started["status"] == "running" and started["kind"] == "write"
@@ -304,9 +293,9 @@ def test_a_run_reads_steps_and_summary_then_ends_done(fake_claude, tmp_path):
         "Stored 10.",
         None,
     )
-    (call,) = fake_claude.calls()
+    (call,) = fake_acp.calls()
     assert Path(call["cwd"]).resolve() == (tmp_path / "home" / ".host-run").resolve()
-    assert call["argv"][call["argv"].index("-p") + 1] == "the prompt"
+    assert call["prompt"] == "the prompt"
 
 
 # --- the queue: one working, the rest wait in click order ----------------------------------
@@ -320,14 +309,14 @@ def _eventually(check, timeout=10.0):
 
 
 def _working(runner) -> dict:
-    """Start a run and wait until it passed init, so the fake has recorded its argv."""
+    """Start a run and wait until it passed ACP handshake, so the fake recorded its launch."""
     started = _start(runner)
     _wait_until(runner.view, lambda r: r["phase"] == "thinking")
     return started
 
 
-def _prompts(fake_claude) -> list[str]:
-    return [c["argv"][c["argv"].index("-p") + 1] for c in fake_claude.calls()]
+def _prompts(fake_acp) -> list[str]:
+    return [c["prompt"] for c in fake_acp.calls()]
 
 
 def _refused_at_start(reason="nothing_to_write"):
@@ -343,8 +332,8 @@ def _refused_at_start(reason="nothing_to_write"):
     return prepare
 
 
-def test_a_click_while_working_queues_and_starts_after_the_run_ends(fake_claude):
-    fake_claude.script([FAKE_INIT, "SLEEP"])
+def test_a_click_while_working_queues_and_starts_after_the_run_ends(fake_acp):
+    fake_acp.script(["SLEEP"])
     runner = runs.Runner()
     try:
         first = _working(runner)
@@ -355,8 +344,10 @@ def test_a_click_while_working_queues_and_starts_after_the_run_ends(fake_claude)
         runner.stop()
         _wait_until(runner.view, lambda r: r["id"] == second["id"] and r["status"] == "running")
         assert runner.queue_view() == []
-        _eventually(lambda: len(fake_claude.calls()) == 2)
-        assert _prompts(fake_claude) == ["the prompt", "grade prompt"]
+        _eventually(
+            lambda: len(fake_acp.calls()) == 2 and fake_acp.calls()[1]["prompt"] is not None
+        )
+        assert _prompts(fake_acp) == ["the prompt", "grade prompt"]
         recent = runner.recent_view()
         assert recent[0]["id"] == first["id"] and recent[0]["status"] == "stopped"
         assert recent[0]["steps"] == [] and recent[0]["thought"] == ""
@@ -365,23 +356,25 @@ def test_a_click_while_working_queues_and_starts_after_the_run_ends(fake_claude)
 
 
 def test_the_queue_drains_in_click_order_through_failure_timeout_and_stop(
-    fake_claude, monkeypatch, tmp_path
+    fake_acp, monkeypatch, tmp_path
 ):
     gate = tmp_path / "go"
-    fake_claude.script([FAKE_INIT, f"WAIT:{gate}"], exit_code=3)  # run 1 fails once released
+    fake_acp.script([f"WAIT:{gate}"], exit_code=3)  # run 1 fails once released
     runner = runs.Runner()
     try:
         one = runner.submit("write", "PDSS", 1, lambda: "p1")
         two = runner.submit("write", "PDSS", 2, lambda: "p2")
         three = runner.submit("write", "PDSS", 3, lambda: "p3")
         _wait_until(runner.view, lambda r: r["phase"] == "thinking")  # run 1 read its script
-        fake_claude.script([FAKE_INIT, "SLEEP"])
+        fake_acp.script(["SLEEP"])
         monkeypatch.setattr(runs, "RUN_TIMEOUT_S", 1.0)
         gate.write_text("1")
         _wait_until(runner.view, lambda r: r["id"] == two["id"])
         monkeypatch.setattr(runs, "RUN_TIMEOUT_S", 600)  # run 2 keeps its 1 s limit
         _wait_until(runner.view, lambda r: r["id"] == three["id"] and r["status"] == "running")
-        _eventually(lambda: len(fake_claude.calls()) == 3)
+        _eventually(
+            lambda: len(fake_acp.calls()) == 3 and fake_acp.calls()[2]["prompt"] is not None
+        )
         runner.stop()
         outcomes = [
             (r["id"], r["status"], r["error"] and r["error"]["reason"])
@@ -392,13 +385,13 @@ def test_the_queue_drains_in_click_order_through_failure_timeout_and_stop(
             (two["id"], "failed", "timeout"),
             (one["id"], "failed", "host_exit"),
         ]
-        assert _prompts(fake_claude) == ["p1", "p2", "p3"]
+        assert _prompts(fake_acp) == ["p1", "p2", "p3"]
     finally:
         runner.shutdown()
 
 
-def test_duplicates_are_refused_but_a_retry_after_settling_queues(fake_claude):
-    fake_claude.script([FAKE_INIT, "SLEEP"])
+def test_duplicates_are_refused_but_a_retry_after_settling_queues(fake_acp):
+    fake_acp.script(["SLEEP"])
     runner = runs.Runner()
     try:
         _start(runner)
@@ -413,7 +406,7 @@ def test_duplicates_are_refused_but_a_retry_after_settling_queues(fake_claude):
     finally:
         runner.shutdown()
 
-    fake_claude.script([FAKE_INIT, success(), "SLEEP"])  # settles, then lingers
+    fake_acp.script([message("Stored."), "LINGER"])  # settles, then lingers
     lingering = runs.Runner()
     try:
         _start(lingering)
@@ -423,8 +416,8 @@ def test_duplicates_are_refused_but_a_retry_after_settling_queues(fake_claude):
         lingering.shutdown()
 
 
-def test_the_eleventh_waiting_item_is_refused_queue_full(fake_claude):
-    fake_claude.script([FAKE_INIT, "SLEEP"])
+def test_the_eleventh_waiting_item_is_refused_queue_full(fake_acp):
+    fake_acp.script(["SLEEP"])
     runner = runs.Runner()
     try:
         assert runner.submit("write", "PDSS", 100, lambda: "p")["status"] == "running"
@@ -435,33 +428,33 @@ def test_the_eleventh_waiting_item_is_refused_queue_full(fake_claude):
             runner.submit("write", "PDSS", 11, lambda: "p")
         assert (e.value.reason, e.value.status) == ("queue_full", 409)
         assert len(runner.queue_view()) == runs.QUEUE_MAX
-        assert len(fake_claude.calls()) == 1
+        assert len(fake_acp.calls()) == 1
     finally:
         runner.shutdown()
 
 
-def test_the_next_item_waits_for_the_last_process_to_exit(fake_claude):
-    fake_claude.script([FAKE_INIT, success(), "SLEEP"])  # reports its result, then lingers
-    fake_claude.record_pids()
+def test_the_next_item_waits_for_the_last_process_to_exit(fake_acp):
+    fake_acp.script([message("Stored."), "LINGER"])  # settles, then lingers
+    fake_acp.record_pids()
     runner = runs.Runner()
     try:
         _start(runner)
-        claude_pid, _ = fake_claude.pids()
+        agent_pid, _ = fake_acp.pids()
         assert wait_until_ended(runner.view)["status"] == "done"
         second = runner.submit("grade", "PDSS", None, lambda: "grade prompt")
         assert second["status"] == "queued"
         time.sleep(0.3)
         assert [q["id"] for q in runner.queue_view()] == [second["id"]]
-        assert len(fake_claude.calls()) == 1
+        assert len(fake_acp.calls()) == 1
         runner.stop()  # ends the lingering process
-        assert gone(claude_pid)
+        assert gone(agent_pid)
         _wait_until(runner.view, lambda r: r["id"] == second["id"])
     finally:
         runner.shutdown()
 
 
-def test_an_item_that_fails_its_recheck_goes_to_recent_and_the_next_starts(fake_claude):
-    fake_claude.script([FAKE_INIT, "SLEEP"])
+def test_an_item_that_fails_its_recheck_goes_to_recent_and_the_next_starts(fake_acp):
+    fake_acp.script(["SLEEP"])
     runner = runs.Runner()
     try:
         _working(runner)
@@ -472,14 +465,16 @@ def test_an_item_that_fails_its_recheck_goes_to_recent_and_the_next_starts(fake_
         failed = runner.recent_view()[0]
         assert (failed["id"], failed["kind"], failed["status"]) == (mapped["id"], "map", "failed")
         assert failed["error"] == {"reason": "map_already_exists", "detail": "no longer applies"}
-        _eventually(lambda: len(fake_claude.calls()) == 2)
-        assert _prompts(fake_claude) == ["the prompt", "grade prompt"]
+        _eventually(
+            lambda: len(fake_acp.calls()) == 2 and fake_acp.calls()[1]["prompt"] is not None
+        )
+        assert _prompts(fake_acp) == ["the prompt", "grade prompt"]
     finally:
         runner.shutdown()
 
 
-def test_a_queue_of_items_that_all_fail_their_recheck_drains_without_spawning(fake_claude):
-    fake_claude.script([FAKE_INIT, "SLEEP"])
+def test_a_queue_of_items_that_all_fail_their_recheck_drains_without_spawning(fake_acp):
+    fake_acp.script(["SLEEP"])
     runner = runs.Runner()
     try:
         first = _working(runner)
@@ -489,30 +484,30 @@ def test_a_queue_of_items_that_all_fail_their_recheck_drains_without_spawning(fa
         _eventually(lambda: len(runner.recent_view()) == 4)
         assert runner.queue_view() == [] and runner.view()["id"] == first["id"]
         assert [r["status"] for r in runner.recent_view()] == ["failed"] * 3 + ["stopped"]
-        assert len(fake_claude.calls()) == 1
+        assert len(fake_acp.calls()) == 1
     finally:
         runner.shutdown()
 
 
-def test_a_vanished_agent_fails_the_queued_item_into_recent(fake_claude, monkeypatch):
-    fake_claude.script([FAKE_INIT, "SLEEP"])
+def test_a_vanished_agent_fails_the_queued_item_into_recent(fake_acp, monkeypatch):
+    fake_acp.script(["SLEEP"])
     runner = runs.Runner()
     try:
         first = _working(runner)
         queued = runner.submit("grade", "PDSS", None, lambda: "grade prompt")
-        monkeypatch.setattr(shell_path.shutil, "which", lambda name, path=None: None)
+        monkeypatch.setattr(shutil, "which", lambda name, path=None: None)
         runner.stop()
         _eventually(lambda: len(runner.recent_view()) == 2)
         failed = runner.recent_view()[0]
         assert (failed["id"], failed["status"]) == (queued["id"], "failed")
         assert failed["error"]["reason"] == "no_host"
-        assert runner.view()["id"] == first["id"] and len(fake_claude.calls()) == 1
+        assert runner.view()["id"] == first["id"] and len(fake_acp.calls()) == 1
     finally:
         runner.shutdown()
 
 
-def test_prepare_is_called_at_click_and_again_at_start(fake_claude):
-    fake_claude.script([FAKE_INIT, "SLEEP"])
+def test_prepare_is_called_at_click_and_again_at_start(fake_acp):
+    fake_acp.script(["SLEEP"])
     counts = {"now": 0, "later": 0}
 
     def counted(key):
@@ -535,8 +530,8 @@ def test_prepare_is_called_at_click_and_again_at_start(fake_claude):
         runner.shutdown()
 
 
-def test_remove_takes_a_waiting_item_off_and_nothing_else(fake_claude):
-    fake_claude.script([FAKE_INIT, "SLEEP"])
+def test_remove_takes_a_waiting_item_off_and_nothing_else(fake_acp):
+    fake_acp.script(["SLEEP"])
     runner = runs.Runner()
     try:
         first = _working(runner)
@@ -547,13 +542,13 @@ def test_remove_takes_a_waiting_item_off_and_nothing_else(fake_claude):
         assert runner.queue_view() == []
         runner.stop()
         time.sleep(0.3)
-        assert runner.view()["id"] == first["id"] and len(fake_claude.calls()) == 1
+        assert runner.view()["id"] == first["id"] and len(fake_acp.calls()) == 1
     finally:
         runner.shutdown()
 
 
-def test_an_item_rechecking_at_the_front_can_still_be_removed(fake_claude):
-    fake_claude.script([FAKE_INIT, "SLEEP"])
+def test_an_item_rechecking_at_the_front_can_still_be_removed(fake_acp):
+    fake_acp.script(["SLEEP"])
     checking, release = threading.Event(), threading.Event()
     calls = []
 
@@ -580,25 +575,27 @@ def test_an_item_rechecking_at_the_front_can_still_be_removed(fake_claude):
         assert [q["id"] for q in runner.queue_view()] == [next_up["id"]]
         release.set()
         _wait_until(runner.view, lambda r: r["id"] == next_up["id"])
-        _eventually(lambda: len(fake_claude.calls()) == 2)
-        assert _prompts(fake_claude) == ["the prompt", "next prompt"]
+        _eventually(
+            lambda: len(fake_acp.calls()) == 2 and fake_acp.calls()[1]["prompt"] is not None
+        )
+        assert _prompts(fake_acp) == ["the prompt", "next prompt"]
         assert runner.queue_view() == []
     finally:
         release.set()
         runner.shutdown()
 
 
-def test_advance_holds_its_reservation_through_a_spawn_failure(fake_claude, monkeypatch):
-    fake_claude.script([FAKE_INIT, "SLEEP"])
+def test_advance_holds_its_reservation_through_a_spawn_failure(fake_acp, monkeypatch):
+    fake_acp.script(["SLEEP"])
     runner = runs.Runner()
     spawn = runner._spawn_locked
     held = []
 
-    def fail_one(run_id, kind, subject, topic_id, prompt, provider):
+    def fail_one(run_id, kind, subject, topic_id, prompt, driver, selection, path_env):
         if topic_id == 8:
             held.append(runner._starting is not None and runner._starting["run"]["id"] == run_id)
             raise runs.RunError("host_start_failed", "test spawn failure", 503)
-        return spawn(run_id, kind, subject, topic_id, prompt, provider)
+        return spawn(run_id, kind, subject, topic_id, prompt, driver, selection, path_env)
 
     monkeypatch.setattr(runner, "_spawn_locked", fail_one)
     try:
@@ -613,8 +610,8 @@ def test_advance_holds_its_reservation_through_a_spawn_failure(fake_claude, monk
         runner.shutdown()
 
 
-def test_a_check_that_breaks_fails_its_item_with_a_fixed_detail(fake_claude):
-    fake_claude.script([FAKE_INIT, "SLEEP"])
+def test_a_check_that_breaks_fails_its_item_with_a_fixed_detail(fake_acp):
+    fake_acp.script(["SLEEP"])
     calls = []
 
     def prepare():
@@ -637,22 +634,22 @@ def test_a_check_that_breaks_fails_its_item_with_a_fixed_detail(fake_claude):
 
 
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
-def test_the_next_item_starts_even_if_the_reader_tail_breaks(fake_claude, tmp_path, monkeypatch):
+def test_the_next_item_starts_even_if_the_reader_tail_breaks(fake_acp, tmp_path, monkeypatch):
     gate = tmp_path / "go"
-    fake_claude.script([FAKE_INIT, f"WAIT:{gate}", success()])
-    real_kill, broke = runs._kill, []
+    fake_acp.script([f"WAIT:{gate}", message("Done.")])
+    real_tail, broke = acp_driver.AcpRunHandle.stderr_tail, []
 
-    def kill_once(proc):
+    def tail_once(self, max_bytes=500):
         if not broke:
             broke.append(1)
             raise RuntimeError("tail broke")
-        real_kill(proc)
+        return real_tail(self, max_bytes)
 
     runner = runs.Runner()
     try:
         _working(runner)
         queued = runner.submit("grade", "PDSS", None, lambda: "grade prompt")
-        monkeypatch.setattr(runs, "_kill", kill_once)
+        monkeypatch.setattr(acp_driver.AcpRunHandle, "stderr_tail", tail_once)
         gate.write_text("1")
         _wait_until(runner.view, lambda r: r["id"] == queued["id"])
         assert broke == [1]
@@ -660,8 +657,8 @@ def test_the_next_item_starts_even_if_the_reader_tail_breaks(fake_claude, tmp_pa
         runner.shutdown()
 
 
-def test_concurrent_submits_spawn_one_process(fake_claude):
-    fake_claude.script([FAKE_INIT, "SLEEP"])
+def test_concurrent_submits_spawn_one_process(fake_acp):
+    fake_acp.script(["SLEEP"])
     runner = runs.Runner()
     barrier = threading.Barrier(8)
     results: list[dict] = []
@@ -678,15 +675,15 @@ def test_concurrent_submits_spawn_one_process(fake_claude):
             t.join()
         assert sorted(r["status"] for r in results) == ["queued"] * 7 + ["running"]
         assert len({r["id"] for r in results}) == 8
-        _eventually(lambda: len(fake_claude.calls()) == 1)
+        _eventually(lambda: len(fake_acp.calls()) == 1)
         time.sleep(0.2)
-        assert len(fake_claude.calls()) == 1
+        assert len(fake_acp.calls()) == 1
     finally:
         runner.shutdown()
 
 
-def test_shutdown_drops_the_queue_and_spawns_nothing_more(fake_claude):
-    fake_claude.script([FAKE_INIT, "SLEEP"])
+def test_shutdown_drops_the_queue_and_spawns_nothing_more(fake_acp):
+    fake_acp.script(["SLEEP"])
     runner = runs.Runner()
     _working(runner)
     runner.submit("write", "PDSS", 1, lambda: "p")
@@ -694,10 +691,10 @@ def test_shutdown_drops_the_queue_and_spawns_nothing_more(fake_claude):
     runner.shutdown()
     assert runner.queue_view() == []
     time.sleep(0.5)
-    assert len(fake_claude.calls()) == 1
+    assert len(fake_acp.calls()) == 1
 
 
-def test_a_click_after_shutdown_is_refused_and_spawns_nothing(fake_claude):
+def test_a_click_after_shutdown_is_refused_and_spawns_nothing(fake_acp):
     runner = runs.Runner()
     runner.shutdown()
     with pytest.raises(runs.RunError) as e:
@@ -705,11 +702,11 @@ def test_a_click_after_shutdown_is_refused_and_spawns_nothing(fake_claude):
     assert (e.value.reason, e.value.status) == ("page_closing", 503)
     assert runner.view() is None and runner.queue_view() == []
     time.sleep(0.3)
-    assert fake_claude.calls() == []
+    assert fake_acp.calls() == []
 
 
-def test_recent_keeps_the_last_ten_newest_first(fake_claude):
-    runner = runs.Runner()  # the default script: init, then success
+def test_recent_keeps_the_last_ten_newest_first(fake_acp):
+    runner = runs.Runner()
     try:
         runner.submit("write", "PDSS", 1, lambda: "p")
         for topic in range(2, runs.QUEUE_MAX + 2):
@@ -729,7 +726,7 @@ def test_recent_keeps_the_last_ten_newest_first(fake_claude):
 
 
 def test_first_click_errors_stay_synchronous_and_record_nothing(monkeypatch):
-    monkeypatch.setattr(shell_path.shutil, "which", lambda name, path=None: None)
+    monkeypatch.setattr(shutil, "which", lambda name, path=None: None)
     runner = runs.Runner()
     with pytest.raises(runs.RunError) as e:
         _start(runner)
@@ -737,95 +734,56 @@ def test_first_click_errors_stay_synchronous_and_record_nothing(monkeypatch):
     assert runner.recent_view() == [] and runner.view() is None and runner.queue_view() == []
 
 
-def test_bash_in_init_kills_the_run_before_any_turn(fake_claude):
-    hostile = {**FAKE_INIT, "tools": FAKE_INIT["tools"] + ["Bash"]}
-    fake_claude.script([hostile, "SLEEP", use("t1", "mcp__groundly__search"), success()])
+def test_exit_without_result_fails_with_code_and_stderr_tail(fake_acp):
+    fake_acp.script([tool_call("t1", "mcp__groundly_page__search")], exit_code=3, stderr="boom")
     runner = runs.Runner()
     _start(runner)
     run = wait_until_ended(runner.view)
     assert run["status"] == "failed"
     assert run["error"] == {
-        "reason": "isolation_failed",
-        "detail": "the run had tools other than Groundly's: Bash",
+        "reason": "host_exit",
+        "detail": "Claude Code exited with code 3: boom",
     }
-    assert run["steps"] == [] and run["summary"] is None
-
-
-def test_a_tool_call_before_init_fails_closed(fake_claude):
-    fake_claude.script([use("t1", "mcp__groundly__search"), success()])
-    runner = runs.Runner()
-    _start(runner)
-    run = wait_until_ended(runner.view)
-    assert run["status"] == "failed" and run["error"]["reason"] == "isolation_failed"
-
-
-def test_groundly_not_connected_fails_the_run(fake_claude):
-    down = {**FAKE_INIT, "mcp_servers": [{"name": "groundly", "status": "failed"}]}
-    fake_claude.script([down, "SLEEP"])
-    runner = runs.Runner()
-    _start(runner)
-    run = wait_until_ended(runner.view)
-    assert run["error"]["reason"] == "groundly_not_connected"
-
-
-def test_exit_without_result_fails_with_code_and_stderr_tail(fake_claude):
-    fake_claude.script([FAKE_INIT, use("t1", "mcp__groundly__search")], exit_code=3, stderr="boom")
-    runner = runs.Runner()
-    _start(runner)
-    run = wait_until_ended(runner.view)
-    assert run["status"] == "failed"
-    assert run["error"] == {"reason": "host_exit", "detail": "claude exited with code 3: boom"}
     assert run["steps"] == ["Reading the course"]
 
 
-def test_a_login_error_result_is_the_error_shown(fake_claude):
-    login = {
-        "type": "result",
-        "subtype": "success",
-        "is_error": True,
-        "result": "Please run /login",
-    }
-    fake_claude.script([FAKE_INIT, login], exit_code=1)
+def test_a_login_error_result_is_the_error_shown(fake_acp):
+    fake_acp.script([], auth_error="Please run claude auth login")
     runner = runs.Runner()
     _start(runner)
     run = wait_until_ended(runner.view)
     assert run["status"] == "failed"
-    assert run["error"] == {"reason": "host_error", "detail": "Please run /login"}
+    assert run["error"]["reason"] == "host_error"
+    assert "Authentication required" in run["error"]["detail"]
+    assert "Please run claude auth login" in run["error"]["detail"]
 
 
-def test_an_event_of_an_unexpected_shape_fails_the_run_instead_of_hanging(fake_claude):
-    fake_claude.script([FAKE_INIT, {"type": "assistant", "message": "not an object"}, "SLEEP"])
+def test_an_unexpected_driver_error_fails_the_run_instead_of_hanging(fake_acp, monkeypatch):
+    fake_acp.script(["SLEEP"])
+
+    def broken_events(self):
+        yield ReadyEvent()
+        raise RuntimeError("corrupt ACP frame")
+
+    monkeypatch.setattr(acp_driver.AcpRunHandle, "events", broken_events)
     runner = runs.Runner()
     _start(runner)
     run = wait_until_ended(runner.view)
     assert run["status"] == "failed" and run["error"]["reason"] == "host_error"
-    assert run["error"]["detail"].startswith("unreadable output from claude")
+    assert "corrupt ACP frame" in run["error"]["detail"]
 
 
-def test_a_deeply_nested_line_is_skipped(fake_claude):
-    fake_claude.script([FAKE_INIT, "[" * 100_000, success("Done.")])
-    runner = runs.Runner()
-    _start(runner)
-    run = wait_until_ended(runner.view)
-    assert (run["status"], run["summary"]) == ("done", "Done.")
-
-
-def test_claude_stderr_goes_to_no_file(fake_claude, tmp_path):
-    # Debug output is never a Groundly-written file (docs/infrastructure/security.md §5).
-    fake_claude.script([FAKE_INIT], exit_code=3, stderr="boom")
-    runner = runs.Runner()
-    _start(runner)
-    run = wait_until_ended(runner.view)
-    assert run["error"]["detail"] == "claude exited with code 3: boom"
-    assert list((tmp_path / "home" / ".host-run").iterdir()) == []
-
-
-def test_junk_and_oversized_lines_are_skipped(fake_claude):
-    lines = [FAKE_INIT, "not json", "x" * 3_000_000, "[1, 2]"]
-    for i in range(200):
-        lines.append(use(f"s{i}", "mcp__groundly__search"))
-        lines.append(use(f"g{i}", "mcp__groundly__get_page"))
-    fake_claude.script([*lines, success("Done.")])
+def test_many_tool_calls_cap_steps_and_bad_outcome_rows_are_skipped(fake_acp):
+    steps: list[dict] = [
+        {"type": "write_outcome", "lines": ["not json", "[1, 2]", "{" * 500]},
+    ]
+    for i in range(60):
+        steps.append(tool_call(f"s{i}", "mcp__groundly_page__search"))
+        steps.append(tool_done(f"s{i}", {"hits": []}))
+        steps.append(tool_call(f"g{i}", "mcp__groundly_page__get_page"))
+        steps.append(tool_done(f"g{i}", {"page": i}))
+    steps.append(message("Done."))
+    fake_acp.script(steps)
     runner = runs.Runner()
     _start(runner)
     run = wait_until_ended(runner.view)
@@ -833,19 +791,29 @@ def test_junk_and_oversized_lines_are_skipped(fake_claude):
     assert len(run["steps"]) == runs.MAX_STEPS
 
 
-def test_stop_ends_running_as_stopped(fake_claude):
-    fake_claude.script([FAKE_INIT, use("t1", "mcp__groundly__search"), "SLEEP"])
-    fake_claude.record_pids()
+def test_agent_stderr_goes_to_no_file(fake_acp, tmp_path):
+    # Debug output is never a Groundly-written file (docs/infrastructure/security.md §5).
+    fake_acp.script([], exit_code=3, stderr="boom")
     runner = runs.Runner()
     _start(runner)
-    claude_pid, _ = fake_claude.pids()
+    run = wait_until_ended(runner.view)
+    assert run["error"]["detail"] == "Claude Code exited with code 3: boom"
+    assert list((tmp_path / "home" / ".host-run").iterdir()) == []
+
+
+def test_stop_ends_running_as_stopped(fake_acp):
+    fake_acp.script([tool_call("t1", "mcp__groundly_page__search"), "SLEEP"])
+    fake_acp.record_pids()
+    runner = runs.Runner()
+    _start(runner)
+    agent_pid, _ = fake_acp.pids()
     stopped = runner.stop()
     assert stopped["status"] == "stopped"
-    assert gone(claude_pid)
+    assert gone(agent_pid)
     assert wait_until_ended(runner.view)["status"] == "stopped"
 
 
-def test_stop_with_nothing_running_returns_the_last_run(fake_claude):
+def test_stop_with_nothing_running_returns_the_last_run(fake_acp):
     runner = runs.Runner()
     assert runner.stop() is None
     _start(runner)
@@ -853,9 +821,9 @@ def test_stop_with_nothing_running_returns_the_last_run(fake_claude):
     assert runner.stop() == done
 
 
-def test_timeout_fails_naming_the_timeout(fake_claude, monkeypatch):
+def test_timeout_fails_naming_the_timeout(fake_acp, monkeypatch):
     monkeypatch.setattr(runs, "RUN_TIMEOUT_S", 0.5)
-    fake_claude.script([FAKE_INIT, "SLEEP"])
+    fake_acp.script(["SLEEP"])
     runner = runs.Runner()
     _start(runner)
     run = wait_until_ended(runner.view)
@@ -863,57 +831,51 @@ def test_timeout_fails_naming_the_timeout(fake_claude, monkeypatch):
     assert "limit" in run["error"]["detail"]
 
 
-def test_shutdown_kills_claude_and_its_children(fake_claude):
-    fake_claude.script([FAKE_INIT, "SLEEP"])
-    fake_claude.record_pids()
+def test_shutdown_kills_agent_and_its_children(fake_acp):
+    fake_acp.script(["SLEEP"])
+    fake_acp.record_pids()
     runner = runs.Runner()
     _start(runner)
-    claude_pid, child_pid = fake_claude.pids()
+    agent_pid, child_pid = fake_acp.pids()
     runner.shutdown()
-    assert gone(claude_pid) and gone(child_pid)
+    assert gone(agent_pid) and gone(child_pid)
 
 
-def test_children_claude_leaves_behind_are_ended_when_it_exits(fake_claude):
-    fake_claude.record_pids()  # the fake starts a child and exits without waiting for it
+def test_children_agent_leaves_behind_are_ended_when_it_exits(fake_acp):
+    fake_acp.record_pids()  # the fake starts a child and exits without waiting for it
     runner = runs.Runner()
     _start(runner)
-    claude_pid, child_pid = fake_claude.pids()
+    agent_pid, child_pid = fake_acp.pids()
     assert wait_until_ended(runner.view)["status"] == "done"
-    assert gone(claude_pid) and gone(child_pid)
+    assert gone(agent_pid) and gone(child_pid)
 
 
-def test_build_argv_enables_partial_messages():
-    argv = runs.build_argv("/bin/claude", "write", "P", None)
-    assert "--include-partial-messages" in argv
-    assert argv.index("--include-partial-messages") == argv.index("--verbose") + 1
-
-
-def test_stream_tracker_tracks_partial_deltas_and_drops_tool_json():
+def test_stream_tracker_tracks_partial_deltas_and_ignores_tool_arguments():
     tracker = runs.StreamTracker()
-    assert tracker.on_init() == runs.PhaseEvent("thinking", None)
-    assert tracker.feed(stream_start("thinking")) == [
+    assert tracker.feed(ReadyEvent()) == [runs.PhaseEvent("thinking", None)]
+    assert tracker.feed(DeltaBlockStart("thinking")) == [
         runs.PhaseEvent("thinking", None),
         runs.DeltaEvent("thinking", "", reset=True),
     ]
-    tracker.feed(stream_delta("thinking_delta", "Checking "))
-    tracker.feed(stream_delta("thinking_delta", "slides.\nNext line."))
+    tracker.feed(DeltaChunk("thinking", "Checking "))
+    tracker.feed(DeltaChunk("thinking", "slides.\nNext line."))
     assert tracker.thought == "Checking slides.\nNext line."
     assert tracker.thought_channel == "thinking"
-    # Drops input_json_delta and flips phase immediately on tool_use start
-    assert tracker.feed(stream_start("tool_use", name="mcp__groundly__submit_questions")) == [
+
+    # Flips phase immediately on ToolStart and transitions back on ToolEnd
+    assert tracker.feed(ToolStart("q1", "submit_questions", {"questions": []})) == [
         runs.PhaseEvent("writing", "Drafting questions")
     ]
-    assert tracker.feed(stream_delta("input_json_delta", '{"questions": [')) == []
     assert tracker.thought == "Checking slides.\nNext line."
-    # Completed tool_result transitions back to thinking
-    assert tracker.feed(tool_result("q1", {"accepted": [{}], "rejected": []})) == [
-        runs.PhaseEvent("thinking", None)
-    ]
-    # review_answers starts as reading, upgrades to writing on completed assistant if reviews present
-    assert tracker.feed(stream_start("tool_use", name="mcp__groundly__review_answers")) == [
+    assert tracker.feed(
+        ToolEnd("q1", "submit_questions", {"accepted": [{}], "rejected": []}, False)
+    ) == [runs.PhaseEvent("thinking", None)]
+
+    # review_answers without reviews is reading; with reviews is writing
+    assert tracker.feed(ToolStart("r0", "review_answers", {})) == [
         runs.PhaseEvent("reading", "Reviewing answers")
     ]
-    assert tracker.feed(use("r1", "mcp__groundly__review_answers", {"reviews": [1]})) == [
+    assert tracker.feed(ToolStart("r1", "review_answers", {"reviews": [1]})) == [
         runs.PhaseEvent("writing", "Reviewing answers")
     ]
     tracker.reset_settled()
@@ -925,73 +887,67 @@ def test_stream_tracker_tracks_partial_deltas_and_drops_tool_json():
     )
 
 
-def test_stream_tracker_caps_thought_at_max_stream_chars_and_falls_back_on_assistant():
+def test_stream_tracker_caps_thought_at_max_stream_chars():
     tracker = runs.StreamTracker()
-    tracker.on_init()
-    tracker.feed(stream_start("text"))
-    tracker.feed(stream_delta("text_delta", "a" * (runs.MAX_STREAM_CHARS + 50)))
+    tracker.feed(ReadyEvent())
+    tracker.feed(DeltaBlockStart("text"))
+    tracker.feed(DeltaChunk("text", "a" * (runs.MAX_STREAM_CHARS + 50)))
     assert len(tracker.thought) == runs.MAX_STREAM_CHARS
     assert tracker.thought == "a" * runs.MAX_STREAM_CHARS
-    # Non-partial assistant fallback updates thought when no stream_event ran for the turn
-    tracker2 = runs.StreamTracker()
-    tracker2.on_init()
-    tracker2.feed(
-        {"type": "assistant", "message": {"content": [{"type": "thinking", "thinking": "Plan"}]}}
-    )
-    assert tracker2.thought == "Plan" and tracker2.thought_channel == "thinking"
 
 
 def test_steps_refresh_flag_triggers_only_on_nonempty_gate_writes():
     s = runs.Steps()
-    assert s.feed(stream_delta("text_delta", "10 stored")) == ([], False)
-    assert s.feed(use("q0", "mcp__groundly__submit_questions", {"questions": []})) == (
-        ["Submitting 0 questions"],
-        False,
-    )
-    assert s.feed(tool_result("q0", {"accepted": [], "rejected": [{}]})) == (
-        ["0 stored, 1 rejected"],
-        False,
-    )
-    assert s.feed(use("q1", "mcp__groundly__submit_questions", {"questions": [1]})) == (
-        ["Submitting 1 questions"],
-        False,
-    )
-    assert s.feed(tool_result("q1", {"accepted": [{}], "rejected": []})) == (
-        ["1 stored, 0 rejected"],
-        True,
-    )
-    assert s.feed(use("r0", "mcp__groundly__review_answers", {})) == (
-        ["Reading answers awaiting review"],
-        False,
-    )
-    assert s.feed(tool_result("r0", {"awaiting": [], "remaining": 0})) == ([], False)
-    assert s.feed(use("r1", "mcp__groundly__review_answers", {"reviews": [1]})) == (
-        ["Recording 1 verdicts"],
-        False,
-    )
-    assert s.feed(tool_result("r1", {"recorded": [1], "remaining": 0})) == (
-        ["1 verdicts recorded"],
-        True,
-    )
+    assert s.feed(DeltaChunk("text", "10 stored")) == []
+    assert s.feed(ToolStart("q0", "submit_questions", {"questions": []})) == [
+        ("Submitting 0 questions", False)
+    ]
+    assert s.feed(ToolEnd("q0", "submit_questions", {"accepted": [], "rejected": [{}]}, False)) == [
+        ("0 stored, 1 rejected", False)
+    ]
+    assert s.feed(ToolStart("q1", "submit_questions", {"questions": [1]})) == [
+        ("Submitting 1 questions", False)
+    ]
+    assert s.feed(ToolEnd("q1", "submit_questions", {"accepted": [{}], "rejected": []}, False)) == [
+        ("1 stored, 0 rejected", True)
+    ]
+    assert s.feed(ToolStart("r0", "review_answers", {})) == [
+        ("Reading answers awaiting review", False)
+    ]
+    assert s.feed(ToolEnd("r0", "review_answers", {"awaiting": [], "remaining": 0}, False)) == []
+    assert s.feed(ToolStart("r1", "review_answers", {"reviews": [1]})) == [
+        ("Recording 1 verdicts", False)
+    ]
+    assert s.feed(ToolEnd("r1", "review_answers", {"recorded": [1], "remaining": 0}, False)) == [
+        ("1 verdicts recorded", True)
+    ]
 
 
-def test_stream_event_before_init_fails_closed(fake_claude):
-    fake_claude.script([stream_delta("text_delta", "hello"), FAKE_INIT, success()])
+def test_handshake_failure_before_ready_fails_closed(fake_acp):
+    fake_acp.configure({"initialize_error": "protocol mismatch"})
     runner = runs.Runner()
+    with pytest.raises(runs.RunError) as exc:
+        runner.submit("write", "PDSS", 7, lambda: "the prompt")
+    assert exc.value.reason == "incompatible_host"
+    assert runner.view() is None
+
+    # Already-discovered binary whose session subsequently rejects new_session fails closed
+    fake_acp.configure({})
+    run_providers.discover_providers()
+    fake_acp.configure({"new_session_error": "session failed", "steps": [message("hello")]})
     runner.submit("write", "PDSS", 7, lambda: "the prompt")
     run = wait_until_ended(runner.view)
-    assert run["status"] == "failed" and run["error"]["reason"] == "isolation_failed"
+    assert run["status"] == "failed" and run["error"]["reason"] == "host_error"
     assert run["phase"] is None and run["thought"] == ""
 
 
-def test_run_tracks_and_clears_phase_and_thought_on_settlement(fake_claude):
-    fake_claude.script(
+def test_run_tracks_and_clears_phase_and_thought_on_settlement(fake_acp):
+    fake_acp.script(
         [
-            FAKE_INIT,
-            stream_start("thinking"),
-            stream_delta("thinking_delta", "Thinking..."),
-            use("t1", "mcp__groundly__search"),
-            success("Stored 10."),
+            thought("Thinking..."),
+            tool_call("t1", "mcp__groundly_page__search"),
+            tool_done("t1", {"hits": []}),
+            message("Stored 10."),
         ]
     )
     runner = runs.Runner()
@@ -1021,15 +977,8 @@ def _wait_until(view, predicate, timeout=10.0) -> dict:
     raise AssertionError(f"condition not met within {timeout}s: {view()}")
 
 
-def test_stop_and_exit_clear_live_phase_and_thought(fake_claude):
-    fake_claude.script(
-        [
-            FAKE_INIT,
-            stream_start("thinking"),
-            stream_delta("thinking_delta", "Working..."),
-            "SLEEP",
-        ]
-    )
+def test_stop_and_exit_clear_live_phase_and_thought(fake_acp):
+    fake_acp.script([thought("Working..."), "SLEEP"])
     runner = runs.Runner()
     runner.submit("write", "PDSS", 7, lambda: "the prompt")
     try:
@@ -1054,13 +1003,7 @@ def test_stop_and_exit_clear_live_phase_and_thought(fake_claude):
         stopped["thought_channel"],
     ) == ("stopped", None, None, "", None)
 
-    fake_claude.script(
-        [
-            FAKE_INIT,
-            stream_start("tool_use", name="mcp__groundly__submit_questions"),
-            "SLEEP",
-        ]
-    )
+    fake_acp.script([tool_call("q1", "mcp__groundly_page__submit_questions"), "SLEEP"])
     runner_tool = runs.Runner()
     runner_tool.submit("write", "PDSS", 7, lambda: "the prompt")
     try:
@@ -1081,11 +1024,7 @@ def test_stop_and_exit_clear_live_phase_and_thought(fake_claude):
         stopped_tool["thought_channel"],
     ) == ("stopped", None, None, "", None)
 
-    fake_claude.script(
-        [FAKE_INIT, stream_start("text"), stream_delta("text_delta", "Partial...")],
-        exit_code=2,
-        stderr="crashed",
-    )
+    fake_acp.script([message("Partial...")], exit_code=2, stderr="crashed")
     runner2 = runs.Runner()
     runner2.submit("write", "PDSS", 7, lambda: "the prompt")
     ended = wait_until_ended(runner2.view)
@@ -1105,23 +1044,19 @@ async def _await_init(runner: runs.Runner, timeout: float = 5.0) -> dict:
         if snap is not None and snap["phase"] == "thinking":
             return snap
         await asyncio.sleep(0.01)
-    raise AssertionError(f"run did not pass init within {timeout}s: {runner.view()}")
+    raise AssertionError(f"run did not pass handshake within {timeout}s: {runner.view()}")
 
 
-async def test_runner_subscribe_fans_out_coalesced_deltas_before_phase_and_step(
-    fake_claude, tmp_path
-):
+async def test_runner_subscribe_fans_out_coalesced_deltas_before_phase_and_step(fake_acp, tmp_path):
     gate = tmp_path / "go"
-    fake_claude.script(
+    fake_acp.script(
         [
-            FAKE_INIT,
             f"WAIT:{gate}",
-            stream_start("thinking"),
-            stream_delta("thinking_delta", "One "),
-            stream_delta("thinking_delta", "two"),
-            use("t1", "mcp__groundly__search"),
-            tool_result("t1", {"hits": []}),
-            success("Done."),
+            thought("One "),
+            thought("two"),
+            tool_call("t1", "mcp__groundly_page__search"),
+            tool_done("t1", {"hits": []}),
+            message("Done."),
         ]
     )
     loop = asyncio.get_running_loop()
@@ -1144,7 +1079,9 @@ async def test_runner_subscribe_fans_out_coalesced_deltas_before_phase_and_step(
         names = [name for name, _ in events1]
         assert "delta" in names and "step" in names and names[-1] == "done"
         assert names.index("delta") < names.index("step")
-        deltas = [data for name, data in events1 if name == "delta"]
+        deltas = [
+            data for name, data in events1 if name == "delta" and data["channel"] == "thinking"
+        ]
         assert "".join(d["text"] for d in deltas) == "One two"
         assert events1[-1][1]["status"] == "done" and events1[-1][1]["summary"] == "Done."
     finally:
@@ -1152,11 +1089,10 @@ async def test_runner_subscribe_fans_out_coalesced_deltas_before_phase_and_step(
 
 
 async def test_subscriber_queue_overflow_emits_snapshot_resync_without_blocking(
-    fake_claude, monkeypatch
+    fake_acp, monkeypatch
 ):
-    # Review Focus #2: small maxsize forces QueueFull -> drains stale frames, emits ("snapshot", ...)
     monkeypatch.setattr(runs, "SUBSCRIBER_QUEUE_MAX", 2)
-    fake_claude.script([FAKE_INIT, "SLEEP"])
+    fake_acp.script(["SLEEP"])
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
     runner.submit("write", "PDSS", 7, lambda: "the prompt")
@@ -1180,9 +1116,9 @@ async def test_subscriber_queue_overflow_emits_snapshot_resync_without_blocking(
         runner.shutdown()
 
 
-async def test_subscriber_queue_overflow_also_resyncs_the_waiting_list(fake_claude, monkeypatch):
+async def test_subscriber_queue_overflow_also_resyncs_the_waiting_list(fake_acp, monkeypatch):
     monkeypatch.setattr(runs, "SUBSCRIBER_QUEUE_MAX", 2)
-    fake_claude.script([FAKE_INIT, "SLEEP"])
+    fake_acp.script(["SLEEP"])
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
     try:
@@ -1205,10 +1141,8 @@ async def test_subscriber_queue_overflow_also_resyncs_the_waiting_list(fake_clau
         runner.shutdown()
 
 
-async def test_an_overflow_resync_after_done_lists_the_settled_run_in_recent(
-    fake_claude, monkeypatch
-):
-    fake_claude.script([FAKE_INIT, "SLEEP"])
+async def test_an_overflow_resync_after_done_lists_the_settled_run_in_recent(fake_acp, monkeypatch):
+    fake_acp.script(["SLEEP"])
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
     sent = []
@@ -1232,8 +1166,8 @@ async def test_an_overflow_resync_after_done_lists_the_settled_run_in_recent(
         runner.shutdown()
 
 
-async def test_shutdown_pushes_sentinel_and_wakes_subscribers(fake_claude):
-    fake_claude.script([FAKE_INIT, "SLEEP"])
+async def test_shutdown_pushes_sentinel_and_wakes_subscribers(fake_acp):
+    fake_acp.script(["SLEEP"])
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
     runner.submit("write", "PDSS", 7, lambda: "the prompt")
@@ -1250,18 +1184,9 @@ async def test_shutdown_pushes_sentinel_and_wakes_subscribers(fake_claude):
         runner.shutdown()
 
 
-async def test_delta_coalescer_flushes_after_40ms_while_process_pauses(fake_claude, tmp_path):
+async def test_delta_coalescer_flushes_after_40ms_while_process_pauses(fake_acp, tmp_path):
     gate = tmp_path / "go"
-    fake_claude.script(
-        [
-            FAKE_INIT,
-            f"WAIT:{gate}",
-            stream_start("thinking"),
-            stream_delta("thinking_delta", "One "),
-            stream_delta("thinking_delta", "two"),
-            "SLEEP",
-        ]
-    )
+    fake_acp.script([f"WAIT:{gate}", thought("One "), thought("two"), "SLEEP"])
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
     runner.submit("write", "PDSS", 7, lambda: "the prompt")
@@ -1288,19 +1213,9 @@ async def test_delta_coalescer_flushes_after_40ms_while_process_pauses(fake_clau
         runner.shutdown()
 
 
-async def test_channel_switch_and_reset_flush_prior_buffered_deltas(fake_claude, tmp_path):
+async def test_channel_switch_and_reset_flush_prior_buffered_deltas(fake_acp, tmp_path):
     gate = tmp_path / "go"
-    fake_claude.script(
-        [
-            FAKE_INIT,
-            f"WAIT:{gate}",
-            stream_start("thinking"),
-            stream_delta("thinking_delta", "Think"),
-            stream_start("text"),
-            stream_delta("text_delta", "Say"),
-            success("Done."),
-        ]
-    )
+    fake_acp.script([f"WAIT:{gate}", thought("Think"), message("Say")])
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
     runner.submit("write", "PDSS", 7, lambda: "the prompt")
@@ -1322,36 +1237,16 @@ async def test_channel_switch_and_reset_flush_prior_buffered_deltas(fake_claude,
         runner.shutdown()
 
 
-async def test_step_refresh_attaches_only_to_gate_result_step(fake_claude, tmp_path):
+async def test_step_refresh_attaches_only_to_gate_result_step(fake_acp, tmp_path):
     gate = tmp_path / "go"
-    mixed_results = {
-        "type": "user",
-        "message": {
-            "content": [
-                {
-                    "type": "tool_result",
-                    "tool_use_id": "t1",
-                    "content": [{"type": "text", "text": "boom"}],
-                    "is_error": True,
-                },
-                {
-                    "type": "tool_result",
-                    "tool_use_id": "t2",
-                    "content": [
-                        {"type": "text", "text": json.dumps({"accepted": [{}], "rejected": []})}
-                    ],
-                    "is_error": False,
-                },
-            ]
-        },
-    }
-    fake_claude.script(
+    fake_acp.script(
         [
-            FAKE_INIT,
             f"WAIT:{gate}",
-            use("t2", "mcp__groundly__submit_questions", {"questions": [1]}),
-            mixed_results,
-            success("Stored 1."),
+            tool_call("t1", "mcp__groundly_page__search"),
+            tool_call("t2", "mcp__groundly_page__submit_questions", {"questions": [1]}),
+            tool_done("t1", "boom", is_error=True, status="failed"),
+            tool_done("t2", {"accepted": [{}], "rejected": []}),
+            message("Stored 1."),
         ]
     )
     loop = asyncio.get_running_loop()
@@ -1367,18 +1262,19 @@ async def test_step_refresh_attaches_only_to_gate_result_step(fake_claude, tmp_p
         while (item := await asyncio.wait_for(q.get(), timeout=5.0)) is not None:
             items.append(item)
         step_events = [data for name, data in items if name == "step"]
-        assert step_events == [
-            {"id": snap["id"], "step": "Submitting 1 questions", "refresh": False},
-            {"id": snap["id"], "step": "A tool call failed", "refresh": False},
-            {"id": snap["id"], "step": "1 stored, 0 rejected", "refresh": True},
+        assert [(e["step"], e["refresh"]) for e in step_events] == [
+            ("Reading the course", False),
+            ("Submitting 1 questions", False),
+            ("A tool call failed", False),
+            ("1 stored, 0 rejected", True),
         ]
     finally:
         runner.shutdown()
 
 
-async def test_subscribe_lifecycle_unsubscribe_and_closed_loop_handling(fake_claude, monkeypatch):
+async def test_subscribe_lifecycle_unsubscribe_and_closed_loop_handling(fake_acp, monkeypatch):
     monkeypatch.setattr(runs, "SUBSCRIBER_QUEUE_MAX", 2)
-    fake_claude.script([FAKE_INIT, "SLEEP"])
+    fake_acp.script(["SLEEP"])
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
     assert runner.subscribe(loop) == ({"run": None, "queue": [], "recent": []}, None)
@@ -1400,7 +1296,6 @@ async def test_subscribe_lifecycle_unsubscribe_and_closed_loop_handling(fake_cla
         runner._publish("delta", {"id": snap["id"], "channel": "text", "text": "a", "reset": False})
         runner._publish("delta", {"id": snap["id"], "channel": "text", "text": "b", "reset": False})
         runner._publish("delta", {"id": snap["id"], "channel": "text", "text": "c", "reset": False})
-        # Trigger stop while q_live is already at capacity (2 items pending) -> done + sentinel land
         runner.stop()
         assert q_unsub.empty()
         items = []
@@ -1414,9 +1309,9 @@ async def test_subscribe_lifecycle_unsubscribe_and_closed_loop_handling(fake_cla
         runner.shutdown()
 
 
-async def test_stop_race_after_result_emits_single_done_and_sentinel(fake_claude, tmp_path):
+async def test_stop_race_after_result_emits_single_done_and_sentinel(fake_acp, tmp_path):
     gate = tmp_path / "go"
-    fake_claude.script([FAKE_INIT, f"WAIT:{gate}", success("Stored."), "SLEEP"])
+    fake_acp.script([f"WAIT:{gate}", message("Stored."), "LINGER"])
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
     runner.submit("write", "PDSS", 7, lambda: "the prompt")
@@ -1440,22 +1335,20 @@ async def test_stop_race_after_result_emits_single_done_and_sentinel(fake_claude
 
 
 async def test_subscribe_mid_coalesce_flushes_pending_delta_without_duplication(
-    fake_claude, tmp_path, monkeypatch
+    fake_acp, tmp_path, monkeypatch
 ):
     gate1 = tmp_path / "gate1"
     gate2 = tmp_path / "gate2"
     gate3 = tmp_path / "gate3"
-    fake_claude.script(
+    fake_acp.script(
         [
-            FAKE_INIT,
             f"WAIT:{gate1}",
-            stream_start("thinking"),
-            stream_delta("thinking_delta", "One "),
+            thought("One "),
             f"WAIT:{gate2}",
-            stream_delta("thinking_delta", "two"),
+            thought("two"),
             f"WAIT:{gate3}",
-            stream_delta("thinking_delta", "three"),
-            success("Done."),
+            thought("three"),
+            message("Done."),
         ]
     )
     loop = asyncio.get_running_loop()
@@ -1496,8 +1389,12 @@ async def test_subscribe_mid_coalesce_flushes_pending_delta_without_duplication(
         while (item := await asyncio.wait_for(q2.get(), timeout=5.0)) is not None:
             events2.append(item)
 
-        deltas1 = [data for name, data in events1 if name == "delta"]
-        deltas2 = [data for name, data in events2 if name == "delta"]
+        deltas1 = [
+            data for name, data in events1 if name == "delta" and data["channel"] == "thinking"
+        ]
+        deltas2 = [
+            data for name, data in events2 if name == "delta" and data["channel"] == "thinking"
+        ]
         assert [d["text"] for d in deltas1] == ["One ", "two", "three"]
         assert [d["text"] for d in deltas2] == ["three"]
         assert deltas2[0]["reset"] is False
@@ -1505,20 +1402,15 @@ async def test_subscribe_mid_coalesce_flushes_pending_delta_without_duplication(
         runner.shutdown()
 
 
-async def test_coalesced_deltas_cap_at_max_stream_chars_with_reset(
-    fake_claude, tmp_path, monkeypatch
-):
+async def test_coalesced_deltas_cap_at_max_stream_chars_with_reset(fake_acp, tmp_path, monkeypatch):
     gate = tmp_path / "go"
-    fake_claude.script(
+    fake_acp.script(
         [
-            FAKE_INIT,
             f"WAIT:{gate}",
-            stream_start("thinking"),
-            stream_delta("thinking_delta", "prefix"),
+            thought("prefix"),
             f"WAIT:{tmp_path / 'go2'}",
-            stream_delta("thinking_delta", "x" * 1500),
-            stream_delta("thinking_delta", "y" * 1000),
-            success("Done."),
+            thought("x" * 1500),
+            thought("y" * 1000),
         ]
     )
     loop = asyncio.get_running_loop()
@@ -1561,8 +1453,8 @@ async def _frames_until(q, stop) -> list:
             return frames
 
 
-async def test_the_stream_stays_open_across_the_queue_and_announces_changes(fake_claude):
-    fake_claude.script([FAKE_INIT, "SLEEP"])
+async def test_the_stream_stays_open_across_the_queue_and_announces_changes(fake_acp):
+    fake_acp.script(["SLEEP"])
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
     try:
@@ -1594,8 +1486,8 @@ async def test_the_stream_stays_open_across_the_queue_and_announces_changes(fake
         runner.shutdown()
 
 
-async def test_subscribe_with_only_a_queue_registers_and_closes_when_it_empties(fake_claude):
-    fake_claude.script([FAKE_INIT, success(), "SLEEP"])  # settles, then lingers
+async def test_subscribe_with_only_a_queue_registers_and_closes_when_it_empties(fake_acp):
+    fake_acp.script([message("Stored."), "LINGER"])  # settles, then lingers
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
     try:
@@ -1615,31 +1507,22 @@ async def test_subscribe_with_only_a_queue_registers_and_closes_when_it_empties(
 
 def test_steps_preserve_repeated_gate_writes_with_refresh():
     s = runs.Steps()
-    assert s.feed_items(use("s1", "mcp__groundly__search")) == [("Reading the course", False)]
-    assert s.feed_items(use("s2", "mcp__groundly__search")) == []
-    s.feed_items(use("q1", "mcp__groundly__submit_questions", {"questions": [1]}))
-    s.feed_items(use("q2", "mcp__groundly__submit_questions", {"questions": [1]}))
-    assert s.feed_items(tool_result("q1", {"accepted": [{}], "rejected": []})) == [
+    assert s.feed(ToolStart("s1", "search", {})) == [("Reading the course", False)]
+    assert s.feed(ToolStart("s2", "search", {})) == []
+    s.feed(ToolStart("q1", "submit_questions", {"questions": [1]}))
+    s.feed(ToolStart("q2", "submit_questions", {"questions": [1]}))
+    assert s.feed(ToolEnd("q1", "submit_questions", {"accepted": [{}], "rejected": []}, False)) == [
         ("1 stored, 0 rejected", True)
     ]
-    assert s.feed_items(tool_result("q2", {"accepted": [{}], "rejected": []})) == [
+    assert s.feed(ToolEnd("q2", "submit_questions", {"accepted": [{}], "rejected": []}, False)) == [
         ("1 stored, 0 rejected", True)
     ]
 
 
-async def test_crashing_run_flushes_buffered_delta_before_done(fake_claude, tmp_path, monkeypatch):
+async def test_crashing_run_flushes_buffered_delta_before_done(fake_acp, tmp_path, monkeypatch):
     gate = tmp_path / "go"
     monkeypatch.setattr(runs, "DELTA_COALESCE_S", 5.0)
-    fake_claude.script(
-        [
-            FAKE_INIT,
-            f"WAIT:{gate}",
-            stream_start("text"),
-            stream_delta("text_delta", "Before crash"),
-        ],
-        exit_code=2,
-        stderr="boom",
-    )
+    fake_acp.script([f"WAIT:{gate}", message("Before crash")], exit_code=2, stderr="boom")
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
     runner.submit("write", "PDSS", 7, lambda: "the prompt")
@@ -1660,31 +1543,15 @@ async def test_crashing_run_flushes_buffered_delta_before_done(fake_claude, tmp_
         assert items[-1][1]["status"] == "failed"
         assert items[-1][1]["error"] == {
             "reason": "host_exit",
-            "detail": "claude exited with code 2: boom",
+            "detail": "Claude Code exited with code 2: boom",
         }
     finally:
         runner.shutdown()
 
 
-async def test_non_partial_assistant_fallback_streams_delta_and_phase_to_subscribers(
-    fake_claude, tmp_path
-):
+async def test_single_chunk_thought_and_text_stream_deltas_to_subscribers(fake_acp, tmp_path):
     gate = tmp_path / "go"
-    fake_claude.script(
-        [
-            FAKE_INIT,
-            f"WAIT:{gate}",
-            {
-                "type": "assistant",
-                "message": {"content": [{"type": "thinking", "thinking": "Step one"}]},
-            },
-            {
-                "type": "assistant",
-                "message": {"content": [{"type": "text", "text": "Final note"}]},
-            },
-            success("Done."),
-        ]
-    )
+    fake_acp.script([f"WAIT:{gate}", thought("Step one"), message("Final note")])
     loop = asyncio.get_running_loop()
     runner = runs.Runner()
     runner.submit("write", "PDSS", 7, lambda: "the prompt")
@@ -1707,11 +1574,9 @@ async def test_non_partial_assistant_fallback_streams_delta_and_phase_to_subscri
         runner.shutdown()
 
 
-def _shell_only(fake_claude, monkeypatch, reads):
-    """The fake claude's dir leaves the process PATH; the login shell yields it per `reads`."""
-    from groundly.web import shell_path
-
-    bin_dir = str(fake_claude.root / "bin")
+def _shell_only(fake_acp, monkeypatch, reads):
+    """The fake agents' dir leaves process PATH; the login shell yields it per `reads`."""
+    bin_dir = str(fake_acp.bin_dir)
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     seen = []
 
@@ -1723,29 +1588,30 @@ def _shell_only(fake_claude, monkeypatch, reads):
     return bin_dir, seen
 
 
-def test_discovery_finds_claude_on_the_login_shell_path_only(fake_claude, monkeypatch):
-    _shell_only(fake_claude, monkeypatch, lambda n, d: d)
-    assert [p.id for p in run_providers.discover_providers()[0]] == ["claude"]
+def test_discovery_finds_agents_on_the_login_shell_path_only(fake_acp, monkeypatch):
+    _shell_only(fake_acp, monkeypatch, lambda n, d: d)
+    assert [p.id for p in run_providers.discover_providers()[0]] == ["claude", "codex", "agy"]
 
 
-def test_discovery_rereads_the_shell_path_when_no_agent_is_found(fake_claude, monkeypatch):
-    _, seen = _shell_only(fake_claude, monkeypatch, lambda n, d: "" if n == 1 else d)
+def test_discovery_rereads_the_shell_path_when_no_agent_is_found(fake_acp, monkeypatch):
+    _, seen = _shell_only(fake_acp, monkeypatch, lambda n, d: "" if n == 1 else d)
     providers, reason = run_providers.discover_providers()
-    assert [p.id for p in providers] == ["claude"] and reason is None
+    assert [p.id for p in providers] == ["claude", "codex", "agy"] and reason is None
     assert len(seen) == 2
 
 
-def test_the_run_gets_the_merged_path(fake_claude, monkeypatch):
-    bin_dir, _ = _shell_only(fake_claude, monkeypatch, lambda n, d: d)
+def test_the_run_gets_the_merged_path(fake_acp, monkeypatch):
+    bin_dir, _ = _shell_only(fake_acp, monkeypatch, lambda n, d: d)
     runner = runs.Runner()
     _start(runner)
     wait_until_ended(runner.view)
-    (call,) = fake_claude.calls()
+    (call,) = fake_acp.calls()
     assert bin_dir in call["path"].split(os.pathsep)
 
 
-def test_unknown_provider_is_unavailable(fake_claude, monkeypatch):
-    monkeypatch.setattr(run_providers, "AGENTS", run_providers.AGENTS[:1])
-    with pytest.raises(runs.RunError) as error:
-        run_providers.resolve_provider(RunSelection(provider="codex"))
-    assert (error.value.reason, error.value.status) == ("provider_unavailable", 503)
+def test_unknown_provider_is_unavailable(fake_acp, monkeypatch):
+    monkeypatch.setattr(run_providers, "DRIVERS", run_providers.DRIVERS[:1])
+    for missing in ("codex", "agy"):
+        with pytest.raises(runs.RunError) as error:
+            run_providers.resolve_driver(RunSelection(provider=missing))
+        assert (error.value.reason, error.value.status) == ("provider_unavailable", 503)

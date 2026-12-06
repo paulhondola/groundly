@@ -1,13 +1,14 @@
 import type { ProviderInfo, RunSelection } from "./api/client";
 
 const STORAGE_KEY = "groundly-run-selection";
-const PROVIDER_LABELS = { claude: "Claude Code", codex: "Codex" } as const;
+const PROVIDER_LABELS = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" } as const;
 type Provider = RunSelection["provider"];
 type Selection = Required<RunSelection>;
 type Preferences = { active: Provider | null; byProvider: Partial<Record<Provider, Selection>> };
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
 
-const isProvider = (id: unknown): id is Provider => id === "claude" || id === "codex";
+const isProvider = (id: unknown): id is Provider =>
+  id === "claude" || id === "codex" || id === "agy";
 
 function readPreferences(storage: Storage | undefined): Preferences {
   const preferences: Preferences = { active: null, byProvider: {} };
