@@ -55,6 +55,10 @@ Two tables at `PRAGMA user_version = 2` (decision 44): `attempts` (one per submi
 
 One machine-wide table, `events` (`at`, `pid`, `source` in `mcp_stdio`/`mcp_http`/`index`, `session`, `client`, `subject`, `event`, a small JSON `detail`), at `PRAGMA user_version = 1`, mode `0600` (tightened back on write if loosened), created on first write (decision 53). The MCP middleware and `groundly index` append to it, best-effort; the page reads it for the host card, the orb, indexing progress and recent results. It holds no course text: valid subject names, Groundly's own tool names, counts, file names, an index run's failure message and the host's self-reported name (capped), or `Groundly page run` for a page run's requests. Rows older than 7 days are pruned when a session or index run starts. Export and import never read it. For a forwarded first-map write the receiving server records the acceptance, including when the original page run has already settled (decision 55).
 
+## Phase 1 compatibility
+
+[Decision 62](../superpowers/specs/2026-12-06-01-architecture-design.md) leaves the portable schema unchanged. Check reader and chunking compatibility before hash skipping. Unknown provenance cannot authorize a different reader. On incompatible incremental indexing, preserve the existing subject and offer a fresh subject. Import-time re-embedding from compatible chunk text follows the existing contract below.
+
 ## manifest.json — the interchange contract
 
 ```json

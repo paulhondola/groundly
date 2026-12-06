@@ -64,7 +64,7 @@ Criteria 1, 12, 13 and the end-to-end half of 11 are manual and recorded above. 
 
 **Alternate / error flows**
 
-- **A1 — No questions in scope:** the page shows the sentence to say to the host, or, with Claude Code or Codex on PATH, a **Write questions** button (below).
+- **A1 — No questions in scope:** the page shows the sentence to say to the host, or, with a qualified ACP host, a **Write questions** button (below).
 - **A2 — A cited material is removed:** a question left without citations is deleted; one that still cites another material stays.
 - **A3 — A re-map would drop or subdivide a topic holding questions:** `submit_tree` rejects it with `topic_has_questions`; the host keeps the topic or removes its questions first.
 - **A4 — A wrong question:** the result shows each question's number; the host removes it with `remove_questions`. Recorded answers stay.
@@ -95,9 +95,9 @@ Criteria 1, 12, 13 and the end-to-end half of 11 are manual and recorded above. 
 16. A second verdict for the same answer and an unknown answer id are refused, and a call with one bad verdict records none.
 17. **End to end on Claude Code:** "write me ten questions on OpenMP reductions", then a test on the page, then "grade my test", with no other instruction.
 
-## Page chores (decisions 46, 55, 57, 58)
+## Page chores (decisions 46, 55, 57, 58, 62)
 
-**Actor:** A student using the local or paired Groundly page. The serving machine runs the student's supported local CLI with its existing login. The integrations are Claude Code and Codex on macOS and Linux (decisions 55, 57).
+**Actor:** A student using the local or paired Groundly page. The serving machine runs the student's supported local CLI with its existing login. On macOS and Linux the page uses a registered ACP profile. The criteria below describe the Phase 1 target.
 
 **Main flow**
 
@@ -120,8 +120,10 @@ Criteria 1, 12, 13 and the end-to-end half of 11 are manual and recorded above. 
 4. A real **Write questions** run can populate a thin topic. A drawn test with a written answer can be submitted and reviewed via **Grade now**. The page refreshes the question count and verdicts from storage.
 5. The runner stays ephemeral, passes only validated options, and fails closed at its tool boundary. The page opens no direct model connection. Groundly stores no provider credentials and writes no course rows from its REST views.
 6. A click while a run works queues it; up to 10 wait and start in click order, one at a time. A click matching a working or waiting chore is refused `already_queued` and an 11th waiting run `queue_full`. A waiting run re-checks at start and spawns nothing if it no longer applies, failing with that reason into the recent outcomes. The page, a paired phone's included, follows the next run without a reload, and **Remove** takes a waiting run off the queue.
+7. Discovery, queueing and dispatch use one trusted registry. An unqualified profile cannot launch a protected chore. The student can still use a manual prompt. A new profile with existing capabilities works without editing the picker.
+8. An isolation violation fails the run independently of any already committed result. A reported unasked action disqualifies the tested configuration. A provider label or signed-in CLI alone never proves enforcement.
 
-The [design](../superpowers/specs/2026-11-27-web-agent-switcher-design.md) lists the provider qualification and UI requirements.
+See the [Phase 1 qualification and regression checks](../superpowers/specs/2026-12-06-01-architecture-design.md) and [original switcher design](../superpowers/specs/2026-11-27-web-agent-switcher-design.md).
 
 ## Ideas, not planned
 

@@ -12,6 +12,10 @@ Install [`uv`](https://docs.astral.sh/uv/) first if absent. Python ≥3.11 is pr
 
 **Honest footprint** (documented trade-off, decided): the dependency tree includes torch; first `index` run downloads bge-m3 (~2.2GB) and, on first query, bge-reranker (~0.5GB) into the Hugging Face cache. This is the price of local, pinned, quality-first embeddings — Groundly cannot match a single-binary tool's footprint and does not pretend to. Models load lazily (never at MCP spawn). Run `groundly models install` to fetch both models eagerly instead — useful before going offline or before wiring up an MCP host, so the first real tool call doesn't pay the download cost. `groundly models` shows whether each is cached; `groundly models uninstall` reclaims the disk space by removing both from the cache again.
 
+## Page hosts and independent MCP connections
+
+Decision 62 keeps the Python package as the sole Groundly installation. Page chores require an installed host with an ACP entry point or compatible local adapter. Groundly bundles no Node runtime. The merged implementation may invoke npx when an adapter is missing. The protected-launch target requires a verified installation before use. Independent MCP connections require no ACP adapter.
+
 ## Host wiring (MCP)
 
 ```jsonc

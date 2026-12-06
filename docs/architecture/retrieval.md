@@ -48,6 +48,10 @@ the file (decision 49).
 Retrieval returns chunk ids; every id resolves to document + page + heading path.
 Only verbatim chunks are citation targets; anything that summarizes has no page.
 
+## Phase 1 contract
+
+[Decision 62](../superpowers/specs/2026-12-06-01-architecture-design.md) keeps the hybrid pipeline as the default. Alternative channel sets and scorers must preserve material scope, batch alignment and citation fields. Only ordinary search consumes configurable ranking choices. Gate retrieval retains its own fixed policy and model thresholds.
+
 ## Knobs
 
 `retrieval.top_k` (default 8) and `retrieval.rerank` (default true) in
