@@ -272,7 +272,10 @@ def test_discover_flattens_grouped_and_flat_config_options_and_skips_failed_cach
     assert bad_sel.value.reason == "invalid_selection" and bad_sel.value.status == 400
 
 
-def test_profile_hardening_and_skill_injection_per_provider(acp_harness: FakeAcpHarness):
+def test_profile_hardening_and_skill_injection_per_provider(
+    acp_harness: FakeAcpHarness, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("WARP_CLI_AGENT_PROTOCOL_VERSION", "1")
     skill_text = Path(run_flows._skill_path("write")).read_text(encoding="utf-8")
 
     # 1. Claude: prefers direct claude-agent-acp over npx, sends _meta.claudeCode.options, system_prompt, mode=default, config options.
@@ -382,6 +385,8 @@ def test_profile_hardening_and_skill_injection_per_provider(acp_harness: FakeAcp
     codex_handle = AcpDriver(PROFILES["codex"]).launch(acp_harness.spec("codex", effort="high"))
     list(codex_handle.events())
     assert acp_harness.events_named("set_session_mode")[-1]["mode_id"] == "read-only"
+    assert acp_harness.events_named("initialize")[-1]["warp_protocol"] is None
+    assert os.environ["WARP_CLI_AGENT_PROTOCOL_VERSION"] == "1"
     codex_ns = acp_harness.events_named("new_session")[-1]
     assert codex_ns["system_prompt"] is None
     assert [s["name"] for s in codex_ns["mcp_servers"]] == ["groundly_page"]

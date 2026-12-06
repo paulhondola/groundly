@@ -873,6 +873,10 @@ class AcpRunHandle:
             proc: asyncio.subprocess.Process | None = None
             conn: Any | None = None
             client = _AcpClient(self._spec, self._emit)
+            env = {**os.environ, "PATH": self._spec.path_env}
+            if self._profile.id == "codex":
+                # Groundly answers ACP permissions, so Warp should not prompt the terminal user.
+                env.pop("WARP_CLI_AGENT_PROTOCOL_VERSION", None)
             try:
                 proc = await asyncio.create_subprocess_exec(
                     *self._argv,
@@ -880,7 +884,7 @@ class AcpRunHandle:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=stderr_file.fileno(),
                     cwd=str(self._spec.cwd),
-                    env={**os.environ, "PATH": self._spec.path_env},
+                    env=env,
                     start_new_session=True,
                     limit=_SUBPROCESS_LINE_LIMIT,
                 )

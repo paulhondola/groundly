@@ -62,6 +62,7 @@ class FakeAcpAgent:
         _log(
             {
                 "event": "initialize",
+                "warp_protocol": os.getenv("WARP_CLI_AGENT_PROTOCOL_VERSION"),
                 "protocol_version": protocol_version,
                 "client_capabilities": (
                     client_capabilities.model_dump(by_alias=True, exclude_none=True)
