@@ -318,7 +318,9 @@ async def _terminate_proc(
 
 
 class _ProbeClient:
-    """Minimal ACP client used only for capability discovery."""
+    """Minimal ACP client providing safe disabled defaults for discovery and page runs."""
+
+    _disabled_context: str = "during discovery"
 
     def on_connect(self, conn: acp.Agent) -> None:
         return None
@@ -348,12 +350,12 @@ class _ProbeClient:
         limit: int | None = None,
         **kwargs: Any,
     ) -> schema.ReadTextFileResponse:
-        raise RuntimeError("read_text_file is disabled during discovery")
+        raise RuntimeError(f"read_text_file is disabled {self._disabled_context}")
 
     async def write_text_file(
         self, session_id: str, path: str, content: str, **kwargs: Any
     ) -> schema.WriteTextFileResponse | None:
-        raise RuntimeError("write_text_file is disabled during discovery")
+        raise RuntimeError(f"write_text_file is disabled {self._disabled_context}")
 
     async def create_terminal(
         self,
@@ -365,27 +367,27 @@ class _ProbeClient:
         output_byte_limit: int | None = None,
         **kwargs: Any,
     ) -> schema.CreateTerminalResponse:
-        raise RuntimeError("create_terminal is disabled during discovery")
+        raise RuntimeError(f"create_terminal is disabled {self._disabled_context}")
 
     async def terminal_output(
         self, session_id: str, terminal_id: str, **kwargs: Any
     ) -> schema.TerminalOutputResponse:
-        raise RuntimeError("terminal_output is disabled during discovery")
+        raise RuntimeError(f"terminal_output is disabled {self._disabled_context}")
 
     async def release_terminal(
         self, session_id: str, terminal_id: str, **kwargs: Any
     ) -> schema.ReleaseTerminalResponse | None:
-        raise RuntimeError("release_terminal is disabled during discovery")
+        raise RuntimeError(f"release_terminal is disabled {self._disabled_context}")
 
     async def wait_for_terminal_exit(
         self, session_id: str, terminal_id: str, **kwargs: Any
     ) -> schema.WaitForTerminalExitResponse:
-        raise RuntimeError("wait_for_terminal_exit is disabled during discovery")
+        raise RuntimeError(f"wait_for_terminal_exit is disabled {self._disabled_context}")
 
     async def kill_terminal(
         self, session_id: str, terminal_id: str, **kwargs: Any
     ) -> schema.KillTerminalResponse | None:
-        raise RuntimeError("kill_terminal is disabled during discovery")
+        raise RuntimeError(f"kill_terminal is disabled {self._disabled_context}")
 
     async def mcp_message(
         self,
@@ -397,12 +399,12 @@ class _ProbeClient:
         tool_call_id: str | None = None,
         **kwargs: Any,
     ) -> schema.MessageMcpResponse:
-        raise RuntimeError("mcp_message is unsupported")
+        raise RuntimeError(f"mcp_message is unsupported {self._disabled_context}")
 
     async def create_elicitation(
         self, message: str, mode: schema.ElicitationMode, **kwargs: Any
     ) -> schema.CreateElicitationResponse:
-        raise RuntimeError("create_elicitation is disabled during discovery")
+        raise RuntimeError(f"create_elicitation is disabled {self._disabled_context}")
 
     async def complete_elicitation(self, elicitation_id: str, **kwargs: Any) -> None:
         return None
@@ -423,7 +425,7 @@ async def _probe_catalog(profile: AcpProfile, argv: list[str], path_env: str) ->
                 *argv,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
                 cwd=tmp_dir,
                 env={**os.environ, "PATH": path_env},
                 start_new_session=True,
@@ -443,7 +445,7 @@ async def _probe_catalog(profile: AcpProfile, argv: list[str], path_env: str) ->
                     client_capabilities=_client_capabilities(),
                     client_info=schema.Implementation(name="groundly", version=_GROUNDLY_VERSION),
                 )
-                return await conn.new_session(cwd=tmp_dir, mcp_servers=[])
+                return await conn.new_session(cwd=tmp_dir, mcp_servers=[], **profile.session_meta)
 
             session_resp = await asyncio.wait_for(_handshake(), timeout=DISCOVER_TIMEOUT_S)
             return _parse_catalog(profile, session_resp.config_options)
@@ -459,8 +461,6 @@ def _strip_groundly_prefix(candidate: str) -> str | None:
     for prefix in _SERVER_PREFIXES:
         if text.startswith(prefix):
             return text.removeprefix(prefix).strip()
-    if text.startswith(f"{_PAGE_SERVER_NAME}: "):
-        return text.removeprefix(f"{_PAGE_SERVER_NAME}: ").strip()
     return None
 
 
@@ -468,41 +468,39 @@ def _parse_tool_call(
     tool_call: Any,
     allowed_tools: frozenset[str],
     existing: tuple[str | None, str] | None = None,
-    *,
-    allow_raw_input: bool = True,
 ) -> tuple[str | None, str]:
     name = getattr(tool_call, "name", None)
     title = getattr(tool_call, "title", None)
     meta = getattr(tool_call, "field_meta", None)
-    raw_input = getattr(tool_call, "raw_input", None)
 
-    candidates: list[str] = []
-    for value in (name, title):
-        if isinstance(value, str) and value.strip():
-            candidates.append(value.strip())
+    structured: list[str] = []
+    if isinstance(name, str) and name.strip():
+        structured.append(name.strip())
     if isinstance(meta, dict):
         for key in ("toolName", "tool_name", "name"):
             val = meta.get(key)
             if isinstance(val, str) and val.strip():
-                candidates.append(val.strip())
+                structured.append(val.strip())
         claude_meta = meta.get("claudeCode")
         if (
             isinstance(claude_meta, dict)
             and isinstance(claude_meta.get("toolName"), str)
             and (stripped := claude_meta["toolName"].strip())
         ):
-            candidates.append(stripped)
+            structured.append(stripped)
         if meta.get("server") == _PAGE_SERVER_NAME and isinstance(meta.get("tool"), str):
-            candidates.append(f"{_PAGE_SERVER_NAME}:{meta['tool'].strip()}")
-    if (
-        allow_raw_input
-        and not candidates
-        and isinstance(raw_input, dict)
-        and raw_input.get("server") == _PAGE_SERVER_NAME
+            structured.append(f"{_PAGE_SERVER_NAME}:{meta['tool'].strip()}")
+
+    if structured:
+        candidates = structured
+    elif (
+        (existing is None or existing[1] == "unknown_tool")
+        and isinstance(title, str)
+        and title.strip()
     ):
-        tool_val = raw_input.get("tool") or raw_input.get("name")
-        if isinstance(tool_val, str) and tool_val.strip():
-            candidates.append(f"{_PAGE_SERVER_NAME}:{tool_val.strip()}")
+        candidates = [title.strip()]
+    else:
+        candidates = []
 
     for candidate in candidates:
         bare = _strip_groundly_prefix(candidate)
@@ -625,8 +623,10 @@ class _CallState:
     unasked_flagged: bool = False
 
 
-class _AcpClient:
+class _AcpClient(_ProbeClient):
     """ACP Client implementation enforcing audit mode and translating updates into RunEvents."""
+
+    _disabled_context = "for Groundly page runs"
 
     def __init__(self, spec: RunSpec, emit: Callable[[RunEvent], None]) -> None:
         self._spec = spec
@@ -634,25 +634,24 @@ class _AcpClient:
         self._channel: Literal["thinking", "text"] | None = None
         self._summary = ""
         self._calls: dict[str, _CallState] = {}
-        self._consumed_outcome_lines: set[int] = set()
+        self._outcome_offset = 0
+        self._outcome_rows: list[dict[str, Any]] = []
 
     def summary(self) -> str | None:
         return self._summary or None
 
-    def on_connect(self, conn: acp.Agent) -> None:
-        return None
-
-    def _read_outcome_fallback(
-        self, tool_name: str, status: str | None
-    ) -> tuple[bool, dict[str, Any] | None, bool]:
-        default_err = status == "failed"
+    def _drain_new_outcome_rows(self) -> None:
         try:
-            lines = self._spec.outcome_file.read_text(encoding="utf-8").splitlines()
+            with self._spec.outcome_file.open("rb") as fh:
+                fh.seek(self._outcome_offset)
+                chunk = fh.read()
         except OSError:
-            return False, None, default_err
-        for idx, raw_line in enumerate(lines):
-            if idx in self._consumed_outcome_lines:
-                continue
+            return
+        last_nl = chunk.rfind(b"\n")
+        if last_nl < 0:
+            return
+        self._outcome_offset += last_nl + 1
+        for raw_line in chunk[:last_nl].decode("utf-8", errors="replace").splitlines():
             stripped = raw_line.strip()
             if not stripped:
                 continue
@@ -660,9 +659,18 @@ class _AcpClient:
                 row = json.loads(stripped)
             except ValueError:
                 continue
-            if not isinstance(row, dict) or row.get("tool") != tool_name:
+            if isinstance(row, dict):
+                self._outcome_rows.append(row)
+
+    def _read_outcome_fallback(
+        self, tool_name: str, status: str | None
+    ) -> tuple[bool, dict[str, Any] | None, bool]:
+        default_err = status == "failed"
+        self._drain_new_outcome_rows()
+        for idx, row in enumerate(self._outcome_rows):
+            if row.get("tool") != tool_name:
                 continue
-            self._consumed_outcome_lines.add(idx)
+            self._outcome_rows.pop(idx)
             is_err = bool(row.get("is_error", default_err))
             result = row.get("result")
             if isinstance(result, dict):
@@ -692,8 +700,10 @@ class _AcpClient:
         options: list[schema.PermissionOption],
         **kwargs: Any,
     ) -> schema.RequestPermissionResponse:
+        prev = self._calls.get(tool_call.tool_call_id)
+        existing = (prev.groundly_name, prev.display_name) if prev else None
         groundly_name, display_name = _parse_tool_call(
-            tool_call, self._spec.allowed_tools, allow_raw_input=False
+            tool_call, self._spec.allowed_tools, existing=existing
         )
         if groundly_name is not None:
             allow = next((o for o in options if o.kind == "allow_once"), None)
@@ -729,10 +739,12 @@ class _AcpClient:
             return
         if self._channel != channel:
             self._channel = channel
+            if channel == "text":
+                self._summary = ""
             self._emit(DeltaBlockStart(channel))
         self._emit(DeltaChunk(channel, text))
-        if channel == "text":
-            self._summary = (self._summary + text)[-MAX_SUMMARY_CHARS:]
+        if channel == "text" and len(self._summary) < MAX_SUMMARY_CHARS:
+            self._summary = (self._summary + text)[:MAX_SUMMARY_CHARS]
 
     def _handle_tool_update(self, update: schema.ToolCallStart | schema.ToolCallProgress) -> None:
         if _is_guardian_bookkeeping(update):
@@ -752,7 +764,10 @@ class _AcpClient:
 
         status = update.status or ("pending" if isinstance(update, schema.ToolCallStart) else None)
         if state.groundly_name is not None:
-            if not state.started and status in ("pending", "in_progress", "completed", "failed"):
+            if not state.started and (
+                status in ("in_progress", "completed", "failed")
+                or (status == "pending" and bool(state.arguments))
+            ):
                 state.started = True
                 self._channel = None
                 self._emit(ToolStart(call_id, state.groundly_name, state.arguments))
@@ -776,84 +791,6 @@ class _AcpClient:
             self._handle_chunk("text", _extract_text(update.content))
         elif isinstance(update, (schema.ToolCallStart, schema.ToolCallProgress)):
             self._handle_tool_update(update)
-
-    async def auth_status_update(
-        self, state: str, accounts: list[Any] | None = None, **kwargs: Any
-    ) -> None:
-        return None
-
-    async def read_text_file(
-        self,
-        session_id: str,
-        path: str,
-        line: int | None = None,
-        limit: int | None = None,
-        **kwargs: Any,
-    ) -> schema.ReadTextFileResponse:
-        raise RuntimeError("read_text_file is disabled for Groundly page runs")
-
-    async def write_text_file(
-        self, session_id: str, path: str, content: str, **kwargs: Any
-    ) -> schema.WriteTextFileResponse | None:
-        raise RuntimeError("write_text_file is disabled for Groundly page runs")
-
-    async def create_terminal(
-        self,
-        session_id: str,
-        command: str,
-        args: list[str] | None = None,
-        env: list[schema.EnvVariable] | None = None,
-        cwd: str | None = None,
-        output_byte_limit: int | None = None,
-        **kwargs: Any,
-    ) -> schema.CreateTerminalResponse:
-        raise RuntimeError("create_terminal is disabled for Groundly page runs")
-
-    async def terminal_output(
-        self, session_id: str, terminal_id: str, **kwargs: Any
-    ) -> schema.TerminalOutputResponse:
-        raise RuntimeError("terminal_output is disabled for Groundly page runs")
-
-    async def release_terminal(
-        self, session_id: str, terminal_id: str, **kwargs: Any
-    ) -> schema.ReleaseTerminalResponse | None:
-        raise RuntimeError("release_terminal is disabled for Groundly page runs")
-
-    async def wait_for_terminal_exit(
-        self, session_id: str, terminal_id: str, **kwargs: Any
-    ) -> schema.WaitForTerminalExitResponse:
-        raise RuntimeError("wait_for_terminal_exit is disabled for Groundly page runs")
-
-    async def kill_terminal(
-        self, session_id: str, terminal_id: str, **kwargs: Any
-    ) -> schema.KillTerminalResponse | None:
-        raise RuntimeError("kill_terminal is disabled for Groundly page runs")
-
-    async def mcp_message(
-        self,
-        server_id: str,
-        request_id: str,
-        method: str,
-        params: dict[str, Any] | None = None,
-        session_id: str | None = None,
-        tool_call_id: str | None = None,
-        **kwargs: Any,
-    ) -> schema.MessageMcpResponse:
-        raise RuntimeError("mcp_message is unsupported for Groundly page runs")
-
-    async def create_elicitation(
-        self, message: str, mode: schema.ElicitationMode, **kwargs: Any
-    ) -> schema.CreateElicitationResponse:
-        raise RuntimeError("create_elicitation is disabled for Groundly page runs")
-
-    async def complete_elicitation(self, elicitation_id: str, **kwargs: Any) -> None:
-        return None
-
-    async def ext_method(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        raise acp.RequestError.method_not_found(f"_{method}")
-
-    async def ext_notification(self, method: str, params: dict[str, Any]) -> None:
-        return None
 
 
 class AcpRunHandle:
@@ -1159,7 +1096,7 @@ class AcpDriver:
         self.id: ProviderId = profile.id
         self.label: str = profile.label
 
-    def _lookup_cached(self, path_env: str) -> tuple[list[str], _CachedCatalog | None]:
+    def _resolve_cache(self, path_env: str) -> tuple[_CacheKey, list[str], _CachedCatalog | None]:
         cli_path, argv, launch_exe = _resolve_launch(self.profile, path_env)
         try:
             key: _CacheKey = (
@@ -1176,26 +1113,10 @@ class AcpDriver:
                 503,
             ) from exc
         with _CACHE_LOCK:
-            return argv, _DISCOVERY_CACHE.get(key)
+            return key, argv, _DISCOVERY_CACHE.get(key)
 
     def discover(self, path_env: str) -> ProviderInfo:
-        cli_path, argv, launch_exe = _resolve_launch(self.profile, path_env)
-        try:
-            key: _CacheKey = (
-                self.id,
-                cli_path,
-                _stat_identity(cli_path),
-                launch_exe,
-                _stat_identity(launch_exe),
-            )
-        except OSError as exc:
-            raise RunError(
-                "incompatible_host",
-                f"this {self.label} executable could not be read",
-                503,
-            ) from exc
-        with _CACHE_LOCK:
-            cached = _DISCOVERY_CACHE.get(key)
+        key, argv, cached = self._resolve_cache(path_env)
         if cached is not None:
             return cached.info
 
@@ -1213,7 +1134,7 @@ class AcpDriver:
         return catalog.info
 
     def launch(self, spec: RunSpec) -> AcpRunHandle:
-        argv, cached = self._lookup_cached(spec.path_env)
+        _, argv, cached = self._resolve_cache(spec.path_env)
         discovered_ids = (
             (cached.model_config_id, cached.effort_config_id)
             if cached is not None

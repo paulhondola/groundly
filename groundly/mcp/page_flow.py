@@ -4,7 +4,7 @@ import json
 import os
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
@@ -12,14 +12,7 @@ from fastmcp.server.middleware import Middleware
 from fastmcp.tools.base import ToolResult
 
 from groundly.mcp import server
-
-Flow = Literal["map", "write", "grade"]
-
-FLOW_TOOLS: dict[Flow, tuple[str, ...]] = {
-    "map": ("outline", "get_page", "search", "submit_tree"),
-    "write": ("list_subjects", "progress", "topic", "search", "get_page", "submit_questions"),
-    "grade": ("review_answers", "get_page"),
-}
+from groundly.web.run_flows import FLOW_TOOLS, Flow
 
 _TOOLS = {
     "outline": server.outline,
@@ -51,6 +44,17 @@ def _extract_result(result: ToolResult) -> Any:
         return json.loads(joined)
     except ValueError:
         return joined
+
+
+def _outcome_payload(tool: str, result: Any) -> Any:
+    """Keep only status/count fields needed by Steps; strip course text and student answers."""
+    if tool in ("submit_questions", "submit_tree"):
+        return result
+    if tool == "review_answers":
+        if isinstance(result, dict) and "recorded" in result:
+            return {"recorded": result["recorded"]}
+        return None
+    return None
 
 
 class PageFlowMiddleware(Middleware):
@@ -124,12 +128,14 @@ class PageFlowMiddleware(Middleware):
                 )
                 context = context.copy(message=message)
             result = await call_next(context)
-        except ToolError as exc:
+        except Exception as exc:
             self._append_outcome(name, True, str(exc))
             raise
         if self.flow == "write" and name == "list_subjects" and not result.is_error:
             result = self._filter_list_subjects(result)
-        self._append_outcome(name, bool(result.is_error), _extract_result(result))
+        raw_result = _extract_result(result)
+        payload = raw_result if result.is_error else _outcome_payload(name, raw_result)
+        self._append_outcome(name, bool(result.is_error), payload)
         return result
 
 

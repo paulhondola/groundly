@@ -36,16 +36,7 @@ from groundly.web.driver import (
     ToolEnd,
     ToolStart,
 )
-from groundly.web.run_flows import (  # noqa: F401
-    _SKILLS,
-    _TOOLS,
-    GRADE_TOOLS,
-    MAP_TOOLS,
-    WRITE_TOOLS,
-    _skill_path,
-    flow_tools,
-    mcp_config,
-)
+from groundly.web.run_flows import _skill_path, flow_tools
 from groundly.web.run_providers import RunError
 from groundly.web.schemas import RunSelection
 
@@ -734,7 +725,7 @@ class Runner:
         run_dir = groundly_home() / ".host-run"
         run_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(
-            prefix="groundly-outcomes-", suffix=".jsonl", delete=False
+            dir=run_dir, prefix="groundly-outcomes-", suffix=".jsonl", delete=False
         ) as fh:
             outcome_file = Path(fh.name)
         os.chmod(outcome_file, 0o600)

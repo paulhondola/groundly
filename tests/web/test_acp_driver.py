@@ -137,15 +137,17 @@ def test_discover_flattens_grouped_and_flat_config_options_and_skips_failed_cach
 ):
     acp_harness.install("claude", "claude-agent-acp", "codex", "codex-acp", "agy")
 
-    # 1. Failed probe is not cached and succeeds on retry.
+    # 1. Failed probe is not cached and succeeds on retry (including >64 KiB stderr & session_meta).
     acp_harness.configure({"initialize_error": "transient handshake failure"})
     claude = AcpDriver(PROFILES["claude"])
     with pytest.raises(RunError) as exc:
         claude.discover(acp_harness.path_env)
     assert exc.value.reason == "incompatible_host"
 
+    acp_harness.log_file.unlink(missing_ok=True)
     acp_harness.configure(
         {
+            "stderr_bytes": 100_000,
             "config_options": [
                 {
                     "type": "select",
@@ -181,11 +183,12 @@ def test_discover_flattens_grouped_and_flat_config_options_and_skips_failed_cach
                         {"value": "high", "name": "High"},
                     ],
                 },
-            ]
+            ],
         }
     )
     info = claude.discover(acp_harness.path_env)
     assert info.id == "claude"
+    assert acp_harness.events_named("new_session")[-1]["meta"] == PROFILES["claude"].session_meta
     assert info.default_model == "sonnet-4"
     assert info.models == [
         ModelInfo(id="sonnet-4", label="Sonnet 4", efforts=["low", "medium", "high"]),
@@ -901,6 +904,34 @@ def test_raw_input_cannot_spoof_groundly_permission_or_tool_identity(
                     },
                 },
                 {
+                    "type": "request_permission",
+                    "tool_call": {
+                        "toolCallId": "perm-spoof-title",
+                        "name": "Bash",
+                        "title": "groundly_page:search",
+                    },
+                    "options": perm_options,
+                },
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "tc-spoof-anon",
+                        "title": "",
+                        "status": "in_progress",
+                        "rawInput": {"server": "groundly_page", "tool": "search"},
+                    },
+                },
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": "tc-spoof-bash",
+                        "title": "groundly_page:search",
+                        "status": "completed",
+                    },
+                },
+                {
                     "type": "session_update",
                     "update": {
                         "sessionUpdate": "agent_message_chunk",
@@ -916,6 +947,7 @@ def test_raw_input_cannot_spoof_groundly_permission_or_tool_identity(
     assert AuditViolation("Bash", "denied") in events
     assert AuditViolation("unknown_tool", "denied") in events
     assert AuditViolation("Bash", "ran_unasked") in events
+    assert AuditViolation("unknown_tool", "ran_unasked") in events
     assert not any(isinstance(e, ToolStart) for e in events)
     perm_logs = {
         entry["tool_call_id"]: entry["response"]["outcome"]
@@ -923,6 +955,7 @@ def test_raw_input_cannot_spoof_groundly_permission_or_tool_identity(
     }
     assert perm_logs["perm-spoof-bash"] == {"outcome": "selected", "optionId": "deny-1"}
     assert perm_logs["perm-spoof-anon"] == {"outcome": "selected", "optionId": "deny-1"}
+    assert perm_logs["perm-spoof-title"] == {"outcome": "selected", "optionId": "deny-1"}
 
 
 def test_groundly_permission_without_allow_option_cancels_without_audit_violation(
@@ -1038,3 +1071,90 @@ def test_stop_sigkills_surviving_grandchild_when_leader_exits_on_sigterm(
                 os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
+
+def test_permission_uses_prior_tool_start_and_pending_waits_for_arguments(
+    acp_harness: FakeAcpHarness,
+):
+    acp_harness.install("codex", "codex-acp")
+    perm_options = [
+        {"optionId": "allow-1", "name": "Allow once", "kind": "allow_once"},
+        {"optionId": "deny-1", "name": "Reject once", "kind": "reject_once"},
+    ]
+    long_tail = "A" * 1995 + "B" * 200
+    acp_harness.configure(
+        {
+            "steps": [
+                # Mid-run narration must not bleed into final summary.
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "Checking outline."},
+                    },
+                },
+                # Pending with empty rawInput defers ToolStart until arguments arrive.
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "q-1",
+                        "name": "mcp__groundly_page__submit_questions",
+                        "title": "mcp__groundly_page__submit_questions",
+                        "status": "pending",
+                        "rawInput": {},
+                    },
+                },
+                # Follow-up permission request omits name and has prose title -> still allowed via q-1.
+                {
+                    "type": "request_permission",
+                    "tool_call": {
+                        "toolCallId": "q-1",
+                        "title": "Submit questions",
+                    },
+                    "options": perm_options,
+                },
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": "q-1",
+                        "status": "in_progress",
+                        "rawInput": {"subject": "PDSS", "questions": [{}, {}]},
+                    },
+                },
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": "q-1",
+                        "status": "completed",
+                        "rawOutput": {"structuredContent": {"accepted": [1, 2], "rejected": []}},
+                    },
+                },
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": long_tail},
+                    },
+                },
+            ]
+        }
+    )
+
+    handle = AcpDriver(PROFILES["codex"]).launch(acp_harness.spec("codex"))
+    events = list(handle.events())
+    assert not any(isinstance(e, AuditViolation) for e in events)
+    perm_logs = {
+        entry["tool_call_id"]: entry["response"]["outcome"]
+        for entry in acp_harness.events_named("permission_response")
+    }
+    assert perm_logs["q-1"] == {"outcome": "selected", "optionId": "allow-1"}
+    tool_starts = [e for e in events if isinstance(e, ToolStart)]
+    assert tool_starts == [
+        ToolStart("q-1", "submit_questions", {"subject": "PDSS", "questions": [{}, {}]})
+    ]
+    done = events[-1]
+    assert isinstance(done, RunDone)
+    assert done.summary == "A" * 1995 + "B" * 5

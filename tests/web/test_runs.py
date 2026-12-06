@@ -117,23 +117,6 @@ def test_discovery_requires_acp_handshake(fake_acp):
     assert providers == [] and reason == "incompatible_host"
 
 
-def test_mcp_config_is_the_running_mcp_or_this_installations_stdio():
-    assert runs.mcp_config("http://127.0.0.1:8765/mcp") == {
-        "mcpServers": {
-            "groundly": {
-                "type": "http",
-                "url": "http://127.0.0.1:8765/mcp",
-                "headers": {"X-Groundly-Page-Run": "1"},
-            }
-        }
-    }
-    assert runs.mcp_config(None) == {
-        "mcpServers": {
-            "groundly": {"command": sys.executable, "args": ["-P", "-m", "groundly", "mcp"]}
-        }
-    }
-
-
 def test_write_run_is_isolated_and_allows_only_the_write_tools(fake_acp):
     runner = runs.Runner()
     runner.submit("write", "PDSS", 7, lambda: "P", selection=RunSelection(provider="claude"))

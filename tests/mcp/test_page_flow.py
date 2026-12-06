@@ -70,7 +70,71 @@ async def test_write_flow_locks_remaining_tools_and_logs_tool_errors(seeded_two_
     assert rows[-2]["tool"] == "topic"
     assert rows[-2]["is_error"] is True
     assert "999" in rows[-2]["result"]
-    assert rows[-1] == {"tool": "progress", "is_error": False, "result": []}
+    assert rows[-1] == {"tool": "progress", "is_error": False, "result": None}
+
+
+async def test_page_flow_logs_validation_errors_and_strips_read_payloads(
+    seeded_two_subjects, tmp_path
+):
+    from groundly.agents import quiz
+    from groundly.core.paths import subject_dir
+    from groundly.core.progress import ProgressStore
+    from groundly.core.store import QuestionWrite, SubjectStore, TopicWrite
+
+    store = SubjectStore(subject_dir("os") / "store.db")
+    progress_store = ProgressStore(subject_dir("os") / "progress.db")
+    chunk_id = store.material_chunks("slides.pdf")[0]["chunk_id"]
+    store.replace_tree([TopicWrite(None, "Locks", "Locking", [chunk_id])])
+    topic_id = store.tree()[0]["id"]
+    (qid,) = store.add_questions(
+        topic_id,
+        [
+            QuestionWrite(
+                "open", "Explain mutexes.", None, "Secret reference answer.", [], [chunk_id]
+            )
+        ],
+    )
+    quiz.submit_attempt(
+        store,
+        progress_store,
+        "tok-12345678",
+        None,
+        [{"question_id": qid, "text": "Student secret answer."}],
+    )
+
+    outcome_write = tmp_path / "write-outcomes.jsonl"
+    write_srv = create_page_flow_server("write", "os", outcome_file=outcome_write)
+    async with Client(write_srv) as client:
+        with pytest.raises(ToolError, match="int_parsing"):
+            await client.call_tool("topic", {"subject": "os", "topic_id": "not-an-int"})
+        await client.call_tool("get_page", {"uri": "groundly://os/slides.pdf#page=1"})
+
+    write_rows = [json.loads(line) for line in outcome_write.read_text().splitlines()]
+    assert write_rows[0]["tool"] == "topic" and write_rows[0]["is_error"] is True
+    assert "int_parsing" in write_rows[0]["result"]
+    assert write_rows[1] == {"tool": "get_page", "is_error": False, "result": None}
+
+    outcome_grade = tmp_path / "grade-outcomes.jsonl"
+    grade_srv = create_page_flow_server("grade", "os", outcome_file=outcome_grade)
+    async with Client(grade_srv) as client:
+        pending = await client.call_tool("review_answers", {"subject": "os"})
+        answer_id = pending.data["awaiting"][0]["answer_id"]
+        await client.call_tool(
+            "review_answers",
+            {
+                "subject": "os",
+                "reviews": [{"answer_id": answer_id, "correct": True, "comment": "Good."}],
+            },
+        )
+
+    grade_text = outcome_grade.read_text()
+    assert "Student secret answer." not in grade_text
+    assert "Secret reference answer." not in grade_text
+    grade_rows = [json.loads(line) for line in grade_text.splitlines()]
+    assert grade_rows == [
+        {"tool": "review_answers", "is_error": False, "result": None},
+        {"tool": "review_answers", "is_error": False, "result": {"recorded": [answer_id]}},
+    ]
 
 
 async def test_map_flow_injects_if_unmapped_and_grade_locks_subject(seeded_two_subjects):

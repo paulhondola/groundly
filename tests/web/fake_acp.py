@@ -228,6 +228,9 @@ def main() -> None:
     if stderr := cfg.get("stderr"):
         sys.stderr.write(stderr)
         sys.stderr.flush()
+    if stderr_bytes := cfg.get("stderr_bytes"):
+        sys.stderr.write("x" * int(stderr_bytes) + "\n")
+        sys.stderr.flush()
     if cfg.get("exit_on_launch") is not None:
         sys.exit(int(cfg["exit_on_launch"]))
     if pid_file := cfg.get("spawn_sleeper_file"):
