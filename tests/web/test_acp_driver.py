@@ -3,6 +3,7 @@
 import dataclasses
 import json
 import os
+import platform
 import signal
 import sys
 import time
@@ -1342,6 +1343,56 @@ def test_unqualified_profiles_and_sentinel_never_start_even_for_catalog_probe(
         dataclasses.replace(
             fake_acp_helpers.qualify_profile(base_claude, host_cli=cli_meta, adapter=adp_meta),
             cli_args=("--tampered",),
+        ),
+        dataclasses.replace(
+            fake_acp_helpers.qualify_profile(base_claude, host_cli=cli_meta, adapter=adp_meta),
+            session_meta={},
+        ),
+        dataclasses.replace(
+            base_claude,
+            qualifications=(
+                acp_driver.HostQualification(
+                    profile_id=base_claude.id,
+                    platform=sys.platform,  # type: ignore[arg-type]
+                    arch=platform.machine(),
+                    host_cli=acp_driver.BinaryQualification(**cli_meta),
+                    adapter=acp_driver.BinaryQualification(**adp_meta),
+                    result="passed",
+                ),
+            ),
+        ),
+        dataclasses.replace(
+            base_claude,
+            qualifications=(
+                dataclasses.replace(
+                    fake_acp_helpers.build_qualification(
+                        base_claude, host_cli=cli_meta, adapter=adp_meta
+                    )[0],
+                    config_fingerprint="",
+                ),
+            ),
+        ),
+        dataclasses.replace(
+            base_claude,
+            qualifications=(
+                dataclasses.replace(
+                    fake_acp_helpers.build_qualification(
+                        base_claude, host_cli=cli_meta, adapter=adp_meta
+                    )[0],
+                    config_fingerprint=None,  # type: ignore[arg-type]
+                ),
+            ),
+        ),
+        dataclasses.replace(
+            base_claude,
+            qualifications=(
+                dataclasses.replace(
+                    fake_acp_helpers.build_qualification(
+                        base_claude, host_cli=cli_meta, adapter=adp_meta
+                    )[0],
+                    config_fingerprint="0" * 64,
+                ),
+            ),
         ),
         dataclasses.replace(
             base_claude,

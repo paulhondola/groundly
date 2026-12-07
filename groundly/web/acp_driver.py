@@ -109,7 +109,7 @@ class HostQualification:
     flows: frozenset[FlowKind] = _REQUIRED_FLOWS
     fixture: str = "unverified"
     result: Literal["passed", "failed", "unverified"] = "unverified"
-    config_fingerprint: str | None = None
+    config_fingerprint: str = ""
 
 
 @dataclass(frozen=True)
@@ -478,7 +478,9 @@ def _resolve_qualified(
         and record.result == "passed"
         and record.platform == sys.platform
         and record.arch == arch
-        and (record.config_fingerprint is None or record.config_fingerprint == fingerprint)
+        and isinstance(record.config_fingerprint, str)
+        and bool(record.config_fingerprint)
+        and record.config_fingerprint == fingerprint
         and (flow in record.flows if flow is not None else _REQUIRED_FLOWS <= record.flows)
         and (record.adapter is not None) == (profile.adapter_bin is not None)
     ]

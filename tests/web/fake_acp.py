@@ -384,7 +384,7 @@ def build_qualification(
     cli_qual = _binary_qual(host_cli)
     adapter_qual = _binary_qual(adapter) if adapter is not None else None
     target_arch = arch or platform.machine()
-    fingerprint = profile.config_fingerprint() if hasattr(profile, "config_fingerprint") else None
+    fingerprint = profile.config_fingerprint() if hasattr(profile, "config_fingerprint") else ""
     return tuple(
         qual_cls(
             profile_id=profile.id,
