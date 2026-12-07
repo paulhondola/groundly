@@ -249,13 +249,13 @@ class _Closeable(Protocol):
 class _StreamEmbedder(Protocol):
     def encode_stream(
         self, texts: list[str]
-    ) -> Iterator[tuple[Sequence[float], dict[int, float]]]: ...
+    ) -> Iterator[tuple[Sequence[float] | np.ndarray, dict[int, float]]]: ...
 
 
 def _validated_stream(
-    raw_vectors: Iterable[tuple[Sequence[float], dict[int, float]]],
+    raw_vectors: Iterable[tuple[Sequence[float] | np.ndarray, dict[int, float]]],
     expected_count: int,
-) -> Iterator[tuple[Sequence[float], dict[int, float]]]:
+) -> Iterator[tuple[Sequence[float] | np.ndarray, dict[int, float]]]:
     """Validate streamed (dense, sparse) rows per item without materializing the document."""
     count = 0
     for item in raw_vectors:

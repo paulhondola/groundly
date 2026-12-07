@@ -562,13 +562,7 @@ def _resolve_qualified(
                 if adapter is not None and record.adapter is not None
                 else None
             )
-        except (
-            OSError,
-            TypeError,
-            ValueError,
-            UnicodeDecodeError,
-            plistlib.InvalidFileException,
-        ) as exc:
+        except (OSError, TypeError, ValueError) as exc:
             last_error = str(exc)
             continue
         launch_exe = adapter_id.real_path if adapter_id is not None else cli_id.real_path
@@ -642,7 +636,7 @@ def _parse_catalog(
 
     return _CachedCatalog(
         info=ProviderInfo(
-            id=cast(ProviderId, profile.id),
+            id=profile.id,
             label=profile.label,
             available=True,
             reason=None,
@@ -1843,7 +1837,7 @@ class AcpDriver:
     def __init__(self, profile: AcpProfile) -> None:
         validate_profile_id(profile.id)
         self.profile = profile
-        self.id: ProviderId = cast(ProviderId, profile.id)
+        self.id: ProviderId = profile.id
         self.label: str = profile.label
 
     def _assert_identity(self, spec: RunSpec | None = None) -> None:

@@ -4,7 +4,7 @@ Shared by every agent the page can start, so a flow's allowlist is defined once.
 """
 
 from importlib.resources import files
-from typing import Literal, cast
+from typing import Literal
 
 Flow = Literal["map", "write", "grade"]
 
@@ -25,7 +25,7 @@ def validate_flow(kind: str) -> Flow:
     """Validate and narrow a page-run flow name."""
     if kind not in FLOW_TOOLS:
         raise KeyError(kind)
-    return cast(Flow, kind)
+    return kind
 
 
 def flow_tools(kind: str) -> frozenset[str]:

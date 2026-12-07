@@ -14,6 +14,7 @@ import weakref
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Literal, overload
 
 import numpy as np
 
@@ -37,12 +38,39 @@ class ModelOutputError(ValueError):
     """A model returned misaligned, wrong-dimension, non-finite, or malformed outputs."""
 
 
+@overload
+def validate_dense_row(
+    vec: object,
+    *,
+    expected_dim: int | None = EMBEDDING_DIM,
+    as_numpy: Literal[False] = False,
+) -> list[float]: ...
+
+
+@overload
+def validate_dense_row(
+    vec: object,
+    *,
+    expected_dim: int | None = EMBEDDING_DIM,
+    as_numpy: Literal[True],
+) -> np.ndarray: ...
+
+
+@overload
+def validate_dense_row(
+    vec: object,
+    *,
+    expected_dim: int | None = EMBEDDING_DIM,
+    as_numpy: bool,
+) -> list[float] | np.ndarray: ...
+
+
 def validate_dense_row(
     vec: object,
     *,
     expected_dim: int | None = EMBEDDING_DIM,
     as_numpy: bool = False,
-) -> Sequence[float]:
+) -> list[float] | np.ndarray:
     """Validate one dense embedding row for 1-D shape, expected dimension, and finiteness."""
     if isinstance(vec, np.ndarray):
         if vec.ndim != 1:
@@ -60,7 +88,6 @@ def validate_dense_row(
             row = vec.astype(np.float32, copy=False)
             if not np.isfinite(row).all():
                 raise ModelOutputError("dense row overflows float32")
-            # pyrefly: ignore[bad-return] -- sqlite_vec and callers accept 1-D float32 ndarray as Sequence[float]
             return row
         return [float(x) for x in vec.tolist()]
 
@@ -83,7 +110,6 @@ def validate_dense_row(
         row = np.asarray(values, dtype=np.float32)
         if not np.isfinite(row).all():
             raise ModelOutputError("dense row overflows float32")
-        # pyrefly: ignore[bad-return] -- 1-D float32 ndarray satisfies the Sequence[float] runtime contract
         return row
     return values
 
@@ -344,7 +370,7 @@ class BgeM3Embedder(LazyModel):
 
     def encode_stream(
         self, texts: list[str], batch_size: int = 64
-    ) -> Iterator[tuple[Sequence[float], SparseWeights]]:
+    ) -> Iterator[tuple[np.ndarray, SparseWeights]]:
         """Memory-bounded index path: yield (dense_row, sparse) per text, encoding batch_size
         texts at a time. FlagEmbedding accumulates results for whatever list it is handed,
         so slicing caps peak RAM at one batch. Within a slice the model runs FORWARD_BATCH

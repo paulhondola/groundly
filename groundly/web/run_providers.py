@@ -59,9 +59,7 @@ def default_selection(drivers: Sequence[AgentDriver] | None = None) -> RunSelect
 
 def _unavailable_info(driver: AgentDriver, reason: str) -> ProviderInfo:
     profile = getattr(driver, "profile", None)
-    supports_default = (
-        bool(profile.supports_default_model) if isinstance(profile, AcpProfile) else False
-    )
+    supports_default = profile.supports_default_model if isinstance(profile, AcpProfile) else False
     return ProviderInfo(
         id=driver.id,
         label=driver.label,

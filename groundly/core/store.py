@@ -11,6 +11,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, Protocol
 
 import sqlite_vec
 
@@ -406,6 +407,13 @@ def create_store(path: Path) -> None:
         conn.close()
 
 
+class _DenseVector(Protocol):
+    """Sequence-like dense vector accepted by sqlite_vec.serialize_float32 (list or 1-D ndarray)."""
+
+    def __len__(self) -> int: ...
+    def __getitem__(self, index: Any, /) -> Any: ...
+
+
 class SubjectStore:
     """A subject's store.db: connection lifecycle + all reads/writes for materials,
     chunks, vectors and sparse terms."""
@@ -625,7 +633,7 @@ class SubjectStore:
         sha256: str,
         pages: int | None,
         chunks: list,
-        vectors: Iterable[tuple[Sequence[float], dict[int, float]]],
+        vectors: Iterable[tuple[Sequence[float] | _DenseVector, dict[int, float]]],
     ) -> int:
         """`vectors` yields one (dense, sparse) pair per chunk, in order. It is consumed
         lazily inside the single per-file transaction, so the caller can stream vectors
