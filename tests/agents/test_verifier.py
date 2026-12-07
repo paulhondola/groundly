@@ -109,6 +109,15 @@ def test_a_good_question_of_each_kind_is_stored(gate):
     assert stored[3]["code"] == "lock(a); lock(b);"
     assert stored[2]["reference_answer"].startswith("Threads hold")
     assert [o["correct"] for o in stored[1]["options"]] == [True, True, False]
+    assert [
+        [(s["chunk_id"], s["filename"], s["page"], s["heading_path"]) for s in q["sources"]]
+        for q in stored
+    ] == [
+        [(1, "lec.pdf", 1, "Intro > Deadlocks")],
+        [(1, "lec.pdf", 1, "Intro > Deadlocks"), (3, "lec.pdf", 3, "Intro > Deadlocks")],
+        [(1, "lec.pdf", 1, "Intro > Deadlocks")],
+        [(1, "lec.pdf", 1, "Intro > Deadlocks")],
+    ]
 
 
 def test_text_is_stored_stripped(gate):
@@ -328,6 +337,17 @@ def test_structural_rejections_never_touch_the_embedder(gate):
         embedder=_NoModel(),
     )
     assert len(result["rejected"]) == 2
+
+
+def test_submit_questions_disables_reranker_even_when_config_enables_it(gate, monkeypatch):
+    def no_reranker():
+        raise AssertionError("question gate must not load or call the reranker")
+
+    monkeypatch.setattr("groundly.llm.rerank.shared_reranker", no_reranker)
+    store, leaf, _ = gate
+    result = _submit(store, leaf, [SINGLE])
+    assert [a["index"] for a in result["accepted"]] == [0]
+    assert result["rejected"] == []
 
 
 def test_a_code_block_keeps_its_indentation(gate):

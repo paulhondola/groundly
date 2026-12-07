@@ -70,9 +70,10 @@ def test_vector_retriever_fuses_channels_and_ranks_relevant_chunk_first(retrieva
     store_obj = SubjectStore(subject_dir(retrievable_subject) / "store.db")
     retriever = VectorRetriever(store_obj, embedder=_near_embedder(), rerank=False)
     hits = retriever.retrieve("deadlock")
-    ids = [h.chunk_id for h in hits]
-    assert ids[0] == 1  # dense=near, sparse=token 1 both point at chunk 1; bm25 too
-    assert 2 not in ids[:2]  # chunk 2 ("semaphores") is off-topic on every channel
+    assert [h.chunk_id for h in hits] == [1, 3, 2]
+    assert [h.score for h in hits] == pytest.approx(
+        [1 / 61 + 1 / 61 + 1 / 62, 1 / 62 + 1 / 62 + 1 / 61, 1 / 63]
+    )
 
 
 def test_vector_retriever_returns_hits_with_citation_fields(retrievable_subject):
@@ -81,10 +82,13 @@ def test_vector_retriever_returns_hits_with_citation_fields(retrievable_subject)
     store_obj = SubjectStore(subject_dir(retrievable_subject) / "store.db")
     retriever = VectorRetriever(store_obj, embedder=_near_embedder(), rerank=False)
     hits = retriever.retrieve("deadlock")
-    hit = next(h for h in hits if h.chunk_id == 1)
-    assert isinstance(hit, Hit)
-    assert (hit.filename, hit.page, hit.heading_path) == ("lec.pdf", 1, "Intro > Deadlocks")
-    assert "mutual exclusion" in hit.text
+    assert all(isinstance(h, Hit) for h in hits)
+    assert [(h.chunk_id, h.filename, h.page, h.heading_path) for h in hits] == [
+        (1, "lec.pdf", 1, "Intro > Deadlocks"),
+        (3, "lec.pdf", 3, "Intro > Deadlocks"),
+        (2, "lec.pdf", 2, "Intro > Sync"),
+    ]
+    assert "mutual exclusion" in hits[0].text
 
 
 def test_vector_retriever_reranker_skipped_when_rerank_false(retrievable_subject):
@@ -112,6 +116,35 @@ def test_vector_retriever_reranks_when_enabled(retrievable_subject):
     )
     hits = retriever.retrieve("deadlock")
     assert hits[0].chunk_id == 2
+
+
+def test_default_hybrid_path_pins_ordered_hits_and_citation_fields(retrievable_subject):
+    store_obj = SubjectStore(subject_dir(retrievable_subject) / "store.db")
+    reranker = StubReranker()
+    reranker.compute_score = lambda pairs: [
+        3.0 if "circular wait" in text else (2.0 if "mutual exclusion" in text else 0.5)
+        for _, text in pairs
+    ]
+    retriever = VectorRetriever(store_obj, embedder=_near_embedder(), reranker=reranker)
+    assert retriever.rerank is True
+    hits = retriever.retrieve("deadlock")
+    assert [(h.chunk_id, h.filename, h.page, h.heading_path, h.score) for h in hits] == [
+        (3, "lec.pdf", 3, "Intro > Deadlocks", 3.0),
+        (1, "lec.pdf", 1, "Intro > Deadlocks", 2.0),
+        (2, "lec.pdf", 2, "Intro > Sync", 0.5),
+    ]
+
+
+def test_tied_reranker_scores_preserve_fused_order(retrievable_subject):
+    store_obj = SubjectStore(subject_dir(retrievable_subject) / "store.db")
+    reranker = StubReranker(scores=[2.5, 2.5, 2.5])
+    retriever = VectorRetriever(store_obj, embedder=_near_embedder(), reranker=reranker)
+    hits = retriever.retrieve("deadlock")
+    assert [(h.chunk_id, h.filename, h.page, h.heading_path, h.score) for h in hits] == [
+        (1, "lec.pdf", 1, "Intro > Deadlocks", 2.5),
+        (3, "lec.pdf", 3, "Intro > Deadlocks", 2.5),
+        (2, "lec.pdf", 2, "Intro > Sync", 2.5),
+    ]
 
 
 def test_a_chunk_vanishing_before_rerank_does_not_shift_scores_onto_others(retrievable_subject):
@@ -170,9 +203,10 @@ def test_rrf_breaks_ties_by_cross_ranking_agreement():
 def test_rrf_tie_break_is_independent_of_argument_order():
     """The same two rankings swapped must produce the same fused order — that is the
     whole point of not letting `sorted`'s stability decide."""
-    a = [doc_id for doc_id, _ in rrf([[3], [4]], k=60)]
-    b = [doc_id for doc_id, _ in rrf([[4], [3]], k=60)]
+    a = rrf([[3], [4]], k=60)
+    b = rrf([[4], [3]], k=60)
     assert a == b
+    assert a == [(3, pytest.approx(1 / 61)), (4, pytest.approx(1 / 61))]
 
 
 def _add_other_material(subject):

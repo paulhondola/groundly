@@ -125,9 +125,20 @@ def test_accepted_tree_stores_up_to_five_sources_chosen_by_search(store):
     assert result["accepted"] is True
     (big,) = store.tree()
     (sub,) = big["subtopics"]
-    assert len(big["sources"]) == 3  # all the course has, within the cap of 5
-    assert {s["filename"] for s in big["sources"]} == {"lec.pdf"}
-    assert len(sub["sources"]) == 3
+    assert [
+        (s["chunk_id"], s["filename"], s["page"], s["heading_path"]) for s in big["sources"]
+    ] == [
+        (3, "lec.pdf", 3, "Intro > Deadlocks"),
+        (1, "lec.pdf", 1, "Intro > Deadlocks"),
+        (2, "lec.pdf", 2, "Intro > Sync"),
+    ]
+    assert [
+        (s["chunk_id"], s["filename"], s["page"], s["heading_path"]) for s in sub["sources"]
+    ] == [
+        (1, "lec.pdf", 1, "Intro > Deadlocks"),
+        (3, "lec.pdf", 3, "Intro > Deadlocks"),
+        (2, "lec.pdf", 2, "Intro > Sync"),
+    ]
     assert result["tree"][0]["id"] == big["id"]
     assert result["tree"][0]["source_count"] == 3
     assert result["tree"][0]["subtopics"][0]["title"] == "Detection"
@@ -175,8 +186,11 @@ def test_off_topic_node_rejects_whole_tree_with_score_and_nearest(store):
     (rej,) = result["rejections"]
     assert rej["path"] == [OFF_TOPIC]
     assert rej["score"] == -5.0
-    assert rej["nearest"]["filename"] == "lec.pdf"
-    assert {"page", "heading_path"} <= rej["nearest"].keys()
+    assert rej["nearest"] == {
+        "filename": "lec.pdf",
+        "page": 1,
+        "heading_path": "Intro > Deadlocks",
+    }
     assert store.tree() == []
 
 
