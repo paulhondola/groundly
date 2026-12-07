@@ -248,7 +248,10 @@ class IngestionPipeline:
         self.subject = subject
         self.store = SubjectStore(subject.store_db_path)
         self._owns_extractor = extractor is None  # an injected extractor is the caller's to close
-        self.extractor = extractor or SubprocessExtractor(load_settings().ingestion)
+        self.extractor = extractor or SubprocessExtractor(
+            load_settings().ingestion,
+            reader=reader if reader in SUPPORTED_READERS else DEFAULT_READER,
+        )
         self.embedder = embedder or shared_embedder()
         self.on_event = on_event or (lambda path, stage: None)
         self.on_discovered = on_discovered or (lambda total: None)
@@ -270,12 +273,19 @@ class IngestionPipeline:
                 ocr_lang=ocr_lang,
                 reader=active_reader,
             )
-            return self._run(paths, resolved_ocr_lang, retry_failed)
+            return self._run(paths, resolved_ocr_lang, retry_failed, reader=active_reader)
         finally:
             if self._owns_extractor:
                 self.extractor.close()
 
-    def _run(self, paths: list[Path], ocr_lang: str | None, retry_failed: bool) -> list[FileResult]:
+    def _run(
+        self,
+        paths: list[Path],
+        ocr_lang: str | None,
+        retry_failed: bool,
+        *,
+        reader: str = DEFAULT_READER,
+    ) -> list[FileResult]:
         known = self.store.hash_status()
         files = _iter_files(paths)
         results: dict[int, FileResult] = {}
@@ -331,7 +341,7 @@ class IngestionPipeline:
                     self.store.remove_material(row["id"])
                 del known[sha]
 
-            result = self._index_one(path, sha, ocr_lang)
+            result = self._index_one(path, sha, ocr_lang, reader=reader)
             results[idx] = result
             if result.status in (Status.INDEXED, Status.EXTRACTION_FAILED):
                 known[sha] = result.status
@@ -342,10 +352,20 @@ class IngestionPipeline:
 
         return [results[i] for i in range(len(files))]
 
-    def _index_one(self, path: Path, sha: str, ocr_lang: str | None) -> FileResult:
+    def _index_one(
+        self,
+        path: Path,
+        sha: str,
+        ocr_lang: str | None,
+        *,
+        reader: str = DEFAULT_READER,
+    ) -> FileResult:
         self.on_event(path, "extracting")
         try:
-            extraction = self.extractor.extract(path, ocr_lang=ocr_lang)
+            if reader == getattr(self.extractor, "reader", DEFAULT_READER):
+                extraction = self.extractor.extract(path, ocr_lang=ocr_lang)
+            else:
+                extraction = self.extractor.extract(path, ocr_lang=ocr_lang, reader=reader)
         except (
             ModelUnavailable
         ) as exc:  # transient (offline/uncached model): no row, next run retries
