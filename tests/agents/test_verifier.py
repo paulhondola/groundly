@@ -390,3 +390,38 @@ def test_submit_questions_batches_surviving_items_into_one_encode_and_ignores_fa
         (0, "not_answerable_from_chunks")
     ]
     assert [a["index"] for a in res["accepted"]] == [1, 2]
+
+
+def test_verifier_keeps_no_rerank_verdict_when_ordinary_search_uses_divergent_scorer(
+    gate, monkeypatch
+):
+    from groundly.core.config import set_key
+    from groundly.retrieval.vector import SearchStrategy, search
+
+    store, leaf, _ = gate
+    set_key("retrieval.rerank", "true")
+
+    def no_reranker():
+        raise AssertionError("verifier must keep its no-reranking path")
+
+    monkeypatch.setattr("groundly.llm.rerank.shared_reranker", no_reranker)
+
+    # Ordinary search with an injected divergent scorer and alternate strategy reverses ordinary
+    # ordering, but cannot affect submit_questions' rerank=False gate verdict or VERIFY_TOP_K=20.
+    class _ReversingReranker:
+        def compute_score(self, pairs):
+            return [10.0 if "semaphores" in t else -10.0 for _, t in pairs]
+
+    ordinary = search(
+        "TEST",
+        "deadlock",
+        rerank=True,
+        embedder=_chunk1_embedder(),
+        reranker=_ReversingReranker(),
+        strategy=SearchStrategy(channels=("dense",)),
+    )
+    assert ordinary[0].chunk_id == 2
+
+    res = submit_questions(store, leaf, [SINGLE], embedder=_chunk1_embedder())
+    assert [a["index"] for a in res["accepted"]] == [0]
+    assert res["rejected"] == []

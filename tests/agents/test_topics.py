@@ -442,3 +442,61 @@ def test_submit_tree_batches_all_nodes_into_one_encode_and_one_rerank(store):
     res = submit_tree(store, tree, embedder=emb, reranker=rer)
     assert res["accepted"] is True
     assert emb.calls == 1 and rer.calls == 1
+
+
+def test_topic_gate_retains_reranker_pool_and_cutoff_when_ordinary_search_diverges(
+    store, monkeypatch
+):
+    """Alternate search scorers, disabled config rerank, or alternate strategies on ordinary
+    search never change submit_tree's fixed reranker, pool=12, cutoff=1.0, or verdict."""
+    from groundly.core.config import set_key
+    from groundly.retrieval.vector import SearchStrategy, search
+
+    # Add 14 extra off-topic-scored chunks so total chunks = 17 (> GATE_RERANK_POOL = 12).
+    chunks = [ChunkData(f"extra filler topic {i}", "Extra", i, 5) for i in range(1, 15)]
+    vectors = [([0.0, 0.0, 1.0] + [0.0] * (EMBEDDING_DIM - 3), {9: 0.1})] * 14
+    store.add_indexed("extra.pdf", "f" * 64, 14, chunks, vectors)
+
+    set_key("retrieval.rerank", "false")
+
+    # Ordinary search with an inverting scorer puts chunk 2 ("semaphores") ahead and scores
+    # deadlock chunks below 1.0, reversing ordinary search order.
+    divergent = _FnReranker(lambda _q, text: 9.0 if "semaphores" in text else -3.0)
+    ordinary_hits = search(
+        "TEST",
+        "deadlock",
+        rerank=True,
+        k=20,
+        embedder=_Embedder(),
+        reranker=divergent,
+        strategy=SearchStrategy(channels=("dense",)),
+    )
+    assert ordinary_hits[0].text.startswith("semaphores")
+
+    # Gate default reranker (shared_reranker) must be unaffected by ordinary search's divergent
+    # scorer and config retrieval.rerank=false, still cap pairs at GATE_RERANK_POOL=12, and
+    # still judge against TOPIC_RELEVANCE_CUTOFF=1.0.
+    seen_pairs: list[tuple[str, str]] = []
+
+    class _GateReranker:
+        def compute_score(self, pairs):
+            seen_pairs.extend(pairs)
+            return [
+                3.0 if "circular wait" in t else (1.5 if "mutual" in t else 0.5) for _, t in pairs
+            ]
+
+    monkeypatch.setattr("groundly.llm.rerank.BgeReranker", _GateReranker)
+    accepted = submit_tree(store, [_node()], embedder=_Embedder())
+    assert accepted["accepted"] is True
+    assert len(seen_pairs) == GATE_RERANK_POOL
+    assert [s["chunk_id"] for s in store.tree()[0]["sources"]] == [3, 1]
+
+    # With a rejecting score just below TOPIC_RELEVANCE_CUTOFF, verdict remains rejected.
+    store.replace_tree([])
+    rejected = submit_tree(
+        store,
+        [_node()],
+        embedder=_Embedder(),
+        reranker=_FnReranker(lambda _q, _t: TOPIC_RELEVANCE_CUTOFF - 0.01),
+    )
+    assert _reasons(rejected) == ["below_relevance_cutoff"]

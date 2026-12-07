@@ -1267,3 +1267,90 @@ def test_activity_client_names_are_capped():
 
     assert _name({"name": "x" * 500}) == "x" * 64
     assert _name({"name": 7}) is None
+
+
+async def test_mcp_search_preserves_tool_contract_default_order_and_uri_round_trips(
+    retrievable_subject,
+):
+    from typer.testing import CliRunner
+
+    from groundly.cli import app as cli_app
+    from groundly.core.manifest import EMBEDDING_DIM
+    from groundly.core.paths import subject_dir
+    from groundly.core.store import SubjectStore
+    from groundly.ingestion.extract import ChunkData
+    from groundly.retrieval.vector import SearchStrategy, VectorRetriever
+    from groundly.retrieval.vector import search as search_fn
+
+    store = SubjectStore(subject_dir("TEST") / "store.db")
+    store.add_indexed(
+        "notes.txt",
+        "b" * 64,
+        None,
+        [ChunkData("deadlock notes without page numbers", "Notes", None, 5)],
+        [([1.0, 0.0] + [0.0] * (EMBEDDING_DIM - 2), {1: 1.0})],
+    )
+
+    expected = VectorRetriever(
+        store, embedder=_NearEmbedder(), reranker=_PassthroughReranker()
+    ).retrieve("deadlock")
+
+    async with Client(mcp) as client:
+        search_tool = next(t for t in await client.list_tools() if t.name == "search")
+        assert set(search_tool.input_schema["properties"]) == {"subject", "query", "k"}
+
+        mcp_hits = (await client.call_tool("search", {"subject": "TEST", "query": "deadlock"})).data
+        assert [h["chunk_id"] for h in mcp_hits] == [h.chunk_id for h in expected]
+        assert [h["score"] for h in mcp_hits] == [h.score for h in expected]
+        for hit in mcp_hits:
+            assert set(hit) == {
+                "chunk_id",
+                "text",
+                "score",
+                "filename",
+                "page",
+                "heading_path",
+                "uri",
+            }
+            assert "score_kind" not in hit
+
+        # Default CLI search on the same subject produces the same hit order.
+        cli_result = CliRunner().invoke(cli_app, ["search", "TEST", "deadlock"])
+        assert cli_result.exit_code == 0, cli_result.output
+        cli_positions = [cli_result.output.index(h["text"]) for h in mcp_hits]
+        assert cli_positions == sorted(cli_positions)
+
+        # Both paged (#page=N) and unpaged URIs must round-trip cleanly through get_page.
+        uris = [h["uri"] for h in mcp_hits]
+        assert any("#page=" in u for u in uris)
+        assert any("#page=" not in u for u in uris)
+        for hit in mcp_hits:
+            page_chunks = (await client.call_tool("get_page", {"uri": hit["uri"]})).data
+            assert hit["chunk_id"] in [c["chunk_id"] for c in page_chunks]
+            if hit["page"] is not None:
+                assert all(c["page"] == hit["page"] for c in page_chunks)
+            else:
+                assert all(c["page"] is None for c in page_chunks)
+
+        # Every strategy's hits produce URIs that round-trip through get_page.
+        for strategy in (
+            SearchStrategy(),
+            SearchStrategy(channels=("dense",)),
+            SearchStrategy(channels=("bm25",)),
+        ):
+            hits = search_fn(
+                "TEST",
+                "deadlock",
+                embedder=_NearEmbedder(),
+                reranker=_PassthroughReranker(),
+                strategy=strategy,
+            )
+            assert hits
+            for hit in hits:
+                uri = (
+                    f"groundly://TEST/{hit.filename}"
+                    if hit.page is None
+                    else f"groundly://TEST/{hit.filename}#page={hit.page}"
+                )
+                page_chunks = (await client.call_tool("get_page", {"uri": uri})).data
+                assert hit.chunk_id in [c["chunk_id"] for c in page_chunks]
