@@ -4,6 +4,7 @@ behind `groundly search` and the MCP `search` tool."""
 
 import logging
 import sqlite3
+import threading
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -164,6 +165,13 @@ class VectorRetriever:
         top_k: int | None = None,
         strategy: SearchStrategy | None = None,
     ) -> None:
+        chosen_strategy = SearchStrategy() if strategy is None else strategy
+        valid_strategy, _, valid_pool, _ = _validate_runtime_params(
+            chosen_strategy,
+            True if rerank is None else rerank,
+            rerank_pool,
+            1 if top_k is None else top_k,
+        )
         # rerank/top_k default from config (retrieval.*); explicit args override.
         if rerank is None or top_k is None:
             from groundly.core.config import load_settings
@@ -171,9 +179,8 @@ class VectorRetriever:
             settings = load_settings().retrieval
             rerank = settings.rerank if rerank is None else rerank
             top_k = settings.top_k if top_k is None else top_k
-        chosen_strategy = SearchStrategy() if strategy is None else strategy
         valid_strategy, valid_rerank, valid_pool, valid_top_k = _validate_runtime_params(
-            chosen_strategy, rerank, rerank_pool, top_k
+            valid_strategy, rerank, valid_pool, top_k
         )
         self.store = store
         self.rerank = valid_rerank
@@ -182,22 +189,25 @@ class VectorRetriever:
         self.strategy = valid_strategy
         self._embedder: _QueryEmbedder | None = embedder
         self._reranker: _PairReranker | None = reranker
+        self._lazy_lock = threading.Lock()
 
     @property
     def embedder(self) -> _QueryEmbedder:
-        if self._embedder is None:
-            from groundly.llm.embeddings import shared_embedder
+        with self._lazy_lock:
+            if self._embedder is None:
+                from groundly.llm.embeddings import shared_embedder
 
-            self._embedder = shared_embedder()
-        return self._embedder
+                self._embedder = shared_embedder()
+            return self._embedder
 
     @property
     def reranker(self) -> _PairReranker:
-        if self._reranker is None:
-            from groundly.llm.rerank import shared_reranker
+        with self._lazy_lock:
+            if self._reranker is None:
+                from groundly.llm.rerank import shared_reranker
 
-            self._reranker = shared_reranker()
-        return self._reranker
+                self._reranker = shared_reranker()
+            return self._reranker
 
     def _encode_queries(
         self, queries: list[str]

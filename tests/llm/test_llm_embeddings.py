@@ -361,3 +361,82 @@ def test_explicit_embedder_injection_does_not_populate_shared_singleton(monkeypa
         SubjectStore(subject_dir(subject) / "store.db"), embedder=custom_emb, rerank=False
     )
     assert embeddings_mod._shared is None
+
+
+def test_validate_dense_row_and_sparse_map_reject_complex_values():
+    import numpy as np
+
+    from groundly.core.manifest import EMBEDDING_DIM
+    from groundly.llm.embeddings import (
+        ModelOutputError,
+        validate_dense_row,
+        validate_sparse_map,
+    )
+
+    for dtype in (np.complex64, np.complex128):
+        arr = np.ones(EMBEDDING_DIM, dtype=dtype)
+        for as_numpy in (False, True):
+            with pytest.raises(ModelOutputError):
+                validate_dense_row(arr, expected_dim=EMBEDDING_DIM, as_numpy=as_numpy)
+
+    for seq in (
+        [1 + 2j] + [0.0] * (EMBEDDING_DIM - 1),
+        [np.complex64(1 + 2j)] + [0.0] * (EMBEDDING_DIM - 1),
+        [np.complex128(1 + 0j)] + [0.0] * (EMBEDDING_DIM - 1),
+    ):
+        for as_numpy in (False, True):
+            with pytest.raises(ModelOutputError):
+                validate_dense_row(seq, expected_dim=EMBEDDING_DIM, as_numpy=as_numpy)
+
+    for bad_map in ({1: 1 + 2j}, {1: np.complex64(1 + 2j)}, {1: np.complex128(1 + 0j)}):
+        with pytest.raises(ModelOutputError):
+            validate_sparse_map(bad_map)
+
+    emb_complex_dense = _embedder_with_backend(
+        lambda texts: {
+            "dense_vecs": np.ones((len(texts), EMBEDDING_DIM), dtype=np.complex64),
+            "lexical_weights": [{1: 1.0} for _ in texts],
+        }
+    )
+    with pytest.raises(ModelOutputError):
+        emb_complex_dense.encode(["alpha"])
+    with pytest.raises(ModelOutputError):
+        list(emb_complex_dense.encode_stream(["alpha"]))
+
+    emb_complex_sparse = _embedder_with_backend(
+        lambda texts: {
+            "dense_vecs": [_unit_row(1.0) for _ in texts],
+            "lexical_weights": [{1: np.complex64(1 + 2j)} for _ in texts],
+        }
+    )
+    with pytest.raises(ModelOutputError):
+        emb_complex_sparse.encode(["alpha"])
+    with pytest.raises(ModelOutputError):
+        list(emb_complex_sparse.encode_stream(["alpha"]))
+
+
+def test_shared_embedder_synchronizes_concurrent_cold_start(monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setattr(embeddings_mod, "_shared", None)
+    builds = 0
+
+    def slow_build():
+        nonlocal builds
+        time.sleep(0.02)
+        builds += 1
+        return object()
+
+    monkeypatch.setattr(embeddings_mod, "BgeM3Embedder", slow_build)
+    barrier = threading.Barrier(4)
+
+    def get_shared():
+        barrier.wait(timeout=2.0)
+        return embeddings_mod.shared_embedder()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda _: get_shared(), range(4)))
+
+    assert builds == 1
+    assert len({id(obj) for obj in results}) == 1

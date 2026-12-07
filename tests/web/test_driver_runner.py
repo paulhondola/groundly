@@ -964,3 +964,34 @@ def test_fourth_fixture_driver_discovery_queue_and_snapshot_schema(tmp_path, mon
     finally:
         gate.set()
         runner.shutdown()
+
+
+def test_runner_post_spawn_incompatible_host_sets_isolation_result_failed(tmp_path, monkeypatch):
+    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path))
+
+    def emit_incompatible(_spec: RunSpec, _handle: StubHandle):
+        yield ReadyEvent()
+        yield RunDone(
+            summary="ignored summary",
+            error=("incompatible_host", "unsupported ACP protocol version"),
+        )
+
+    runner = Runner(resolver=lambda _sel: (StubDriver(emit_incompatible), ""))
+    runner.submit("grade", "os", None, lambda: "p")
+    settled = _wait_settled(runner)
+    assert settled["status"] == "failed"
+    assert settled["summary"] is None
+    assert settled["error"] == {
+        "reason": "incompatible_host",
+        "detail": "unsupported ACP protocol version",
+    }
+    assert settled["host_outcome"] == {
+        "status": "failed",
+        "reason": "incompatible_host",
+        "detail": "unsupported ACP protocol version",
+    }
+    assert settled["isolation_result"] == {"status": "failed", "denied": [], "unasked": []}
+    assert RunSnapshot.model_validate(settled).isolation_result.status == "failed"
+    attempts = runner.attempts()
+    assert len(attempts) == 1
+    assert attempts[0]["isolation_result"]["status"] == "failed"

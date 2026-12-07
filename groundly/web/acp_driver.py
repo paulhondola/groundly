@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+import xml.parsers.expat
 from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -379,19 +380,27 @@ def _verify_npm_package(raw_path: Path, real_path: Path, expected: BinaryQualifi
     if not expected.package_name:
         raise ValueError("npm qualification missing package_name")
     pkg_root: Path | None = None
+    data: dict[str, Any] | None = None
     for idx, parent in enumerate(real_path.parents):
         if idx >= 6 or parent.name == "node_modules" or parent.parent == parent:
             break
-        if (parent / "package.json").exists():
-            pkg_root = parent.resolve(strict=True)
+        candidate_root = parent.resolve(strict=True)
+        if candidate_root.name == "node_modules":
             break
-    if pkg_root is None or not real_path.is_relative_to(pkg_root):
+        candidate_json = candidate_root / "package.json"
+        if not candidate_json.exists() and not candidate_json.is_symlink():
+            continue
+        raw_meta = _read_static_metadata_nofollow(candidate_json)
+        parsed = json.loads(raw_meta.decode("utf-8"))
+        if not isinstance(parsed, dict):
+            raise TypeError("package.json must be a JSON object")
+        # ESM adapters commonly ship dist/package.json containing only {"type": "module"}.
+        if isinstance(parsed.get("name"), str):
+            pkg_root = candidate_root
+            data = parsed
+            break
+    if pkg_root is None or data is None or not real_path.is_relative_to(pkg_root):
         raise ValueError(f"{raw_path} does not resolve inside an npm package")
-    pkg_json_path = pkg_root / "package.json"
-    raw_meta = _read_static_metadata_nofollow(pkg_json_path)
-    data = json.loads(raw_meta.decode("utf-8"))
-    if not isinstance(data, dict):
-        raise TypeError("package.json must be a JSON object")
     if data.get("name") != expected.package_name:
         raise ValueError(
             f"npm package name {data.get('name')!r} != expected {expected.package_name!r}"
@@ -447,7 +456,10 @@ def _verify_bundle_metadata(real_path: Path, expected: BinaryQualification) -> s
     bundle_root, meta_path = _find_bundle_metadata(real_path, expected)
     raw_meta = _read_static_metadata_nofollow(meta_path)
     if meta_path.suffix == ".plist":
-        data = plistlib.loads(raw_meta)
+        try:
+            data = plistlib.loads(raw_meta)
+        except xml.parsers.expat.ExpatError as exc:
+            raise ValueError(f"invalid plist XML in {meta_path}: {exc}") from exc
     else:
         data = json.loads(raw_meta.decode("utf-8"))
     if not isinstance(data, dict):

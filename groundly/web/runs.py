@@ -877,7 +877,9 @@ class Runner:
         if isinstance(run.get("isolation_result"), dict) and (
             run["isolation_result"].get("status") == "pending"
         ):
-            run["isolation_result"]["status"] = "clean"
+            run["isolation_result"]["status"] = (
+                "failed" if error is not None and error[0] == "incompatible_host" else "clean"
+            )
         _clear_live(run)
         snapshot = _copy(run)
         # Recorded first, so an overflow resync sent with `done` already lists this run.

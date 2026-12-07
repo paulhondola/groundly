@@ -14,7 +14,7 @@ import weakref
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Literal, overload
+from typing import Any, Literal, overload
 
 import numpy as np
 
@@ -65,6 +65,21 @@ def validate_dense_row(
 ) -> list[float] | np.ndarray: ...
 
 
+def is_real_numeric_dtype(dtype: np.dtype[Any]) -> bool:
+    """Return True only for real integer or floating NumPy dtypes (excluding bool and complex)."""
+    return np.issubdtype(dtype, np.integer) or np.issubdtype(dtype, np.floating)
+
+
+def validate_real_float(value: object, *, type_msg: str, nonfinite_msg: str) -> float:
+    """Validate one scalar model output as a finite real float (rejecting bool and complex)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
+        raise ModelOutputError(f"{type_msg}, got {type(value).__name__}")
+    out = float(value)
+    if not math.isfinite(out):
+        raise ModelOutputError(nonfinite_msg)
+    return out
+
+
 def validate_dense_row(
     vec: object,
     *,
@@ -80,7 +95,7 @@ def validate_dense_row(
             raise ModelOutputError("dense row must be non-empty")
         if expected_dim is not None and dim != expected_dim:
             raise ModelOutputError(f"dense row dimension {dim} != expected {expected_dim}")
-        if vec.dtype == np.bool_ or not np.issubdtype(vec.dtype, np.number):
+        if not is_real_numeric_dtype(vec.dtype):
             raise ModelOutputError(f"dense row dtype {vec.dtype} is not numeric")
         if not np.isfinite(vec).all():
             raise ModelOutputError("dense row contains non-finite values")
@@ -98,14 +113,14 @@ def validate_dense_row(
         raise ModelOutputError("dense row must be non-empty")
     if expected_dim is not None and dim != expected_dim:
         raise ModelOutputError(f"dense row dimension {dim} != expected {expected_dim}")
-    values: list[float] = []
-    for x in vec:
-        if isinstance(x, bool) or not isinstance(x, (int, float, np.number)):
-            raise ModelOutputError(f"dense row element must be numeric, got {type(x).__name__}")
-        fx = float(x)
-        if not math.isfinite(fx):
-            raise ModelOutputError("dense row contains non-finite values")
-        values.append(fx)
+    values = [
+        validate_real_float(
+            x,
+            type_msg="dense row element must be numeric",
+            nonfinite_msg="dense row contains non-finite values",
+        )
+        for x in vec
+    ]
     if as_numpy:
         row = np.asarray(values, dtype=np.float32)
         if not np.isfinite(row).all():
@@ -131,12 +146,11 @@ def validate_sparse_map(weights: object, *, allow_str_keys: bool = False) -> Spa
                 raise ModelOutputError(f"sparse token_id {token_id!r} is not an int") from exc
         else:
             raise ModelOutputError(f"sparse token_id must be an int, got {type(token_id).__name__}")
-        if isinstance(weight, bool) or not isinstance(weight, (int, float, np.number)):
-            raise ModelOutputError(f"sparse weight must be numeric, got {type(weight).__name__}")
-        fw = float(weight)
-        if not math.isfinite(fw):
-            raise ModelOutputError("sparse weight must be finite")
-        clean[tid] = fw
+        clean[tid] = validate_real_float(
+            weight,
+            type_msg="sparse weight must be numeric",
+            nonfinite_msg="sparse weight must be finite",
+        )
     return clean
 
 
@@ -393,6 +407,7 @@ class BgeM3Embedder(LazyModel):
 
 
 _shared: BgeM3Embedder | None = None
+_shared_lock = threading.Lock()
 
 
 def shared_embedder() -> BgeM3Embedder:
@@ -400,6 +415,7 @@ def shared_embedder() -> BgeM3Embedder:
     (retrieval, re-embedding) instead of each loading a GB-scale copy. Tests
     inject stubs via `embedder=`."""
     global _shared
-    if _shared is None:
-        _shared = BgeM3Embedder()
-    return _shared
+    with _shared_lock:
+        if _shared is None:
+            _shared = BgeM3Embedder()
+        return _shared

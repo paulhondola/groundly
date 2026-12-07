@@ -3,7 +3,6 @@ alongside embeddings.py (model clients constructed only here); local and key-fre
 lazy-loaded — never at import/spawn time (.claude/rules/architecture.md). Pinned at
 the resolved hf_revision, same interchange-compatibility contract as bge-m3."""
 
-import math
 import threading
 from collections.abc import Iterable, Mapping, Sequence
 
@@ -16,6 +15,8 @@ from groundly.llm.embeddings import (
     ModelDownloadError,
     ModelOutputError,
     ensure_downloaded,
+    is_real_numeric_dtype,
+    validate_real_float,
 )
 from groundly.llm.mlx_xlmr import MlxReranker, mlx_available
 
@@ -29,8 +30,10 @@ def validate_scores(
     """Validate reranker output: one finite float per submitted pair, in input order."""
     if isinstance(scores, bool):
         raise ModelOutputError("reranker returned bool instead of score sequence")
+    if isinstance(scores, np.ndarray) and not is_real_numeric_dtype(scores.dtype):
+        raise ModelOutputError(f"reranker scores dtype {scores.dtype} is not numeric")
     if allow_scalar and (
-        isinstance(scores, (int, float, np.number))
+        isinstance(scores, (int, float, np.integer, np.floating))
         or (isinstance(scores, np.ndarray) and scores.ndim == 0)
     ):
         raw: list[object] = [scores.item() if isinstance(scores, np.ndarray) else scores]
@@ -46,15 +49,14 @@ def validate_scores(
     if len(raw) != expected_count:
         raise ModelOutputError(f"reranker returned {len(raw)} scores for {expected_count} pairs")
 
-    out: list[float] = []
-    for s in raw:
-        if isinstance(s, bool) or not isinstance(s, (int, float, np.number)):
-            raise ModelOutputError(f"reranker score must be numeric, got {type(s).__name__}")
-        val = float(s)
-        if not math.isfinite(val):
-            raise ModelOutputError("reranker returned non-finite score")
-        out.append(val)
-    return out
+    return [
+        validate_real_float(
+            s,
+            type_msg="reranker score must be numeric",
+            nonfinite_msg="reranker returned non-finite score",
+        )
+        for s in raw
+    ]
 
 
 class BgeReranker(LazyModel):
@@ -87,6 +89,7 @@ class BgeReranker(LazyModel):
 
 
 _shared: BgeReranker | None = None
+_shared_lock = threading.Lock()
 
 
 def shared_reranker() -> BgeReranker:
@@ -94,6 +97,7 @@ def shared_reranker() -> BgeReranker:
     every reranked call instead of a reload per `search`. Tests inject stubs via
     `reranker=`."""
     global _shared
-    if _shared is None:
-        _shared = BgeReranker()
-    return _shared
+    with _shared_lock:
+        if _shared is None:
+            _shared = BgeReranker()
+        return _shared

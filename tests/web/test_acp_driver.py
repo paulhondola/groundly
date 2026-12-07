@@ -2855,3 +2855,109 @@ def test_fourth_fixture_discovery_launch_queue_and_default_model_capability(
 
     with pytest.raises(ValueError):
         acp_driver.validate_profile_id("claude\n")
+
+
+def test_corrupt_xml_info_plist_fails_closed_as_incompatible_host(acp_harness: FakeAcpHarness):
+    body = f"#!{sys.executable}\n{_FAKE_ACP_SRC}"
+    _link, real_cli, cli_meta = fake_acp_helpers.install_bundle_binary(
+        acp_harness.root,
+        acp_harness.bin_dir,
+        cli_name="agy",
+        bundle_id="dev.groundly.test.agy",
+        body=body,
+    )
+    qualified = fake_acp_helpers.qualify_profile(acp_driver.PROFILES["agy"], host_cli=cli_meta)
+    plist_path = real_cli.parents[1] / "Info.plist"
+    for bad_plist in (
+        b"<?xml version='1.0'?><plist><dict><key>CFBundleIdentifier</key>",
+        b"not valid plist at all",
+    ):
+        plist_path.write_bytes(bad_plist)
+        with pytest.raises(RunError) as disc_exc:
+            AcpDriver(qualified).discover(acp_harness.path_env)
+        assert (disc_exc.value.reason, disc_exc.value.status) == ("incompatible_host", 503)
+        with pytest.raises(RunError) as launch_exc:
+            AcpDriver(qualified).launch(acp_harness.spec("agy"))
+        assert (launch_exc.value.reason, launch_exc.value.status) == ("incompatible_host", 503)
+
+
+def test_verify_npm_package_skips_esm_dist_package_json_without_name(
+    acp_harness: FakeAcpHarness,
+):
+    body = f"#!{sys.executable}\n{_FAKE_ACP_SRC}"
+    _cli_link, _cli_real, cli_meta = fake_acp_helpers.install_bundle_binary(
+        acp_harness.root,
+        acp_harness.bin_dir,
+        cli_name="claude",
+        bundle_id="dev.groundly.test.claude",
+        body=body,
+    )
+    _adp_link, real_adp, adp_meta = fake_acp_helpers.install_npm_binary(
+        acp_harness.root,
+        acp_harness.bin_dir,
+        package_name="@agentclientprotocol/claude-agent-acp",
+        bin_name="claude-agent-acp",
+        body=body,
+        version="1.2.3",
+        entrypoint_relpath="dist/index.js",
+    )
+    dist_pkg_json = real_adp.parent / "package.json"
+    dist_pkg_json.write_text(json.dumps({"type": "module"}), encoding="utf-8")
+
+    qualified = fake_acp_helpers.qualify_profile(
+        acp_driver.PROFILES["claude"], host_cli=cli_meta, adapter=adp_meta
+    )
+    acp_harness.configure(
+        {
+            "config_options": [
+                {
+                    "type": "select",
+                    "id": "model",
+                    "name": "Model",
+                    "category": "model",
+                    "currentValue": "sonnet-4",
+                    "options": [{"value": "sonnet-4", "name": "Sonnet 4"}],
+                }
+            ]
+        }
+    )
+    info = AcpDriver(qualified).discover(acp_harness.path_env)
+    assert info.available is True
+    assert [m.id for m in info.models or []] == ["sonnet-4"]
+
+    # Root package.json verification still enforces version, bin target equality, and entrypoint_relpath.
+    root_pkg_json = real_adp.parents[1] / "package.json"
+    orig_root_pkg = root_pkg_json.read_text(encoding="utf-8")
+    decoy_bin = real_adp.parent / "other.js"
+    decoy_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    try:
+        for bad_root in (
+            {
+                "name": "@agentclientprotocol/claude-agent-acp",
+                "version": "9.9.9",
+                "bin": {"claude-agent-acp": "./dist/index.js"},
+            },
+            {
+                "name": "@agentclientprotocol/claude-agent-acp",
+                "version": "1.2.3",
+                "bin": {"claude-agent-acp": "./dist/other.js"},
+            },
+            {
+                "name": "@other/pkg",
+                "version": "1.2.3",
+                "bin": {"claude-agent-acp": "./dist/index.js"},
+            },
+        ):
+            root_pkg_json.write_text(json.dumps(bad_root), encoding="utf-8")
+            with pytest.raises(RunError) as bad_meta:
+                AcpDriver(qualified).discover(acp_harness.path_env)
+            assert bad_meta.value.reason == "incompatible_host"
+    finally:
+        root_pkg_json.write_text(orig_root_pkg, encoding="utf-8")
+
+    # A symlinked dist/package.json must also fail closed rather than being skipped or followed.
+    dist_pkg_json.unlink()
+    dist_pkg_json.symlink_to(root_pkg_json)
+    with pytest.raises(RunError) as sym_exc:
+        AcpDriver(qualified).discover(acp_harness.path_env)
+    assert sym_exc.value.reason == "incompatible_host"

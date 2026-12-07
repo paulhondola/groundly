@@ -890,3 +890,77 @@ def test_search_rejects_invalid_bounds_before_touching_model_or_store(
         search(retrievable_subject, "deadlock", strategy="invalid")  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         search(retrievable_subject, "deadlock", strategy=SearchStrategy(channels=()))
+
+
+def test_vector_retriever_validates_params_before_loading_settings(
+    retrievable_subject, monkeypatch
+):
+    store_obj = SubjectStore(subject_dir(retrievable_subject) / "store.db")
+    monkeypatch.setattr(
+        "groundly.core.config.load_settings",
+        lambda: (_ for _ in ()).throw(AssertionError("load_settings must not be called")),
+    )
+
+    for kwargs, exc in (
+        ({"strategy": "invalid"}, TypeError),
+        ({"rerank_pool": 0}, ValueError),
+        ({"rerank_pool": 201}, ValueError),
+        ({"rerank_pool": True}, TypeError),
+        ({"rerank": "yes"}, TypeError),
+        ({"top_k": 0}, ValueError),
+        ({"top_k": 201}, ValueError),
+        ({"top_k": True}, TypeError),
+    ):
+        with pytest.raises(exc):
+            VectorRetriever(store_obj, **kwargs)
+
+
+def test_vector_retriever_lazy_properties_synchronize_concurrent_cold_start(
+    retrievable_subject, monkeypatch
+):
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    store_obj = SubjectStore(subject_dir(retrievable_subject) / "store.db")
+    emb_calls = 0
+    rer_calls = 0
+
+    def slow_shared_embedder():
+        nonlocal emb_calls
+        time.sleep(0.02)
+        emb_calls += 1
+        return object()
+
+    def slow_shared_reranker():
+        nonlocal rer_calls
+        time.sleep(0.02)
+        rer_calls += 1
+        return object()
+
+    monkeypatch.setattr("groundly.llm.embeddings.shared_embedder", slow_shared_embedder)
+    monkeypatch.setattr("groundly.llm.rerank.shared_reranker", slow_shared_reranker)
+
+    retriever = VectorRetriever(store_obj, rerank=True, top_k=2)
+
+    emb_barrier = threading.Barrier(4)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        emb_results = list(
+            pool.map(
+                lambda _: (emb_barrier.wait(timeout=2.0), retriever.embedder)[1],
+                range(4),
+            )
+        )
+    assert emb_calls == 1
+    assert len({id(x) for x in emb_results}) == 1
+
+    rer_barrier = threading.Barrier(4)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        rer_results = list(
+            pool.map(
+                lambda _: (rer_barrier.wait(timeout=2.0), retriever.reranker)[1],
+                range(4),
+            )
+        )
+    assert rer_calls == 1
+    assert len({id(x) for x in rer_results}) == 1

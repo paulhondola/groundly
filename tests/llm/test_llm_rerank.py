@@ -204,3 +204,62 @@ def test_explicit_reranker_injection_does_not_populate_shared_singleton(monkeypa
     custom = _reranker_with_backend(lambda pairs: [1.0] * len(pairs))
     VectorRetriever(SubjectStore(Path("/nonexistent/store.db")), reranker=custom, rerank=True)
     assert rerank_mod._shared is None
+
+
+def test_validate_scores_and_compute_score_reject_complex_values():
+    import numpy as np
+
+    from groundly.llm.embeddings import ModelOutputError
+    from groundly.llm.rerank import validate_scores
+
+    for scalar in (1 + 2j, np.complex64(1 + 2j), np.array(1 + 2j, dtype=np.complex64)):
+        with pytest.raises(ModelOutputError):
+            validate_scores(scalar, 1, allow_scalar=True)
+        with pytest.raises(ModelOutputError):
+            _reranker_with_backend(lambda _pairs, s=scalar: s).compute_score([("q", "p")])
+
+    for bad_seq in (
+        np.array([1 + 2j, 3 + 4j], dtype=np.complex64),
+        np.array([1 + 0j, 2 + 0j], dtype=np.complex128),
+        [1 + 2j, 2.0],
+        [np.complex64(1 + 0j), 2.0],
+    ):
+        with pytest.raises(ModelOutputError):
+            validate_scores(bad_seq, 2)
+        with pytest.raises(ModelOutputError):
+            _reranker_with_backend(lambda _pairs, seq=bad_seq: seq).compute_score(
+                [("q", "p1"), ("q", "p2")]
+            )
+
+    with pytest.raises(ModelOutputError):
+        validate_scores(np.zeros((0,), dtype=np.complex64), 0)
+
+
+def test_shared_reranker_synchronizes_concurrent_cold_start(monkeypatch):
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    import groundly.llm.rerank as rerank_mod
+
+    monkeypatch.setattr(rerank_mod, "_shared", None)
+    builds = 0
+
+    def slow_build():
+        nonlocal builds
+        time.sleep(0.02)
+        builds += 1
+        return object()
+
+    monkeypatch.setattr(rerank_mod, "BgeReranker", slow_build)
+    barrier = threading.Barrier(4)
+
+    def get_shared():
+        barrier.wait(timeout=2.0)
+        return rerank_mod.shared_reranker()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda _: get_shared(), range(4)))
+
+    assert builds == 1
+    assert len({id(obj) for obj in results}) == 1
