@@ -296,3 +296,88 @@ def test_retrieve_many_empty_queries_touches_neither_model_nor_store(
         == []
     )
     assert emb.calls == 0
+
+
+def test_vector_retriever_rejects_malformed_embedder_outputs(retrievable_subject):
+    from groundly.llm.embeddings import ModelOutputError
+
+    store_obj = SubjectStore(subject_dir(retrievable_subject) / "store.db")
+    good_dense = [1.0, 0.0] + [0.0] * (EMBEDDING_DIM - 2)
+
+    class _BadEmbedder:
+        def __init__(self, dense_rows, sparse_rows):
+            self.dense_rows = dense_rows
+            self.sparse_rows = sparse_rows
+
+        def encode(self, _texts):
+            return self.dense_rows, self.sparse_rows
+
+    bad_cases = [
+        # short dense rows for 2 queries
+        ([good_dense], [{1: 1.0}, {1: 1.0}]),
+        # extra dense rows for 2 queries
+        ([good_dense, good_dense, good_dense], [{1: 1.0}, {1: 1.0}]),
+        # short sparse rows
+        ([good_dense, good_dense], [{1: 1.0}]),
+        # wrong dimension on SubjectStore
+        ([[1.0, 0.0], [1.0, 0.0]], [{1: 1.0}, {1: 1.0}]),
+        # non-finite dense value
+        ([[float("nan")] + [0.0] * (EMBEDDING_DIM - 1), good_dense], [{1: 1.0}, {1: 1.0}]),
+        # non-finite sparse weight
+        ([good_dense, good_dense], [{1: float("inf")}, {1: 1.0}]),
+    ]
+
+    for dense_rows, sparse_rows in bad_cases:
+        retriever = VectorRetriever(
+            store_obj, embedder=_BadEmbedder(dense_rows, sparse_rows), rerank=False
+        )
+        with pytest.raises(ModelOutputError):
+            retriever.retrieve_many(["deadlock", "semaphores"])
+
+
+@pytest.mark.parametrize(
+    "bad_scores",
+    [
+        # short across two queries (must not leak scores across queries or raise raw zip ValueError)
+        [1.0, 2.0, 3.0, 4.0],
+        # extra across two queries (must not silently truncate)
+        [1.0] * 10,
+        # non-finite NaN / inf (must not fall back to unranked or sort with NaN)
+        [1.0, float("nan"), 2.0, 3.0, 4.0, 5.0],
+        [1.0, float("inf"), 2.0, 3.0, 4.0, 5.0],
+    ],
+)
+def test_vector_retriever_rejects_malformed_reranker_scores_without_fallback(
+    retrievable_subject, bad_scores
+):
+    from groundly.llm.embeddings import ModelOutputError
+
+    store_obj = SubjectStore(subject_dir(retrievable_subject) / "store.db")
+    retriever = VectorRetriever(
+        store_obj,
+        embedder=_near_embedder(),
+        reranker=StubReranker(scores=bad_scores),
+        rerank=True,
+    )
+    with pytest.raises(ModelOutputError):
+        retriever.retrieve_many(["deadlock", "semaphores"])
+
+
+def test_vector_retriever_preserves_repeated_queries_without_score_leakage(retrievable_subject):
+    store_obj = SubjectStore(subject_dir(retrievable_subject) / "store.db")
+    seen_pairs = []
+
+    class _RecordingReranker:
+        def compute_score(self, pairs):
+            seen_pairs.extend(pairs)
+            # Score second batch differently only by position to confirm per-query slicing
+            return [3.0 if "circular wait" in t else 1.0 for _, t in pairs]
+
+    retriever = VectorRetriever(
+        store_obj, embedder=_near_embedder(), reranker=_RecordingReranker(), rerank=True
+    )
+    res = retriever.retrieve_many(["deadlock", "deadlock"])
+    assert len(res) == 2
+    assert [h.chunk_id for h in res[0]] == [h.chunk_id for h in res[1]] == [3, 1, 2]
+    assert [h.score for h in res[0]] == [h.score for h in res[1]] == [3.0, 1.0, 1.0]
+    assert len(seen_pairs) == 6

@@ -3,9 +3,19 @@ fusion, then an optional cross-encoder rerank. `search()` is the zero-key shared
 behind `groundly search` and the MCP `search` tool."""
 
 import logging
+from collections.abc import Mapping, Sequence
 from contextlib import nullcontext
+from typing import Protocol
 
+from groundly.core.manifest import EMBEDDING_DIM
 from groundly.core.store import SubjectStore
+from groundly.llm.embeddings import (
+    ModelOutputError,
+    validate_batch_alignment,
+    validate_dense_row,
+    validate_sparse_map,
+)
+from groundly.llm.rerank import validate_scores
 from groundly.retrieval.hits import Hit
 
 logger = logging.getLogger(__name__)
@@ -29,6 +39,16 @@ def rrf(rankings: list[list[int]], k: int = RRF_K) -> list[tuple[int, float]]:
     return sorted(scores.items(), key=lambda kv: (kv[1], votes[kv[0]], -kv[0]), reverse=True)
 
 
+class _QueryEmbedder(Protocol):
+    def encode(
+        self, texts: list[str]
+    ) -> tuple[Sequence[Sequence[float]], Sequence[Mapping[int, float]]]: ...
+
+
+class _PairReranker(Protocol):
+    def compute_score(self, pairs: list[tuple[str, str]]) -> Sequence[float]: ...
+
+
 class VectorRetriever:
     """dense + sparse + BM25 -> RRF -> optional cross-encoder rerank -> top_k hits.
 
@@ -38,8 +58,8 @@ class VectorRetriever:
     def __init__(
         self,
         store: SubjectStore,
-        embedder=None,
-        reranker=None,
+        embedder: _QueryEmbedder | None = None,
+        reranker: _PairReranker | None = None,
         rerank: bool | None = None,
         rerank_pool: int = RERANK_POOL,
         top_k: int | None = None,
@@ -55,11 +75,11 @@ class VectorRetriever:
         self.rerank = rerank
         self.rerank_pool = rerank_pool
         self.top_k = top_k
-        self._embedder = embedder
-        self._reranker = reranker
+        self._embedder: _QueryEmbedder | None = embedder
+        self._reranker: _PairReranker | None = reranker
 
     @property
-    def embedder(self):
+    def embedder(self) -> _QueryEmbedder:
         if self._embedder is None:
             from groundly.llm.embeddings import shared_embedder
 
@@ -67,7 +87,7 @@ class VectorRetriever:
         return self._embedder
 
     @property
-    def reranker(self):
+    def reranker(self) -> _PairReranker:
         if self._reranker is None:
             from groundly.llm.rerank import shared_reranker
 
@@ -79,7 +99,26 @@ class VectorRetriever:
         channels and chunk details before releasing it ahead of any reranker pass."""
         if not queries:
             return []
-        dense_vecs, sparse_vecs = self.embedder.encode(queries)
+        encoded = self.embedder.encode(queries)
+        if (
+            isinstance(encoded, (str, bytes, Mapping))
+            or not isinstance(encoded, Sequence)
+            or len(encoded) != 2
+        ):
+            raise ModelOutputError("embedder.encode must return a (dense_vecs, sparse_vecs) pair")
+        raw_dense, raw_sparse = validate_batch_alignment(
+            encoded[0], encoded[1], len(queries), item_label="queries"
+        )
+        expected_dim = EMBEDDING_DIM if isinstance(self.store, SubjectStore) else None
+        dense_vecs = [
+            list(validate_dense_row(vec, expected_dim=expected_dim, as_numpy=False))
+            for vec in raw_dense
+        ]
+        if expected_dim is None and dense_vecs:
+            first_dim = len(dense_vecs[0])
+            if any(len(vec) != first_dim for vec in dense_vecs[1:]):
+                raise ModelOutputError("embedder returned inconsistent dense dimensions")
+        sparse_vecs = [validate_sparse_map(weights, allow_str_keys=False) for weights in raw_sparse]
         pool = max(self.rerank_pool, self.top_k) if self.rerank else self.top_k
 
         store_ctx = self.store.open() if hasattr(self.store, "open") else nullcontext(None)
@@ -115,7 +154,11 @@ class VectorRetriever:
                 for query, live_ids in zip(queries, per_query_live, strict=True)
                 for cid in live_ids
             ]
-            all_scores = list(self.reranker.compute_score(all_pairs)) if all_pairs else []
+            all_scores = (
+                validate_scores(self.reranker.compute_score(all_pairs), len(all_pairs))
+                if all_pairs
+                else []
+            )
             per_query_ranked: list[list[tuple[int, float]]] = []
             offset = 0
             for live_ids in per_query_live:
@@ -162,8 +205,8 @@ def search(
     k: int | None = None,
     rerank: bool | None = None,
     material_id: int | None = None,
-    embedder=None,
-    reranker=None,
+    embedder: _QueryEmbedder | None = None,
+    reranker: _PairReranker | None = None,
 ) -> list[Hit]:
     """The raw retrieval path: query -> ranked hits, no LLM call, no provider needed,
     nothing written. Shared by `groundly search` and the MCP `search` tool."""

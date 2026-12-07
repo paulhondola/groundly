@@ -6,15 +6,19 @@ import hashlib
 import os
 import shutil
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
+from typing import Protocol, runtime_checkable
+
+import numpy as np
 
 from groundly.core.bundle import safe_file_name
 from groundly.core.config import load_settings
 from groundly.core.manifest import (
     DEFAULT_READER,
+    EMBEDDING_DIM,
     Chunking,
     CompatibilityStage,
     Embedding,
@@ -30,7 +34,12 @@ from groundly.core.subject import Subject
 from groundly.ingestion.extract import ExtractionFailure, ModelUnavailable, SubprocessExtractor
 from groundly.ingestion.formats import skip_reason
 from groundly.ingestion.results import FileResult, OnEvent, Status
-from groundly.llm.embeddings import shared_embedder
+from groundly.llm.embeddings import (
+    ModelOutputError,
+    shared_embedder,
+    validate_dense_row,
+    validate_sparse_map,
+)
 
 DEFAULT_IGNORED_DIRS = {
     ".git",
@@ -232,6 +241,46 @@ def preflight_subject(
     return resolved_ocr_lang
 
 
+@runtime_checkable
+class _Closeable(Protocol):
+    def close(self) -> object: ...
+
+
+class _StreamEmbedder(Protocol):
+    def encode_stream(
+        self, texts: list[str]
+    ) -> Iterator[tuple[Sequence[float], dict[int, float]]]: ...
+
+
+def _validated_stream(
+    raw_vectors: Iterable[tuple[Sequence[float], dict[int, float]]],
+    expected_count: int,
+) -> Iterator[tuple[Sequence[float], dict[int, float]]]:
+    """Validate streamed (dense, sparse) rows per item without materializing the document."""
+    count = 0
+    for item in raw_vectors:
+        if (
+            isinstance(item, (str, bytes, Mapping))
+            or not isinstance(item, Sequence)
+            or len(item) != 2
+        ):
+            raise ModelOutputError("embedder stream item must be a (dense, sparse) pair")
+        vec, weights = item
+        count += 1
+        if count > expected_count:
+            raise ModelOutputError(f"embedder stream yielded more than {expected_count} vectors")
+        yield (
+            validate_dense_row(
+                vec, expected_dim=EMBEDDING_DIM, as_numpy=isinstance(vec, np.ndarray)
+            ),
+            validate_sparse_map(weights, allow_str_keys=False),
+        )
+    if count != expected_count:
+        raise ModelOutputError(
+            f"embedder stream yielded {count} vectors for {expected_count} chunks"
+        )
+
+
 class IngestionPipeline:
     """Orchestrates indexing of documents: extraction, embedding, and storage."""
 
@@ -239,7 +288,7 @@ class IngestionPipeline:
         self,
         subject: Subject,
         extractor: SubprocessExtractor | None = None,
-        embedder=None,
+        embedder: _StreamEmbedder | None = None,
         on_event: OnEvent | None = None,
         on_discovered: Callable[[int], None] | None = None,
         *,
@@ -252,7 +301,7 @@ class IngestionPipeline:
             load_settings().ingestion,
             reader=reader if reader in SUPPORTED_READERS else DEFAULT_READER,
         )
-        self.embedder = embedder or shared_embedder()
+        self.embedder: _StreamEmbedder = embedder if embedder is not None else shared_embedder()
         self.on_event = on_event or (lambda path, stage: None)
         self.on_discovered = on_discovered or (lambda total: None)
         self.reader = reader
@@ -391,18 +440,32 @@ class IngestionPipeline:
         # embeddings. Embedding failure rolls the transaction back — no row, next run
         # retries; the already-copied material is reused by _copy_to_materials on retry.
         try:
-            self.store.add_indexed(
-                stored_name,
-                sha,
-                extraction.pages,
-                extraction.chunks,
-                self.embedder.encode_stream([c.text for c in extraction.chunks]),
+            raw_vectors = self.embedder.encode_stream([c.text for c in extraction.chunks])
+            if isinstance(raw_vectors, (str, bytes, Mapping)) or not isinstance(
+                raw_vectors, Iterable
+            ):
+                raise ModelOutputError("embedder.encode_stream must return an iterable")
+            stream_ctx = (
+                closing(raw_vectors)
+                if isinstance(raw_vectors, _Closeable)
+                else nullcontext(raw_vectors)
             )
+            with stream_ctx:
+                self.store.add_indexed(
+                    stored_name,
+                    sha,
+                    extraction.pages,
+                    extraction.chunks,
+                    _validated_stream(raw_vectors, len(extraction.chunks)),
+                )
         except sqlite3.IntegrityError:
             # sha256 UNIQUE lost a race: a concurrent run (CLI + MCP share the store)
             # indexed the same content between our hash check and this write
             self.on_event(path, Status.SKIPPED_DUPLICATE)
             return FileResult(path, Status.SKIPPED_DUPLICATE, "already indexed (concurrent run)")
+        except ModelOutputError:
+            self.on_event(path, Status.ERROR)
+            raise
         except Exception as exc:  # noqa: BLE001 - transient embed (load/OOM): no row, retried
             self.on_event(path, Status.ERROR)
             return FileResult(path, Status.ERROR, f"embedding failed: {exc}")
@@ -413,7 +476,7 @@ class IngestionPipeline:
 def index_paths(
     subject: str,
     paths: list[Path],
-    embedder=None,
+    embedder: _StreamEmbedder | None = None,
     on_event: OnEvent | None = None,
     on_discovered: Callable[[int], None] | None = None,
     ocr_lang: str | None = None,

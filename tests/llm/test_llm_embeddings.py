@@ -156,3 +156,208 @@ def test_lazy_model_keeps_one_timer_and_never_pins_a_dropped_model():
     del model, weights
     assert ref() is None and weights_ref() is None
     timer.cancel()
+
+
+class _FakeBackend:
+    def __init__(self, fn):
+        self._fn = fn
+
+    def encode(self, texts, batch_size=1, return_dense=True, return_sparse=True):
+        return self._fn(texts)
+
+
+def _embedder_with_backend(fn) -> BgeM3Embedder:
+    emb = BgeM3Embedder()
+    emb._model = _FakeBackend(fn)
+    return emb
+
+
+def _unit_row(val: float = 0.0):
+    import numpy as np
+
+    from groundly.core.manifest import EMBEDDING_DIM
+
+    row = np.zeros(EMBEDDING_DIM, dtype=np.float32)
+    row[0] = val
+    return row
+
+
+def test_model_output_error_is_value_error():
+    from groundly.llm.embeddings import ModelOutputError
+
+    assert issubclass(ModelOutputError, ValueError)
+
+
+@pytest.mark.parametrize(
+    "bad_fn",
+    [
+        # short dense rows
+        lambda texts: {
+            "dense_vecs": [_unit_row(1.0)][: max(0, len(texts) - 1)],
+            "lexical_weights": [{1: 1.0} for _ in texts],
+        },
+        # extra dense rows
+        lambda texts: {
+            "dense_vecs": [_unit_row(1.0) for _ in range(len(texts) + 1)],
+            "lexical_weights": [{1: 1.0} for _ in texts],
+        },
+        # short sparse maps
+        lambda texts: {
+            "dense_vecs": [_unit_row(1.0) for _ in texts],
+            "lexical_weights": [{1: 1.0}][: max(0, len(texts) - 1)],
+        },
+        # extra sparse maps
+        lambda texts: {
+            "dense_vecs": [_unit_row(1.0) for _ in texts],
+            "lexical_weights": [{1: 1.0} for _ in range(len(texts) + 1)],
+        },
+        # wrong dimension
+        lambda texts: {
+            "dense_vecs": [[1.0, 2.0] for _ in texts],
+            "lexical_weights": [{1: 1.0} for _ in texts],
+        },
+        # non-finite dense (NaN)
+        lambda texts: {
+            "dense_vecs": [_unit_row(float("nan")) for _ in texts],
+            "lexical_weights": [{1: 1.0} for _ in texts],
+        },
+        # non-finite dense (inf)
+        lambda texts: {
+            "dense_vecs": [_unit_row(float("inf")) for _ in texts],
+            "lexical_weights": [{1: 1.0} for _ in texts],
+        },
+        # non-finite sparse weight
+        lambda texts: {
+            "dense_vecs": [_unit_row(1.0) for _ in texts],
+            "lexical_weights": [{1: float("nan")} for _ in texts],
+        },
+        # malformed sparse token id (bool / float / non-int)
+        lambda texts: {
+            "dense_vecs": [_unit_row(1.0) for _ in texts],
+            "lexical_weights": [{"not-an-int": 1.0} for _ in texts],
+        },
+        lambda texts: {
+            "dense_vecs": [_unit_row(1.0) for _ in texts],
+            "lexical_weights": [{True: 1.0} for _ in texts],
+        },
+        lambda texts: {
+            "dense_vecs": [_unit_row(1.0) for _ in texts],
+            "lexical_weights": [{1.5: 1.0} for _ in texts],
+        },
+    ],
+)
+def test_encode_and_encode_stream_reject_malformed_model_outputs(bad_fn):
+    from groundly.llm.embeddings import ModelOutputError
+
+    texts = ["alpha", "beta"]
+    emb = _embedder_with_backend(bad_fn)
+    with pytest.raises(ModelOutputError):
+        emb.encode(texts)
+    with pytest.raises(ModelOutputError):
+        list(emb.encode_stream(texts, batch_size=2))
+
+
+def test_encode_empty_validates_alignment():
+    import numpy as np
+
+    from groundly.core.manifest import EMBEDDING_DIM
+    from groundly.llm.embeddings import ModelOutputError
+
+    ok = _embedder_with_backend(
+        lambda _texts: {
+            "dense_vecs": np.zeros((0, EMBEDDING_DIM), dtype=np.float32),
+            "lexical_weights": [],
+        }
+    )
+    assert ok.encode([]) == ([], [])
+
+    extra = _embedder_with_backend(
+        lambda _texts: {"dense_vecs": [_unit_row(1.0)], "lexical_weights": [{1: 1.0}]}
+    )
+    with pytest.raises(ModelOutputError):
+        extra.encode([])
+
+
+def test_encode_stream_validates_per_batch_with_numpy_rows_and_late_failure():
+    import numpy as np
+
+    from groundly.core.manifest import EMBEDDING_DIM
+    from groundly.llm.embeddings import ModelOutputError
+
+    seen_batches: list[list[str]] = []
+
+    def batch_fn(batch: list[str]):
+        seen_batches.append(list(batch))
+        if len(seen_batches) == 1:
+            return {
+                "dense_vecs": np.stack([_unit_row(1.0) for _ in batch]),
+                "lexical_weights": [{1: 0.5} for _ in batch],
+            }
+        # Late failure in second batch: valid first row, non-finite second row
+        bad = _unit_row(float("nan"))
+        return {
+            "dense_vecs": np.stack([_unit_row(1.0), bad]),
+            "lexical_weights": [{1: 0.5}, {1: 0.5}],
+        }
+
+    emb = _embedder_with_backend(batch_fn)
+    stream = emb.encode_stream(["a", "b", "c", "d"], batch_size=2)
+    first_vec, first_sp = next(stream)
+    assert isinstance(first_vec, np.ndarray) and first_vec.shape == (EMBEDDING_DIM,)
+    assert first_sp == {1: 0.5}
+    assert len(seen_batches) == 1  # second batch not evaluated yet
+
+    second_vec, _ = next(stream)
+    assert isinstance(second_vec, np.ndarray)
+    with pytest.raises(ModelOutputError):
+        list(stream)
+    assert emb._users == 0
+
+
+def test_encode_stream_idle_timer_does_not_unload_while_iterator_active_and_closing_releases_user():
+    from contextlib import closing
+
+    import numpy as np
+
+    seen_idle = False
+
+    def fn(batch):
+        return {
+            "dense_vecs": np.stack([_unit_row(1.0) for _ in batch]),
+            "lexical_weights": [{1: 0.5} for _ in batch],
+        }
+
+    emb = _embedder_with_backend(fn)
+    emb.idle_seconds = 0.05
+    weights = emb._model
+
+    with closing(emb.encode_stream(["a", "b", "c"], batch_size=1)) as stream:
+        next(stream)
+        assert emb._users == 1
+        # Trigger an idle timer manually while the iterator is active
+        emb._last_end = time.monotonic() - 1.0
+        emb._arm(0.01)
+        time.sleep(0.08)
+        seen_idle = emb._model is weights
+        assert seen_idle, "idle timer unloaded model while encode_stream iterator was active"
+
+    # Early exit via closing() must decrement _users immediately
+    assert emb._users == 0
+    emb.unload()
+
+
+def test_explicit_embedder_injection_does_not_populate_shared_singleton(monkeypatch, subject):
+    from groundly.core.paths import subject_dir
+    from groundly.core.store import SubjectStore
+    from groundly.core.subject import Subject
+    from groundly.ingestion.pipeline import IngestionPipeline
+    from groundly.retrieval.vector import VectorRetriever
+
+    monkeypatch.setattr(embeddings_mod, "_shared", None)
+    custom_emb = _embedder_with_backend(lambda texts: {"dense_vecs": [], "lexical_weights": []})
+
+    IngestionPipeline(subject=Subject(subject), embedder=custom_emb)
+    VectorRetriever(
+        SubjectStore(subject_dir(subject) / "store.db"), embedder=custom_emb, rerank=False
+    )
+    assert embeddings_mod._shared is None

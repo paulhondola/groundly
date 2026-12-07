@@ -886,3 +886,154 @@ def test_hostile_manifest_never_loads_code_or_triggers_model_download(
     # Note: default extractor=None and embedder=None (no stubs injected).
     with pytest.raises(CompatibilityError, match="extract"):
         IngestionPipeline(subject=subj).run([course / "notes.txt", course / "readme.md"])
+
+
+def test_pipeline_rejects_short_extra_wrong_dim_and_nonfinite_streams_with_no_partial_commit(
+    subject, course, stub_extractor, connect
+):
+    import numpy as np
+
+    from groundly.core.manifest import EMBEDDING_DIM
+    from groundly.ingestion.extract import ChunkData, Extraction
+    from groundly.llm.embeddings import ModelOutputError
+
+    def _two_chunk_ext():
+        return stub_extractor(
+            Extraction(
+                pages=1,
+                chunks=[
+                    ChunkData("first chunk", "Sec", 1, 2),
+                    ChunkData("second chunk", "Sec", 1, 2),
+                ],
+            )
+        )
+
+    valid_row = np.zeros(EMBEDDING_DIM, dtype=np.float32)
+    valid_row[0] = 1.0
+
+    bad_streams = [
+        # short stream (1 instead of 2)
+        lambda _texts: iter([(valid_row, {1: 0.5})]),
+        # extra stream (3 instead of 2)
+        lambda _texts: iter([(valid_row, {1: 0.5}), (valid_row, {1: 0.5}), (valid_row, {1: 0.5})]),
+        # wrong dimension
+        lambda _texts: iter([(valid_row, {1: 0.5}), (np.ones(4, dtype=np.float32), {1: 0.5})]),
+        # late non-finite dense value
+        lambda _texts: iter(
+            [
+                (valid_row, {1: 0.5}),
+                (np.full(EMBEDDING_DIM, float("nan"), dtype=np.float32), {1: 0.5}),
+            ]
+        ),
+        # late non-finite sparse weight
+        lambda _texts: iter([(valid_row, {1: 0.5}), (valid_row, {1: float("inf")})]),
+    ]
+
+    subj = Subject(subject)
+    for make_stream in bad_streams:
+
+        class _SpyStreamEmbedder:
+            def __init__(self, factory):
+                self._factory = factory
+                self.closed = False
+
+            def encode_stream(self, texts, batch_size=64):
+                it = self._factory(texts)
+                try:
+                    yield from it
+                finally:
+                    self.closed = True
+
+        emb = _SpyStreamEmbedder(make_stream)
+        pipe = IngestionPipeline(
+            subject=subj,
+            extractor=_two_chunk_ext(),
+            embedder=emb,
+        )
+        with pytest.raises(ModelOutputError):
+            pipe.run([course / "notes.txt"])
+        assert emb.closed is True, "stream iterator must be closed on ModelOutputError"
+        with connect(subject) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM materials").fetchone()[0] == 0
+            assert conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0] == 0
+            assert conn.execute("SELECT COUNT(*) FROM vectors").fetchone()[0] == 0
+            assert conn.execute("SELECT COUNT(*) FROM sparse_terms").fetchone()[0] == 0
+
+
+def test_pipeline_streams_numpy_rows_and_preserves_bge_lazy_user_tracking(
+    subject, course, stub_extractor, monkeypatch
+):
+    import numpy as np
+
+    from groundly.core.manifest import EMBEDDING_DIM
+    from groundly.ingestion.extract import ChunkData, Extraction
+    from groundly.llm.embeddings import BgeM3Embedder, ModelOutputError
+
+    class _GoodBackend:
+        def encode(self, texts, batch_size=1, return_dense=True, return_sparse=True):
+            row = np.zeros(EMBEDDING_DIM, dtype=np.float32)
+            row[0] = 1.0
+            return {
+                "dense_vecs": np.stack([row] * len(texts)),
+                "lexical_weights": [{1: 0.5}] * len(texts),
+            }
+
+    class _LateFailBackend:
+        def __init__(self):
+            self.batches = 0
+
+        def encode(self, texts, batch_size=1, return_dense=True, return_sparse=True):
+            self.batches += 1
+            if self.batches == 1:
+                row = np.zeros(EMBEDDING_DIM, dtype=np.float32)
+                row[0] = 1.0
+                return {
+                    "dense_vecs": np.stack([row] * len(texts)),
+                    "lexical_weights": [{1: 0.5}] * len(texts),
+                }
+            bad = np.full(EMBEDDING_DIM, float("nan"), dtype=np.float32)
+            return {
+                "dense_vecs": np.stack([bad] * len(texts)),
+                "lexical_weights": [{1: 0.5}] * len(texts),
+            }
+
+    chunks = [ChunkData(f"chunk {i}", "Sec", 1, 2) for i in range(70)]  # > default batch_size=64
+
+    # Happy path: verify streamed rows arrive at store.add_indexed as NumPy arrays (never boxed)
+    good_emb = BgeM3Embedder()
+    good_emb._model = _GoodBackend()
+    good_subj = Subject(subject)
+    pipe_ok = IngestionPipeline(
+        subject=good_subj,
+        extractor=stub_extractor(Extraction(pages=1, chunks=chunks)),
+        embedder=good_emb,
+    )
+    seen_types: list[type] = []
+    real_add_indexed = pipe_ok.store.add_indexed
+
+    def spy_add_indexed(filename, sha256, pages, chunk_list, vectors):
+        def _observe():
+            for vec, weights in vectors:
+                seen_types.append(type(vec))
+                yield vec, weights
+
+        return real_add_indexed(filename, sha256, pages, chunk_list, _observe())
+
+    monkeypatch.setattr(pipe_ok.store, "add_indexed", spy_add_indexed)
+    [res] = pipe_ok.run([course / "notes.txt"])
+    assert res.status == Status.INDEXED
+    assert len(seen_types) == 70
+    assert all(t is np.ndarray for t in seen_types)
+    assert good_emb._users == 0
+
+    # Failure path: late failure in second batch rolls back and releases _users
+    bad_emb = BgeM3Embedder()
+    bad_emb._model = _LateFailBackend()
+    pipe_bad = IngestionPipeline(
+        subject=good_subj,
+        extractor=stub_extractor(Extraction(pages=1, chunks=chunks)),
+        embedder=bad_emb,
+    )
+    with pytest.raises(ModelOutputError):
+        pipe_bad.run([course / "readme.md"])
+    assert bad_emb._users == 0
