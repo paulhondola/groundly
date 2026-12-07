@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -25,7 +26,7 @@ from groundly.web.driver import (
 )
 from groundly.web.run_providers import RunError
 from groundly.web.runs import MAX_STREAM_CHARS, PhaseEvent, Runner, Steps, StreamTracker
-from groundly.web.schemas import ModelInfo, ProviderInfo, RunSelection
+from groundly.web.schemas import ModelInfo, ProviderInfo, RunSelection, RunSnapshot
 
 
 class StubHandle:
@@ -68,20 +69,48 @@ class StubHandle:
 class StubDriver:
     """In-memory AgentDriver yielding scripted RunEvents."""
 
-    id = "claude"
-    label = "Claude Code"
-
-    def __init__(self, events_fn, *, handle: StubHandle | None = None, launch_err=None) -> None:
+    def __init__(
+        self,
+        events_fn,
+        *,
+        provider_id: str = "claude",
+        label: str = "Claude Code",
+        available: bool = True,
+        reason: str | None = None,
+        supports_default_model: bool = True,
+        models: list[ModelInfo] | None = None,
+        default_model: str | None = "sonnet",
+        discover_err: RunError | None = None,
+        handle: StubHandle | None = None,
+        launch_err=None,
+    ) -> None:
+        self.id = provider_id
+        self.label = label
+        self._available = available
+        self._reason = reason
+        self._supports_default_model = supports_default_model
+        self._models = (
+            [ModelInfo(id="sonnet", label="Sonnet", efforts=["low", "medium", "high"])]
+            if models is None and discover_err is None
+            else models
+        )
+        self._default_model = default_model
+        self._discover_err = discover_err
         self.handle = handle or StubHandle(events_fn)
         self._launch_err = launch_err
         self.specs: list[RunSpec] = []
 
     def discover(self, path_env: str) -> ProviderInfo:
+        if self._discover_err is not None:
+            raise self._discover_err
         return ProviderInfo(
-            id="claude",
+            id=self.id,
             label=self.label,
-            models=[ModelInfo(id="sonnet", label="Sonnet", efforts=["low", "medium", "high"])],
-            default_model="sonnet",
+            available=self._available,
+            reason=self._reason,
+            supports_default_model=self._supports_default_model,
+            models=self._models,
+            default_model=self._default_model,
         )
 
     def launch(self, spec: RunSpec) -> StubHandle:
@@ -822,3 +851,116 @@ def test_runner_queue_cap_10_stale_stop_missing_terminal_and_observer_independen
     assert settled_m["status"] == "failed"
     assert settled_m["error"]["reason"] == "host_exit"
     assert settled_m["host_outcome"]["reason"] == "host_exit"
+
+
+def test_fourth_fixture_driver_discovery_queue_and_snapshot_schema(tmp_path, monkeypatch):
+    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    gate = threading.Event()
+
+    def emit_active(spec: RunSpec, _handle: StubHandle):
+        yield ReadyEvent()
+        gate.wait(timeout=2.0)
+        yield ToolStart("t1", "submit_tree", {})
+        yield ToolEnd("t1", "submit_tree", {"accepted": True}, False)
+        yield RunDone("Mapped with first.", None)
+
+    def emit_queued(_spec: RunSpec, _handle: StubHandle):
+        yield ReadyEvent()
+        yield RunDone("Wrote with fourth.", None)
+
+    fourth = StubDriver(
+        emit_queued,
+        provider_id="fourth-fixture",
+        label="Fourth Fixture",
+        supports_default_model=False,
+        models=[ModelInfo(id="f-model", label="F Model", efforts=["low", "high"])],
+        default_model="f-model",
+    )
+    offline = StubDriver(
+        lambda _s, _h: iter(()),
+        provider_id="codex",
+        label="Codex",
+        discover_err=RunError("no_host", "codex missing", 503),
+    )
+    claude_no_catalog = StubDriver(
+        emit_active,
+        provider_id="claude",
+        label="Claude Code",
+        supports_default_model=True,
+        models=None,
+        default_model=None,
+    )
+    # Hack: StubDriver defaults models to [sonnet] when models=None; override to test missing catalog.
+    claude_no_catalog._models = None
+
+    monkeypatch.setattr(run_providers, "DRIVERS", (fourth, offline, claude_no_catalog))
+    monkeypatch.setattr(run_providers.shell_path, "agent_path", lambda refresh=False: "")
+
+    discovered, reason = run_providers.discover_providers()
+    assert reason is None
+    assert [p.id for p in discovered] == ["fourth-fixture", "codex", "claude"]
+    assert [(p.available, p.reason, p.supports_default_model) for p in discovered] == [
+        (True, None, False),
+        (False, "no_host", False),
+        (True, None, True),
+    ]
+
+    # Explicit supports_default_model=False refuses model=None even when default_model is populated.
+    with pytest.raises(RunError) as no_default_err:
+        run_providers.resolve_driver(RunSelection(provider="fourth-fixture", model=None))
+    assert (no_default_err.value.reason, no_default_err.value.status) == (
+        "invalid_selection",
+        400,
+    )
+
+    # Missing catalog accepts model=None, effort=None when supports_default_model=True, rejects explicit model.
+    drv, _ = run_providers.resolve_driver(RunSelection(provider="claude", model=None))
+    assert drv.id == "claude"
+    with pytest.raises(RunError) as missing_cat_err:
+        run_providers.resolve_driver(RunSelection(provider="claude", model="sonnet"))
+    assert (missing_cat_err.value.reason, missing_cat_err.value.status) == (
+        "catalog_unavailable",
+        503,
+    )
+
+    runner = Runner()
+    try:
+        # Omitted selection falls back to first registered driver (fourth-fixture), which requires explicit model;
+        # verify explicit fourth-fixture + queued omitted fallback with claude-first registry!
+        monkeypatch.setattr(run_providers, "DRIVERS", (claude_no_catalog, fourth, offline))
+        active = runner.submit("map", "os", None, lambda: "map")
+        queued = runner.submit(
+            "write",
+            "os",
+            1,
+            lambda: "write",
+            selection=RunSelection(provider="fourth-fixture", model="f-model", effort="high"),
+        )
+        assert active["selection"]["provider"] == "claude"
+        assert queued["selection"]["provider"] == "fourth-fixture"
+        assert RunSnapshot.model_validate(active).attempt_id == active["attempt_id"]
+        assert RunSnapshot.model_validate(queued).isolation_result.status == "pending"
+        gate.set()
+        _wait_until(
+            lambda: (
+                (v := runner.view()) is not None
+                and v["id"] == queued["id"]
+                and v["status"] != "running"
+            )
+        )
+        settled_second = runner.view()
+        assert settled_second is not None
+        snap = RunSnapshot.model_validate(settled_second)
+        assert snap.attempt_id == queued["attempt_id"]
+        assert snap.host_outcome is not None and snap.host_outcome.status == "completed"
+        assert snap.isolation_result.status == "clean"
+        assert snap.gate_writes == []
+        recent_first = runner.recent_view()[1]
+        first_snap = RunSnapshot.model_validate(recent_first)
+        assert first_snap.attempt_id == active["attempt_id"]
+        assert len(first_snap.gate_writes) == 1
+        assert first_snap.gate_writes[0].tool == "submit_tree"
+    finally:
+        gate.set()
+        runner.shutdown()

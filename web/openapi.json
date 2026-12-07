@@ -970,6 +970,99 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HostOutcome": {
+        "description": "Host lifecycle outcome recorded when a page run attempt settles or fails pre-launch.",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "completed",
+              "stopped",
+              "timeout",
+              "aborted",
+              "failed",
+              "not_launched",
+              "missing_terminal"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "HostOutcome",
+        "type": "object"
+      },
+      "IsolationResult": {
+        "description": "Per-attempt non-Groundly tool isolation outcome.",
+        "properties": {
+          "denied": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Denied",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "clean",
+              "violated",
+              "failed",
+              "not_launched"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "unasked": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unasked",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "denied",
+          "unasked"
+        ],
+        "title": "IsolationResult",
+        "type": "object"
+      },
       "ModelInfo": {
         "properties": {
           "efforts": {
@@ -1042,6 +1135,10 @@
       },
       "ProviderInfo": {
         "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
           "default_model": {
             "anyOf": [
               {
@@ -1054,11 +1151,9 @@
             "title": "Default Model"
           },
           "id": {
-            "enum": [
-              "claude",
-              "codex",
-              "agy"
-            ],
+            "maxLength": 32,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
             "title": "Id",
             "type": "string"
           },
@@ -1079,11 +1174,29 @@
               }
             ],
             "title": "Models"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "supports_default_model": {
+            "title": "Supports Default Model",
+            "type": "boolean"
           }
         },
         "required": [
           "id",
           "label",
+          "available",
+          "reason",
+          "supports_default_model",
           "models"
         ],
         "title": "ProviderInfo",
@@ -1274,6 +1387,54 @@
         "title": "RestoreStatusResponse",
         "type": "object"
       },
+      "ReviewAnswersGateWrite": {
+        "description": "Confirmed grading verdict submission recorded during a page run.",
+        "properties": {
+          "call_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Call Id"
+          },
+          "execution_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Id"
+          },
+          "recorded": {
+            "items": {},
+            "title": "Recorded",
+            "type": "array"
+          },
+          "recorded_count": {
+            "title": "Recorded Count",
+            "type": "integer"
+          },
+          "tool": {
+            "const": "review_answers",
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "recorded_count",
+          "recorded"
+        ],
+        "title": "ReviewAnswersGateWrite",
+        "type": "object"
+      },
       "RevokeAllResponse": {
         "description": "Revoked device count returned by POST /api/remote/revoke-all.",
         "properties": {
@@ -1347,11 +1508,9 @@
             "title": "Model"
           },
           "provider": {
-            "enum": [
-              "claude",
-              "codex",
-              "agy"
-            ],
+            "maxLength": 32,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
             "title": "Provider",
             "type": "string"
           }
@@ -1376,6 +1535,10 @@
             ],
             "title": "Active Tool"
           },
+          "attempt_id": {
+            "title": "Attempt Id",
+            "type": "string"
+          },
           "error": {
             "anyOf": [
               {
@@ -1386,9 +1549,47 @@
               }
             ]
           },
+          "gate_writes": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "review_answers": "#/components/schemas/ReviewAnswersGateWrite",
+                  "submit_questions": "#/components/schemas/SubmitQuestionsGateWrite",
+                  "submit_tree": "#/components/schemas/SubmitTreeGateWrite"
+                },
+                "propertyName": "tool"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/SubmitTreeGateWrite"
+                },
+                {
+                  "$ref": "#/components/schemas/SubmitQuestionsGateWrite"
+                },
+                {
+                  "$ref": "#/components/schemas/ReviewAnswersGateWrite"
+                }
+              ]
+            },
+            "title": "Gate Writes",
+            "type": "array"
+          },
+          "host_outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "title": "Id",
             "type": "integer"
+          },
+          "isolation_result": {
+            "$ref": "#/components/schemas/IsolationResult"
           },
           "kind": {
             "enum": [
@@ -1494,6 +1695,7 @@
         },
         "required": [
           "id",
+          "attempt_id",
           "kind",
           "subject",
           "topic_id",
@@ -1506,6 +1708,9 @@
           "steps",
           "summary",
           "error",
+          "host_outcome",
+          "isolation_result",
+          "gate_writes",
           "started_at"
         ],
         "title": "RunSnapshot",
@@ -1772,6 +1977,101 @@
           "id"
         ],
         "title": "SubmitAttemptResponse",
+        "type": "object"
+      },
+      "SubmitQuestionsGateWrite": {
+        "description": "Confirmed question batch submission recorded during a page run.",
+        "properties": {
+          "accepted": {
+            "items": {},
+            "title": "Accepted",
+            "type": "array"
+          },
+          "accepted_count": {
+            "title": "Accepted Count",
+            "type": "integer"
+          },
+          "call_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Call Id"
+          },
+          "execution_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Id"
+          },
+          "rejected_count": {
+            "title": "Rejected Count",
+            "type": "integer"
+          },
+          "tool": {
+            "const": "submit_questions",
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "accepted_count",
+          "rejected_count",
+          "accepted"
+        ],
+        "title": "SubmitQuestionsGateWrite",
+        "type": "object"
+      },
+      "SubmitTreeGateWrite": {
+        "description": "Confirmed topic tree submission recorded during a page run.",
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "call_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Call Id"
+          },
+          "execution_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Id"
+          },
+          "tool": {
+            "const": "submit_tree",
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "accepted"
+        ],
+        "title": "SubmitTreeGateWrite",
         "type": "object"
       },
       "SubmittedChoiceAnswer": {
@@ -4109,10 +4409,14 @@
                     "type": "string"
                   },
                   "selection": {
-                    "$ref": "#/components/schemas/RunSelection",
-                    "default": {
-                      "provider": "claude"
-                    }
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/RunSelection"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "topic_id": {
                     "anyOf": [

@@ -694,6 +694,10 @@ def test_runs_reports_availability_and_no_run(client, seeded, fake_acp, monkeypa
     available = client.get("/api/runs").json()
     providers = available.pop("providers")
     assert [provider["id"] for provider in providers] == ["claude", "codex", "agy"]
+    for provider in providers:
+        assert provider["available"] is True
+        assert provider["reason"] is None
+        assert provider["supports_default_model"] is True
     by_id = {provider["id"]: provider for provider in providers}
     assert {"id": "sonnet", "label": "Sonnet", "efforts": ["low", "medium", "high"]} in (
         by_id["claude"]["models"]
@@ -710,9 +714,19 @@ def test_runs_reports_availability_and_no_run(client, seeded, fake_acp, monkeypa
         "recent": [],
     }
     monkeypatch.setenv("PATH", "/nonexistent")
-    assert client.get("/api/runs").json() == {
+    unavailable = client.get("/api/runs").json()
+    unavail_providers = unavailable.pop("providers")
+    assert [provider["id"] for provider in unavail_providers] == ["claude", "codex", "agy"]
+    assert all(
+        provider["available"] is False
+        and provider["reason"] == "no_host"
+        and provider["supports_default_model"] is True
+        and provider["models"] is None
+        and provider["default_model"] is None
+        for provider in unavail_providers
+    )
+    assert unavailable == {
         "available": False,
-        "providers": [],
         "reason": "no_host",
         "target": runs.TARGET_QUESTIONS,
         "run": None,
@@ -742,7 +756,14 @@ def test_runs_from_the_page_or_curl_are_answered(client, seeded, fake_acp, heade
 @pytest.mark.parametrize(
     ("selection", "status", "reason"),
     [
-        ({"provider": "custom"}, 400, "invalid_body"),
+        ({"provider": "custom"}, 503, "provider_unavailable"),
+        ({"provider": "BadId"}, 400, "invalid_body"),
+        ({"provider": "-bad"}, 400, "invalid_body"),
+        ({"provider": "__proto__"}, 400, "invalid_body"),
+        ({"provider": "a" * 33}, 400, "invalid_body"),
+        ({"provider": "claude\n"}, 400, "invalid_body"),
+        ({"provider": ""}, 400, "invalid_body"),
+        ({"provider": "claude", "extra": 1}, 400, "invalid_body"),
         ({"provider": "claude", "model": "/tmp/model"}, 400, "invalid_selection"),
         ({"provider": "claude", "model": "sonnet", "effort": "ultra"}, 400, "invalid_selection"),
         ({"provider": "agy", "model": "/tmp/model"}, 400, "invalid_selection"),
@@ -1613,3 +1634,109 @@ def test_activity_route_reads_the_log(client, seeded):
 def test_activity_route_without_a_log_is_empty_and_creates_none(client, home):
     assert client.get("/api/activity").json() == {"hosts": [], "indexing": [], "recent": []}
     assert not (home / "activity.db").exists()
+
+
+def test_runs_fourth_fixture_omitted_selection_fallback_and_settlement_fields(
+    client, seeded, fake_acp, monkeypatch, tmp_path
+):
+    from groundly.web import acp_driver
+    from groundly.web import app as web_app
+    from groundly.web.schemas import ProviderInfo, RunSnapshot
+    from tests.web import fake_acp as fake_acp_helpers
+
+    body = (fake_acp.bin_dir / "agy").resolve().read_text(encoding="utf-8")
+    _link, _real, cli_meta = fake_acp_helpers.install_bundle_binary(
+        fake_acp.root,
+        fake_acp.bin_dir,
+        cli_name="fourth-cli",
+        bundle_id="dev.groundly.test.fourth",
+        body=body,
+    )
+    fourth = fake_acp_helpers.qualify_profile(
+        acp_driver.AcpProfile(
+            id="fourth-fixture",
+            label="Fourth Fixture",
+            cli_name="fourth-cli",
+            adapter_bin=None,
+            adapter_package=None,
+            cli_args=(),
+            target_mode="default",
+            skill_delivery="prompt_prefix",
+            supports_default_model=True,
+        ),
+        host_cli=cli_meta,
+    )
+    existing = fake_acp_helpers.baseline_profiles()
+    # Put fourth-fixture FIRST and leave codex unavailable by unlinking its binary.
+    (fake_acp.bin_dir / "codex").unlink()
+    fake_acp_helpers.apply_test_profiles(monkeypatch, (fourth, *existing))
+
+    runs_payload = client.get("/api/runs").json()
+    assert runs_payload["available"] is True
+    assert runs_payload["reason"] is None
+    assert [p["id"] for p in runs_payload["providers"]] == [
+        "fourth-fixture",
+        "claude",
+        "codex",
+        "agy",
+    ]
+    by_id = {p["id"]: p for p in runs_payload["providers"]}
+    assert by_id["fourth-fixture"]["available"] is True
+    assert by_id["fourth-fixture"]["supports_default_model"] is True
+    assert by_id["codex"]["available"] is False
+    assert by_id["codex"]["reason"] == "no_host"
+
+    # Strict validation rejects explicit null selection or extra top-level fields.
+    for bad in ({"kind": "grade", "selection": None}, {"kind": "grade", "extra": "nope"}):
+        bad_res = _runs_post(client, bad)
+        assert (bad_res.status_code, bad_res.json()["error"]) == (400, "invalid_body")
+
+    # Omitted selection falls back to the first registered profile (fourth-fixture), never "claude".
+    fake_acp.script(
+        [
+            tool_call("q1", "mcp__groundly_page__submit_questions", {"questions": [{}]}),
+            tool_done("q1", {"accepted": [{"index": 0, "id": 11}], "rejected": []}),
+            message("Stored 1."),
+        ]
+    )
+    leaf = _leaf(client)
+    started = _runs_post(client, {"kind": "write", "topic_id": leaf})
+    assert started.status_code == 202
+    started_json = started.json()
+    assert started_json["selection"]["provider"] == "fourth-fixture"
+    assert isinstance(started_json["attempt_id"], str) and started_json["attempt_id"]
+    RunSnapshot.model_validate(started_json)
+
+    settled = wait_until_ended(_run_view(client))
+    snap = RunSnapshot.model_validate(settled)
+    assert snap.attempt_id == started_json["attempt_id"]
+    assert snap.host_outcome is not None and snap.host_outcome.status == "completed"
+    assert snap.isolation_result.status == "clean"
+    assert snap.isolation_result.denied == []
+    assert snap.isolation_result.unasked == []
+    assert len(snap.gate_writes) == 1
+    assert snap.gate_writes[0].tool == "submit_questions"
+
+    # Top-level available equals any(p.available for p in providers).
+    monkeypatch.setattr(
+        web_app,
+        "discover_providers",
+        lambda: (
+            [
+                ProviderInfo(
+                    id="fourth-fixture",
+                    label="Fourth Fixture",
+                    available=False,
+                    reason="incompatible_host",
+                    supports_default_model=False,
+                    models=None,
+                    default_model=None,
+                )
+            ],
+            None,
+        ),
+    )
+    all_offline = client.get("/api/runs").json()
+    assert all_offline["available"] is False
+    assert all_offline["providers"][0]["available"] is False
+    assert all_offline["providers"][0]["supports_default_model"] is False

@@ -47,6 +47,7 @@ function makeSnapshot(overrides: Partial<RunSnapshot> = {}): RunSnapshot {
     selection: { provider: "claude" },
     map_written: false,
     id: 1,
+    attempt_id: "attempt-1",
     kind: "write",
     subject: "PDSS",
     topic_id: 7,
@@ -58,6 +59,9 @@ function makeSnapshot(overrides: Partial<RunSnapshot> = {}): RunSnapshot {
     steps: [],
     summary: null,
     error: null,
+    host_outcome: null,
+    isolation_result: { status: "pending", denied: [], unasked: [] },
+    gate_writes: [],
     started_at: "2026-11-24T10:00:00+00:00",
     ...overrides,
   };

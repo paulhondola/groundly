@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Bot, Check, ChevronDown } from "@lucide/svelte";
   import { Popover } from "bits-ui";
-  import type { RunKind, RunSelection } from "../api/client";
+  import type { RunKind } from "../api/client";
   import { providerLabel, runSelection, selectionLabel } from "../run-selection.svelte";
   import { runStore } from "../run.svelte";
   import EffortSlider from "./EffortSlider.svelte";
@@ -33,22 +33,50 @@
     return n + suffix;
   }
 
+  const UNAVAILABLE_REASONS = new Map<string, string>([
+    ["no_host", "Not installed on this machine"],
+    ["incompatible_host", "Incompatible host or adapter"],
+    ["unsupported_platform", "Unsupported platform (needs macOS or Linux)"],
+    ["provider_unavailable", "Unavailable on this machine"],
+  ]);
+
+  function unavailableReason(reason: string | null | undefined): string {
+    if (!reason) return "Unavailable";
+    return UNAVAILABLE_REASONS.get(reason) ?? reason;
+  }
+
   const selection = $derived(runSelection.current);
   const provider = $derived(runStore.providers.find((item) => item.id === selection?.provider));
+  const providerAvailable = $derived(provider?.available === true);
+  const unavailableProviders = $derived(runStore.providers.filter((entry) => !entry.available));
   const model = $derived(provider?.models?.find((item) => item.id === selection?.model));
   const defaultModel = $derived(
-    provider?.models?.find((item) => item.id === provider?.default_model),
+    provider?.supports_default_model
+      ? provider?.models?.find((item) => item.id === provider?.default_model)
+      : undefined,
   );
   const efforts = $derived((selection?.model ? model : defaultModel)?.efforts ?? []);
   const effortLevel = $derived(
     selection?.effort ? Math.ceil(((efforts.indexOf(selection.effort) + 1) / efforts.length) * 4) : 0,
   );
   const problem = $derived(runSelection.issue(runStore.providers));
-  const problemText: Record<string, string> = {
-    provider_unavailable: "The selected provider is unavailable. Choose another provider to run.",
-    catalog_unavailable: "Model options could not be loaded. Refresh the list or choose provider defaults.",
-    invalid_selection: "The saved model or effort is unavailable. Choose a supported setting.",
-  };
+  const problemMessage = $derived.by(() => {
+    if (!problem) return null;
+    if (problem === "provider_unavailable") {
+      return "The selected provider is unavailable. Choose another provider to run.";
+    }
+    if (problem === "catalog_unavailable") {
+      return provider?.supports_default_model === false
+        ? "Model options could not be loaded. Refresh the list to choose a model."
+        : "Model options could not be loaded. Refresh the list or choose provider defaults.";
+    }
+    if (problem === "invalid_selection") {
+      return selection?.model === null && provider && !provider.supports_default_model
+        ? "Choose a supported model for this provider."
+        : "The saved model or effort is unavailable. Choose a supported setting.";
+    }
+    return null;
+  });
   const needsChoice = new Set([
     "no_host", "incompatible_host", "provider_unavailable", "catalog_unavailable", "invalid_selection",
   ]);
@@ -56,19 +84,34 @@
 
   function setOpen(next: boolean) {
     open = next;
-    if (next && !selection && runStore.providers[0]) {
-      runSelection.selectProvider(runStore.providers[0].id);
+    if (next && !selection) {
+      const firstAvailable = runStore.providers.find((entry) => entry.available);
+      if (firstAvailable) {
+        runSelection.selectProvider(firstAvailable.id);
+      }
     }
     if (!next) pending = false;
   }
 
   function moveFocus(event: KeyboardEvent) {
-    const directions: Record<string, number> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 };
-    const direction = directions[event.key];
-    if (!direction || !(event.currentTarget instanceof HTMLButtonElement)) return;
+    if (!(event.currentTarget instanceof HTMLButtonElement)) return;
     const options = Array.from(
-      event.currentTarget.parentElement?.querySelectorAll("button") ?? [],
+      event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [],
     );
+    if (options.length === 0) return;
+    if (event.key === "Home") {
+      event.preventDefault();
+      options[0]?.focus();
+      return;
+    }
+    if (event.key === "End") {
+      event.preventDefault();
+      options[options.length - 1]?.focus();
+      return;
+    }
+    const directions: Record<string, number> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 };
+    const direction = Object.hasOwn(directions, event.key) ? directions[event.key] : 0;
+    if (!direction) return;
     const index = options.indexOf(event.currentTarget);
     if (index < 0) return;
     event.preventDefault();
@@ -144,41 +187,54 @@
             <p class="text-xs break-words text-muted-foreground">{scopeLabel ?? subject}</p>
           </div>
         {/if}
-        {#if runStore.providers.length > 1 || (selection && !provider)}
-          <div class="flex gap-1 rounded-[10px] bg-muted p-1" role="group" aria-label="Providers">
+        {#if runStore.providers.length > 1 || unavailableProviders.length > 0 || (selection && !provider)}
+          <div class="flex flex-wrap gap-1 rounded-[10px] bg-muted p-1" role="group" aria-label="Providers">
             {#each runStore.providers as entry (entry.id)}
               <button
                 type="button"
-                class="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg text-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm"
+                class="flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 text-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45 aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm"
+                disabled={!entry.available}
                 aria-pressed={selection?.provider === entry.id}
-                onclick={() => runSelection.selectProvider(entry.id)}
+                title={!entry.available ? unavailableReason(entry.reason) : undefined}
+                onclick={() => {
+                  if (entry.available) runSelection.selectProvider(entry.id);
+                }}
                 onkeydown={moveFocus}
               >
-                <ProviderMark provider={entry.id} size={14} />{entry.label}
+                <ProviderMark provider={entry.id} size={14} /><span class="truncate">{providerLabel(entry.id, entry)}</span>
               </button>
             {/each}
           </div>
         {:else if provider}
           <div class="flex items-center gap-2 px-3 py-1.5 text-sm">
-            <ProviderMark provider={provider.id} size={14} />{provider.label}
+            <ProviderMark provider={provider.id} size={14} />{providerLabel(provider.id, provider)}
           </div>
+        {/if}
+        {#if unavailableProviders.length > 0}
+          <ul class="mt-1 space-y-0.5 px-3 py-1 text-xs text-muted-foreground" aria-label="Unavailable providers">
+            {#each unavailableProviders as entry (entry.id)}
+              <li>{providerLabel(entry.id, entry)}: {unavailableReason(entry.reason)}</li>
+            {/each}
+          </ul>
         {/if}
         {#if selection && !provider}
           <p class="px-3 pt-2 text-xs text-muted-foreground">
             {providerLabel(selection.provider)} isn't available on this machine.
           </p>
         {/if}
-        {#if provider}
+        {#if provider && providerAvailable}
           <div class="mt-1 max-h-[min(14rem,40vh)] overflow-y-auto" role="group" aria-label="Models">
-            <button type="button" class={rowClass} aria-pressed={selection?.model === null}
-              onclick={() => runSelection.selectModel(null, defaultModel?.efforts ?? [])} onkeydown={moveFocus}>
-              Provider default
-              {#if selection?.model === null}<Check size={15} aria-hidden="true" />{/if}
-            </button>
+            {#if provider.supports_default_model}
+              <button type="button" class={rowClass} aria-pressed={selection?.model === null}
+                onclick={() => runSelection.selectModel(null, defaultModel?.efforts ?? [])} onkeydown={moveFocus}>
+                Provider default
+                {#if selection?.model === null}<Check size={15} aria-hidden="true" />{/if}
+              </button>
+            {/if}
             {#each provider.models ?? [] as entry (entry.id)}
               <button type="button" class={rowClass} aria-pressed={selection?.model === entry.id}
                 onclick={() => runSelection.selectModel(entry.id, entry.efforts)} onkeydown={moveFocus}>
-                {entry.label}
+                {entry.label?.trim() || entry.id}
                 {#if selection?.model === entry.id}<Check size={15} aria-hidden="true" />{/if}
               </button>
             {/each}
@@ -196,8 +252,8 @@
             </div>
           {/if}
         {/if}
-        {#if problem && problemText[problem]}
-          <p class="px-3 py-2 text-xs text-muted-foreground" role="status">{problemText[problem]}</p>
+        {#if problemMessage}
+          <p class="px-3 py-2 text-xs text-muted-foreground" role="status">{problemMessage}</p>
           {#if problem === "catalog_unavailable"}
             <Button size="sm" variant="ghost" onclick={() => void runStore.attach()}>Refresh models</Button>
           {/if}

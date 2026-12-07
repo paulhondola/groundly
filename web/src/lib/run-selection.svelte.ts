@@ -1,41 +1,57 @@
 import type { ProviderInfo, RunSelection } from "./api/client";
 
 const STORAGE_KEY = "groundly-run-selection";
-const PROVIDER_LABELS = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" } as const;
+const PROVIDER_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const KNOWN_LABELS = new Map<string, string>([
+  ["claude", "Claude Code"],
+  ["codex", "Codex"],
+  ["agy", "Antigravity"],
+]);
 type Provider = RunSelection["provider"];
 type Selection = Required<RunSelection>;
-type Preferences = { active: Provider | null; byProvider: Partial<Record<Provider, Selection>> };
+type Preferences = { active: Provider | null; byProvider: Map<Provider, Selection> };
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
 
-const isProvider = (id: unknown): id is Provider =>
-  id === "claude" || id === "codex" || id === "agy";
+export const isProviderId = (id: unknown): id is Provider =>
+  typeof id === "string" && PROVIDER_ID_RE.test(id);
 
 function readPreferences(storage: Storage | undefined): Preferences {
-  const preferences: Preferences = { active: null, byProvider: {} };
+  const preferences: Preferences = { active: null, byProvider: new Map() };
   try {
     const raw = storage?.getItem(STORAGE_KEY);
     if (!raw) return preferences;
     const stored: unknown = JSON.parse(raw);
-    if (!stored || typeof stored !== "object" || !("version" in stored) || stored.version !== 1) {
+    if (
+      !stored ||
+      typeof stored !== "object" ||
+      Array.isArray(stored) ||
+      !Object.hasOwn(stored, "version") ||
+      (stored as { version?: unknown }).version !== 1
+    ) {
       return preferences;
     }
-    if ("byProvider" in stored && stored.byProvider && typeof stored.byProvider === "object") {
-      const entries = stored.byProvider as Record<string, unknown>;
-      for (const id of Object.keys(PROVIDER_LABELS).filter(isProvider)) {
-        const pair = entries[id];
-        if (!pair || typeof pair !== "object" || !("model" in pair) || !("effort" in pair))
-          continue;
-        const { model, effort } = pair;
-        if (
-          (model === null || typeof model === "string") &&
-          (effort === null || typeof effort === "string")
-        ) {
-          preferences.byProvider[id] = { provider: id, model, effort };
+    if (Object.hasOwn(stored, "byProvider")) {
+      const rawByProvider = (stored as { byProvider?: unknown }).byProvider;
+      if (rawByProvider && typeof rawByProvider === "object" && !Array.isArray(rawByProvider)) {
+        for (const [id, pair] of Object.entries(rawByProvider)) {
+          if (!isProviderId(id)) continue;
+          if (!pair || typeof pair !== "object" || Array.isArray(pair)) continue;
+          if (!Object.hasOwn(pair, "model") || !Object.hasOwn(pair, "effort")) continue;
+          const { model, effort } = pair as { model: unknown; effort: unknown };
+          if (
+            (model === null || typeof model === "string") &&
+            (effort === null || typeof effort === "string")
+          ) {
+            preferences.byProvider.set(id, { provider: id, model, effort });
+          }
         }
       }
     }
-    if ("active" in stored && isProvider(stored.active) && preferences.byProvider[stored.active]) {
-      preferences.active = stored.active;
+    if (Object.hasOwn(stored, "active")) {
+      const active = (stored as { active?: unknown }).active;
+      if (isProviderId(active) && preferences.byProvider.has(active)) {
+        preferences.active = active;
+      }
     }
   } catch {
     // The current page can still use an agent when storage is blocked or corrupted.
@@ -43,15 +59,22 @@ function readPreferences(storage: Storage | undefined): Preferences {
   return preferences;
 }
 
-export const providerLabel = (id: Provider): string => PROVIDER_LABELS[id];
+export function providerLabel(id: string, provider?: ProviderInfo): string {
+  const discovered = provider?.label?.trim();
+  if (discovered) return discovered;
+  const known = KNOWN_LABELS.get(id);
+  if (known) return known;
+  return isProviderId(id) ? id : "Unknown provider";
+}
+
 export const effortLabel = (effort: string | null | undefined): string =>
   effort ? effort.charAt(0).toUpperCase() + effort.slice(1) : "Default";
 
 export function selectionLabel(selection: RunSelection, provider?: ProviderInfo): string {
   const model = provider?.models?.find((entry) => entry.id === selection.model);
   return [
-    provider?.label ?? providerLabel(selection.provider),
-    model?.label ?? selection.model ?? "Provider default",
+    providerLabel(selection.provider, provider),
+    model?.label?.trim() || (selection.model ? selection.model : "Provider default"),
     effortLabel(selection.effort),
   ].join(" · ");
 }
@@ -60,12 +83,13 @@ export function createRunSelectionStore(storage?: Storage) {
   const saved = readPreferences(storage);
   let configured = $state(saved.active !== null);
   let current = $state<Selection | null>(
-    saved.active ? (saved.byProvider[saved.active] ?? null) : null,
+    saved.active ? (saved.byProvider.get(saved.active) ?? null) : null,
   );
 
   function selectProvider(provider: Provider) {
+    if (!isProviderId(provider)) return;
     if (current?.provider !== provider) {
-      current = saved.byProvider[provider] ?? { provider, model: null, effort: null };
+      current = saved.byProvider.get(provider) ?? { provider, model: null, effort: null };
     }
   }
 
@@ -82,30 +106,48 @@ export function createRunSelectionStore(storage?: Storage) {
 
   function issue(providers: readonly ProviderInfo[]): string | null {
     if (!current) return "choose_provider";
+    if (!isProviderId(current.provider)) return "provider_unavailable";
     const provider = providers.find((entry) => entry.id === current?.provider);
-    if (!provider) return "provider_unavailable";
-    if (current.model === null && current.effort === null) return null;
+    if (!provider || !provider.available) return "provider_unavailable";
+    if (current.model === null && current.effort === null) {
+      if (provider.supports_default_model) return null;
+      return provider.models === null ? "catalog_unavailable" : "invalid_selection";
+    }
     if (provider.models === null) return "catalog_unavailable";
-    const model = provider.models.find(
-      (entry) => entry.id === (current?.model ?? provider.default_model),
-    );
+    if (current.model === null && !provider.supports_default_model) return "invalid_selection";
+    const targetModelId = current.model ?? provider.default_model;
+    if (!targetModelId) return "invalid_selection";
+    const model = provider.models.find((entry) => entry.id === targetModelId);
     return !model || (current.effort !== null && !model.efforts.includes(current.effort))
       ? "invalid_selection"
       : null;
   }
 
   function rememberLaunch(selection: RunSelection) {
-    const accepted = {
+    if (!isProviderId(selection.provider)) return;
+    const accepted: Selection = {
       provider: selection.provider,
       model: selection.model ?? null,
       effort: selection.effort ?? null,
     };
     saved.active = accepted.provider;
-    saved.byProvider[accepted.provider] = accepted;
+    saved.byProvider.set(accepted.provider, accepted);
     current ??= accepted;
     configured = true;
     try {
-      storage?.setItem(STORAGE_KEY, JSON.stringify({ version: 1, ...saved }));
+      const serializedByProvider = Object.create(null) as Record<string, Selection>;
+      for (const [id, value] of saved.byProvider.entries()) {
+        Object.defineProperty(serializedByProvider, id, {
+          value,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
+      }
+      storage?.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ version: 1, active: saved.active, byProvider: serializedByProvider }),
+      );
     } catch {
       // The preference remains available in this tab.
     }

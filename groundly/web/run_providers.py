@@ -47,35 +47,67 @@ def driver_lookup(drivers: Sequence[AgentDriver]) -> dict[str, AgentDriver]:
 DRIVERS: tuple[AgentDriver, ...] = build_drivers(ACP_PROFILES)
 
 
-def _probe_driver(driver: AgentDriver, path_env: str) -> tuple[ProviderInfo | None, str | None]:
+def default_selection(drivers: Sequence[AgentDriver] | None = None) -> RunSelection | None:
+    """Return the fallback selection targeting the first registered profile, if any."""
+    active = tuple(driver_lookup(DRIVERS if drivers is None else drivers).values())
+    if active:
+        return RunSelection(provider=active[0].id)
+    if drivers is None and ACP_PROFILES:
+        return RunSelection(provider=ACP_PROFILES[0].id)
+    return None
+
+
+def _unavailable_info(driver: AgentDriver, reason: str) -> ProviderInfo:
+    profile = getattr(driver, "profile", None)
+    supports_default = (
+        bool(profile.supports_default_model) if isinstance(profile, AcpProfile) else False
+    )
+    return ProviderInfo(
+        id=driver.id,
+        label=driver.label,
+        available=False,
+        reason=reason,
+        supports_default_model=supports_default,
+        models=None,
+        default_model=None,
+    )
+
+
+def _probe_driver(driver: AgentDriver, path_env: str) -> ProviderInfo:
     try:
-        return driver.discover(path_env), None
+        info = driver.discover(path_env)
     except RunError as exc:
-        return None, exc.reason
+        return _unavailable_info(driver, exc.reason)
+    if info.id != driver.id:
+        return _unavailable_info(driver, "incompatible_host")
+    return info
 
 
 def discover_providers(
     drivers: Sequence[AgentDriver] | None = None,
 ) -> tuple[list[ProviderInfo], str | None]:
-    """Probe all registered drivers concurrently, refreshing login-shell PATH once if none resolve."""
+    """Probe all registered drivers concurrently and return all profiles in registry order."""
     active_drivers = tuple(driver_lookup(DRIVERS if drivers is None else drivers).values())
-    if sys.platform not in {"darwin", "linux"}:
-        return [], "unsupported_platform"
     if not active_drivers:
         return [], "no_host"
+    if sys.platform not in {"darwin", "linux"}:
+        return (
+            [_unavailable_info(driver, "unsupported_platform") for driver in active_drivers],
+            "unsupported_platform",
+        )
+    providers: list[ProviderInfo] = []
     reason: str | None = None
     for refresh in (False, True):
         path_env = shell_path.agent_path(refresh=refresh)
         with ThreadPoolExecutor(max_workers=len(active_drivers)) as pool:
-            results = list(pool.map(_probe_driver, active_drivers, repeat(path_env)))
-        found = [info for info, _ in results if info is not None]
-        reasons = [err for _, err in results if err is not None]
-        if found:
-            return found, None
+            providers = list(pool.map(_probe_driver, active_drivers, repeat(path_env)))
+        if any(info.available for info in providers):
+            return providers, None
+        reasons = [info.reason for info in providers if info.reason is not None]
         reason = next((r for r in reasons if r != "no_host"), reasons[0] if reasons else None)
         if any(r != "no_host" for r in reasons):
             break
-    return [], reason
+    return providers, reason
 
 
 def resolve_driver(
@@ -100,11 +132,21 @@ def resolve_driver(
             f"{driver.label} catalog id {info.id!r} mismatched {driver.id!r}",
             503,
         )
+    if not info.available:
+        raise RunError(
+            info.reason or "provider_unavailable",
+            f"{driver.label} is unavailable for page runs",
+            503,
+        )
     models = info.models
-    if models is None and (selection.model is not None or selection.effort is not None):
+    if models is None:
+        if selection.model is None and selection.effort is None and info.supports_default_model:
+            return driver, path_env
         raise RunError("catalog_unavailable", f"{driver.label} model options are unavailable", 503)
+    if selection.model is None and not info.supports_default_model:
+        raise RunError("invalid_selection", f"Choose an available {driver.label} model", 400)
     model_id = selection.model if selection.model is not None else info.default_model
-    model = next((entry for entry in models or [] if entry.id == model_id), None)
+    model = next((entry for entry in models if entry.id == model_id), None)
     if selection.model is not None and model is None:
         raise RunError("invalid_selection", f"Choose an available {driver.label} model", 400)
     if selection.effort is not None and (model is None or selection.effort not in model.efforts):

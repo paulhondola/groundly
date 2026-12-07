@@ -48,20 +48,30 @@ def test_python_dash_m_groundly_runs_the_cli():
 
 def test_discover_providers_names_why_no_run_can_start(fake_acp, monkeypatch):
     monkeypatch.setenv("PATH", "/nonexistent")
-    assert run_providers.discover_providers() == ([], "no_host")
+    providers, reason = run_providers.discover_providers()
+    assert reason == "no_host"
+    assert [p.id for p in providers] == ["claude", "codex", "agy"]
+    assert all(not p.available and p.reason == "no_host" for p in providers)
 
     monkeypatch.setattr(sys, "platform", "win32")
-    assert run_providers.discover_providers() == ([], "unsupported_platform")
+    providers, reason = run_providers.discover_providers()
+    assert reason == "unsupported_platform"
+    assert [p.id for p in providers] == ["claude", "codex", "agy"]
+    assert all(not p.available and p.reason == "unsupported_platform" for p in providers)
 
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setenv("PATH", f"{fake_acp.bin_dir}{os.pathsep}/usr/bin")
     fake_acp.configure({"initialize_error": "bad handshake"})
-    assert run_providers.discover_providers() == ([], "incompatible_host")
+    providers, reason = run_providers.discover_providers()
+    assert reason == "incompatible_host"
+    assert [p.id for p in providers] == ["claude", "codex", "agy"]
+    assert all(not p.available and p.reason == "incompatible_host" for p in providers)
 
     fake_acp.configure({})
     providers, reason = run_providers.discover_providers()
     assert reason is None
     assert [p.id for p in providers] == ["claude", "codex", "agy"]
+    assert all(p.available and p.reason is None for p in providers)
 
 
 def test_launch_records_and_passes_the_selected_model_and_effort(fake_acp):
@@ -116,7 +126,9 @@ def test_launch_rechecks_the_executable_and_selection(fake_acp):
 def test_discovery_requires_acp_handshake(fake_acp):
     fake_acp.configure({"initialize_error": "not an ACP agent"})
     providers, reason = run_providers.discover_providers()
-    assert providers == [] and reason == "incompatible_host"
+    assert [p.id for p in providers] == ["claude", "codex", "agy"]
+    assert all(not p.available and p.reason == "incompatible_host" for p in providers)
+    assert reason == "incompatible_host"
 
 
 def test_write_run_is_isolated_and_allows_only_the_write_tools(fake_acp):
@@ -1645,7 +1657,9 @@ def test_missing_adapter_never_runs_npx_during_discovery_or_submit(fake_acp, tmp
 
     providers, reason = run_providers.discover_providers()
     assert reason is None
-    assert [p.id for p in providers] == ["codex", "agy"]
+    assert [p.id for p in providers] == ["claude", "codex", "agy"]
+    assert providers[0].available is False and providers[0].reason == "no_host"
+    assert all(p.available and p.reason is None for p in providers[1:])
     assert not npx_marker.exists()
 
     with pytest.raises(runs.RunError) as resolve_err:

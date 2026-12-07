@@ -53,7 +53,6 @@ SSE_KEEPALIVE_S = 15.0
 QUEUE_MAX = 10  # waiting items; the one working is not counted
 RECENT_MAX = 10
 _STDERR_TAIL = 500
-_DEFAULT_SELECTION = RunSelection(provider="claude")
 
 RunKind = Literal["write", "grade", "map"]
 Resolver = Callable[[RunSelection], tuple[AgentDriver, str]]
@@ -896,15 +895,25 @@ class Runner:
         topic_id: int | None,
         prepare: Callable[[], str],
         *,
-        selection: RunSelection = _DEFAULT_SELECTION,
+        selection: RunSelection | None = None,
     ) -> dict:
         """Start the run now if nothing works or waits, else queue it. `prepare` runs the
         route's checks and builds the prompt; it runs at click and again when a queued item
         reaches the front, so a doomed click is refused straight away."""
         attempt_id = uuid.uuid4().hex
+        resolved_selection = (
+            selection if selection is not None else run_providers.default_selection()
+        )
+        selection_dump = (
+            resolved_selection.model_dump()
+            if resolved_selection is not None
+            else {"provider": None, "model": None, "effort": None}
+        )
         try:
+            if resolved_selection is None:
+                raise RunError("provider_unavailable", "no agent provider is available", 503)
             # Outside the lock: resolving the driver can inspect PATH or probe a CLI.
-            driver, path_env = self._resolve(selection)
+            driver, path_env = self._resolve(resolved_selection)
             prompt = prepare()
             with self._lock:
                 # A click still checking when the page shut down must leave no process behind.
@@ -921,7 +930,7 @@ class Runner:
                             topic_id,
                             prompt,
                             driver,
-                            selection,
+                            resolved_selection,
                             path_env,
                         )
                     finally:
@@ -944,11 +953,13 @@ class Runner:
                     kind,
                     subject,
                     topic_id,
-                    selection.model_dump(),
+                    selection_dump,
                     attempt_id=attempt_id,
                 )
                 self._next_id += 1
-                self._queue.append({"run": run, "prepare": prepare, "selection": selection})
+                self._queue.append(
+                    {"run": run, "prepare": prepare, "selection": resolved_selection}
+                )
                 self._upsert_attempt_locked(run)
                 self._publish_queue_locked()
                 return _copy(run)
@@ -964,7 +975,7 @@ class Runner:
                     kind,
                     subject,
                     topic_id,
-                    selection.model_dump(),
+                    selection_dump,
                     attempt_id=attempt_id,
                 ),
                 "id": None,

@@ -1412,7 +1412,10 @@ def test_unqualified_profiles_and_sentinel_never_start_even_for_catalog_probe(
         AcpDriver(acp_driver.PROFILES["claude"]).discover(acp_harness.path_env)
     assert (claude_disc.value.reason, claude_disc.value.status) == ("incompatible_host", 503)
 
-    assert run_providers.discover_providers() == ([], "incompatible_host")
+    all_providers, all_reason = run_providers.discover_providers()
+    assert all_reason == "incompatible_host"
+    assert [p.id for p in all_providers] == ["claude", "codex", "agy"]
+    assert all(not p.available for p in all_providers)
     with pytest.raises(RunError) as agy_res:
         run_providers.resolve_driver(RunSelection(provider="agy"))
     assert (agy_res.value.reason, agy_res.value.status) == ("incompatible_host", 503)
@@ -1582,7 +1585,8 @@ def test_missing_adapter_never_falls_back_to_npx_during_discovery(acp_harness: F
     acp_harness.install_sentinel("npx", npx_marker)
 
     providers, reason = run_providers.discover_providers()
-    assert providers == []
+    assert [p.id for p in providers] == ["claude", "codex", "agy"]
+    assert all(not p.available and p.reason == "no_host" for p in providers)
     assert reason == "no_host"
     assert not npx_marker.exists()
 
@@ -1810,7 +1814,9 @@ def test_fake_adapter_behind_existing_id_and_fourth_fixture_in_registry(
 
     found_with_fourth, found_reason = run_providers.discover_providers(drivers=drivers_with_fourth)
     assert found_reason is None
-    assert [p.id for p in found_with_fourth] == ["claude", "codex", "agy"]
+    assert [p.id for p in found_with_fourth] == ["claude", "codex", "agy", "fourth-fixture"]
+    assert [p.available for p in found_with_fourth] == [True, True, True, False]
+    assert found_with_fourth[3].reason == "no_host"
 
 
 def test_profile_lacking_isolation_enforcement_is_rejected(acp_harness: FakeAcpHarness):
@@ -2699,3 +2705,153 @@ def test_handshake_option_errors_and_malformed_stdout_on_launch_stop_before_prom
     assert isinstance(launch_done, RunDone) and launch_done.error is not None
     assert launch_done.error[0] == "host_error"
     assert "malformed ACP output" in launch_done.error[1]
+
+
+def test_fourth_fixture_discovery_launch_queue_and_default_model_capability(
+    acp_harness: FakeAcpHarness, monkeypatch: pytest.MonkeyPatch
+):
+    body = f"#!{sys.executable}\n{_FAKE_ACP_SRC}"
+    _link, _real, cli_meta = fake_acp_helpers.install_bundle_binary(
+        acp_harness.root,
+        acp_harness.bin_dir,
+        cli_name="fourth-cli",
+        bundle_id="dev.groundly.test.fourth",
+        body=body,
+    )
+    base_fourth = acp_driver.AcpProfile(
+        id="fourth-fixture",
+        label="Fourth Fixture",
+        cli_name="fourth-cli",
+        adapter_bin=None,
+        adapter_package=None,
+        cli_args=(),
+        target_mode="default",
+        skill_delivery="prompt_prefix",
+        supports_default_model=True,
+    )
+    qualified_fourth = fake_acp_helpers.qualify_profile(base_fourth, host_cli=cli_meta)
+    acp_harness.install("claude", "claude-agent-acp")
+    claude_qualified = next(p for p in fake_acp_helpers.baseline_profiles() if p.id == "claude")
+    # Build qualified registry with fourth-fixture FIRST, then claude, then unqualified codex.
+    claude_meta = acp_harness._installed_meta["claude"]
+    claude_adp_meta = acp_harness._installed_meta["claude-agent-acp"]
+    claude_qualified = fake_acp_helpers.qualify_profile(
+        claude_qualified, host_cli=claude_meta, adapter=claude_adp_meta
+    )
+    codex_unqualified = acp_driver.PROFILES["codex"]
+    fake_acp_helpers.apply_test_profiles(
+        monkeypatch, (qualified_fourth, claude_qualified, codex_unqualified)
+    )
+
+    acp_harness.configure(
+        {
+            "modes": {
+                "currentModeId": "default",
+                "availableModes": [{"id": "default", "name": "Default"}],
+            },
+            "config_options": [
+                {
+                    "type": "select",
+                    "id": "model",
+                    "name": "Model",
+                    "category": "model",
+                    "currentValue": "unconfirmed-default",
+                    "options": [{"value": "f-1", "name": "Fourth 1"}],
+                },
+                {
+                    "type": "select",
+                    "id": "thought_level",
+                    "name": "Thought Level",
+                    "category": "thought_level",
+                    "currentValue": "low",
+                    "options": [{"value": "low", "name": "Low"}],
+                },
+            ],
+        }
+    )
+
+    providers, reason = run_providers.discover_providers()
+    assert reason is None
+    assert [p.id for p in providers] == ["fourth-fixture", "claude", "codex"]
+    assert [p.available for p in providers] == [True, True, False]
+    assert providers[0].supports_default_model is True
+    assert providers[0].default_model is None
+    assert providers[2].reason == "no_host"
+
+    # Unknown default_model rejects explicit effort when model=None, but allows omitted model+effort.
+    with pytest.raises(RunError) as bad_effort:
+        run_providers.resolve_driver(
+            RunSelection(provider="fourth-fixture", model=None, effort="low")
+        )
+    assert (bad_effort.value.reason, bad_effort.value.status) == ("invalid_selection", 400)
+
+    # Queue + launch with omitted selection uses first registered profile (fourth-fixture), then explicit fourth-fixture.
+    runner = Runner()
+    first = runner.submit("write", "PDSS", 1, lambda: "write first")
+    second = runner.submit(
+        "grade",
+        "PDSS",
+        None,
+        lambda: "grade second",
+        selection=RunSelection(provider="fourth-fixture", model="f-1", effort="low"),
+    )
+    assert first["selection"]["provider"] == "fourth-fixture"
+    assert second["selection"]["provider"] == "fourth-fixture"
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        view = runner.view()
+        if view is not None and view["id"] == second["id"] and view["status"] != "running":
+            break
+        time.sleep(0.02)
+    else:
+        raise AssertionError("fourth fixture queue did not settle")
+    assert runner.view()["status"] == "done"
+
+    # Explicit supports_default_model=False is preserved even if host confirms currentValue.
+    strict_base = dataclasses.replace(base_fourth, qualifications=(), supports_default_model=False)
+    strict_fourth = fake_acp_helpers.qualify_profile(strict_base, host_cli=cli_meta)
+    fake_acp_helpers.apply_test_profiles(monkeypatch, (strict_fourth,))
+    with acp_driver._CACHE_LOCK:
+        acp_driver._DISCOVERY_CACHE.clear()
+    acp_harness.configure(
+        {
+            "modes": {
+                "currentModeId": "default",
+                "availableModes": [{"id": "default", "name": "Default"}],
+            },
+            "config_options": [
+                {
+                    "type": "select",
+                    "id": "model",
+                    "name": "Model",
+                    "category": "model",
+                    "currentValue": "f-1",
+                    "options": [{"value": "f-1", "name": "Fourth 1"}],
+                }
+            ],
+        }
+    )
+    strict_providers, strict_reason = run_providers.discover_providers()
+    assert strict_reason is None
+    assert strict_providers[0].default_model == "f-1"
+    assert strict_providers[0].supports_default_model is False
+
+    with pytest.raises(RunError) as omitted_model_err:
+        run_providers.resolve_driver(RunSelection(provider="fourth-fixture", model=None))
+    assert (omitted_model_err.value.reason, omitted_model_err.value.status) == (
+        "invalid_selection",
+        400,
+    )
+    with pytest.raises(RunError) as direct_launch_err:
+        AcpDriver(strict_fourth).launch(acp_harness.spec("fourth-fixture", model=None))
+    assert (direct_launch_err.value.reason, direct_launch_err.value.status) == (
+        "invalid_selection",
+        400,
+    )
+    resolved_drv, _ = run_providers.resolve_driver(
+        RunSelection(provider="fourth-fixture", model="f-1")
+    )
+    assert resolved_drv.id == "fourth-fixture"
+
+    with pytest.raises(ValueError):
+        acp_driver.validate_profile_id("claude\n")

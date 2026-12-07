@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Aperture, Asterisk, Sparkles } from "@lucide/svelte";
+  import { Aperture, Asterisk, Bot, Sparkles } from "@lucide/svelte";
   import type { RunSelection } from "../api/client";
 
   interface Props {
@@ -7,9 +7,12 @@
     size?: number;
   }
 
+  const BUNDLED_MARKS = new Set(["claude", "codex", "agy"]);
+
   let { provider, size = 16 }: Props = $props();
-  // The marks are single-colour black SVGs, inverted in dark mode; a generic glyph stands in until they are installed.
+  // Bundled marks are single-colour black SVGs, inverted in dark mode; new IDs render a generic icon with zero fetch.
   let failed = $state(false);
+  const hasBundledMark = $derived(BUNDLED_MARKS.has(provider));
 
   $effect(() => {
     void provider;
@@ -17,7 +20,9 @@
   });
 </script>
 
-{#if failed}
+{#if !hasBundledMark}
+  <Bot {size} class="shrink-0" aria-hidden="true" />
+{:else if failed}
   {#if provider === "claude"}
     <Asterisk {size} class="shrink-0" aria-hidden="true" />
   {:else if provider === "agy"}

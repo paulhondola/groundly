@@ -65,7 +65,7 @@ _SERVER_PREFIXES = (
 
 _MAX_STATIC_META_BYTES = 1_048_576
 _HASH_CHUNK_BYTES = 65_536
-_PROFILE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+_PROFILE_ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _UNSAFE_MODES = frozenset(
     {
@@ -144,6 +144,7 @@ class AcpProfile:
     qualifications: tuple[HostQualification, ...] = ()
     enforces_isolation: bool = True
     require_target_mode: bool = False
+    supports_default_model: bool = True
 
     def config_fingerprint(self) -> str:
         """Return a deterministic SHA-256 digest of execution and hardening settings."""
@@ -161,6 +162,7 @@ class AcpProfile:
             "unset_env": list(self.unset_env),
             "enforces_isolation": self.enforces_isolation,
             "require_target_mode": self.require_target_mode,
+            "supports_default_model": self.supports_default_model,
         }
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
@@ -642,6 +644,9 @@ def _parse_catalog(
         info=ProviderInfo(
             id=cast(ProviderId, profile.id),
             label=profile.label,
+            available=True,
+            reason=None,
+            supports_default_model=profile.supports_default_model,
             models=models,
             default_model=default_model,
         ),
@@ -1885,6 +1890,8 @@ class AcpDriver:
 
     def launch(self, spec: RunSpec) -> AcpRunHandle:
         self._assert_identity(spec)
+        if spec.selection.model is None and not self.profile.supports_default_model:
+            raise RunError("invalid_selection", f"Choose an available {self.label} model", 400)
         verified, cached = self._resolve_cache(spec.path_env, flow=spec.kind)
         discovered_ids = (
             (cached.model_config_id, cached.effort_config_id)

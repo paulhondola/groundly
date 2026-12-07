@@ -193,3 +193,77 @@ def test_a_backup_dir_with_control_characters_round_trips(home):
     set_key("backup.dir", folder)
     assert load_settings().backup.dir == folder
     assert [p.name for p in home.iterdir()] == ["config.toml"]  # no tmp file left
+
+
+def test_old_config_file_loads_unchanged_without_rewriting_disk(home):
+    legacy = (
+        '[providers.extraction]\nbase_url = "http://legacy"\nmodel = "e"\napi_key = "sk-old"\n'
+        '[providers.generation]\nbase_url = "http://legacy-gen"\nmodel = "g"\n'
+        "[llm]\ntimeout_seconds = 60\n"
+        "[graph]\ncontext_window = 8192\n"
+        "[ingestion]\ntimeout_seconds = 450\nmax_pages = 1500\n"
+        "[retrieval]\ntop_k = 6\ncontext_k = 4\nrerank = false\n"
+    )
+    cfg = home / "config.toml"
+    cfg.write_text(legacy, encoding="utf-8")
+
+    s = load_settings()
+    assert s.ingestion.timeout_seconds == 450
+    assert s.ingestion.max_pages == 1500
+    assert s.ingestion.max_image_pixels == 100_000_000
+    assert s.ingestion.max_file_size_mb is None
+    assert s.retrieval.top_k == 6
+    assert s.retrieval.rerank is False
+    assert s.web.tailscale is False
+    assert s.backup == BackupSettings(dir=None, auto=False)
+    assert cfg.read_text(encoding="utf-8") == legacy
+
+
+def test_ordinary_search_honors_explicit_rerank_false_over_workspace_default(home):
+    from groundly.retrieval.vector import search
+    from tests.conftest import StubEmbedder, seed_course
+
+    seed_course("PDSS")
+    # Default workspace setting enables rerank=True (and explicit config.toml confirms it).
+    assert load_settings().retrieval.rerank is True
+    set_key("retrieval.rerank", "true")
+
+    class FailingReranker:
+        def compute_score(self, pairs):
+            raise AssertionError("reranker must not run when rerank=False")
+
+    hits = search(
+        "PDSS",
+        "deadlock",
+        embedder=StubEmbedder(),
+        reranker=FailingReranker(),
+        rerank=False,
+    )
+    assert hits
+
+    # When workspace disables rerank, explicit rerank=True still runs reranker and rerank=None skips it.
+    set_key("retrieval.rerank", "false")
+    reranked_calls: list[int] = []
+
+    class CountingReranker:
+        def compute_score(self, pairs):
+            reranked_calls.append(len(pairs))
+            return [1.0 for _ in pairs]
+
+    search(
+        "PDSS",
+        "deadlock",
+        embedder=StubEmbedder(),
+        reranker=CountingReranker(),
+        rerank=None,
+    )
+    assert reranked_calls == []
+
+    search(
+        "PDSS",
+        "deadlock",
+        embedder=StubEmbedder(),
+        reranker=CountingReranker(),
+        rerank=True,
+    )
+    assert len(reranked_calls) == 1

@@ -763,7 +763,7 @@ def create_app(
             return _error("forbidden", "run options are read from this page only", 403)
         providers, reason = discover_providers()
         return {
-            "available": reason is None,
+            "available": any(p.available for p in providers),
             "providers": providers,
             "reason": reason,
             "target": runs.TARGET_QUESTIONS,
