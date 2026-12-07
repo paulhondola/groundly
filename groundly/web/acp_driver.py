@@ -27,6 +27,7 @@ from typing import IO, Any, Literal, NoReturn, cast
 
 import acp
 from acp import schema
+from acp.connection import StreamDirection, StreamEvent
 
 from groundly.core.paths import groundly_home
 from groundly.web.driver import (
@@ -609,50 +610,33 @@ def _flatten_select_options(options: Sequence[Any]) -> list[schema.SessionConfig
     return flat
 
 
-def _extract_config_ids(
-    config_options: Sequence[Any] | None,
-) -> tuple[str | None, str | None]:
-    model_id: str | None = None
-    effort_id: str | None = None
-    for opt in config_options or ():
-        if not isinstance(opt, schema.SessionConfigOptionSelect):
-            continue
-        if opt.category == "model" and model_id is None:
-            model_id = opt.id
-        elif opt.category == "thought_level" and effort_id is None:
-            effort_id = opt.id
-    return model_id, effort_id
-
-
 def _parse_catalog(
     profile: AcpProfile,
     config_options: Sequence[Any] | None,
 ) -> _CachedCatalog:
-    model_config_id: str | None = None
-    effort_config_id: str | None = None
-    raw_models: list[schema.SessionConfigSelectOption] = []
-    model_current: str | None = None
-    efforts: list[str] = []
-
-    for opt in config_options or ():
-        if not isinstance(opt, schema.SessionConfigOptionSelect):
-            continue
-        if opt.category == "model":
-            model_config_id = opt.id
-            raw_models = _flatten_select_options(opt.options)
-            model_current = opt.current_value
-        elif opt.category == "thought_level":
-            effort_config_id = opt.id
-            efforts = [item.value for item in _flatten_select_options(opt.options)]
+    model_opt = _find_select_option(config_options, "model", profile.default_model_config_id)
+    effort_opt = _find_select_option(
+        config_options, "thought_level", profile.default_effort_config_id
+    )
+    model_config_id = model_opt.id if model_opt is not None else None
+    effort_config_id = effort_opt.id if effort_opt is not None else None
+    efforts = (
+        [item.value for item in _flatten_select_options(effort_opt.options)]
+        if effort_opt is not None
+        else []
+    )
 
     models: list[ModelInfo] | None = None
     default_model: str | None = None
-    if model_config_id is not None:
+    if model_opt is not None:
+        raw_models = _flatten_select_options(model_opt.options)
         models = [
             ModelInfo(id=item.value, label=item.name, efforts=list(efforts)) for item in raw_models
         ]
-        if model_current is not None and any(m.id == model_current for m in models):
-            default_model = model_current
+        if model_opt.current_value is not None and any(
+            m.id == model_opt.current_value for m in models
+        ):
+            default_model = model_opt.current_value
 
     return _CachedCatalog(
         info=ProviderInfo(
@@ -1116,11 +1100,22 @@ def _build_mcp_server(spec: RunSpec) -> schema.McpServerStdio:
 
 
 def _find_select_option(
-    config_options: Sequence[Any] | None, category: str
+    config_options: Sequence[Any] | None,
+    category: str,
+    *candidate_ids: str | None,
 ) -> schema.SessionConfigOptionSelect | None:
-    for opt in config_options or ():
-        if isinstance(opt, schema.SessionConfigOptionSelect) and opt.category == category:
+    selects = [
+        opt for opt in (config_options or ()) if isinstance(opt, schema.SessionConfigOptionSelect)
+    ]
+    for opt in selects:
+        if opt.category == category:
             return opt
+    for cid in candidate_ids:
+        if not cid:
+            continue
+        for opt in selects:
+            if opt.id == cid:
+                return opt
     return None
 
 
@@ -1173,14 +1168,20 @@ class _AcpClient(_ProbeClient):
         spec: RunSpec,
         emit: Callable[[RunEvent], None],
         on_violation: Callable[[AuditViolation], None] | None = None,
+        *,
+        defer_permission_violation: bool = False,
     ) -> None:
         self._spec = spec
         self._emit = emit
         self._on_violation = on_violation
+        self._defer_permission_violation = defer_permission_violation
         self._channel: Literal["thinking", "text"] | None = None
         self._summary = ""
         self._calls: dict[str, _CallState] = {}
         self._aborted = False
+        self._perm_responses_queued = 0
+        self._perm_responses_flushed = 0
+        self._pending_violation: tuple[int, AuditViolation] | None = None
 
     def summary(self) -> str | None:
         return self._summary or None
@@ -1231,6 +1232,24 @@ class _AcpClient(_ProbeClient):
         if self._on_violation is not None:
             self._on_violation(violation)
 
+    def flush_pending_violation(self) -> None:
+        pending = self._pending_violation
+        if pending is None:
+            return
+        self._pending_violation = None
+        self._flag_violation(pending[1])
+
+    def note_response_sent(self, message: dict[str, Any]) -> None:
+        result = message.get("result")
+        if not isinstance(result, dict) or "outcome" not in result:
+            return
+        self._perm_responses_flushed += 1
+        if (
+            self._pending_violation is not None
+            and self._perm_responses_flushed >= self._pending_violation[0]
+        ):
+            self.flush_pending_violation()
+
     async def request_permission(
         self,
         session_id: str,
@@ -1239,6 +1258,7 @@ class _AcpClient(_ProbeClient):
         **kwargs: Any,
     ) -> schema.RequestPermissionResponse:
         if self._aborted:
+            self._perm_responses_queued += 1
             return schema.RequestPermissionResponse(outcome=schema.DeniedOutcome())
         prev = self._calls.get(tool_call.tool_call_id)
         existing = (prev.groundly_name, prev.display_name) if prev else None
@@ -1248,11 +1268,13 @@ class _AcpClient(_ProbeClient):
         if groundly_name is not None:
             allow = next((o for o in options if o.kind == "allow_once"), None)
             if allow is not None:
+                self._perm_responses_queued += 1
                 return schema.RequestPermissionResponse(
                     outcome=schema.AllowedOutcome(option_id=allow.option_id)
                 )
             allow_any = next((o for o in options if o.kind == "allow_always"), None)
             if allow_any is not None:
+                self._perm_responses_queued += 1
                 return schema.RequestPermissionResponse(
                     outcome=schema.AllowedOutcome(option_id=allow_any.option_id)
                 )
@@ -1260,13 +1282,19 @@ class _AcpClient(_ProbeClient):
                 "ACP agent offered no allow option for Groundly tool %r; cancelling request",
                 display_name,
             )
+            self._perm_responses_queued += 1
             return schema.RequestPermissionResponse(outcome=schema.DeniedOutcome())
 
         logger.warning("Denied permission for non-Groundly tool %r; aborting run", display_name)
         state = prev or _CallState(groundly_name=None, display_name=display_name)
         state.denied_via_permission = True
         self._calls[tool_call.tool_call_id] = state
-        self._flag_violation(AuditViolation(tool=display_name, action="denied"))
+        self._aborted = True
+        self._perm_responses_queued += 1
+        violation = AuditViolation(tool=display_name, action="denied")
+        self._pending_violation = (self._perm_responses_queued, violation)
+        if not self._defer_permission_violation:
+            asyncio.get_running_loop().call_soon(self.flush_pending_violation)
         reject = next(
             (o for o in options if o.kind in ("reject_once", "reject_always")),
             None,
@@ -1416,6 +1444,47 @@ class AcpRunHandle:
             return None, meta, self._spec.prompt
         return None, meta, f"{skill_text}\n\n{self._spec.prompt}"
 
+    async def _apply_select_setting(
+        self,
+        conn: Any,
+        session_id: str,
+        config_options: Sequence[Any] | None,
+        *,
+        setting_name: str,
+        category: str,
+        candidate_ids: tuple[str | None, ...],
+        requested_value: str,
+    ) -> tuple[Sequence[Any] | None, tuple[str, str] | None]:
+        opt = _find_select_option(config_options, category, *candidate_ids)
+        values = (
+            {item.value for item in _flatten_select_options(opt.options)}
+            if opt is not None
+            else set()
+        )
+        if opt is None or requested_value not in values:
+            self._invalidate_cache()
+            return config_options, (
+                "invalid_selection",
+                f"{self._profile.label} does not support {setting_name} {requested_value!r}",
+            )
+        resp = await asyncio.wait_for(
+            conn.set_config_option(
+                config_id=opt.id,
+                session_id=session_id,
+                value=requested_value,
+            ),
+            timeout=HANDSHAKE_TIMEOUT_S,
+        )
+        if resp.config_options and not _verify_applied_option(
+            resp.config_options, opt.id, requested_value
+        ):
+            self._invalidate_cache()
+            return config_options, (
+                "invalid_selection",
+                f"{self._profile.label} did not apply {setting_name} {requested_value!r}",
+            )
+        return (resp.config_options or config_options), None
+
     async def _apply_session_settings(
         self,
         conn: Any,
@@ -1450,66 +1519,45 @@ class AcpRunHandle:
                     timeout=HANDSHAKE_TIMEOUT_S,
                 )
 
-        if self._spec.selection.model is not None:
-            model_opt = _find_select_option(session_resp.config_options, "model")
-            model_values = (
-                {item.value for item in _flatten_select_options(model_opt.options)}
-                if model_opt is not None
-                else set()
+        config_options: Sequence[Any] | None = session_resp.config_options
+        discovered_model_id, discovered_effort_id = self._discovered_ids
+        settings = (
+            (
+                "model",
+                "model",
+                (discovered_model_id, self._profile.default_model_config_id),
+                self._spec.selection.model,
+            ),
+            (
+                "effort",
+                "thought_level",
+                (discovered_effort_id, self._profile.default_effort_config_id),
+                self._spec.selection.effort,
+            ),
+        )
+        for setting_name, category, candidate_ids, requested in settings:
+            if requested is None:
+                continue
+            config_options, err = await self._apply_select_setting(
+                conn,
+                session_id,
+                config_options,
+                setting_name=setting_name,
+                category=category,
+                candidate_ids=candidate_ids,
+                requested_value=requested,
             )
-            if model_opt is None or self._spec.selection.model not in model_values:
-                self._invalidate_cache()
-                return (
-                    "invalid_selection",
-                    f"{self._profile.label} does not support model {self._spec.selection.model!r}",
-                )
-            model_resp = await asyncio.wait_for(
-                conn.set_config_option(
-                    config_id=model_opt.id,
-                    session_id=session_id,
-                    value=self._spec.selection.model,
-                ),
-                timeout=HANDSHAKE_TIMEOUT_S,
-            )
-            if model_resp.config_options and not _verify_applied_option(
-                model_resp.config_options, model_opt.id, self._spec.selection.model
-            ):
-                self._invalidate_cache()
-                return (
-                    "invalid_selection",
-                    f"{self._profile.label} did not apply model {self._spec.selection.model!r}",
-                )
-
-        if self._spec.selection.effort is not None:
-            effort_opt = _find_select_option(session_resp.config_options, "thought_level")
-            effort_values = (
-                {item.value for item in _flatten_select_options(effort_opt.options)}
-                if effort_opt is not None
-                else set()
-            )
-            if effort_opt is None or self._spec.selection.effort not in effort_values:
-                self._invalidate_cache()
-                return (
-                    "invalid_selection",
-                    f"{self._profile.label} does not support effort {self._spec.selection.effort!r}",
-                )
-            effort_resp = await asyncio.wait_for(
-                conn.set_config_option(
-                    config_id=effort_opt.id,
-                    session_id=session_id,
-                    value=self._spec.selection.effort,
-                ),
-                timeout=HANDSHAKE_TIMEOUT_S,
-            )
-            if effort_resp.config_options and not _verify_applied_option(
-                effort_resp.config_options, effort_opt.id, self._spec.selection.effort
-            ):
-                self._invalidate_cache()
-                return (
-                    "invalid_selection",
-                    f"{self._profile.label} did not apply effort {self._spec.selection.effort!r}",
-                )
+            if err is not None:
+                return err
         return None
+
+    def _emit_violation_done(self, violation: AuditViolation) -> None:
+        detail = (
+            f"Denied non-Groundly tool {violation.tool}"
+            if violation.action == "denied"
+            else f"Unasked non-Groundly tool {violation.tool}"
+        )
+        self._emit(RunDone(summary=None, error=("isolation_violation", detail)))
 
     async def _run_async(self) -> None:
         loop = asyncio.get_running_loop()
@@ -1530,7 +1578,20 @@ class AcpRunHandle:
                     aborted_violations.append(violation)
                 loop.call_soon(violation_event.set)
 
-            client = _AcpClient(self._spec, self._emit, on_violation=on_violation)
+            client = _AcpClient(
+                self._spec,
+                self._emit,
+                on_violation=on_violation,
+                defer_permission_violation=True,
+            )
+
+            def on_stream_event(stream_event: StreamEvent) -> None:
+                if stream_event.direction != StreamDirection.OUTGOING:
+                    return
+                msg = stream_event.message
+                if "id" in msg and "method" not in msg:
+                    client.note_response_sent(msg)
+
             env = _build_subprocess_env(self._profile, self._spec.path_env)
             try:
                 proc = await asyncio.create_subprocess_exec(
@@ -1553,6 +1614,7 @@ class AcpRunHandle:
                     client,
                     cast(Any, transport),
                     use_unstable_protocol=True,
+                    observers=[on_stream_event],
                 )
                 with self._lock:
                     self._conn = conn
@@ -1619,26 +1681,22 @@ class AcpRunHandle:
                     return_when=asyncio.FIRST_COMPLETED,
                 )
                 if aborted_violations or violation_task in done:
-                    # Yield one loop turn so Connection flushes permission denial before teardown.
-                    await asyncio.sleep(0)
                     if not prompt_task.done():
                         prompt_task.cancel()
                     with contextlib.suppress(BaseException):
                         await prompt_task
                     with contextlib.suppress(Exception):
                         await asyncio.wait_for(conn.cancel(session_id), timeout=0.5)
-                    v = aborted_violations[0]
-                    detail = (
-                        f"Denied non-Groundly tool {v.tool}"
-                        if v.action == "denied"
-                        else f"Unasked non-Groundly tool {v.tool}"
-                    )
-                    self._emit(RunDone(summary=None, error=("isolation_violation", detail)))
+                    self._emit_violation_done(aborted_violations[0])
                     return
                 violation_task.cancel()
                 with contextlib.suppress(BaseException):
                     await violation_task
                 prompt_resp = prompt_task.result()
+                client.flush_pending_violation()
+                if aborted_violations:
+                    self._emit_violation_done(aborted_violations[0])
+                    return
                 if self._stop_requested or prompt_resp.stop_reason == "cancelled":
                     return
                 if prompt_resp.stop_reason == "refusal":
@@ -1662,6 +1720,10 @@ class AcpRunHandle:
                         detail = f"{detail}: {tail}"
                     self._emit(RunDone(summary=None, error=("host_error", detail)))
             except (ConnectionError, EOFError, asyncio.IncompleteReadError):
+                client.flush_pending_violation()
+                if aborted_violations and not self._stop_requested:
+                    self._emit_violation_done(aborted_violations[0])
+                    return
                 if not self._stop_requested and transport is not None and transport.error:
                     self._emit(
                         RunDone(

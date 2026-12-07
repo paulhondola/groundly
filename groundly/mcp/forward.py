@@ -68,8 +68,13 @@ class ForwardMiddleware(Middleware):
             validate_flow_call(self.flow, self.subject, name, args)
         if name not in FORWARDED_TOOLS:
             return await call_next(context)
-        if self.page_run and name == "submit_tree" and args.get("if_unmapped") is not True:
-            raise ToolError("a page map requires if_unmapped=True")
+        if self.page_run and name == "submit_tree":
+            if self.flow == "map" and "if_unmapped" not in args:
+                args = {**args, "if_unmapped": True}
+                message = context.message.model_copy(update={"arguments": args})
+                context = context.copy(message=message)
+            elif args.get("if_unmapped") is not True:
+                raise ToolError("a page map requires if_unmapped=True")
         info = startfile.read()
         if info is None or info.version != startfile.VERSION:
             return await call_next(context)

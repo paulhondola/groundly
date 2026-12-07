@@ -1,5 +1,6 @@
 """Contract tests for AcpDriver, per-agent profiles, discovery, audit mode, and registry."""
 
+import asyncio
 import dataclasses
 import json
 import os
@@ -2301,3 +2302,400 @@ def test_cross_protocol_execution_id_pairs_only_exact_match(acp_harness: FakeAcp
     assert tool_ends == [
         ToolEnd("tc-1", "submit_questions", {"accepted": [42], "rejected": []}, False)
     ]
+
+
+def test_id_fallback_discovered_ids_and_updated_config_options_on_model_set(
+    acp_harness: FakeAcpHarness,
+):
+    acp_harness.install("codex", "codex-acp")
+    codex_drv = AcpDriver(acp_driver.PROFILES["codex"])
+
+    # 1. Host config options without `category` still resolve by profile default IDs
+    #    (`model` / `reasoning_effort`) during both discover() and launch().
+    acp_harness.configure(
+        {
+            "modes": {
+                "currentModeId": "auto",
+                "availableModes": [
+                    {"id": "auto", "name": "Auto"},
+                    {"id": "read-only", "name": "Read Only"},
+                ],
+            },
+            "config_options": [
+                {
+                    "type": "select",
+                    "id": "model",
+                    "name": "Model",
+                    "currentValue": "gpt-5",
+                    "options": [
+                        {"value": "gpt-5", "name": "GPT 5"},
+                        {"value": "gpt-5-mini", "name": "GPT 5 Mini"},
+                    ],
+                },
+                {
+                    "type": "select",
+                    "id": "reasoning_effort",
+                    "name": "Reasoning Effort",
+                    "currentValue": "medium",
+                    "options": [
+                        {"value": "low", "name": "Low"},
+                        {"value": "high", "name": "High"},
+                    ],
+                },
+            ],
+        }
+    )
+    info = codex_drv.discover(acp_harness.path_env)
+    assert info.default_model == "gpt-5"
+    assert info.models == [
+        ModelInfo(id="gpt-5", label="GPT 5", efforts=["low", "high"]),
+        ModelInfo(id="gpt-5-mini", label="GPT 5 Mini", efforts=["low", "high"]),
+    ]
+
+    acp_harness.log_file.unlink(missing_ok=True)
+    ok_events = list(
+        codex_drv.launch(acp_harness.spec("codex", model="gpt-5", effort="high")).events()
+    )
+    assert isinstance(ok_events[-1], RunDone) and ok_events[-1].error is None
+    assert [
+        (c["config_id"], c["value"]) for c in acp_harness.events_named("set_config_option")
+    ] == [
+        ("model", "gpt-5"),
+        ("reasoning_effort", "high"),
+    ]
+
+    # 2. _discovered_ids resolves an option that had `category` during discover() even if
+    #    launch() omits `category` and uses a non-default ID.
+    acp_harness.log_file.unlink(missing_ok=True)
+    base_codex = acp_driver.PROFILES["codex"]
+    custom_base = dataclasses.replace(
+        base_codex,
+        default_effort_config_id="unused_fallback_effort",
+        qualifications=(),
+    )
+    custom_fp = custom_base.config_fingerprint()
+    custom_profile = dataclasses.replace(
+        custom_base,
+        qualifications=tuple(
+            dataclasses.replace(q, config_fingerprint=custom_fp) for q in base_codex.qualifications
+        ),
+    )
+    custom_drv = AcpDriver(custom_profile)
+    acp_harness.configure(
+        {
+            "modes": {
+                "currentModeId": "read-only",
+                "availableModes": [{"id": "read-only", "name": "Read Only"}],
+            },
+            "config_options": [
+                {
+                    "type": "select",
+                    "id": "model",
+                    "name": "Model",
+                    "category": "model",
+                    "currentValue": "gpt-5",
+                    "options": [{"value": "gpt-5", "name": "GPT 5"}],
+                },
+                {
+                    "type": "select",
+                    "id": "discovered_effort",
+                    "name": "Discovered Effort",
+                    "category": "thought_level",
+                    "currentValue": "low",
+                    "options": [{"value": "high", "name": "High"}],
+                },
+            ],
+        }
+    )
+    custom_drv.discover(acp_harness.path_env)
+    acp_harness.configure(
+        {
+            "modes": {
+                "currentModeId": "read-only",
+                "availableModes": [{"id": "read-only", "name": "Read Only"}],
+            },
+            "config_options": [
+                {
+                    "type": "select",
+                    "id": "model",
+                    "name": "Model",
+                    "currentValue": "gpt-5",
+                    "options": [{"value": "gpt-5", "name": "GPT 5"}],
+                },
+                {
+                    "type": "select",
+                    "id": "discovered_effort",
+                    "name": "Discovered Effort",
+                    "currentValue": "low",
+                    "options": [{"value": "high", "name": "High"}],
+                },
+            ],
+        }
+    )
+    discovered_events = list(
+        custom_drv.launch(acp_harness.spec("codex", model="gpt-5", effort="high")).events()
+    )
+    assert isinstance(discovered_events[-1], RunDone) and discovered_events[-1].error is None
+    assert [(c["config_id"], c["value"]) for c in acp_harness.events_named("set_config_option")][
+        -1
+    ] == ("discovered_effort", "high")
+
+    # 3. Updated config_options returned by set_config_option(model=...) constrain subsequent effort.
+    acp_harness.log_file.unlink(missing_ok=True)
+    acp_harness.configure(
+        {
+            "modes": {
+                "currentModeId": "read-only",
+                "availableModes": [{"id": "read-only", "name": "Read Only"}],
+            },
+            "config_options": [
+                {
+                    "type": "select",
+                    "id": "model",
+                    "name": "Model",
+                    "category": "model",
+                    "currentValue": "gpt-5",
+                    "options": [
+                        {"value": "gpt-5", "name": "GPT 5"},
+                        {"value": "gpt-5-mini", "name": "GPT 5 Mini"},
+                    ],
+                },
+                {
+                    "type": "select",
+                    "id": "reasoning_effort",
+                    "name": "Reasoning Effort",
+                    "currentValue": "low",
+                    "options": [
+                        {"value": "low", "name": "Low"},
+                        {"value": "high", "name": "High"},
+                    ],
+                },
+            ],
+            "set_config_option_response": [
+                {
+                    "type": "select",
+                    "id": "model",
+                    "name": "Model",
+                    "category": "model",
+                    "currentValue": "gpt-5-mini",
+                    "options": [
+                        {"value": "gpt-5", "name": "GPT 5"},
+                        {"value": "gpt-5-mini", "name": "GPT 5 Mini"},
+                    ],
+                },
+                {
+                    "type": "select",
+                    "id": "reasoning_effort",
+                    "name": "Reasoning Effort",
+                    "currentValue": "low",
+                    "options": [{"value": "low", "name": "Low"}],
+                },
+            ],
+        }
+    )
+    constrained_events = list(
+        codex_drv.launch(acp_harness.spec("codex", model="gpt-5-mini", effort="high")).events()
+    )
+    assert not any(isinstance(e, ReadyEvent) for e in constrained_events)
+    assert acp_harness.events_named("prompt") == []
+    assert [
+        (c["config_id"], c["value"]) for c in acp_harness.events_named("set_config_option")
+    ] == [("model", "gpt-5-mini")]
+    done = constrained_events[-1]
+    assert isinstance(done, RunDone) and done.error is not None
+    assert done.error[0] == "invalid_selection"
+
+
+async def test_acp_client_defers_permission_violation_until_after_return(
+    acp_harness: FakeAcpHarness,
+):
+    from acp import schema
+
+    emitted: list[Any] = []
+    client = _AcpClient(acp_harness.spec("codex"), emitted.append)
+    resp = await client.request_permission(
+        "sess-1",
+        schema.ToolCallUpdate(tool_call_id="perm-1", title="Bash"),
+        [schema.PermissionOption(option_id="deny-1", name="Deny", kind="reject_once")],
+    )
+    assert resp == schema.RequestPermissionResponse(
+        outcome=schema.AllowedOutcome(option_id="deny-1")
+    )
+    assert emitted == []
+    await asyncio.sleep(0)
+    assert emitted == [AuditViolation("Bash", "denied")]
+
+
+def test_permission_denial_flushes_response_before_audit_violation_and_runner_teardown(
+    acp_harness: FakeAcpHarness, monkeypatch: pytest.MonkeyPatch
+):
+    acp_harness.install("codex", "codex-acp")
+    acp_harness.configure(
+        {
+            "modes": {
+                "currentModeId": "auto",
+                "availableModes": [
+                    {"id": "auto", "name": "Auto"},
+                    {"id": "read-only", "name": "Read Only"},
+                ],
+            },
+            "steps": [
+                {
+                    "type": "request_permission",
+                    "tool_call": {
+                        "toolCallId": "perm-bash",
+                        "name": "Bash",
+                        "title": "Bash",
+                        "rawInput": {"command": "id"},
+                    },
+                    "options": [
+                        {"optionId": "allow-1", "name": "Allow once", "kind": "allow_once"},
+                        {"optionId": "deny-1", "name": "Reject once", "kind": "reject_once"},
+                    ],
+                },
+                {"type": "hang"},
+            ],
+        }
+    )
+
+    timeline: list[str] = []
+    orig_send = acp_driver._StrictStdioTransport.send
+
+    async def slow_response_send(self: Any, message: dict[str, Any]) -> None:
+        is_perm_resp = (
+            "id" in message
+            and "method" not in message
+            and isinstance(message.get("result"), dict)
+            and "outcome" in message["result"]
+        )
+        if is_perm_resp:
+            assert "violation_emitted" not in timeline
+            assert "stop_called" not in timeline
+            await asyncio.sleep(0.05)
+            assert "violation_emitted" not in timeline
+            assert "stop_called" not in timeline
+        await orig_send(self, message)
+        if is_perm_resp:
+            timeline.append("send_flushed")
+
+    monkeypatch.setattr(acp_driver._StrictStdioTransport, "send", slow_response_send)
+
+    orig_launch = AcpDriver.launch
+
+    def traced_launch(self: AcpDriver, spec: RunSpec):
+        handle = orig_launch(self, spec)
+        orig_events = handle.events
+        orig_stop = handle.stop
+
+        def traced_events():
+            for ev in orig_events():
+                if isinstance(ev, AuditViolation):
+                    timeline.append("violation_emitted")
+                yield ev
+
+        def traced_stop():
+            timeline.append("stop_called")
+            return orig_stop()
+
+        monkeypatch.setattr(handle, "events", traced_events)
+        monkeypatch.setattr(handle, "stop", traced_stop)
+        return handle
+
+    monkeypatch.setattr(AcpDriver, "launch", traced_launch)
+
+    runner = Runner()
+    runner.submit(
+        "write", "PDSS", 1, lambda: "write PDSS", selection=RunSelection(provider="codex")
+    )
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        view = runner.view()
+        if view is not None and view["status"] != "running":
+            break
+        time.sleep(0.02)
+    else:
+        raise AssertionError("run did not settle")
+
+    assert view["status"] == "failed"
+    assert view["error"]["reason"] == "isolation_violation"
+    assert view["isolation_result"] == {"status": "violated", "denied": ["Bash"], "unasked": []}
+    assert timeline.index("send_flushed") < timeline.index("violation_emitted")
+    assert timeline.index("violation_emitted") < timeline.index("stop_called")
+    perm_logs = {
+        entry["tool_call_id"]: entry["response"]["outcome"]
+        for entry in acp_harness.events_named("permission_response")
+    }
+    assert perm_logs["perm-bash"] == {"outcome": "selected", "optionId": "deny-1"}
+
+
+def test_handshake_option_errors_and_malformed_stdout_on_launch_stop_before_prompt(
+    acp_harness: FakeAcpHarness,
+):
+    acp_harness.install("codex", "codex-acp", "agy")
+    codex_drv = AcpDriver(acp_driver.PROFILES["codex"])
+    agy_drv = AcpDriver(acp_driver.PROFILES["agy"])
+
+    # 1. set_session_mode fails with RequestError -> host_error before prompt.
+    acp_harness.configure(
+        {
+            "modes": {
+                "currentModeId": "auto",
+                "availableModes": [
+                    {"id": "auto", "name": "Auto"},
+                    {"id": "read-only", "name": "Read Only"},
+                ],
+            },
+            "set_session_mode_error": "mode switch refused",
+        }
+    )
+    mode_err_events = list(codex_drv.launch(acp_harness.spec("codex")).events())
+    assert not any(isinstance(e, ReadyEvent) for e in mode_err_events)
+    assert acp_harness.events_named("prompt") == []
+    mode_done = mode_err_events[-1]
+    assert isinstance(mode_done, RunDone) and mode_done.error is not None
+    assert mode_done.error[0] == "host_error"
+    assert "mode switch refused" in mode_done.error[1]
+
+    # 2. set_config_option fails with RequestError -> host_error before prompt.
+    acp_harness.log_file.unlink(missing_ok=True)
+    acp_harness.configure(
+        {
+            "modes": {
+                "currentModeId": "read-only",
+                "availableModes": [{"id": "read-only", "name": "Read Only"}],
+            },
+            "config_options": [
+                {
+                    "type": "select",
+                    "id": "model",
+                    "name": "Model",
+                    "category": "model",
+                    "currentValue": "gpt-5",
+                    "options": [{"value": "gpt-5", "name": "GPT 5"}],
+                }
+            ],
+            "set_config_option_error": "model locked",
+        }
+    )
+    cfg_err_events = list(codex_drv.launch(acp_harness.spec("codex", model="gpt-5")).events())
+    assert not any(isinstance(e, ReadyEvent) for e in cfg_err_events)
+    assert acp_harness.events_named("prompt") == []
+    cfg_done = cfg_err_events[-1]
+    assert isinstance(cfg_done, RunDone) and cfg_done.error is not None
+    assert cfg_done.error[0] == "host_error"
+    assert "model locked" in cfg_done.error[1]
+
+    # 3. malformed_stdout_on_launch fails cleanly before prompt for both discover() and launch().
+    acp_harness.log_file.unlink(missing_ok=True)
+    acp_harness.configure({"malformed_stdout_on_launch": "not-json-banner {{{"})
+    with pytest.raises(RunError) as disc_exc:
+        agy_drv.discover(acp_harness.path_env)
+    assert disc_exc.value.reason == "incompatible_host"
+
+    launch_err_events = list(agy_drv.launch(acp_harness.spec("agy")).events())
+    assert not any(isinstance(e, ReadyEvent) for e in launch_err_events)
+    assert acp_harness.events_named("prompt") == []
+    launch_done = launch_err_events[-1]
+    assert isinstance(launch_done, RunDone) and launch_done.error is not None
+    assert launch_done.error[0] == "host_error"
+    assert "malformed ACP output" in launch_done.error[1]

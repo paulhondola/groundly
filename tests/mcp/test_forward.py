@@ -550,3 +550,80 @@ async def test_forward_middleware_enforces_flow_and_subject_even_when_outermost(
     assert reached == []
     ok = await _call(srv, "search", {"subject": "os", "query": "locks"})
     assert not ok.is_error and reached == ["search:os"]
+
+
+async def test_forward_middleware_page_run_map_outermost_ahead_of_page_flow(serve):
+    from groundly.mcp.forward import PAGE_RUN_HEADER
+    from groundly.mcp.page_flow import PageFlowMiddleware
+
+    remote = FastMCP("groundly", version=VERSION)
+    forwarded: list[tuple[str, dict, str | None]] = []
+
+    @remote.tool(name="submit_tree")
+    def remote_submit_tree(subject: str, tree: list[dict], if_unmapped: bool = False) -> dict:
+        hdr = get_http_request().headers.get(PAGE_RUN_HEADER)
+        forwarded.append(("submit_tree", {"subject": subject, "if_unmapped": if_unmapped}, hdr))
+        return {"accepted": True, "from": "start"}
+
+    @remote.tool(name="search")
+    def remote_search(subject: str, query: str) -> list[dict]:
+        forwarded.append(("search", {"subject": subject, "query": query}, None))
+        return [{"from": "start"}]
+
+    @remote.tool(name="submit_questions")
+    def remote_submit_questions(subject: str, topic_id: int, questions: list[dict]) -> dict:
+        forwarded.append(("submit_questions", {"subject": subject}, None))
+        return {"accepted": [], "rejected": []}
+
+    local_calls: list[dict] = []
+
+    def build_scoped() -> FastMCP:
+        srv = FastMCP("groundly")
+
+        @srv.tool(name="submit_tree")
+        def local_submit_tree(subject: str, tree: list[dict], if_unmapped: bool = False) -> dict:
+            local_calls.append({"subject": subject, "if_unmapped": if_unmapped})
+            return {"accepted": True, "from": "local"}
+
+        @srv.tool(name="search")
+        def local_search(subject: str, query: str) -> list[dict]:
+            return [{"from": "local"}]
+
+        @srv.tool(name="submit_questions")
+        def local_submit_questions(subject: str, topic_id: int, questions: list[dict]) -> dict:
+            return {"accepted": [], "rejected": []}
+
+        # Mount ForwardMiddleware outermost ahead of PageFlowMiddleware.
+        srv.add_middleware(ForwardMiddleware(page_run=True, flow="map", subject="os"))
+        srv.add_middleware(PageFlowMiddleware("map", "os"))
+        return srv
+
+    _announce(serve(remote))
+    srv = build_scoped()
+
+    # 1. Explicit if_unmapped=False, forbidden tool, and cross-subject calls are rejected before forwarding.
+    explicit_false = await _call(
+        srv,
+        "submit_tree",
+        {"subject": "os", "tree": [{"title": "Locks"}], "if_unmapped": False},
+    )
+    assert explicit_false.is_error
+    assert "if_unmapped=True" in explicit_false.content[0].text
+    assert (
+        await _call(srv, "submit_questions", {"subject": "os", "topic_id": 1, "questions": []})
+    ).is_error
+    assert (await _call(srv, "search", {"subject": "net", "query": "locks"})).is_error
+    assert forwarded == []
+
+    # 2. Omitted if_unmapped defaults to first_map (if_unmapped=True) and forwards with PAGE_RUN_HEADER.
+    omitted = await _call(srv, "submit_tree", {"subject": "os", "tree": [{"title": "Locks"}]})
+    assert not omitted.is_error
+    assert omitted.structured_content == {"accepted": True, "from": "start"}
+    assert forwarded == [("submit_tree", {"subject": "os", "if_unmapped": True}, "1")]
+
+    # 3. With no startfile, local fallback also runs with if_unmapped=True.
+    startfile.path().unlink(missing_ok=True)
+    local_res = await _call(srv, "submit_tree", {"subject": "os", "tree": [{"title": "Locks"}]})
+    assert not local_res.is_error
+    assert local_res.structured_content == {"accepted": True, "from": "local"}
+    assert local_calls == [{"subject": "os", "if_unmapped": True}]
