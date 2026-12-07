@@ -1514,3 +1514,78 @@ def test_unsafe_entry_names_each_case():
 def test_parse_manifest_rejects_garbage():
     with pytest.raises(bundle.BundleError, match="manifest.json is invalid"):
         bundle.parse_manifest(b"{}")
+
+
+def test_export_import_preserves_reader_and_allows_unprovenanced_docling_incremental_index(
+    tmp_path, monkeypatch, stub_embedder, stub_extractor
+):
+    from groundly.ingestion.pipeline import IngestionPipeline
+    from groundly.ingestion.results import Status
+
+    _use_home(monkeypatch, tmp_path / "a")
+    init_subject("PDSS")
+    seed_course("PDSS")
+    assert Subject("PDSS").load_manifest().reader == "docling"
+
+    bundle_path = _export(tmp_path)
+
+    # Remove `reader` to simulate a pre-provenance bundle while keeping format_version = 1.
+    def drop_reader(contents):
+        data = json.loads(contents["manifest.json"])
+        data.pop("reader", None)
+        contents["manifest.json"] = json.dumps(data).encode()
+
+    _rewrite_zip(bundle_path, drop_reader)
+    _use_home(monkeypatch, tmp_path / "b")
+    result = runner.invoke(app, ["import", str(bundle_path)])
+    assert result.exit_code == 0, result.output
+    imported = Subject("PDSS").load_manifest()
+    assert imported.format_version == 1
+    assert imported.reader is None
+
+    # Legacy unprovenanced manifest matches local "docling" for incremental indexing.
+    extra = tmp_path / "week2.txt"
+    extra.write_text("Lamport clocks.")
+    [res] = IngestionPipeline(
+        Subject("PDSS"), extractor=stub_extractor(), embedder=stub_embedder()
+    ).run([extra])
+    assert res.status == Status.INDEXED
+
+
+def test_import_reembeds_foreign_pin_separately_and_refuses_incremental_index(
+    tmp_path, monkeypatch, stub_embedder
+):
+    """Import-time re-embedding uses bundled chunk text regardless of manifest.reader;
+    imported metadata never loads code, and subsequent incremental indexing refuses the mismatch."""
+    from groundly.ingestion.pipeline import CompatibilityError, IngestionPipeline
+
+    _use_home(monkeypatch, tmp_path / "a")
+    init_subject("PDSS")
+    _seed_tree("PDSS")
+    bundle_path = _export(tmp_path)
+
+    def edit(contents):
+        data = json.loads(contents["manifest.json"])
+        data["reader"] = "evil.module:CustomReader"
+        data["embedding"]["hf_revision"] = "stale-revision"
+        contents["manifest.json"] = json.dumps(data).encode()
+
+    _rewrite_zip(bundle_path, edit)
+    _use_home(monkeypatch, tmp_path / "b")
+    monkeypatch.setattr("groundly.llm.embeddings.BgeM3Embedder", stub_embedder)
+
+    result = runner.invoke(app, ["import", str(bundle_path), "--as", "PDSS_EXT", "--yes"])
+    assert result.exit_code == 0, result.output
+    subj = Subject("PDSS_EXT")
+    manifest = subj.load_manifest()
+    assert manifest.embedding.hf_revision == HF_REVISION
+    assert manifest.reader == "evil.module:CustomReader"
+
+    new_file = tmp_path / "new.txt"
+    new_file.write_text("should not be indexed")
+    before_manifest = subj.manifest_path.read_bytes()
+    with pytest.raises(CompatibilityError, match="extract") as exc:
+        IngestionPipeline(subj, embedder=stub_embedder()).run([new_file])
+    assert exc.value.stage == "extract"
+    assert subj.manifest_path.read_bytes() == before_manifest
+    assert not (subj.materials_dir / "new.txt").exists()

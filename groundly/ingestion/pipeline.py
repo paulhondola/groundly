@@ -7,12 +7,24 @@ import os
 import shutil
 import sqlite3
 from collections.abc import Callable
+from collections.abc import Set as AbstractSet
 from contextlib import closing
 from pathlib import Path
 
 from groundly.core.bundle import safe_file_name
 from groundly.core.config import load_settings
-from groundly.core.manifest import sync_counts
+from groundly.core.manifest import (
+    DEFAULT_READER,
+    Chunking,
+    CompatibilityStage,
+    Embedding,
+    Manifest,
+    Ocr,
+    index_compatibility,
+    resolve_ocr_lang,
+    sync_counts,
+    validate_ocr_lang,
+)
 from groundly.core.store import SubjectStore
 from groundly.core.subject import Subject
 from groundly.ingestion.extract import ExtractionFailure, ModelUnavailable, SubprocessExtractor
@@ -110,6 +122,116 @@ def _sibling_result(path: Path, primary: FileResult) -> FileResult:
     return FileResult(path, primary.status, primary.detail)
 
 
+SUPPORTED_READERS: frozenset[str] = frozenset({DEFAULT_READER})
+
+
+class CompatibilityError(ValueError):
+    """Incremental indexing conflicts with an already-populated subject's index."""
+
+    def __init__(self, stage: CompatibilityStage, message: str) -> None:
+        super().__init__(message)
+        self.stage = stage
+
+
+def _format_ocr_lang(lang: list[str]) -> str:
+    if not lang:
+        return "bundled default"
+    return repr(lang[0]) if len(lang) == 1 else repr(lang)
+
+
+def _describe_mismatch(recorded: Manifest, requested: Manifest, stage: CompatibilityStage) -> str:
+    if stage == "extract":
+        rec_reader = DEFAULT_READER if recorded.reader is None else recorded.reader
+        req_reader = DEFAULT_READER if requested.reader is None else requested.reader
+        parts: list[str] = []
+        if rec_reader != req_reader:
+            parts.append(f"reader is {rec_reader!r}, requested {req_reader!r}")
+        if recorded.ocr.engine != requested.ocr.engine:
+            parts.append(
+                f"OCR engine is {recorded.ocr.engine!r}, requested {requested.ocr.engine!r}"
+            )
+        if recorded.ocr.lang != requested.ocr.lang:
+            parts.append(
+                f"OCR language is {_format_ocr_lang(recorded.ocr.lang)}, "
+                f"requested {_format_ocr_lang(requested.ocr.lang)}"
+            )
+        return "; ".join(parts)
+    if stage == "chunk":
+        return (
+            f"chunking is {recorded.chunking.strategy!r} "
+            f"(max_tokens={recorded.chunking.max_tokens}, overlap={recorded.chunking.overlap}), "
+            f"requested {requested.chunking.strategy!r} "
+            f"(max_tokens={requested.chunking.max_tokens}, overlap={requested.chunking.overlap})"
+        )
+    return (
+        f"embedding pin is {recorded.embedding.model!r}@{recorded.embedding.hf_revision!r} "
+        f"(dim={recorded.embedding.dim}, dtype={recorded.embedding.dtype!r}, "
+        f"normalized={recorded.embedding.normalized}), "
+        f"requested {requested.embedding.model!r}@{requested.embedding.hf_revision!r} "
+        f"(dim={requested.embedding.dim}, dtype={requested.embedding.dtype!r}, "
+        f"normalized={requested.embedding.normalized})"
+    )
+
+
+def preflight_subject(
+    subject: Subject,
+    store: SubjectStore,
+    *,
+    ocr_lang: str | None = None,
+    reader: str = DEFAULT_READER,
+    supported_readers: AbstractSet[str] = SUPPORTED_READERS,
+) -> str | None:
+    """Validate local indexing options against `subject`'s manifest and live `store.db`.
+
+    Runs before any manifest write, hash deduplication, failed-row deletion, or file copy.
+    Empty subjects (zero `status = 'indexed'` rows) record trusted local identity before
+    indexing; populated incompatible subjects are refused naming the earliest affected stage.
+    """
+    if not subject.exists():
+        raise RuntimeError(
+            f"subject '{subject.name}' is not initialized — run: groundly index {subject.name} <paths>"
+        )
+    if reader not in supported_readers:
+        supported = ", ".join(sorted(supported_readers))
+        raise ValueError(f"unsupported reader {reader!r} — supported readers: {supported}")
+    if ocr_lang is not None:
+        validate_ocr_lang(ocr_lang)
+
+    recorded = subject.load_manifest()
+    with store.open() as conn:
+        populated = (
+            conn.execute("SELECT 1 FROM materials WHERE status = 'indexed' LIMIT 1").fetchone()
+            is not None
+        )
+
+    resolved_ocr_lang = resolve_ocr_lang(recorded, ocr_lang, reader=reader)
+    requested = recorded.model_copy(
+        update={
+            "reader": reader,
+            "ocr": Ocr(lang=[resolved_ocr_lang] if resolved_ocr_lang else []),
+            "chunking": Chunking(),
+            "embedding": Embedding(),
+        }
+    )
+    stage = index_compatibility(recorded, requested)
+    if populated and stage != "reuse":
+        raise CompatibilityError(
+            stage,
+            f"cannot incrementally index into populated subject {subject.name!r}: "
+            f"{_describe_mismatch(recorded, requested, stage)} "
+            f"(earliest affected stage: {stage}) — index into a fresh subject instead "
+            "to preserve existing materials and progress",
+        )
+    if not populated and (
+        recorded.reader != requested.reader
+        or recorded.ocr != requested.ocr
+        or recorded.chunking != requested.chunking
+        or recorded.embedding != requested.embedding
+    ):
+        subject.save_manifest(requested)
+    return resolved_ocr_lang
+
+
 class IngestionPipeline:
     """Orchestrates indexing of documents: extraction, embedding, and storage."""
 
@@ -120,6 +242,8 @@ class IngestionPipeline:
         embedder=None,
         on_event: OnEvent | None = None,
         on_discovered: Callable[[int], None] | None = None,
+        *,
+        reader: str = DEFAULT_READER,
     ) -> None:
         self.subject = subject
         self.store = SubjectStore(subject.store_db_path)
@@ -128,17 +252,25 @@ class IngestionPipeline:
         self.embedder = embedder or shared_embedder()
         self.on_event = on_event or (lambda path, stage: None)
         self.on_discovered = on_discovered or (lambda total: None)
+        self.reader = reader
 
     def run(
-        self, paths: list[Path], ocr_lang: str | None = None, retry_failed: bool = False
+        self,
+        paths: list[Path],
+        ocr_lang: str | None = None,
+        retry_failed: bool = False,
+        *,
+        reader: str | None = None,
     ) -> list[FileResult]:
-        if not self.subject.exists():
-            raise RuntimeError(
-                f"subject '{self.subject.name}' is not initialized — run: groundly index {self.subject.name} <paths>"
-            )
-
+        active_reader = self.reader if reader is None else reader
         try:
-            return self._run(paths, ocr_lang, retry_failed)
+            resolved_ocr_lang = preflight_subject(
+                self.subject,
+                self.store,
+                ocr_lang=ocr_lang,
+                reader=active_reader,
+            )
+            return self._run(paths, resolved_ocr_lang, retry_failed)
         finally:
             if self._owns_extractor:
                 self.extractor.close()
@@ -266,9 +398,15 @@ def index_paths(
     on_discovered: Callable[[int], None] | None = None,
     ocr_lang: str | None = None,
     retry_failed: bool = False,
+    *,
+    reader: str = DEFAULT_READER,
 ) -> list[FileResult]:
     subj = Subject(subject)
     pipeline = IngestionPipeline(
-        subject=subj, embedder=embedder, on_event=on_event, on_discovered=on_discovered
+        subject=subj,
+        embedder=embedder,
+        on_event=on_event,
+        on_discovered=on_discovered,
+        reader=reader,
     )
-    return pipeline.run(paths, ocr_lang=ocr_lang, retry_failed=retry_failed)
+    return pipeline.run(paths, ocr_lang=ocr_lang, retry_failed=retry_failed, reader=reader)

@@ -91,50 +91,181 @@ def test_index_reports_results(monkeypatch, tmp_path):
     assert "1 indexed" in result.output and "(3 chunks)" in result.output
 
 
-def test_index_ocr_lang_set_reuse_mismatch(monkeypatch, tmp_path):
-    """--ocr-lang: first use persists into the manifest; same value reuses; a
-    different value is refused (re-index migration, decision 15)."""
+def _closable_extractor(ext):
+    ext.close = lambda: None
+    return ext
+
+
+def test_index_ocr_lang_set_reuse_mismatch(monkeypatch, tmp_path, stub_embedder, stub_extractor):
+    """--ocr-lang: first use persists into the manifest; same value or omitted flag reuses;
+    a different value (including bundled defaults -> explicit lang) on a populated subject is
+    refused with earliest stage and fresh-subject guidance while keeping state untouched."""
     from groundly.core.manifest import Manifest
+    from groundly.core.progress import AnswerWrite, ProgressStore
+    from groundly.core.store import QuestionWrite, TopicWrite
 
     init_subject("PDSS")
     f = tmp_path / "lec.txt"
     f.write_text("content")
-    seen = []
+    f2 = tmp_path / "lec2.txt"
+    f2.write_text("more content")
 
-    def fake_index_paths(
-        subject, paths, embedder=None, on_event=None, on_discovered=None, ocr_lang=None, **_
-    ):
-        seen.append(ocr_lang)
-        return [FileResult(f, Status.INDEXED, chunks=1)]
-
-    monkeypatch.setattr(pipeline, "index_paths", fake_index_paths)
+    ext = _closable_extractor(stub_extractor())
+    monkeypatch.setattr(pipeline, "SubprocessExtractor", lambda *_args, **_kwargs: ext)
+    monkeypatch.setattr(pipeline, "shared_embedder", stub_embedder)
     manifest_path = subject_dir("PDSS") / "manifest.json"
 
-    # set: persisted into manifest.json and passed to the pipeline
+    # set: persisted into manifest.json along with default reader provenance
     assert runner.invoke(app, ["index", "PDSS", str(f), "--ocr-lang", "ro"]).exit_code == 0
-    assert Manifest.load(manifest_path).ocr.lang == ["ro"]
+    m = Manifest.load(manifest_path)
+    assert m.ocr.lang == ["ro"]
+    assert m.reader == "docling"
 
-    # reuse: same flag ok; no flag falls back to the recorded value
+    # reuse: same flag ok; no flag preserves recorded value for new files
     assert runner.invoke(app, ["index", "PDSS", str(f), "--ocr-lang", "ro"]).exit_code == 0
-    assert runner.invoke(app, ["index", "PDSS", str(f)]).exit_code == 0
-    assert seen == ["ro", "ro", "ro"]
+    assert runner.invoke(app, ["index", "PDSS", str(f2)]).exit_code == 0
+    assert ext.seen_langs == ["ro", "ro"]
 
-    # mismatch with indexed materials: refused, manifest untouched
-    manifest = Manifest.load(manifest_path)
-    manifest.counts.materials = 1
-    manifest.save(manifest_path)
-    result = runner.invoke(app, ["index", "PDSS", str(f), "--ocr-lang", "en"])
+    # Seed question bank and progress so we verify rejection touches nothing.
+    subj = Subject("PDSS")
+    store_obj = SubjectStore(subj.store_db_path)
+    store_obj.replace_tree([TopicWrite(None, "T1", "Summary", [1])])
+    store_obj.add_questions(
+        1, [QuestionWrite("single", "Q?", None, None, [("a", True), ("b", False)], [1])]
+    )
+    ProgressStore(subj.progress_db_path).add_attempt(
+        "tok", None, [AnswerWrite(1, 1, "single", [1], True)]
+    )
+    before_manifest = manifest_path.read_bytes()
+    before_materials = sorted(p.name for p in subj.materials_dir.iterdir())
+
+    # mismatch with indexed materials (including one unchanged hash + one new file): refused
+    f3 = tmp_path / "lec3.txt"
+    f3.write_text("third content")
+    result = runner.invoke(app, ["index", "PDSS", str(f), str(f3), "--ocr-lang", "en"])
     assert result.exit_code == 1
-    assert "already set to 'ro'" in result.output and "re-index" in result.output
-    assert Manifest.load(manifest_path).ocr.lang == ["ro"]
+    out = " ".join(result.output.split())
+    assert "extract" in out
+    assert "fresh subject" in out
+    assert manifest_path.read_bytes() == before_manifest
+    assert sorted(p.name for p in subj.materials_dir.iterdir()) == before_materials
+    assert len(ProgressStore(subj.progress_db_path).attempts()) == 1
+    assert len(store_obj.questions()) == 1
 
-    # mismatch with nothing indexed: allowed — recovers from a mistyped lang,
-    # which stores no rows (every extraction exits model-unavailable)
-    manifest = Manifest.load(manifest_path)
-    manifest.counts.materials = 0
-    manifest.save(manifest_path)
-    assert runner.invoke(app, ["index", "PDSS", str(f), "--ocr-lang", "en"]).exit_code == 0
-    assert Manifest.load(manifest_path).ocr.lang == ["en"]
+    # mismatch from bundled defaults ([]) to explicit language on populated subject: refused
+    init_subject("DEF")
+    assert runner.invoke(app, ["index", "DEF", str(f)]).exit_code == 0
+    res_def = runner.invoke(app, ["index", "DEF", str(f), str(f3), "--ocr-lang", "en"])
+    assert res_def.exit_code == 1
+    assert "extract" in res_def.output
+    assert Manifest.load(subject_dir("DEF") / "manifest.json").ocr.lang == []
+    assert not (subject_dir("DEF") / "materials" / "lec3.txt").exists()
+
+
+def test_index_cli_resolves_ocr_lang_without_mutating_manifest_before_pipeline(
+    monkeypatch, tmp_path
+):
+    from groundly.core.manifest import Manifest
+
+    init_subject("PDSS")
+    subj = Subject("PDSS")
+    m = subj.load_manifest()
+    m.ocr.lang = ["ro"]
+    subj.save_manifest(m)
+    before_bytes = subj.manifest_path.read_bytes()
+
+    f = tmp_path / "lec.txt"
+    f.write_text("content")
+    seen_inside_pipeline = []
+
+    def spy_index_paths(subject, paths, ocr_lang=None, **_):
+        # Manifest on disk must remain untouched by CLI prior to pipeline preflight.
+        seen_inside_pipeline.append((ocr_lang, subj.manifest_path.read_bytes()))
+        if ocr_lang == "en":
+            raise ValueError("incompatible")
+        return [FileResult(f, Status.INDEXED, chunks=1)]
+
+    monkeypatch.setattr(pipeline, "index_paths", spy_index_paths)
+
+    assert runner.invoke(app, ["index", "PDSS", str(f)]).exit_code == 0
+    res_fail = runner.invoke(app, ["index", "PDSS", str(f), "--ocr-lang", "en"])
+    assert res_fail.exit_code == 1
+    assert seen_inside_pipeline == [("ro", before_bytes), ("en", before_bytes)]
+    assert Manifest.load(subj.manifest_path).ocr.lang == ["ro"]
+
+
+def test_index_cli_empty_subject_after_failed_run_and_stale_counts(
+    monkeypatch, tmp_path, stub_embedder, stub_extractor
+):
+    from groundly.core.manifest import Manifest
+    from groundly.ingestion.extract import ExtractionFailure
+
+    init_subject("PDSS")
+    f = tmp_path / "scan.pdf"
+    f.write_text("scanned")
+
+    class FailThenSucceed:
+        def __init__(self, fail):
+            self.fail = fail
+
+        def close(self):
+            pass
+
+        def extract(self, path, ocr_lang=None):
+            if self.fail:
+                raise ExtractionFailure("no readable text — OCR found nothing to extract")
+            return stub_extractor().extract(path, ocr_lang=ocr_lang)
+
+    monkeypatch.setattr(pipeline, "shared_embedder", stub_embedder)
+    monkeypatch.setattr(
+        pipeline, "SubprocessExtractor", lambda *_args, **_kwargs: FailThenSucceed(True)
+    )
+    assert runner.invoke(app, ["index", "PDSS", str(f), "--ocr-lang", "fr"]).exit_code == 1
+    assert Manifest.load(subject_dir("PDSS") / "manifest.json").ocr.lang == ["fr"]
+
+    # Stale manifest.counts.materials = 2 on an empty subject (only failed row) must still allow fix.
+    m = Subject("PDSS").load_manifest()
+    m.counts.materials = 2
+    Subject("PDSS").save_manifest(m)
+
+    monkeypatch.setattr(
+        pipeline, "SubprocessExtractor", lambda *_args, **_kwargs: FailThenSucceed(False)
+    )
+    res_fix = runner.invoke(app, ["index", "PDSS", str(f), "--ocr-lang", "en", "--retry-failed"])
+    assert res_fix.exit_code == 0, res_fix.output
+    assert Manifest.load(subject_dir("PDSS") / "manifest.json").ocr.lang == ["en"]
+
+    # Conversely, stale counts.materials = 0 on a populated subject must still refuse drift.
+    m = Subject("PDSS").load_manifest()
+    m.counts.materials = 0
+    Subject("PDSS").save_manifest(m)
+    f2 = tmp_path / "other.txt"
+    f2.write_text("other")
+    res_refuse = runner.invoke(app, ["index", "PDSS", str(f2), "--ocr-lang", "ro"])
+    assert res_refuse.exit_code == 1
+    assert "extract" in res_refuse.output
+    assert Manifest.load(subject_dir("PDSS") / "manifest.json").ocr.lang == ["en"]
+
+
+def test_index_cli_title_edit_allows_incremental_index(
+    monkeypatch, tmp_path, stub_embedder, stub_extractor
+):
+    init_subject("PDSS")
+    f1 = tmp_path / "a.txt"
+    f1.write_text("first")
+    f2 = tmp_path / "b.txt"
+    f2.write_text("second")
+    monkeypatch.setattr(
+        pipeline,
+        "SubprocessExtractor",
+        lambda *_args, **_kwargs: _closable_extractor(stub_extractor()),
+    )
+    monkeypatch.setattr(pipeline, "shared_embedder", stub_embedder)
+
+    assert runner.invoke(app, ["index", "PDSS", str(f1)]).exit_code == 0
+    assert runner.invoke(app, ["title", "PDSS", "Distributed Systems"]).exit_code == 0
+    assert runner.invoke(app, ["index", "PDSS", str(f2)]).exit_code == 0
+    assert Subject("PDSS").load_manifest().title == "Distributed Systems"
 
 
 @pytest.mark.parametrize("args", [["list", "../evil"], ["remove", "../evil", "x.pdf", "-y"]])
