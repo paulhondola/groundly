@@ -57,7 +57,7 @@ One machine-wide table, `events` (`at`, `pid`, `source` in `mcp_stdio`/`mcp_http
 
 ## Phase 1 compatibility
 
-[Decision 62](../superpowers/specs/2026-12-06-01-architecture-design.md) leaves the portable schema unchanged. Check reader and chunking compatibility before hash skipping. Unknown provenance cannot authorize a different reader. On incompatible incremental indexing, preserve the existing subject and offer a fresh subject. Import-time re-embedding from compatible chunk text follows the existing contract below.
+[Decision 62](../superpowers/specs/2026-12-06-01-architecture-design.md) keeps `format_version = 1` and adds an optional `reader` provenance field (`"docling"` on newly initialized or empty-updated subjects; `None` only for legacy unprovenanced test manifests, matching `"docling"` solely). Check reader, OCR, and chunking compatibility before hash skipping. Unknown provenance cannot authorize a different reader. On incompatible incremental indexing, preserve the existing subject and offer a fresh subject. Import-time re-embedding from compatible chunk text follows the existing contract below.
 
 ## manifest.json — the interchange contract
 
@@ -66,6 +66,7 @@ One machine-wide table, `events` (`at`, `pid`, `source` in `mcp_stdio`/`mcp_http
   "format_version": 1,
   "subject": "PDSS",
   "title": "Parallel and Distributed Systems",
+  "reader": "docling",
   "embedding": { "model": "BAAI/bge-m3", "hf_revision": "<pin>", "dim": 1024,
                   "dtype": "float16", "normalized": true },
   "chunking":  { "strategy": "page-routed-hybrid", "max_tokens": 512, "overlap": 0 },
