@@ -1246,9 +1246,9 @@ def test_runs_stream_emits_phase_delta_step_audit_and_done(client, seeded, fake_
         [
             f"WAIT:{gate}",
             thought("Reading notes"),
-            permission("p-bash", "Bash", {"command": "ls"}),
             tool_call("t1", "mcp__groundly_page__submit_questions", {"questions": [1]}),
             tool_done("t1", {"accepted": [{}], "rejected": []}),
+            permission("p-bash", "Bash", {"command": "ls"}),
             message("Stored 1."),
         ]
     )
@@ -1265,7 +1265,39 @@ def test_runs_stream_emits_phase_delta_step_audit_and_done(client, seeded, fake_
     assert "event: phase\n" in body
     assert "event: delta\n" in body
     assert "event: step\n" in body and "[audit] Denied Bash" in body and '"refresh": true' in body
-    assert "event: done\n" in body
+    assert "event: done\n" in body and '"isolation_violation"' in body
+
+
+def test_zero_qualified_hosts_keeps_manual_pages_and_routes_usable(
+    client, seeded, fake_acp, monkeypatch
+):
+    from groundly.web import app as web_app
+
+    monkeypatch.setattr(web_app, "discover_providers", lambda: ([], "incompatible_host"))
+    runs_info = client.get("/api/runs")
+    assert runs_info.status_code == 200
+    assert runs_info.json()["available"] is False
+    assert runs_info.json()["reason"] == "incompatible_host"
+    assert runs_info.json()["providers"] == []
+
+    # Manual subject, topic tree, and test-taking routes remain usable when zero hosts qualify.
+    subjects = client.get("/api/subjects")
+    assert subjects.status_code == 200 and subjects.json()[0]["subject"] == "PDSS"
+    tree = client.get("/api/subjects/PDSS/tree")
+    assert tree.status_code == 200 and len(tree.json()["tree"]) >= 1
+    leaf, _questions = _bank(seeded)
+    test_payload = client.get(f"/api/subjects/PDSS/test?topic_id={leaf}")
+    assert test_payload.status_code == 200
+    questions = test_payload.json()["questions"]
+    assert questions
+    q = questions[0]
+    ans = (
+        {"question_id": q["id"], "selected": [q["options"][0]["id"]]}
+        if q["kind"] in ("single", "multiple")
+        else {"question_id": q["id"], "text": "My manual answer."}
+    )
+    submitted = _post(client, {"token": "manual-tok-001", "topic_id": leaf, "answers": [ans]})
+    assert submitted.status_code == 201
 
 
 def test_runs_stream_emits_keepalive_before_settling(

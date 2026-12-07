@@ -49,7 +49,7 @@ class ToolEnd:
 
 @dataclass(frozen=True)
 class AuditViolation:
-    """Non-Groundly tool activity detected in audit mode without aborting the run."""
+    """Non-Groundly tool activity detected at the permission seam or tool stream, triggering abort."""
 
     tool: str
     action: Literal["denied", "ran_unasked"]

@@ -10,6 +10,7 @@ from groundly.web.acp_driver import (
     ACP_PROFILES,
     AcpDriver,
     AcpProfile,
+    assert_profile_isolation_capable,
     index_profiles,
     validate_profile_id,
 )
@@ -26,15 +27,17 @@ def build_drivers(
 
 
 def driver_lookup(drivers: Sequence[AgentDriver]) -> dict[str, AgentDriver]:
-    """Validate driver IDs, profile consistency, and uniqueness and return an ordered lookup."""
+    """Validate driver IDs, profile consistency, and isolation capability."""
     lookup: dict[str, AgentDriver] = {}
     for driver in drivers:
         validate_profile_id(driver.id)
         profile = getattr(driver, "profile", None)
-        if isinstance(profile, AcpProfile) and driver.id != profile.id:
-            raise ValueError(
-                f"ACP profile/key mismatch: driver.id {driver.id!r} != profile.id {profile.id!r}"
-            )
+        if isinstance(profile, AcpProfile):
+            if driver.id != profile.id:
+                raise ValueError(
+                    f"ACP profile/key mismatch: driver.id {driver.id!r} != profile.id {profile.id!r}"
+                )
+            assert_profile_isolation_capable(profile, exc_type=ValueError)
         if driver.id in lookup:
             raise ValueError(f"duplicate ACP driver id {driver.id!r}")
         lookup[driver.id] = driver

@@ -13,6 +13,7 @@ FLOW_TOOLS: dict[Flow, tuple[str, ...]] = {
     "write": ("list_subjects", "progress", "topic", "search", "get_page", "submit_questions"),
     "grade": ("review_answers", "get_page"),
 }
+GATE_TOOLS: frozenset[str] = frozenset({"submit_tree", "submit_questions", "review_answers"})
 _SKILLS: dict[Flow, str] = {
     "write": "groundly-questions",
     "grade": "groundly-grade",
@@ -20,14 +21,17 @@ _SKILLS: dict[Flow, str] = {
 }
 
 
-def flow_tools(kind: str) -> frozenset[str]:
-    """Return bare Groundly tool names permitted for a page-run flow."""
+def validate_flow(kind: str) -> Flow:
+    """Validate and narrow a page-run flow name."""
     if kind not in FLOW_TOOLS:
         raise KeyError(kind)
-    return frozenset(FLOW_TOOLS[cast(Flow, kind)])
+    return cast(Flow, kind)
+
+
+def flow_tools(kind: str) -> frozenset[str]:
+    """Return bare Groundly tool names permitted for a page-run flow."""
+    return frozenset(FLOW_TOOLS[validate_flow(kind)])
 
 
 def _skill_path(kind: str) -> str:
-    if kind not in _SKILLS:
-        raise KeyError(kind)
-    return str(files("groundly").joinpath("skills", _SKILLS[cast(Flow, kind)], "SKILL.md"))
+    return str(files("groundly").joinpath("skills", _SKILLS[validate_flow(kind)], "SKILL.md"))

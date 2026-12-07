@@ -82,11 +82,15 @@ class FakeAcpAgent:
                 ),
             }
         )
+        if self._cfg.get("malformed_before_init"):
+            sys.stdout.write(str(self._cfg["malformed_before_init"]) + "\n")
+            sys.stdout.flush()
+            await asyncio.sleep(0.05)
         if err := self._cfg.get("initialize_error"):
             raise acp.RequestError.internal_error({"detail": err})
         caps = schema.AgentCapabilities.model_validate(self._cfg.get("agent_capabilities", {}))
         return schema.InitializeResponse(
-            protocol_version=acp.PROTOCOL_VERSION,
+            protocol_version=int(self._cfg.get("protocol_version", acp.PROTOCOL_VERSION)),
             agent_capabilities=caps,
         )
 
@@ -139,6 +143,8 @@ class FakeAcpAgent:
         self, session_id: str, mode_id: str, **kwargs: Any
     ) -> schema.SetSessionModeResponse:
         _log({"event": "set_session_mode", "session_id": session_id, "mode_id": mode_id})
+        if err := self._cfg.get("set_session_mode_error"):
+            raise acp.RequestError.internal_error({"detail": err})
         return schema.SetSessionModeResponse()
 
     async def set_config_option(
@@ -152,6 +158,13 @@ class FakeAcpAgent:
                 "value": value,
             }
         )
+        if err := self._cfg.get("set_config_option_error"):
+            raise acp.RequestError.internal_error({"detail": err})
+        raw_resp = self._cfg.get("set_config_option_response")
+        if raw_resp is not None:
+            return schema.SetSessionConfigOptionResponse(
+                config_options=[_CONFIG_OPT_ADAPTER.validate_python(opt) for opt in raw_resp]
+            )
         return schema.SetSessionConfigOptionResponse(config_options=[])
 
     async def cancel(self, session_id: str, **kwargs: Any) -> None:
@@ -213,6 +226,12 @@ class FakeAcpAgent:
                 with target.open("a", encoding="utf-8") as fh:
                     for line in step["lines"]:
                         fh.write(line + "\n")
+            elif kind == "malformed_stdout":
+                sys.stdout.write(str(step["line"]) + "\n")
+                sys.stdout.flush()
+                await asyncio.sleep(float(step.get("pause_s", 0.05)))
+            elif kind == "sleep_briefly":
+                await asyncio.sleep(float(step.get("seconds", 0.05)))
             elif kind == "hang":
                 await asyncio.sleep(60)
             elif kind == "crash":
@@ -240,6 +259,10 @@ def main() -> None:
         sys.stderr.flush()
     if cfg.get("exit_on_launch") is not None:
         sys.exit(int(cfg["exit_on_launch"]))
+    if raw_stdout := cfg.get("malformed_stdout_on_launch"):
+        sys.stdout.write(str(raw_stdout) + "\n")
+        sys.stdout.flush()
+        sys.exit(int(cfg.get("malformed_exit_code", 0)))
     if pid_file := cfg.get("spawn_sleeper_file"):
         if cfg.get("sleeper_ignore_sigterm"):
             child = subprocess.Popen(

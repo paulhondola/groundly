@@ -181,27 +181,24 @@ def test_reading_a_topic_is_a_plain_word_step():
     ]
 
 
-def test_audit_mode_denies_non_groundly_permission_and_records_audit_step(fake_acp):
+def test_isolation_denies_non_groundly_permission_and_aborts_on_violations(fake_acp):
     fake_acp.script(
         [
             permission("p-ok", "mcp__groundly_page__search", {"subject": "PDSS", "query": "locks"}),
             permission("p-bash", "Bash", {"command": "ls /"}),
             tool_call("t-ok", "mcp__groundly_page__search", {"subject": "PDSS", "query": "locks"}),
             tool_done("t-ok", {"hits": []}),
-            tool_call("t-bad", "run_command", {"command": "id"}),
-            tool_done("t-bad"),
             message("Stored 0."),
         ]
     )
     runner = runs.Runner()
     _start(runner)
     run = wait_until_ended(runner.view)
-    assert run["status"] == "done"
-    assert run["steps"] == [
-        "[audit] Denied Bash",
-        "Reading the course",
-        "[audit] Unasked tool: run_command",
-    ]
+    assert run["status"] == "failed"
+    assert run["error"]["reason"] == "isolation_violation"
+    assert run["summary"] is None
+    assert run["steps"] == ["[audit] Denied Bash"]
+    assert run["isolation_result"] == {"status": "violated", "denied": ["Bash"], "unasked": []}
     perm_logs = {
         entry["tool_call_id"]: entry["response"]["outcome"]
         for entry in fake_acp.logs()
@@ -209,6 +206,26 @@ def test_audit_mode_denies_non_groundly_permission_and_records_audit_step(fake_a
     }
     assert perm_logs["p-ok"] == {"outcome": "selected", "optionId": "allow-1"}
     assert perm_logs["p-bash"] == {"outcome": "selected", "optionId": "deny-1"}
+
+    fake_acp.script(
+        [
+            tool_call("t-ok", "mcp__groundly_page__search", {"subject": "PDSS", "query": "locks"}),
+            tool_done("t-ok", {"hits": []}),
+            tool_call("t-bad", "run_command", {"command": "id"}),
+            tool_done("t-bad"),
+            message("Stored 0."),
+        ]
+    )
+    second = _start(runner)
+    run2 = _wait_until(runner.view, lambda r: r["id"] == second["id"] and r["status"] != "running")
+    assert run2["status"] == "failed"
+    assert run2["error"]["reason"] == "isolation_violation"
+    assert run2["steps"] == ["Reading the course", "[audit] Unasked tool: run_command"]
+    assert run2["isolation_result"] == {
+        "status": "violated",
+        "denied": [],
+        "unasked": ["run_command"],
+    }
 
 
 def test_acp_handshake_error_fails_the_run(fake_acp):

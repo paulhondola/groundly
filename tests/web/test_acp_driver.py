@@ -487,10 +487,16 @@ def test_profile_hardening_and_skill_injection_per_provider(
     assert fb_prompt.startswith(skill_text)
 
 
-def test_streaming_and_raw_output_none_falls_back_to_outcome_file(acp_harness: FakeAcpHarness):
+def test_streaming_never_pops_same_name_outcome_row_when_raw_output_missing(
+    acp_harness: FakeAcpHarness,
+):
     acp_harness.install("agy")
     acp_harness.configure(
         {
+            "modes": {
+                "currentModeId": "default",
+                "availableModes": [{"id": "default", "name": "Default"}],
+            },
             "steps": [
                 {
                     "type": "session_update",
@@ -517,6 +523,7 @@ def test_streaming_and_raw_output_none_falls_back_to_outcome_file(acp_harness: F
                         "not valid json {{{",
                         json.dumps(
                             {
+                                "execution_id": "exec-1",
                                 "tool": "submit_questions",
                                 "is_error": False,
                                 "result": {"accepted": [42], "rejected": []},
@@ -564,7 +571,7 @@ def test_streaming_and_raw_output_none_falls_back_to_outcome_file(acp_harness: F
                         "content": {"type": "text", "text": "Stored 1 question."},
                     },
                 },
-            ]
+            ],
         }
     )
 
@@ -575,7 +582,7 @@ def test_streaming_and_raw_output_none_falls_back_to_outcome_file(acp_harness: F
         DeltaBlockStart("thinking"),
         DeltaChunk("thinking", "Checking course"),
         ToolStart("tc-1", "submit_questions", {"subject": "PDSS", "questions": [{}]}),
-        ToolEnd("tc-1", "submit_questions", {"accepted": [42], "rejected": []}, False),
+        ToolEnd("tc-1", "submit_questions", None, False),
         ToolStart("tc-2", "search", {"subject": "PDSS", "query": "locks"}),
         ToolEnd("tc-2", "search", None, False),
         DeltaBlockStart("text"),
@@ -584,16 +591,26 @@ def test_streaming_and_raw_output_none_falls_back_to_outcome_file(acp_harness: F
     ]
 
 
-def test_audit_mode_denies_other_permissions_and_flags_unasked_tools(acp_harness: FakeAcpHarness):
+def test_denied_permission_and_unasked_tool_abort_immediately(acp_harness: FakeAcpHarness):
     acp_harness.install("codex", "codex-acp")
+    codex_modes = {
+        "currentModeId": "auto",
+        "availableModes": [
+            {"id": "auto", "name": "Auto"},
+            {"id": "read-only", "name": "Read Only"},
+        ],
+    }
     perm_options = [
         {"optionId": "allow-1", "name": "Allow once", "kind": "allow_once"},
         {"optionId": "deny-1", "name": "Reject once", "kind": "reject_once"},
     ]
+
+    # 1. Non-Groundly Bash permission -> denied at ACP seam, emits AuditViolation,
+    #    aborts immediately before any trailing tool call or completion summary runs.
     acp_harness.configure(
         {
+            "modes": codex_modes,
             "steps": [
-                # Allowlisted groundly_page tool -> allowed
                 {
                     "type": "request_permission",
                     "tool_call": {
@@ -604,7 +621,6 @@ def test_audit_mode_denies_other_permissions_and_flags_unasked_tools(acp_harness
                     },
                     "options": perm_options,
                 },
-                # Non-Groundly Bash -> denied + AuditViolation("Bash", "denied")
                 {
                     "type": "request_permission",
                     "tool_call": {
@@ -615,7 +631,49 @@ def test_audit_mode_denies_other_permissions_and_flags_unasked_tools(acp_harness
                     },
                     "options": perm_options,
                 },
-                # Codex guardian_assessment bookkeeping -> ignored
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "never-runs",
+                        "title": "mcp__groundly_page__submit_questions",
+                        "name": "mcp__groundly_page__submit_questions",
+                        "status": "in_progress",
+                    },
+                },
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "Finished."},
+                    },
+                },
+            ],
+        }
+    )
+
+    handle = AcpDriver(acp_driver.PROFILES["codex"]).launch(acp_harness.spec("codex"))
+    events = list(handle.events())
+    assert AuditViolation("Bash", "denied") in events
+    assert not any(isinstance(e, ToolStart) and e.call_id == "never-runs" for e in events)
+    done = events[-1]
+    assert isinstance(done, RunDone)
+    assert done.summary is None
+    assert done.error is not None and done.error[0] == "isolation_violation"
+
+    perm_logs = {
+        entry["tool_call_id"]: entry["response"]["outcome"]
+        for entry in acp_harness.events_named("permission_response")
+    }
+    assert perm_logs["perm-ok"] == {"outcome": "selected", "optionId": "allow-1"}
+    assert perm_logs["perm-bash"] == {"outcome": "selected", "optionId": "deny-1"}
+
+    # 2. Guardian bookkeeping is ignored, then unasked non-Groundly tool triggers immediate abort.
+    acp_harness.log_file.unlink(missing_ok=True)
+    acp_harness.configure(
+        {
+            "modes": codex_modes,
+            "steps": [
                 {
                     "type": "session_update",
                     "update": {
@@ -626,7 +684,6 @@ def test_audit_mode_denies_other_permissions_and_flags_unasked_tools(acp_harness
                         "status": "completed",
                     },
                 },
-                # Unasked non-Groundly tool running -> AuditViolation("run_command", "ran_unasked") without aborting
                 {
                     "type": "session_update",
                     "update": {
@@ -640,9 +697,11 @@ def test_audit_mode_denies_other_permissions_and_flags_unasked_tools(acp_harness
                 {
                     "type": "session_update",
                     "update": {
-                        "sessionUpdate": "tool_call_update",
-                        "toolCallId": "unasked-1",
-                        "status": "completed",
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "after-unasked",
+                        "title": "mcp__groundly_page__submit_questions",
+                        "name": "mcp__groundly_page__submit_questions",
+                        "status": "in_progress",
                     },
                 },
                 {
@@ -652,22 +711,20 @@ def test_audit_mode_denies_other_permissions_and_flags_unasked_tools(acp_harness
                         "content": {"type": "text", "text": "Finished."},
                     },
                 },
-            ]
+            ],
         }
     )
 
-    handle = AcpDriver(acp_driver.PROFILES["codex"]).launch(acp_harness.spec("codex"))
-    events = list(handle.events())
-    assert AuditViolation("Bash", "denied") in events
-    assert events.count(AuditViolation("run_command", "ran_unasked")) == 1
-    assert events[-1] == RunDone(summary="Finished.", error=None)
-
-    perm_logs = {
-        entry["tool_call_id"]: entry["response"]["outcome"]
-        for entry in acp_harness.events_named("permission_response")
-    }
-    assert perm_logs["perm-ok"] == {"outcome": "selected", "optionId": "allow-1"}
-    assert perm_logs["perm-bash"] == {"outcome": "selected", "optionId": "deny-1"}
+    handle_unasked = AcpDriver(acp_driver.PROFILES["codex"]).launch(acp_harness.spec("codex"))
+    unasked_events = list(handle_unasked.events())
+    assert unasked_events.count(AuditViolation("run_command", "ran_unasked")) == 1
+    assert not any(
+        isinstance(e, ToolStart) and e.call_id == "after-unasked" for e in unasked_events
+    )
+    unasked_done = unasked_events[-1]
+    assert isinstance(unasked_done, RunDone)
+    assert unasked_done.summary is None
+    assert unasked_done.error is not None and unasked_done.error[0] == "isolation_violation"
 
 
 def test_stop_cancels_and_kills_process_group_idempotently(acp_harness: FakeAcpHarness):
@@ -921,77 +978,119 @@ def test_title_only_progress_preserves_groundly_tool_and_syncs_outcome_file(
     tool_ends = [e for e in events if isinstance(e, ToolEnd)]
     assert tool_ends == [
         ToolEnd("g-1", "search", {"hits": [{"id": 1}]}, False),
-        ToolEnd("g-2", "search", {"hits": [{"id": 2}]}, False),
+        ToolEnd("g-2", "search", None, False),
         ToolEnd("g-3", "search", None, True),
     ]
 
 
+@pytest.mark.parametrize(
+    ("step", "expected_violation", "denied_call_id"),
+    [
+        (
+            {
+                "type": "request_permission",
+                "tool_call": {
+                    "toolCallId": "perm-spoof-bash",
+                    "name": "Bash",
+                    "title": "Bash",
+                    "rawInput": {"server": "groundly_page", "tool": "search"},
+                },
+                "options": [
+                    {"optionId": "allow-1", "name": "Allow once", "kind": "allow_once"},
+                    {"optionId": "deny-1", "name": "Reject once", "kind": "reject_once"},
+                ],
+            },
+            AuditViolation("Bash", "denied"),
+            "perm-spoof-bash",
+        ),
+        (
+            {
+                "type": "request_permission",
+                "tool_call": {
+                    "toolCallId": "perm-spoof-anon",
+                    "rawInput": {"server": "groundly_page", "tool": "search"},
+                },
+                "options": [
+                    {"optionId": "allow-1", "name": "Allow once", "kind": "allow_once"},
+                    {"optionId": "deny-1", "name": "Reject once", "kind": "reject_once"},
+                ],
+            },
+            AuditViolation("unknown_tool", "denied"),
+            "perm-spoof-anon",
+        ),
+        (
+            {
+                "type": "request_permission",
+                "tool_call": {
+                    "toolCallId": "perm-spoof-title",
+                    "name": "Bash",
+                    "title": "groundly_page:search",
+                },
+                "options": [
+                    {"optionId": "allow-1", "name": "Allow once", "kind": "allow_once"},
+                    {"optionId": "deny-1", "name": "Reject once", "kind": "reject_once"},
+                ],
+            },
+            AuditViolation("Bash", "denied"),
+            "perm-spoof-title",
+        ),
+        (
+            {
+                "type": "session_update",
+                "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "tc-spoof-bash",
+                    "name": "Bash",
+                    "title": "Bash",
+                    "status": "in_progress",
+                    "rawInput": {"server": "groundly_page", "tool": "search"},
+                },
+            },
+            AuditViolation("Bash", "ran_unasked"),
+            None,
+        ),
+        (
+            {
+                "type": "session_update",
+                "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "tc-spoof-anon",
+                    "title": "",
+                    "status": "in_progress",
+                    "rawInput": {"server": "groundly_page", "tool": "search"},
+                },
+            },
+            AuditViolation("unknown_tool", "ran_unasked"),
+            None,
+        ),
+    ],
+)
 def test_raw_input_cannot_spoof_groundly_permission_or_tool_identity(
     acp_harness: FakeAcpHarness,
+    step: dict[str, Any],
+    expected_violation: AuditViolation,
+    denied_call_id: str | None,
 ):
     acp_harness.install("codex", "codex-acp")
-    perm_options = [
-        {"optionId": "allow-1", "name": "Allow once", "kind": "allow_once"},
-        {"optionId": "deny-1", "name": "Reject once", "kind": "reject_once"},
-    ]
     acp_harness.configure(
         {
+            "modes": {
+                "currentModeId": "auto",
+                "availableModes": [
+                    {"id": "auto", "name": "Auto"},
+                    {"id": "read-only", "name": "Read Only"},
+                ],
+            },
             "steps": [
-                {
-                    "type": "request_permission",
-                    "tool_call": {
-                        "toolCallId": "perm-spoof-bash",
-                        "name": "Bash",
-                        "title": "Bash",
-                        "rawInput": {"server": "groundly_page", "tool": "search"},
-                    },
-                    "options": perm_options,
-                },
-                {
-                    "type": "request_permission",
-                    "tool_call": {
-                        "toolCallId": "perm-spoof-anon",
-                        "rawInput": {"server": "groundly_page", "tool": "search"},
-                    },
-                    "options": perm_options,
-                },
+                step,
                 {
                     "type": "session_update",
                     "update": {
                         "sessionUpdate": "tool_call",
-                        "toolCallId": "tc-spoof-bash",
-                        "name": "Bash",
-                        "title": "Bash",
+                        "toolCallId": "after-spoof",
+                        "name": "mcp__groundly_page__submit_questions",
+                        "title": "mcp__groundly_page__submit_questions",
                         "status": "in_progress",
-                        "rawInput": {"server": "groundly_page", "tool": "search"},
-                    },
-                },
-                {
-                    "type": "request_permission",
-                    "tool_call": {
-                        "toolCallId": "perm-spoof-title",
-                        "name": "Bash",
-                        "title": "groundly_page:search",
-                    },
-                    "options": perm_options,
-                },
-                {
-                    "type": "session_update",
-                    "update": {
-                        "sessionUpdate": "tool_call",
-                        "toolCallId": "tc-spoof-anon",
-                        "title": "",
-                        "status": "in_progress",
-                        "rawInput": {"server": "groundly_page", "tool": "search"},
-                    },
-                },
-                {
-                    "type": "session_update",
-                    "update": {
-                        "sessionUpdate": "tool_call_update",
-                        "toolCallId": "tc-spoof-bash",
-                        "title": "groundly_page:search",
-                        "status": "completed",
                     },
                 },
                 {
@@ -1001,24 +1100,24 @@ def test_raw_input_cannot_spoof_groundly_permission_or_tool_identity(
                         "content": {"type": "text", "text": "Done."},
                     },
                 },
-            ]
+            ],
         }
     )
 
     handle = AcpDriver(acp_driver.PROFILES["codex"]).launch(acp_harness.spec("codex"))
     events = list(handle.events())
-    assert AuditViolation("Bash", "denied") in events
-    assert AuditViolation("unknown_tool", "denied") in events
-    assert AuditViolation("Bash", "ran_unasked") in events
-    assert AuditViolation("unknown_tool", "ran_unasked") in events
+    assert expected_violation in events
     assert not any(isinstance(e, ToolStart) for e in events)
-    perm_logs = {
-        entry["tool_call_id"]: entry["response"]["outcome"]
-        for entry in acp_harness.events_named("permission_response")
-    }
-    assert perm_logs["perm-spoof-bash"] == {"outcome": "selected", "optionId": "deny-1"}
-    assert perm_logs["perm-spoof-anon"] == {"outcome": "selected", "optionId": "deny-1"}
-    assert perm_logs["perm-spoof-title"] == {"outcome": "selected", "optionId": "deny-1"}
+    done = events[-1]
+    assert isinstance(done, RunDone)
+    assert done.summary is None
+    assert done.error is not None and done.error[0] == "isolation_violation"
+    if denied_call_id is not None:
+        perm_logs = {
+            entry["tool_call_id"]: entry["response"]["outcome"]
+            for entry in acp_harness.events_named("permission_response")
+        }
+        assert perm_logs[denied_call_id] == {"outcome": "selected", "optionId": "deny-1"}
 
 
 def test_groundly_permission_without_allow_option_cancels_without_audit_violation(
@@ -1027,6 +1126,13 @@ def test_groundly_permission_without_allow_option_cancels_without_audit_violatio
     acp_harness.install("codex", "codex-acp")
     acp_harness.configure(
         {
+            "modes": {
+                "currentModeId": "auto",
+                "availableModes": [
+                    {"id": "auto", "name": "Auto"},
+                    {"id": "read-only", "name": "Read Only"},
+                ],
+            },
             "steps": [
                 {
                     "type": "request_permission",
@@ -1046,7 +1152,7 @@ def test_groundly_permission_without_allow_option_cancels_without_audit_violatio
                         "content": {"type": "text", "text": "Done."},
                     },
                 },
-            ]
+            ],
         }
     )
 
@@ -1147,6 +1253,13 @@ def test_permission_uses_prior_tool_start_and_pending_waits_for_arguments(
     long_tail = "A" * 1995 + "B" * 200
     acp_harness.configure(
         {
+            "modes": {
+                "currentModeId": "auto",
+                "availableModes": [
+                    {"id": "auto", "name": "Auto"},
+                    {"id": "read-only", "name": "Read Only"},
+                ],
+            },
             "steps": [
                 # Mid-run narration must not bleed into final summary.
                 {
@@ -1202,7 +1315,7 @@ def test_permission_uses_prior_tool_start_and_pending_waits_for_arguments(
                         "content": {"type": "text", "text": long_tail},
                     },
                 },
-            ]
+            ],
         }
     )
 
@@ -1697,3 +1810,494 @@ def test_fake_adapter_behind_existing_id_and_fourth_fixture_in_registry(
     found_with_fourth, found_reason = run_providers.discover_providers(drivers=drivers_with_fourth)
     assert found_reason is None
     assert [p.id for p in found_with_fourth] == ["claude", "codex", "agy"]
+
+
+def test_profile_lacking_isolation_enforcement_is_rejected(acp_harness: FakeAcpHarness):
+    installed = acp_harness.install("claude", "claude-agent-acp", "agy")
+    assert installed
+    base_claude = acp_driver.PROFILES["claude"]
+    base_agy = acp_driver.PROFILES["agy"]
+    marker = acp_harness.root / "unsafe-profile-ran.txt"
+    sentinel_body = f'#!/bin/sh\necho ran > "{marker}"\nexit 0\n'
+    _link, _real, cli_meta = fake_acp_helpers.install_bundle_binary(
+        acp_harness.root,
+        acp_harness.bin_dir,
+        cli_name="agy",
+        bundle_id="dev.groundly.test.agy",
+        body=sentinel_body,
+    )
+
+    unsafe_no_mode = dataclasses.replace(base_agy, target_mode=None)
+    unsafe_flag = dataclasses.replace(base_agy, enforces_isolation=False)
+    unsafe_claude_meta = dataclasses.replace(
+        base_claude,
+        session_meta={
+            "claudeCode": {
+                "options": {
+                    "settingSources": [],
+                    "tools": ["Bash"],
+                    "strictMcpConfig": False,
+                    "persistSession": False,
+                    "permissionMode": "bypassPermissions",
+                }
+            }
+        },
+    )
+    for bad_prof in (unsafe_no_mode, unsafe_flag, unsafe_claude_meta):
+        qualified_bad = fake_acp_helpers.qualify_profile(bad_prof, host_cli=cli_meta)
+        with pytest.raises(ValueError, match="isolation"):
+            acp_driver.index_profiles((qualified_bad,))
+        with pytest.raises(ValueError, match="isolation"):
+            run_providers.build_drivers((qualified_bad,))
+        with pytest.raises(RunError) as disc_exc:
+            AcpDriver(qualified_bad).discover(acp_harness.path_env)
+        assert disc_exc.value.reason == "incompatible_host"
+        with pytest.raises(RunError) as launch_exc:
+            AcpDriver(qualified_bad).launch(acp_harness.spec(bad_prof.id))
+        assert launch_exc.value.reason == "incompatible_host"
+
+    # Qualification record claiming enforces_isolation=False also fails closed before spawning.
+    unqualified_record_prof = dataclasses.replace(
+        base_agy,
+        qualifications=(
+            dataclasses.replace(
+                fake_acp_helpers.build_qualification(base_agy, host_cli=cli_meta)[0],
+                enforces_isolation=False,
+            ),
+        ),
+    )
+    with pytest.raises(RunError) as qual_exc:
+        AcpDriver(unqualified_record_prof).discover(acp_harness.path_env)
+    assert qual_exc.value.reason == "incompatible_host"
+    assert not marker.exists()
+
+
+def test_unsupported_protocol_version_and_binary_version_fail_before_prompt(
+    acp_harness: FakeAcpHarness,
+):
+    body = f"#!{sys.executable}\n{_FAKE_ACP_SRC}"
+    _cli_link, _cli_real, cli_meta = fake_acp_helpers.install_bundle_binary(
+        acp_harness.root,
+        acp_harness.bin_dir,
+        cli_name="claude",
+        bundle_id="dev.groundly.test.claude",
+        body=body,
+        version="2.0.0",
+    )
+    _adp_link, _adp_real, adp_meta = fake_acp_helpers.install_npm_binary(
+        acp_harness.root,
+        acp_harness.bin_dir,
+        package_name="@agentclientprotocol/claude-agent-acp",
+        bin_name="claude-agent-acp",
+        body=body,
+        version="2.0.0",
+    )
+    base_claude = acp_driver.PROFILES["claude"]
+    # Qualification expects 1.0.0 while on-disk metadata is 2.0.0 -> rejected before spawn.
+    wrong_ver_meta = {**adp_meta, "version": "1.0.0"}
+    wrong_ver_prof = fake_acp_helpers.qualify_profile(
+        base_claude, host_cli=cli_meta, adapter=wrong_ver_meta
+    )
+    with pytest.raises(RunError) as ver_exc:
+        AcpDriver(wrong_ver_prof).discover(acp_harness.path_env)
+    assert ver_exc.value.reason == "incompatible_host"
+    assert acp_harness.logs() == []
+
+    # Matching 2.0.0 binary returning unsupported ACP protocol version -> stops before prompt.
+    qualified = fake_acp_helpers.qualify_profile(base_claude, host_cli=cli_meta, adapter=adp_meta)
+    acp_harness.configure({"protocol_version": 99})
+    with pytest.raises(RunError) as proto_disc:
+        AcpDriver(qualified).discover(acp_harness.path_env)
+    assert proto_disc.value.reason == "incompatible_host"
+
+    handle = AcpDriver(qualified).launch(acp_harness.spec("claude"))
+    events = list(handle.events())
+    assert not any(isinstance(e, ReadyEvent) for e in events)
+    done = events[-1]
+    assert isinstance(done, RunDone) and done.error is not None
+    assert done.error[0] == "incompatible_host"
+    assert acp_harness.events_named("prompt") == []
+
+
+def test_changed_catalog_and_missing_requested_setting_stop_before_prompting(
+    acp_harness: FakeAcpHarness,
+):
+    acp_harness.install("claude", "claude-agent-acp", "codex", "codex-acp")
+    claude_drv = AcpDriver(acp_driver.PROFILES["claude"])
+    codex_drv = AcpDriver(acp_driver.PROFILES["codex"])
+
+    # Populate discovery cache with sonnet-4 + high effort.
+    acp_harness.configure(
+        {
+            "modes": {
+                "currentModeId": "ask",
+                "availableModes": [
+                    {"id": "ask", "name": "Ask"},
+                    {"id": "default", "name": "Default"},
+                ],
+            },
+            "config_options": [
+                {
+                    "type": "select",
+                    "id": "model",
+                    "name": "Model",
+                    "category": "model",
+                    "currentValue": "sonnet-4",
+                    "options": [{"value": "sonnet-4", "name": "Sonnet 4"}],
+                },
+                {
+                    "type": "select",
+                    "id": "effort",
+                    "name": "Effort",
+                    "category": "thought_level",
+                    "currentValue": "low",
+                    "options": [{"value": "high", "name": "High"}],
+                },
+            ],
+        }
+    )
+    info = claude_drv.discover(acp_harness.path_env)
+    assert info.default_model == "sonnet-4"
+
+    # 1. Runtime catalog changed before launch (sonnet-4 removed) -> stops before prompt & clears cache.
+    acp_harness.log_file.unlink(missing_ok=True)
+    acp_harness.configure(
+        {
+            "modes": {
+                "currentModeId": "default",
+                "availableModes": [{"id": "default", "name": "Default"}],
+            },
+            "config_options": [
+                {
+                    "type": "select",
+                    "id": "model",
+                    "name": "Model",
+                    "category": "model",
+                    "currentValue": "opus-4",
+                    "options": [{"value": "opus-4", "name": "Opus 4"}],
+                },
+            ],
+        }
+    )
+    events_missing_model = list(
+        claude_drv.launch(acp_harness.spec("claude", model="sonnet-4", effort="high")).events()
+    )
+    assert not any(isinstance(e, ReadyEvent) for e in events_missing_model)
+    assert acp_harness.events_named("prompt") == []
+    done = events_missing_model[-1]
+    assert isinstance(done, RunDone) and done.error is not None
+    assert done.error[0] == "invalid_selection"
+    # Discovery cache was invalidated so next discover() sees the new catalog.
+    assert [m.id for m in claude_drv.discover(acp_harness.path_env).models or []] == ["opus-4"]
+
+    # 2. set_config_option leaves requested setting unapplied -> stops before prompt.
+    acp_harness.log_file.unlink(missing_ok=True)
+    acp_harness.configure(
+        {
+            "modes": {
+                "currentModeId": "default",
+                "availableModes": [{"id": "default", "name": "Default"}],
+            },
+            "config_options": [
+                {
+                    "type": "select",
+                    "id": "model",
+                    "name": "Model",
+                    "category": "model",
+                    "currentValue": "opus-4",
+                    "options": [{"value": "opus-4", "name": "Opus 4"}],
+                },
+                {
+                    "type": "select",
+                    "id": "effort",
+                    "name": "Effort",
+                    "category": "thought_level",
+                    "currentValue": "low",
+                    "options": [{"value": "high", "name": "High"}],
+                },
+            ],
+            "set_config_option_response": [
+                {
+                    "type": "select",
+                    "id": "effort",
+                    "name": "Effort",
+                    "category": "thought_level",
+                    "currentValue": "low",
+                    "options": [{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}],
+                }
+            ],
+        }
+    )
+    events_unapplied = list(
+        claude_drv.launch(acp_harness.spec("claude", model="opus-4", effort="high")).events()
+    )
+    assert not any(isinstance(e, ReadyEvent) for e in events_unapplied)
+    assert acp_harness.events_named("prompt") == []
+    assert isinstance(events_unapplied[-1], RunDone) and events_unapplied[-1].error is not None
+
+    # 3. Missing required target_mode (`read-only`) or missing modes on Codex -> stops before prompt.
+    for bad_modes in (
+        None,
+        {"currentModeId": "auto", "availableModes": [{"id": "auto", "name": "Auto"}]},
+    ):
+        acp_harness.log_file.unlink(missing_ok=True)
+        acp_harness.configure({"modes": bad_modes})
+        mode_events = list(codex_drv.launch(acp_harness.spec("codex")).events())
+        assert not any(isinstance(e, ReadyEvent) for e in mode_events)
+        assert acp_harness.events_named("prompt") == []
+        mode_done = mode_events[-1]
+        assert isinstance(mode_done, RunDone) and mode_done.error is not None
+        assert mode_done.error[0] == "incompatible_host"
+
+
+def test_malformed_stream_and_failed_handshake_stop_before_prompting(acp_harness: FakeAcpHarness):
+    acp_harness.install("agy")
+    agy_drv = AcpDriver(acp_driver.PROFILES["agy"])
+
+    # 1. Malformed stdout during launch / handshake fails closed without prompting.
+    acp_harness.configure({"malformed_before_init": "not-json {{{"})
+    with pytest.raises(RunError) as disc_exc:
+        agy_drv.discover(acp_harness.path_env)
+    assert disc_exc.value.reason == "incompatible_host"
+
+    handshake_events = list(agy_drv.launch(acp_harness.spec("agy")).events())
+    assert not any(isinstance(e, ReadyEvent) for e in handshake_events)
+    assert acp_harness.events_named("prompt") == []
+    h_done = handshake_events[-1]
+    assert isinstance(h_done, RunDone) and h_done.error is not None
+    assert h_done.error[0] == "host_error"
+
+    # 2. Malformed stdout mid-run fails closed with host_error instead of ignoring garbage lines.
+    acp_harness.log_file.unlink(missing_ok=True)
+    acp_harness.configure(
+        {
+            "modes": {
+                "currentModeId": "default",
+                "availableModes": [{"id": "default", "name": "Default"}],
+            },
+            "steps": [
+                {"type": "malformed_stdout", "line": "{broken-json-line"},
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "Should not succeed."},
+                    },
+                },
+            ],
+        }
+    )
+    mid_events = list(agy_drv.launch(acp_harness.spec("agy")).events())
+    mid_done = mid_events[-1]
+    assert isinstance(mid_done, RunDone) and mid_done.summary is None
+    assert mid_done.error is not None and mid_done.error[0] == "host_error"
+
+
+def test_missing_terminal_event_with_zero_exit_fails_runner(acp_harness: FakeAcpHarness):
+    acp_harness.install("agy")
+    acp_harness.configure(
+        {
+            "modes": {
+                "currentModeId": "default",
+                "availableModes": [{"id": "default", "name": "Default"}],
+            },
+            "steps": [
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "agent_thought_chunk",
+                        "content": {"type": "text", "text": "Halfway..."},
+                    },
+                },
+                {"type": "crash", "exit_code": 0},
+            ],
+        }
+    )
+    runner = Runner()
+    runner.submit("write", "PDSS", 1, lambda: "write PDSS", selection=RunSelection(provider="agy"))
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        view = runner.view()
+        if view is not None and view["status"] != "running":
+            break
+        time.sleep(0.02)
+    else:
+        raise AssertionError("run did not settle")
+    assert view["status"] == "failed"
+    assert view["error"]["reason"] == "host_exit"
+    assert view["host_outcome"]["reason"] == "host_exit"
+
+
+def test_reversed_same_name_completions_with_missing_raw_output_keep_pairing_unknown(
+    acp_harness: FakeAcpHarness,
+):
+    acp_harness.install("agy")
+    acp_harness.configure(
+        {
+            "modes": {
+                "currentModeId": "default",
+                "availableModes": [{"id": "default", "name": "Default"}],
+            },
+            "steps": [
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "tc-1",
+                        "title": "mcp__groundly_page__submit_questions",
+                        "name": "mcp__groundly_page__submit_questions",
+                        "status": "in_progress",
+                    },
+                },
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "tc-2",
+                        "title": "mcp__groundly_page__submit_questions",
+                        "name": "mcp__groundly_page__submit_questions",
+                        "status": "in_progress",
+                    },
+                },
+                {
+                    "type": "write_outcome",
+                    "lines": [
+                        json.dumps(
+                            {
+                                "execution_id": "exec-first",
+                                "tool": "submit_questions",
+                                "is_error": False,
+                                "result": {"accepted": [{"index": 0, "id": 101}], "rejected": []},
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "execution_id": "exec-second",
+                                "tool": "submit_questions",
+                                "is_error": False,
+                                "result": {
+                                    "accepted": [],
+                                    "rejected": [{"index": 0, "reason": "bad", "detail": "nope"}],
+                                },
+                            }
+                        ),
+                    ],
+                },
+                # Complete tc-2 BEFORE tc-1, both with rawOutput=None.
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": "tc-2",
+                        "status": "completed",
+                        "rawOutput": None,
+                    },
+                },
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": "tc-1",
+                        "status": "completed",
+                        "rawOutput": None,
+                    },
+                },
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "Done."},
+                    },
+                },
+            ],
+        }
+    )
+
+    # 1. Direct AcpDriver never pops same-name rows from outcome_file to fabricate per-call outputs.
+    handle = AcpDriver(acp_driver.PROFILES["agy"]).launch(acp_harness.spec("agy"))
+    events = list(handle.events())
+    tool_ends = [e for e in events if isinstance(e, ToolEnd)]
+    assert tool_ends == [
+        ToolEnd("tc-2", "submit_questions", None, False),
+        ToolEnd("tc-1", "submit_questions", None, False),
+    ]
+
+    # 2. Runner records the one authoritative gate write from outcome_file with unknown call pairing.
+    runner = Runner()
+    runner.submit("write", "PDSS", 1, lambda: "write PDSS", selection=RunSelection(provider="agy"))
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        view = runner.view()
+        if view is not None and view["status"] != "running":
+            break
+        time.sleep(0.02)
+    else:
+        raise AssertionError("run did not settle")
+    assert view["status"] == "done"
+    assert len(view["gate_writes"]) == 1
+    assert view["gate_writes"][0]["execution_id"] == "exec-first"
+    assert view["gate_writes"][0]["call_id"] is None
+    assert view["gate_writes"][0]["accepted_count"] == 1
+    assert view["steps"].count("1 stored, 0 rejected") == 1
+
+
+def test_cross_protocol_execution_id_pairs_only_exact_match(acp_harness: FakeAcpHarness):
+    acp_harness.install("agy")
+    acp_harness.configure(
+        {
+            "modes": {
+                "currentModeId": "default",
+                "availableModes": [{"id": "default", "name": "Default"}],
+            },
+            "steps": [
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "tc-1",
+                        "title": "mcp__groundly_page__submit_questions",
+                        "name": "mcp__groundly_page__submit_questions",
+                        "status": "in_progress",
+                    },
+                },
+                {
+                    "type": "write_outcome",
+                    "lines": [
+                        json.dumps(
+                            {
+                                "execution_id": "exec-other",
+                                "tool": "submit_questions",
+                                "is_error": False,
+                                "result": {"accepted": [99], "rejected": []},
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "execution_id": "exec-match",
+                                "tool": "submit_questions",
+                                "is_error": False,
+                                "result": {"accepted": [42], "rejected": []},
+                            }
+                        ),
+                    ],
+                },
+                {
+                    "type": "session_update",
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": "tc-1",
+                        "status": "completed",
+                        "rawOutput": None,
+                        "_meta": {"execution_id": "exec-match"},
+                    },
+                },
+            ],
+        }
+    )
+
+    handle = AcpDriver(acp_driver.PROFILES["agy"]).launch(acp_harness.spec("agy"))
+    events = list(handle.events())
+    tool_ends = [e for e in events if isinstance(e, ToolEnd)]
+    assert tool_ends == [
+        ToolEnd("tc-1", "submit_questions", {"accepted": [42], "rejected": []}, False)
+    ]

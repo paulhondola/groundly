@@ -330,3 +330,223 @@ async def test_unresponsive_start_runs_locally(local, monkeypatch):
         _announce(mute.getsockname()[1])
         result = await _call(local, "search", SEARCH)
     assert result.structured_content == {"result": [{"from": "local"}]}
+
+
+async def test_forwarded_page_flows_scope_and_validate_before_forwarding(serve, tmp_path):
+    from groundly.mcp.page_flow import create_page_flow_server
+
+    remote = FastMCP("groundly", version=VERSION)
+    forwarded_calls: list[tuple[str, dict]] = []
+
+    @remote.tool
+    def search(subject: str, query: str, k: int | None = None) -> list[dict]:
+        forwarded_calls.append(("search", {"subject": subject, "query": query}))
+        return [{"from": "start", "subject": subject}]
+
+    @remote.tool
+    def submit_tree(subject: str, tree: list[dict], if_unmapped: bool = False) -> dict:
+        forwarded_calls.append(("submit_tree", {"subject": subject, "if_unmapped": if_unmapped}))
+        if subject == "mapped":
+            return {"accepted": False, "rejections": [{"reason": "map_already_exists"}]}
+        return {"accepted": True, "from": "start"}
+
+    @remote.tool
+    def submit_questions(subject: str, topic_id: int, questions: list[dict]) -> dict:
+        forwarded_calls.append(("submit_questions", {"subject": subject, "topic_id": topic_id}))
+        return {"accepted": [{"index": 0, "id": 77}], "rejected": []}
+
+    @remote.tool
+    def list_subjects() -> list[dict]:
+        forwarded_calls.append(("list_subjects", {}))
+        return [{"subject": "os"}, {"subject": "net"}]
+
+    @remote.tool
+    def remove_questions(subject: str, question_ids: list[int]) -> dict:
+        forwarded_calls.append(("remove_questions", {"subject": subject}))
+        return {"removed": question_ids}
+
+    @remote.tool
+    def review_answers(subject: str, reviews: list[dict] | None = None) -> dict:
+        forwarded_calls.append(("review_answers", {"subject": subject}))
+        return {"awaiting": [], "remaining": 0}
+
+    _announce(serve(remote))
+
+    # 1. `map` flow: forbidden tools and cross-subject calls never reach `start`;
+    #    first-map conflict forces `if_unmapped=True` when forwarded.
+    map_outcome = tmp_path / "map-forward.jsonl"
+    map_srv = create_page_flow_server("map", "mapped", outcome_file=map_outcome)
+    map_srv.add_middleware(ForwardMiddleware(page_run=True))
+    forbidden_map = await _call(
+        map_srv, "submit_questions", {"subject": "mapped", "topic_id": 1, "questions": []}
+    )
+    assert forbidden_map.is_error
+    cross_map_search = await _call(map_srv, "search", {"subject": "net", "query": "locks"})
+    assert cross_map_search.is_error
+    cross_map_tree = await _call(map_srv, "submit_tree", {"subject": "net", "tree": []})
+    assert cross_map_tree.is_error
+    assert forwarded_calls == []
+
+    conflict = await _call(
+        map_srv,
+        "submit_tree",
+        {"subject": "mapped", "tree": [{"title": "T"}], "if_unmapped": False},
+    )
+    assert conflict.structured_content == {
+        "accepted": False,
+        "rejections": [{"reason": "map_already_exists"}],
+    }
+    assert forwarded_calls == [("submit_tree", {"subject": "mapped", "if_unmapped": True})]
+
+    # 2. `write` flow: `submit_tree` and cross-subject `submit_questions`/`search` rejected
+    #    before forwarding; `list_subjects` filters locally; valid `submit_questions` forwards.
+    forwarded_calls.clear()
+    write_outcome = tmp_path / "write-forward.jsonl"
+    write_srv = create_page_flow_server("write", "os", outcome_file=write_outcome)
+    write_srv.add_middleware(ForwardMiddleware(page_run=True))
+    assert (await _call(write_srv, "submit_tree", {"subject": "os", "tree": []})).is_error
+    assert (
+        await _call(write_srv, "remove_questions", {"subject": "os", "question_ids": [1]})
+    ).is_error
+    assert (
+        await _call(
+            write_srv, "submit_questions", {"subject": "net", "topic_id": 1, "questions": []}
+        )
+    ).is_error
+    assert (await _call(write_srv, "search", {"subject": "net", "query": "locks"})).is_error
+    assert forwarded_calls == []
+
+    accepted_q = await _call(
+        write_srv, "submit_questions", {"subject": "os", "topic_id": 1, "questions": []}
+    )
+    assert accepted_q.structured_content == {"accepted": [{"index": 0, "id": 77}], "rejected": []}
+    assert forwarded_calls == [("submit_questions", {"subject": "os", "topic_id": 1})]
+
+    # 3. `grade` flow: `search`, `submit_tree`, `submit_questions` rejected before forwarding.
+    forwarded_calls.clear()
+    grade_outcome = tmp_path / "grade-forward.jsonl"
+    grade_srv = create_page_flow_server("grade", "os", outcome_file=grade_outcome)
+    grade_srv.add_middleware(ForwardMiddleware(page_run=True))
+    assert (await _call(grade_srv, "search", {"subject": "os", "query": "locks"})).is_error
+    assert (await _call(grade_srv, "submit_tree", {"subject": "os", "tree": []})).is_error
+    assert (
+        await _call(
+            grade_srv, "submit_questions", {"subject": "os", "topic_id": 1, "questions": []}
+        )
+    ).is_error
+    assert (await _call(grade_srv, "review_answers", {"subject": "net"})).is_error
+    assert forwarded_calls == []
+
+    for outcome in (map_outcome, write_outcome, grade_outcome):
+        rows = [json.loads(line) for line in outcome.read_text(encoding="utf-8").splitlines()]
+        eids = [row["execution_id"] for row in rows]
+        assert len(set(eids)) == len(eids) and all(eids)
+
+
+def _fake_current_start() -> FastMCP:
+    server = FastMCP("groundly", version=VERSION)
+
+    @server.tool
+    def search(subject: str, query: str, k: int | None = None) -> list[dict]:
+        return [{"from": "start"}]
+
+    @server.tool
+    def submit_tree(subject: str, tree: list[dict], if_unmapped: bool = False) -> dict:
+        return {"accepted": True, "from": "start"}
+
+    @server.tool
+    def submit_questions(subject: str, topic_id: int, questions: list[dict]) -> dict:
+        return {"accepted": [], "rejected": [], "from": "start"}
+
+    return server
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("search", {"subject": "bia", "query": "locks"}),
+        ("submit_tree", {"subject": "bia", "tree": [], "if_unmapped": True}),
+        ("submit_questions", {"subject": "bia", "topic_id": 1, "questions": []}),
+    ],
+)
+async def test_failure_after_dispatch_never_replays_locally_for_any_forwarded_tool(
+    local, serve, monkeypatch, tool, args
+):
+    _announce(serve(_fake_current_start()))
+
+    class DroppingClient(Client):
+        async def call_tool_mcp(self, *a, **kw):
+            raise httpx2.ReadError("connection dropped after send")
+
+    monkeypatch.setattr("groundly.mcp.forward.Client", DroppingClient)
+    result = await _call(local, tool, args)
+    assert result.is_error
+    assert result.content[0].text == STOPPED_MESSAGE
+    assert local.calls == []
+
+
+async def test_scoped_failure_after_dispatch_logs_execution_id_and_never_replays_locally(
+    serve, monkeypatch, tmp_path
+):
+    from groundly.mcp import page_flow
+    from groundly.mcp.page_flow import create_page_flow_server
+
+    _announce(serve(_fake_current_start()))
+    local_runs: list[str] = []
+    outcome = tmp_path / "scoped-drop.jsonl"
+
+    def submit_tree(subject: str, tree: list[dict], if_unmapped: bool = False) -> dict:
+        local_runs.append(subject)
+        return {"accepted": True}
+
+    monkeypatch.setitem(page_flow._TOOLS, "submit_tree", submit_tree)
+    scoped = create_page_flow_server("map", "bia", outcome_file=outcome)
+    scoped.add_middleware(ForwardMiddleware(page_run=True))
+
+    class DroppingClient(Client):
+        async def call_tool_mcp(self, *a, **kw):
+            raise httpx2.ReadError("start crashed mid-write")
+
+    monkeypatch.setattr("groundly.mcp.forward.Client", DroppingClient)
+    result = await _call(scoped, "submit_tree", {"subject": "bia", "tree": []})
+    assert result.is_error
+    assert result.content[0].text == STOPPED_MESSAGE
+    assert local_runs == []
+    rows = [json.loads(line) for line in outcome.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 1
+    assert rows[0]["tool"] == "submit_tree" and rows[0]["is_error"] is True
+    assert STOPPED_MESSAGE in rows[0]["result"]
+    assert isinstance(rows[0]["execution_id"], str) and rows[0]["execution_id"]
+
+
+async def test_forward_middleware_enforces_flow_and_subject_even_when_outermost(serve):
+    remote = FastMCP("groundly", version=VERSION)
+    reached: list[str] = []
+
+    @remote.tool(name="search")
+    def remote_search(subject: str, query: str) -> list[dict]:
+        reached.append(f"search:{subject}")
+        return []
+
+    @remote.tool(name="submit_tree")
+    def remote_submit_tree(subject: str, tree: list[dict], if_unmapped: bool = False) -> dict:
+        reached.append(f"submit_tree:{subject}")
+        return {"accepted": True}
+
+    _announce(serve(remote))
+    srv = FastMCP("groundly")
+
+    @srv.tool(name="search")
+    def local_search(subject: str, query: str) -> list[dict]:
+        return []
+
+    @srv.tool(name="submit_tree")
+    def local_submit_tree(subject: str, tree: list[dict], if_unmapped: bool = False) -> dict:
+        return {"accepted": True}
+
+    srv.add_middleware(ForwardMiddleware(page_run=True, flow="write", subject="os"))
+    assert (await _call(srv, "submit_tree", {"subject": "os", "tree": []})).is_error
+    assert (await _call(srv, "search", {"subject": "net", "query": "locks"})).is_error
+    assert reached == []
+    ok = await _call(srv, "search", {"subject": "os", "query": "locks"})
+    assert not ok.is_error and reached == ["search:os"]

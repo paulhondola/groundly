@@ -20,6 +20,7 @@ from fastmcp.server.middleware import Middleware
 from fastmcp.tools.base import ToolResult
 
 from groundly.core import startfile
+from groundly.web.run_flows import Flow, validate_flow
 
 FORWARDED_TOOLS = frozenset({"search", "submit_tree", "submit_questions"})
 FORWARD_HEADER = "x-groundly-forwarded"
@@ -45,17 +46,33 @@ def _no_read_timeout(
 
 
 class ForwardMiddleware(Middleware):
-    def __init__(self, *, page_run: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        page_run: bool = False,
+        flow: Flow | None = None,
+        subject: str | None = None,
+    ) -> None:
+        if (flow is None) != (subject is None):
+            raise ValueError("flow and subject must be provided together")
         self.page_run = page_run
+        self.flow: Flow | None = validate_flow(flow) if flow is not None else None
+        self.subject = subject
 
     async def on_call_tool(self, context, call_next):
         name = context.message.name
+        args = context.message.arguments or {}
+        if self.flow is not None and self.subject is not None:
+            from groundly.mcp.page_flow import validate_flow_call
+
+            validate_flow_call(self.flow, self.subject, name, args)
         if name not in FORWARDED_TOOLS:
             return await call_next(context)
+        if self.page_run and name == "submit_tree" and args.get("if_unmapped") is not True:
+            raise ToolError("a page map requires if_unmapped=True")
         info = startfile.read()
         if info is None or info.version != startfile.VERSION:
             return await call_next(context)
-        args = context.message.arguments or {}
         first_map = name == "submit_tree" and args.get("if_unmapped") is True
         headers = {FORWARD_HEADER: "1"}
         if first_map and self.page_run:

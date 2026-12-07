@@ -1,4 +1,4 @@
-"""ACP AgentDriver implementation across Claude Code, Codex, and Antigravity in audit mode."""
+"""ACP AgentDriver implementation across Claude Code, Codex, and Antigravity with isolation."""
 
 import asyncio
 import contextlib
@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from types import MappingProxyType
-from typing import IO, Any, Literal, cast
+from typing import IO, Any, Literal, NoReturn, cast
 
 import acp
 from acp import schema
@@ -66,6 +66,16 @@ _MAX_STATIC_META_BYTES = 1_048_576
 _HASH_CHUNK_BYTES = 65_536
 _PROFILE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_UNSAFE_MODES = frozenset(
+    {
+        "bypasspermissions",
+        "dontask",
+        "autoedit",
+        "full-access",
+        "danger-full-access",
+        "yolo",
+    }
+)
 FlowKind = Literal["map", "write", "grade"]
 _REQUIRED_FLOWS: frozenset[FlowKind] = frozenset({"map", "write", "grade"})
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
@@ -110,6 +120,7 @@ class HostQualification:
     fixture: str = "unverified"
     result: Literal["passed", "failed", "unverified"] = "unverified"
     config_fingerprint: str = ""
+    enforces_isolation: bool = True
 
 
 @dataclass(frozen=True)
@@ -130,6 +141,8 @@ class AcpProfile:
     unset_env: tuple[str, ...] = ()
     setup_hint: str | None = None
     qualifications: tuple[HostQualification, ...] = ()
+    enforces_isolation: bool = True
+    require_target_mode: bool = False
 
     def config_fingerprint(self) -> str:
         """Return a deterministic SHA-256 digest of execution and hardening settings."""
@@ -145,15 +158,57 @@ class AcpProfile:
             "default_model_config_id": self.default_model_config_id,
             "default_effort_config_id": self.default_effort_config_id,
             "unset_env": list(self.unset_env),
+            "enforces_isolation": self.enforces_isolation,
+            "require_target_mode": self.require_target_mode,
         }
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
 
 
+def _raise_isolation_error(message: str, exc_type: type[Exception]) -> NoReturn:
+    if exc_type is RunError:
+        raise RunError("incompatible_host", message, 503)
+    raise exc_type(message)
+
+
+def assert_profile_isolation_capable(
+    profile: AcpProfile, *, exc_type: type[Exception] = RunError
+) -> None:
+    """Reject ACP profiles that cannot enforce permission/sandbox isolation before prompting."""
+    if not profile.enforces_isolation:
+        _raise_isolation_error(
+            f"ACP profile {profile.id!r} cannot enforce isolation",
+            exc_type,
+        )
+    if not isinstance(profile.target_mode, str) or not profile.target_mode.strip():
+        _raise_isolation_error(
+            f"ACP profile {profile.id!r} requires a non-empty isolation target_mode",
+            exc_type,
+        )
+    if profile.target_mode.strip().lower() in _UNSAFE_MODES:
+        _raise_isolation_error(
+            f"ACP profile {profile.id!r} target_mode {profile.target_mode!r} weakens isolation",
+            exc_type,
+        )
+    if "claudeCode" in profile.session_meta:
+        cc = profile.session_meta.get("claudeCode")
+        opts = cc.get("options") if isinstance(cc, dict) else None
+        if (
+            not isinstance(opts, dict)
+            or opts.get("tools") != []
+            or opts.get("strictMcpConfig") is not True
+            or opts.get("permissionMode") != "default"
+        ):
+            _raise_isolation_error(
+                f"ACP profile {profile.id!r} claudeCode options weaken isolation",
+                exc_type,
+            )
+
+
 def index_profiles(
     profiles: Sequence[AcpProfile] | Mapping[str, AcpProfile],
 ) -> dict[str, AcpProfile]:
-    """Validate IDs, uniqueness, and profile/key consistency and return an ordered ID lookup."""
+    """Validate IDs, uniqueness, isolation support, and profile/key consistency."""
     lookup: dict[str, AcpProfile] = {}
     items: Iterable[tuple[str | None, AcpProfile]]
     if isinstance(profiles, Mapping):
@@ -173,6 +228,7 @@ def index_profiles(
             raise ValueError(
                 f"ACP profile {profile.id!r} with adapter_bin requires adapter_package"
             )
+        assert_profile_isolation_capable(profile, exc_type=ValueError)
         lookup[profile.id] = profile
     return lookup
 
@@ -219,6 +275,7 @@ ACP_PROFILES: tuple[AcpProfile, ...] = (
             "Install Codex (`codex`) and `@agentclientprotocol/codex-acp` "
             "(`codex-acp`) locally and ensure both are on PATH."
         ),
+        require_target_mode=True,
     ),
     AcpProfile(
         id="agy",
@@ -458,6 +515,7 @@ def _missing_adapter_detail(profile: AcpProfile) -> str:
 def _resolve_qualified(
     profile: AcpProfile, path_env: str, *, flow: str | None = None
 ) -> _VerifiedLaunch:
+    assert_profile_isolation_capable(profile, exc_type=RunError)
     if sys.platform not in {"darwin", "linux"}:
         raise RunError("unsupported_platform", "page runs need macOS or Linux", 503)
     cli = shutil.which(profile.cli_name, path=path_env)
@@ -476,6 +534,7 @@ def _resolve_qualified(
         for record in profile.qualifications
         if record.profile_id == profile.id
         and record.result == "passed"
+        and record.enforces_isolation is True
         and record.platform == sys.platform
         and record.arch == arch
         and isinstance(record.config_fingerprint, str)
@@ -779,10 +838,82 @@ class _ProbeClient:
         return None
 
 
+class _StrictStdioTransport:
+    """Fail-closed NDJSON stdio transport rejecting malformed JSON-RPC and session/update frames."""
+
+    def __init__(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        self._reader = reader
+        self._writer = writer
+        self._write_lock = asyncio.Lock()
+        self._closed = False
+        self.error: str | None = None
+
+    async def send(self, message: dict[str, Any]) -> None:
+        data = (json.dumps(message, separators=(",", ":")) + "\n").encode("utf-8")
+        async with self._write_lock:
+            if self._closed:
+                raise ConnectionError("Sender closed")
+            try:
+                self._writer.write(data)
+                await self._writer.drain()
+            except Exception:
+                self._closed = True
+                raise
+
+    async def _read_line(self) -> bytes:
+        chunks: list[bytes] = []
+        try:
+            while True:
+                try:
+                    line = await self._reader.readuntil(b"\n")
+                except asyncio.LimitOverrunError as exc:
+                    chunks.append(await self._reader.readexactly(exc.consumed))
+                else:
+                    chunks.append(line)
+                    return b"".join(chunks)
+        except asyncio.IncompleteReadError as exc:
+            chunks.append(exc.partial)
+            return b"".join(chunks)
+
+    async def receive(self) -> dict[str, Any] | None:
+        while True:
+            raw = await self._read_line()
+            if not raw:
+                return None
+            stripped = raw.strip()
+            if not stripped:
+                continue
+            try:
+                message = json.loads(stripped.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                self.error = "invalid JSON frame on ACP stream"
+                raise ValueError(self.error) from exc
+            if not isinstance(message, dict) or (
+                "id" not in message and not isinstance(message.get("method"), str)
+            ):
+                self.error = "invalid JSON-RPC frame on ACP stream"
+                raise ValueError(self.error)
+            if message.get("method") == "session/update":
+                try:
+                    schema.SessionNotification.model_validate(message.get("params"))
+                except Exception as exc:
+                    self.error = "malformed ACP session/update payload"
+                    raise ValueError(self.error) from exc
+            return message
+
+    async def close(self) -> None:
+        self._closed = True
+
+
 async def _probe_catalog(profile: AcpProfile, argv: list[str], path_env: str) -> _CachedCatalog:
     with tempfile.TemporaryDirectory(prefix="groundly-acp-probe-") as tmp_dir:
         proc: asyncio.subprocess.Process | None = None
         conn: Any | None = None
+        transport: _StrictStdioTransport | None = None
         try:
             proc = await asyncio.create_subprocess_exec(
                 *argv,
@@ -795,23 +926,31 @@ async def _probe_catalog(profile: AcpProfile, argv: list[str], path_env: str) ->
                 limit=_SUBPROCESS_LINE_LIMIT,
             )
             assert proc.stdin is not None and proc.stdout is not None
+            transport = _StrictStdioTransport(proc.stdout, proc.stdin)
             conn = acp.connect_to_agent(
                 _ProbeClient(),
-                proc.stdin,
-                proc.stdout,
+                cast(Any, transport),
                 use_unstable_protocol=True,
             )
 
             async def _handshake() -> schema.NewSessionResponse:
-                await conn.initialize(
+                init_resp = await conn.initialize(
                     protocol_version=acp.PROTOCOL_VERSION,
                     client_capabilities=_client_capabilities(),
                     client_info=schema.Implementation(name="groundly", version=_GROUNDLY_VERSION),
                 )
+                if init_resp.protocol_version != acp.PROTOCOL_VERSION:
+                    raise ValueError(
+                        f"unsupported ACP protocol version {init_resp.protocol_version!r}"
+                    )
                 return await conn.new_session(cwd=tmp_dir, mcp_servers=[], **profile.session_meta)
 
             session_resp = await asyncio.wait_for(_handshake(), timeout=DISCOVER_TIMEOUT_S)
             return _parse_catalog(profile, session_resp.config_options)
+        except Exception as exc:
+            if transport is not None and transport.error is not None:
+                raise RuntimeError(transport.error) from exc
+            raise
         finally:
             if proc is not None:
                 await _terminate_proc(proc, conn, term_grace_s=1.0)
@@ -976,6 +1115,43 @@ def _build_mcp_server(spec: RunSpec) -> schema.McpServerStdio:
     )
 
 
+def _find_select_option(
+    config_options: Sequence[Any] | None, category: str
+) -> schema.SessionConfigOptionSelect | None:
+    for opt in config_options or ():
+        if isinstance(opt, schema.SessionConfigOptionSelect) and opt.category == category:
+            return opt
+    return None
+
+
+def _verify_applied_option(
+    config_options: Sequence[Any], config_id: str, expected_value: str
+) -> bool:
+    for opt in config_options:
+        if isinstance(opt, schema.SessionConfigOptionSelect) and opt.id == config_id:
+            return opt.current_value == expected_value
+    return False
+
+
+def _extract_execution_id(update: Any, raw_output: Any) -> str | None:
+    meta = getattr(update, "field_meta", None)
+    if isinstance(meta, dict):
+        if isinstance(meta.get("execution_id"), str) and meta["execution_id"]:
+            return meta["execution_id"]
+        groundly_meta = meta.get("groundly")
+        if (
+            isinstance(groundly_meta, dict)
+            and isinstance(groundly_meta.get("execution_id"), str)
+            and groundly_meta["execution_id"]
+        ):
+            return groundly_meta["execution_id"]
+    if isinstance(raw_output, dict):
+        eid = raw_output.get("execution_id")
+        if isinstance(eid, str) and eid:
+            return eid
+    return None
+
+
 @dataclass
 class _CallState:
     groundly_name: str | None
@@ -984,37 +1160,39 @@ class _CallState:
     started: bool = False
     ended: bool = False
     unasked_flagged: bool = False
+    denied_via_permission: bool = False
 
 
 class _AcpClient(_ProbeClient):
-    """ACP Client implementation enforcing audit mode and translating updates into RunEvents."""
+    """ACP Client enforcing permission isolation and translating updates into RunEvents."""
 
     _disabled_context = "for Groundly page runs"
 
-    def __init__(self, spec: RunSpec, emit: Callable[[RunEvent], None]) -> None:
+    def __init__(
+        self,
+        spec: RunSpec,
+        emit: Callable[[RunEvent], None],
+        on_violation: Callable[[AuditViolation], None] | None = None,
+    ) -> None:
         self._spec = spec
         self._emit = emit
+        self._on_violation = on_violation
         self._channel: Literal["thinking", "text"] | None = None
         self._summary = ""
         self._calls: dict[str, _CallState] = {}
-        self._outcome_offset = 0
-        self._outcome_rows: list[dict[str, Any]] = []
+        self._aborted = False
 
     def summary(self) -> str | None:
         return self._summary or None
 
-    def _drain_new_outcome_rows(self) -> None:
+    def _lookup_outcome_by_execution_id(
+        self, execution_id: str
+    ) -> tuple[bool, dict[str, Any] | None, bool]:
         try:
-            with self._spec.outcome_file.open("rb") as fh:
-                fh.seek(self._outcome_offset)
-                chunk = fh.read()
+            text = self._spec.outcome_file.read_text(encoding="utf-8", errors="replace")
         except OSError:
-            return
-        last_nl = chunk.rfind(b"\n")
-        if last_nl < 0:
-            return
-        self._outcome_offset += last_nl + 1
-        for raw_line in chunk[:last_nl].decode("utf-8", errors="replace").splitlines():
+            return False, None, False
+        for raw_line in text.splitlines():
             stripped = raw_line.strip()
             if not stripped:
                 continue
@@ -1022,39 +1200,36 @@ class _AcpClient(_ProbeClient):
                 row = json.loads(stripped)
             except ValueError:
                 continue
-            if isinstance(row, dict):
-                self._outcome_rows.append(row)
-
-    def _read_outcome_fallback(
-        self, tool_name: str, status: str | None
-    ) -> tuple[bool, dict[str, Any] | None, bool]:
-        default_err = status == "failed"
-        self._drain_new_outcome_rows()
-        for idx, row in enumerate(self._outcome_rows):
-            if row.get("tool") != tool_name:
+            if not isinstance(row, dict) or row.get("execution_id") != execution_id:
                 continue
-            self._outcome_rows.pop(idx)
-            is_err = bool(row.get("is_error", default_err))
+            is_err = bool(row.get("is_error", False))
             result = row.get("result")
             if isinstance(result, dict):
                 return True, result, is_err
             if result is not None:
                 return True, {"result": result}, is_err
             return True, None, is_err
-        return False, None, default_err
+        return False, None, False
 
     def _resolve_tool_output(
-        self, tool_name: str, raw_output: Any, status: str | None
+        self, update: Any, status: str | None
     ) -> tuple[dict[str, Any] | None, bool]:
-        parsed, parsed_err = _parse_raw_output(raw_output)
-        # Always advance outcome_file cursor in lockstep with completed Groundly calls.
-        found, fb_output, fb_err = self._read_outcome_fallback(tool_name, status)
+        parsed, parsed_err = _parse_raw_output(update.raw_output)
         if parsed is not None:
             is_err = parsed_err if parsed_err is not None else (status == "failed")
             return parsed, is_err
-        if found:
-            return fb_output, fb_err or bool(parsed_err)
+        execution_id = _extract_execution_id(update, update.raw_output)
+        if execution_id is not None:
+            found, matched_output, matched_err = self._lookup_outcome_by_execution_id(execution_id)
+            if found:
+                return matched_output, matched_err or bool(parsed_err)
         return None, bool(parsed_err) or (status == "failed")
+
+    def _flag_violation(self, violation: AuditViolation) -> None:
+        self._aborted = True
+        self._emit(violation)
+        if self._on_violation is not None:
+            self._on_violation(violation)
 
     async def request_permission(
         self,
@@ -1063,6 +1238,8 @@ class _AcpClient(_ProbeClient):
         options: list[schema.PermissionOption],
         **kwargs: Any,
     ) -> schema.RequestPermissionResponse:
+        if self._aborted:
+            return schema.RequestPermissionResponse(outcome=schema.DeniedOutcome())
         prev = self._calls.get(tool_call.tool_call_id)
         existing = (prev.groundly_name, prev.display_name) if prev else None
         groundly_name, display_name = _parse_tool_call(
@@ -1085,8 +1262,11 @@ class _AcpClient(_ProbeClient):
             )
             return schema.RequestPermissionResponse(outcome=schema.DeniedOutcome())
 
-        logger.warning("Audit mode denied permission for non-Groundly tool %r", display_name)
-        self._emit(AuditViolation(tool=display_name, action="denied"))
+        logger.warning("Denied permission for non-Groundly tool %r; aborting run", display_name)
+        state = prev or _CallState(groundly_name=None, display_name=display_name)
+        state.denied_via_permission = True
+        self._calls[tool_call.tool_call_id] = state
+        self._flag_violation(AuditViolation(tool=display_name, action="denied"))
         reject = next(
             (o for o in options if o.kind in ("reject_once", "reject_always")),
             None,
@@ -1098,7 +1278,7 @@ class _AcpClient(_ProbeClient):
         return schema.RequestPermissionResponse(outcome=schema.DeniedOutcome())
 
     def _handle_chunk(self, channel: Literal["thinking", "text"], text: str) -> None:
-        if not text:
+        if self._aborted or not text:
             return
         if self._channel != channel:
             self._channel = channel
@@ -1110,7 +1290,7 @@ class _AcpClient(_ProbeClient):
             self._summary = (self._summary + text)[:MAX_SUMMARY_CHARS]
 
     def _handle_tool_update(self, update: schema.ToolCallStart | schema.ToolCallProgress) -> None:
-        if _is_guardian_bookkeeping(update):
+        if self._aborted or _is_guardian_bookkeeping(update):
             return
         call_id = update.tool_call_id
         prev = self._calls.get(call_id)
@@ -1136,16 +1316,20 @@ class _AcpClient(_ProbeClient):
                 self._emit(ToolStart(call_id, state.groundly_name, state.arguments))
             if not state.ended and status in ("completed", "failed"):
                 state.ended = True
-                output, is_err = self._resolve_tool_output(
-                    state.groundly_name, update.raw_output, status
-                )
+                output, is_err = self._resolve_tool_output(update, status)
                 self._emit(ToolEnd(call_id, state.groundly_name, output, is_err))
             return
 
-        if not state.unasked_flagged and status in ("in_progress", "completed"):
+        if (
+            not state.denied_via_permission
+            and not state.unasked_flagged
+            and status in ("in_progress", "completed", "failed")
+        ):
             state.unasked_flagged = True
-            logger.warning("Audit mode observed unasked non-Groundly tool %r", state.display_name)
-            self._emit(AuditViolation(tool=state.display_name, action="ran_unasked"))
+            logger.warning(
+                "Observed unasked non-Groundly tool %r; aborting run", state.display_name
+            )
+            self._flag_violation(AuditViolation(tool=state.display_name, action="ran_unasked"))
 
     async def session_update(self, session_id: str, update: Any, **kwargs: Any) -> None:
         if isinstance(update, schema.AgentThoughtChunk):
@@ -1165,11 +1349,13 @@ class AcpRunHandle:
         spec: RunSpec,
         argv: list[str],
         discovered_ids: tuple[str | None, str | None],
+        cache_key: tuple[Any, ...] | None = None,
     ) -> None:
         self._profile = profile
         self._spec = spec
         self._argv = argv
         self._discovered_ids = discovered_ids
+        self._cache_key = cache_key
         self._events: queue.Queue[RunEvent | BaseException | None] = queue.Queue()
         self._lock = threading.Lock()
         self._stop_lock = threading.Lock()
@@ -1195,6 +1381,11 @@ class AcpRunHandle:
 
     def _emit(self, event: RunEvent) -> None:
         self._events.put(event)
+
+    def _invalidate_cache(self) -> None:
+        if self._cache_key is not None:
+            with _CACHE_LOCK:
+                _DISCOVERY_CACHE.pop(self._cache_key, None)
 
     def _read_stderr_file_locked(self) -> str:
         if self._stderr_file is None:
@@ -1225,6 +1416,101 @@ class AcpRunHandle:
             return None, meta, self._spec.prompt
         return None, meta, f"{skill_text}\n\n{self._spec.prompt}"
 
+    async def _apply_session_settings(
+        self,
+        conn: Any,
+        session_id: str,
+        session_resp: schema.NewSessionResponse,
+    ) -> tuple[str, str] | None:
+        if self._profile.target_mode:
+            if session_resp.modes is None:
+                if self._profile.require_target_mode:
+                    return (
+                        "incompatible_host",
+                        (
+                            f"{self._profile.label} did not advertise session modes required for "
+                            f"{self._profile.target_mode!r}"
+                        ),
+                    )
+            else:
+                available = {m.id for m in session_resp.modes.available_modes}
+                if self._profile.target_mode not in available:
+                    return (
+                        "incompatible_host",
+                        (
+                            f"{self._profile.label} does not support required mode "
+                            f"{self._profile.target_mode!r}"
+                        ),
+                    )
+                await asyncio.wait_for(
+                    conn.set_session_mode(
+                        session_id=session_id,
+                        mode_id=self._profile.target_mode,
+                    ),
+                    timeout=HANDSHAKE_TIMEOUT_S,
+                )
+
+        if self._spec.selection.model is not None:
+            model_opt = _find_select_option(session_resp.config_options, "model")
+            model_values = (
+                {item.value for item in _flatten_select_options(model_opt.options)}
+                if model_opt is not None
+                else set()
+            )
+            if model_opt is None or self._spec.selection.model not in model_values:
+                self._invalidate_cache()
+                return (
+                    "invalid_selection",
+                    f"{self._profile.label} does not support model {self._spec.selection.model!r}",
+                )
+            model_resp = await asyncio.wait_for(
+                conn.set_config_option(
+                    config_id=model_opt.id,
+                    session_id=session_id,
+                    value=self._spec.selection.model,
+                ),
+                timeout=HANDSHAKE_TIMEOUT_S,
+            )
+            if model_resp.config_options and not _verify_applied_option(
+                model_resp.config_options, model_opt.id, self._spec.selection.model
+            ):
+                self._invalidate_cache()
+                return (
+                    "invalid_selection",
+                    f"{self._profile.label} did not apply model {self._spec.selection.model!r}",
+                )
+
+        if self._spec.selection.effort is not None:
+            effort_opt = _find_select_option(session_resp.config_options, "thought_level")
+            effort_values = (
+                {item.value for item in _flatten_select_options(effort_opt.options)}
+                if effort_opt is not None
+                else set()
+            )
+            if effort_opt is None or self._spec.selection.effort not in effort_values:
+                self._invalidate_cache()
+                return (
+                    "invalid_selection",
+                    f"{self._profile.label} does not support effort {self._spec.selection.effort!r}",
+                )
+            effort_resp = await asyncio.wait_for(
+                conn.set_config_option(
+                    config_id=effort_opt.id,
+                    session_id=session_id,
+                    value=self._spec.selection.effort,
+                ),
+                timeout=HANDSHAKE_TIMEOUT_S,
+            )
+            if effort_resp.config_options and not _verify_applied_option(
+                effort_resp.config_options, effort_opt.id, self._spec.selection.effort
+            ):
+                self._invalidate_cache()
+                return (
+                    "invalid_selection",
+                    f"{self._profile.label} did not apply effort {self._spec.selection.effort!r}",
+                )
+        return None
+
     async def _run_async(self) -> None:
         loop = asyncio.get_running_loop()
         with self._lock:
@@ -1235,7 +1521,16 @@ class AcpRunHandle:
 
             proc: asyncio.subprocess.Process | None = None
             conn: Any | None = None
-            client = _AcpClient(self._spec, self._emit)
+            transport: _StrictStdioTransport | None = None
+            violation_event = asyncio.Event()
+            aborted_violations: list[AuditViolation] = []
+
+            def on_violation(violation: AuditViolation) -> None:
+                if not aborted_violations:
+                    aborted_violations.append(violation)
+                loop.call_soon(violation_event.set)
+
+            client = _AcpClient(self._spec, self._emit, on_violation=on_violation)
             env = _build_subprocess_env(self._profile, self._spec.path_env)
             try:
                 proc = await asyncio.create_subprocess_exec(
@@ -1253,10 +1548,10 @@ class AcpRunHandle:
                 if self._stop_requested:
                     return
                 assert proc.stdin is not None and proc.stdout is not None
+                transport = _StrictStdioTransport(proc.stdout, proc.stdin)
                 conn = acp.connect_to_agent(
                     client,
-                    proc.stdin,
-                    proc.stdout,
+                    cast(Any, transport),
                     use_unstable_protocol=True,
                 )
                 with self._lock:
@@ -1272,6 +1567,21 @@ class AcpRunHandle:
                     ),
                     timeout=HANDSHAKE_TIMEOUT_S,
                 )
+                if init_resp.protocol_version != acp.PROTOCOL_VERSION:
+                    self._emit(
+                        RunDone(
+                            summary=None,
+                            error=(
+                                "incompatible_host",
+                                (
+                                    f"{self._profile.label} reported unsupported ACP protocol "
+                                    f"version {init_resp.protocol_version!r}"
+                                ),
+                            ),
+                        )
+                    )
+                    return
+
                 skill_text = Path(self._spec.skill_path).read_text(encoding="utf-8")
                 system_prompt, session_meta, prompt_text = self._prepare_session_payload(
                     init_resp, skill_text
@@ -1289,50 +1599,46 @@ class AcpRunHandle:
                 with self._lock:
                     self._session_id = session_id
 
-                if self._profile.target_mode and session_resp.modes is not None:
-                    available = {m.id for m in session_resp.modes.available_modes}
-                    if self._profile.target_mode in available:
-                        await asyncio.wait_for(
-                            conn.set_session_mode(
-                                session_id=session_id,
-                                mode_id=self._profile.target_mode,
-                            ),
-                            timeout=HANDSHAKE_TIMEOUT_S,
-                        )
-
-                model_cfg, effort_cfg = _extract_config_ids(session_resp.config_options)
-                model_cfg = (
-                    model_cfg or self._discovered_ids[0] or self._profile.default_model_config_id
-                )
-                effort_cfg = (
-                    effort_cfg or self._discovered_ids[1] or self._profile.default_effort_config_id
-                )
-                if self._spec.selection.model is not None and model_cfg:
-                    await asyncio.wait_for(
-                        conn.set_config_option(
-                            config_id=model_cfg,
-                            session_id=session_id,
-                            value=self._spec.selection.model,
-                        ),
-                        timeout=HANDSHAKE_TIMEOUT_S,
-                    )
-                if self._spec.selection.effort is not None and effort_cfg:
-                    await asyncio.wait_for(
-                        conn.set_config_option(
-                            config_id=effort_cfg,
-                            session_id=session_id,
-                            value=self._spec.selection.effort,
-                        ),
-                        timeout=HANDSHAKE_TIMEOUT_S,
-                    )
+                setting_err = await self._apply_session_settings(conn, session_id, session_resp)
+                if setting_err is not None:
+                    self._emit(RunDone(summary=None, error=setting_err))
+                    return
 
                 if self._stop_requested:
                     return
                 self._emit(ReadyEvent())
-                prompt_resp = await conn.prompt(
-                    session_id=session_id,
-                    prompt=[schema.TextContentBlock(text=prompt_text)],
+                prompt_task = asyncio.create_task(
+                    conn.prompt(
+                        session_id=session_id,
+                        prompt=[schema.TextContentBlock(text=prompt_text)],
+                    )
                 )
+                violation_task = asyncio.create_task(violation_event.wait())
+                done, _ = await asyncio.wait(
+                    {prompt_task, violation_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if aborted_violations or violation_task in done:
+                    # Yield one loop turn so Connection flushes permission denial before teardown.
+                    await asyncio.sleep(0)
+                    if not prompt_task.done():
+                        prompt_task.cancel()
+                    with contextlib.suppress(BaseException):
+                        await prompt_task
+                    with contextlib.suppress(Exception):
+                        await asyncio.wait_for(conn.cancel(session_id), timeout=0.5)
+                    v = aborted_violations[0]
+                    detail = (
+                        f"Denied non-Groundly tool {v.tool}"
+                        if v.action == "denied"
+                        else f"Unasked non-Groundly tool {v.tool}"
+                    )
+                    self._emit(RunDone(summary=None, error=("isolation_violation", detail)))
+                    return
+                violation_task.cancel()
+                with contextlib.suppress(BaseException):
+                    await violation_task
+                prompt_resp = prompt_task.result()
                 if self._stop_requested or prompt_resp.stop_reason == "cancelled":
                     return
                 if prompt_resp.stop_reason == "refusal":
@@ -1356,7 +1662,19 @@ class AcpRunHandle:
                         detail = f"{detail}: {tail}"
                     self._emit(RunDone(summary=None, error=("host_error", detail)))
             except (ConnectionError, EOFError, asyncio.IncompleteReadError):
-                # Subprocess closed the pipe (likely crashed): let Runner report host_exit.
+                if not self._stop_requested and transport is not None and transport.error:
+                    self._emit(
+                        RunDone(
+                            summary=None,
+                            error=(
+                                "host_error",
+                                (
+                                    f"{self._profile.label} sent malformed ACP output: "
+                                    f"{transport.error}"
+                                ),
+                            ),
+                        )
+                    )
                 return
             except Exception as exc:  # noqa: BLE001 - forward unexpected driver failures to Runner
                 if not self._stop_requested:
@@ -1511,4 +1829,10 @@ class AcpDriver:
             if cached is not None
             else (None, None)
         )
-        return AcpRunHandle(self.profile, spec, list(verified.argv), discovered_ids)
+        return AcpRunHandle(
+            self.profile,
+            spec,
+            list(verified.argv),
+            discovered_ids,
+            cache_key=verified.cache_key,
+        )
