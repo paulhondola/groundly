@@ -1,5 +1,6 @@
 """Contract tests for AcpDriver, per-agent profiles, discovery, audit mode, and registry."""
 
+import dataclasses
 import json
 import os
 import signal
@@ -11,7 +12,7 @@ from typing import Any
 import pytest
 
 from groundly.web import acp_driver, run_flows, run_providers
-from groundly.web.acp_driver import PROFILES, AcpDriver, _AcpClient
+from groundly.web.acp_driver import AcpDriver, _AcpClient
 from groundly.web.driver import (
     AuditViolation,
     DeltaBlockStart,
@@ -25,6 +26,7 @@ from groundly.web.driver import (
 from groundly.web.run_providers import RunError
 from groundly.web.runs import Runner
 from groundly.web.schemas import ModelInfo, RunSelection
+from tests.web import fake_acp as fake_acp_helpers
 
 _FAKE_ACP_SRC = (Path(__file__).parent / "fake_acp.py").read_text(encoding="utf-8")
 
@@ -52,6 +54,9 @@ class FakeAcpHarness:
         self.outcome_file.chmod(0o600)
         self.cwd = root / "run-cwd"
         self.cwd.mkdir(exist_ok=True)
+        self._monkeypatch = monkeypatch
+        self._base_profiles = fake_acp_helpers.baseline_profiles()
+        self._installed_meta: dict[str, dict[str, Any]] = {}
         monkeypatch.setenv("FAKE_ACP_CONFIG", str(self.config_file))
         monkeypatch.setenv("FAKE_ACP_LOG", str(self.log_file))
         monkeypatch.setenv("GROUNDLY_HOME", str(root / "home"))
@@ -61,12 +66,58 @@ class FakeAcpHarness:
         self.configure({})
 
     def install(self, *names: str) -> dict[str, Path]:
-        return {name: _install_exe(self.bin_dir, name) for name in names}
+        body = f"#!{sys.executable}\n{_FAKE_ACP_SRC}"
+        adapter_pkgs = {
+            p.adapter_bin: p.adapter_package
+            for p in self._base_profiles
+            if p.adapter_bin is not None and p.adapter_package is not None
+        }
+        installed: dict[str, Path] = {}
+        for name in names:
+            if name in adapter_pkgs:
+                link, _real, meta = fake_acp_helpers.install_npm_binary(
+                    self.root,
+                    self.bin_dir,
+                    package_name=adapter_pkgs[name],
+                    bin_name=name,
+                    body=body,
+                )
+            else:
+                link, _real, meta = fake_acp_helpers.install_bundle_binary(
+                    self.root,
+                    self.bin_dir,
+                    cli_name=name,
+                    bundle_id=f"dev.groundly.test.{name}",
+                    body=body,
+                )
+            self._installed_meta[name] = meta
+            installed[name] = link
+        self._sync_qualifications()
+        return installed
 
-    def install_npx_wrapper(self) -> Path:
-        """Install a fake `npx` that forwards `npx -y --package=... -- <bin>` to fake_acp.py."""
-        script = f"#!{sys.executable}\n{_FAKE_ACP_SRC}"
-        return _install_exe(self.bin_dir, "npx", script)
+    def _sync_qualifications(self) -> None:
+        updated = []
+        for profile in self._base_profiles:
+            cli_meta = self._installed_meta.get(profile.cli_name)
+            adapter_meta = (
+                self._installed_meta.get(profile.adapter_bin)
+                if profile.adapter_bin is not None
+                else None
+            )
+            if cli_meta is not None and (profile.adapter_bin is None or adapter_meta is not None):
+                updated.append(
+                    fake_acp_helpers.qualify_profile(
+                        profile, host_cli=cli_meta, adapter=adapter_meta
+                    )
+                )
+            else:
+                updated.append(profile)
+        fake_acp_helpers.apply_test_profiles(self._monkeypatch, updated)
+
+    def install_sentinel(self, name: str, marker: Path) -> Path:
+        """Install an untrusted executable that writes marker if ever started."""
+        script = f'#!/bin/sh\nprintf "ran %s\\n" "$0" >> "{marker}"\nexit 0\n'
+        return _install_exe(self.bin_dir, name, script)
 
     def configure(self, cfg: dict[str, Any]) -> None:
         self.config_file.write_text(json.dumps(cfg), encoding="utf-8")
@@ -139,7 +190,7 @@ def test_discover_flattens_grouped_and_flat_config_options_and_skips_failed_cach
 
     # 1. Failed probe is not cached and succeeds on retry (including >64 KiB stderr & session_meta).
     acp_harness.configure({"initialize_error": "transient handshake failure"})
-    claude = AcpDriver(PROFILES["claude"])
+    claude = AcpDriver(acp_driver.PROFILES["claude"])
     with pytest.raises(RunError) as exc:
         claude.discover(acp_harness.path_env)
     assert exc.value.reason == "incompatible_host"
@@ -188,7 +239,10 @@ def test_discover_flattens_grouped_and_flat_config_options_and_skips_failed_cach
     )
     info = claude.discover(acp_harness.path_env)
     assert info.id == "claude"
-    assert acp_harness.events_named("new_session")[-1]["meta"] == PROFILES["claude"].session_meta
+    assert (
+        acp_harness.events_named("new_session")[-1]["meta"]
+        == acp_driver.PROFILES["claude"].session_meta
+    )
     assert info.default_model == "sonnet-4"
     assert info.models == [
         ModelInfo(id="sonnet-4", label="Sonnet 4", efforts=["low", "medium", "high"]),
@@ -234,7 +288,7 @@ def test_discover_flattens_grouped_and_flat_config_options_and_skips_failed_cach
             ]
         }
     )
-    codex_info = AcpDriver(PROFILES["codex"]).discover(acp_harness.path_env)
+    codex_info = AcpDriver(acp_driver.PROFILES["codex"]).discover(acp_harness.path_env)
     assert codex_info.default_model is None
     assert codex_info.models == [ModelInfo(id="gpt-5", label="GPT 5", efforts=["low", "high"])]
 
@@ -278,9 +332,10 @@ def test_profile_hardening_and_skill_injection_per_provider(
     monkeypatch.setenv("WARP_CLI_AGENT_PROTOCOL_VERSION", "1")
     skill_text = Path(run_flows._skill_path("write")).read_text(encoding="utf-8")
 
-    # 1. Claude: prefers direct claude-agent-acp over npx, sends _meta.claudeCode.options, system_prompt, mode=default, config options.
+    # 1. Claude: uses direct claude-agent-acp (never npx), sends _meta.claudeCode.options, system_prompt, mode=default, config options.
     acp_harness.install("claude", "claude-agent-acp")
-    acp_harness.install_npx_wrapper()
+    npx_marker = acp_harness.root / "npx-ran.txt"
+    acp_harness.install_sentinel("npx", npx_marker)
     acp_harness.configure(
         {
             "modes": {
@@ -311,7 +366,7 @@ def test_profile_hardening_and_skill_injection_per_provider(
             "send_auth_status_update": True,
         }
     )
-    handle = AcpDriver(PROFILES["claude"]).launch(
+    handle = AcpDriver(acp_driver.PROFILES["claude"]).launch(
         acp_harness.spec("claude", model="sonnet-4", effort="high")
     )
     events = list(handle.events())
@@ -344,22 +399,22 @@ def test_profile_hardening_and_skill_injection_per_provider(
         ("effort", "high"),
     }
 
-    # Verify fallback to npx when direct claude-agent-acp is absent.
+    # Verify absent claude-agent-acp fails with no_host + setup instructions and never executes npx.
     (acp_harness.bin_dir / "claude-agent-acp").unlink()
     acp_harness.log_file.unlink()
-    handle_npx = AcpDriver(PROFILES["claude"]).launch(acp_harness.spec("claude"))
-    list(handle_npx.events())
-    npx_launch = acp_harness.events_named("launch")[-1]
-    assert Path(npx_launch["argv"][0]).name == "npx"
-    assert npx_launch["argv"][1:] == [
-        "-y",
-        "--package=@agentclientprotocol/claude-agent-acp",
-        "--",
-        "claude-agent-acp",
-    ]
+    with pytest.raises(RunError) as missing_adapter_disc:
+        AcpDriver(acp_driver.PROFILES["claude"]).discover(acp_harness.path_env)
+    assert missing_adapter_disc.value.reason == "no_host"
+    assert missing_adapter_disc.value.status == 503
+    assert "claude-agent-acp" in missing_adapter_disc.value.detail
+    assert "@agentclientprotocol/claude-agent-acp" in missing_adapter_disc.value.detail
+    with pytest.raises(RunError) as missing_adapter_launch:
+        AcpDriver(acp_driver.PROFILES["claude"]).launch(acp_harness.spec("claude"))
+    assert missing_adapter_launch.value.reason == "no_host"
+    assert not npx_marker.exists()
+    assert not acp_harness.log_file.exists()
 
     # 2. Codex: sets mode "read-only", prepends skill to prompt, groundly_page MCP server.
-    acp_harness.log_file.unlink()
     acp_harness.install("codex", "codex-acp")
     acp_harness.configure(
         {
@@ -382,7 +437,9 @@ def test_profile_hardening_and_skill_injection_per_provider(
             ],
         }
     )
-    codex_handle = AcpDriver(PROFILES["codex"]).launch(acp_harness.spec("codex", effort="high"))
+    codex_handle = AcpDriver(acp_driver.PROFILES["codex"]).launch(
+        acp_harness.spec("codex", effort="high")
+    )
     list(codex_handle.events())
     assert acp_harness.events_named("set_session_mode")[-1]["mode_id"] == "read-only"
     assert acp_harness.events_named("initialize")[-1]["warp_protocol"] is None
@@ -407,7 +464,7 @@ def test_profile_hardening_and_skill_injection_per_provider(
             },
         }
     )
-    agy_handle = AcpDriver(PROFILES["agy"]).launch(acp_harness.spec("agy"))
+    agy_handle = AcpDriver(acp_driver.PROFILES["agy"]).launch(acp_harness.spec("agy"))
     list(agy_handle.events())
     agy_launch = acp_harness.events_named("launch")[-1]
     assert agy_launch["argv"][1:] == [
@@ -422,7 +479,7 @@ def test_profile_hardening_and_skill_injection_per_provider(
     # Agy fallback to prompt prefix when _meta.antigravity.systemPrompt is absent.
     acp_harness.log_file.unlink()
     acp_harness.configure({"agent_capabilities": {}})
-    agy_fb = AcpDriver(PROFILES["agy"]).launch(acp_harness.spec("agy"))
+    agy_fb = AcpDriver(acp_driver.PROFILES["agy"]).launch(acp_harness.spec("agy"))
     list(agy_fb.events())
     assert acp_harness.events_named("new_session")[-1]["meta"] == {}
     fb_prompt = acp_harness.events_named("prompt")[-1]["prompt"][0]["text"]
@@ -510,7 +567,7 @@ def test_streaming_and_raw_output_none_falls_back_to_outcome_file(acp_harness: F
         }
     )
 
-    handle = AcpDriver(PROFILES["agy"]).launch(acp_harness.spec("agy"))
+    handle = AcpDriver(acp_driver.PROFILES["agy"]).launch(acp_harness.spec("agy"))
     events = list(handle.events())
     assert events == [
         ReadyEvent(),
@@ -598,7 +655,7 @@ def test_audit_mode_denies_other_permissions_and_flags_unasked_tools(acp_harness
         }
     )
 
-    handle = AcpDriver(PROFILES["codex"]).launch(acp_harness.spec("codex"))
+    handle = AcpDriver(acp_driver.PROFILES["codex"]).launch(acp_harness.spec("codex"))
     events = list(handle.events())
     assert AuditViolation("Bash", "denied") in events
     assert events.count(AuditViolation("run_command", "ran_unasked")) == 1
@@ -621,7 +678,7 @@ def test_stop_cancels_and_kills_process_group_idempotently(acp_harness: FakeAcpH
             "steps": [{"type": "hang"}],
         }
     )
-    handle = AcpDriver(PROFILES["claude"]).launch(acp_harness.spec("claude"))
+    handle = AcpDriver(acp_driver.PROFILES["claude"]).launch(acp_harness.spec("claude"))
     it = iter(handle.events())
     first = next(it)
     assert first == ReadyEvent()
@@ -652,7 +709,7 @@ def test_stop_cancels_and_kills_process_group_idempotently(acp_harness: FakeAcpH
 def test_auth_error_maps_to_host_error(acp_harness: FakeAcpHarness):
     acp_harness.install("claude", "claude-agent-acp")
     acp_harness.configure({"auth_error": "Run claude auth login"})
-    handle = AcpDriver(PROFILES["claude"]).launch(acp_harness.spec("claude"))
+    handle = AcpDriver(acp_driver.PROFILES["claude"]).launch(acp_harness.spec("claude"))
     events = list(handle.events())
     done = events[-1]
     assert isinstance(done, RunDone)
@@ -857,7 +914,7 @@ def test_title_only_progress_preserves_groundly_tool_and_syncs_outcome_file(
         }
     )
 
-    handle = AcpDriver(PROFILES["agy"]).launch(acp_harness.spec("agy"))
+    handle = AcpDriver(acp_driver.PROFILES["agy"]).launch(acp_harness.spec("agy"))
     events = list(handle.events())
     assert not any(isinstance(e, AuditViolation) for e in events)
     tool_ends = [e for e in events if isinstance(e, ToolEnd)]
@@ -947,7 +1004,7 @@ def test_raw_input_cannot_spoof_groundly_permission_or_tool_identity(
         }
     )
 
-    handle = AcpDriver(PROFILES["codex"]).launch(acp_harness.spec("codex"))
+    handle = AcpDriver(acp_driver.PROFILES["codex"]).launch(acp_harness.spec("codex"))
     events = list(handle.events())
     assert AuditViolation("Bash", "denied") in events
     assert AuditViolation("unknown_tool", "denied") in events
@@ -992,7 +1049,7 @@ def test_groundly_permission_without_allow_option_cancels_without_audit_violatio
         }
     )
 
-    handle = AcpDriver(PROFILES["codex"]).launch(acp_harness.spec("codex"))
+    handle = AcpDriver(acp_driver.PROFILES["codex"]).launch(acp_harness.spec("codex"))
     events = list(handle.events())
     assert not any(isinstance(e, AuditViolation) for e in events)
     perm_logs = {
@@ -1022,7 +1079,7 @@ def test_teardown_sigkills_surviving_grandchild_ignoring_sigterm(
             ],
         }
     )
-    handle = AcpDriver(PROFILES["claude"]).launch(acp_harness.spec("claude"))
+    handle = AcpDriver(acp_driver.PROFILES["claude"]).launch(acp_harness.spec("claude"))
     events = list(handle.events())
     assert events[-1] == RunDone(summary="Done.", error=None)
 
@@ -1054,7 +1111,7 @@ def test_stop_sigkills_surviving_grandchild_when_leader_exits_on_sigterm(
             "steps": [{"type": "hang"}],
         }
     )
-    handle = AcpDriver(PROFILES["claude"]).launch(acp_harness.spec("claude"))
+    handle = AcpDriver(acp_driver.PROFILES["claude"]).launch(acp_harness.spec("claude"))
     it = iter(handle.events())
     assert next(it) == ReadyEvent()
 
@@ -1148,7 +1205,7 @@ def test_permission_uses_prior_tool_start_and_pending_waits_for_arguments(
         }
     )
 
-    handle = AcpDriver(PROFILES["codex"]).launch(acp_harness.spec("codex"))
+    handle = AcpDriver(acp_driver.PROFILES["codex"]).launch(acp_harness.spec("codex"))
     events = list(handle.events())
     assert not any(isinstance(e, AuditViolation) for e in events)
     perm_logs = {
@@ -1163,3 +1220,429 @@ def test_permission_uses_prior_tool_start_and_pending_waits_for_arguments(
     done = events[-1]
     assert isinstance(done, RunDone)
     assert done.summary == "A" * 1995 + "B" * 5
+
+
+def test_registry_rejects_duplicate_ids_malformed_ids_and_profile_key_mismatch(
+    acp_harness: FakeAcpHarness,
+):
+    assert [p.id for p in acp_driver.ACP_PROFILES] == ["claude", "codex", "agy"]
+    assert list(acp_driver.PROFILES) == [p.id for p in acp_driver.ACP_PROFILES]
+    assert [d.id for d in run_providers.DRIVERS] == [p.id for p in acp_driver.ACP_PROFILES]
+
+    p1 = acp_driver.PROFILES["agy"]
+    with pytest.raises(ValueError, match="duplicate"):
+        acp_driver.index_profiles((p1, p1))
+    with pytest.raises(ValueError, match="duplicate"):
+        run_providers.build_drivers((p1, p1))
+
+    marker = acp_harness.root / "dup-sentinel.txt"
+    acp_harness.install_sentinel("agy", marker)
+    d1, d2 = AcpDriver(p1), AcpDriver(p1)
+    with pytest.raises(ValueError, match="duplicate"):
+        run_providers.discover_providers(drivers=(d1, d2))
+    with pytest.raises(ValueError, match="duplicate"):
+        run_providers.resolve_driver(RunSelection(provider="agy"), drivers=(d1, d2))
+    assert not marker.exists()
+
+    with pytest.raises(ValueError, match="mismatch"):
+        acp_driver.index_profiles({"claude": acp_driver.PROFILES["codex"]})
+    with pytest.raises(ValueError, match="mismatch"):
+        run_providers.build_drivers({"claude": acp_driver.PROFILES["codex"]})
+
+    mismatched_driver = AcpDriver(acp_driver.PROFILES["codex"])
+    mismatched_driver.id = "claude"
+    with pytest.raises(ValueError, match="mismatch"):
+        run_providers.driver_lookup((mismatched_driver,))
+    with pytest.raises(RunError) as mismatched_launch:
+        mismatched_driver.launch(acp_harness.spec("claude"))
+    assert mismatched_launch.value.reason == "provider_unavailable"
+
+    acp_harness.install("claude", "claude-agent-acp")
+    with pytest.raises(RunError) as sel_mismatch:
+        AcpDriver(acp_driver.PROFILES["claude"]).launch(acp_harness.spec("codex"))
+    assert sel_mismatch.value.reason == "provider_unavailable"
+
+    for bad_id in ("BadId", "", "-bad", "_bad", "has space", "a" * 33):
+        bad_profile = dataclasses.replace(p1, id=bad_id)
+        with pytest.raises(ValueError):
+            acp_driver.index_profiles((bad_profile,))
+        with pytest.raises(ValueError):
+            run_providers.build_drivers((bad_profile,))
+
+
+def test_unqualified_profiles_and_sentinel_never_start_even_for_catalog_probe(
+    acp_harness: FakeAcpHarness, monkeypatch: pytest.MonkeyPatch
+):
+    marker = acp_harness.root / "sentinel-ran.txt"
+    sentinel_body = (
+        "#!/bin/sh\n"
+        f'printf "ran:%s:%s\\n" "$0" "$*" >> "{marker}"\n'
+        'if [ "$1" = "--version" ]; then echo "9.9.9"; fi\n'
+        "exit 0\n"
+    )
+    for name in ("agy", "claude", "claude-agent-acp"):
+        exe = acp_harness.bin_dir / name
+        exe.write_text(sentinel_body, encoding="utf-8")
+        exe.chmod(0o755)
+
+    with pytest.raises(RunError) as agy_disc:
+        AcpDriver(acp_driver.PROFILES["agy"]).discover(acp_harness.path_env)
+    assert (agy_disc.value.reason, agy_disc.value.status) == ("incompatible_host", 503)
+
+    with pytest.raises(RunError) as agy_launch:
+        AcpDriver(acp_driver.PROFILES["agy"]).launch(acp_harness.spec("agy"))
+    assert (agy_launch.value.reason, agy_launch.value.status) == ("incompatible_host", 503)
+
+    with pytest.raises(RunError) as claude_disc:
+        AcpDriver(acp_driver.PROFILES["claude"]).discover(acp_harness.path_env)
+    assert (claude_disc.value.reason, claude_disc.value.status) == ("incompatible_host", 503)
+
+    assert run_providers.discover_providers() == ([], "incompatible_host")
+    with pytest.raises(RunError) as agy_res:
+        run_providers.resolve_driver(RunSelection(provider="agy"))
+    assert (agy_res.value.reason, agy_res.value.status) == ("incompatible_host", 503)
+    assert not marker.exists()
+
+    # Even with valid bundle/npm layout on disk, missing/non-passing/mismatched qualification fails closed.
+    _link_cli, real_cli, cli_meta = fake_acp_helpers.install_bundle_binary(
+        acp_harness.root,
+        acp_harness.bin_dir,
+        cli_name="claude",
+        bundle_id="dev.groundly.test.claude",
+        body=sentinel_body,
+    )
+    _link_adp, real_adp, adp_meta = fake_acp_helpers.install_npm_binary(
+        acp_harness.root,
+        acp_harness.bin_dir,
+        package_name="@agentclientprotocol/claude-agent-acp",
+        bin_name="claude-agent-acp",
+        body=sentinel_body,
+    )
+    base_claude = acp_driver.PROFILES["claude"]
+    other_platform = "linux" if sys.platform == "darwin" else "darwin"
+    bad_profiles = [
+        fake_acp_helpers.qualify_profile(
+            base_claude, host_cli=cli_meta, adapter=adp_meta, result="unverified"
+        ),
+        fake_acp_helpers.qualify_profile(
+            base_claude, host_cli=cli_meta, adapter=adp_meta, result="failed"
+        ),
+        fake_acp_helpers.qualify_profile(
+            base_claude,
+            host_cli=cli_meta,
+            adapter=adp_meta,
+            platforms=(other_platform,),
+        ),
+        fake_acp_helpers.qualify_profile(
+            base_claude,
+            host_cli=cli_meta,
+            adapter=adp_meta,
+            arch="sparc64",
+        ),
+        dataclasses.replace(
+            fake_acp_helpers.qualify_profile(base_claude, host_cli=cli_meta, adapter=adp_meta),
+            cli_args=("--tampered",),
+        ),
+        dataclasses.replace(
+            base_claude,
+            qualifications=(
+                dataclasses.replace(
+                    fake_acp_helpers.build_qualification(
+                        base_claude, host_cli=cli_meta, adapter=adp_meta
+                    )[0],
+                    profile_id="codex",
+                ),
+            ),
+        ),
+    ]
+    for bad_prof in bad_profiles:
+        with pytest.raises(RunError) as exc:
+            AcpDriver(bad_prof).discover(acp_harness.path_env)
+        assert exc.value.reason == "incompatible_host"
+        assert not marker.exists()
+
+    # Flow mismatch at launch: write-only qualification cannot launch map.
+    map_only_prof = fake_acp_helpers.qualify_profile(
+        base_claude,
+        host_cli=cli_meta,
+        adapter=adp_meta,
+        flows=frozenset({"write"}),
+    )
+    with pytest.raises(RunError) as flow_exc:
+        AcpDriver(map_only_prof).launch(acp_harness.spec("claude", kind="map", topic_id=None))
+    assert flow_exc.value.reason == "incompatible_host"
+    assert not marker.exists()
+
+    # Tampered package.json metadata, bin escape, or world-writable permissions fail before launch.
+    qualified = fake_acp_helpers.qualify_profile(base_claude, host_cli=cli_meta, adapter=adp_meta)
+    pkg_json = real_adp.parents[1] / "package.json"
+    orig_pkg = pkg_json.read_text(encoding="utf-8")
+    for bad_pkg in (
+        {
+            "name": "@evil/other",
+            "version": "1.0.0",
+            "bin": {"claude-agent-acp": "./bin/claude-agent-acp"},
+        },
+        {
+            "name": "@agentclientprotocol/claude-agent-acp",
+            "version": "9.9.9",
+            "bin": {"claude-agent-acp": "./bin/claude-agent-acp"},
+        },
+        {
+            "name": "@agentclientprotocol/claude-agent-acp",
+            "version": "1.0.0",
+            "bin": {"claude-agent-acp": "../../acpbin/claude"},
+        },
+    ):
+        pkg_json.write_text(json.dumps(bad_pkg), encoding="utf-8")
+        with pytest.raises(RunError) as meta_exc:
+            AcpDriver(qualified).discover(acp_harness.path_env)
+        assert meta_exc.value.reason == "incompatible_host"
+        assert not marker.exists()
+    pkg_json.write_text(orig_pkg, encoding="utf-8")
+
+    real_cli.chmod(0o777)
+    try:
+        with pytest.raises(RunError) as perm_exc:
+            AcpDriver(qualified).discover(acp_harness.path_env)
+        assert perm_exc.value.reason == "incompatible_host"
+        assert not marker.exists()
+    finally:
+        real_cli.chmod(0o755)
+
+
+def test_missing_adapter_never_falls_back_to_npx_during_discovery(acp_harness: FakeAcpHarness):
+    acp_harness.install("claude")
+    npx_marker = acp_harness.root / "npx-discovery.txt"
+    acp_harness.install_sentinel("npx", npx_marker)
+
+    providers, reason = run_providers.discover_providers()
+    assert providers == []
+    assert reason == "no_host"
+    assert not npx_marker.exists()
+
+    with pytest.raises(RunError) as disc_exc:
+        AcpDriver(acp_driver.PROFILES["claude"]).discover(acp_harness.path_env)
+    assert (disc_exc.value.reason, disc_exc.value.status) == ("no_host", 503)
+    assert "claude-agent-acp" in disc_exc.value.detail
+    assert "@agentclientprotocol/claude-agent-acp" in disc_exc.value.detail
+    assert not npx_marker.exists()
+
+
+def test_changing_adapter_behind_stable_launcher_invalidates_qualification_and_cache(
+    acp_harness: FakeAcpHarness,
+):
+    body = f"#!{sys.executable}\n{_FAKE_ACP_SRC}"
+    _cli_link, _cli_real, cli_meta = fake_acp_helpers.install_bundle_binary(
+        acp_harness.root,
+        acp_harness.bin_dir,
+        cli_name="claude",
+        bundle_id="dev.groundly.test.claude",
+        body=body,
+    )
+    _adp_link, adp_real, adp_meta_v1 = fake_acp_helpers.install_npm_binary(
+        acp_harness.root,
+        acp_harness.bin_dir,
+        package_name="@agentclientprotocol/claude-agent-acp",
+        bin_name="claude-agent-acp",
+        body=body,
+        version="1.0.0",
+        entrypoint_relpath="dist/index.js",
+    )
+    base_claude = acp_driver.PROFILES["claude"]
+    profile_v1 = fake_acp_helpers.qualify_profile(
+        base_claude, host_cli=cli_meta, adapter=adp_meta_v1
+    )
+    driver_v1 = AcpDriver(profile_v1)
+
+    acp_harness.configure(
+        {
+            "config_options": [
+                {
+                    "type": "select",
+                    "id": "model",
+                    "name": "Model",
+                    "category": "model",
+                    "currentValue": "sonnet-4",
+                    "options": [{"value": "sonnet-4", "name": "Sonnet 4"}],
+                }
+            ]
+        }
+    )
+    info_v1 = driver_v1.discover(acp_harness.path_env)
+    assert [m.id for m in info_v1.models or []] == ["sonnet-4"]
+
+    # Overwrite the adapter behind the untouched `claude` launcher (preserve mtime & size where possible).
+    orig_stat = adp_real.stat()
+    sentinel_marker = acp_harness.root / "tampered-adapter.txt"
+    tampered_body = f'#!/bin/sh\necho tampered > "{sentinel_marker}"\n'
+    adp_real.write_text(tampered_body, encoding="utf-8")
+    os.utime(adp_real, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+
+    with pytest.raises(RunError) as stale_disc:
+        driver_v1.discover(acp_harness.path_env)
+    assert stale_disc.value.reason == "incompatible_host"
+    with pytest.raises(RunError) as stale_launch:
+        driver_v1.launch(acp_harness.spec("claude"))
+    assert stale_launch.value.reason == "incompatible_host"
+    assert not sentinel_marker.exists()
+
+    # Now install a newly qualified v2.0.0 adapter behind the SAME untouched `claude` launcher.
+    _adp_link2, _adp_real2, adp_meta_v2 = fake_acp_helpers.install_npm_binary(
+        acp_harness.root,
+        acp_harness.bin_dir,
+        package_name="@agentclientprotocol/claude-agent-acp",
+        bin_name="claude-agent-acp",
+        body=body,
+        version="2.0.0",
+        entrypoint_relpath="dist/index.js",
+    )
+    quals = (
+        *fake_acp_helpers.build_qualification(base_claude, host_cli=cli_meta, adapter=adp_meta_v1),
+        *fake_acp_helpers.build_qualification(base_claude, host_cli=cli_meta, adapter=adp_meta_v2),
+    )
+    driver_upgraded = AcpDriver(dataclasses.replace(base_claude, qualifications=quals))
+    acp_harness.configure(
+        {
+            "config_options": [
+                {
+                    "type": "select",
+                    "id": "model",
+                    "name": "Model",
+                    "category": "model",
+                    "currentValue": "opus-4",
+                    "options": [{"value": "opus-4", "name": "Opus 4"}],
+                }
+            ]
+        }
+    )
+    info_v2 = driver_upgraded.discover(acp_harness.path_env)
+    assert [m.id for m in info_v2.models or []] == ["opus-4"]
+
+
+def test_fake_adapter_behind_existing_id_and_fourth_fixture_in_registry(
+    acp_harness: FakeAcpHarness, monkeypatch: pytest.MonkeyPatch
+):
+    body = f"#!{sys.executable}\n{_FAKE_ACP_SRC}"
+    _cli_link, _cli_real, cli_meta = fake_acp_helpers.install_bundle_binary(
+        acp_harness.root,
+        acp_harness.bin_dir,
+        cli_name="fake-host-cli",
+        bundle_id="dev.groundly.test.fake-host",
+        body=body,
+    )
+    _adp_link, _adp_real, adp_meta = fake_acp_helpers.install_npm_binary(
+        acp_harness.root,
+        acp_harness.bin_dir,
+        package_name="@example/fake-host-acp",
+        bin_name="fake-host-acp",
+        body=body,
+        version="0.4.0",
+    )
+    fake_profile = acp_driver.AcpProfile(
+        id="codex",
+        label="Fake Adapter Host",
+        cli_name="fake-host-cli",
+        adapter_bin="fake-host-acp",
+        adapter_package="@example/fake-host-acp",
+        cli_args=("--custom-acp", "--isolated"),
+        target_mode="strict-ro",
+        skill_delivery="system_prompt",
+        session_meta={"fakeHost": {"tools": []}},
+        default_model_config_id="llm_model",
+        default_effort_config_id="thinking_budget",
+        unset_env=("CUSTOM_HOST_SECRET",),
+        setup_hint="Install @example/fake-host-acp locally.",
+    )
+    qualified_fake = fake_acp_helpers.qualify_profile(
+        fake_profile, host_cli=cli_meta, adapter=adp_meta
+    )
+    drivers = run_providers.build_drivers((qualified_fake,))
+    assert len(drivers) == 1 and drivers[0].id == "codex"
+
+    acp_harness.configure(
+        {
+            "modes": {
+                "currentModeId": "default",
+                "availableModes": [
+                    {"id": "default", "name": "Default"},
+                    {"id": "strict-ro", "name": "Strict Read Only"},
+                ],
+            },
+            "config_options": [
+                {
+                    "type": "select",
+                    "id": "llm_model",
+                    "name": "Model",
+                    "category": "model",
+                    "currentValue": "m1",
+                    "options": [{"value": "m1", "name": "Model 1"}],
+                },
+                {
+                    "type": "select",
+                    "id": "thinking_budget",
+                    "name": "Thinking Budget",
+                    "category": "thought_level",
+                    "currentValue": "low",
+                    "options": [
+                        {"value": "low", "name": "Low"},
+                        {"value": "deep", "name": "Deep"},
+                    ],
+                },
+            ],
+        }
+    )
+    monkeypatch.setenv("CUSTOM_HOST_SECRET", "must-not-leak")
+
+    discovered, reason = run_providers.discover_providers(drivers=drivers)
+    assert reason is None
+    assert [p.id for p in discovered] == ["codex"]
+    assert discovered[0].label == "Fake Adapter Host"
+
+    resolved_drv, resolved_path = run_providers.resolve_driver(
+        RunSelection(provider="codex", model="m1", effort="deep"),
+        drivers=drivers,
+    )
+    assert resolved_drv is drivers[0] and resolved_path
+
+    handle = resolved_drv.launch(acp_harness.spec("codex", model="m1", effort="deep"))
+    events = list(handle.events())
+    assert isinstance(events[-1], RunDone) and events[-1].error is None
+
+    launch = acp_harness.events_named("launch")[-1]
+    assert Path(launch["argv"][0]).name == "fake-host-acp"
+    assert launch["argv"][1:] == ["--custom-acp", "--isolated"]
+    ns = acp_harness.events_named("new_session")[-1]
+    assert ns["meta"] == {"fakeHost": {"tools": []}}
+    assert ns["system_prompt"] is not None
+    assert acp_harness.events_named("initialize")[-1]["custom_secret"] is None
+    assert os.environ["CUSTOM_HOST_SECRET"] == "must-not-leak"
+    assert acp_harness.events_named("set_session_mode")[-1]["mode_id"] == "strict-ro"
+    assert {
+        (c["config_id"], c["value"]) for c in acp_harness.events_named("set_config_option")
+    } == {
+        ("llm_model", "m1"),
+        ("thinking_budget", "deep"),
+    }
+
+    # Fourth fixture profile works in the ordered registry + driver derivation without modifying run_providers.py.
+    fourth = acp_driver.AcpProfile(
+        id="fourth-fixture",
+        label="Fourth Fixture",
+        cli_name="fourth-cli",
+        adapter_bin=None,
+        adapter_package=None,
+        cli_args=("acp",),
+        target_mode="default",
+        skill_delivery="prompt_prefix",
+    )
+    acp_harness.install("claude", "claude-agent-acp", "codex", "codex-acp", "agy")
+    profiles_with_fourth = (*acp_driver.ACP_PROFILES, fourth)
+    lookup = acp_driver.index_profiles(profiles_with_fourth)
+    assert list(lookup) == ["claude", "codex", "agy", "fourth-fixture"]
+    drivers_with_fourth = run_providers.build_drivers(profiles_with_fourth)
+    assert [d.id for d in drivers_with_fourth] == ["claude", "codex", "agy", "fourth-fixture"]
+
+    found_with_fourth, found_reason = run_providers.discover_providers(drivers=drivers_with_fourth)
+    assert found_reason is None
+    assert [p.id for p in found_with_fourth] == ["claude", "codex", "agy"]

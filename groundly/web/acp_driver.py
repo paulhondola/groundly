@@ -2,22 +2,28 @@
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import os
+import platform
+import plistlib
 import queue
+import re
 import shutil
 import signal
+import stat
 import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Coroutine, Iterator, Sequence
+from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import IO, Any, Literal
+from types import MappingProxyType
+from typing import IO, Any, Literal, cast
 
 import acp
 from acp import schema
@@ -56,17 +62,61 @@ _SERVER_PREFIXES = (
     f"{_PAGE_SERVER_NAME}.",
 )
 
+_MAX_STATIC_META_BYTES = 1_048_576
+_HASH_CHUNK_BYTES = 65_536
+_PROFILE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+FlowKind = Literal["map", "write", "grade"]
+_REQUIRED_FLOWS: frozenset[FlowKind] = frozenset({"map", "write", "grade"})
+_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
 try:
     _GROUNDLY_VERSION = version("groundly")
 except PackageNotFoundError:  # pragma: no cover - editable fallback
     _GROUNDLY_VERSION = "0.0.0"
 
 
+def validate_profile_id(profile_id: str) -> str:
+    """Validate bounded ACP provider ID grammar before registry lookup or probing."""
+    if not isinstance(profile_id, str) or not _PROFILE_ID_RE.fullmatch(profile_id):
+        raise ValueError(f"invalid ACP profile id {profile_id!r}")
+    return profile_id
+
+
+@dataclass(frozen=True)
+class BinaryQualification:
+    """Static local installation identity and SHA-256 digest for one resolved executable."""
+
+    kind: Literal["npm", "bundle", "binary"]
+    version: str
+    sha256: str
+    package_name: str | None = None
+    bin_name: str | None = None
+    bundle_id: str | None = None
+    metadata_relpath: str | None = None
+    entrypoint_relpath: str | None = None
+
+
+@dataclass(frozen=True)
+class HostQualification:
+    """Reviewed qualification record gating protected page execution for a profile."""
+
+    profile_id: str
+    platform: Literal["darwin", "linux"]
+    arch: str
+    host_cli: BinaryQualification
+    adapter: BinaryQualification | None = None
+    flows: frozenset[FlowKind] = _REQUIRED_FLOWS
+    fixture: str = "unverified"
+    result: Literal["passed", "failed", "unverified"] = "unverified"
+    config_fingerprint: str | None = None
+
+
 @dataclass(frozen=True)
 class AcpProfile:
-    """Provider-specific binary lookup, hardening flags, and skill injection rules."""
+    """Provider-specific binary lookup, hardening flags, skill injection, and trust metadata."""
 
-    id: ProviderId
+    id: str
     label: str
     cli_name: str
     adapter_bin: str | None
@@ -77,10 +127,58 @@ class AcpProfile:
     session_meta: dict[str, Any] = field(default_factory=dict)
     default_model_config_id: str = "model"
     default_effort_config_id: str = "thought_level"
+    unset_env: tuple[str, ...] = ()
+    setup_hint: str | None = None
+    qualifications: tuple[HostQualification, ...] = ()
+
+    def config_fingerprint(self) -> str:
+        """Return a deterministic SHA-256 digest of execution and hardening settings."""
+        payload = {
+            "id": self.id,
+            "cli_name": self.cli_name,
+            "adapter_bin": self.adapter_bin,
+            "adapter_package": self.adapter_package,
+            "cli_args": list(self.cli_args),
+            "target_mode": self.target_mode,
+            "skill_delivery": self.skill_delivery,
+            "session_meta": self.session_meta,
+            "default_model_config_id": self.default_model_config_id,
+            "default_effort_config_id": self.default_effort_config_id,
+            "unset_env": list(self.unset_env),
+        }
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
 
 
-PROFILES: dict[ProviderId, AcpProfile] = {
-    "claude": AcpProfile(
+def index_profiles(
+    profiles: Sequence[AcpProfile] | Mapping[str, AcpProfile],
+) -> dict[str, AcpProfile]:
+    """Validate IDs, uniqueness, and profile/key consistency and return an ordered ID lookup."""
+    lookup: dict[str, AcpProfile] = {}
+    items: Iterable[tuple[str | None, AcpProfile]]
+    if isinstance(profiles, Mapping):
+        items = profiles.items()
+    else:
+        items = ((None, profile) for profile in profiles)
+
+    for key, profile in items:
+        validate_profile_id(profile.id)
+        if key is not None and key != profile.id:
+            raise ValueError(f"ACP profile/key mismatch: key {key!r} != profile.id {profile.id!r}")
+        if profile.id in lookup:
+            raise ValueError(f"duplicate ACP profile id {profile.id!r}")
+        if not profile.cli_name:
+            raise ValueError(f"ACP profile {profile.id!r} missing cli_name")
+        if profile.adapter_bin is not None and not profile.adapter_package:
+            raise ValueError(
+                f"ACP profile {profile.id!r} with adapter_bin requires adapter_package"
+            )
+        lookup[profile.id] = profile
+    return lookup
+
+
+ACP_PROFILES: tuple[AcpProfile, ...] = (
+    AcpProfile(
         id="claude",
         label="Claude Code",
         cli_name="claude",
@@ -101,8 +199,12 @@ PROFILES: dict[ProviderId, AcpProfile] = {
             }
         },
         default_effort_config_id="effort",
+        setup_hint=(
+            "Install Claude Code (`claude`) and `@agentclientprotocol/claude-agent-acp` "
+            "(`claude-agent-acp`) locally and ensure both are on PATH."
+        ),
     ),
-    "codex": AcpProfile(
+    AcpProfile(
         id="codex",
         label="Codex",
         cli_name="codex",
@@ -112,8 +214,13 @@ PROFILES: dict[ProviderId, AcpProfile] = {
         target_mode="read-only",
         skill_delivery="prompt_prefix",
         default_effort_config_id="reasoning_effort",
+        unset_env=("WARP_CLI_AGENT_PROTOCOL_VERSION",),
+        setup_hint=(
+            "Install Codex (`codex`) and `@agentclientprotocol/codex-acp` "
+            "(`codex-acp`) locally and ensure both are on PATH."
+        ),
     ),
-    "agy": AcpProfile(
+    AcpProfile(
         id="agy",
         label="Antigravity",
         cli_name="agy",
@@ -123,8 +230,11 @@ PROFILES: dict[ProviderId, AcpProfile] = {
         target_mode="default",
         skill_delivery="antigravity_meta",
         default_effort_config_id="thought_level",
+        setup_hint="Install Antigravity (`agy`) locally and ensure it is on PATH.",
     ),
-}
+)
+
+PROFILES: Mapping[str, AcpProfile] = MappingProxyType(index_profiles(ACP_PROFILES))
 
 
 @dataclass(frozen=True)
@@ -135,46 +245,297 @@ class _CachedCatalog:
 
 
 _StatIdentity = tuple[int, int, int, int]
-_CacheKey = tuple[ProviderId, str, _StatIdentity, str, _StatIdentity]
+
+
+@dataclass(frozen=True)
+class _ArtifactIdentity:
+    raw_path: str
+    real_path: str
+    sha256: str
+    version: str
+    stat_identity: _StatIdentity
+
+
+@dataclass(frozen=True)
+class _VerifiedLaunch:
+    cli: _ArtifactIdentity
+    adapter: _ArtifactIdentity | None
+    argv: tuple[str, ...]
+    qualification: HostQualification
+    cache_key: tuple[Any, ...]
+
+
 _CACHE_LOCK = threading.Lock()
-_DISCOVERY_CACHE: dict[_CacheKey, _CachedCatalog] = {}
+_DISCOVERY_CACHE: dict[tuple[Any, ...], _CachedCatalog] = {}
 
 
-def _stat_identity(path: str) -> _StatIdentity:
-    st = Path(path).stat()
+def _stat_identity_from_stat(st: os.stat_result) -> _StatIdentity:
     return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
 
 
-def _resolve_launch(profile: AcpProfile, path_env: str) -> tuple[str, list[str], str]:
+def _open_regular_nofollow(path: Path) -> tuple[int, os.stat_result]:
+    fd = os.open(path, os.O_RDONLY | _O_NOFOLLOW)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"{path} is not a regular file")
+        if st.st_mode & stat.S_IWOTH:
+            raise ValueError(f"{path} must not be world-writable")
+        return fd, st
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def _hash_regular_exe_nofollow(real_path: Path) -> tuple[str, _StatIdentity]:
+    if not os.access(real_path, os.X_OK):
+        raise ValueError(f"{real_path} is not executable")
+    fd, st = _open_regular_nofollow(real_path)
+    try:
+        hasher = hashlib.sha256()
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            while chunk := fh.read(_HASH_CHUNK_BYTES):
+                hasher.update(chunk)
+        return hasher.hexdigest(), _stat_identity_from_stat(st)
+    finally:
+        os.close(fd)
+
+
+def _read_static_metadata_nofollow(path: Path) -> bytes:
+    fd, st = _open_regular_nofollow(path)
+    try:
+        if st.st_size > _MAX_STATIC_META_BYTES:
+            raise ValueError(f"{path} metadata exceeds {_MAX_STATIC_META_BYTES} bytes")
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            data = fh.read(_MAX_STATIC_META_BYTES + 1)
+        if len(data) > _MAX_STATIC_META_BYTES:
+            raise ValueError(f"{path} metadata exceeds {_MAX_STATIC_META_BYTES} bytes")
+        return data
+    finally:
+        os.close(fd)
+
+
+def _verify_npm_package(raw_path: Path, real_path: Path, expected: BinaryQualification) -> str:
+    if not expected.package_name:
+        raise ValueError("npm qualification missing package_name")
+    pkg_root: Path | None = None
+    for idx, parent in enumerate(real_path.parents):
+        if idx >= 6 or parent.name == "node_modules" or parent.parent == parent:
+            break
+        if (parent / "package.json").exists():
+            pkg_root = parent.resolve(strict=True)
+            break
+    if pkg_root is None or not real_path.is_relative_to(pkg_root):
+        raise ValueError(f"{raw_path} does not resolve inside an npm package")
+    pkg_json_path = pkg_root / "package.json"
+    raw_meta = _read_static_metadata_nofollow(pkg_json_path)
+    data = json.loads(raw_meta.decode("utf-8"))
+    if not isinstance(data, dict):
+        raise TypeError("package.json must be a JSON object")
+    if data.get("name") != expected.package_name:
+        raise ValueError(
+            f"npm package name {data.get('name')!r} != expected {expected.package_name!r}"
+        )
+    version_val = data.get("version")
+    if not isinstance(version_val, str) or version_val != expected.version:
+        raise ValueError(f"npm package version {version_val!r} != expected {expected.version!r}")
+
+    bin_entry = data.get("bin")
+    bin_key = expected.bin_name or raw_path.name
+    if isinstance(bin_entry, str):
+        rel_bin: object = bin_entry
+    elif isinstance(bin_entry, dict):
+        rel_bin = bin_entry.get(bin_key)
+    else:
+        rel_bin = None
+    if not isinstance(rel_bin, str) or not rel_bin:
+        raise ValueError(f"package.json missing bin entry for {bin_key!r}")
+    declared_target = (pkg_root / rel_bin).resolve(strict=True)
+    if not declared_target.is_relative_to(pkg_root) or declared_target != real_path:
+        raise ValueError(f"package.json bin {rel_bin!r} does not match resolved entrypoint")
+    if (
+        expected.entrypoint_relpath is not None
+        and real_path.relative_to(pkg_root).as_posix() != expected.entrypoint_relpath
+    ):
+        raise ValueError("npm entrypoint relative path mismatch")
+    return version_val
+
+
+def _find_bundle_metadata(real_path: Path, expected: BinaryQualification) -> tuple[Path, Path]:
+    fallback_names = ("bundle.json", "product.json", "metadata.json")
+    for idx, parent in enumerate(real_path.parents):
+        if idx >= 6 or parent.parent == parent:
+            break
+        candidates = (
+            [parent / expected.metadata_relpath]
+            if expected.metadata_relpath is not None
+            else [
+                parent / "Contents" / "Info.plist",
+                *(parent / name for name in fallback_names),
+            ]
+        )
+        for candidate in candidates:
+            if candidate.exists():
+                root = parent.resolve(strict=True)
+                resolved_meta = candidate.resolve(strict=True)
+                if real_path.is_relative_to(root) and resolved_meta.is_relative_to(root):
+                    return root, candidate
+    raise ValueError(f"missing static bundle metadata for {real_path}")
+
+
+def _verify_bundle_metadata(real_path: Path, expected: BinaryQualification) -> str:
+    bundle_root, meta_path = _find_bundle_metadata(real_path, expected)
+    raw_meta = _read_static_metadata_nofollow(meta_path)
+    if meta_path.suffix == ".plist":
+        data = plistlib.loads(raw_meta)
+    else:
+        data = json.loads(raw_meta.decode("utf-8"))
+    if not isinstance(data, dict):
+        raise TypeError("bundle metadata must be a mapping")
+    version_val = (
+        data.get("CFBundleShortVersionString") or data.get("CFBundleVersion") or data.get("version")
+    )
+    if not isinstance(version_val, str) or version_val != expected.version:
+        raise ValueError(f"bundle version {version_val!r} != expected {expected.version!r}")
+    if expected.bundle_id is not None:
+        bundle_id = (
+            data.get("CFBundleIdentifier")
+            or data.get("bundle_id")
+            or data.get("id")
+            or data.get("name")
+        )
+        if not isinstance(bundle_id, str) or bundle_id != expected.bundle_id:
+            raise ValueError(f"bundle id {bundle_id!r} != expected {expected.bundle_id!r}")
+    if (
+        expected.entrypoint_relpath is not None
+        and real_path.relative_to(bundle_root).as_posix() != expected.entrypoint_relpath
+    ):
+        raise ValueError("bundle entrypoint relative path mismatch")
+    return version_val
+
+
+def _verify_binary(raw_path_str: str, expected: BinaryQualification) -> _ArtifactIdentity:
+    if not _SHA256_RE.fullmatch(expected.sha256):
+        raise ValueError("qualification SHA-256 must be 64 lowercase hex digits")
+    raw_path = Path(raw_path_str)
+    real_path = raw_path.resolve(strict=True)
+    digest, stat_id = _hash_regular_exe_nofollow(real_path)
+    if digest != expected.sha256:
+        raise ValueError(f"SHA-256 mismatch for {real_path}")
+    if expected.kind == "npm":
+        verified_version = _verify_npm_package(raw_path, real_path, expected)
+    elif expected.kind == "bundle":
+        verified_version = _verify_bundle_metadata(real_path, expected)
+    else:
+        if expected.metadata_relpath is not None:
+            _verify_bundle_metadata(real_path, expected)
+        verified_version = expected.version
+    return _ArtifactIdentity(
+        raw_path=str(raw_path),
+        real_path=str(real_path),
+        sha256=digest,
+        version=verified_version,
+        stat_identity=stat_id,
+    )
+
+
+def _missing_cli_detail(profile: AcpProfile) -> str:
+    base = f"{profile.label} CLI ({profile.cli_name}) is not on PATH"
+    return f"{base}. {profile.setup_hint}" if profile.setup_hint else base
+
+
+def _missing_adapter_detail(profile: AcpProfile) -> str:
+    if profile.adapter_package:
+        return (
+            f"{profile.label} adapter ({profile.adapter_bin}) is not on PATH; "
+            f"install {profile.adapter_package} locally "
+            f"(for example: npm install -g {profile.adapter_package})."
+        )
+    base = f"{profile.label} adapter ({profile.adapter_bin}) is not on PATH"
+    return f"{base}. {profile.setup_hint}" if profile.setup_hint else base
+
+
+def _resolve_qualified(
+    profile: AcpProfile, path_env: str, *, flow: str | None = None
+) -> _VerifiedLaunch:
     if sys.platform not in {"darwin", "linux"}:
         raise RunError("unsupported_platform", "page runs need macOS or Linux", 503)
     cli = shutil.which(profile.cli_name, path=path_env)
     if cli is None:
-        raise RunError("no_host", f"{profile.label} CLI ({profile.cli_name}) is not on PATH", 503)
-    cli_path = str(Path(cli).absolute())
+        raise RunError("no_host", _missing_cli_detail(profile), 503)
+    adapter: str | None = None
     if profile.adapter_bin is not None:
-        direct = shutil.which(profile.adapter_bin, path=path_env)
-        if direct is not None:
-            exe = str(Path(direct).absolute())
-            return cli_path, [exe, *profile.cli_args], exe
-        npx = shutil.which("npx", path=path_env)
-        if npx is None or profile.adapter_package is None:
-            raise RunError(
-                "no_host",
-                f"{profile.label} requires {profile.adapter_bin} or npx on PATH",
-                503,
+        adapter = shutil.which(profile.adapter_bin, path=path_env)
+        if adapter is None:
+            raise RunError("no_host", _missing_adapter_detail(profile), 503)
+
+    arch = platform.machine()
+    fingerprint = profile.config_fingerprint()
+    candidates = [
+        record
+        for record in profile.qualifications
+        if record.profile_id == profile.id
+        and record.result == "passed"
+        and record.platform == sys.platform
+        and record.arch == arch
+        and (record.config_fingerprint is None or record.config_fingerprint == fingerprint)
+        and (flow in record.flows if flow is not None else _REQUIRED_FLOWS <= record.flows)
+        and (record.adapter is not None) == (profile.adapter_bin is not None)
+    ]
+    if not candidates:
+        raise RunError(
+            "incompatible_host",
+            f"{profile.label} has no passing qualification record for {sys.platform}/{arch}",
+            503,
+        )
+
+    last_error = "static binary verification failed"
+    for record in candidates:
+        try:
+            cli_id = _verify_binary(cli, record.host_cli)
+            adapter_id = (
+                _verify_binary(adapter, record.adapter)
+                if adapter is not None and record.adapter is not None
+                else None
             )
-        exe = str(Path(npx).absolute())
-        argv = [
-            exe,
-            "-y",
-            f"--package={profile.adapter_package}",
-            "--",
-            profile.adapter_bin,
-            *profile.cli_args,
-        ]
-        return cli_path, argv, exe
-    return cli_path, [cli_path, *profile.cli_args], cli_path
+        except (
+            OSError,
+            TypeError,
+            ValueError,
+            UnicodeDecodeError,
+            plistlib.InvalidFileException,
+        ) as exc:
+            last_error = str(exc)
+            continue
+        launch_exe = adapter_id.real_path if adapter_id is not None else cli_id.real_path
+        argv = (launch_exe, *profile.cli_args)
+        cache_key = (
+            profile.id,
+            fingerprint,
+            cli_id,
+            adapter_id,
+            record.flows,
+        )
+        return _VerifiedLaunch(
+            cli=cli_id,
+            adapter=adapter_id,
+            argv=argv,
+            qualification=record,
+            cache_key=cache_key,
+        )
+
+    raise RunError(
+        "incompatible_host",
+        f"{profile.label} failed static verification: {last_error}",
+        503,
+    )
+
+
+def _build_subprocess_env(profile: AcpProfile, path_env: str) -> dict[str, str]:
+    env = {**os.environ, "PATH": path_env}
+    for key in profile.unset_env:
+        env.pop(key, None)
+    return env
 
 
 def _flatten_select_options(options: Sequence[Any]) -> list[schema.SessionConfigSelectOption]:
@@ -234,7 +595,7 @@ def _parse_catalog(
 
     return _CachedCatalog(
         info=ProviderInfo(
-            id=profile.id,
+            id=cast(ProviderId, profile.id),
             label=profile.label,
             models=models,
             default_model=default_model,
@@ -427,7 +788,7 @@ async def _probe_catalog(profile: AcpProfile, argv: list[str], path_env: str) ->
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
                 cwd=tmp_dir,
-                env={**os.environ, "PATH": path_env},
+                env=_build_subprocess_env(profile, path_env),
                 start_new_session=True,
                 limit=_SUBPROCESS_LINE_LIMIT,
             )
@@ -873,10 +1234,7 @@ class AcpRunHandle:
             proc: asyncio.subprocess.Process | None = None
             conn: Any | None = None
             client = _AcpClient(self._spec, self._emit)
-            env = {**os.environ, "PATH": self._spec.path_env}
-            if self._profile.id == "codex":
-                # Groundly answers ACP permissions, so Warp should not prompt the terminal user.
-                env.pop("WARP_CLI_AGENT_PROTOCOL_VERSION", None)
+            env = _build_subprocess_env(self._profile, self._spec.path_env)
             try:
                 proc = await asyncio.create_subprocess_exec(
                     *self._argv,
@@ -1096,36 +1454,42 @@ class AcpDriver:
     """AgentDriver driving an ACP-compatible CLI or adapter using an AcpProfile."""
 
     def __init__(self, profile: AcpProfile) -> None:
+        validate_profile_id(profile.id)
         self.profile = profile
-        self.id: ProviderId = profile.id
+        self.id: ProviderId = cast(ProviderId, profile.id)
         self.label: str = profile.label
 
-    def _resolve_cache(self, path_env: str) -> tuple[_CacheKey, list[str], _CachedCatalog | None]:
-        cli_path, argv, launch_exe = _resolve_launch(self.profile, path_env)
-        try:
-            key: _CacheKey = (
-                self.id,
-                cli_path,
-                _stat_identity(cli_path),
-                launch_exe,
-                _stat_identity(launch_exe),
-            )
-        except OSError as exc:
+    def _assert_identity(self, spec: RunSpec | None = None) -> None:
+        if self.id != self.profile.id:
             raise RunError(
-                "incompatible_host",
-                f"this {self.label} executable could not be read",
+                "provider_unavailable",
+                f"ACP profile/key mismatch: driver id {self.id!r} != {self.profile.id!r}",
                 503,
-            ) from exc
+            )
+        if spec is not None and spec.selection.provider != self.id:
+            raise RunError(
+                "provider_unavailable",
+                f"selection {spec.selection.provider!r} does not match driver {self.id!r}",
+                503,
+            )
+
+    def _resolve_cache(
+        self, path_env: str, *, flow: str | None = None
+    ) -> tuple[_VerifiedLaunch, _CachedCatalog | None]:
+        self._assert_identity()
+        verified = _resolve_qualified(self.profile, path_env, flow=flow)
         with _CACHE_LOCK:
-            return key, argv, _DISCOVERY_CACHE.get(key)
+            return verified, _DISCOVERY_CACHE.get(verified.cache_key)
 
     def discover(self, path_env: str) -> ProviderInfo:
-        key, argv, cached = self._resolve_cache(path_env)
+        verified, cached = self._resolve_cache(path_env)
         if cached is not None:
             return cached.info
 
         try:
-            catalog = _run_coro_sync(lambda: _probe_catalog(self.profile, argv, path_env))
+            catalog = _run_coro_sync(
+                lambda: _probe_catalog(self.profile, list(verified.argv), path_env)
+            )
         except Exception as exc:
             raise RunError(
                 "incompatible_host",
@@ -1134,14 +1498,15 @@ class AcpDriver:
             ) from exc
 
         with _CACHE_LOCK:
-            _DISCOVERY_CACHE[key] = catalog
+            _DISCOVERY_CACHE[verified.cache_key] = catalog
         return catalog.info
 
     def launch(self, spec: RunSpec) -> AcpRunHandle:
-        _, argv, cached = self._resolve_cache(spec.path_env)
+        self._assert_identity(spec)
+        verified, cached = self._resolve_cache(spec.path_env, flow=spec.kind)
         discovered_ids = (
             (cached.model_config_id, cached.effort_config_id)
             if cached is not None
             else (None, None)
         )
-        return AcpRunHandle(self.profile, spec, argv, discovered_ids)
+        return AcpRunHandle(self.profile, spec, list(verified.argv), discovered_ids)

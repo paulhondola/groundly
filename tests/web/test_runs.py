@@ -6,6 +6,7 @@ and audit events, never model prose). No test calls a real CLI or model.
 """
 
 import asyncio
+import dataclasses
 import os
 import shutil
 import subprocess
@@ -26,6 +27,7 @@ from groundly.web.driver import (
     ToolStart,
 )
 from groundly.web.schemas import RunSelection
+from tests.web import fake_acp as fake_acp_helpers
 from tests.web.conftest import (
     gone,
     message,
@@ -1615,3 +1617,232 @@ def test_unknown_provider_is_unavailable(fake_acp, monkeypatch):
         with pytest.raises(runs.RunError) as error:
             run_providers.resolve_driver(RunSelection(provider=missing))
         assert (error.value.reason, error.value.status) == ("provider_unavailable", 503)
+
+
+def test_missing_adapter_never_runs_npx_during_discovery_or_submit(fake_acp, tmp_path):
+    (fake_acp.bin_dir / "claude-agent-acp").unlink()
+    npx_marker = tmp_path / "npx-marker.txt"
+    npx_exe = fake_acp.bin_dir / "npx"
+    npx_exe.write_text(f'#!/bin/sh\necho ran > "{npx_marker}"\nexit 0\n', encoding="utf-8")
+    npx_exe.chmod(0o755)
+
+    providers, reason = run_providers.discover_providers()
+    assert reason is None
+    assert [p.id for p in providers] == ["codex", "agy"]
+    assert not npx_marker.exists()
+
+    with pytest.raises(runs.RunError) as resolve_err:
+        run_providers.resolve_driver(RunSelection(provider="claude"))
+    assert (resolve_err.value.reason, resolve_err.value.status) == ("no_host", 503)
+    assert "claude-agent-acp" in resolve_err.value.detail
+    assert "@agentclientprotocol/claude-agent-acp" in resolve_err.value.detail
+
+    runner = runs.Runner()
+    with pytest.raises(runs.RunError) as submit_err:
+        runner.submit("write", "PDSS", 7, lambda: "P", selection=RunSelection(provider="claude"))
+    assert (submit_err.value.reason, submit_err.value.status) == ("no_host", 503)
+    assert not npx_marker.exists()
+
+
+def test_resolve_driver_rejects_explicit_effort_without_supported_model(fake_acp):
+    # 1. Model list exists, but currentValue does not match any model (default_model=None).
+    fake_acp.configure(
+        {
+            "by_provider": {
+                "codex": {
+                    "config_options": [
+                        {
+                            "type": "select",
+                            "id": "model",
+                            "name": "Model",
+                            "category": "model",
+                            "currentValue": "unlisted-default",
+                            "options": [{"value": "gpt-5", "name": "GPT 5"}],
+                        },
+                        {
+                            "type": "select",
+                            "id": "reasoning_effort",
+                            "name": "Reasoning Effort",
+                            "category": "thought_level",
+                            "currentValue": "low",
+                            "options": [{"value": "high", "name": "High"}],
+                        },
+                    ]
+                }
+            }
+        }
+    )
+    with pytest.raises(runs.RunError) as err_no_default:
+        run_providers.resolve_driver(RunSelection(provider="codex", model=None, effort="high"))
+    assert (err_no_default.value.reason, err_no_default.value.status) == ("invalid_selection", 400)
+
+    # 2. Empty model catalog with explicit effort.
+    with acp_driver._CACHE_LOCK:
+        acp_driver._DISCOVERY_CACHE.clear()
+    fake_acp.configure(
+        {
+            "by_provider": {
+                "codex": {
+                    "config_options": [
+                        {
+                            "type": "select",
+                            "id": "model",
+                            "name": "Model",
+                            "category": "model",
+                            "currentValue": "",
+                            "options": [],
+                        },
+                        {
+                            "type": "select",
+                            "id": "reasoning_effort",
+                            "name": "Reasoning Effort",
+                            "category": "thought_level",
+                            "currentValue": "low",
+                            "options": [{"value": "high", "name": "High"}],
+                        },
+                    ]
+                }
+            }
+        }
+    )
+    with pytest.raises(runs.RunError) as err_empty_models:
+        run_providers.resolve_driver(RunSelection(provider="codex", model=None, effort="high"))
+    assert (err_empty_models.value.reason, err_empty_models.value.status) == (
+        "invalid_selection",
+        400,
+    )
+
+    # 3. No model config option at all (models=None) with explicit effort.
+    with acp_driver._CACHE_LOCK:
+        acp_driver._DISCOVERY_CACHE.clear()
+    fake_acp.configure(
+        {
+            "by_provider": {
+                "codex": {
+                    "config_options": [
+                        {
+                            "type": "select",
+                            "id": "reasoning_effort",
+                            "name": "Reasoning Effort",
+                            "category": "thought_level",
+                            "currentValue": "low",
+                            "options": [{"value": "high", "name": "High"}],
+                        }
+                    ]
+                }
+            }
+        }
+    )
+    with pytest.raises(runs.RunError) as err_no_catalog:
+        run_providers.resolve_driver(RunSelection(provider="codex", model=None, effort="high"))
+    assert (err_no_catalog.value.reason, err_no_catalog.value.status) == (
+        "catalog_unavailable",
+        503,
+    )
+
+    # 4. Confirmed default model supports no efforts.
+    with acp_driver._CACHE_LOCK:
+        acp_driver._DISCOVERY_CACHE.clear()
+    fake_acp.configure(
+        {
+            "by_provider": {
+                "codex": {
+                    "config_options": [
+                        {
+                            "type": "select",
+                            "id": "model",
+                            "name": "Model",
+                            "category": "model",
+                            "currentValue": "gpt-5",
+                            "options": [{"value": "gpt-5", "name": "GPT 5"}],
+                        }
+                    ]
+                }
+            }
+        }
+    )
+    with pytest.raises(runs.RunError) as err_no_efforts:
+        run_providers.resolve_driver(RunSelection(provider="codex", model=None, effort="high"))
+    assert (err_no_efforts.value.reason, err_no_efforts.value.status) == (
+        "invalid_selection",
+        400,
+    )
+
+
+def test_stale_catalog_invalidated_when_adapter_changes_behind_launcher(fake_acp, tmp_path):
+    providers, reason = run_providers.discover_providers()
+    assert reason is None and [p.id for p in providers] == ["claude", "codex", "agy"]
+
+    # Mutate adapter behind untouched `claude` launcher without updating qualification.
+    adapter_real = (fake_acp.bin_dir / "claude-agent-acp").resolve()
+    sentinel_marker = tmp_path / "adapter-sentinel.txt"
+    adapter_real.write_text(
+        f'#!/bin/sh\necho ran > "{sentinel_marker}"\nexit 0\n', encoding="utf-8"
+    )
+
+    with pytest.raises(runs.RunError) as err:
+        run_providers.resolve_driver(RunSelection(provider="claude", model="sonnet"))
+    assert (err.value.reason, err.value.status) == ("incompatible_host", 503)
+    assert not sentinel_marker.exists()
+
+    # Now qualify a new v2 adapter behind the same launcher with a different catalog (only "opus").
+    shim_body = (fake_acp.bin_dir / "claude").resolve().read_text(encoding="utf-8")
+    _link, _real, v2_meta = fake_acp_helpers.install_npm_binary(
+        fake_acp.root,
+        fake_acp.bin_dir,
+        package_name="@agentclientprotocol/claude-agent-acp",
+        bin_name="claude-agent-acp",
+        body=shim_body,
+        version="2.0.0",
+    )
+    cli_real = (fake_acp.bin_dir / "claude").resolve()
+    cli_meta = {
+        "kind": "bundle",
+        "version": "1.0.0",
+        "sha256": fake_acp_helpers.sha256_file(cli_real),
+        "bundle_id": "dev.groundly.test.claude",
+        "entrypoint_relpath": "Contents/MacOS/claude",
+    }
+    base_claude = fake_acp_helpers.baseline_profiles()[0]
+    qualified_v2 = fake_acp_helpers.qualify_profile(
+        dataclasses.replace(base_claude, qualifications=()),
+        host_cli=cli_meta,
+        adapter=v2_meta,
+    )
+    fake_acp.configure(
+        {
+            "by_provider": {
+                "claude": {
+                    "config_options": [
+                        {
+                            "type": "select",
+                            "id": "model",
+                            "name": "Model",
+                            "category": "model",
+                            "currentValue": "opus",
+                            "options": [{"value": "opus", "name": "Opus"}],
+                        }
+                    ]
+                }
+            }
+        }
+    )
+    v2_drivers = run_providers.build_drivers((qualified_v2,))
+    with pytest.raises(runs.RunError) as stale_sel:
+        run_providers.resolve_driver(
+            RunSelection(provider="claude", model="sonnet"), drivers=v2_drivers
+        )
+    assert (stale_sel.value.reason, stale_sel.value.status) == ("invalid_selection", 400)
+    drv, _ = run_providers.resolve_driver(
+        RunSelection(provider="claude", model="opus"), drivers=v2_drivers
+    )
+    assert drv.id == "claude"
+
+
+def test_duplicate_driver_ids_rejected_before_probing(fake_acp, monkeypatch):
+    dup = run_providers.DRIVERS[0]
+    monkeypatch.setattr(run_providers, "DRIVERS", (dup, dup))
+    with pytest.raises(ValueError, match="duplicate"):
+        run_providers.discover_providers()
+    with pytest.raises(ValueError, match="duplicate"):
+        run_providers.resolve_driver(RunSelection(provider=dup.id))
