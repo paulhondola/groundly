@@ -1,0 +1,151 @@
+# Phase 1 modular monolith implementation plan
+
+> **For agentic workers** — Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task by task. Check each step only after verifying its result.
+
+**Goal** — Let a maintainer add a compatible ACP host, page reader or reranker without modifying unrelated clients, storage or verification rules.
+
+**Architecture** — Keep a single installable Python distribution, one root `pyproject.toml`, one `uv.lock` and the existing `groundly` import namespace. Enforce separation with the exhaustive import-linter contract, typed module inputs and behavioral tests. Keep explicit registration local to the owner of each capability.
+
+**Tech stack** — Python 3.11–3.14, uv, pytest, FastMCP, FastAPI, Pydantic v2, ACP Python SDK, Svelte 5, TypeScript, SQLite and the existing pinned model stack.
+
+**Spec** — [Decision 62 and Phase 1 acceptance gates](../specs/2026-12-06-01-architecture-design.md) · [Master register](../../groundly-spec.md). Read both. Baseline application code is 91f1c44. This plan describes future changes. The checkboxes represent implementation evidence.
+
+## Global constraints
+
+- Keep one wheel and `uv tool install groundly`. No uv workspace members, standalone engine package, plugin discovery, new daemon or IPC protocol. Keep benchmark dependencies in the unpublished bench group. Production never imports `bench`.
+- Preserve the current layers in `pyproject.toml`. Clients compose work, agents can call retrieval, retrieval and ingestion stay independent siblings, model construction stays in llm, core remains the foundation. No eager heavyweight imports.
+- Keep ACP for page launches, MCP for tools, the student's own login, no Groundly generation client or key, one active chore and ten waiting. Never relax isolation to pass a fixture.
+- Preserve one warm extraction subprocess per indexing run, bounded progress and cleanup, process-wide lazy model reuse, existing store writers, WAL and busy timeout. Keep the embedding pin, bundle format and per-file rollback.
+- Scope ends at observable facts. No persistent traces, viewer, research UI, model downloads for offline tests, upload endpoint, persistent page cache or multi-index migration.
+- Start with `uv sync --locked --extra dev`. Run Python commands from the repository root. Use `cd web && pnpm install --frozen-lockfile` once for web work. Use isolated temporary homes, fake agents and fixture stores. Never use a student's live home for tests.
+
+## Review focus
+
+1. A provider disappears between queueing and dispatch. The waiting job must fail without launching a different host (tasks 2–3).
+2. A forbidden action or Stop races a confirmed submission. Preserve both the write and the independent terminal outcome (task 3).
+3. A populated subject changes from bundled OCR defaults to an explicit language. Reject the mixed index before updating its manifest (task 5).
+4. A preview starts after a carried heading or encounters blank pages. Report incomplete context and preserve original page numbers (task 6).
+5. A malformed model batch or tied scores changes another query's hits. Reject bad alignment and pin deterministic ordering and gate behavior (tasks 7–8).
+
+## Change map and order
+
+| Gate | Tasks | Commit boundary |
+| --- | --- | --- |
+| P1.1 | 1 | Characterize current defaults and package layering |
+| P1.2 | 2–3 | Register trusted profiles, then enforce protected dispatch |
+| P1.3 | 4 | Deliver the backend schema and web picker together |
+| P1.4 | 5–6 | Preflight compatibility, then swap readers and preview |
+| P1.5 | 7 | Validate shared model results and lifetimes |
+| P1.6 | 8 | Compose retrieval without changing gate policy |
+| P1.7 | 9 | Demonstrate integrated behavior and qualification |
+
+Use a feature branch. Each task names its production files and check command. Write the indicated tests first and run that command before editing production code. Confirm the failure describes the missing behavior. Existing characterization cases should already pass. Run the same command after the change, inspect the diff and commit that task only. Keep working defaults at each step. Keep tasks 2–4 on one integration branch until qualification and the picker agree. Gate P1.2 closes only after the fourth-profile test in task 4 and real-host evidence in task 9.
+
+## Task 1 · Pin application behavior before moving code
+
+**Files** — `pyproject.toml`, `tests/cli/test_packaged_skills.py`, `tests/web/test_openapi.py`, `tests/retrieval/test_retrieval_vector.py`, `tests/agents/test_topics.py`, `tests/agents/test_verifier.py`. Keep the current import contract unless the check exposes a real omission.
+
+**Contract** — Existing CLI, MCP and web startup can discover commands and export schemas without loading weights. The same seeded retrieval fixtures produce the same ordered hits and gate decisions after refactoring.
+
+- [ ] Run `uv run lint-imports` and `uv run python -m groundly.web.openapi --check`. Record any baseline failure before changes.
+- [ ] Use a fresh interpreter for startup assertions. Import CLI, MCP and web independently with model construction blocked. Assert no download, host launch or model allocation. On Apple Silicon check the existing torch-free import requirement.
+- [ ] Pin ordered hit IDs, citation fields and gate outcomes using current fake models. Cover the default hybrid path, a disabled reranker and a tied score. Reuse equivalent existing cases.
+- [ ] Run `uv run pytest -q tests/cli/test_packaged_skills.py tests/web/test_openapi.py tests/retrieval tests/agents`. Expect unchanged characterization results. Commit the baseline tests.
+
+## Task 2 · Use one trusted ACP registry
+
+**Files** — `groundly/web/acp_driver.py`, `groundly/web/run_providers.py`, `groundly/web/schemas.py`, `tests/web/fake_acp.py`, `tests/web/test_acp_driver.py` and `tests/web/test_runs.py`.
+
+**Contract** — Preserve `discover_providers() -> tuple[list[ProviderInfo], str | None]` and `resolve_driver(selection: RunSelection) -> tuple[AgentDriver, str]`. A single ordered profile collection supplies discovery and dispatch. Derive the lookup by ID after checking uniqueness. Preserve existing provider IDs. The fourth fixture must work without adding a production host.
+
+- [ ] Test duplicate IDs, profile/key mismatch, absent binaries, stale catalogs, explicit effort without a supported model and a fake adapter behind an existing provider ID. Assert no network-capable package fallback during discovery. Changing an adapter behind a stable launcher must invalidate qualification. Substitute a sentinel executable and verify it never starts, even for a catalog probe.
+- [ ] Run `uv run pytest -q tests/web/test_acp_driver.py tests/web/test_runs.py`. Confirm the current duplicated registry or npx fallback fails the new cases.
+- [ ] In `acp_driver.py` keep executable arguments, session metadata, skill delivery and host hardening profile-owned. Resolve a trusted local adapter or native ACP command. Check the resolved host and adapter against trusted installation evidence before any executable probe and again at launch. A version string reported by untrusted code cannot bootstrap trust. Replace unverified npx fallback with an actionable setup reason. In `run_providers.py` derive drivers once from profiles. Preserve deterministic ordering, bounded probes and login-shell PATH refresh.
+- [ ] Keep the public provider enum until task 4. Use a fake adapter behind an existing ID for lookup and launch. Introduce the fourth ID only after widening both selection and discovery schemas in task 4. Run the checks again and commit. No protected launch may use an unqualified adapter.
+
+## Task 3 · Enforce isolation and settle a run once
+
+**Files** — `groundly/web/driver.py`, `groundly/web/run_providers.py`, `groundly/web/acp_driver.py`, `groundly/web/runs.py`, `groundly/web/run_flows.py`, `groundly/mcp/page_flow.py`, `groundly/mcp/forward.py`. Tests in `tests/web/test_driver_runner.py`, `tests/web/test_acp_driver.py`, `tests/mcp/test_page_flow.py` and `tests/mcp/test_forward.py`.
+
+**Contract** — Preserve AgentDriver, RunSpec, RunHandle and RunEvent. Check host and adapter identity, version, platform, settings and flow against reviewed qualification evidence before prompting. Check again on dequeue. Policy enforcement belongs to execution. A later trace observer must have no influence on permissions or settlement.
+
+- [ ] Add fake-host tests for unsupported versions, swapped executable, changed catalog, missing requested setting, malformed stream, failed handshake, missing terminal event, a denied permission and an unasked action. Verify no prompt on a failed precondition. Keep manual prompts usable with zero qualified hosts.
+- [ ] Exercise map, write and grade with the spec's exact tool sets. Check cross-subject reads and writes, filtered listings, first-map conflicts and forbidden tools under local and forwarded execution. A failure after dispatch must never cause local replay.
+- [ ] Exercise 10 waiting jobs, an eleventh waiting job, duplicate submission and removal attempts, a stale Stop, Stop immediately after an accepted write, timeout, shutdown and a surviving grandchild. Reverse two same-name completions with missing raw output. Expect unknown pairing, one gate write and no fabricated association.
+- [ ] Run `uv run pytest -q tests/web/test_driver_runner.py tests/web/test_acp_driver.py tests/mcp/test_page_flow.py tests/mcp/test_forward.py`. Verify the existing audit-only path is exposed by the negative tests.
+- [ ] Prevent forbidden effects at the adapter permission seam and reject profiles that cannot do so. Stop on a violation. In Runner retain attempt identity before launch, observed host outcome, isolation result and confirmed gate writes separately. Resolve stale selections at dispatch. Ensure cleanup and queue advancement run once on every failure.
+- [ ] Scope and validate before forwarding. Keep per-call evidence distinct from the run-level fact that a gate committed. If the host offers no provable cross-protocol ID, never pop a same-name result to assign it to a specific call. Preserve accepted counts once even if both channels report the same write.
+- [ ] Re-run the four suites and commit. Record unsupported hosts explicitly. A fixture can qualify a code path only. Production host qualification belongs to task 9.
+
+## Task 4 · Make discovery drive the picker
+
+**Files** — `groundly/web/schemas.py`, `groundly/web/app.py`, `groundly/web/run_providers.py`, `web/src/lib/run-selection.svelte.ts`, `web/src/lib/components/RunAction.svelte`, `web/src/lib/components/ProviderMark.svelte`. Regenerate `web/openapi.json`, `web/src/lib/api/schema.d.ts` and the committed page assets together.
+
+**Contract** — Keep the current routes and RunSelection fields. Replace ProviderId's closed literal with a bounded identifier validated against trusted registration on the server. Preserve strict validation of unknown fields. Use the same grammar in preferences. The browser consumes labels, model catalogs and capabilities. It cannot choose commands or qualify a host.
+
+- [ ] Add a registered fourth fixture provider to discovery, launch and queue tests in `tests/web/test_acp_driver.py` and `tests/web/test_driver_runner.py`, then to response fixtures in `tests/web/test_app.py` and `web/src/lib/__tests__/run-selection.test.ts`. Test stale preferences, malformed IDs, inherited object keys, a missing catalog, unknown labels, disabled hosts and keyboard selection. In `web/src/lib/components/__tests__/provider-mark.test.ts` require a generic icon with no fetch of a provider-derived path.
+- [ ] Run `uv run pytest -q tests/web/test_app.py tests/web/test_openapi.py tests/web/test_runs.py tests/web/test_acp_driver.py tests/web/test_driver_runner.py tests/core/test_config.py` and `(cd web && pnpm exec vp test run)`. Confirm the closed enum and hardcoded picker reject the fixture initially.
+- [ ] Verify old config files in `tests/core/test_config.py` load unchanged and ordinary search honors explicit false over the workspace default. Preserve existing IDs and stored choices. Treat an unavailable saved provider as requiring reselection. Accept an omitted model only when the adapter supports a default. Preserve explicit false and distinguish unknown confirmation from a known default. Provide a safe textual label when history outlives discovery.
+- [ ] Run `uv run python -m groundly.web.openapi` and `(cd web && pnpm run gen:api && pnpm run build)`. Re-run both suites and verify only intended schema and asset changes. Commit as one client-compatible change.
+
+## Task 5 · Check subject compatibility before deduplication
+
+**Files** — `groundly/core/manifest.py`, `groundly/cli/subjects.py`, `groundly/ingestion/pipeline.py`, `tests/cli/test_cli_subjects.py`, `tests/ingestion/test_pipeline.py`, `tests/core/test_manifest.py` and `tests/core/test_bundle.py`.
+
+**Contract** — A single pure comparison, `index_compatibility(recorded: Manifest, requested: Manifest) -> Literal["reuse", "extract", "chunk", "embed"]`, returns the earliest affected stage. Compare only indexing identity. Resolve the requested settings from trusted local choices and existing compatible defaults. No schema change. Existing subjects remain readable.
+
+- [ ] Test one unchanged hash plus one new source, bundled defaults changing to explicit OCR language, unsupported reader identity, chunk-size drift, model pin drift, title-only edits and an empty subject after a failed first choice. Include a direct pipeline caller and stale manifest counts. A hostile manifest must never load code or trigger a model download.
+- [ ] Run `uv run pytest -q tests/cli/test_cli_subjects.py tests/ingestion/test_pipeline.py tests/core/test_manifest.py tests/core/test_bundle.py`. Look for early manifest mutation or a skipped incompatible source.
+- [ ] Resolve OCR language without writing from the CLI first. Call the shared preflight before the first manifest mutation, hash skip, retry removal or file copy. Check actual stored material state when deciding whether a subject is empty. Preserve explicit-language reuse when omitted and allow correction on an empty subject. For populated incompatible subjects report the earliest stage and offer a fresh subject. Never erase progress.
+- [ ] Keep registration of readers separate from interpreting imported metadata. Unknown identity cannot authorize another implementation. If compatibility cannot be established, refuse the incremental change. Keep import-time re-embedding from bundled text separate from this check.
+- [ ] Re-run the checks and commit. Verify a rejected request changes no materials, manifest, bank or attempts. Stage planning may advise a fresh rebuild even where reusable cached intermediates are unavailable.
+
+## Task 6 · Swap a reader and preview a page range
+
+**Files** — `groundly/ingestion/extract.py`, `groundly/ingestion/extract_worker.py`, `tests/ingestion/stub_worker.py`, `tests/ingestion/test_extract_session.py`, `tests/ingestion/test_extract_worker_serve.py`, `tests/ingestion/test_extract_limits.py` and `tests/ingestion/test_pages.py`.
+
+**Contract** — Keep `SubprocessExtractor.extract(path, ocr_lang)` and Extraction stable. A worker-local page reader accepts the existing docling_pages inputs and yields ordered original page numbers with one-page documents. Add an internal `preview(path, pages, ocr_lang)` on SubprocessExtractor for bounded paged sources. Return page number, normalized preview text, chunks and a heading-context completeness flag. No subject argument or database writes.
+
+- [ ] Drive the default and a deterministic second reader through the same worker request and chunk_pages path. Include a leading blank, a heading carried through a blank page, a range starting mid-document, a parser crash followed by a clean replacement, a timeout, missing and duplicate pages, oversized images, malformed JSON and an unknown reader.
+- [ ] Run `uv run pytest -q tests/ingestion/test_extract_session.py tests/ingestion/test_extract_worker_serve.py tests/ingestion/test_extract_limits.py tests/ingestion/test_pages.py`. Confirm a preview cannot yet be requested.
+- [ ] Keep registered code inside the worker. Carry only validated reader ID, settings and optional page range in the private request. Requests without options retain the default. Reject unsupported reader/format combinations. Preserve whole-document paths and current progress and timeout rules.
+- [ ] Enforce original numbering, bounded output and complete page coverage where expected. Mark missing context when a preview cannot recover an earlier heading. Clean stale results and reap workers on failure. Preserve per-file replacement and the distinction between model unavailability and parser errors.
+- [ ] Re-run the checks, compare subject contents before and after canceled preview, and commit. A test-only reader must never be selectable by an untrusted production request.
+
+## Task 7 · Validate model alignment and lifetime
+
+**Files** — `groundly/llm/embeddings.py`, `groundly/llm/rerank.py`, `groundly/ingestion/pipeline.py`, `groundly/retrieval/vector.py`, `tests/llm/test_llm_embeddings.py`, `tests/llm/test_llm_rerank.py`, `tests/ingestion/test_pipeline.py`.
+
+**Contract** — Preserve `encode(texts)`, `encode_stream(texts, batch_size=64)` and `compute_score(pairs)`. Keep structural typing local to callers. The production embedder produces aligned dense rows and sparse maps. The scorer returns one finite number per submitted pair.
+
+- [ ] Inject short, extra, nonfinite and wrong-dimension outputs and a late failure in a streaming batch. Assert no partial material commit, no cross-query score leakage and no silent fallback to unranked hits. Check concurrent scoring and an idle timer firing during an active iterator.
+- [ ] Run `uv run pytest -q tests/llm/test_llm_embeddings.py tests/llm/test_llm_rerank.py tests/ingestion/test_pipeline.py tests/retrieval/test_retrieval_vector.py`. Verify the malformed cases exercise the production validation path.
+- [ ] Validate per batch without materializing the document. Use the pinned dimension for production vectors. Keep NumPy rows on the streaming path and close iterators on early exit. Preserve LazyModel use tracking, scorer serialization and process-local default reuse. Explicit injection cannot replace the singleton.
+- [ ] Re-run the checks and commit. Keep the default process topology and storage encoding unchanged.
+
+## Task 8 · Compose search without weakening verification
+
+**Files** — `groundly/retrieval/vector.py`, `groundly/agents/topics.py`, `groundly/agents/verifier.py`, `groundly/mcp/server.py` and `groundly/cli/search.py`. Keep current caller signatures unless an optional internal argument is required. Tests in `tests/retrieval/test_retrieval_vector.py`, `tests/agents/test_topics.py`, `tests/agents/test_verifier.py`, `tests/mcp/test_mcp_server.py` and `tests/cli/test_cli_search.py`.
+
+**Contract** — Add an immutable SearchStrategy in the retrieval module for channels, per-channel depth and RRF constant. Accept it as an optional keyword to VectorRetriever, retaining existing top_k, rerank, rerank_pool and model injection. Default to dense, learned sparse and BM25, depth 50, RRF constant 60, pool 12 and configured K (default 8). No new public tool parameters.
+
+- [ ] Pin channel invocation counts and material filters. Test empty query batches, duplicate, unsupported or empty channels, nonpositive limits, depth and RRF constant above their validated maxima, dense-only, BM25-only, repeated queries, missing details, ties and K above the pool. Assert invalid strategies reach neither model nor store. Exercise the maximum and maximum plus one for each bound. Distinguish requested K from the available candidate count.
+- [ ] Run `uv run pytest -q tests/retrieval tests/agents tests/mcp/test_mcp_server.py tests/cli/test_cli_search.py`. Confirm alternate strategies are unsupported before implementation.
+- [ ] Skip unused channels and skip query encoding for BM25-only. Preserve RRF tie order, release the read connection before scoring and submit one aligned batch of live pairs. Preserve Hit. Make score kind and stage counts observable without adding them to external responses.
+- [ ] Verify CLI and MCP default order, exact URI round trips through get_page for paged and unpaged hits and unchanged gate verdicts when an alternate scorer reverses ordinary search. Tree grounding retains its fixed reranker and threshold. The verifier retains its no-reranking path.
+- [ ] Re-run the checks and commit. Leave working caller files untouched when existing injection already supports the contract.
+
+## Task 9 · Prove the installation and release boundary
+
+**Files** — `.github/workflows/ci.yml`, `pyproject.toml`, `tests/llm/test_slow_models.py`, `tests/ingestion/test_pipeline_slow.py`, `tests/core/test_backup.py`, `tests/core/test_restore.py` and the linked specification. Use these as verification inputs. Change them only for a demonstrated gap.
+
+- [ ] Run `uv run ruff check .`, `uv run ruff format --check .`, `uv run lint-imports`, `uv run pyrefly check`, `uv run pytest` and `uv run python -m groundly.web.openapi --check`. Expect zero broken imports and no schema drift.
+- [ ] In web run `pnpm exec vp lint`, `pnpm exec vp fmt --check`, `pnpm run gen:api`, `pnpm exec svelte-check --tsconfig ./tsconfig.json`, `pnpm exec vp test run` and `pnpm run build`. Check for drift in the typed client and committed assets.
+- [ ] Build with `uv build --wheel`. Install the resulting wheel in a clean disposable environment outside the checkout. Verify the CLI, packaged skills, worker module, MCP startup and built page work with no workspace members, research installs or source checkout.
+- [ ] On supported hardware run `uv run pytest -m slow tests/llm/test_slow_models.py tests/ingestion/test_pipeline_slow.py`. Record engine, revisions and parity against decision 48. Rehearse indexing, search, removal, import, export, backup and restore on disposable subjects. Verify compatible defaults and no changes to private-state exclusions.
+- [ ] For each proposed protected host record platform, exact host and adapter identity, settings, flow, observed permission behavior, gate outcomes and cleanup evidence. Exercise real map, write and grade only in a deliberately authorized test environment. No evidence means unavailable. Verify manual prompts with all profiles unavailable. Keep untested host and hardware coverage explicit.
+- [ ] Run spec and security review against the actual diff. Commit any verified fixes. Report each gate as passed, failed or unverified with revision and evidence. Disable an unsafe adapter by withdrawing its registration. Never silently remap a saved selection, reinterpret existing vectors or erase a subject on rollback.
+
+## Handoff
+
+The next phase can consume structured outcomes and timing points from the existing owners. It must be possible to unplug observation without changing permissions, writes or results. Research continues to use the same package and an independently selected data home. Revisit packaging only when a separately distributed consumer or an incompatible dependency makes the current arrangement costly.

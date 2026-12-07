@@ -2,13 +2,13 @@
 
 **Implementation specification · decision 62 · 6 December 2026 · baseline 91f1c44**
 
-[Master specification](../../groundly-spec.md) · [Phase 2 · Observability](2026-12-06-02-observability-design.md) · [Phase 3 · Research](2026-12-06-03-research-design.md)
+[Implementation plan](../plans/2026-12-06-phase-1-modular-monolith.md) · [Master specification](../../groundly-spec.md) · [Phase 2 · Observability](2026-12-06-02-observability-design.md) · [Phase 3 · Research](2026-12-06-03-research-design.md)
 
 ## Purpose and scope
 
 A student indexes a course, selects an installed agent and asks it to map the course, write questions or grade answers. A maintainer adding a harness, reader or reranker should change the relevant adapter, its registration and its tests. The orchestration, citation rules and storage guarantees should survive the swap.
 
-Keep one local installation. Use ACP for Groundly-launched agents and MCP for tools. Keep the warm extraction subprocess and process-wide model instances. The user has one machine and primarily waits for indexing. Reuse earlier work before introducing inter-process optimizations. Distributed scheduling, a model daemon, dynamic plugins, new binary transports and a second native launcher are outside this phase.
+Keep one local installation and one Python distribution. Use the existing import rules and contract tests to enforce module separation. Splitting the package into uv workspace members adds release coordination without isolating conflicting model dependencies. Use ACP for Groundly-launched agents and MCP for tools. Keep the warm extraction subprocess and process-wide model instances. The user has one machine and primarily waits for indexing. Reuse earlier work before introducing inter-process optimizations. Distributed scheduling, a model daemon, dynamic plugins, new binary transports and a second native launcher are outside this phase.
 
 This document defines the Phase 1 target. It does not certify that the baseline meets it. The [use cases](../../use-cases/knowledge-base.md), [page chores](../../use-cases/student-modes.md), [interchange](../../use-cases/sharing.md) and [security rules](../../infrastructure/security.md) remain release requirements. The earlier ACP experiment supplies implementation evidence. The parallel host-observability proposal at commit `924a59a` supplies no permission to weaken isolation, retain raw content or export traces.
 
