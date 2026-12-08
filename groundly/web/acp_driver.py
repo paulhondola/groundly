@@ -33,6 +33,7 @@ from acp import schema
 from acp.connection import StreamDirection, StreamEvent
 
 from groundly.core.paths import groundly_home
+from groundly.web import provider_usage
 from groundly.web.driver import (
     AuditViolation,
     DeltaBlockStart,
@@ -1424,6 +1425,11 @@ class _AcpClient(_ProbeClient):
             self._flag_violation(AuditViolation(tool=state.display_name, action="ran_unasked"))
 
     async def session_update(self, session_id: str, update: Any, **kwargs: Any) -> None:
+        meta = getattr(update, "field_meta", None)
+        if isinstance(meta, dict):
+            claude_rl = meta.get("_claude/rateLimit")
+            if isinstance(claude_rl, dict) and claude_rl.get("status") == "rejected":
+                provider_usage.invalidate("claude")
         if isinstance(update, schema.AgentThoughtChunk):
             self._handle_chunk("thinking", _extract_text(update.content))
         elif isinstance(update, schema.AgentMessageChunk):
@@ -1942,7 +1948,8 @@ class AcpDriver:
     def discover(self, path_env: str) -> ProviderInfo:
         verified, cached = self._resolve_cache(path_env)
         if cached is not None:
-            return cached.info
+            usage = provider_usage.get_provider_usage(self.profile, verified, path_env)
+            return cached.info.model_copy(update={"usage": usage})
 
         try:
             catalog = _run_coro_sync(
@@ -1958,7 +1965,8 @@ class AcpDriver:
 
         with _CACHE_LOCK:
             _DISCOVERY_CACHE[verified.cache_key] = catalog
-        return catalog.info
+        usage = provider_usage.get_provider_usage(self.profile, verified, path_env)
+        return catalog.info.model_copy(update={"usage": usage})
 
     def launch(self, spec: RunSpec) -> AcpRunHandle:
         self._assert_identity(spec)

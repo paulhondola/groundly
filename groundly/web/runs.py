@@ -23,7 +23,7 @@ from typing import Any, Literal
 
 from groundly.agents.quiz import MASTERY_WINDOW
 from groundly.core.paths import groundly_home
-from groundly.web import run_providers
+from groundly.web import provider_usage, run_providers
 from groundly.web.driver import (
     AgentDriver,
     AuditViolation,
@@ -1341,6 +1341,8 @@ class Runner:
                     self._handle = None
             with contextlib.suppress(OSError):
                 outcome_file.unlink(missing_ok=True)
+            if isinstance(provider_id := run.get("selection", {}).get("provider"), str):
+                provider_usage.invalidate(provider_id)
             self._advance()  # a broken tail never stalls the queue
 
     def stop(self, expected: tuple[int, str] | None = None) -> dict | None:

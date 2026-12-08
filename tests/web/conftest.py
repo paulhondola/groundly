@@ -130,6 +130,13 @@ class ScriptedAcpAgent(fake_acp.FakeAcpAgent):
             fake_acp._log = orig_log
 
     async def prompt(self, session_id: str, prompt, **kwargs):
+        if (
+            not self._mcp_servers
+            and len(prompt) == 1
+            and getattr(prompt[0], "text", "").strip() == "/usage"
+            and not self._cfg.get("allow_usage_steps")
+        ):
+            return await super().prompt(session_id, prompt, **kwargs)
         if self.is_run:
             fake_acp._log(
                 {{
@@ -183,6 +190,20 @@ def main() -> None:
     fake_acp._log({{"event": "launch", "argv": sys.argv, "cwd": os.getcwd(), "pid": os.getpid()}})
     if sys.argv[1:] == ["--version"] and cfg.get("version_stdout"):
         print(cfg["version_stdout"])
+        sys.exit(0)
+    if sys.argv[1:] == ["usage", "--json"]:
+        if (usage_json := cfg.get("usage_json")) is not None:
+            import json
+            print(json.dumps(usage_json))
+        sys.exit(0)
+    if sys.argv[1:] == ["app-server"]:
+        if (rate_limits := cfg.get("rate_limits_json")) is not None:
+            import json
+            init = json.loads(sys.stdin.readline())
+            print(json.dumps({{"id": init["id"], "result": {{}}}}), flush=True)
+            sys.stdin.readline()
+            req = json.loads(sys.stdin.readline())
+            print(json.dumps({{"id": req["id"], "result": rate_limits}}), flush=True)
         sys.exit(0)
     if stderr := cfg.get("stderr"):
         sys.stderr.write(stderr)
@@ -611,8 +632,8 @@ def _no_login_shell(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _no_real_agents(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Real agent CLIs never take part in web tests, and discovery cache stays isolated."""
-    from groundly.web import acp_driver
+    """Real agent CLIs never take part in web tests, and discovery/usage caches stay isolated."""
+    from groundly.web import acp_driver, provider_usage
 
     kept = [
         d
@@ -622,6 +643,8 @@ def _no_real_agents(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("PATH", os.pathsep.join(kept))
     with acp_driver._CACHE_LOCK:
         acp_driver._DISCOVERY_CACHE.clear()
+    provider_usage.clear_cache()
     yield
     with acp_driver._CACHE_LOCK:
         acp_driver._DISCOVERY_CACHE.clear()
+    provider_usage.clear_cache()

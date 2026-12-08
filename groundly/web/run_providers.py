@@ -3,9 +3,10 @@
 import sys
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from itertools import repeat
 
-from groundly.web import shell_path
+from groundly.web import provider_usage, shell_path
 from groundly.web.acp_driver import (
     ACP_PROFILES,
     AcpDriver,
@@ -15,7 +16,7 @@ from groundly.web.acp_driver import (
     validate_profile_id,
 )
 from groundly.web.driver import AgentDriver, RunError
-from groundly.web.schemas import ProviderInfo, RunSelection
+from groundly.web.schemas import ProviderInfo, ProviderUsage, RunSelection, UsagePool
 
 
 def build_drivers(
@@ -132,6 +133,63 @@ def discover_providers(
     return providers, reason
 
 
+def pool_for_selection(provider: ProviderInfo, model_id: str | None) -> UsagePool | None:
+    """Return the usage pool governing `model_id` (or `provider.default_model`), if known."""
+    usage = provider.usage
+    if usage is None or not usage.pools:
+        return None
+    if len(usage.pools) == 1:
+        return usage.pools[0]
+    target_id = model_id if model_id is not None else provider.default_model
+    if not target_id:
+        return None
+    model_info = next((m for m in (provider.models or []) if m.id == target_id), None)
+    raw_label = model_info.label if model_info is not None else target_id
+    needle = (raw_label.strip() if raw_label.strip() else target_id).lower()
+    for pool in usage.pools:
+        if any(lbl.strip().lower() == needle for lbl in pool.model_labels):
+            return pool
+    if "gemini" in needle:
+        return next((p for p in usage.pools if p.id == "gemini"), None)
+    if "claude" in needle or "gpt" in needle:
+        return next((p for p in usage.pools if p.id == "claude_gpt"), None)
+    return None
+
+
+def _reset_suffix(resets_at: str | None, resets_label: str | None) -> str:
+    if resets_at:
+        try:
+            dt = datetime.fromisoformat(resets_at).astimezone()
+            now_local = datetime.now().astimezone()
+            if dt.date() == now_local.date():
+                return f" — resets at {dt.strftime('%H:%M')}"
+            return f" — resets {dt.strftime('%b')} {dt.day}, {dt.strftime('%H:%M')}"
+        except ValueError:
+            pass
+    if resets_label:
+        return f" — resets {resets_label}"
+    return " — try again after reset"
+
+
+def quota_error_detail(label: str, target: UsagePool | ProviderUsage) -> str:
+    """Format a path-free 429 quota_exhausted detail message for a provider or pool."""
+    pool_label = target.label if isinstance(target, UsagePool) and target.label else label
+    suffix = _reset_suffix(target.resets_at, target.resets_label)
+    return f"{pool_label} limit reached{suffix}."
+
+
+def _blocking_usage(info: ProviderInfo, model_id: str | None) -> UsagePool | ProviderUsage | None:
+    usage = info.usage
+    if usage is None:
+        return None
+    matched = pool_for_selection(info, model_id)
+    if matched is not None and matched.exhausted:
+        return matched
+    if usage.exhausted:
+        return usage
+    return None
+
+
 def resolve_driver(
     selection: RunSelection,
     *,
@@ -163,6 +221,13 @@ def resolve_driver(
     models = info.models
     if models is None:
         if selection.model is None and selection.effort is None and info.supports_default_model:
+            blocking = _blocking_usage(info, None)
+            if blocking is not None and provider_usage.has_reset_passed(blocking.resets_at):
+                provider_usage.invalidate(driver.id)
+                info = driver.discover(path_env)
+                blocking = _blocking_usage(info, None)
+            if blocking is not None:
+                raise RunError("quota_exhausted", quota_error_detail(driver.label, blocking), 429)
             return driver, path_env
         raise RunError("catalog_unavailable", f"{driver.label} model options are unavailable", 503)
     if selection.model is None and not info.supports_default_model:
@@ -173,4 +238,11 @@ def resolve_driver(
         raise RunError("invalid_selection", f"Choose an available {driver.label} model", 400)
     if selection.effort is not None and (model is None or selection.effort not in model.efforts):
         raise RunError("invalid_selection", "Choose an effort supported by the selected model", 400)
+    blocking = _blocking_usage(info, selection.model)
+    if blocking is not None and provider_usage.has_reset_passed(blocking.resets_at):
+        provider_usage.invalidate(driver.id)
+        info = driver.discover(path_env)
+        blocking = _blocking_usage(info, selection.model)
+    if blocking is not None:
+        raise RunError("quota_exhausted", quota_error_detail(driver.label, blocking), 429)
     return driver, path_env

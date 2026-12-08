@@ -104,16 +104,16 @@
 - Document `429` in `POST /api/subjects/{subject}/runs` responses in `groundly/web/app.py`.
 - Call `provider_usage.invalidate(provider_id)` in `Runner._settle_locked` whenever an attempt settles (`done`, `failed`, `stopped`) and in `_AcpClient.session_update` when `_meta["_claude/rateLimit"].status == "rejected"`.
 
-- [ ] Write failing integration tests across `tests/web/test_runs.py`, `tests/web/test_driver_runner.py`, and `tests/web/test_app.py` covering:
+- [x] Write failing integration tests across `tests/web/test_runs.py`, `tests/web/test_driver_runner.py`, and `tests/web/test_app.py` covering:
   - `GET /api/runs` populates `usage` for qualified hosts (`available=True`, even when `usage.exhausted=True`) and `usage=None` for unavailable/unqualified hosts.
   - `POST /api/runs/refresh` rejects wrong `Origin`/non-JSON with `403`/`415`, invalidates usage cache, and returns refreshed `RunsInfoResponse`.
   - `POST /api/subjects/{subject}/runs` returns `429 {"error": "quota_exhausted", ...}` when selected single-pool host is exhausted or when selected `agy` model maps to an exhausted pool; succeeds when switching `agy` model to a non-exhausted pool; re-probes once and succeeds if `resets_at <= now`.
   - Queued job whose provider becomes exhausted before dispatch fails on dequeue with `host_outcome.status = "not_launched"`, `reason = "quota_exhausted"`, without switching providers, and starts the next queued job cleanly.
   - Completed/failed/stopped run invalidates that provider's cache; Claude `_meta._claude/rateLimit` `rejected` update invalidates `"claude"` cache immediately.
-- [ ] Run `uv run pytest -q tests/web/test_runs.py tests/web/test_driver_runner.py tests/web/test_app.py tests/web/test_openapi.py` and confirm new cases fail before editing production code.
-- [ ] Implement wiring in `groundly/web/acp_driver.py`, `groundly/web/run_providers.py`, `groundly/web/runs.py`, and `groundly/web/app.py` (taking care that `Runner` cleanup handles `provider_usage.invalidate` cleanly without holding `_lock` across I/O and that tests clearing `_DISCOVERY_CACHE` also reset `_USAGE_CACHE` when needed).
-- [ ] Run `uv run python -m groundly.web.openapi` to update `web/openapi.json`.
-- [ ] Re-run `uv run pytest -q tests/web/ tests/mcp/`, `uv run lint-imports`, `uv run pyrefly check`, `uv run ruff check .`. Commit Task 3.
+- [x] Run `uv run pytest -q tests/web/test_runs.py tests/web/test_driver_runner.py tests/web/test_app.py tests/web/test_openapi.py` and confirm new cases fail before editing production code.
+- [x] Implement wiring in `groundly/web/acp_driver.py`, `groundly/web/run_providers.py`, `groundly/web/runs.py`, and `groundly/web/app.py` (taking care that `Runner` cleanup handles `provider_usage.invalidate` cleanly without holding `_lock` across I/O and that tests clearing `_DISCOVERY_CACHE` also reset `_USAGE_CACHE` when needed).
+- [x] Run `uv run python -m groundly.web.openapi` to update `web/openapi.json`.
+- [x] Re-run `uv run pytest -q tests/web/ tests/mcp/`, `uv run lint-imports`, `uv run pyrefly check`, `uv run ruff check .`. Commit Task 3.
 
 ---
 

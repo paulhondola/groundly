@@ -995,3 +995,70 @@ def test_runner_post_spawn_incompatible_host_sets_isolation_result_failed(tmp_pa
     attempts = runner.attempts()
     assert len(attempts) == 1
     assert attempts[0]["isolation_result"]["status"] == "failed"
+
+
+def test_runner_settle_invalidates_usage_and_dequeue_fails_quota_exhausted_without_switching(
+    tmp_path, monkeypatch
+):
+    from groundly.web import provider_usage
+
+    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path))
+    gate = threading.Event()
+    invalidated: list[str | None] = []
+    monkeypatch.setattr(provider_usage, "invalidate", lambda pid=None: invalidated.append(pid))
+
+    def wait_then_done(_spec: RunSpec, _handle: StubHandle):
+        yield ReadyEvent()
+        gate.wait(timeout=5.0)
+        yield RunDone(summary="First finished.", error=None)
+
+    def fast_done(_spec: RunSpec, _handle: StubHandle):
+        yield ReadyEvent()
+        yield RunDone(summary="Third finished.", error=None)
+
+    resolve_calls = {"count": 0}
+
+    def resolve(sel: RunSelection):
+        resolve_calls["count"] += 1
+        if sel.provider == "codex" and resolve_calls["count"] >= 3:
+            # Second queued job's provider became exhausted while waiting in queue!
+            raise RunError("quota_exhausted", "Codex limit reached — resets at 14:55", 429)
+        if sel.provider == "agy":
+            return StubDriver(fast_done, provider_id="agy", label="Antigravity"), ""
+        return (
+            StubDriver(wait_then_done, provider_id=sel.provider, label=sel.provider.title()),
+            "",
+        )
+
+    runner = Runner(resolver=resolve)
+    try:
+        runner.submit("write", "PDSS", 1, lambda: "p1", selection=RunSelection(provider="claude"))
+        queued_codex = runner.submit(
+            "write", "PDSS", 2, lambda: "p2", selection=RunSelection(provider="codex")
+        )
+        queued_agy = runner.submit(
+            "write", "PDSS", 3, lambda: "p3", selection=RunSelection(provider="agy")
+        )
+        gate.set()
+        _wait_until(
+            lambda: (
+                (v := runner.view()) is not None
+                and v["id"] == queued_agy["id"]
+                and v["status"] == "done"
+            )
+        )
+        assert "claude" in invalidated
+        recent_codex = next(r for r in runner.recent_view() if r["id"] == queued_codex["id"])
+        assert recent_codex["selection"]["provider"] == "codex"
+        assert recent_codex["error"] == {
+            "reason": "quota_exhausted",
+            "detail": "Codex limit reached — resets at 14:55",
+        }
+        assert recent_codex["host_outcome"] == {
+            "status": "not_launched",
+            "reason": "quota_exhausted",
+            "detail": "Codex limit reached — resets at 14:55",
+        }
+    finally:
+        gate.set()
+        runner.shutdown()
