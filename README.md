@@ -2,7 +2,7 @@
 
 Groundly is a local-first study app for indexing course materials, retrieving cited evidence and practising with questions.
 
-This branch is the starting point for the rebuild. It contains the directory layout, design assets and benchmark inputs. There is no runnable v2 application yet.
+This branch is the starting point for the rebuild. It contains the Python workspace, design assets and benchmark inputs. There is no runnable v2 application yet.
 
 ## Workspace
 
@@ -17,6 +17,29 @@ This branch is the starting point for the rebuild. It contains the directory lay
 | `tests` | Cross-package architecture, contract, integration and security tests |
 | `bench` | Benchmark inputs retained for comparisons |
 | `tooling` | Development and release tooling |
+
+## Python development
+
+Run these commands from the worktree root with uv. The workspace shares one lockfile and defaults to Python 3.14. Members support Python 3.11 through 3.14.
+
+```sh
+uv sync --locked --all-packages
+uv run --locked --all-packages pytest
+uv run --locked --all-packages lint-imports --no-cache
+uv run --locked --all-packages pyrefly check
+uv run --locked --all-packages ruff check apps packages services tests
+uv build --all-packages --no-sources
+```
+
+The root is a virtual workspace. Its shared `.venv` includes development tools. Use a separate environment for each runtime to check its declared dependencies.
+
+```sh
+UV_PROJECT_ENVIRONMENT=.venv-cli uv sync --locked --no-dev --package groundly-cli
+UV_PROJECT_ENVIRONMENT=.venv-server uv sync --locked --no-dev --package groundly-server
+UV_PROJECT_ENVIRONMENT=.venv-rag uv sync --locked --no-dev --package groundly-rag
+```
+
+Use `uv add --package <member> <dependency>` for runtime dependencies. The CLI uses the Python client. The client, server and RAG service depend on the contracts package. The web app will use its own JavaScript toolchain.
 
 ## Planning and migration
 

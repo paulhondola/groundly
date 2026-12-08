@@ -1,0 +1,58 @@
+[tool.uv.workspace]
+members = [
+    "apps/cli",
+    "apps/server",
+    "packages/client",
+    "packages/contracts",
+    "services/rag",
+]
+
+[tool.uv.sources]
+groundly-client = { workspace = true }
+groundly-contracts = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "import-linter>=2.15",
+    "pyrefly==1.4.0",
+    "pytest>=8",
+    "pytest-asyncio>=0.23",
+    "ruff>=0.5",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.pyrefly]
+project-includes = ["apps/*/src", "packages/*/src", "services/*/src"]
+python-version = "3.11"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests", "apps", "packages", "services"]
+
+[tool.importlinter]
+root_packages = [
+    "groundly_cli",
+    "groundly_client",
+    "groundly_contracts",
+    "groundly_rag",
+    "groundly_server",
+]
+
+[[tool.importlinter.contracts]]
+name = "The client and contracts are independent of their consumers"
+type = "layers"
+layers = [
+    "groundly_cli | groundly_server | groundly_rag",
+    "groundly_client",
+    "groundly_contracts",
+]
+
+[[tool.importlinter.contracts]]
+name = "The public HTTP client belongs on the consumer side"
+type = "forbidden"
+source_modules = ["groundly_server", "groundly_rag"]
+forbidden_modules = ["groundly_client"]
