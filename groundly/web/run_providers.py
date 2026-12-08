@@ -190,6 +190,12 @@ def _blocking_usage(info: ProviderInfo, model_id: str | None) -> UsagePool | Pro
     return None
 
 
+def _discover_for_resolve(driver: AgentDriver, path_env: str, *, probe_usage: bool) -> ProviderInfo:
+    if isinstance(driver, AcpDriver):
+        return driver.discover(path_env, probe_usage=probe_usage)
+    return driver.discover(path_env)
+
+
 def resolve_driver(
     selection: RunSelection,
     *,
@@ -205,7 +211,7 @@ def resolve_driver(
             503,
         )
     path_env = shell_path.agent_path()
-    info = driver.discover(path_env)
+    info = _discover_for_resolve(driver, path_env, probe_usage=False)
     if info.id != driver.id:
         raise RunError(
             "provider_unavailable",
@@ -224,7 +230,7 @@ def resolve_driver(
             blocking = _blocking_usage(info, None)
             if blocking is not None and provider_usage.has_reset_passed(blocking.resets_at):
                 provider_usage.invalidate(driver.id)
-                info = driver.discover(path_env)
+                info = _discover_for_resolve(driver, path_env, probe_usage=True)
                 blocking = _blocking_usage(info, None)
             if blocking is not None:
                 raise RunError("quota_exhausted", quota_error_detail(driver.label, blocking), 429)
@@ -241,7 +247,7 @@ def resolve_driver(
     blocking = _blocking_usage(info, selection.model)
     if blocking is not None and provider_usage.has_reset_passed(blocking.resets_at):
         provider_usage.invalidate(driver.id)
-        info = driver.discover(path_env)
+        info = _discover_for_resolve(driver, path_env, probe_usage=True)
         blocking = _blocking_usage(info, selection.model)
     if blocking is not None:
         raise RunError("quota_exhausted", quota_error_detail(driver.label, blocking), 429)

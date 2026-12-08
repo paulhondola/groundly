@@ -373,15 +373,19 @@ def has_reset_passed(resets_at: str | None, *, now: datetime | None = None) -> b
     return parsed <= current
 
 
-def _is_entry_expired(entry: _CachedUsage, now_mono: float, now_utc: datetime) -> bool:
-    if now_mono >= entry.expires_at:
-        return True
+def _has_exhausted_reset_passed(entry: _CachedUsage, now_utc: datetime) -> bool:
     if entry.usage is None:
         return False
     return any(
         pool.exhausted and has_reset_passed(pool.resets_at, now=now_utc)
         for pool in entry.usage.pools
     )
+
+
+def _is_entry_expired(entry: _CachedUsage, now_mono: float, now_utc: datetime) -> bool:
+    if now_mono >= entry.expires_at:
+        return True
+    return _has_exhausted_reset_passed(entry, now_utc)
 
 
 def cached_usage(profile_id: str, cache_key: tuple[Any, ...] | None = None) -> ProviderUsage | None:
@@ -610,6 +614,7 @@ def get_provider_usage(
     path_env: str,
     *,
     force: bool = False,
+    probe_on_miss: bool = True,
 ) -> ProviderUsage | None:
     """Return cached or freshly probed 5h/weekly usage for an already-verified ACP host."""
     if profile.id not in {"agy", "codex", "claude"}:
@@ -622,9 +627,16 @@ def get_provider_usage(
         if not force:
             entry = _USAGE_CACHE.get(profile.id)
             if entry is not None and entry.cache_key == verified.cache_key:
-                if not _is_entry_expired(entry, time.monotonic(), datetime.now(UTC)):
+                now_mono = time.monotonic()
+                now_utc = datetime.now(UTC)
+                if not _is_entry_expired(entry, now_mono, now_utc):
                     return entry.usage
+                reset_passed = _has_exhausted_reset_passed(entry, now_utc)
                 _USAGE_CACHE.pop(profile.id, None)
+                if not probe_on_miss and not reset_passed:
+                    return None
+            elif not probe_on_miss:
+                return None
         in_flight = _IN_FLIGHT.get(profile.id)
         if in_flight is None:
             own_probe = _InFlightProbe(event=threading.Event())

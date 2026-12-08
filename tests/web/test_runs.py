@@ -2123,3 +2123,93 @@ def test_claude_rate_limit_rejection_invalidates_cached_usage(tmp_path):
     )
     asyncio.run(client.session_update("s1", update))
     assert provider_usage.cached_usage("claude") is None
+
+
+def test_resolve_driver_and_queued_runs_skip_sync_probe_on_miss_but_enforce_cached_exhausted(
+    fake_acp, monkeypatch: pytest.MonkeyPatch
+):
+    from datetime import UTC, datetime, timedelta
+
+    from groundly.web import provider_usage
+
+    probe_calls: list[str] = []
+    real_probe = provider_usage._probe_verified
+
+    def _spy_probe(profile, verified, path_env):
+        probe_calls.append(profile.id)
+        return real_probe(profile, verified, path_env)
+
+    monkeypatch.setattr(provider_usage, "_probe_verified", _spy_probe)
+
+    # 1. Cold cache + post-invalidate queued runs do not trigger synchronous usage probes.
+    drv, _ = run_providers.resolve_driver(RunSelection(provider="claude"))
+    assert drv.id == "claude"
+    assert probe_calls == []
+
+    provider_usage.invalidate("claude")
+    runner = runs.Runner()
+    try:
+        r1 = runner.submit("write", "PDSS", 1, lambda: "p1")
+        r2 = runner.submit("write", "PDSS", 2, lambda: "p2")
+        _wait_until(runner.view, lambda r: r["id"] == r2["id"] and r["status"] == "done")
+        assert r1["id"] != r2["id"]
+    finally:
+        runner.shutdown()
+    assert probe_calls == []
+
+    # 2. Cached exhausted Codex still raises 429 quota_exhausted on resolve without re-probing.
+    future_ts = int((datetime.now(UTC) + timedelta(hours=2)).timestamp())
+    past_ts = int((datetime.now(UTC) - timedelta(minutes=2)).timestamp())
+
+    def _codex_cfg(resets_at_ts: int) -> dict:
+        return {
+            "by_provider": {
+                "codex": {
+                    "modes": {
+                        "currentModeId": "auto",
+                        "availableModes": [{"id": "auto", "name": "Auto"}],
+                    },
+                    "config_options": [
+                        {
+                            "type": "select",
+                            "id": "model",
+                            "name": "Model",
+                            "category": "model",
+                            "currentValue": "gpt-5",
+                            "options": [{"value": "gpt-5", "name": "GPT 5"}],
+                        }
+                    ],
+                    "rate_limits_json": {
+                        "ordinaryUsageAllowed": False,
+                        "rateLimits": {
+                            "primary": {
+                                "usedPercent": 100,
+                                "windowDurationMins": 300,
+                                "resetsAt": resets_at_ts,
+                            }
+                        },
+                    },
+                }
+            }
+        }
+
+    fake_acp.configure(_codex_cfg(future_ts))
+    run_providers.discover_providers()
+    probe_before_resolve = len(probe_calls)
+
+    with pytest.raises(runs.RunError) as codex_err:
+        run_providers.resolve_driver(RunSelection(provider="codex", model="gpt-5"))
+    assert (codex_err.value.reason, codex_err.value.status) == ("quota_exhausted", 429)
+    assert len(probe_calls) == probe_before_resolve
+
+    # 3. Exhausted entry with past resets_at forces one fresh probe and stays blocked if exhausted.
+    provider_usage.clear_cache()
+    fake_acp.configure(_codex_cfg(past_ts))
+    run_providers.discover_providers()
+    probe_before_expired = len(probe_calls)
+
+    fake_acp.configure(_codex_cfg(future_ts))
+    with pytest.raises(runs.RunError) as still_err:
+        run_providers.resolve_driver(RunSelection(provider="codex", model="gpt-5"))
+    assert (still_err.value.reason, still_err.value.status) == ("quota_exhausted", 429)
+    assert probe_calls[probe_before_expired:] == ["codex"]

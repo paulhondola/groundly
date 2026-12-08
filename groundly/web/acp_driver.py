@@ -2040,10 +2040,12 @@ class AcpDriver:
         with _CACHE_LOCK:
             return verified, _DISCOVERY_CACHE.get(verified.cache_key)
 
-    def discover(self, path_env: str) -> ProviderInfo:
+    def discover(self, path_env: str, *, probe_usage: bool = True) -> ProviderInfo:
         verified, cached = self._resolve_cache(path_env)
         if cached is not None:
-            usage = provider_usage.get_provider_usage(self.profile, verified, path_env)
+            usage = provider_usage.get_provider_usage(
+                self.profile, verified, path_env, probe_on_miss=probe_usage
+            )
             return cached.info.model_copy(update={"usage": usage})
 
         try:
@@ -2060,7 +2062,9 @@ class AcpDriver:
 
         with _CACHE_LOCK:
             _DISCOVERY_CACHE[verified.cache_key] = catalog
-        usage = provider_usage.get_provider_usage(self.profile, verified, path_env)
+        usage = provider_usage.get_provider_usage(
+            self.profile, verified, path_env, probe_on_miss=probe_usage
+        )
         return catalog.info.model_copy(update={"usage": usage})
 
     def launch(self, spec: RunSpec) -> AcpRunHandle:

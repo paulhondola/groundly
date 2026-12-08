@@ -681,3 +681,99 @@ def test_unknown_profile_returns_none_without_spawning(tmp_path: Path) -> None:
     verified = acp_driver.resolve_qualified_launch(fourth, path_env)
     assert get_provider_usage(fourth, verified, path_env) is None
     assert not marker.exists()
+
+
+def test_probe_on_miss_false_uses_cache_only_and_reprobes_after_reset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _link, _real, meta = fake_acp_helpers.install_bundle_binary(
+        tmp_path, bin_dir, cli_name="agy", bundle_id="dev.groundly.test.agy", body="#!/bin/sh\n"
+    )
+    profile = fake_acp_helpers.qualify_profile(acp_driver.PROFILES["agy"], host_cli=meta)
+    path_env = _path_env(bin_dir)
+    verified = acp_driver.resolve_qualified_launch(profile, path_env)
+
+    past_reset = (datetime.now(UTC) - timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    future_reset = (datetime.now(UTC) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    healthy = ProviderUsage(
+        pools=[
+            UsagePool(
+                id="gemini",
+                label="Gemini Models",
+                five_hour=UsageWindow(window="5h", used_percent=15, resets_at=future_reset),
+            )
+        ],
+        exhausted=False,
+        checked_at="2026-12-08T12:50:00Z",
+    )
+    refreshed = ProviderUsage(
+        pools=[
+            UsagePool(
+                id="gemini",
+                label="Gemini Models",
+                five_hour=UsageWindow(window="5h", used_percent=5, resets_at=future_reset),
+            )
+        ],
+        exhausted=False,
+        checked_at="2026-12-08T12:51:00Z",
+    )
+    responses = iter([healthy, refreshed])
+    probe_calls = 0
+
+    def _fake_probe(_profile: Any, _verified: Any, _path_env: str) -> ProviderUsage:
+        nonlocal probe_calls
+        probe_calls += 1
+        return next(responses)
+
+    monkeypatch.setattr(provider_usage, "_probe_verified", _fake_probe)
+
+    # Empty cache: probe_on_miss=False returns None without probing.
+    assert get_provider_usage(profile, verified, path_env, probe_on_miss=False) is None
+    assert probe_calls == 0
+
+    # Populate cache, then verify cache hit with probe_on_miss=False.
+    assert get_provider_usage(profile, verified, path_env) == healthy
+    assert probe_calls == 1
+    assert get_provider_usage(profile, verified, path_env, probe_on_miss=False) == healthy
+    assert probe_calls == 1
+
+    # Invalidated cache: probe_on_miss=False does not re-probe.
+    invalidate("agy")
+    assert get_provider_usage(profile, verified, path_env, probe_on_miss=False) is None
+    assert probe_calls == 1
+
+    # Normal TTL expiry (non-exhausted): probe_on_miss=False returns None and evicts.
+    provider_usage._USAGE_CACHE["agy"] = provider_usage._CachedUsage(
+        cache_key=verified.cache_key,
+        usage=healthy,
+        expires_at=time.monotonic() - 1.0,
+    )
+    assert get_provider_usage(profile, verified, path_env, probe_on_miss=False) is None
+    assert cached_usage("agy", verified.cache_key) is None
+    assert probe_calls == 1
+
+    # Exhausted entry whose resets_at has passed: probe_on_miss=False forces one fresh probe.
+    exhausted_past = ProviderUsage(
+        pools=[
+            UsagePool(
+                id="gemini",
+                label="Gemini Models",
+                five_hour=UsageWindow(window="5h", used_percent=100, resets_at=past_reset),
+                exhausted=True,
+                resets_at=past_reset,
+            )
+        ],
+        exhausted=True,
+        resets_at=past_reset,
+        checked_at="2026-12-08T12:49:00Z",
+    )
+    provider_usage._USAGE_CACHE["agy"] = provider_usage._CachedUsage(
+        cache_key=verified.cache_key,
+        usage=exhausted_past,
+        expires_at=time.monotonic() + 90.0,
+    )
+    assert get_provider_usage(profile, verified, path_env, probe_on_miss=False) == refreshed
+    assert probe_calls == 2
+    assert cached_usage("agy", verified.cache_key) == refreshed
