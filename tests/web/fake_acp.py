@@ -476,8 +476,7 @@ def qualify_profile(
     )
     if not records or not dataclasses.is_dataclass(profile):
         return profile
-    existing = getattr(profile, "qualifications", ())
-    return dataclasses.replace(profile, qualifications=(*existing, *records))
+    return dataclasses.replace(profile, qualifications=records)
 
 
 def baseline_profiles() -> tuple[Any, ...]:

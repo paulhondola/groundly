@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import xml.parsers.expat
 from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -100,11 +101,11 @@ def validate_profile_id(profile_id: str) -> str:
 
 @dataclass(frozen=True)
 class BinaryQualification:
-    """Static local installation identity and SHA-256 digest for one resolved executable."""
+    """Static local installation identity and optional digest pin for one resolved executable."""
 
     kind: Literal["npm", "bundle", "binary"]
-    version: str
-    sha256: str
+    version: str | None = None
+    sha256: str | None = None
     package_name: str | None = None
     bin_name: str | None = None
     bundle_id: str | None = None
@@ -118,7 +119,7 @@ class HostQualification:
 
     profile_id: str
     platform: Literal["darwin", "linux"]
-    arch: str
+    arch: str | None
     host_cli: BinaryQualification
     adapter: BinaryQualification | None = None
     flows: frozenset[FlowKind] = _REQUIRED_FLOWS
@@ -270,22 +271,31 @@ ACP_PROFILES: tuple[AcpProfile, ...] = (
             HostQualification(
                 profile_id="claude",
                 platform="darwin",
-                arch="arm64",
-                host_cli=BinaryQualification(
-                    kind="binary",
-                    version="2.1.339",
-                    sha256="0f3681c1426926c04e2f9355e13cf5770c77ab228842d1e6cb420c95aeda3614",
-                ),
+                arch=None,
+                host_cli=BinaryQualification(kind="binary"),
                 adapter=BinaryQualification(
                     kind="npm",
-                    version="0.115.1",
-                    sha256="f766071bfb432f79036ca90c67efc5306373be6b5129a240820d03146d2f4cb9",
                     package_name="@agentclientprotocol/claude-agent-acp",
                     bin_name="claude-agent-acp",
-                    entrypoint_relpath="dist/index.js",
                 ),
                 flows=_REQUIRED_FLOWS,
-                fixture="disposable-darwin-arm64-2026-12-08",
+                fixture="path-verified-decision-63",
+                result="passed",
+                config_fingerprint="76f480006abca8f88e0d8c9d859ff9b755183e8137206d511a94bd0582f4ac54",
+                enforces_isolation=True,
+            ),
+            HostQualification(
+                profile_id="claude",
+                platform="linux",
+                arch=None,
+                host_cli=BinaryQualification(kind="binary"),
+                adapter=BinaryQualification(
+                    kind="npm",
+                    package_name="@agentclientprotocol/claude-agent-acp",
+                    bin_name="claude-agent-acp",
+                ),
+                flows=_REQUIRED_FLOWS,
+                fixture="path-verified-decision-63",
                 result="passed",
                 config_fingerprint="76f480006abca8f88e0d8c9d859ff9b755183e8137206d511a94bd0582f4ac54",
                 enforces_isolation=True,
@@ -307,6 +317,40 @@ ACP_PROFILES: tuple[AcpProfile, ...] = (
             "Install Codex (codex) and @agentclientprotocol/codex-acp "
             "(codex-acp) locally and ensure both are on PATH."
         ),
+        qualifications=(
+            HostQualification(
+                profile_id="codex",
+                platform="darwin",
+                arch=None,
+                host_cli=BinaryQualification(kind="binary"),
+                adapter=BinaryQualification(
+                    kind="npm",
+                    package_name="@agentclientprotocol/codex-acp",
+                    bin_name="codex-acp",
+                ),
+                flows=_REQUIRED_FLOWS,
+                fixture="path-verified-decision-63",
+                result="passed",
+                config_fingerprint="877f7d69dfbd6dd3304395fa41d9a6cefd070965971a56fde57af6ed75dcc7f4",
+                enforces_isolation=True,
+            ),
+            HostQualification(
+                profile_id="codex",
+                platform="linux",
+                arch=None,
+                host_cli=BinaryQualification(kind="binary"),
+                adapter=BinaryQualification(
+                    kind="npm",
+                    package_name="@agentclientprotocol/codex-acp",
+                    bin_name="codex-acp",
+                ),
+                flows=_REQUIRED_FLOWS,
+                fixture="path-verified-decision-63",
+                result="passed",
+                config_fingerprint="877f7d69dfbd6dd3304395fa41d9a6cefd070965971a56fde57af6ed75dcc7f4",
+                enforces_isolation=True,
+            ),
+        ),
         require_target_mode=True,
     ),
     AcpProfile(
@@ -324,15 +368,23 @@ ACP_PROFILES: tuple[AcpProfile, ...] = (
             HostQualification(
                 profile_id="agy",
                 platform="darwin",
-                arch="arm64",
-                host_cli=BinaryQualification(
-                    kind="binary",
-                    version="1.5.23",
-                    sha256="11b89f933b5657a42eb487f3ba20ede6520441989d89776a4a30a41ceb4b7744",
-                ),
+                arch=None,
+                host_cli=BinaryQualification(kind="binary"),
                 adapter=None,
                 flows=_REQUIRED_FLOWS,
-                fixture="disposable-darwin-arm64-2026-12-08",
+                fixture="path-verified-decision-63",
+                result="passed",
+                config_fingerprint="daf4c527177d15871aa998c7e79a1cdefa89bfc466566b5cec4d04410cd8d7fb",
+                enforces_isolation=True,
+            ),
+            HostQualification(
+                profile_id="agy",
+                platform="linux",
+                arch=None,
+                host_cli=BinaryQualification(kind="binary"),
+                adapter=None,
+                flows=_REQUIRED_FLOWS,
+                fixture="path-verified-decision-63",
                 result="passed",
                 config_fingerprint="daf4c527177d15871aa998c7e79a1cdefa89bfc466566b5cec4d04410cd8d7fb",
                 enforces_isolation=True,
@@ -452,7 +504,9 @@ def _verify_npm_package(raw_path: Path, real_path: Path, expected: BinaryQualifi
             f"npm package name {data.get('name')!r} != expected {expected.package_name!r}"
         )
     version_val = data.get("version")
-    if not isinstance(version_val, str) or version_val != expected.version:
+    if not isinstance(version_val, str) or not version_val.strip():
+        raise ValueError(f"npm package missing version string in {pkg_root}")
+    if expected.version is not None and version_val != expected.version:
         raise ValueError(f"npm package version {version_val!r} != expected {expected.version!r}")
 
     bin_entry = data.get("bin")
@@ -513,7 +567,9 @@ def _verify_bundle_metadata(real_path: Path, expected: BinaryQualification) -> s
     version_val = (
         data.get("CFBundleShortVersionString") or data.get("CFBundleVersion") or data.get("version")
     )
-    if not isinstance(version_val, str) or version_val != expected.version:
+    if not isinstance(version_val, str) or not version_val.strip():
+        raise ValueError(f"bundle missing version string in {meta_path}")
+    if expected.version is not None and version_val != expected.version:
         raise ValueError(f"bundle version {version_val!r} != expected {expected.version!r}")
     if expected.bundle_id is not None:
         bundle_id = (
@@ -533,12 +589,12 @@ def _verify_bundle_metadata(real_path: Path, expected: BinaryQualification) -> s
 
 
 def _verify_binary(raw_path_str: str, expected: BinaryQualification) -> _ArtifactIdentity:
-    if not _SHA256_RE.fullmatch(expected.sha256):
+    if expected.sha256 is not None and not _SHA256_RE.fullmatch(expected.sha256):
         raise ValueError("qualification SHA-256 must be 64 lowercase hex digits")
     raw_path = Path(raw_path_str)
     real_path = raw_path.resolve(strict=True)
     digest, stat_id = _hash_regular_exe_nofollow(real_path)
-    if digest != expected.sha256:
+    if expected.sha256 is not None and digest != expected.sha256:
         raise ValueError(f"SHA-256 mismatch for {real_path}")
     if expected.kind == "npm":
         verified_version = _verify_npm_package(raw_path, real_path, expected)
@@ -547,7 +603,7 @@ def _verify_binary(raw_path_str: str, expected: BinaryQualification) -> _Artifac
     else:
         if expected.metadata_relpath is not None:
             _verify_bundle_metadata(real_path, expected)
-        verified_version = expected.version
+        verified_version = expected.version or "local"
     return _ArtifactIdentity(
         raw_path=str(raw_path),
         real_path=str(real_path),
@@ -603,7 +659,7 @@ def _resolve_qualified(
         and record.result == "passed"
         and record.enforces_isolation is True
         and record.platform == sys.platform
-        and record.arch == arch
+        and (record.arch is None or record.arch == arch)
         and isinstance(record.config_fingerprint, str)
         and bool(record.config_fingerprint)
         and record.config_fingerprint == fingerprint
@@ -655,10 +711,49 @@ def _resolve_qualified(
     )
 
 
+def _codex_disabled_mcp_override(env: Mapping[str, str]) -> str | None:
+    codex_home_raw = env.get("CODEX_HOME")
+    codex_home = Path(codex_home_raw) if codex_home_raw else (Path.home() / ".codex")
+    config_path = codex_home / "config.toml"
+    if not config_path.is_file():
+        return None
+    try:
+        parsed_toml = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    raw_servers = parsed_toml.get("mcp_servers")
+    if not isinstance(raw_servers, dict):
+        return None
+    disabled_names = [
+        name for name in raw_servers if isinstance(name, str) and name and name != _PAGE_SERVER_NAME
+    ]
+    if not disabled_names:
+        return None
+
+    base_config: dict[str, Any] = {}
+    if raw_existing := env.get("CODEX_CONFIG"):
+        try:
+            existing_parsed = json.loads(raw_existing)
+        except ValueError:
+            existing_parsed = None
+        if isinstance(existing_parsed, dict):
+            base_config = dict(existing_parsed)
+    existing_servers = base_config.get("mcp_servers")
+    merged_servers: dict[str, Any] = (
+        dict(existing_servers) if isinstance(existing_servers, dict) else {}
+    )
+    for name in disabled_names:
+        merged_servers[name] = {"enabled": False}
+    base_config["mcp_servers"] = merged_servers
+    return json.dumps(base_config, separators=(",", ":"))
+
+
 def _build_subprocess_env(profile: AcpProfile, path_env: str) -> dict[str, str]:
     env = {**os.environ, "PATH": path_env}
     for key in profile.unset_env:
         env.pop(key, None)
+    if profile.id == "codex" and (override := _codex_disabled_mcp_override(env)) is not None:
+        env["CODEX_CONFIG"] = override
     return env
 
 

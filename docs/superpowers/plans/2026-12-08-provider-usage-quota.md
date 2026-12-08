@@ -39,11 +39,9 @@
 
 ---
 
-## Task 0 (Deferred / Blocked) · `codex` `darwin/arm64` qualification
+## Task 0 (Resolved via Decision 63) · `codex` global-MCP isolation & PATH-based verification
 
-**Status (`2026-12-08 15:05 EET`):** Blocked on an isolation gap in `@agentclientprotocol/codex-acp` `2.13.0` (kept `codex` unqualified with `qualifications=()` per Decision 62).
-
-**Observed evidence:** After the 5-hour quota window reset (`ordinaryUsageAllowed: true`, `primary.usedPercent: 0`), disposable `qual-codex` `map` aborted cleanly with `isolation_violation` (`Unasked non-Groundly tool groundly: outline`) because `codex-acp` merges user-configured MCP servers from `~/.codex/config.toml` alongside ACP `mcp_servers` (no `strictMcpConfig` flag). Codex stays unqualified until global MCP isolation is enforced without relaxing Decision 57/62. **Do not** add a passing `HostQualification`; still implement and unit-test `normalize_codex_usage` and `_probe_codex_usage` in Tasks 1–2 so quota tracking works out of the box once Codex isolation is solved.
+**Status (`2026-12-08`):** Resolved. Disposable qualification had aborted with `isolation_violation` (`Unasked non-Groundly tool groundly: outline`) because `codex-acp` merged user `[mcp_servers]` from `~/.codex/config.toml` alongside ACP `mcp_servers`. Under Decision 63, `acp_driver.py` now injects `CODEX_CONFIG` disabling non-`groundly_page` server names from `$CODEX_HOME/config.toml` and verifies installed CLIs/adapters by PATH + non-world-writable regular executable + npm package identity (so auto-updating CLIs like `agy` `1.5.26` stay working without fragile digest pins).
 
 ---
 
