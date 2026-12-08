@@ -1211,6 +1211,16 @@
           "supports_default_model": {
             "title": "Supports Default Model",
             "type": "boolean"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProviderUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -1222,6 +1232,55 @@
           "models"
         ],
         "title": "ProviderInfo",
+        "type": "object"
+      },
+      "ProviderUsage": {
+        "description": "Privacy-safe quota snapshot across one provider's model pools.",
+        "properties": {
+          "checked_at": {
+            "title": "Checked At",
+            "type": "string"
+          },
+          "exhausted": {
+            "title": "Exhausted",
+            "type": "boolean"
+          },
+          "pools": {
+            "items": {
+              "$ref": "#/components/schemas/UsagePool"
+            },
+            "title": "Pools",
+            "type": "array"
+          },
+          "resets_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resets At"
+          },
+          "resets_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resets Label"
+          }
+        },
+        "required": [
+          "pools",
+          "exhausted",
+          "checked_at"
+        ],
+        "title": "ProviderUsage",
         "type": "object"
       },
       "QuestionOption": {
@@ -2271,6 +2330,135 @@
           "tree"
         ],
         "title": "TreeResponse",
+        "type": "object"
+      },
+      "UsagePool": {
+        "description": "Normalized quota windows for one model pool (default or host-grouped).",
+        "properties": {
+          "exhausted": {
+            "default": false,
+            "title": "Exhausted",
+            "type": "boolean"
+          },
+          "five_hour": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UsageWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "maxLength": 32,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "model_labels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Model Labels",
+            "type": "array"
+          },
+          "resets_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resets At"
+          },
+          "resets_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resets Label"
+          },
+          "weekly": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UsageWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "UsagePool",
+        "type": "object"
+      },
+      "UsageWindow": {
+        "description": "One host subscription quota window (5-hour or weekly).",
+        "properties": {
+          "resets_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resets At"
+          },
+          "resets_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resets Label"
+          },
+          "used_percent": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Used Percent",
+            "type": "integer"
+          },
+          "window": {
+            "enum": [
+              "5h",
+              "weekly"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "used_percent"
+        ],
+        "title": "UsageWindow",
         "type": "object"
       },
       "ValidationError": {

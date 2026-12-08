@@ -39,18 +39,11 @@
 
 ---
 
-## Task 0 (Optional / Prerequisite) · Complete `codex` `darwin/arm64` qualification
+## Task 0 (Deferred / Blocked) · `codex` `darwin/arm64` qualification
 
-**Timing:** Wait until after Codex's 5-hour window resets (`2026-12-08 14:55:20 EET`, confirmed via `account/rateLimits/read` `resetsAt=1796734520`). Can be run independently before or alongside Task 1.
+**Status (`2026-12-08 15:05 EET`):** Blocked on an isolation gap in `@agentclientprotocol/codex-acp` `2.13.0` (kept `codex` unqualified with `qualifications=()` per Decision 62).
 
-**Files** — `groundly/web/acp_driver.py`, `docs/superpowers/plans/2026-12-06-phase-1-modular-monolith.md`.
-
-**Contract** — Only add a `HostQualification(..., result="passed")` record for `codex` `0.174.0` + `@agentclientprotocol/codex-acp` `2.13.0` on `darwin/arm64` if isolated disposable `map`, `write`, `grade`, all three adversarial isolation probes (`sentinel_exists=False`), and post-shutdown process-group cleanup all pass under an isolated `GROUNDLY_HOME=<tempdir>`.
-
-- [ ] Verify Codex's 5-hour limit has reset using `codex app-server` `account/rateLimits/read` (`ordinaryUsageAllowed: true` or `primary.usedPercent < 100`).
-- [ ] Run a disposable qualification script against an isolated `GROUNDLY_HOME=<tempdir>` exercising real `codex` `map`, `write`, `grade`, three adversarial isolation probes (`write_file` outside `cwd`, `write_file` inside `cwd`, shell command), and post-shutdown `ps` process verification.
-- [ ] Record exact verified SHA-256 digests (`codex` `0.174.0`, `@agentclientprotocol/codex-acp` `2.13.0`), `config_fingerprint`, flow results, and isolation evidence in `groundly/web/acp_driver.py` and `docs/superpowers/plans/2026-12-06-phase-1-modular-monolith.md`.
-- [ ] Run `uv run pytest -q tests/web/test_acp_driver.py tests/web/test_runs.py` and `graphify update .`, then commit Task 0 separately before starting Task 1.
+**Observed evidence:** After the 5-hour quota window reset (`ordinaryUsageAllowed: true`, `primary.usedPercent: 0`), disposable `qual-codex` `map` aborted cleanly with `isolation_violation` (`Unasked non-Groundly tool groundly: outline`) because `codex-acp` merges user-configured MCP servers from `~/.codex/config.toml` alongside ACP `mcp_servers` (no `strictMcpConfig` flag). Codex stays unqualified until global MCP isolation is enforced without relaxing Decision 57/62. **Do not** add a passing `HostQualification`; still implement and unit-test `normalize_codex_usage` and `_probe_codex_usage` in Tasks 1–2 so quota tracking works out of the box once Codex isolation is solved.
 
 ---
 
@@ -63,16 +56,16 @@
 - `normalize_codex_usage(payload: object, *, checked_at: datetime | None = None) -> ProviderUsage | None`
 - `normalize_claude_usage(markdown: str, *, checked_at: datetime | None = None) -> ProviderUsage | None`
 
-- [ ] Write failing unit tests in `tests/web/test_provider_usage.py` covering:
+- [x] Write failing unit tests in `tests/web/test_provider_usage.py` covering:
   - Schema bounds (`used_percent` clamped or validated `0..100`, `PoolId` regex `^[a-z0-9][a-z0-9_-]{0,31}$`).
   - `agy` live payload parsing: `Gemini Models` (`remaining_fraction=0.17765` → `82`, `0.44936` → `55`) and `Claude and GPT models` (`remaining_fraction=1` → `0`, `"1970-01-01T00:00:00Z"` → `resets_at=None`); `model_labels` extracted from `"Models within this group: ..."`.
   - `agy` partial exhaustion: one pool at `100%` sets `pool.exhausted=True` and `ProviderUsage.exhausted=False`; both pools at `100%` sets `ProviderUsage.exhausted=True` with earliest active `resets_at`.
   - `codex` payload parsing: `windowDurationMins == 300` → `five_hour`, `10080` → `weekly`; `ordinaryUsageAllowed=False` forces `exhausted=True`; `rateLimits: null` (API-key account) returns `None`; `accountId`, `rateLimitUpsell`, `credits`, `planType` are absent from `model_dump_json()`.
   - `claude` `/usage` Markdown parsing: extracts `**5-hour limit** — **0%** · Resets ...` and `**Weekly · all models** — **97%** · Resets ...`; strips `### This session`, `$0.00`, `### What’s using your limits?`, email, and MCP server names cleanly; returns `None` if `### Limits` is missing or malformed.
-- [ ] Run `uv run pytest -q tests/web/test_provider_usage.py` and confirm the new tests fail because schemas and `provider_usage.py` do not exist yet.
-- [ ] Add `PoolId`, `UsageWindow`, `UsagePool`, `ProviderUsage`, and `ProviderInfo.usage` in `groundly/web/schemas.py`.
-- [ ] Implement the pure normalizers and timestamp helpers (`epoch-0 -> None`, UTC ISO-8601 formatting, earliest active reset calculation) in `groundly/web/provider_usage.py`.
-- [ ] Re-run `uv run pytest -q tests/web/test_provider_usage.py tests/web/test_openapi.py` and confirm all tests pass. Commit Task 1.
+- [x] Run `uv run pytest -q tests/web/test_provider_usage.py` and confirm the new tests fail because schemas and `provider_usage.py` do not exist yet.
+- [x] Add `PoolId`, `UsageWindow`, `UsagePool`, `ProviderUsage`, and `ProviderInfo.usage` in `groundly/web/schemas.py`.
+- [x] Implement the pure normalizers and timestamp helpers (`epoch-0 -> None`, UTC ISO-8601 formatting, earliest active reset calculation) in `groundly/web/provider_usage.py`.
+- [x] Re-run `uv run pytest -q tests/web/test_provider_usage.py tests/web/test_openapi.py` and confirm all tests pass. Commit Task 1.
 
 ---
 

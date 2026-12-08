@@ -301,6 +301,11 @@ ProviderId = Annotated[
     AfterValidator(_check_provider_id),
 ]
 
+PoolId = Annotated[
+    str,
+    Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,31}$", min_length=1, max_length=32),
+]
+
 
 class RunSelection(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
@@ -316,6 +321,38 @@ class ModelInfo(BaseModel):
     efforts: list[str]
 
 
+class UsageWindow(BaseModel):
+    """One host subscription quota window (5-hour or weekly)."""
+
+    window: Literal["5h", "weekly"]
+    used_percent: int = Field(ge=0, le=100)
+    resets_at: str | None = None
+    resets_label: str | None = None
+
+
+class UsagePool(BaseModel):
+    """Normalized quota windows for one model pool (default or host-grouped)."""
+
+    id: PoolId
+    label: str | None = None
+    model_labels: list[str] = Field(default_factory=list)
+    five_hour: UsageWindow | None = None
+    weekly: UsageWindow | None = None
+    exhausted: bool = False
+    resets_at: str | None = None
+    resets_label: str | None = None
+
+
+class ProviderUsage(BaseModel):
+    """Privacy-safe quota snapshot across one provider's model pools."""
+
+    pools: list[UsagePool]
+    exhausted: bool
+    resets_at: str | None = None
+    resets_label: str | None = None
+    checked_at: str
+
+
 class ProviderInfo(BaseModel):
     id: ProviderId
     label: str
@@ -326,6 +363,7 @@ class ProviderInfo(BaseModel):
     supports_default_model: bool
     models: list[ModelInfo] | None
     default_model: str | None = None
+    usage: ProviderUsage | None = None
 
 
 class HostOutcome(BaseModel):
