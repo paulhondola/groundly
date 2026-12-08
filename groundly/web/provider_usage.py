@@ -2,12 +2,33 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import json
+import logging
 import math
 import re
+import tempfile
+import threading
+import time
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
+
+import acp
+from acp import schema
 
 from groundly.web.schemas import ProviderUsage, UsagePool, UsageWindow
+
+if TYPE_CHECKING:
+    from groundly.web.acp_driver import AcpProfile, VerifiedLaunch
+
+logger = logging.getLogger(__name__)
+
+USAGE_TIMEOUT_S = 8.0
+USAGE_TTL_S = 90.0
+USAGE_ERROR_TTL_S = 30.0
+_MAX_PROBE_OUTPUT_BYTES = 524_288
 
 _EPOCH_CUTOFF_S = 86_400
 _MODELS_PREFIX = "Models within this group:"
@@ -298,3 +319,337 @@ def normalize_claude_usage(
         resets_label=resets_label,
     )
     return _aggregate_usage([pool], checked_at=checked_at)
+
+
+@dataclass(frozen=True)
+class _CachedUsage:
+    cache_key: tuple[Any, ...]
+    usage: ProviderUsage | None
+    expires_at: float
+
+
+@dataclass
+class _InFlightProbe:
+    event: threading.Event
+    result: ProviderUsage | None = None
+
+
+_CACHE_LOCK = threading.Lock()
+_USAGE_CACHE: dict[str, _CachedUsage] = {}
+_IN_FLIGHT: dict[str, _InFlightProbe] = {}
+_CACHE_GEN = 0
+
+
+def clear_cache() -> None:
+    """Clear all cached provider usage snapshots (primarily for test isolation)."""
+    global _CACHE_GEN
+    with _CACHE_LOCK:
+        _CACHE_GEN += 1
+        _USAGE_CACHE.clear()
+
+
+def invalidate(provider_id: str | None = None) -> None:
+    """Drop cached usage for one provider or all providers."""
+    global _CACHE_GEN
+    with _CACHE_LOCK:
+        _CACHE_GEN += 1
+        if provider_id is None:
+            _USAGE_CACHE.clear()
+        else:
+            _USAGE_CACHE.pop(provider_id, None)
+
+
+def has_reset_passed(resets_at: str | None, *, now: datetime | None = None) -> bool:
+    """Return True when an ISO-8601 reset timestamp is already at or before `now`."""
+    if not resets_at:
+        return False
+    try:
+        parsed = datetime.fromisoformat(resets_at)
+    except ValueError:
+        return False
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    current = datetime.now(UTC) if now is None else now
+    return parsed <= current
+
+
+def _is_entry_expired(entry: _CachedUsage, now_mono: float, now_utc: datetime) -> bool:
+    if now_mono >= entry.expires_at:
+        return True
+    if entry.usage is None:
+        return False
+    return any(
+        pool.exhausted and has_reset_passed(pool.resets_at, now=now_utc)
+        for pool in entry.usage.pools
+    )
+
+
+def cached_usage(profile_id: str, cache_key: tuple[Any, ...] | None = None) -> ProviderUsage | None:
+    """Return a non-expired cached usage snapshot for `profile_id`, or `None`."""
+    with _CACHE_LOCK:
+        entry = _USAGE_CACHE.get(profile_id)
+        if entry is None:
+            return None
+        if cache_key is not None and entry.cache_key != cache_key:
+            return None
+        if _is_entry_expired(entry, time.monotonic(), datetime.now(UTC)):
+            _USAGE_CACHE.pop(profile_id, None)
+            return None
+        return entry.usage
+
+
+async def _probe_agy_usage(
+    profile: AcpProfile, verified: VerifiedLaunch, path_env: str
+) -> ProviderUsage | None:
+    from groundly.web import acp_driver
+
+    with tempfile.TemporaryDirectory(prefix="groundly-usage-agy-") as tmp_dir:
+        proc: asyncio.subprocess.Process | None = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                verified.cli.real_path,
+                "usage",
+                "--json",
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+                cwd=tmp_dir,
+                env=acp_driver.build_subprocess_env(profile, path_env),
+                start_new_session=True,
+            )
+            assert proc.stdout is not None
+            raw = await asyncio.wait_for(
+                proc.stdout.read(_MAX_PROBE_OUTPUT_BYTES + 1), timeout=USAGE_TIMEOUT_S
+            )
+            await asyncio.wait_for(proc.wait(), timeout=1.0)
+            if proc.returncode != 0 or not raw or len(raw) > _MAX_PROBE_OUTPUT_BYTES:
+                return None
+            payload = json.loads(raw.decode("utf-8"))
+            return normalize_agy_usage(payload)
+        except (OSError, TimeoutError, UnicodeDecodeError, ValueError) as exc:
+            logger.debug("agy usage probe failed: %s", type(exc).__name__)
+            return None
+        finally:
+            if proc is not None:
+                with contextlib.suppress(Exception):
+                    await acp_driver.terminate_proc(proc, None, term_grace_s=1.0)
+
+
+async def _probe_codex_usage(
+    profile: AcpProfile, verified: VerifiedLaunch, path_env: str
+) -> ProviderUsage | None:
+    from groundly.web import acp_driver
+
+    with tempfile.TemporaryDirectory(prefix="groundly-usage-codex-") as tmp_dir:
+        proc: asyncio.subprocess.Process | None = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                verified.cli.real_path,
+                "app-server",
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+                cwd=tmp_dir,
+                env=acp_driver.build_subprocess_env(profile, path_env),
+                start_new_session=True,
+                limit=acp_driver.SUBPROCESS_LINE_LIMIT,
+            )
+            assert proc.stdin is not None and proc.stdout is not None
+            stdin = proc.stdin
+            stdout = proc.stdout
+
+            async def _send(msg: dict[str, Any]) -> None:
+                stdin.write((json.dumps(msg, separators=(",", ":")) + "\n").encode("utf-8"))
+                await stdin.drain()
+
+            async def _recv_id(target_id: int) -> dict[str, Any] | None:
+                while True:
+                    line = await stdout.readline()
+                    if not line:
+                        return None
+                    stripped = line.strip()
+                    if not stripped:
+                        continue
+                    obj = json.loads(stripped.decode("utf-8"))
+                    if isinstance(obj, dict) and obj.get("id") == target_id:
+                        return obj
+
+            async def _run_rpc() -> ProviderUsage | None:
+                await _send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {
+                            "clientInfo": {
+                                "name": "groundly",
+                                "version": acp_driver.GROUNDLY_VERSION,
+                            },
+                            "capabilities": {"experimentalApi": True},
+                        },
+                    }
+                )
+                init_resp = await _recv_id(1)
+                if init_resp is None or "error" in init_resp:
+                    return None
+                await _send({"jsonrpc": "2.0", "method": "initialized"})
+                await _send({"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read"})
+                limits_resp = await _recv_id(2)
+                if limits_resp is None or "error" in limits_resp:
+                    return None
+                return normalize_codex_usage(limits_resp)
+
+            return await asyncio.wait_for(_run_rpc(), timeout=USAGE_TIMEOUT_S)
+        except (
+            OSError,
+            TimeoutError,
+            UnicodeDecodeError,
+            ValueError,
+            EOFError,
+            asyncio.IncompleteReadError,
+        ) as exc:
+            logger.debug("codex usage probe failed: %s", type(exc).__name__)
+            return None
+        finally:
+            if proc is not None:
+                with contextlib.suppress(Exception):
+                    await acp_driver.terminate_proc(proc, None, term_grace_s=1.0)
+
+
+async def _probe_claude_usage(
+    profile: AcpProfile, verified: VerifiedLaunch, path_env: str
+) -> ProviderUsage | None:
+    from groundly.web import acp_driver
+
+    chunks: list[str] = []
+
+    class _UsageProbeClient(acp_driver.ProbeClient):
+        async def session_update(self, session_id: str, update: Any, **kwargs: Any) -> None:
+            content = getattr(update, "content", None)
+            if getattr(content, "type", None) == "text" and isinstance(
+                text := getattr(content, "text", None), str
+            ):
+                chunks.append(text)
+
+    with tempfile.TemporaryDirectory(prefix="groundly-usage-claude-") as tmp_dir:
+        proc: asyncio.subprocess.Process | None = None
+        conn: Any | None = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *verified.argv,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+                cwd=tmp_dir,
+                env=acp_driver.build_subprocess_env(profile, path_env),
+                start_new_session=True,
+                limit=acp_driver.SUBPROCESS_LINE_LIMIT,
+            )
+            assert proc.stdin is not None and proc.stdout is not None
+            transport = acp_driver.StrictStdioTransport(proc.stdout, proc.stdin)
+            conn = acp.connect_to_agent(
+                _UsageProbeClient(),
+                cast(Any, transport),
+                use_unstable_protocol=True,
+            )
+
+            async def _run_prompt() -> ProviderUsage | None:
+                init_resp = await conn.initialize(
+                    protocol_version=acp.PROTOCOL_VERSION,
+                    client_capabilities=acp_driver.client_capabilities(),
+                    client_info=schema.Implementation(
+                        name="groundly", version=acp_driver.GROUNDLY_VERSION
+                    ),
+                )
+                if init_resp.protocol_version != acp.PROTOCOL_VERSION:
+                    return None
+                sess = await conn.new_session(cwd=tmp_dir, mcp_servers=[], **profile.session_meta)
+                resp = await conn.prompt(
+                    session_id=sess.session_id,
+                    prompt=[schema.TextContentBlock(type="text", text="/usage")],
+                )
+                if getattr(resp, "stop_reason", None) == "refusal":
+                    return None
+                return normalize_claude_usage("".join(chunks))
+
+            return await asyncio.wait_for(_run_prompt(), timeout=USAGE_TIMEOUT_S)
+        except (
+            acp.RequestError,
+            OSError,
+            TimeoutError,
+            ValueError,
+            EOFError,
+            asyncio.IncompleteReadError,
+            RuntimeError,
+        ) as exc:
+            logger.debug("claude usage probe failed: %s", type(exc).__name__)
+            return None
+        finally:
+            if proc is not None:
+                with contextlib.suppress(Exception):
+                    await acp_driver.terminate_proc(proc, conn, term_grace_s=1.0)
+
+
+def _probe_verified(
+    profile: AcpProfile, verified: VerifiedLaunch, path_env: str
+) -> ProviderUsage | None:
+    from groundly.web import acp_driver
+
+    if profile.id == "agy":
+        return acp_driver.run_coro_sync(lambda: _probe_agy_usage(profile, verified, path_env))
+    if profile.id == "codex":
+        return acp_driver.run_coro_sync(lambda: _probe_codex_usage(profile, verified, path_env))
+    if profile.id == "claude":
+        return acp_driver.run_coro_sync(lambda: _probe_claude_usage(profile, verified, path_env))
+    return None
+
+
+def get_provider_usage(
+    profile: AcpProfile,
+    verified: VerifiedLaunch,
+    path_env: str,
+    *,
+    force: bool = False,
+) -> ProviderUsage | None:
+    """Return cached or freshly probed 5h/weekly usage for an already-verified ACP host."""
+    if profile.id not in {"agy", "codex", "claude"}:
+        return None
+
+    in_flight: _InFlightProbe | None = None
+    own_probe: _InFlightProbe | None = None
+    probe_gen = 0
+    with _CACHE_LOCK:
+        if not force:
+            entry = _USAGE_CACHE.get(profile.id)
+            if entry is not None and entry.cache_key == verified.cache_key:
+                if not _is_entry_expired(entry, time.monotonic(), datetime.now(UTC)):
+                    return entry.usage
+                _USAGE_CACHE.pop(profile.id, None)
+        in_flight = _IN_FLIGHT.get(profile.id)
+        if in_flight is None:
+            own_probe = _InFlightProbe(event=threading.Event())
+            _IN_FLIGHT[profile.id] = own_probe
+            probe_gen = _CACHE_GEN
+
+    if in_flight is not None:
+        in_flight.event.wait(timeout=USAGE_TIMEOUT_S + 2.0)
+        return in_flight.result
+
+    assert own_probe is not None
+    usage: ProviderUsage | None = None
+    try:
+        usage = _probe_verified(profile, verified, path_env)
+        own_probe.result = usage
+        ttl = USAGE_TTL_S if usage is not None else USAGE_ERROR_TTL_S
+        with _CACHE_LOCK:
+            if _CACHE_GEN == probe_gen:
+                _USAGE_CACHE[profile.id] = _CachedUsage(
+                    cache_key=verified.cache_key,
+                    usage=usage,
+                    expires_at=time.monotonic() + ttl,
+                )
+        return usage
+    finally:
+        with _CACHE_LOCK:
+            _IN_FLIGHT.pop(profile.id, None)
+            own_probe.event.set()

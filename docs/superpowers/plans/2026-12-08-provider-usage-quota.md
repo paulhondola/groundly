@@ -80,15 +80,15 @@
 - `invalidate(provider_id: str | None = None) -> None`
 - `clear_cache() -> None` (for test isolation)
 
-- [ ] Write failing unit and fake-executable tests in `tests/web/test_provider_usage.py` and `tests/web/test_acp_driver.py` covering:
+- [x] Write failing unit and fake-executable tests in `tests/web/test_provider_usage.py` and `tests/web/test_acp_driver.py` covering:
   - Unqualified profile / tampered SHA-256 fails `_resolve_qualified` and never calls `get_provider_usage` (sentinel probe script verifies zero invocations).
   - Fake `agy usage --json`, fake `codex app-server` (`initialize` → `initialized` → `account/rateLimits/read`), and fake `claude-agent-acp` (`/usage` ACP prompt using `_StrictStdioTransport` + `_ProbeClient` + `profile.session_meta`) parse real JSON-RPC/ACP responses cleanly.
   - Subprocess hanging longer than timeout triggers process-group cleanup via `_terminate_proc`, returns `None`, and caches the negative result for `USAGE_ERROR_TTL_S` (30s).
   - Positive cache returns cached `ProviderUsage` within `USAGE_TTL_S` (90s), invalidates automatically on `verified.cache_key` change, and expires immediately when `exhausted=True` and `resets_at <= now`.
   - Concurrent `get_provider_usage(..., force=False)` calls on N threads coalesce into a single subprocess invocation; `force=True` or `invalidate(provider_id)` forces a fresh probe.
-- [ ] Run `uv run pytest -q tests/web/test_provider_usage.py tests/web/test_acp_driver.py` and confirm failure before implementation.
-- [ ] Implement the hardened async probes (`_probe_agy_usage`, `_probe_codex_usage`, `_probe_claude_usage`), per-provider coalescing locks/events, and TTL + reset-expiry `_USAGE_CACHE` in `groundly/web/provider_usage.py`, reusing `acp_driver.py`'s process-group and stdio helpers cleanly.
-- [ ] Re-run `uv run pytest -q tests/web/test_provider_usage.py tests/web/test_acp_driver.py` and `uv run lint-imports`. Commit Task 2.
+- [x] Run `uv run pytest -q tests/web/test_provider_usage.py tests/web/test_acp_driver.py` and confirm failure before implementation.
+- [x] Implement the hardened async probes (`_probe_agy_usage`, `_probe_codex_usage`, `_probe_claude_usage`), per-provider coalescing locks/events, and TTL + reset-expiry `_USAGE_CACHE` in `groundly/web/provider_usage.py`, reusing `acp_driver.py`'s process-group and stdio helpers cleanly.
+- [x] Re-run `uv run pytest -q tests/web/test_provider_usage.py tests/web/test_acp_driver.py` and `uv run lint-imports`. Commit Task 2.
 
 ---
 

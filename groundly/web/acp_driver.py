@@ -24,7 +24,9 @@ from dataclasses import dataclass, field
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from types import MappingProxyType
-from typing import IO, Any, Literal, NoReturn, cast
+from typing import IO, Any, Literal, NoReturn, TypeVar, cast
+
+_T = TypeVar("_T")
 
 import acp
 from acp import schema
@@ -1885,13 +1887,25 @@ class AcpRunHandle:
         return text[-max_bytes:].strip()
 
 
-def _run_coro_sync(coro_fn: Callable[[], Coroutine[Any, Any, _CachedCatalog]]) -> _CachedCatalog:
+def _run_coro_sync(coro_fn: Callable[[], Coroutine[Any, Any, _T]]) -> _T:
     try:
         asyncio.get_running_loop()
     except RuntimeError:
         return asyncio.run(coro_fn())
     with ThreadPoolExecutor(max_workers=1) as pool:
         return pool.submit(lambda: asyncio.run(coro_fn())).result()
+
+
+VerifiedLaunch = _VerifiedLaunch
+ProbeClient = _ProbeClient
+StrictStdioTransport = _StrictStdioTransport
+SUBPROCESS_LINE_LIMIT = _SUBPROCESS_LINE_LIMIT
+resolve_qualified_launch = _resolve_qualified
+build_subprocess_env = _build_subprocess_env
+client_capabilities = _client_capabilities
+terminate_proc = _terminate_proc
+run_coro_sync = _run_coro_sync
+GROUNDLY_VERSION = _GROUNDLY_VERSION
 
 
 class AcpDriver:
