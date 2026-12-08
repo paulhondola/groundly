@@ -1,5 +1,13 @@
 # Groundly
 
+## v2 rebuild
+
+This checkout is a planning skeleton. See [README.md](README.md) for the intended package layout. The documentation, agent tooling and conventions below describe the v1 reference at `d4cc0fb`. Keep the grounding, privacy and security guarantees when porting behavior. Check which packages and test commands exist before using v1 instructions.
+
+The planning transcript is local to the original checkout at `docs/refactoring-draft.md` when available. Locate that checkout with `git worktree list`. Keep the transcript out of commits. Use `git show d4cc0fb:<path>` for the fixed v1 baseline.
+
+## v1 reference
+
 Local-first course knowledge bases for AI agents — index course materials, serve them to MCP hosts (Claude Code/Codex/Desktop) as cited chunks, verify what they generate back, and share the result as one file. Bachelor thesis project. Pitch and status: [README.md](README.md).
 
 ## Where things are decided

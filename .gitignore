@@ -38,3 +38,11 @@ logs/
 /data/
 /bench/results/
 /bench/reference/
+
+# Local v2 development environments and web output
+.venv-*/
+.svelte-kit/
+/apps/web/build/
+
+# Local planning transcript
+/docs/refactoring-draft.md
