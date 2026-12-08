@@ -109,6 +109,15 @@ def test_a_good_question_of_each_kind_is_stored(gate):
     assert stored[3]["code"] == "lock(a); lock(b);"
     assert stored[2]["reference_answer"].startswith("Threads hold")
     assert [o["correct"] for o in stored[1]["options"]] == [True, True, False]
+    assert [
+        [(s["chunk_id"], s["filename"], s["page"], s["heading_path"]) for s in q["sources"]]
+        for q in stored
+    ] == [
+        [(1, "lec.pdf", 1, "Intro > Deadlocks")],
+        [(1, "lec.pdf", 1, "Intro > Deadlocks"), (3, "lec.pdf", 3, "Intro > Deadlocks")],
+        [(1, "lec.pdf", 1, "Intro > Deadlocks")],
+        [(1, "lec.pdf", 1, "Intro > Deadlocks")],
+    ]
 
 
 def test_text_is_stored_stripped(gate):
@@ -330,6 +339,17 @@ def test_structural_rejections_never_touch_the_embedder(gate):
     assert len(result["rejected"]) == 2
 
 
+def test_submit_questions_disables_reranker_even_when_config_enables_it(gate, monkeypatch):
+    def no_reranker():
+        raise AssertionError("question gate must not load or call the reranker")
+
+    monkeypatch.setattr("groundly.llm.rerank.shared_reranker", no_reranker)
+    store, leaf, _ = gate
+    result = _submit(store, leaf, [SINGLE])
+    assert [a["index"] for a in result["accepted"]] == [0]
+    assert result["rejected"] == []
+
+
 def test_a_code_block_keeps_its_indentation(gate):
     store, leaf, _ = gate
     code = "    if x:\n        y()\n"
@@ -370,3 +390,38 @@ def test_submit_questions_batches_surviving_items_into_one_encode_and_ignores_fa
         (0, "not_answerable_from_chunks")
     ]
     assert [a["index"] for a in res["accepted"]] == [1, 2]
+
+
+def test_verifier_keeps_no_rerank_verdict_when_ordinary_search_uses_divergent_scorer(
+    gate, monkeypatch
+):
+    from groundly.core.config import set_key
+    from groundly.retrieval.vector import SearchStrategy, search
+
+    store, leaf, _ = gate
+    set_key("retrieval.rerank", "true")
+
+    def no_reranker():
+        raise AssertionError("verifier must keep its no-reranking path")
+
+    monkeypatch.setattr("groundly.llm.rerank.shared_reranker", no_reranker)
+
+    # Ordinary search with an injected divergent scorer and alternate strategy reverses ordinary
+    # ordering, but cannot affect submit_questions' rerank=False gate verdict or VERIFY_TOP_K=20.
+    class _ReversingReranker:
+        def compute_score(self, pairs):
+            return [10.0 if "semaphores" in t else -10.0 for _, t in pairs]
+
+    ordinary = search(
+        "TEST",
+        "deadlock",
+        rerank=True,
+        embedder=_chunk1_embedder(),
+        reranker=_ReversingReranker(),
+        strategy=SearchStrategy(channels=("dense",)),
+    )
+    assert ordinary[0].chunk_id == 2
+
+    res = submit_questions(store, leaf, [SINGLE], embedder=_chunk1_embedder())
+    assert [a["index"] for a in res["accepted"]] == [0]
+    assert res["rejected"] == []

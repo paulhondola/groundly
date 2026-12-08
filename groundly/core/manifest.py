@@ -8,11 +8,13 @@ import re
 import sqlite3
 from importlib.metadata import version as _package_version
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, field_validator
 
 FORMAT_VERSION = 1
+DEFAULT_READER = "docling"
+CompatibilityStage = Literal["reuse", "extract", "chunk", "embed"]
 EMBEDDING_MODEL = "BAAI/bge-m3"
 HF_REVISION = "5617a9f61b028005a4858fdac845db406aefb181"  # pinned 2026-07-16 (P1 start)
 EMBEDDING_DIM = 1024
@@ -81,6 +83,7 @@ class Manifest(BaseModel):
     format_version: int = FORMAT_VERSION
     subject: str
     title: str = ""  # display only: commands, paths and citations always use `subject`
+    reader: str | None = None
     embedding: Embedding = Embedding()
     chunking: Chunking = Chunking()
     ocr: Ocr = Ocr()
@@ -90,8 +93,8 @@ class Manifest(BaseModel):
     _title_is_valid = field_validator("title")(validate_title)
 
     @classmethod
-    def new(cls, subject: str) -> "Manifest":
-        return cls(subject=subject, tool_version=_package_version("groundly"))
+    def new(cls, subject: str, reader: str | None = DEFAULT_READER) -> "Manifest":
+        return cls(subject=subject, reader=reader, tool_version=_package_version("groundly"))
 
     @classmethod
     def load(cls, path: Path) -> "Manifest":
@@ -119,3 +122,37 @@ def sync_counts(conn: sqlite3.Connection, manifest_path: Path) -> None:
     manifest = Manifest.load(manifest_path)
     manifest.counts = store_counts(conn)
     manifest.save(manifest_path)
+
+
+def index_compatibility(recorded: Manifest, requested: Manifest) -> CompatibilityStage:
+    """Return the earliest stage invalidated by indexing `requested` into `recorded`.
+
+    Compares only indexing identity (`reader`, `ocr`, `chunking`, `embedding`). Display and
+    bookkeeping fields (`title`, `counts`, `subject`, `tool_version`) never trigger a rebuild.
+    An unprovenanced `recorded.reader is None` matches `"docling"` only.
+    """
+    recorded_reader = DEFAULT_READER if recorded.reader is None else recorded.reader
+    requested_reader = DEFAULT_READER if requested.reader is None else requested.reader
+    if recorded_reader != requested_reader or recorded.ocr != requested.ocr:
+        return "extract"
+    if recorded.chunking != requested.chunking:
+        return "chunk"
+    if recorded.embedding != requested.embedding:
+        return "embed"
+    return "reuse"
+
+
+def resolve_ocr_lang(
+    recorded: Manifest, ocr_lang: str | None, *, reader: str = DEFAULT_READER
+) -> str | None:
+    """Resolve effective OCR language from an explicit choice or compatible recorded defaults."""
+    if ocr_lang is not None:
+        return validate_ocr_lang(ocr_lang)
+    recorded_reader = DEFAULT_READER if recorded.reader is None else recorded.reader
+    if (
+        recorded_reader == reader
+        and recorded.ocr.engine == Ocr().engine
+        and len(recorded.ocr.lang) == 1
+    ):
+        return recorded.ocr.lang[0]
+    return None

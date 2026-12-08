@@ -474,9 +474,21 @@ describe("SubjectsView", () => {
             {
               id: "claude",
               label: "Claude Code",
+              available: true,
+              reason: null,
+              supports_default_model: true,
               models: [{ id: "sonnet", label: "Sonnet", efforts: ["high"] }],
+              default_model: "sonnet",
             },
-            { id: "codex", label: "Codex", models: [] },
+            {
+              id: "codex",
+              label: "Codex",
+              available: true,
+              reason: null,
+              supports_default_model: true,
+              models: [],
+              default_model: null,
+            },
           ],
           reason: null,
           run: null,
@@ -812,6 +824,88 @@ describe("TreeView", () => {
     });
     expect(drawer?.classList.contains("open")).toBe(true);
     expect(drawer?.textContent).toContain("Locks");
+
+    void unmount(instance);
+  });
+
+  it("shows Copy prompt and per-provider setup reasons when no page-run agent is available", async () => {
+    const qc = createTestQueryClient();
+    const adapterHint = "CLI detected (claude) — needs the claude-agent-acp ACP adapter.";
+    const installCmd = "npm install -g @agentclientprotocol/claude-agent-acp";
+    globalThis.fetch = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const pathname = requestPathname(input);
+      if (pathname === "/api/runs") {
+        return Promise.resolve(
+          jsonResponse({
+            available: false,
+            providers: [
+              {
+                id: "claude",
+                label: "Claude Code",
+                available: false,
+                reason: "no_host",
+                detail: adapterHint,
+                install_command: installCmd,
+                supports_default_model: true,
+                models: null,
+                default_model: null,
+              },
+              {
+                id: "agy",
+                label: "Antigravity",
+                available: false,
+                reason: "incompatible_host",
+                detail: "CLI detected (agy) — not yet qualified for darwin/arm64 page runs.",
+                install_command: null,
+                supports_default_model: true,
+                models: null,
+                default_model: null,
+              },
+            ],
+            reason: "incompatible_host",
+            target: 10,
+            run: null,
+            queue: [],
+            recent: [],
+          }),
+        );
+      }
+      if (pathname === "/api/subjects/PDSS/tree") {
+        return Promise.resolve(
+          jsonResponse({ title: "Parallel Systems", tree: [makeTopic(7, "Semaphores", 0)] }),
+        );
+      }
+      if (pathname === "/api/subjects/PDSS/attempts") {
+        return Promise.resolve(jsonResponse([]));
+      }
+      return Promise.resolve(jsonResponse({}));
+    }) as unknown as typeof fetch;
+
+    const instance = mount(QueryHarness, {
+      target: container,
+      props: { client: qc, component: TreeView, props: { subject: "PDSS" } },
+    });
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain("Semaphores");
+    });
+
+    const topicBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Semaphores"),
+    );
+    topicBtn?.click();
+    flushSync();
+
+    const drawer = container.querySelector('aside[aria-label="Topic details"]');
+    await vi.waitFor(() => {
+      expect(drawer?.textContent).toContain("Copy prompt");
+      expect(drawer?.textContent).toContain("Local agent runs unavailable — why?");
+    });
+    expect(drawer?.textContent).toContain(adapterHint);
+    expect(drawer?.textContent).toContain(installCmd);
+    expect(drawer?.textContent).toContain(
+      "CLI detected (agy) — not yet qualified for darwin/arm64 page runs.",
+    );
 
     void unmount(instance);
   });

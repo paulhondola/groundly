@@ -2,6 +2,7 @@
 
 import json
 import os
+import uuid
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
@@ -57,6 +58,23 @@ def _outcome_payload(tool: str, result: Any) -> Any:
     return None
 
 
+def _called_subject(name: str, args: dict[str, Any]) -> Any:
+    if name == "get_page":
+        uri = args.get("uri")
+        return server.parse_citation_uri(uri)[0] if isinstance(uri, str) else None
+    return args.get("subject")
+
+
+def validate_flow_call(flow: Flow, subject: str, name: str, args: dict[str, Any]) -> None:
+    """Enforce per-flow tool allowlists and single-subject locks before execution or forwarding."""
+    if flow not in FLOW_TOOLS:
+        raise ValueError(f"unknown page flow {flow!r}")
+    if name not in FLOW_TOOLS[flow]:
+        raise ToolError(f"this tool is unavailable for a page {flow}")
+    if name != "list_subjects" and _called_subject(name, args) != subject:
+        raise ToolError(f"a page {flow} can only access the selected subject")
+
+
 class PageFlowMiddleware(Middleware):
     """Enforce per-flow tool allowlists, subject locks, and optional JSONL outcome capture."""
 
@@ -72,13 +90,24 @@ class PageFlowMiddleware(Middleware):
         self.subject = subject
         self.outcome_file = outcome_file
 
-    def _append_outcome(self, tool: str, is_error: bool, result: Any) -> None:
+    def _append_outcome(
+        self,
+        tool: str,
+        is_error: bool,
+        result: Any,
+        *,
+        execution_id: str | None = None,
+    ) -> None:
         if self.outcome_file is None:
             return
         self.outcome_file.parent.mkdir(parents=True, exist_ok=True)
-        line = (
-            json.dumps({"tool": tool, "is_error": is_error, "result": result}, default=str) + "\n"
-        )
+        row = {
+            "execution_id": execution_id or uuid.uuid4().hex,
+            "tool": tool,
+            "is_error": is_error,
+            "result": result,
+        }
+        line = json.dumps(row, default=str) + "\n"
         flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
         fd = os.open(self.outcome_file, flags, 0o600)
         try:
@@ -108,20 +137,12 @@ class PageFlowMiddleware(Middleware):
             is_error=result.is_error,
         )
 
-    def _called_subject(self, name: str, args: dict[str, Any]) -> Any:
-        if name == "get_page":
-            uri = args.get("uri")
-            return server.parse_citation_uri(uri)[0] if isinstance(uri, str) else None
-        return args.get("subject")
-
     async def on_call_tool(self, context, call_next):
         name = context.message.name
         args = context.message.arguments or {}
+        execution_id = uuid.uuid4().hex
         try:
-            if name not in FLOW_TOOLS[self.flow]:
-                raise ToolError(f"this tool is unavailable for a page {self.flow}")
-            if name != "list_subjects" and self._called_subject(name, args) != self.subject:
-                raise ToolError(f"a page {self.flow} can only access the selected subject")
+            validate_flow_call(self.flow, self.subject, name, args)
             if self.flow == "map" and name == "submit_tree":
                 message = context.message.model_copy(
                     update={"arguments": {**args, "if_unmapped": True}}
@@ -129,13 +150,13 @@ class PageFlowMiddleware(Middleware):
                 context = context.copy(message=message)
             result = await call_next(context)
         except Exception as exc:
-            self._append_outcome(name, True, str(exc))
+            self._append_outcome(name, True, str(exc), execution_id=execution_id)
             raise
         if self.flow == "write" and name == "list_subjects" and not result.is_error:
             result = self._filter_list_subjects(result)
         raw_result = _extract_result(result)
         payload = raw_result if result.is_error else _outcome_payload(name, raw_result)
-        self._append_outcome(name, bool(result.is_error), payload)
+        self._append_outcome(name, bool(result.is_error), payload, execution_id=execution_id)
         return result
 
 

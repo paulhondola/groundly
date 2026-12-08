@@ -10,6 +10,8 @@ from typing import Any
 
 import pytest
 
+from tests.web import fake_acp as fake_acp_helpers
+
 _TESTS_WEB_DIR = Path(__file__).resolve().parent
 _AGENT_BINS = ("claude", "claude-agent-acp", "codex", "codex-acp", "agy", "npx")
 
@@ -397,6 +399,9 @@ class FakeAcp:
         self.config_file = root / "fake-acp-config.json"
         self.log_file = root / "fake-acp-log.jsonl"
         self.pids_file = root / "fake-acp-pids.txt"
+        self._monkeypatch = monkeypatch
+        self._base_profiles = fake_acp_helpers.baseline_profiles()
+        self._installed_meta: dict[str, dict[str, Any]] = {}
         self._sleeper_enabled = False
         self._cfg: dict[str, Any] = {"by_provider": _DEFAULT_BY_PROVIDER, "steps": []}
         monkeypatch.setenv("FAKE_ACP_CONFIG", str(self.config_file))
@@ -407,17 +412,54 @@ class FakeAcp:
         self.config_file.write_text(json.dumps(self._cfg), encoding="utf-8")
 
     def install(self, *names: str) -> dict[str, Path]:
-        """Install fake ACP shim executables into bin_dir."""
+        """Install fake ACP shims into realistic npm/bundle layouts and qualify test profiles."""
         body = _SHIM_TEMPLATE.format(
             python=sys.executable,
             tests_web_dir=str(_TESTS_WEB_DIR),
         )
+        adapter_pkgs = {
+            p.adapter_bin: p.adapter_package
+            for p in self._base_profiles
+            if p.adapter_bin is not None and p.adapter_package is not None
+        }
         installed: dict[str, Path] = {}
         for name in names:
-            exe = self.bin_dir / name
-            exe.write_text(body, encoding="utf-8")
-            exe.chmod(0o755)
-            installed[name] = exe
+            if name in adapter_pkgs:
+                link, _real, meta = fake_acp_helpers.install_npm_binary(
+                    self.root,
+                    self.bin_dir,
+                    package_name=adapter_pkgs[name],
+                    bin_name=name,
+                    body=body,
+                )
+            else:
+                link, _real, meta = fake_acp_helpers.install_bundle_binary(
+                    self.root,
+                    self.bin_dir,
+                    cli_name=name,
+                    bundle_id=f"dev.groundly.test.{name}",
+                    body=body,
+                )
+            self._installed_meta[name] = meta
+            installed[name] = link
+
+        updated = []
+        for profile in self._base_profiles:
+            cli_meta = self._installed_meta.get(profile.cli_name)
+            adapter_meta = (
+                self._installed_meta.get(profile.adapter_bin)
+                if profile.adapter_bin is not None
+                else None
+            )
+            if cli_meta is not None and (profile.adapter_bin is None or adapter_meta is not None):
+                updated.append(
+                    fake_acp_helpers.qualify_profile(
+                        profile, host_cli=cli_meta, adapter=adapter_meta
+                    )
+                )
+            else:
+                updated.append(profile)
+        fake_acp_helpers.apply_test_profiles(self._monkeypatch, updated)
         return installed
 
     def configure(self, cfg: dict[str, Any]) -> None:

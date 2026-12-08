@@ -45,9 +45,11 @@ def index(
     ] = False,
 ) -> None:
     """Index course materials: hash-skip idempotent, per-file progress, resumable."""
+    import sqlite3
+
     from groundly.core import activity
     from groundly.core.logs import setup_logging
-    from groundly.core.manifest import validate_ocr_lang
+    from groundly.core.manifest import resolve_ocr_lang, validate_ocr_lang
     from groundly.core.subject import Subject
     from groundly.ingestion import pipeline
     from groundly.ingestion.results import Status
@@ -64,7 +66,7 @@ def index(
     # Check the inputs before creating the subject: a typo must not leave an empty one behind,
     # and a language the manifest would refuse must never be saved into it.
     try:
-        if ocr_lang:
+        if ocr_lang is not None:
             validate_ocr_lang(ocr_lang)
     except ValueError as exc:
         _fail(str(exc))
@@ -74,19 +76,9 @@ def index(
     if not subj.exists():
         subj.initialize()
     manifest = _manifest_checked(subj)
-    recorded = manifest.ocr.lang[0] if manifest.ocr.lang else None
-    if ocr_lang and ocr_lang != recorded:
-        # The recorded lang shaped every OCR'd chunk already stored, so changing it would
-        # mix corpora (decision 15). With nothing indexed there is nothing to mix, which
-        # lets a mistyped lang (it stores no rows) be corrected.
-        if recorded and manifest.counts.materials > 0:
-            _fail(
-                f"OCR language already set to {recorded!r} for this subject; changing it "
-                "requires re-indexing (remove and re-index scanned materials)"
-            )
-        manifest.ocr.lang = [ocr_lang]
-        subj.save_manifest(manifest)
-    ocr_lang = ocr_lang or recorded
+    # Resolve omitted --ocr-lang from compatible existing defaults without mutating manifest.json;
+    # IngestionPipeline runs the full preflight against live store.db rows before any write.
+    ocr_lang = resolve_ocr_lang(manifest, ocr_lang)
 
     labels = {
         Status.INDEXED: "[green]indexed[/green]",
@@ -139,7 +131,7 @@ def index(
                 ocr_lang=ocr_lang,
                 retry_failed=retry_failed,
             )
-        except (RuntimeError, ValueError) as exc:
+        except (RuntimeError, ValueError, sqlite3.OperationalError) as exc:
             activity.record("index", "index_failed", subject=subject, detail={"reason": str(exc)})
             _fail(str(exc))
 

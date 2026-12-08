@@ -768,6 +768,45 @@ export interface components {
       /** Detail */
       detail?: components["schemas"]["ValidationError"][];
     };
+    /**
+     * HostOutcome
+     * @description Host lifecycle outcome recorded when a page run attempt settles or fails pre-launch.
+     */
+    HostOutcome: {
+      /** Detail */
+      detail?: string | null;
+      /** Exit Code */
+      exit_code?: number | null;
+      /** Reason */
+      reason?: string | null;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status:
+        | "completed"
+        | "stopped"
+        | "timeout"
+        | "aborted"
+        | "failed"
+        | "not_launched"
+        | "missing_terminal";
+    };
+    /**
+     * IsolationResult
+     * @description Per-attempt non-Groundly tool isolation outcome.
+     */
+    IsolationResult: {
+      /** Denied */
+      denied: string[];
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "pending" | "clean" | "violated" | "failed" | "not_launched";
+      /** Unasked */
+      unasked: string[];
+    };
     /** ModelInfo */
     ModelInfo: {
       /** Efforts */
@@ -804,17 +843,24 @@ export interface components {
     };
     /** ProviderInfo */
     ProviderInfo: {
+      /** Available */
+      available: boolean;
       /** Default Model */
       default_model?: string | null;
-      /**
-       * Id
-       * @enum {string}
-       */
-      id: "claude" | "codex" | "agy";
+      /** Detail */
+      detail?: string | null;
+      /** Id */
+      id: string;
+      /** Install Command */
+      install_command?: string | null;
       /** Label */
       label: string;
       /** Models */
       models: components["schemas"]["ModelInfo"][] | null;
+      /** Reason */
+      reason: string | null;
+      /** Supports Default Model */
+      supports_default_model: boolean;
     };
     /**
      * QuestionOption
@@ -885,6 +931,25 @@ export interface components {
       };
     };
     /**
+     * ReviewAnswersGateWrite
+     * @description Confirmed grading verdict submission recorded during a page run.
+     */
+    ReviewAnswersGateWrite: {
+      /** Call Id */
+      call_id?: string | null;
+      /** Execution Id */
+      execution_id?: string | null;
+      /** Recorded */
+      recorded: unknown[];
+      /** Recorded Count */
+      recorded_count: number;
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      tool: "review_answers";
+    };
+    /**
      * RevokeAllResponse
      * @description Revoked device count returned by POST /api/remote/revoke-all.
      */
@@ -916,11 +981,8 @@ export interface components {
       effort?: string | null;
       /** Model */
       model?: string | null;
-      /**
-       * Provider
-       * @enum {string}
-       */
-      provider: "claude" | "codex" | "agy";
+      /** Provider */
+      provider: string;
     };
     /**
      * RunSnapshot
@@ -929,9 +991,19 @@ export interface components {
     RunSnapshot: {
       /** Active Tool */
       active_tool: string | null;
+      /** Attempt Id */
+      attempt_id: string;
       error: components["schemas"]["RunErrorDetail"] | null;
+      /** Gate Writes */
+      gate_writes: (
+        | components["schemas"]["SubmitTreeGateWrite"]
+        | components["schemas"]["SubmitQuestionsGateWrite"]
+        | components["schemas"]["ReviewAnswersGateWrite"]
+      )[];
+      host_outcome: components["schemas"]["HostOutcome"] | null;
       /** Id */
       id: number;
+      isolation_result: components["schemas"]["IsolationResult"];
       /**
        * Kind
        * @enum {string}
@@ -1053,6 +1125,44 @@ export interface components {
     SubmitAttemptResponse: {
       /** Id */
       id: number;
+    };
+    /**
+     * SubmitQuestionsGateWrite
+     * @description Confirmed question batch submission recorded during a page run.
+     */
+    SubmitQuestionsGateWrite: {
+      /** Accepted */
+      accepted: unknown[];
+      /** Accepted Count */
+      accepted_count: number;
+      /** Call Id */
+      call_id?: string | null;
+      /** Execution Id */
+      execution_id?: string | null;
+      /** Rejected Count */
+      rejected_count: number;
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      tool: "submit_questions";
+    };
+    /**
+     * SubmitTreeGateWrite
+     * @description Confirmed topic tree submission recorded during a page run.
+     */
+    SubmitTreeGateWrite: {
+      /** Accepted */
+      accepted: boolean;
+      /** Call Id */
+      call_id?: string | null;
+      /** Execution Id */
+      execution_id?: string | null;
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      tool: "submit_tree";
     };
     /**
      * SubmittedChoiceAnswer
@@ -2879,12 +2989,7 @@ export interface operations {
            * @enum {string}
            */
           kind: "write" | "grade" | "map";
-          /**
-           * @default {
-           *       "provider": "claude"
-           *     }
-           */
-          selection?: components["schemas"]["RunSelection"];
+          selection?: components["schemas"]["RunSelection"] | null;
           /** Topic Id */
           topic_id?: number | null;
         };

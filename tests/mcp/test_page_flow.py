@@ -67,10 +67,16 @@ async def test_write_flow_locks_remaining_tools_and_logs_tool_errors(seeded_two_
         assert ok.data == []
 
     rows = [json.loads(line) for line in outcome.read_text().splitlines()]
+    assert len({row["execution_id"] for row in rows}) == len(rows)
+    assert all(isinstance(row["execution_id"], str) and row["execution_id"] for row in rows)
     assert rows[-2]["tool"] == "topic"
     assert rows[-2]["is_error"] is True
     assert "999" in rows[-2]["result"]
-    assert rows[-1] == {"tool": "progress", "is_error": False, "result": None}
+    assert {k: v for k, v in rows[-1].items() if k != "execution_id"} == {
+        "tool": "progress",
+        "is_error": False,
+        "result": None,
+    }
 
 
 async def test_page_flow_logs_validation_errors_and_strips_read_payloads(
@@ -110,9 +116,15 @@ async def test_page_flow_logs_validation_errors_and_strips_read_payloads(
         await client.call_tool("get_page", {"uri": "groundly://os/slides.pdf#page=1"})
 
     write_rows = [json.loads(line) for line in outcome_write.read_text().splitlines()]
+    assert len({row["execution_id"] for row in write_rows}) == len(write_rows)
+    assert all(isinstance(row["execution_id"], str) and row["execution_id"] for row in write_rows)
     assert write_rows[0]["tool"] == "topic" and write_rows[0]["is_error"] is True
     assert "int_parsing" in write_rows[0]["result"]
-    assert write_rows[1] == {"tool": "get_page", "is_error": False, "result": None}
+    assert {k: v for k, v in write_rows[1].items() if k != "execution_id"} == {
+        "tool": "get_page",
+        "is_error": False,
+        "result": None,
+    }
 
     outcome_grade = tmp_path / "grade-outcomes.jsonl"
     grade_srv = create_page_flow_server("grade", "os", outcome_file=outcome_grade)
@@ -131,7 +143,9 @@ async def test_page_flow_logs_validation_errors_and_strips_read_payloads(
     assert "Student secret answer." not in grade_text
     assert "Secret reference answer." not in grade_text
     grade_rows = [json.loads(line) for line in grade_text.splitlines()]
-    assert grade_rows == [
+    assert len({row["execution_id"] for row in grade_rows}) == len(grade_rows)
+    assert all(isinstance(row["execution_id"], str) and row["execution_id"] for row in grade_rows)
+    assert [{k: v for k, v in row.items() if k != "execution_id"} for row in grade_rows] == [
         {"tool": "review_answers", "is_error": False, "result": None},
         {"tool": "review_answers", "is_error": False, "result": {"recorded": [answer_id]}},
     ]
@@ -244,3 +258,178 @@ def test_importing_page_flow_pulls_in_no_heavy_ml_deps():
         [sys.executable, "-c", probe], capture_output=True, text=True, check=True
     )
     assert result.stdout.strip() == "", f"heavy deps imported: {result.stdout.strip()}"
+
+
+async def test_map_write_and_grade_enforce_exact_tool_sets_and_unique_execution_ids(
+    seeded_two_subjects, tmp_path
+):
+    from groundly.mcp import server as mcp_server
+
+    all_public_tools = {
+        "list_subjects",
+        "outline",
+        "topic",
+        "progress",
+        "search",
+        "get_page",
+        "submit_tree",
+        "submit_questions",
+        "remove_questions",
+        "review_answers",
+        "title",
+    }
+    assert set(FLOW_TOOLS) == {"map", "write", "grade"}
+    sample_args = {
+        "list_subjects": {},
+        "outline": {"subject": "os"},
+        "topic": {"subject": "os", "topic_id": 1},
+        "progress": {"subject": "os"},
+        "search": {"subject": "os", "query": "locks"},
+        "get_page": {"uri": "groundly://os/slides.pdf#page=1"},
+        "submit_tree": {"subject": "os", "tree": []},
+        "submit_questions": {"subject": "os", "topic_id": 1, "questions": []},
+        "remove_questions": {"subject": "os", "question_ids": [1]},
+        "review_answers": {"subject": "os"},
+        "title": {"subject": "os", "title": "Tampered"},
+    }
+    assert set(sample_args) == all_public_tools
+
+    for flow, allowed in FLOW_TOOLS.items():
+        outcome = tmp_path / f"{flow}-tools.jsonl"
+        srv = create_page_flow_server(flow, "os", outcome_file=outcome)
+        async with Client(srv) as client:
+            listed = {t.name for t in await client.list_tools()}
+            assert listed == set(allowed)
+            for forbidden in sorted(all_public_tools - set(allowed)):
+                with pytest.raises(ToolError, match="unavailable"):
+                    await client.call_tool(forbidden, sample_args[forbidden])
+        rows = [json.loads(line) for line in outcome.read_text(encoding="utf-8").splitlines()]
+        assert len(rows) == len(all_public_tools - set(allowed))
+        assert all(row["is_error"] is True for row in rows)
+        exec_ids = [row["execution_id"] for row in rows]
+        assert all(isinstance(eid, str) and eid for eid in exec_ids)
+        assert len(set(exec_ids)) == len(exec_ids)
+    assert mcp_server.list_subjects()  # smoke-check subjects intact
+
+
+async def test_cross_subject_reads_and_writes_blocked_across_all_flows(
+    seeded_two_subjects, tmp_path
+):
+    from groundly.agents import quiz
+    from groundly.core.paths import subject_dir
+    from groundly.core.progress import ProgressStore
+    from groundly.core.store import QuestionWrite, SubjectStore, TopicWrite
+
+    net_store = SubjectStore(subject_dir("net") / "store.db")
+    net_progress = ProgressStore(subject_dir("net") / "progress.db")
+    net_chunk = net_store.material_chunks("slides.pdf")[0]["chunk_id"]
+    net_store.replace_tree([TopicWrite(None, "Net", "Networking", [net_chunk])])
+    net_tid = net_store.tree()[0]["id"]
+    (net_qid,) = net_store.add_questions(
+        net_tid,
+        [QuestionWrite("open", "Explain TCP.", None, "Ref.", [], [net_chunk])],
+    )
+    quiz.submit_attempt(
+        net_store,
+        net_progress,
+        "tok-net-1",
+        None,
+        [{"question_id": net_qid, "text": "Student net answer."}],
+    )
+
+    map_outcome = tmp_path / "map-cross.jsonl"
+    map_srv = create_page_flow_server("map", "os", outcome_file=map_outcome)
+    async with Client(map_srv) as mc:
+        for tool, args in (
+            ("outline", {"subject": "net"}),
+            ("search", {"subject": "net", "query": "tcp"}),
+            ("get_page", {"uri": "groundly://net/slides.pdf#page=1"}),
+            ("submit_tree", {"subject": "net", "tree": [{"title": "Hijack", "summary": "x"}]}),
+        ):
+            with pytest.raises(ToolError, match="selected subject"):
+                await mc.call_tool(tool, args)
+    assert [t["title"] for t in net_store.tree()] == ["Net"]
+
+    write_outcome = tmp_path / "write-cross.jsonl"
+    write_srv = create_page_flow_server("write", "os", outcome_file=write_outcome)
+    async with Client(write_srv) as wc:
+        listed = await wc.call_tool("list_subjects", {})
+        assert [row["subject"] for row in listed.data] == ["os"]
+        for tool, args in (
+            ("progress", {"subject": "net"}),
+            ("topic", {"subject": "net", "topic_id": net_tid}),
+            ("search", {"subject": "net", "query": "tcp"}),
+            ("get_page", {"uri": "groundly://net/slides.pdf#page=1"}),
+            (
+                "submit_questions",
+                {
+                    "subject": "net",
+                    "topic_id": net_tid,
+                    "questions": [
+                        {
+                            "kind": "open",
+                            "stem": "Hijacked?",
+                            "reference_answer": "No.",
+                            "chunk_ids": [net_chunk],
+                        }
+                    ],
+                },
+            ),
+        ):
+            with pytest.raises(ToolError, match="selected subject"):
+                await wc.call_tool(tool, args)
+    assert len(net_store.questions()) == 1
+
+    grade_outcome = tmp_path / "grade-cross.jsonl"
+    grade_srv = create_page_flow_server("grade", "os", outcome_file=grade_outcome)
+    async with Client(grade_srv) as gc:
+        pending_net = quiz.pending_reviews(net_store, net_progress)["awaiting"][0]["answer_id"]
+        for tool, args in (
+            ("review_answers", {"subject": "net"}),
+            (
+                "review_answers",
+                {
+                    "subject": "net",
+                    "reviews": [{"answer_id": pending_net, "correct": True, "comment": "Hijack"}],
+                },
+            ),
+            ("get_page", {"uri": "groundly://net/slides.pdf#page=1"}),
+        ):
+            with pytest.raises(ToolError, match="selected subject"):
+                await gc.call_tool(tool, args)
+    assert quiz.pending_reviews(net_store, net_progress)["awaiting"][0]["answer_id"] == pending_net
+
+    for outcome in (map_outcome, write_outcome, grade_outcome):
+        rows = [json.loads(line) for line in outcome.read_text(encoding="utf-8").splitlines()]
+        eids = [row["execution_id"] for row in rows]
+        assert len(set(eids)) == len(eids) and all(eids)
+
+
+async def test_map_first_map_conflict_records_execution_id_and_preserves_existing_tree(
+    seeded_two_subjects, tmp_path
+):
+    from groundly.core.paths import subject_dir
+    from groundly.core.store import SubjectStore, TopicWrite
+
+    store = SubjectStore(subject_dir("os") / "store.db")
+    store.replace_tree([TopicWrite(None, "Original", "Kept tree", ())])
+
+    outcome = tmp_path / "map-conflict.jsonl"
+    srv = create_page_flow_server("map", "os", outcome_file=outcome)
+    async with Client(srv) as client:
+        res = await client.call_tool(
+            "submit_tree",
+            {
+                "subject": "os",
+                "tree": [{"title": "Overwrite", "summary": "Nope"}],
+                "if_unmapped": False,
+            },
+        )
+    assert res.data["accepted"] is False
+    assert res.data["rejections"][0]["reason"] == "map_already_exists"
+    assert [t["title"] for t in store.tree()] == ["Original"]
+    rows = [json.loads(line) for line in outcome.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 1
+    assert isinstance(rows[0]["execution_id"], str) and rows[0]["execution_id"]
+    assert rows[0]["tool"] == "submit_tree" and rows[0]["is_error"] is False
+    assert rows[0]["result"]["rejections"][0]["reason"] == "map_already_exists"

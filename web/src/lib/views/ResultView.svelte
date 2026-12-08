@@ -7,6 +7,7 @@
   import RunAction from "../components/RunAction.svelte";
   import RunStrip from "../components/RunStrip.svelte";
   import SourceItem from "../components/SourceItem.svelte";
+  import UnavailableAgentsNotice from "../components/UnavailableAgentsNotice.svelte";
   import Badge, { type BadgeVariant } from "../components/ui/Badge.svelte";
   import Card from "../components/ui/Card.svelte";
   import { cn } from "../components/ui/utils";
@@ -135,6 +136,9 @@
             <CopyField text={"Grade my written answers for " + subject + "."} label="Copy prompt" />
           {/if}
         </div>
+        {#if !canGrade}
+          <UnavailableAgentsNotice class="pt-1" />
+        {/if}
       {/if}
     </Card>
 

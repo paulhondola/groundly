@@ -28,6 +28,7 @@ Detail for [`groundly-spec.md`](../groundly-spec.md) §3. Actor: the **student**
 - A real digital lecture PDF round-trips to retrievable chunks with **correct page attribution and heading paths**.
 - A scanned PDF indexes via OCR with correct page attribution; a document with no readable text even after OCR fails cleanly with the specific message; every file reaches a terminal state.
 - Re-running `index` on an unchanged folder does no re-embedding; adding one file embeds exactly one file.
+- Under [Phase 1](../superpowers/specs/2026-12-06-01-architecture-design.md), preview leaves the subject unchanged. Incompatible reader or chunk settings stop incremental indexing before any file is skipped or committed.
 - An interrupted run resumes without corruption (WAL) while a live MCP process keeps answering.
 
 ---
@@ -46,7 +47,7 @@ Detail for [`groundly-spec.md`](../groundly-spec.md) §3. Actor: the **student**
 
 **Acceptance criteria**
 
-- Every hit resolves to the correct page of the correct material.
+- Every hit resolves to the correct page of the correct material. Under Phase 1, each supported strategy must pass the same URI round trip, including unpaged materials. Switching a search scorer leaves both gate policies unchanged.
 - A Romanian question over English-only slides retrieves relevant chunks (dense channel).
 - `groundly search` and the MCP `search` tool return the same hits for the same query.
 - With no `config.toml` at all, both work.

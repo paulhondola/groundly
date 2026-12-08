@@ -49,7 +49,7 @@ class ToolEnd:
 
 @dataclass(frozen=True)
 class AuditViolation:
-    """Non-Groundly tool activity detected in audit mode without aborting the run."""
+    """Non-Groundly tool activity detected at the permission seam or tool stream, triggering abort."""
 
     tool: str
     action: Literal["denied", "ran_unasked"]
@@ -80,11 +80,19 @@ class RunFault(Exception):
 class RunError(Exception):
     """A run that cannot start, with a reason and HTTP status for the page route."""
 
-    def __init__(self, reason: str, detail: str, status: int) -> None:
+    def __init__(
+        self,
+        reason: str,
+        detail: str,
+        status: int,
+        *,
+        install_command: str | None = None,
+    ) -> None:
         super().__init__(detail)
         self.reason = reason
         self.detail = detail
         self.status = status
+        self.install_command = install_command
 
 
 @dataclass(frozen=True)

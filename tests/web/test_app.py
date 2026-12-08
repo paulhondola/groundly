@@ -104,7 +104,8 @@ def test_page_routes_serve_html_under_a_self_only_csp(client, seeded):
         assert directives["base-uri"] == "'none'"
         assert directives["form-action"] == "'none'"
         assert directives["frame-ancestors"] == "'none'"
-        assert "/static/page.js" in r.text and "/static/page.css" in r.text
+        assert "/static/page.js?v=" in r.text and "/static/page.css?v=" in r.text
+        assert r.headers.get("cache-control") == "no-cache"
         assert directives["manifest-src"] == "'self'"
         for tag in (
             '<link rel="icon" href="/static/favicon.ico" sizes="32x32">',
@@ -123,6 +124,8 @@ def test_page_routes_serve_html_under_a_self_only_csp(client, seeded):
 def test_page_assets_are_served_with_their_own_types(client, seeded):
     css, js = client.get("/static/page.css"), client.get("/static/page.js")
     assert css.status_code == js.status_code == 200
+    assert css.headers.get("cache-control") == "no-cache"
+    assert js.headers.get("cache-control") == "no-cache"
     assert css.headers["content-type"].startswith("text/css")
     assert "javascript" in js.headers["content-type"]
     manifest = client.get("/static/manifest.webmanifest").headers["content-type"]
@@ -694,6 +697,12 @@ def test_runs_reports_availability_and_no_run(client, seeded, fake_acp, monkeypa
     available = client.get("/api/runs").json()
     providers = available.pop("providers")
     assert [provider["id"] for provider in providers] == ["claude", "codex", "agy"]
+    for provider in providers:
+        assert provider["available"] is True
+        assert provider["reason"] is None
+        assert provider["detail"] is None
+        assert provider["install_command"] is None
+        assert provider["supports_default_model"] is True
     by_id = {provider["id"]: provider for provider in providers}
     assert {"id": "sonnet", "label": "Sonnet", "efforts": ["low", "medium", "high"]} in (
         by_id["claude"]["models"]
@@ -710,9 +719,24 @@ def test_runs_reports_availability_and_no_run(client, seeded, fake_acp, monkeypa
         "recent": [],
     }
     monkeypatch.setenv("PATH", "/nonexistent")
-    assert client.get("/api/runs").json() == {
+    unavailable = client.get("/api/runs").json()
+    unavail_providers = unavailable.pop("providers")
+    assert [provider["id"] for provider in unavail_providers] == ["claude", "codex", "agy"]
+    assert all(
+        provider["available"] is False
+        and provider["reason"] == "no_host"
+        and isinstance(provider["detail"], str)
+        and bool(provider["detail"].strip())
+        and provider["install_command"] is None
+        and str(fake_acp.root) not in provider["detail"]
+        and "/nonexistent" not in provider["detail"]
+        and provider["supports_default_model"] is True
+        and provider["models"] is None
+        and provider["default_model"] is None
+        for provider in unavail_providers
+    )
+    assert unavailable == {
         "available": False,
-        "providers": [],
         "reason": "no_host",
         "target": runs.TARGET_QUESTIONS,
         "run": None,
@@ -742,7 +766,14 @@ def test_runs_from_the_page_or_curl_are_answered(client, seeded, fake_acp, heade
 @pytest.mark.parametrize(
     ("selection", "status", "reason"),
     [
-        ({"provider": "custom"}, 400, "invalid_body"),
+        ({"provider": "custom"}, 503, "provider_unavailable"),
+        ({"provider": "BadId"}, 400, "invalid_body"),
+        ({"provider": "-bad"}, 400, "invalid_body"),
+        ({"provider": "__proto__"}, 400, "invalid_body"),
+        ({"provider": "a" * 33}, 400, "invalid_body"),
+        ({"provider": "claude\n"}, 400, "invalid_body"),
+        ({"provider": ""}, 400, "invalid_body"),
+        ({"provider": "claude", "extra": 1}, 400, "invalid_body"),
         ({"provider": "claude", "model": "/tmp/model"}, 400, "invalid_selection"),
         ({"provider": "claude", "model": "sonnet", "effort": "ultra"}, 400, "invalid_selection"),
         ({"provider": "agy", "model": "/tmp/model"}, 400, "invalid_selection"),
@@ -1246,9 +1277,9 @@ def test_runs_stream_emits_phase_delta_step_audit_and_done(client, seeded, fake_
         [
             f"WAIT:{gate}",
             thought("Reading notes"),
-            permission("p-bash", "Bash", {"command": "ls"}),
             tool_call("t1", "mcp__groundly_page__submit_questions", {"questions": [1]}),
             tool_done("t1", {"accepted": [{}], "rejected": []}),
+            permission("p-bash", "Bash", {"command": "ls"}),
             message("Stored 1."),
         ]
     )
@@ -1265,7 +1296,39 @@ def test_runs_stream_emits_phase_delta_step_audit_and_done(client, seeded, fake_
     assert "event: phase\n" in body
     assert "event: delta\n" in body
     assert "event: step\n" in body and "[audit] Denied Bash" in body and '"refresh": true' in body
-    assert "event: done\n" in body
+    assert "event: done\n" in body and '"isolation_violation"' in body
+
+
+def test_zero_qualified_hosts_keeps_manual_pages_and_routes_usable(
+    client, seeded, fake_acp, monkeypatch
+):
+    from groundly.web import app as web_app
+
+    monkeypatch.setattr(web_app, "discover_providers", lambda: ([], "incompatible_host"))
+    runs_info = client.get("/api/runs")
+    assert runs_info.status_code == 200
+    assert runs_info.json()["available"] is False
+    assert runs_info.json()["reason"] == "incompatible_host"
+    assert runs_info.json()["providers"] == []
+
+    # Manual subject, topic tree, and test-taking routes remain usable when zero hosts qualify.
+    subjects = client.get("/api/subjects")
+    assert subjects.status_code == 200 and subjects.json()[0]["subject"] == "PDSS"
+    tree = client.get("/api/subjects/PDSS/tree")
+    assert tree.status_code == 200 and len(tree.json()["tree"]) >= 1
+    leaf, _questions = _bank(seeded)
+    test_payload = client.get(f"/api/subjects/PDSS/test?topic_id={leaf}")
+    assert test_payload.status_code == 200
+    questions = test_payload.json()["questions"]
+    assert questions
+    q = questions[0]
+    ans = (
+        {"question_id": q["id"], "selected": [q["options"][0]["id"]]}
+        if q["kind"] in ("single", "multiple")
+        else {"question_id": q["id"], "text": "My manual answer."}
+    )
+    submitted = _post(client, {"token": "manual-tok-001", "topic_id": leaf, "answers": [ans]})
+    assert submitted.status_code == 201
 
 
 def test_runs_stream_emits_keepalive_before_settling(
@@ -1581,3 +1644,168 @@ def test_activity_route_reads_the_log(client, seeded):
 def test_activity_route_without_a_log_is_empty_and_creates_none(client, home):
     assert client.get("/api/activity").json() == {"hosts": [], "indexing": [], "recent": []}
     assert not (home / "activity.db").exists()
+
+
+def test_runs_fourth_fixture_omitted_selection_fallback_and_settlement_fields(
+    client, seeded, fake_acp, monkeypatch, tmp_path
+):
+    from groundly.web import acp_driver
+    from groundly.web import app as web_app
+    from groundly.web.schemas import ProviderInfo, RunSnapshot
+    from tests.web import fake_acp as fake_acp_helpers
+
+    body = (fake_acp.bin_dir / "agy").resolve().read_text(encoding="utf-8")
+    _link, _real, cli_meta = fake_acp_helpers.install_bundle_binary(
+        fake_acp.root,
+        fake_acp.bin_dir,
+        cli_name="fourth-cli",
+        bundle_id="dev.groundly.test.fourth",
+        body=body,
+    )
+    fourth = fake_acp_helpers.qualify_profile(
+        acp_driver.AcpProfile(
+            id="fourth-fixture",
+            label="Fourth Fixture",
+            cli_name="fourth-cli",
+            adapter_bin=None,
+            adapter_package=None,
+            cli_args=(),
+            target_mode="default",
+            skill_delivery="prompt_prefix",
+            supports_default_model=True,
+        ),
+        host_cli=cli_meta,
+    )
+    existing = fake_acp_helpers.baseline_profiles()
+    # Put fourth-fixture FIRST and leave codex unavailable by unlinking its binary.
+    (fake_acp.bin_dir / "codex").unlink()
+    fake_acp_helpers.apply_test_profiles(monkeypatch, (fourth, *existing))
+
+    runs_payload = client.get("/api/runs").json()
+    assert runs_payload["available"] is True
+    assert runs_payload["reason"] is None
+    assert [p["id"] for p in runs_payload["providers"]] == [
+        "fourth-fixture",
+        "claude",
+        "codex",
+        "agy",
+    ]
+    by_id = {p["id"]: p for p in runs_payload["providers"]}
+    assert by_id["fourth-fixture"]["available"] is True
+    assert by_id["fourth-fixture"]["supports_default_model"] is True
+    assert by_id["codex"]["available"] is False
+    assert by_id["codex"]["reason"] == "no_host"
+
+    # Strict validation rejects explicit null selection or extra top-level fields.
+    for bad in ({"kind": "grade", "selection": None}, {"kind": "grade", "extra": "nope"}):
+        bad_res = _runs_post(client, bad)
+        assert (bad_res.status_code, bad_res.json()["error"]) == (400, "invalid_body")
+
+    # Omitted selection falls back to the first registered profile (fourth-fixture), never "claude".
+    fake_acp.script(
+        [
+            tool_call("q1", "mcp__groundly_page__submit_questions", {"questions": [{}]}),
+            tool_done("q1", {"accepted": [{"index": 0, "id": 11}], "rejected": []}),
+            message("Stored 1."),
+        ]
+    )
+    leaf = _leaf(client)
+    started = _runs_post(client, {"kind": "write", "topic_id": leaf})
+    assert started.status_code == 202
+    started_json = started.json()
+    assert started_json["selection"]["provider"] == "fourth-fixture"
+    assert isinstance(started_json["attempt_id"], str) and started_json["attempt_id"]
+    RunSnapshot.model_validate(started_json)
+
+    settled = wait_until_ended(_run_view(client))
+    snap = RunSnapshot.model_validate(settled)
+    assert snap.attempt_id == started_json["attempt_id"]
+    assert snap.host_outcome is not None and snap.host_outcome.status == "completed"
+    assert snap.isolation_result.status == "clean"
+    assert snap.isolation_result.denied == []
+    assert snap.isolation_result.unasked == []
+    assert len(snap.gate_writes) == 1
+    assert snap.gate_writes[0].tool == "submit_questions"
+
+    # Top-level available equals any(p.available for p in providers).
+    monkeypatch.setattr(
+        web_app,
+        "discover_providers",
+        lambda: (
+            [
+                ProviderInfo(
+                    id="fourth-fixture",
+                    label="Fourth Fixture",
+                    available=False,
+                    reason="incompatible_host",
+                    supports_default_model=False,
+                    models=None,
+                    default_model=None,
+                )
+            ],
+            None,
+        ),
+    )
+    all_offline = client.get("/api/runs").json()
+    assert all_offline["available"] is False
+    assert all_offline["providers"][0]["available"] is False
+    assert all_offline["providers"][0]["supports_default_model"] is False
+
+
+def test_runs_reports_actionable_unavailable_details_without_leaking_paths(
+    client, seeded, fake_acp, monkeypatch
+):
+    from groundly.web import acp_driver
+    from tests.web import fake_acp as fake_acp_helpers
+
+    # Leave claude CLI without its adapter, leave agy unqualified, and break codex digest.
+    (fake_acp.bin_dir / "claude-agent-acp").unlink()
+    base = fake_acp_helpers.baseline_profiles()
+    claude_unqual = next(p for p in base if p.id == "claude")
+    codex_qual = next(p for p in base if p.id == "codex")
+    agy_unqual = next(p for p in base if p.id == "agy")
+    agy_unqual = acp_driver.AcpProfile(
+        id=agy_unqual.id,
+        label=agy_unqual.label,
+        cli_name=agy_unqual.cli_name,
+        adapter_bin=agy_unqual.adapter_bin,
+        adapter_package=agy_unqual.adapter_package,
+        cli_args=agy_unqual.cli_args,
+        target_mode=agy_unqual.target_mode,
+        skill_delivery=agy_unqual.skill_delivery,
+        session_meta=agy_unqual.session_meta,
+        default_model_config_id=agy_unqual.default_model_config_id,
+        default_effort_config_id=agy_unqual.default_effort_config_id,
+        unset_env=agy_unqual.unset_env,
+        setup_hint=agy_unqual.setup_hint,
+        qualifications=(),
+    )
+    # Tamper codex CLI permissions so static verification fails with a path-containing error internally.
+    codex_real = (fake_acp.bin_dir / "codex").resolve()
+    codex_real.chmod(0o777)
+    try:
+        fake_acp_helpers.apply_test_profiles(monkeypatch, (claude_unqual, codex_qual, agy_unqual))
+        payload = client.get("/api/runs").json()
+    finally:
+        codex_real.chmod(0o755)
+
+    assert payload["available"] is False
+    by_id = {p["id"]: p for p in payload["providers"]}
+    assert by_id["claude"]["reason"] == "no_host"
+    assert (
+        by_id["claude"]["detail"]
+        == "CLI detected (claude) — needs the claude-agent-acp ACP adapter."
+    )
+    assert (
+        by_id["claude"]["install_command"] == "npm install -g @agentclientprotocol/claude-agent-acp"
+    )
+    assert by_id["codex"]["reason"] == "incompatible_host"
+    assert "did not pass static verification" in by_id["codex"]["detail"]
+    assert by_id["codex"]["install_command"] is None
+    assert str(fake_acp.root) not in by_id["codex"]["detail"]
+    assert by_id["agy"]["reason"] == "incompatible_host"
+    assert "CLI detected (agy) — not yet qualified" in by_id["agy"]["detail"]
+    assert by_id["agy"]["install_command"] is None
+    for entry in payload["providers"]:
+        assert "`" not in (entry["detail"] or "")
+        assert str(fake_acp.root) not in (entry["detail"] or "")

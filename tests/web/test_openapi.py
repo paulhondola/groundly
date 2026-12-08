@@ -1,3 +1,5 @@
+import subprocess
+import sys
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -6,6 +8,72 @@ from groundly.web.app import create_app
 from groundly.web.openapi import export_openapi, format_openapi
 
 OPENAPI_PATH = Path(__file__).resolve().parents[2] / "web" / "openapi.json"
+
+
+def test_web_startup_exports_openapi_without_models_downloads_or_hosts():
+    probe = """
+import asyncio
+import platform
+import socket
+import subprocess
+import sys
+import urllib.request
+
+BLOCKED = {
+    "torch",
+    "FlagEmbedding",
+    "sentence_transformers",
+    "transformers",
+    "huggingface_hub",
+    "mlx",
+    "mlx.core",
+    "groundly.llm.embeddings",
+    "groundly.llm.rerank",
+    "groundly.retrieval",
+}
+
+
+class _BlockForbiddenImports:
+    def find_spec(self, fullname, path=None, target=None):
+        top = fullname.split(".")[0]
+        if fullname in BLOCKED or top in BLOCKED:
+            raise AssertionError(f"forbidden import during web startup: {fullname}")
+        return None
+
+
+sys.meta_path.insert(0, _BlockForbiddenImports())
+
+
+def _blocked(msg):
+    def _raise(*args, **kwargs):
+        raise AssertionError(msg)
+
+    return _raise
+
+
+subprocess.Popen = _blocked("subprocess launch blocked during web startup")
+asyncio.create_subprocess_exec = _blocked("async host launch blocked during web startup")
+urllib.request.urlopen = _blocked("network download blocked during web startup")
+socket.socket.connect = _blocked("network connect blocked during web startup")
+
+from groundly.web.app import create_app
+from groundly.web.openapi import export_openapi
+
+assert create_app() is not None
+spec = export_openapi()
+assert len(spec["paths"]) == 24
+assert "/api/subjects" in spec["paths"]
+
+if platform.system() == "Darwin" and platform.machine() == "arm64":
+    assert "torch" not in sys.modules
+assert "torch" not in sys.modules
+assert "mlx.core" not in sys.modules
+assert "uvicorn" not in sys.modules
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, check=False
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
 def test_committed_openapi_json_matches_fastapi_schema():

@@ -286,7 +286,20 @@ class RunErrorDetail(BaseModel):
     detail: str
 
 
-ProviderId = Literal["claude", "codex", "agy"]
+_PROVIDER_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+
+
+def _check_provider_id(value: str) -> str:
+    if not _PROVIDER_ID.fullmatch(value):
+        raise ValueError("provider id must match ^[a-z0-9][a-z0-9_-]{0,31}$")
+    return value
+
+
+ProviderId = Annotated[
+    str,
+    Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,31}$", min_length=1, max_length=32),
+    AfterValidator(_check_provider_id),
+]
 
 
 class RunSelection(BaseModel):
@@ -306,14 +319,81 @@ class ModelInfo(BaseModel):
 class ProviderInfo(BaseModel):
     id: ProviderId
     label: str
+    available: bool
+    reason: str | None
+    detail: str | None = None
+    install_command: str | None = None
+    supports_default_model: bool
     models: list[ModelInfo] | None
     default_model: str | None = None
+
+
+class HostOutcome(BaseModel):
+    """Host lifecycle outcome recorded when a page run attempt settles or fails pre-launch."""
+
+    status: Literal[
+        "completed",
+        "stopped",
+        "timeout",
+        "aborted",
+        "failed",
+        "not_launched",
+        "missing_terminal",
+    ]
+    reason: str | None = None
+    detail: str | None = None
+    exit_code: int | None = None
+
+
+class IsolationResult(BaseModel):
+    """Per-attempt non-Groundly tool isolation outcome."""
+
+    status: Literal["pending", "clean", "violated", "failed", "not_launched"]
+    denied: list[str]
+    unasked: list[str]
+
+
+class SubmitTreeGateWrite(BaseModel):
+    """Confirmed topic tree submission recorded during a page run."""
+
+    execution_id: str | None = None
+    call_id: str | None = None
+    tool: Literal["submit_tree"]
+    accepted: bool
+
+
+class SubmitQuestionsGateWrite(BaseModel):
+    """Confirmed question batch submission recorded during a page run."""
+
+    execution_id: str | None = None
+    call_id: str | None = None
+    tool: Literal["submit_questions"]
+    accepted_count: int
+    rejected_count: int
+    accepted: list[Any]
+
+
+class ReviewAnswersGateWrite(BaseModel):
+    """Confirmed grading verdict submission recorded during a page run."""
+
+    execution_id: str | None = None
+    call_id: str | None = None
+    tool: Literal["review_answers"]
+    recorded_count: int
+    recorded: list[Any]
+
+
+GateWrite = Annotated[
+    SubmitTreeGateWrite | SubmitQuestionsGateWrite | ReviewAnswersGateWrite,
+    Field(discriminator="tool"),
+]
 
 
 class RunSnapshot(BaseModel):
     """In-memory state snapshot of the current or most recent headless page run."""
 
     id: int
+    attempt_id: str
     kind: Literal["write", "grade", "map"]
     subject: str
     topic_id: int | None
@@ -327,6 +407,9 @@ class RunSnapshot(BaseModel):
     steps: list[str]
     summary: str | None
     error: RunErrorDetail | None
+    host_outcome: HostOutcome | None
+    isolation_result: IsolationResult
+    gate_writes: list[GateWrite]
     started_at: str
 
 
@@ -348,6 +431,12 @@ class EmptyRequest(BaseModel):
     model_config = ConfigDict(strict=True)
 
 
+def _default_run_selection() -> RunSelection | None:
+    from groundly.web.run_providers import default_selection
+
+    return default_selection()
+
+
 class StartRunRequest(BaseModel):
     """Strict request body for POST /api/subjects/{subject}/runs."""
 
@@ -355,7 +444,14 @@ class StartRunRequest(BaseModel):
 
     kind: Literal["write", "grade", "map"]
     topic_id: SqliteId | None = None
-    selection: RunSelection = RunSelection(provider="claude")
+    selection: RunSelection | None = Field(default_factory=_default_run_selection)
+
+    @field_validator("selection", mode="before")
+    @classmethod
+    def _reject_null_selection(cls, value: Any) -> Any:
+        if value is None:
+            raise ValueError("selection must not be null")
+        return value
 
     @model_validator(mode="after")
     def _validate_scope(self) -> "StartRunRequest":

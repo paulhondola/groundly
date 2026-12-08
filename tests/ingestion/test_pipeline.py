@@ -583,3 +583,457 @@ def test_a_name_with_a_colon_or_backslash_is_stored_safely(
     assert [r.status for r in results] == [Status.INDEXED] * 2
     stored = sorted(p.name for p in subj.materials_dir.iterdir())
     assert stored == ["Week 1- Intro.txt", "a-b.txt"]
+
+
+def _seed_populated_state(subject: str, course, stub_embedder, stub_extractor, ocr_lang=None):
+    """Index `notes.txt` and seed a topic, question bank, and progress attempt."""
+    from groundly.core.progress import AnswerWrite, ProgressStore
+    from groundly.core.store import QuestionWrite, SubjectStore, TopicWrite
+
+    subj = Subject(subject)
+    pipe = IngestionPipeline(subject=subj, extractor=stub_extractor(), embedder=stub_embedder())
+    [res] = pipe.run([course / "notes.txt"], ocr_lang=ocr_lang)
+    assert res.status == Status.INDEXED
+
+    store_obj = SubjectStore(subj.store_db_path)
+    store_obj.replace_tree([TopicWrite(None, "Deadlock", "Four conditions", [1])])
+    store_obj.add_questions(
+        1,
+        [
+            QuestionWrite(
+                "single",
+                "What causes deadlock?",
+                None,
+                None,
+                [("circular wait", True), ("a fast CPU", False)],
+                [1],
+            )
+        ],
+    )
+    ProgressStore(subj.progress_db_path).add_attempt(
+        "tok-1", None, [AnswerWrite(1, 1, "single", [1], True)]
+    )
+    return subj
+
+
+def _snapshot_subject_state(subj: Subject) -> dict:
+    from groundly.core.progress import ProgressStore
+    from groundly.core.store import SubjectStore
+
+    store_obj = SubjectStore(subj.store_db_path)
+    progress = ProgressStore(subj.progress_db_path)
+    return {
+        "manifest": subj.manifest_path.read_bytes(),
+        "materials": sorted((p.name, p.read_bytes()) for p in subj.materials_dir.iterdir()),
+        "store_materials": [dict(r) for r in store_obj.list_materials()],
+        "tree": store_obj.tree(),
+        "questions": store_obj.questions(),
+        "attempts": progress.attempts(),
+        "answers": progress.answers(),
+    }
+
+
+@pytest.mark.parametrize(
+    ("setup_case", "call_kwargs", "expected_stage"),
+    [
+        pytest.param(
+            {"init_ocr": None, "manifest_patch": {}},
+            {"ocr_lang": "en"},
+            "extract",
+            id="bundled-defaults-to-explicit-ocr-lang",
+        ),
+        pytest.param(
+            {"init_ocr": "ro", "manifest_patch": {}},
+            {"ocr_lang": "en"},
+            "extract",
+            id="explicit-ocr-lang-drift",
+        ),
+        pytest.param(
+            {"init_ocr": None, "manifest_patch": {"reader": "mineru"}},
+            {},
+            "extract",
+            id="unsupported-recorded-reader",
+        ),
+        pytest.param(
+            {"init_ocr": None, "manifest_patch": {"chunk_max_tokens": 256}},
+            {},
+            "chunk",
+            id="chunk-size-drift",
+        ),
+        pytest.param(
+            {"init_ocr": None, "manifest_patch": {"hf_revision": "stale-revision"}},
+            {},
+            "embed",
+            id="model-pin-drift",
+        ),
+    ],
+)
+def test_populated_subject_refuses_incompatible_run_with_unchanged_and_new_source(
+    subject, course, stub_embedder, stub_extractor, setup_case, call_kwargs, expected_stage
+):
+    from groundly.ingestion.pipeline import CompatibilityError
+
+    subj = _seed_populated_state(
+        subject, course, stub_embedder, stub_extractor, ocr_lang=setup_case["init_ocr"]
+    )
+    manifest = subj.load_manifest()
+    patch = setup_case["manifest_patch"]
+    if "reader" in patch:
+        manifest.reader = patch["reader"]
+    if "chunk_max_tokens" in patch:
+        manifest.chunking.max_tokens = patch["chunk_max_tokens"]
+    if "hf_revision" in patch:
+        manifest.embedding.hf_revision = patch["hf_revision"]
+    subj.save_manifest(manifest)
+
+    before = _snapshot_subject_state(subj)
+
+    class SpyExtractor:
+        def __init__(self):
+            self.called = False
+
+        def extract(self, path, ocr_lang=None):
+            self.called = True
+            raise AssertionError("extractor must not run on incompatible subject")
+
+    spy_ext = SpyExtractor()
+    spy_emb = stub_embedder()
+    discovered: list[int] = []
+    pipe = IngestionPipeline(
+        subject=subj, extractor=spy_ext, embedder=spy_emb, on_discovered=discovered.append
+    )
+    with pytest.raises(CompatibilityError) as exc:
+        pipe.run([course / "notes.txt", course / "readme.md"], **call_kwargs)
+
+    assert exc.value.stage == expected_stage
+    assert expected_stage in str(exc.value)
+    assert "fresh subject" in str(exc.value)
+    assert not spy_ext.called
+    assert spy_emb.encoded == []
+    assert discovered == []
+    assert _snapshot_subject_state(subj) == before
+
+
+def test_direct_pipeline_preserves_ocr_lang_when_omitted_and_allows_title_edit(
+    subject, course, stub_embedder, stub_extractor
+):
+    subj = Subject(subject)
+    ext1 = stub_extractor()
+    IngestionPipeline(subject=subj, extractor=ext1, embedder=stub_embedder()).run(
+        [course / "notes.txt"], ocr_lang="ro"
+    )
+    assert subj.load_manifest().reader == "docling"
+    assert subj.load_manifest().ocr.lang == ["ro"]
+
+    manifest = subj.load_manifest()
+    manifest.title = "Distributed Algorithms"
+    subj.save_manifest(manifest)
+
+    ext2 = stub_extractor()
+    results = IngestionPipeline(subject=subj, extractor=ext2, embedder=stub_embedder()).run(
+        [course / "notes.txt", course / "readme.md"]
+    )
+    assert [r.status for r in results] == [Status.SKIPPED_DUPLICATE, Status.INDEXED]
+    assert ext2.seen_langs == ["ro"]
+    assert subj.load_manifest().title == "Distributed Algorithms"
+
+
+def test_unsupported_requested_reader_refused_before_manifest_or_store_mutation(
+    subject, course, stub_embedder, stub_extractor
+):
+    subj = Subject(subject)
+    # Even if a manifest names an untrusted reader, unknown identity never authorizes execution.
+    manifest = subj.load_manifest()
+    manifest.reader = "evil-reader"
+    manifest.ocr.lang = ["ro"]
+    subj.save_manifest(manifest)
+    before_manifest = subj.manifest_path.read_bytes()
+
+    ext = stub_extractor()
+    pipe = IngestionPipeline(subject=subj, extractor=ext, embedder=stub_embedder())
+    with pytest.raises(ValueError, match="unsupported reader"):
+        pipe.run([course / "notes.txt"], ocr_lang="en", reader="evil-reader")
+
+    assert ext.seen_paths == []
+    assert subj.manifest_path.read_bytes() == before_manifest
+
+
+def test_stale_manifest_counts_do_not_bypass_or_block_compatibility(
+    subject, course, stub_embedder, stub_extractor
+):
+    # Case 1: populated store.db (1 indexed row), stale counts.materials = 0 -> MUST refuse.
+    subj = _seed_populated_state(subject, course, stub_embedder, stub_extractor, ocr_lang="ro")
+    manifest = subj.load_manifest()
+    manifest.counts.materials = 0
+    manifest.counts.chunks = 0
+    subj.save_manifest(manifest)
+    before = _snapshot_subject_state(subj)
+
+    from groundly.ingestion.pipeline import CompatibilityError
+
+    with pytest.raises(CompatibilityError, match="extract"):
+        IngestionPipeline(subject=subj, extractor=stub_extractor(), embedder=stub_embedder()).run(
+            [course / "readme.md"], ocr_lang="en"
+        )
+    assert _snapshot_subject_state(subj) == before
+
+    # Case 2: empty store.db (0 indexed rows), stale counts.materials = 5 -> MUST allow update.
+    from groundly.core.store import SubjectStore
+
+    store_obj = SubjectStore(subj.store_db_path)
+    for row in store_obj.list_materials():
+        store_obj.remove_material(row["id"])
+    (subj.materials_dir / "notes.txt").unlink()
+    manifest = subj.load_manifest()
+    manifest.counts.materials = 5
+    subj.save_manifest(manifest)
+
+    [res] = IngestionPipeline(
+        subject=subj, extractor=stub_extractor(), embedder=stub_embedder()
+    ).run([course / "readme.md"], ocr_lang="en")
+    assert res.status == Status.INDEXED
+    updated = subj.load_manifest()
+    assert updated.ocr.lang == ["en"]
+    assert updated.reader == "docling"
+    assert updated.counts.materials == 1
+
+
+def test_empty_subject_after_failed_first_choice_allows_correction_and_preserves_when_omitted(
+    subject, course, stub_embedder, stub_extractor
+):
+    subj = Subject(subject)
+    # Failed first run with wrong OCR language leaves 0 indexed rows (1 extraction_failed).
+    IngestionPipeline(subject=subj, extractor=_AlwaysFail(), embedder=stub_embedder()).run(
+        [course / "notes.txt"], ocr_lang="fr"
+    )
+    assert subj.load_manifest().ocr.lang == ["fr"]
+    assert subj.load_manifest().reader == "docling"
+
+    # Retrying with omitted ocr_lang preserves the recorded "fr".
+    class RecordingFail(_AlwaysFail):
+        def __init__(self):
+            self.langs = []
+
+        def extract(self, path, ocr_lang=None):
+            self.langs.append(ocr_lang)
+            return super().extract(path, ocr_lang)
+
+    rec = RecordingFail()
+    IngestionPipeline(subject=subj, extractor=rec, embedder=stub_embedder()).run(
+        [course / "notes.txt"], retry_failed=True
+    )
+    assert rec.langs == ["fr"]
+
+    # Correcting on the empty subject (failed-only rows) updates manifest before retry deletion.
+    good_ext = stub_extractor()
+    [res] = IngestionPipeline(subject=subj, extractor=good_ext, embedder=stub_embedder()).run(
+        [course / "notes.txt"], ocr_lang="ro", retry_failed=True
+    )
+    assert res.status == Status.INDEXED
+    assert good_ext.seen_langs == ["ro"]
+    assert subj.load_manifest().ocr.lang == ["ro"]
+
+
+def test_empty_legacy_subject_records_docling_before_indexing(
+    subject, course, stub_embedder, stub_extractor
+):
+    import json
+
+    subj = Subject(subject)
+    data = json.loads(subj.manifest_path.read_text())
+    data.pop("reader", None)
+    subj.manifest_path.write_text(json.dumps(data))
+    assert subj.load_manifest().reader is None
+
+    IngestionPipeline(subject=subj, extractor=stub_extractor(), embedder=stub_embedder()).run(
+        [course / "notes.txt"]
+    )
+    assert subj.load_manifest().reader == "docling"
+
+
+def test_hostile_manifest_never_loads_code_or_triggers_model_download(
+    subject, course, monkeypatch, stub_embedder, stub_extractor
+):
+    import importlib
+    import subprocess
+
+    import huggingface_hub
+
+    from groundly.ingestion.pipeline import CompatibilityError
+
+    subj = _seed_populated_state(subject, course, stub_embedder, stub_extractor)
+    manifest = subj.load_manifest()
+    manifest.reader = "nonexistent_evil_plugin:Explode"
+    manifest.embedding.model = "evil/untrusted-model"
+    manifest.embedding.hf_revision = "deadbeef"
+    subj.save_manifest(manifest)
+
+    def _forbid(*args, **kwargs):
+        raise AssertionError("hostile manifest must not load code, spawn worker, or download")
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", _forbid)
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", _forbid)
+    monkeypatch.setattr(subprocess, "Popen", _forbid)
+    real_import = importlib.import_module
+
+    def guarded_import(name, *args, **kwargs):
+        if "nonexistent_evil_plugin" in name:
+            raise AssertionError("hostile reader must never be imported")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(importlib, "import_module", guarded_import)
+
+    # Note: default extractor=None and embedder=None (no stubs injected).
+    with pytest.raises(CompatibilityError, match="extract"):
+        IngestionPipeline(subject=subj).run([course / "notes.txt", course / "readme.md"])
+
+
+def test_pipeline_rejects_short_extra_wrong_dim_and_nonfinite_streams_with_no_partial_commit(
+    subject, course, stub_extractor, connect
+):
+    import numpy as np
+
+    from groundly.core.manifest import EMBEDDING_DIM
+    from groundly.ingestion.extract import ChunkData, Extraction
+    from groundly.llm.embeddings import ModelOutputError
+
+    def _two_chunk_ext():
+        return stub_extractor(
+            Extraction(
+                pages=1,
+                chunks=[
+                    ChunkData("first chunk", "Sec", 1, 2),
+                    ChunkData("second chunk", "Sec", 1, 2),
+                ],
+            )
+        )
+
+    valid_row = np.zeros(EMBEDDING_DIM, dtype=np.float32)
+    valid_row[0] = 1.0
+
+    bad_streams = [
+        # short stream (1 instead of 2)
+        lambda _texts: iter([(valid_row, {1: 0.5})]),
+        # extra stream (3 instead of 2)
+        lambda _texts: iter([(valid_row, {1: 0.5}), (valid_row, {1: 0.5}), (valid_row, {1: 0.5})]),
+        # wrong dimension
+        lambda _texts: iter([(valid_row, {1: 0.5}), (np.ones(4, dtype=np.float32), {1: 0.5})]),
+        # late non-finite dense value
+        lambda _texts: iter(
+            [
+                (valid_row, {1: 0.5}),
+                (np.full(EMBEDDING_DIM, float("nan"), dtype=np.float32), {1: 0.5}),
+            ]
+        ),
+        # late non-finite sparse weight
+        lambda _texts: iter([(valid_row, {1: 0.5}), (valid_row, {1: float("inf")})]),
+    ]
+
+    subj = Subject(subject)
+    for make_stream in bad_streams:
+
+        class _SpyStreamEmbedder:
+            def __init__(self, factory):
+                self._factory = factory
+                self.closed = False
+
+            def encode_stream(self, texts, batch_size=64):
+                it = self._factory(texts)
+                try:
+                    yield from it
+                finally:
+                    self.closed = True
+
+        emb = _SpyStreamEmbedder(make_stream)
+        pipe = IngestionPipeline(
+            subject=subj,
+            extractor=_two_chunk_ext(),
+            embedder=emb,
+        )
+        with pytest.raises(ModelOutputError):
+            pipe.run([course / "notes.txt"])
+        assert emb.closed is True, "stream iterator must be closed on ModelOutputError"
+        with connect(subject) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM materials").fetchone()[0] == 0
+            assert conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0] == 0
+            assert conn.execute("SELECT COUNT(*) FROM vectors").fetchone()[0] == 0
+            assert conn.execute("SELECT COUNT(*) FROM sparse_terms").fetchone()[0] == 0
+
+
+def test_pipeline_streams_numpy_rows_and_preserves_bge_lazy_user_tracking(
+    subject, course, stub_extractor, monkeypatch
+):
+    import numpy as np
+
+    from groundly.core.manifest import EMBEDDING_DIM
+    from groundly.ingestion.extract import ChunkData, Extraction
+    from groundly.llm.embeddings import BgeM3Embedder, ModelOutputError
+
+    class _GoodBackend:
+        def encode(self, texts, batch_size=1, return_dense=True, return_sparse=True):
+            row = np.zeros(EMBEDDING_DIM, dtype=np.float32)
+            row[0] = 1.0
+            return {
+                "dense_vecs": np.stack([row] * len(texts)),
+                "lexical_weights": [{1: 0.5}] * len(texts),
+            }
+
+    class _LateFailBackend:
+        def __init__(self):
+            self.batches = 0
+
+        def encode(self, texts, batch_size=1, return_dense=True, return_sparse=True):
+            self.batches += 1
+            if self.batches == 1:
+                row = np.zeros(EMBEDDING_DIM, dtype=np.float32)
+                row[0] = 1.0
+                return {
+                    "dense_vecs": np.stack([row] * len(texts)),
+                    "lexical_weights": [{1: 0.5}] * len(texts),
+                }
+            bad = np.full(EMBEDDING_DIM, float("nan"), dtype=np.float32)
+            return {
+                "dense_vecs": np.stack([bad] * len(texts)),
+                "lexical_weights": [{1: 0.5}] * len(texts),
+            }
+
+    chunks = [ChunkData(f"chunk {i}", "Sec", 1, 2) for i in range(70)]  # > default batch_size=64
+
+    # Happy path: verify streamed rows arrive at store.add_indexed as NumPy arrays (never boxed)
+    good_emb = BgeM3Embedder()
+    good_emb._model = _GoodBackend()
+    good_subj = Subject(subject)
+    pipe_ok = IngestionPipeline(
+        subject=good_subj,
+        extractor=stub_extractor(Extraction(pages=1, chunks=chunks)),
+        embedder=good_emb,
+    )
+    seen_types: list[type] = []
+    real_add_indexed = pipe_ok.store.add_indexed
+
+    def spy_add_indexed(filename, sha256, pages, chunk_list, vectors):
+        def _observe():
+            for vec, weights in vectors:
+                seen_types.append(type(vec))
+                yield vec, weights
+
+        return real_add_indexed(filename, sha256, pages, chunk_list, _observe())
+
+    monkeypatch.setattr(pipe_ok.store, "add_indexed", spy_add_indexed)
+    [res] = pipe_ok.run([course / "notes.txt"])
+    assert res.status == Status.INDEXED
+    assert len(seen_types) == 70
+    assert all(t is np.ndarray for t in seen_types)
+    assert good_emb._users == 0
+
+    # Failure path: late failure in second batch rolls back and releases _users
+    bad_emb = BgeM3Embedder()
+    bad_emb._model = _LateFailBackend()
+    pipe_bad = IngestionPipeline(
+        subject=good_subj,
+        extractor=stub_extractor(Extraction(pages=1, chunks=chunks)),
+        embedder=bad_emb,
+    )
+    with pytest.raises(ModelOutputError):
+        pipe_bad.run([course / "readme.md"])
+    assert bad_emb._users == 0

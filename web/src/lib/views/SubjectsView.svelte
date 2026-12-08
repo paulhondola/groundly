@@ -15,6 +15,7 @@
   import MasteryRing from "../components/MasteryRing.svelte";
   import RunAction from "../components/RunAction.svelte";
   import RunStrip from "../components/RunStrip.svelte";
+  import UnavailableAgentsNotice from "../components/UnavailableAgentsNotice.svelte";
   import Orb from "../components/orb/Orb.svelte";
   import Button from "../components/ui/Button.svelte";
   import Card from "../components/ui/Card.svelte";
@@ -214,6 +215,9 @@
         >
           Indexed, no map yet
         </h2>
+        {#if !runStore.available && unmapped.some((s) => !s.error && s.can_map)}
+          <UnavailableAgentsNotice />
+        {/if}
         <ul class="grid grid-cols-1 gap-4 sm:grid-cols-[repeat(auto-fill,minmax(280px,1fr))]" role="list">
           {#each unmapped as s (s.subject)}
             {@const queuedMap = runStore.queue.find((run) => run.kind === "map" && run.subject === s.subject)}

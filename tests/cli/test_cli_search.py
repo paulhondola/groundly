@@ -162,3 +162,40 @@ def test_search_never_forms_a_tag_across_lines(retrievable_subject, monkeypatch)
 
     assert crash.exit_code == 0, crash.output
     assert "[a," in swallowed.output and "b] follows" in swallowed.output
+
+
+def test_cli_default_search_matches_vector_retriever_order_and_hides_observations(
+    retrievable_subject, monkeypatch
+):
+    from groundly.core.manifest import EMBEDDING_DIM
+    from groundly.core.paths import subject_dir
+    from groundly.core.store import SubjectStore
+    from groundly.retrieval.vector import VectorRetriever
+
+    class _DefaultEmbedder:
+        def encode(self, texts):
+            return [[1.0, 0.0] + [0.0] * (EMBEDDING_DIM - 2) for _ in texts], [
+                {1: 1.0} for _ in texts
+            ]
+
+    class _ScoringReranker:
+        def compute_score(self, pairs):
+            return [
+                3.0 if "circular wait" in t else (2.0 if "mutual" in t else 0.5) for _, t in pairs
+            ]
+
+    monkeypatch.setattr("groundly.llm.embeddings.BgeM3Embedder", _DefaultEmbedder)
+    monkeypatch.setattr("groundly.llm.rerank.BgeReranker", _ScoringReranker)
+
+    expected = VectorRetriever(
+        SubjectStore(subject_dir(retrievable_subject) / "store.db"),
+        embedder=_DefaultEmbedder(),
+        reranker=_ScoringReranker(),
+    ).retrieve("deadlock")
+
+    result = runner.invoke(app, ["search", retrievable_subject, "deadlock"])
+    assert result.exit_code == 0, result.output
+    assert "score_kind" not in result.output and "effective_pool" not in result.output
+
+    positions = [result.output.index(hit.text) for hit in expected]
+    assert positions == sorted(positions)

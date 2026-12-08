@@ -1,7 +1,9 @@
 """Tests for the neutral RunEvent IR, AgentDriver protocol, and driver-agnostic Runner."""
 
 import asyncio
+import json
 import os
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -24,7 +26,7 @@ from groundly.web.driver import (
 )
 from groundly.web.run_providers import RunError
 from groundly.web.runs import MAX_STREAM_CHARS, PhaseEvent, Runner, Steps, StreamTracker
-from groundly.web.schemas import ModelInfo, ProviderInfo, RunSelection
+from groundly.web.schemas import ModelInfo, ProviderInfo, RunSelection, RunSnapshot
 
 
 class StubHandle:
@@ -67,20 +69,48 @@ class StubHandle:
 class StubDriver:
     """In-memory AgentDriver yielding scripted RunEvents."""
 
-    id = "claude"
-    label = "Claude Code"
-
-    def __init__(self, events_fn, *, handle: StubHandle | None = None, launch_err=None) -> None:
+    def __init__(
+        self,
+        events_fn,
+        *,
+        provider_id: str = "claude",
+        label: str = "Claude Code",
+        available: bool = True,
+        reason: str | None = None,
+        supports_default_model: bool = True,
+        models: list[ModelInfo] | None = None,
+        default_model: str | None = "sonnet",
+        discover_err: RunError | None = None,
+        handle: StubHandle | None = None,
+        launch_err=None,
+    ) -> None:
+        self.id = provider_id
+        self.label = label
+        self._available = available
+        self._reason = reason
+        self._supports_default_model = supports_default_model
+        self._models = (
+            [ModelInfo(id="sonnet", label="Sonnet", efforts=["low", "medium", "high"])]
+            if models is None and discover_err is None
+            else models
+        )
+        self._default_model = default_model
+        self._discover_err = discover_err
         self.handle = handle or StubHandle(events_fn)
         self._launch_err = launch_err
         self.specs: list[RunSpec] = []
 
     def discover(self, path_env: str) -> ProviderInfo:
+        if self._discover_err is not None:
+            raise self._discover_err
         return ProviderInfo(
-            id="claude",
+            id=self.id,
             label=self.label,
-            models=[ModelInfo(id="sonnet", label="Sonnet", efforts=["low", "medium", "high"])],
-            default_model="sonnet",
+            available=self._available,
+            reason=self._reason,
+            supports_default_model=self._supports_default_model,
+            models=self._models,
+            default_model=self._default_model,
         )
 
     def launch(self, spec: RunSpec) -> StubHandle:
@@ -377,9 +407,9 @@ async def test_runner_queue_advances_and_fans_out_sse_events(tmp_path, monkeypat
             gate.wait(timeout=2.0)
             yield DeltaBlockStart("thinking")
             yield DeltaChunk("thinking", "planning")
-            yield AuditViolation("Bash", "denied")
             yield ToolStart("t1", "submit_questions", {"questions": [{}]})
             yield ToolEnd("t1", "submit_questions", {"accepted": [1], "rejected": []}, False)
+            yield AuditViolation("Bash", "denied")
             yield RunDone(summary="Stored 1 question.", error=None)
         else:
             yield ReadyEvent()
@@ -417,3 +447,551 @@ async def test_runner_queue_advances_and_fans_out_sse_events(tmp_path, monkeypat
     assert "[audit] Denied Bash" in steps
     assert "1 stored, 0 rejected" in steps
     assert runner.view()["summary"] == "Graded all answers."
+
+
+def test_runner_aborts_immediately_on_audit_violation_and_separates_isolation(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path))
+
+    # 1. Denied permission aborts immediately even if driver follows with ToolStart/RunDone.
+    def emit_denied(_spec: RunSpec, _handle: StubHandle):
+        yield ReadyEvent()
+        yield AuditViolation("Bash", "denied")
+        yield ToolStart("t1", "submit_questions", {"questions": [{}]})
+        yield ToolEnd("t1", "submit_questions", {"accepted": [1], "rejected": []}, False)
+        yield RunDone(summary="Should be ignored.", error=None)
+
+    denied_driver = StubDriver(emit_denied)
+    runner = Runner(resolver=lambda _sel: (denied_driver, ""))
+    runner.submit("write", "os", 1, lambda: "p1")
+    denied_settled = _wait_settled(runner)
+    assert denied_settled["status"] == "failed"
+    assert denied_settled["error"]["reason"] == "isolation_violation"
+    assert denied_settled["summary"] is None
+    assert denied_settled["gate_writes"] == []
+    assert denied_driver.handle.stopped is True
+    assert denied_settled["isolation_result"] == {
+        "status": "violated",
+        "denied": ["Bash"],
+        "unasked": [],
+    }
+    assert denied_settled["host_outcome"]["status"] == "aborted"
+    assert "1 stored, 0 rejected" not in denied_settled["steps"]
+
+    # 2. Unasked tool aborts immediately and records unasked separately from denied.
+    def emit_unasked(_spec: RunSpec, _handle: StubHandle):
+        yield ReadyEvent()
+        yield AuditViolation("run_command", "ran_unasked")
+        yield RunDone(summary="Finished anyway.", error=None)
+
+    unasked_driver = StubDriver(emit_unasked)
+    runner2 = Runner(resolver=lambda _sel: (unasked_driver, ""))
+    runner2.submit("grade", "os", None, lambda: "p2")
+    unasked_settled = _wait_settled(runner2)
+    assert unasked_settled["status"] == "failed"
+    assert unasked_settled["error"]["reason"] == "isolation_violation"
+    assert unasked_settled["summary"] is None
+    assert unasked_driver.handle.stopped is True
+    assert unasked_settled["isolation_result"] == {
+        "status": "violated",
+        "denied": [],
+        "unasked": ["run_command"],
+    }
+
+
+def test_runner_allocates_attempt_id_prelaunch_including_prelaunch_and_dequeue_failures(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path))
+
+    # 1. Pre-launch resolver error keeps view/recent empty yet records attempt_id.
+    def fail_resolve(_sel: RunSelection):
+        raise RunError("incompatible_host", "not qualified", 503)
+
+    runner = Runner(resolver=fail_resolve)
+    with pytest.raises(RunError) as resolve_exc:
+        runner.submit("write", "os", 1, lambda: "p")
+    assert resolve_exc.value.reason == "incompatible_host"
+    assert runner.view() is None and runner.recent_view() == []
+    attempts = runner.attempts()
+    assert len(attempts) == 1
+    assert isinstance(attempts[0]["attempt_id"], str) and attempts[0]["attempt_id"]
+    assert attempts[0]["status"] == "failed"
+    assert attempts[0]["host_outcome"]["status"] == "not_launched"
+    assert attempts[0]["host_outcome"]["reason"] == "incompatible_host"
+    assert attempts[0]["gate_writes"] == []
+
+    # 2. Pre-launch prepare failure and launch error each allocate distinct attempt_ids.
+    driver_err = StubDriver(
+        lambda _s, _h: iter(()),
+        launch_err=RunError("host_start_failed", "cannot exec", 503),
+    )
+    runner_err = Runner(resolver=lambda _sel: (driver_err, ""))
+    with pytest.raises(RunError):
+        runner_err.submit(
+            "write", "os", 1, lambda: (_ for _ in ()).throw(RunError("bad", "x", 400))
+        )
+    with pytest.raises(RunError):
+        runner_err.submit("write", "os", 1, lambda: "p")
+    err_attempts = runner_err.attempts()
+    assert len(err_attempts) == 2
+    assert err_attempts[0]["attempt_id"] != err_attempts[1]["attempt_id"]
+    assert err_attempts[0]["host_outcome"]["reason"] == "host_start_failed"
+    assert err_attempts[1]["host_outcome"]["reason"] == "bad"
+
+    # 3. Dequeue failure in _advance preserves queued attempt_id, cleans up, and starts next item.
+    gate = threading.Event()
+    calls = 0
+
+    def resolve_dequeue(sel: RunSelection):
+        nonlocal calls
+        calls += 1
+        # Call 1: item 1 submit; Call 2: item 2 submit; Call 3: item 3 submit;
+        # Call 4: item 2 dequeue -> stale/incompatible! Call 5: item 3 dequeue -> ok.
+        if calls == 4:
+            raise RunError("incompatible_host", "binary swapped while queued", 503)
+        if calls == 1:
+            return StubDriver(
+                lambda _s, _h: (
+                    yield from (ReadyEvent(), gate.wait(2.0), RunDone("done1", None))[:0]
+                )
+            ), ""
+
+        def emit_ok(_s: RunSpec, _h: StubHandle):
+            yield ReadyEvent()
+            yield RunDone("done3", None)
+
+        return StubDriver(emit_ok), ""
+
+    # Use explicit events generator for call 1 to avoid tuple slice trick.
+    def resolve_clean(_sel: RunSelection):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+
+            def emit_first(_s: RunSpec, _h: StubHandle):
+                yield ReadyEvent()
+                gate.wait(timeout=2.0)
+                yield RunDone("done1", None)
+
+            return StubDriver(emit_first), ""
+        if calls == 4:
+            raise RunError("incompatible_host", "binary swapped while queued", 503)
+
+        def emit_third(_s: RunSpec, _h: StubHandle):
+            yield ReadyEvent()
+            yield RunDone("done3", None)
+
+        return StubDriver(emit_third), ""
+
+    calls = 0
+    q_runner = Runner(resolver=resolve_clean)
+    try:
+        first = q_runner.submit("write", "os", 1, lambda: "p1")
+        second = q_runner.submit("write", "os", 2, lambda: "p2")
+        third = q_runner.submit("grade", "os", None, lambda: "p3")
+        assert len({first["attempt_id"], second["attempt_id"], third["attempt_id"]}) == 3
+        gate.set()
+        _wait_until(
+            lambda: (
+                (v := q_runner.view()) is not None
+                and v["id"] == third["id"]
+                and v["status"] == "done"
+            )
+        )
+        recent = q_runner.recent_view()
+        second_rec = next(r for r in recent if r["id"] == second["id"])
+        assert second_rec["attempt_id"] == second["attempt_id"]
+        assert second_rec["status"] == "failed"
+        assert second_rec["error"]["reason"] == "incompatible_host"
+        assert second_rec["host_outcome"]["status"] == "not_launched"
+        assert second_rec["gate_writes"] == []
+    finally:
+        q_runner.shutdown()
+
+
+def test_runner_deduplicates_gate_writes_across_outcome_file_and_acp_events(tmp_path, monkeypatch):
+    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path))
+
+    # Both outcome_file and ToolEnd report the exact same write for submit_questions,
+    # submit_tree, and review_answers: each must be counted and refreshed once.
+    def emit_questions(spec: RunSpec, _handle: StubHandle):
+        yield ReadyEvent()
+        yield ToolStart("q1", "submit_questions", {"questions": [{}]})
+        spec.outcome_file.write_text(
+            json.dumps(
+                {
+                    "execution_id": "exec-q1",
+                    "tool": "submit_questions",
+                    "is_error": False,
+                    "result": {"accepted": [{"index": 0, "id": 12}], "rejected": []},
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        yield ToolEnd(
+            "q1",
+            "submit_questions",
+            {"accepted": [{"index": 0, "id": 12}], "rejected": []},
+            False,
+        )
+        yield RunDone("Stored 1.", None)
+
+    r1 = Runner(resolver=lambda _sel: (StubDriver(emit_questions), ""))
+    r1.submit("write", "os", 1, lambda: "p")
+    s1 = _wait_settled(r1)
+    assert s1["status"] == "done"
+    assert len(s1["gate_writes"]) == 1
+    assert s1["gate_writes"][0]["tool"] == "submit_questions"
+    assert s1["gate_writes"][0]["execution_id"] == "exec-q1"
+    assert s1["gate_writes"][0]["accepted_count"] == 1
+    assert s1["steps"].count("1 stored, 0 rejected") == 1
+
+    def emit_map(spec: RunSpec, _handle: StubHandle):
+        yield ReadyEvent()
+        yield ToolStart("m1", "submit_tree", {})
+        spec.outcome_file.write_text(
+            json.dumps(
+                {
+                    "execution_id": "exec-m1",
+                    "tool": "submit_tree",
+                    "is_error": False,
+                    "result": {"accepted": True},
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        yield ToolEnd("m1", "submit_tree", {"accepted": True}, False)
+        yield RunDone("Mapped.", None)
+
+    r2 = Runner(resolver=lambda _sel: (StubDriver(emit_map), ""))
+    r2.submit("map", "os", None, lambda: "p")
+    s2 = _wait_settled(r2)
+    assert s2["status"] == "done"
+    assert s2["map_written"] is True
+    assert len(s2["gate_writes"]) == 1
+    assert s2["gate_writes"][0]["tool"] == "submit_tree"
+    assert s2["steps"].count("Topic map stored") == 1
+
+    def emit_grade(spec: RunSpec, _handle: StubHandle):
+        yield ReadyEvent()
+        yield ToolStart("g1", "review_answers", {"reviews": [{}]})
+        spec.outcome_file.write_text(
+            json.dumps(
+                {
+                    "execution_id": "exec-g1",
+                    "tool": "review_answers",
+                    "is_error": False,
+                    "result": {"recorded": [7, 8]},
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        yield ToolEnd(
+            "g1",
+            "review_answers",
+            {"recorded": [7, 8], "awaiting": [], "remaining": 0},
+            False,
+        )
+        yield RunDone("Graded 2.", None)
+
+    r3 = Runner(resolver=lambda _sel: (StubDriver(emit_grade), ""))
+    r3.submit("grade", "os", None, lambda: "p")
+    s3 = _wait_settled(r3)
+    assert s3["status"] == "done"
+    assert len(s3["gate_writes"]) == 1
+    assert s3["gate_writes"][0]["tool"] == "review_answers"
+    assert s3["gate_writes"][0]["recorded_count"] == 2
+    assert s3["steps"].count("2 verdicts recorded") == 1
+
+
+async def test_runner_stop_and_isolation_abort_race_preserve_confirmed_gate_writes(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path))
+
+    # 1. Stop immediately after accepted submit_tree in outcome_file (before ToolEnd/RunDone).
+    wrote_map = threading.Event()
+    release_map = threading.Event()
+
+    def emit_map_race(spec: RunSpec, _handle: StubHandle):
+        yield ReadyEvent()
+        yield ToolStart("m1", "submit_tree", {})
+        spec.outcome_file.write_text(
+            json.dumps(
+                {
+                    "execution_id": "exec-race-map",
+                    "tool": "submit_tree",
+                    "is_error": False,
+                    "result": {"accepted": True},
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        wrote_map.set()
+        release_map.wait(timeout=2.0)
+
+    runner = Runner(resolver=lambda _sel: (StubDriver(emit_map_race), ""))
+    snap = runner.submit("map", "os", None, lambda: "p")
+    loop = asyncio.get_running_loop()
+    _, q = runner.subscribe(loop)
+    assert q is not None
+    assert wrote_map.wait(timeout=1.0)
+    stopped = runner.stop((snap["id"], snap["started_at"]))
+    release_map.set()
+    assert stopped is not None
+    assert stopped["status"] == "stopped"
+    assert stopped["map_written"] is True
+    assert len(stopped["gate_writes"]) == 1
+    assert stopped["gate_writes"][0]["execution_id"] == "exec-race-map"
+    assert stopped["isolation_result"]["status"] == "clean"
+    assert stopped["host_outcome"]["status"] == "stopped"
+
+    frames: list[tuple[str, dict | None] | None] = []
+    while (item := await asyncio.wait_for(q.get(), timeout=2.0)) is not None:
+        frames.append(item)
+    refresh_steps = [
+        data for name, data in frames if name == "step" and data is not None and data["refresh"]
+    ]
+    assert any(s["step"] == "Topic map stored" for s in refresh_steps)
+    done_frame = next(data for name, data in frames if name == "done" and data is not None)
+    assert done_frame["status"] == "stopped" and done_frame["map_written"] is True
+
+    # 2. Isolation abort right after accepted submit_questions in outcome_file (rawOutput=None).
+    def emit_abort_race(spec: RunSpec, _handle: StubHandle):
+        yield ReadyEvent()
+        yield ToolStart("q1", "submit_questions", {"questions": [{}]})
+        spec.outcome_file.write_text(
+            json.dumps(
+                {
+                    "execution_id": "exec-race-q",
+                    "tool": "submit_questions",
+                    "is_error": False,
+                    "result": {"accepted": [{"index": 0, "id": 55}], "rejected": []},
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        yield AuditViolation("Bash", "denied")
+        yield RunDone("Ignored.", None)
+
+    runner2 = Runner(resolver=lambda _sel: (StubDriver(emit_abort_race), ""))
+    runner2.submit("write", "os", 1, lambda: "p")
+    aborted = _wait_settled(runner2)
+    assert aborted["status"] == "failed"
+    assert aborted["error"]["reason"] == "isolation_violation"
+    assert len(aborted["gate_writes"]) == 1
+    assert aborted["gate_writes"][0]["execution_id"] == "exec-race-q"
+    assert aborted["gate_writes"][0]["accepted_count"] == 1
+    assert "1 stored, 0 rejected" in aborted["steps"]
+    assert aborted["isolation_result"] == {"status": "violated", "denied": ["Bash"], "unasked": []}
+
+
+def test_runner_queue_cap_10_stale_stop_missing_terminal_and_observer_independence(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path))
+    monkeypatch.setattr(runs, "SUBSCRIBER_QUEUE_MAX", 1)
+
+    release = threading.Event()
+    started = threading.Event()
+
+    def emit_blocking(spec: RunSpec, _handle: StubHandle):
+        yield ReadyEvent()
+        started.set()
+        release.wait(timeout=2.0)
+
+    def emit_missing_terminal(_spec: RunSpec, _handle: StubHandle):
+        yield ReadyEvent()
+        # Returns cleanly (exit_code=0) without yielding RunDone.
+
+    driver_active = StubDriver(emit_blocking)
+    runner = Runner(resolver=lambda _sel: (driver_active, ""))
+    try:
+        active = runner.submit("write", "os", 100, lambda: "p")
+        assert started.wait(timeout=1.0)
+        # 10 waiting jobs accepted; 11th rejected with queue_full; duplicate rejected.
+        waiting = [
+            runner.submit("write", "os", t, lambda: "p") for t in range(1, runs.QUEUE_MAX + 1)
+        ]
+        assert len(runner.queue_view()) == runs.QUEUE_MAX
+        with pytest.raises(RunError) as full_exc:
+            runner.submit("write", "os", 99, lambda: "p")
+        assert (full_exc.value.reason, full_exc.value.status) == ("queue_full", 409)
+        with pytest.raises(RunError) as dup_exc:
+            runner.submit("write", "os", 1, lambda: "p")
+        assert (dup_exc.value.reason, dup_exc.value.status) == ("already_queued", 409)
+
+        # Removal attempts: succeeds once for waiting id, false on repeat / active / unknown.
+        assert runner.remove(waiting[-1]["id"]) is True
+        assert runner.remove(waiting[-1]["id"]) is False
+        assert runner.remove(active["id"]) is False
+        assert runner.remove(99999) is False
+
+        # Stale Stop with mismatched id or timestamp does nothing.
+        assert runner.stop((active["id"], "1999-01-01T00:00:00+00:00")) is None
+        assert runner.stop((active["id"] + 500, active["started_at"])) is None
+        assert runner.view()["status"] == "running"
+    finally:
+        release.set()
+        runner.shutdown()
+
+    # Missing terminal event with exit_code=0 settles failed(host_exit) even without observers.
+    missing_handle = StubHandle(emit_missing_terminal, exit_code=0)
+    missing_driver = StubDriver(emit_missing_terminal, handle=missing_handle)
+    runner_m = Runner(resolver=lambda _sel: (missing_driver, ""))
+    runner_m.submit("grade", "os", None, lambda: "p")
+    settled_m = _wait_settled(runner_m)
+    assert settled_m["status"] == "failed"
+    assert settled_m["error"]["reason"] == "host_exit"
+    assert settled_m["host_outcome"]["reason"] == "host_exit"
+
+
+def test_fourth_fixture_driver_discovery_queue_and_snapshot_schema(tmp_path, monkeypatch):
+    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    gate = threading.Event()
+
+    def emit_active(spec: RunSpec, _handle: StubHandle):
+        yield ReadyEvent()
+        gate.wait(timeout=2.0)
+        yield ToolStart("t1", "submit_tree", {})
+        yield ToolEnd("t1", "submit_tree", {"accepted": True}, False)
+        yield RunDone("Mapped with first.", None)
+
+    def emit_queued(_spec: RunSpec, _handle: StubHandle):
+        yield ReadyEvent()
+        yield RunDone("Wrote with fourth.", None)
+
+    fourth = StubDriver(
+        emit_queued,
+        provider_id="fourth-fixture",
+        label="Fourth Fixture",
+        supports_default_model=False,
+        models=[ModelInfo(id="f-model", label="F Model", efforts=["low", "high"])],
+        default_model="f-model",
+    )
+    offline = StubDriver(
+        lambda _s, _h: iter(()),
+        provider_id="codex",
+        label="Codex",
+        discover_err=RunError("no_host", "codex missing", 503),
+    )
+    claude_no_catalog = StubDriver(
+        emit_active,
+        provider_id="claude",
+        label="Claude Code",
+        supports_default_model=True,
+        models=None,
+        default_model=None,
+    )
+    # Hack: StubDriver defaults models to [sonnet] when models=None; override to test missing catalog.
+    claude_no_catalog._models = None
+
+    monkeypatch.setattr(run_providers, "DRIVERS", (fourth, offline, claude_no_catalog))
+    monkeypatch.setattr(run_providers.shell_path, "agent_path", lambda refresh=False: "")
+
+    discovered, reason = run_providers.discover_providers()
+    assert reason is None
+    assert [p.id for p in discovered] == ["fourth-fixture", "codex", "claude"]
+    assert [(p.available, p.reason, p.supports_default_model) for p in discovered] == [
+        (True, None, False),
+        (False, "no_host", False),
+        (True, None, True),
+    ]
+
+    # Explicit supports_default_model=False refuses model=None even when default_model is populated.
+    with pytest.raises(RunError) as no_default_err:
+        run_providers.resolve_driver(RunSelection(provider="fourth-fixture", model=None))
+    assert (no_default_err.value.reason, no_default_err.value.status) == (
+        "invalid_selection",
+        400,
+    )
+
+    # Missing catalog accepts model=None, effort=None when supports_default_model=True, rejects explicit model.
+    drv, _ = run_providers.resolve_driver(RunSelection(provider="claude", model=None))
+    assert drv.id == "claude"
+    with pytest.raises(RunError) as missing_cat_err:
+        run_providers.resolve_driver(RunSelection(provider="claude", model="sonnet"))
+    assert (missing_cat_err.value.reason, missing_cat_err.value.status) == (
+        "catalog_unavailable",
+        503,
+    )
+
+    runner = Runner()
+    try:
+        # Omitted selection falls back to first registered driver (fourth-fixture), which requires explicit model;
+        # verify explicit fourth-fixture + queued omitted fallback with claude-first registry!
+        monkeypatch.setattr(run_providers, "DRIVERS", (claude_no_catalog, fourth, offline))
+        active = runner.submit("map", "os", None, lambda: "map")
+        queued = runner.submit(
+            "write",
+            "os",
+            1,
+            lambda: "write",
+            selection=RunSelection(provider="fourth-fixture", model="f-model", effort="high"),
+        )
+        assert active["selection"]["provider"] == "claude"
+        assert queued["selection"]["provider"] == "fourth-fixture"
+        assert RunSnapshot.model_validate(active).attempt_id == active["attempt_id"]
+        assert RunSnapshot.model_validate(queued).isolation_result.status == "pending"
+        gate.set()
+        _wait_until(
+            lambda: (
+                (v := runner.view()) is not None
+                and v["id"] == queued["id"]
+                and v["status"] != "running"
+            )
+        )
+        settled_second = runner.view()
+        assert settled_second is not None
+        snap = RunSnapshot.model_validate(settled_second)
+        assert snap.attempt_id == queued["attempt_id"]
+        assert snap.host_outcome is not None and snap.host_outcome.status == "completed"
+        assert snap.isolation_result.status == "clean"
+        assert snap.gate_writes == []
+        recent_first = runner.recent_view()[1]
+        first_snap = RunSnapshot.model_validate(recent_first)
+        assert first_snap.attempt_id == active["attempt_id"]
+        assert len(first_snap.gate_writes) == 1
+        assert first_snap.gate_writes[0].tool == "submit_tree"
+    finally:
+        gate.set()
+        runner.shutdown()
+
+
+def test_runner_post_spawn_incompatible_host_sets_isolation_result_failed(tmp_path, monkeypatch):
+    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path))
+
+    def emit_incompatible(_spec: RunSpec, _handle: StubHandle):
+        yield ReadyEvent()
+        yield RunDone(
+            summary="ignored summary",
+            error=("incompatible_host", "unsupported ACP protocol version"),
+        )
+
+    runner = Runner(resolver=lambda _sel: (StubDriver(emit_incompatible), ""))
+    runner.submit("grade", "os", None, lambda: "p")
+    settled = _wait_settled(runner)
+    assert settled["status"] == "failed"
+    assert settled["summary"] is None
+    assert settled["error"] == {
+        "reason": "incompatible_host",
+        "detail": "unsupported ACP protocol version",
+    }
+    assert settled["host_outcome"] == {
+        "status": "failed",
+        "reason": "incompatible_host",
+        "detail": "unsupported ACP protocol version",
+    }
+    assert settled["isolation_result"] == {"status": "failed", "denied": [], "unasked": []}
+    assert RunSnapshot.model_validate(settled).isolation_result.status == "failed"
+    attempts = runner.attempts()
+    assert len(attempts) == 1
+    assert attempts[0]["isolation_result"]["status"] == "failed"

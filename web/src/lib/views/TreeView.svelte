@@ -19,6 +19,7 @@
   import RunAction from "../components/RunAction.svelte";
   import RunStrip from "../components/RunStrip.svelte";
   import ShareCard from "../components/ShareCard.svelte";
+  import UnavailableAgentsNotice from "../components/UnavailableAgentsNotice.svelte";
   import { cn } from "../components/ui/utils";
   import { runStore } from "../run.svelte";
   import { dateTime } from "../time";
@@ -454,6 +455,7 @@
               <div class="notice space-y-2 rounded-xl border border-border bg-well p-4 text-[13px] text-muted-foreground">
                 <p>Say to your agent:</p>
                 <CopyField text={writePrompt(selectedTopic.title, subject)} label="Copy prompt" />
+                <UnavailableAgentsNotice open class="pt-1" />
               </div>
             {/if}
 

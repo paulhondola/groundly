@@ -9,15 +9,17 @@ except the final summary shown as text.
 
 import asyncio
 import contextlib
+import json
 import os
 import tempfile
 import threading
+import uuid
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from groundly.agents.quiz import MASTERY_WINDOW
 from groundly.core.paths import groundly_home
@@ -36,7 +38,7 @@ from groundly.web.driver import (
     ToolEnd,
     ToolStart,
 )
-from groundly.web.run_flows import _skill_path, flow_tools
+from groundly.web.run_flows import GATE_TOOLS, _skill_path, flow_tools
 from groundly.web.run_providers import RunError
 from groundly.web.schemas import RunSelection
 
@@ -51,7 +53,6 @@ SSE_KEEPALIVE_S = 15.0
 QUEUE_MAX = 10  # waiting items; the one working is not counted
 RECENT_MAX = 10
 _STDERR_TAIL = 500
-_DEFAULT_SELECTION = RunSelection(provider="claude")
 
 RunKind = Literal["write", "grade", "map"]
 Resolver = Callable[[RunSelection], tuple[AgentDriver, str]]
@@ -282,19 +283,50 @@ _Subscriber = tuple[
 ]
 
 
-def _copy(run: dict) -> dict:
-    error = run["error"]
+def _new_isolation_result() -> dict[str, Any]:
+    return {"status": "pending", "denied": [], "unasked": []}
+
+
+def _copy_isolation_result(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return _new_isolation_result()
     return {
+        "status": value.get("status", "pending"),
+        "denied": list(value.get("denied", ())),
+        "unasked": list(value.get("unasked", ())),
+    }
+
+
+def _copy(run: dict) -> dict:
+    error = run.get("error")
+    host_outcome = run.get("host_outcome")
+    out = {
         **run,
         "selection": dict(run["selection"]),
         "steps": list(run["steps"]),
         "error": error and dict(error),
     }
+    if "host_outcome" in run:
+        out["host_outcome"] = dict(host_outcome) if isinstance(host_outcome, dict) else host_outcome
+    if "isolation_result" in run:
+        out["isolation_result"] = _copy_isolation_result(run["isolation_result"])
+    if "gate_writes" in run:
+        out["gate_writes"] = [dict(w) for w in run["gate_writes"]]
+    return out
 
 
-def _new_run(run_id: int, kind: str, subject: str, topic_id: int | None, selection: dict) -> dict:
+def _new_run(
+    run_id: int,
+    kind: str,
+    subject: str,
+    topic_id: int | None,
+    selection: dict,
+    *,
+    attempt_id: str | None = None,
+) -> dict:
     return {
         "id": run_id,
+        "attempt_id": attempt_id or uuid.uuid4().hex,
         "kind": kind,
         "subject": subject,
         "topic_id": topic_id,
@@ -308,8 +340,227 @@ def _new_run(run_id: int, kind: str, subject: str, topic_id: int | None, selecti
         "steps": [],
         "summary": None,
         "error": None,
+        "host_outcome": None,
+        "isolation_result": _new_isolation_result(),
+        "gate_writes": [],
         "started_at": datetime.now(UTC).isoformat(timespec="microseconds"),
     }
+
+
+def _host_outcome_for(status: str, error: tuple[str, str] | None) -> dict[str, Any]:
+    if status == "done":
+        return {"status": "completed", "reason": None, "detail": None}
+    if status == "stopped":
+        return {"status": "stopped", "reason": "stopped", "detail": None}
+    if error is not None:
+        reason, detail = error
+        if reason == "timeout":
+            return {"status": "timeout", "reason": reason, "detail": detail}
+        if reason == "isolation_violation":
+            return {"status": "aborted", "reason": reason, "detail": detail}
+        return {"status": "failed", "reason": reason, "detail": detail}
+    return {"status": status, "reason": None, "detail": None}
+
+
+def _unwrap_gate_result(data: Any) -> dict[str, Any] | None:
+    if isinstance(data, dict) and isinstance(data.get("result"), dict):
+        return data["result"]
+    return data if isinstance(data, dict) else None
+
+
+def _canonical_gate_payload(
+    tool: str, data: dict[str, Any]
+) -> tuple[str, dict[str, Any] | None, bool]:
+    if tool == "submit_tree":
+        if data.get("accepted") is True:
+            return "submit_tree:accepted", {"tool": "submit_tree", "accepted": True}, True
+        rejections = data.get("rejections")
+        conflict = isinstance(rejections, list) and any(
+            isinstance(item, dict) and item.get("reason") == "map_already_exists"
+            for item in rejections
+        )
+        key = (
+            "submit_tree:map_already_exists"
+            if conflict
+            else json.dumps(data, sort_keys=True, default=str)
+        )
+        return key, None, False
+    if tool == "submit_questions":
+        accepted = data.get("accepted") if isinstance(data.get("accepted"), list) else []
+        rejected = data.get("rejected") if isinstance(data.get("rejected"), list) else []
+        key = json.dumps({"accepted": accepted, "rejected": rejected}, sort_keys=True, default=str)
+        entry = (
+            {
+                "tool": "submit_questions",
+                "accepted_count": len(accepted),
+                "rejected_count": len(rejected),
+                "accepted": list(accepted),
+            }
+            if accepted
+            else None
+        )
+        return key, entry, False
+    if tool == "review_answers":
+        if "recorded" not in data:
+            return "review_answers:read", None, False
+        recorded = data.get("recorded") if isinstance(data.get("recorded"), list) else []
+        key = json.dumps({"recorded": recorded}, sort_keys=True, default=str)
+        entry = (
+            {
+                "tool": "review_answers",
+                "recorded_count": len(recorded),
+                "recorded": list(recorded),
+            }
+            if recorded
+            else None
+        )
+        return key, entry, False
+    return json.dumps(data, sort_keys=True, default=str), None, False
+
+
+def _pop_write_match(
+    entries: list[tuple[str, str, dict[str, Any]]],
+    tool: str,
+    key: str,
+    *,
+    execution_id: str | None = None,
+) -> dict[str, Any] | None:
+    if execution_id is not None:
+        for idx, (_, _, entry) in enumerate(entries):
+            if entry.get("execution_id") == execution_id:
+                return entries.pop(idx)[2]
+    for idx, (e_tool, e_key, _) in enumerate(entries):
+        if e_tool == tool and e_key == key:
+            return entries.pop(idx)[2]
+    return None
+
+
+def _pop_nonwrite_match(entries: list[tuple[str, str]], tool: str, key: str) -> bool:
+    for idx, (e_tool, e_key) in enumerate(entries):
+        if e_tool == tool and e_key == key:
+            entries.pop(idx)
+            return True
+    return False
+
+
+class _RunOutcomeTracker:
+    """Reconcile authoritative outcome_file gate writes with ACP ToolEnd events once per write."""
+
+    def __init__(self, outcome_file: Path, steps: Steps) -> None:
+        self.outcome_file = outcome_file
+        self.steps = steps
+        self.offset = 0
+        self.line_idx = 0
+        self.seen_exec_ids: set[str] = set()
+        self.seen_acp_calls: set[str] = set()
+        self.gate_writes: list[dict[str, Any]] = []
+        self.unmatched_file_writes: list[tuple[str, str, dict[str, Any]]] = []
+        self.unmatched_acp_writes: list[tuple[str, str, dict[str, Any]]] = []
+        self.unmatched_file_nonwrites: list[tuple[str, str]] = []
+        self.unmatched_acp_nonwrites: list[tuple[str, str]] = []
+
+    def sync_run(self, run: dict) -> None:
+        run["map_written"] = self.steps.map_written
+        run["gate_writes"] = [dict(w) for w in self.gate_writes]
+
+    def drain_outcome_file(self) -> list[tuple[str, bool]]:
+        try:
+            with self.outcome_file.open("rb") as fh:
+                fh.seek(self.offset)
+                chunk = fh.read()
+        except OSError:
+            return []
+        last_nl = chunk.rfind(b"\n")
+        if last_nl < 0:
+            return []
+        self.offset += last_nl + 1
+        steps_out: list[tuple[str, bool]] = []
+        for raw_line in chunk[:last_nl].decode("utf-8", errors="replace").splitlines():
+            stripped = raw_line.strip()
+            if not stripped:
+                continue
+            try:
+                row = json.loads(stripped)
+            except ValueError:
+                continue
+            if not isinstance(row, dict):
+                continue
+            self.line_idx += 1
+            raw_eid = row.get("execution_id")
+            exec_id = raw_eid if isinstance(raw_eid, str) and raw_eid else None
+            dedup_key = exec_id or f"line:{self.line_idx}"
+            if dedup_key in self.seen_exec_ids:
+                continue
+            self.seen_exec_ids.add(dedup_key)
+
+            tool = row.get("tool")
+            is_error = bool(row.get("is_error", False))
+            if is_error or not isinstance(tool, str) or tool not in GATE_TOOLS:
+                continue
+            data = _unwrap_gate_result(row.get("result"))
+            if data is None:
+                continue
+            key, entry_tpl, is_map = _canonical_gate_payload(tool, data)
+            if entry_tpl is not None:
+                matched = _pop_write_match(
+                    self.unmatched_acp_writes, tool, key, execution_id=exec_id
+                )
+                if matched is not None:
+                    if exec_id is not None and matched.get("execution_id") is None:
+                        matched["execution_id"] = exec_id
+                    continue
+                if is_map and any(w["tool"] == "submit_tree" for w in self.gate_writes):
+                    continue
+                entry = {"execution_id": exec_id, "call_id": None, **entry_tpl}
+                self.gate_writes.append(entry)
+                self.unmatched_file_writes.append((tool, key, entry))
+                steps_out.extend(self.steps.feed(ToolEnd("", tool, data, False)))
+            else:
+                if tool == "review_answers" and "recorded" not in data:
+                    continue
+                if _pop_nonwrite_match(self.unmatched_acp_nonwrites, tool, key):
+                    continue
+                self.unmatched_file_nonwrites.append((tool, key))
+                steps_out.extend(self.steps.feed(ToolEnd("", tool, data, False)))
+        return steps_out
+
+    def record_acp_tool_end(self, event: ToolEnd) -> list[tuple[str, bool]]:
+        out = self.drain_outcome_file()
+        if event.call_id in self.seen_acp_calls:
+            return out
+        self.seen_acp_calls.add(event.call_id)
+        name = self.steps._names.get(event.call_id) or event.name.removeprefix("mcp__groundly__")
+        if event.is_error or event.output is None or name not in GATE_TOOLS:
+            out.extend(self.steps.feed(event))
+            return out
+        data = _unwrap_gate_result(event.output)
+        if data is None:
+            out.extend(self.steps.feed(event))
+            return out
+        raw_eid = event.output.get("execution_id") if isinstance(event.output, dict) else None
+        exec_id = raw_eid if isinstance(raw_eid, str) and raw_eid else None
+        key, entry_tpl, is_map = _canonical_gate_payload(name, data)
+        if entry_tpl is not None:
+            matched = _pop_write_match(self.unmatched_file_writes, name, key, execution_id=exec_id)
+            if matched is not None:
+                if exec_id is not None and matched.get("execution_id") == exec_id:
+                    matched["call_id"] = event.call_id
+                return out
+            if is_map and any(w["tool"] == "submit_tree" for w in self.gate_writes):
+                return out
+            entry = {"execution_id": exec_id, "call_id": event.call_id, **entry_tpl}
+            self.gate_writes.append(entry)
+            self.unmatched_acp_writes.append((name, key, entry))
+            out.extend(self.steps.feed(event))
+            return out
+        if name == "review_answers" and "recorded" not in data:
+            out.extend(self.steps.feed(event))
+            return out
+        if _pop_nonwrite_match(self.unmatched_file_nonwrites, name, key):
+            return out
+        self.unmatched_acp_nonwrites.append((name, key))
+        out.extend(self.steps.feed(event))
+        return out
 
 
 class Runner:
@@ -328,10 +579,35 @@ class Runner:
         # The item taken off the front whose re-check runs outside the lock; it holds the line.
         self._starting: dict | None = None
         self._recent: deque[dict] = deque(maxlen=RECENT_MAX)  # settled snapshots, newest first
+        self._attempts: deque[dict] = deque(maxlen=100)  # all attempts incl. pre-launch failures
+        self._outcome_trackers: dict[int, _RunOutcomeTracker] = {}
+        self._pending_attempt_id: str | None = None
         self._closed = False
         self._subscribers: set[_Subscriber] = set()
         self._pending_delta: tuple[str, str, bool] | None = None
         self._delta_timer: threading.Timer | None = None
+
+    def attempts(self) -> list[dict]:
+        """Return recent attempt settlement records (newest first), including pre-launch failures."""
+        with self._lock:
+            return [_copy(entry) for entry in self._attempts]
+
+    def attempt(self, attempt_id: str) -> dict | None:
+        """Look up one attempt record by its allocated attempt_id."""
+        with self._lock:
+            for entry in self._attempts:
+                if entry.get("attempt_id") == attempt_id:
+                    return _copy(entry)
+            return None
+
+    def _upsert_attempt_locked(self, record: dict) -> None:
+        aid = record.get("attempt_id")
+        snap = _copy(record)
+        for idx, existing in enumerate(self._attempts):
+            if existing.get("attempt_id") == aid:
+                self._attempts[idx] = snap
+                return
+        self._attempts.appendleft(snap)
 
     def _resolve(self, selection: RunSelection) -> tuple[AgentDriver, str]:
         if self._resolver is None:
@@ -568,6 +844,15 @@ class Runner:
                 {"id": run["id"], "step": step_text, "refresh": refresh},
             )
 
+    def _sync_outcome_locked(self, run: dict) -> None:
+        tracker = self._outcome_trackers.get(id(run))
+        if tracker is None:
+            return
+        step_items = tracker.drain_outcome_file()
+        tracker.sync_run(run)
+        if step_items:
+            self._apply_steps_locked(run, step_items)
+
     def _settle_locked(
         self,
         run: dict,
@@ -575,20 +860,32 @@ class Runner:
         *,
         error: tuple[str, str] | None = None,
         summary: str | None = None,
+        host_outcome: dict[str, Any] | None = None,
     ) -> bool:
-        """Atomically settle ``run`` once, flush buffered deltas, record it in recent and emit
+        """Atomically settle ``run`` once, preserve confirmed writes, record recent and emit
         done; the stream ends only if nothing waits."""
         if self._run is not run or run["status"] != "running":
             return False
+        self._sync_outcome_locked(run)
         self._flush_deltas_locked(run)
         if summary is not None:
             run["summary"] = summary
         run["status"] = status
         run["error"] = error and {"reason": error[0], "detail": error[1]}
+        if "host_outcome" in run:
+            run["host_outcome"] = host_outcome or _host_outcome_for(status, error)
+        if isinstance(run.get("isolation_result"), dict) and (
+            run["isolation_result"].get("status") == "pending"
+        ):
+            run["isolation_result"]["status"] = (
+                "failed" if error is not None and error[0] == "incompatible_host" else "clean"
+            )
         _clear_live(run)
         snapshot = _copy(run)
         # Recorded first, so an overflow resync sent with `done` already lists this run.
         self._recent.appendleft({**snapshot, "steps": []})
+        if "attempt_id" in snapshot:
+            self._upsert_attempt_locked(snapshot)
         self._publish_locked("done", snapshot, snapshot_fallback=snapshot)
         self._close_stream_if_idle_locked()
         return True
@@ -600,39 +897,106 @@ class Runner:
         topic_id: int | None,
         prepare: Callable[[], str],
         *,
-        selection: RunSelection = _DEFAULT_SELECTION,
+        selection: RunSelection | None = None,
     ) -> dict:
         """Start the run now if nothing works or waits, else queue it. `prepare` runs the
         route's checks and builds the prompt; it runs at click and again when a queued item
         reaches the front, so a doomed click is refused straight away."""
-        # Outside the lock: resolving the driver can inspect PATH or probe a CLI.
-        driver, path_env = self._resolve(selection)
-        prompt = prepare()
-        with self._lock:
-            # A click that was still checking when the page shut down must leave no process behind.
-            if self._closed:
-                raise RunError("page_closing", "the page is shutting down", 503)
-            # Check handle liveness too: after settling, the subprocess may still be exiting.
-            if not self._live_locked() and self._starting is None and not self._queue:
-                snapshot = self._spawn_locked(
-                    self._next_id, kind, subject, topic_id, prompt, driver, selection, path_env
+        attempt_id = uuid.uuid4().hex
+        resolved_selection = (
+            selection if selection is not None else run_providers.default_selection()
+        )
+        selection_dump = (
+            resolved_selection.model_dump()
+            if resolved_selection is not None
+            else {"provider": None, "model": None, "effort": None}
+        )
+        try:
+            if resolved_selection is None:
+                raise RunError("provider_unavailable", "no agent provider is available", 503)
+            # Outside the lock: resolving the driver can inspect PATH or probe a CLI.
+            driver, path_env = self._resolve(resolved_selection)
+            prompt = prepare()
+            with self._lock:
+                # A click still checking when the page shut down must leave no process behind.
+                if self._closed:
+                    raise RunError("page_closing", "the page is shutting down", 503)
+                # Check handle liveness too: after settling, the subprocess may still be exiting.
+                if not self._live_locked() and self._starting is None and not self._queue:
+                    self._pending_attempt_id = attempt_id
+                    try:
+                        snapshot = self._spawn_locked(
+                            self._next_id,
+                            kind,
+                            subject,
+                            topic_id,
+                            prompt,
+                            driver,
+                            resolved_selection,
+                            path_env,
+                        )
+                    finally:
+                        self._pending_attempt_id = None
+                    self._next_id += 1
+                    return snapshot
+                key = (kind, subject, topic_id)
+                waiting = self._waiting_locked()
+                claimed = [item["run"] for item in waiting]
+                if self._run is not None and self._run["status"] == "running":
+                    claimed.append(self._run)
+                if any((r["kind"], r["subject"], r["topic_id"]) == key for r in claimed):
+                    raise RunError(
+                        "already_queued", "this chore is already working or waiting", 409
+                    )
+                if len(waiting) >= QUEUE_MAX:
+                    raise RunError("queue_full", f"{QUEUE_MAX} runs are already waiting", 409)
+                run = _new_run(
+                    self._next_id,
+                    kind,
+                    subject,
+                    topic_id,
+                    selection_dump,
+                    attempt_id=attempt_id,
                 )
                 self._next_id += 1
-                return snapshot
-            key = (kind, subject, topic_id)
-            waiting = self._waiting_locked()
-            claimed = [item["run"] for item in waiting]
-            if self._run is not None and self._run["status"] == "running":
-                claimed.append(self._run)
-            if any((r["kind"], r["subject"], r["topic_id"]) == key for r in claimed):
-                raise RunError("already_queued", "this chore is already working or waiting", 409)
-            if len(waiting) >= QUEUE_MAX:
-                raise RunError("queue_full", f"{QUEUE_MAX} runs are already waiting", 409)
-            run = _new_run(self._next_id, kind, subject, topic_id, selection.model_dump())
-            self._next_id += 1
-            self._queue.append({"run": run, "prepare": prepare, "selection": selection})
-            self._publish_queue_locked()
-            return _copy(run)
+                self._queue.append(
+                    {"run": run, "prepare": prepare, "selection": resolved_selection}
+                )
+                self._upsert_attempt_locked(run)
+                self._publish_queue_locked()
+                return _copy(run)
+        except Exception as exc:
+            fault = (
+                exc
+                if isinstance(exc, RunError)
+                else RunError("start_failed", "the run could not start", 500)
+            )
+            failed_attempt = {
+                **_new_run(
+                    0,
+                    kind,
+                    subject,
+                    topic_id,
+                    selection_dump,
+                    attempt_id=attempt_id,
+                ),
+                "id": None,
+                "status": "failed",
+                "error": {"reason": fault.reason, "detail": fault.detail},
+                "host_outcome": {
+                    "status": "not_launched",
+                    "reason": fault.reason,
+                    "detail": fault.detail,
+                },
+                "isolation_result": {
+                    "status": "failed" if fault.reason == "incompatible_host" else "not_launched",
+                    "denied": [],
+                    "unasked": [],
+                },
+            }
+            with self._lock:
+                self._upsert_attempt_locked(failed_attempt)
+            raise
 
     def remove(self, run_id: int) -> bool:
         """Take a waiting item off the queue; the working run is ended with `stop` instead."""
@@ -697,7 +1061,26 @@ class Runner:
                         else RunError("start_failed", "the run could not start", 500)
                     )
                     error = {"reason": fault.reason, "detail": fault.detail}
-                    self._recent.appendleft({**run, "status": "failed", "error": error})
+                    failed_run = {
+                        **run,
+                        "status": "failed",
+                        "error": error,
+                        "host_outcome": {
+                            "status": "not_launched",
+                            "reason": fault.reason,
+                            "detail": fault.detail,
+                        },
+                        "isolation_result": {
+                            "status": (
+                                "failed" if fault.reason == "incompatible_host" else "not_launched"
+                            ),
+                            "denied": [],
+                            "unasked": [],
+                        },
+                        "gate_writes": [],
+                    }
+                    self._recent.appendleft(failed_run)
+                    self._upsert_attempt_locked(failed_run)
                     self._starting = None
                     self._publish_queue_locked()
                     self._close_stream_if_idle_locked()
@@ -722,6 +1105,12 @@ class Runner:
 
         A start that fails removes the temporary outcome file, raises RunError, and records nothing.
         """
+        effective_attempt_id = (
+            self._pending_attempt_id
+            or (self._starting["run"]["attempt_id"] if self._starting is not None else None)
+            or uuid.uuid4().hex
+        )
+        self._pending_attempt_id = None
         run_dir = groundly_home() / ".host-run"
         run_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(
@@ -755,13 +1144,24 @@ class Runner:
                 outcome_file.unlink(missing_ok=True)
             raise
         run = {
-            **_new_run(run_id, kind, subject, topic_id, selection.model_dump()),
+            **_new_run(
+                run_id,
+                kind,
+                subject,
+                topic_id,
+                selection.model_dump(),
+                attempt_id=effective_attempt_id,
+            ),
             "status": "running",
             "phase": "starting",
         }
+        steps = Steps()
+        tracker = _RunOutcomeTracker(outcome_file, steps)
         self._cancel_delta_timer_locked()
         self._pending_delta = None
         self._run, self._handle = run, handle
+        self._outcome_trackers[id(run)] = tracker
+        self._upsert_attempt_locked(run)
         timer = threading.Timer(
             RUN_TIMEOUT_S,
             self._end,
@@ -777,11 +1177,12 @@ class Runner:
         try:
             threading.Thread(
                 target=self._read,
-                args=(handle, run, timer, driver.label, outcome_file),
+                args=(handle, run, timer, driver.label, outcome_file, steps, tracker),
                 daemon=True,
             ).start()
         except BaseException:
             timer.cancel()
+            self._outcome_trackers.pop(id(run), None)
             self._run, self._handle = None, None
             with contextlib.suppress(Exception):
                 handle.stop()
@@ -796,10 +1197,12 @@ class Runner:
         run: dict,
         status: str,
         error: tuple[str, str] | None = None,
+        *,
+        host_outcome: dict[str, Any] | None = None,
     ) -> None:
         """Settle a running run (first settlement wins), then stop its handle."""
         with self._lock:
-            self._settle_locked(run, status, error=error)
+            self._settle_locked(run, status, error=error, host_outcome=host_outcome)
         handle.stop()
 
     def _read(
@@ -809,8 +1212,9 @@ class Runner:
         timer: threading.Timer,
         label: str,
         outcome_file: Path,
+        steps: Steps,
+        outcome_tracker: _RunOutcomeTracker,
     ) -> None:
-        steps = Steps()
         tracker = StreamTracker()
         try:
             for event in handle.events():
@@ -818,45 +1222,79 @@ class Runner:
                     if self._run is not run or run["status"] != "running":
                         continue
                 try:
-                    step_items = steps.feed(event)
-                    tracker_events = tracker.feed(event)
-                    if isinstance(event, RunDone):
-                        summary = (
-                            event.summary[:MAX_SUMMARY_CHARS] if event.summary is not None else None
+                    if isinstance(event, AuditViolation):
+                        step_items = steps.feed(event)
+                        detail = (
+                            f"Denied non-Groundly tool {event.tool}"
+                            if event.action == "denied"
+                            else f"Unasked non-Groundly tool {event.tool}"
                         )
-                        error = event.error
-                        if error is not None:
-                            summary = None
-                        elif run["kind"] == "map" and not steps.map_written:
-                            error = (
-                                ("map_already_exists", "This subject already has a map.")
-                                if steps.map_conflict
-                                else (
-                                    "no_map_written",
-                                    "The agent ended without storing a topic map.",
-                                )
-                            )
-                            summary = None
-                        with contextlib.suppress(OSError):
-                            outcome_file.unlink(missing_ok=True)
                         with self._lock:
                             if self._run is run and run["status"] == "running":
-                                self._apply_tracker_events_locked(run, tracker_events)
+                                iso = run.setdefault("isolation_result", _new_isolation_result())
+                                bucket = "denied" if event.action == "denied" else "unasked"
+                                iso[bucket].append(event.tool)
+                                iso["status"] = "violated"
                                 self._apply_steps_locked(run, step_items)
+                        self._end(
+                            handle,
+                            run,
+                            "failed",
+                            ("isolation_violation", detail),
+                            host_outcome={
+                                "status": "aborted",
+                                "reason": "isolation_violation",
+                                "detail": detail,
+                            },
+                        )
+                        break
+
+                    if isinstance(event, RunDone):
+                        tracker_events = tracker.feed(event)
+                        with self._lock:
+                            if self._run is run and run["status"] == "running":
+                                pre_steps = outcome_tracker.drain_outcome_file()
+                                outcome_tracker.sync_run(run)
+                                self._apply_tracker_events_locked(run, tracker_events)
+                                self._apply_steps_locked(run, pre_steps)
+                                summary = (
+                                    event.summary[:MAX_SUMMARY_CHARS]
+                                    if event.summary is not None
+                                    else None
+                                )
+                                error = event.error
+                                if error is not None:
+                                    summary = None
+                                elif run["kind"] == "map" and not steps.map_written:
+                                    error = (
+                                        ("map_already_exists", "This subject already has a map.")
+                                        if steps.map_conflict
+                                        else (
+                                            "no_map_written",
+                                            "The agent ended without storing a topic map.",
+                                        )
+                                    )
+                                    summary = None
                                 self._settle_locked(
                                     run,
                                     "failed" if error else "done",
                                     error=error,
                                     summary=summary,
                                 )
+                        with contextlib.suppress(OSError):
+                            outcome_file.unlink(missing_ok=True)
                         continue
+
+                    tracker_events = tracker.feed(event)
                     with self._lock:
                         if self._run is run and run["status"] == "running":
                             if isinstance(event, ToolEnd):
-                                run["map_written"] = steps.map_written
+                                step_items = outcome_tracker.record_acp_tool_end(event)
+                                outcome_tracker.sync_run(run)
                                 self._apply_steps_locked(run, step_items)
                                 self._apply_tracker_events_locked(run, tracker_events)
                             else:
+                                step_items = steps.feed(event)
                                 self._apply_tracker_events_locked(run, tracker_events)
                                 self._apply_steps_locked(run, step_items)
                 except Exception as e:  # noqa: BLE001 - unreadable driver event fails the run
@@ -884,14 +1322,25 @@ class Runner:
             with self._lock:
                 if self._run is run and run["status"] == "running":
                     detail = f"{label} exited with code {code}" + (f": {tail}" if tail else "")
-                    self._settle_locked(run, "failed", error=("host_exit", detail))
+                    self._settle_locked(
+                        run,
+                        "failed",
+                        error=("host_exit", detail),
+                        host_outcome={
+                            "status": "missing_terminal",
+                            "reason": "host_exit",
+                            "detail": detail,
+                            "exit_code": code,
+                        },
+                    )
         finally:
             timer.cancel()
-            with contextlib.suppress(OSError):
-                outcome_file.unlink(missing_ok=True)
             with self._lock:
+                self._outcome_trackers.pop(id(run), None)
                 if self._handle is handle:
                     self._handle = None
+            with contextlib.suppress(OSError):
+                outcome_file.unlink(missing_ok=True)
             self._advance()  # a broken tail never stalls the queue
 
     def stop(self, expected: tuple[int, str] | None = None) -> dict | None:

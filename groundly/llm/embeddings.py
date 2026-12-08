@@ -5,16 +5,20 @@ The pin is the interchange contract: the same pin means shared vectors transfer 
 """
 
 import gc
+import math
 import os
 import sys
 import threading
 import time
 import weakref
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any, Literal, overload
 
-from groundly.core.manifest import EMBEDDING_MODEL, HF_REVISION
+import numpy as np
+
+from groundly.core.manifest import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
 from groundly.llm.convert import ensure_converted
 from groundly.llm.mlx_xlmr import MlxBgeM3, mlx_available
 
@@ -28,6 +32,165 @@ SparseWeights = dict[int, float]
 class ModelDownloadError(Exception):
     """snapshot_download failed fetching bge-m3 (network/HF error); callers map this
     to a named cause, never a raw traceback."""
+
+
+class ModelOutputError(ValueError):
+    """A model returned misaligned, wrong-dimension, non-finite, or malformed outputs."""
+
+
+@overload
+def validate_dense_row(
+    vec: object,
+    *,
+    expected_dim: int | None = EMBEDDING_DIM,
+    as_numpy: Literal[False] = False,
+) -> list[float]: ...
+
+
+@overload
+def validate_dense_row(
+    vec: object,
+    *,
+    expected_dim: int | None = EMBEDDING_DIM,
+    as_numpy: Literal[True],
+) -> np.ndarray: ...
+
+
+@overload
+def validate_dense_row(
+    vec: object,
+    *,
+    expected_dim: int | None = EMBEDDING_DIM,
+    as_numpy: bool,
+) -> list[float] | np.ndarray: ...
+
+
+def is_real_numeric_dtype(dtype: np.dtype[Any]) -> bool:
+    """Return True only for real integer or floating NumPy dtypes (excluding bool and complex)."""
+    return np.issubdtype(dtype, np.integer) or np.issubdtype(dtype, np.floating)
+
+
+def validate_real_float(value: object, *, type_msg: str, nonfinite_msg: str) -> float:
+    """Validate one scalar model output as a finite real float (rejecting bool and complex)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
+        raise ModelOutputError(f"{type_msg}, got {type(value).__name__}")
+    out = float(value)
+    if not math.isfinite(out):
+        raise ModelOutputError(nonfinite_msg)
+    return out
+
+
+def validate_dense_row(
+    vec: object,
+    *,
+    expected_dim: int | None = EMBEDDING_DIM,
+    as_numpy: bool = False,
+) -> list[float] | np.ndarray:
+    """Validate one dense embedding row for 1-D shape, expected dimension, and finiteness."""
+    if isinstance(vec, np.ndarray):
+        if vec.ndim != 1:
+            raise ModelOutputError(f"dense row must be 1-D, got {vec.ndim}-D")
+        dim = int(vec.shape[0])
+        if dim == 0:
+            raise ModelOutputError("dense row must be non-empty")
+        if expected_dim is not None and dim != expected_dim:
+            raise ModelOutputError(f"dense row dimension {dim} != expected {expected_dim}")
+        if not is_real_numeric_dtype(vec.dtype):
+            raise ModelOutputError(f"dense row dtype {vec.dtype} is not numeric")
+        if not np.isfinite(vec).all():
+            raise ModelOutputError("dense row contains non-finite values")
+        if as_numpy:
+            row = vec.astype(np.float32, copy=False)
+            if not np.isfinite(row).all():
+                raise ModelOutputError("dense row overflows float32")
+            return row
+        return [float(x) for x in vec.tolist()]
+
+    if isinstance(vec, (str, bytes, Mapping)) or not isinstance(vec, Sequence):
+        raise ModelOutputError(f"dense row must be a 1-D sequence, got {type(vec).__name__}")
+    dim = len(vec)
+    if dim == 0:
+        raise ModelOutputError("dense row must be non-empty")
+    if expected_dim is not None and dim != expected_dim:
+        raise ModelOutputError(f"dense row dimension {dim} != expected {expected_dim}")
+    values = [
+        validate_real_float(
+            x,
+            type_msg="dense row element must be numeric",
+            nonfinite_msg="dense row contains non-finite values",
+        )
+        for x in vec
+    ]
+    if as_numpy:
+        row = np.asarray(values, dtype=np.float32)
+        if not np.isfinite(row).all():
+            raise ModelOutputError("dense row overflows float32")
+        return row
+    return values
+
+
+def validate_sparse_map(weights: object, *, allow_str_keys: bool = False) -> SparseWeights:
+    """Validate and normalize one learned-sparse {token_id: weight} mapping."""
+    if not isinstance(weights, Mapping):
+        raise ModelOutputError(f"sparse weights must be a mapping, got {type(weights).__name__}")
+    clean: SparseWeights = {}
+    for token_id, weight in weights.items():
+        if isinstance(token_id, bool):
+            raise ModelOutputError("sparse token_id must be an int, got bool")
+        if isinstance(token_id, (int, np.integer)):
+            tid = int(token_id)
+        elif allow_str_keys and isinstance(token_id, str):
+            try:
+                tid = int(token_id)
+            except ValueError as exc:
+                raise ModelOutputError(f"sparse token_id {token_id!r} is not an int") from exc
+        else:
+            raise ModelOutputError(f"sparse token_id must be an int, got {type(token_id).__name__}")
+        clean[tid] = validate_real_float(
+            weight,
+            type_msg="sparse weight must be numeric",
+            nonfinite_msg="sparse weight must be finite",
+        )
+    return clean
+
+
+def validate_batch_alignment(
+    dense_vecs: object,
+    lexical_weights: object,
+    expected_count: int,
+    *,
+    item_label: str = "texts",
+) -> tuple[Sequence[object] | np.ndarray, Sequence[object]]:
+    """Verify embedder dense/sparse outputs are aligned 2-D/sequence containers."""
+    if isinstance(dense_vecs, (str, bytes, Mapping)) or not isinstance(
+        dense_vecs, (Sequence, np.ndarray)
+    ):
+        raise ModelOutputError("embedder dense output must be a sequence or ndarray")
+    if isinstance(lexical_weights, (str, bytes, Mapping)) or not isinstance(
+        lexical_weights, Sequence
+    ):
+        raise ModelOutputError("embedder sparse output must be a sequence")
+    if isinstance(dense_vecs, np.ndarray) and dense_vecs.ndim != 2:
+        raise ModelOutputError(f"embedder dense output must be 2-D, got {dense_vecs.ndim}-D")
+    if len(dense_vecs) != expected_count:
+        raise ModelOutputError(
+            f"embedder returned {len(dense_vecs)} dense rows for {expected_count} {item_label}"
+        )
+    if len(lexical_weights) != expected_count:
+        raise ModelOutputError(
+            f"embedder returned {len(lexical_weights)} sparse maps for {expected_count} {item_label}"
+        )
+    return dense_vecs, lexical_weights
+
+
+def _extract_batch_outputs(
+    out: object, expected_count: int
+) -> tuple[Sequence[object] | np.ndarray, Sequence[object]]:
+    if not isinstance(out, Mapping) or "dense_vecs" not in out or "lexical_weights" not in out:
+        raise ModelOutputError("embedder output missing 'dense_vecs' or 'lexical_weights'")
+    return validate_batch_alignment(
+        out["dense_vecs"], out["lexical_weights"], expected_count, item_label="texts"
+    )
 
 
 def cached_snapshot(model: str = EMBEDDING_MODEL, revision: str = HF_REVISION) -> Path | None:
@@ -209,32 +372,42 @@ class BgeM3Embedder(LazyModel):
             out = model.encode(
                 texts, batch_size=FORWARD_BATCH, return_dense=True, return_sparse=True
             )
-        dense = [vec.tolist() for vec in out["dense_vecs"]]
-        sparse = [
-            {int(token_id): float(weight) for token_id, weight in weights.items()}
-            for weights in out["lexical_weights"]
+        dense_vecs, lexical_weights = _extract_batch_outputs(out, len(texts))
+        dense: list[list[float]] = [
+            list(validate_dense_row(vec, expected_dim=EMBEDDING_DIM, as_numpy=False))
+            for vec in dense_vecs
+        ]
+        sparse: list[SparseWeights] = [
+            validate_sparse_map(weights, allow_str_keys=True) for weights in lexical_weights
         ]
         return dense, sparse
 
     def encode_stream(
         self, texts: list[str], batch_size: int = 64
-    ) -> Iterator[tuple[Sequence[float], SparseWeights]]:
+    ) -> Iterator[tuple[np.ndarray, SparseWeights]]:
         """Memory-bounded index path: yield (dense_row, sparse) per text, encoding batch_size
         texts at a time. FlagEmbedding accumulates results for whatever list it is handed,
         so slicing caps peak RAM at one batch. Within a slice the model runs FORWARD_BATCH
         texts per pass. Dense rows stay numpy fp32, never boxed into list[float];
         sqlite_vec.serialize_float32 takes them directly."""
+        if batch_size <= 0:
+            raise ValueError("batch_size must be positive")
         with self._use() as model:
             for start in range(0, len(texts), batch_size):
                 batch = texts[start : start + batch_size]
                 out = model.encode(
                     batch, batch_size=FORWARD_BATCH, return_dense=True, return_sparse=True
                 )
-                for vec, weights in zip(out["dense_vecs"], out["lexical_weights"], strict=True):
-                    yield vec, {int(tid): float(weight) for tid, weight in weights.items()}
+                dense_vecs, lexical_weights = _extract_batch_outputs(out, len(batch))
+                for vec, weights in zip(dense_vecs, lexical_weights, strict=True):
+                    yield (
+                        validate_dense_row(vec, expected_dim=EMBEDDING_DIM, as_numpy=True),
+                        validate_sparse_map(weights, allow_str_keys=True),
+                    )
 
 
 _shared: BgeM3Embedder | None = None
+_shared_lock = threading.Lock()
 
 
 def shared_embedder() -> BgeM3Embedder:
@@ -242,6 +415,7 @@ def shared_embedder() -> BgeM3Embedder:
     (retrieval, re-embedding) instead of each loading a GB-scale copy. Tests
     inject stubs via `embedder=`."""
     global _shared
-    if _shared is None:
-        _shared = BgeM3Embedder()
-    return _shared
+    with _shared_lock:
+        if _shared is None:
+            _shared = BgeM3Embedder()
+        return _shared

@@ -12,6 +12,7 @@ addressed by id and its file must resolve inside the subject's materials dir.
 
 import asyncio
 import atexit
+import hashlib
 import json
 import os
 import sqlite3
@@ -31,7 +32,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
 from starlette.routing import Route
-from starlette.types import ASGIApp
+from starlette.types import ASGIApp, Scope
 
 from groundly.agents import quiz
 from groundly.core import activity, bundle
@@ -94,6 +95,32 @@ from groundly.web.schemas import (
 
 _WEB = Path(__file__).parent
 _PAGE = (_WEB / "page.html").read_text(encoding="utf-8")
+_ASSET_HASH_CACHE: dict[str, tuple[tuple[int, int], str]] = {}
+
+
+def _asset_url(name: str) -> str:
+    """Return `/static/<name>?v=<hash>` keyed by file stat so rebuilt assets bust browser cache."""
+    path = _WEB / "static" / name
+    try:
+        st = path.stat()
+    except OSError:
+        return f"/static/{name}"
+    stat_key = (st.st_mtime_ns, st.st_size)
+    cached = _ASSET_HASH_CACHE.get(name)
+    if cached is not None and cached[0] == stat_key:
+        digest = cached[1]
+    else:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()[:10]
+        _ASSET_HASH_CACHE[name] = (stat_key, digest)
+    return f"/static/{name}?v={digest}"
+
+
+class _StaticFiles(StaticFiles):
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        response.headers.setdefault("Cache-Control", "no-cache")
+        return response
+
 
 # HTML responses only: the browser's own PDF viewer needs the PDF response left unrestricted.
 _CSP = (
@@ -155,7 +182,14 @@ def _read(subject: Subject, reader: Callable[[SubjectStore], T]) -> T | JSONResp
 
 
 def _html(status_code: int = 200) -> HTMLResponse:
-    return HTMLResponse(_PAGE, status_code=status_code, headers={"Content-Security-Policy": _CSP})
+    page = _PAGE.replace("/static/page.css", _asset_url("page.css")).replace(
+        "/static/page.js", _asset_url("page.js")
+    )
+    return HTMLResponse(
+        page,
+        status_code=status_code,
+        headers={"Content-Security-Policy": _CSP, "Cache-Control": "no-cache"},
+    )
 
 
 def _stored_pdf(subject: Subject, filename: object) -> Path | None:
@@ -464,7 +498,7 @@ def create_app(
     def _connections_page() -> HTMLResponse:
         return _html()
 
-    app.mount("/static", StaticFiles(directory=_WEB / "static"), name="static")
+    app.mount("/static", _StaticFiles(directory=_WEB / "static"), name="static")
 
     @app.get("/s/{subject}", include_in_schema=False)
     def _subject_page(subject: str) -> HTMLResponse:
@@ -763,7 +797,7 @@ def create_app(
             return _error("forbidden", "run options are read from this page only", 403)
         providers, reason = discover_providers()
         return {
-            "available": reason is None,
+            "available": any(p.available for p in providers),
             "providers": providers,
             "reason": reason,
             "target": runs.TARGET_QUESTIONS,

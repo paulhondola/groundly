@@ -72,3 +72,110 @@ def test_ocr_lang_accepts_language_names(lang):
 def test_ocr_lang_refuses_anything_but_a_bare_name(lang):
     with pytest.raises(ValidationError):
         Ocr(lang=[lang])
+
+
+def test_manifest_new_records_default_reader_and_keeps_format_version():
+    manifest = Manifest.new("apd")
+    assert manifest.format_version == 1
+    assert manifest.reader == "docling"
+
+
+def test_unprovenanced_manifest_defaults_reader_to_none():
+    loaded = Manifest.model_validate_json('{"format_version": 1, "subject": "apd"}')
+    assert loaded.format_version == 1
+    assert loaded.reader is None
+
+
+def test_index_compatibility_compares_only_indexing_identity():
+    from groundly.core.manifest import Chunking, Embedding, index_compatibility
+
+    base = Manifest.new("apd")
+    assert index_compatibility(base, Manifest.new("apd")) == "reuse"
+
+    edited = base.model_copy(
+        update={
+            "subject": "other",
+            "title": "Parallel Systems",
+            "tool_version": "9.9.9",
+            "counts": base.counts.model_copy(update={"materials": 42, "chunks": 300}),
+        }
+    )
+    assert index_compatibility(base, edited) == "reuse"
+
+    unprovenanced = Manifest(subject="apd", reader=None)
+    assert index_compatibility(unprovenanced, Manifest.new("apd")) == "reuse"
+    assert index_compatibility(unprovenanced, Manifest(subject="apd", reader="other")) == "extract"
+    assert (
+        index_compatibility(Manifest(subject="apd", reader="other"), Manifest.new("apd"))
+        == "extract"
+    )
+    assert index_compatibility(base, Manifest.new("apd", reader="other")) == "extract"
+
+    assert index_compatibility(base, base.model_copy(update={"ocr": Ocr(lang=["ro"])})) == "extract"
+    assert (
+        index_compatibility(base, base.model_copy(update={"ocr": Ocr(engine="tesseract")}))
+        == "extract"
+    )
+    assert (
+        index_compatibility(base, base.model_copy(update={"chunking": Chunking(max_tokens=256)}))
+        == "chunk"
+    )
+    assert (
+        index_compatibility(
+            base, base.model_copy(update={"chunking": Chunking(strategy="other", overlap=32)})
+        )
+        == "chunk"
+    )
+    assert (
+        index_compatibility(
+            base, base.model_copy(update={"embedding": Embedding(hf_revision="stale-rev")})
+        )
+        == "embed"
+    )
+    assert (
+        index_compatibility(
+            base, base.model_copy(update={"embedding": Embedding(model="other/model", dim=768)})
+        )
+        == "embed"
+    )
+
+    # Earliest affected stage wins: extract < chunk < embed
+    all_changed = base.model_copy(
+        update={
+            "ocr": Ocr(lang=["ro"]),
+            "chunking": Chunking(max_tokens=256),
+            "embedding": Embedding(hf_revision="stale"),
+        }
+    )
+    assert index_compatibility(base, all_changed) == "extract"
+    chunk_and_embed = base.model_copy(
+        update={
+            "chunking": Chunking(max_tokens=256),
+            "embedding": Embedding(hf_revision="stale"),
+        }
+    )
+    assert index_compatibility(base, chunk_and_embed) == "chunk"
+
+
+def test_resolve_ocr_lang_uses_trusted_or_compatible_existing_defaults():
+    from groundly.core.manifest import resolve_ocr_lang
+
+    ro_docling = Manifest.new("apd").model_copy(update={"ocr": Ocr(lang=["ro"])})
+    assert resolve_ocr_lang(ro_docling, None) == "ro"
+    assert resolve_ocr_lang(ro_docling, "en") == "en"
+
+    unprovenanced_ro = Manifest(subject="apd", reader=None, ocr=Ocr(lang=["ro"]))
+    assert resolve_ocr_lang(unprovenanced_ro, None) == "ro"
+
+    foreign_reader = Manifest(subject="apd", reader="mineru", ocr=Ocr(lang=["ro"]))
+    assert resolve_ocr_lang(foreign_reader, None) is None
+
+    foreign_engine = Manifest.new("apd").model_copy(
+        update={"ocr": Ocr(engine="tesseract", lang=["ro"])}
+    )
+    assert resolve_ocr_lang(foreign_engine, None) is None
+
+    with pytest.raises(ValidationError):
+        Manifest(subject="apd", title="bad\nline")
+    with pytest.raises(ValueError, match="invalid OCR language"):
+        resolve_ocr_lang(ro_docling, "[/nosuch]")
