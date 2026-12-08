@@ -40,7 +40,7 @@ from groundly.core.paths import discover_subjects, remote_db_path
 from groundly.core.progress import ProgressStore
 from groundly.core.store import SubjectStore
 from groundly.core.subject import Subject
-from groundly.web import runs
+from groundly.web import provider_usage, runs, shell_path
 from groundly.web.backup import BackupRefused, BackupService
 from groundly.web.remote import (
     SESSION_COOKIE,
@@ -70,6 +70,7 @@ from groundly.web.schemas import (
     ForeignBackupErrorResponse,
     PairDeviceRequest,
     PairDeviceResponse,
+    ProviderInfo,
     RemoteInfoResponse,
     RemoveQueuedRequest,
     RemoveQueuedResponse,
@@ -785,6 +786,17 @@ def create_app(
 
         return _quiz(subject, read, opened)
 
+    def _runs_info_payload(
+        request: Request, providers: list[ProviderInfo], reason: str | None
+    ) -> dict[str, Any]:
+        return {
+            "available": any(p.available for p in providers),
+            "providers": providers,
+            "reason": reason,
+            "target": runs.TARGET_QUESTIONS,
+            **request.app.state.runner.state(),
+        }
+
     @app.get(
         "/api/runs",
         response_model=RunsInfoResponse,
@@ -796,13 +808,7 @@ def create_app(
         if _from_another_site(request):
             return _error("forbidden", "run options are read from this page only", 403)
         providers, reason = discover_providers()
-        return {
-            "available": any(p.available for p in providers),
-            "providers": providers,
-            "reason": reason,
-            "target": runs.TARGET_QUESTIONS,
-            **request.app.state.runner.state(),
-        }
+        return _runs_info_payload(request, providers, reason)
 
     @app.get("/api/runs/stream", responses=_protected_responses(), operation_id="streamRuns")
     async def _stream_runs(request: Request) -> StreamingResponse:
@@ -899,10 +905,31 @@ def create_app(
         )
 
     @app.post(
+        "/api/runs/refresh",
+        response_model=RunsInfoResponse,
+        responses=_protected_responses(400, 403, 413, 415),
+        openapi_extra=_json_body_schema(EmptyRequest),
+        operation_id="refreshRuns",
+    )
+    async def _refresh_runs(
+        request: Request,
+        body: object = Depends(_require_page_json("run options are refreshed from this page only")),
+    ) -> Any:
+        """Force-refresh host discovery and provider quota usage."""
+        try:
+            EmptyRequest.model_validate(body)
+        except ValidationError:
+            return _error("invalid_body", "expected {}")
+        provider_usage.invalidate()
+        shell_path.agent_path(refresh=True)
+        providers, reason = await run_in_threadpool(discover_providers)
+        return _runs_info_payload(request, providers, reason)
+
+    @app.post(
         "/api/subjects/{subject}/runs",
         status_code=202,
         response_model=RunSnapshot,
-        responses=_protected_responses(400, 403, 404, 409, 413, 415, 503),
+        responses=_protected_responses(400, 403, 404, 409, 413, 415, 429, 503),
         openapi_extra=_json_body_schema(StartRunRequest),
         operation_id="startRun",
     )

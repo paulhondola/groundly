@@ -1881,3 +1881,335 @@ def test_duplicate_driver_ids_rejected_before_probing(fake_acp, monkeypatch):
         run_providers.discover_providers()
     with pytest.raises(ValueError, match="duplicate"):
         run_providers.resolve_driver(RunSelection(provider=dup.id))
+
+
+def test_resolve_driver_blocks_exhausted_provider_or_pool_with_429_and_unlocks_after_reset(
+    fake_acp,
+):
+    from datetime import UTC, datetime, timedelta
+
+    from groundly.web import provider_usage
+
+    future_ts = int((datetime.now(UTC) + timedelta(hours=2)).timestamp())
+    future_iso = (datetime.now(UTC) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    past_ts = int((datetime.now(UTC) - timedelta(seconds=10)).timestamp())
+
+    fake_acp.configure(
+        {
+            "by_provider": {
+                "codex": {
+                    "modes": {
+                        "currentModeId": "auto",
+                        "availableModes": [
+                            {"id": "auto", "name": "Auto"},
+                            {"id": "read-only", "name": "Read Only"},
+                        ],
+                    },
+                    "config_options": [
+                        {
+                            "type": "select",
+                            "id": "model",
+                            "name": "Model",
+                            "category": "model",
+                            "currentValue": "gpt-5",
+                            "options": [{"value": "gpt-5", "name": "GPT 5"}],
+                        }
+                    ],
+                    "rate_limits_json": {
+                        "ordinaryUsageAllowed": False,
+                        "rateLimits": {
+                            "primary": {
+                                "usedPercent": 100,
+                                "windowDurationMins": 300,
+                                "resetsAt": future_ts,
+                            },
+                            "secondary": {
+                                "usedPercent": 20,
+                                "windowDurationMins": 10080,
+                                "resetsAt": future_ts + 86400,
+                            },
+                        },
+                    },
+                },
+                "agy": {
+                    "modes": {
+                        "currentModeId": "default",
+                        "availableModes": [{"id": "default", "name": "Default"}],
+                    },
+                    "config_options": [
+                        {
+                            "type": "select",
+                            "id": "model",
+                            "name": "Model",
+                            "category": "model",
+                            "currentValue": "gemini-4-neon",
+                            "options": [
+                                {"value": "gemini-4-neon", "name": "Gemini 4 Neon"},
+                                {"value": "claude-opus-5-5", "name": "Claude Opus 5.5"},
+                            ],
+                        }
+                    ],
+                    "usage_json": {
+                        "command": {
+                            "data": {
+                                "groups": [
+                                    {
+                                        "name": "Gemini Models",
+                                        "description": "Models within this group: Gemini 4 Neon",
+                                        "buckets": [
+                                            {
+                                                "window": "5h",
+                                                "remaining_fraction": 0.0,
+                                                "reset_time": future_iso,
+                                            }
+                                        ],
+                                    },
+                                    {
+                                        "name": "Claude and GPT models",
+                                        "description": "Models within this group: Claude Opus 5.5",
+                                        "buckets": [
+                                            {
+                                                "window": "5h",
+                                                "remaining_fraction": 0.8,
+                                                "reset_time": future_iso,
+                                            }
+                                        ],
+                                    },
+                                ]
+                            }
+                        }
+                    },
+                },
+            }
+        }
+    )
+
+    providers, _ = run_providers.discover_providers()
+    by_id = {p.id: p for p in providers}
+    assert by_id["codex"].available is True
+    assert by_id["codex"].usage is not None and by_id["codex"].usage.exhausted is True
+    assert by_id["agy"].usage is not None and by_id["agy"].usage.exhausted is False
+
+    # Codex exhausted -> 429 quota_exhausted
+    with pytest.raises(runs.RunError) as codex_err:
+        run_providers.resolve_driver(RunSelection(provider="codex", model="gpt-5"))
+    assert (codex_err.value.reason, codex_err.value.status) == ("quota_exhausted", 429)
+
+    # Agy Gemini pool exhausted -> 429 on Gemini model, allowed on Claude pool model
+    with pytest.raises(runs.RunError) as agy_err:
+        run_providers.resolve_driver(RunSelection(provider="agy", model="gemini-4-neon"))
+    assert (agy_err.value.reason, agy_err.value.status) == ("quota_exhausted", 429)
+    drv, _ = run_providers.resolve_driver(RunSelection(provider="agy", model="claude-opus-5-5"))
+    assert drv.id == "agy"
+
+    # Past resetsAt forces one fresh probe and unlocks Codex when quota has cleared
+    provider_usage.clear_cache()
+    fake_acp.configure(
+        {
+            "by_provider": {
+                "codex": {
+                    "modes": {
+                        "currentModeId": "auto",
+                        "availableModes": [
+                            {"id": "auto", "name": "Auto"},
+                            {"id": "read-only", "name": "Read Only"},
+                        ],
+                    },
+                    "config_options": [
+                        {
+                            "type": "select",
+                            "id": "model",
+                            "name": "Model",
+                            "category": "model",
+                            "currentValue": "gpt-5",
+                            "options": [{"value": "gpt-5", "name": "GPT 5"}],
+                        }
+                    ],
+                    "rate_limits_json": {
+                        "ordinaryUsageAllowed": False,
+                        "rateLimits": {
+                            "primary": {
+                                "usedPercent": 100,
+                                "windowDurationMins": 300,
+                                "resetsAt": past_ts,
+                            }
+                        },
+                    },
+                }
+            }
+        }
+    )
+    run_providers.discover_providers()
+    # Update upstream codex response to unlocked before resolve_driver re-probes expired reset
+    fake_acp.configure(
+        {
+            "by_provider": {
+                "codex": {
+                    "modes": {
+                        "currentModeId": "auto",
+                        "availableModes": [
+                            {"id": "auto", "name": "Auto"},
+                            {"id": "read-only", "name": "Read Only"},
+                        ],
+                    },
+                    "config_options": [
+                        {
+                            "type": "select",
+                            "id": "model",
+                            "name": "Model",
+                            "category": "model",
+                            "currentValue": "gpt-5",
+                            "options": [{"value": "gpt-5", "name": "GPT 5"}],
+                        }
+                    ],
+                    "rate_limits_json": {
+                        "ordinaryUsageAllowed": True,
+                        "rateLimits": {
+                            "primary": {
+                                "usedPercent": 5,
+                                "windowDurationMins": 300,
+                                "resetsAt": future_ts,
+                            }
+                        },
+                    },
+                }
+            }
+        }
+    )
+    drv_unlocked, _ = run_providers.resolve_driver(RunSelection(provider="codex", model="gpt-5"))
+    assert drv_unlocked.id == "codex"
+
+
+def test_claude_rate_limit_rejection_invalidates_cached_usage(tmp_path):
+    import asyncio
+
+    from acp import schema
+
+    from groundly.web import acp_driver, provider_usage
+    from groundly.web.driver import RunSpec
+    from groundly.web.schemas import ProviderUsage, UsagePool, UsageWindow
+
+    provider_usage.clear_cache()
+    # Seed cached usage for claude directly
+    sample = ProviderUsage(
+        pools=[UsagePool(id="default", five_hour=UsageWindow(window="5h", used_percent=10))],
+        exhausted=False,
+        checked_at="2026-12-08T12:00:00Z",
+    )
+    provider_usage._USAGE_CACHE["claude"] = provider_usage._CachedUsage(
+        cache_key=("k",), usage=sample, expires_at=1e18
+    )
+    assert provider_usage.cached_usage("claude") is not None
+
+    spec = RunSpec(
+        kind="write",
+        subject="PDSS",
+        topic_id=1,
+        prompt="p",
+        skill_path="",
+        allowed_tools=frozenset({"search"}),
+        selection=RunSelection(provider="claude"),
+        cwd=tmp_path,
+        path_env="",
+        mcp_url=None,
+        outcome_file=tmp_path / "outcomes.jsonl",
+    )
+    client = acp_driver._AcpClient(spec, emit=lambda _ev: None)
+    update = schema.UsageUpdate(
+        session_update="usage_update",
+        used=100,
+        size=1000,
+        field_meta={"_claude/rateLimit": {"status": "rejected", "resetsAt": 1796753122}},
+    )
+    asyncio.run(client.session_update("s1", update))
+    assert provider_usage.cached_usage("claude") is None
+
+
+def test_resolve_driver_and_queued_runs_skip_sync_probe_on_miss_but_enforce_cached_exhausted(
+    fake_acp, monkeypatch: pytest.MonkeyPatch
+):
+    from datetime import UTC, datetime, timedelta
+
+    from groundly.web import provider_usage
+
+    probe_calls: list[str] = []
+    real_probe = provider_usage._probe_verified
+
+    def _spy_probe(profile, verified, path_env):
+        probe_calls.append(profile.id)
+        return real_probe(profile, verified, path_env)
+
+    monkeypatch.setattr(provider_usage, "_probe_verified", _spy_probe)
+
+    # 1. Cold cache + post-invalidate queued runs do not trigger synchronous usage probes.
+    drv, _ = run_providers.resolve_driver(RunSelection(provider="claude"))
+    assert drv.id == "claude"
+    assert probe_calls == []
+
+    provider_usage.invalidate("claude")
+    runner = runs.Runner()
+    try:
+        r1 = runner.submit("write", "PDSS", 1, lambda: "p1")
+        r2 = runner.submit("write", "PDSS", 2, lambda: "p2")
+        _wait_until(runner.view, lambda r: r["id"] == r2["id"] and r["status"] == "done")
+        assert r1["id"] != r2["id"]
+    finally:
+        runner.shutdown()
+    assert probe_calls == []
+
+    # 2. Cached exhausted Codex still raises 429 quota_exhausted on resolve without re-probing.
+    future_ts = int((datetime.now(UTC) + timedelta(hours=2)).timestamp())
+    past_ts = int((datetime.now(UTC) - timedelta(minutes=2)).timestamp())
+
+    def _codex_cfg(resets_at_ts: int) -> dict:
+        return {
+            "by_provider": {
+                "codex": {
+                    "modes": {
+                        "currentModeId": "auto",
+                        "availableModes": [{"id": "auto", "name": "Auto"}],
+                    },
+                    "config_options": [
+                        {
+                            "type": "select",
+                            "id": "model",
+                            "name": "Model",
+                            "category": "model",
+                            "currentValue": "gpt-5",
+                            "options": [{"value": "gpt-5", "name": "GPT 5"}],
+                        }
+                    ],
+                    "rate_limits_json": {
+                        "ordinaryUsageAllowed": False,
+                        "rateLimits": {
+                            "primary": {
+                                "usedPercent": 100,
+                                "windowDurationMins": 300,
+                                "resetsAt": resets_at_ts,
+                            }
+                        },
+                    },
+                }
+            }
+        }
+
+    fake_acp.configure(_codex_cfg(future_ts))
+    run_providers.discover_providers()
+    probe_before_resolve = len(probe_calls)
+
+    with pytest.raises(runs.RunError) as codex_err:
+        run_providers.resolve_driver(RunSelection(provider="codex", model="gpt-5"))
+    assert (codex_err.value.reason, codex_err.value.status) == ("quota_exhausted", 429)
+    assert len(probe_calls) == probe_before_resolve
+
+    # 3. Exhausted entry with past resets_at forces one fresh probe and stays blocked if exhausted.
+    provider_usage.clear_cache()
+    fake_acp.configure(_codex_cfg(past_ts))
+    run_providers.discover_providers()
+    probe_before_expired = len(probe_calls)
+
+    fake_acp.configure(_codex_cfg(future_ts))
+    with pytest.raises(runs.RunError) as still_err:
+        run_providers.resolve_driver(RunSelection(provider="codex", model="gpt-5"))
+    assert (still_err.value.reason, still_err.value.status) == ("quota_exhausted", 429)
+    assert probe_calls[probe_before_expired:] == ["codex"]

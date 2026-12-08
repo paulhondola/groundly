@@ -1809,3 +1809,144 @@ def test_runs_reports_actionable_unavailable_details_without_leaking_paths(
     for entry in payload["providers"]:
         assert "`" not in (entry["detail"] or "")
         assert str(fake_acp.root) not in (entry["detail"] or "")
+
+
+def test_runs_usage_and_post_refresh_enforces_origin_and_returns_429(
+    client, seeded, fake_acp, monkeypatch
+):
+    from datetime import UTC, datetime, timedelta
+
+    future_ts = int((datetime.now(UTC) + timedelta(hours=2)).timestamp())
+    future_iso = (datetime.now(UTC) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def _cfg(codex_pct: int, ordinary_allowed: bool) -> dict:
+        return {
+            "by_provider": {
+                "claude": {
+                    "modes": {
+                        "currentModeId": "ask",
+                        "availableModes": [{"id": "default", "name": "Default"}],
+                    },
+                    "config_options": [
+                        {
+                            "type": "select",
+                            "id": "model",
+                            "name": "Model",
+                            "category": "model",
+                            "currentValue": "sonnet",
+                            "options": [{"value": "sonnet", "name": "Sonnet"}],
+                        }
+                    ],
+                    "usage_markdown": (
+                        "## Usage\n\n"
+                        "### Limits\n\n"
+                        "**5-hour limit** — **10%** · Resets Dec 8, 5:30 PM GMT+2\n\n"
+                        "**Weekly · all models** — **40%** · Resets Dec 9, 6:00 PM GMT+2\n\n"
+                        "### What’s using your limits?\n\n"
+                        "| MCP server | Usage |\n| secret_mcp | 5% |\n"
+                    ),
+                },
+                "codex": {
+                    "modes": {
+                        "currentModeId": "read-only",
+                        "availableModes": [{"id": "read-only", "name": "Read Only"}],
+                    },
+                    "config_options": [
+                        {
+                            "type": "select",
+                            "id": "model",
+                            "name": "Model",
+                            "category": "model",
+                            "currentValue": "gpt-5",
+                            "options": [{"value": "gpt-5", "name": "GPT 5"}],
+                        }
+                    ],
+                    "rate_limits_json": {
+                        "ordinaryUsageAllowed": ordinary_allowed,
+                        "rateLimits": {
+                            "primary": {
+                                "usedPercent": codex_pct,
+                                "windowDurationMins": 300,
+                                "resetsAt": future_ts,
+                            }
+                        },
+                    },
+                },
+                "agy": {
+                    "modes": {
+                        "currentModeId": "default",
+                        "availableModes": [{"id": "default", "name": "Default"}],
+                    },
+                    "config_options": [
+                        {
+                            "type": "select",
+                            "id": "model",
+                            "name": "Model",
+                            "category": "model",
+                            "currentValue": "gemini-3",
+                            "options": [{"value": "gemini-3", "name": "Gemini 3"}],
+                        }
+                    ],
+                    "usage_json": {
+                        "command": {
+                            "data": {
+                                "groups": [
+                                    {
+                                        "name": "Gemini Models",
+                                        "description": "Models within this group: Gemini 3",
+                                        "buckets": [
+                                            {
+                                                "window": "5h",
+                                                "remaining_fraction": 0.5,
+                                                "reset_time": future_iso,
+                                            }
+                                        ],
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                },
+            }
+        }
+
+    fake_acp.configure(_cfg(100, False))
+    first = client.get("/api/runs").json()
+    by_id = {p["id"]: p for p in first["providers"]}
+    assert by_id["claude"]["usage"]["pools"][0]["five_hour"]["used_percent"] == 10
+    assert "secret_mcp" not in str(by_id["claude"]["usage"])
+    assert by_id["codex"]["available"] is True
+    assert by_id["codex"]["usage"]["exhausted"] is True
+    assert by_id["agy"]["usage"]["pools"][0]["five_hour"]["used_percent"] == 50
+
+    # Launch on exhausted Codex -> 429 quota_exhausted
+    denied = _runs_post(
+        client,
+        {
+            "kind": "write",
+            "topic_id": _leaf(client),
+            "selection": {"provider": "codex", "model": "gpt-5"},
+        },
+    )
+    assert (denied.status_code, denied.json()["error"]) == (429, "quota_exhausted")
+
+    # CSRF check on POST /api/runs/refresh
+    assert (
+        client.post(
+            "/api/runs/refresh", json={}, headers={"Origin": "http://evil.example"}
+        ).status_code
+        == 403
+    )
+
+    # Update upstream codex quota to 25% and force refresh via POST /api/runs/refresh
+    fake_acp.configure(_cfg(25, True))
+    cached_again = client.get("/api/runs").json()
+    assert {p["id"]: p for p in cached_again["providers"]}["codex"]["usage"]["exhausted"] is True
+
+    refreshed = client.post("/api/runs/refresh", json={}, headers=ORIGIN)
+    assert refreshed.status_code == 200
+    refreshed_by_id = {p["id"]: p for p in refreshed.json()["providers"]}
+    assert refreshed_by_id["codex"]["usage"]["pools"][0]["five_hour"]["used_percent"] == 25
+    assert refreshed_by_id["codex"]["usage"]["exhausted"] is False
+    schema = create_app().openapi()
+    assert "/api/runs/refresh" in schema["paths"]

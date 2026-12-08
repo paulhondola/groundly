@@ -61,8 +61,9 @@ from groundly.web.openapi import export_openapi
 
 assert create_app() is not None
 spec = export_openapi()
-assert len(spec["paths"]) == 24
+assert len(spec["paths"]) == 25
 assert "/api/subjects" in spec["paths"]
+assert "/api/runs/refresh" in spec["paths"]
 
 if platform.system() == "Darwin" and platform.machine() == "arm64":
     assert "torch" not in sys.modules
@@ -85,13 +86,14 @@ def test_committed_openapi_json_matches_fastapi_schema():
 def test_openapi_schema_contains_only_api_paths_and_typed_errors():
     spec = export_openapi()
     paths = spec["paths"]
-    assert len(paths) == 24
+    assert len(paths) == 25
     for expected_path in (
         "/api/auth",
         "/api/pair",
         "/api/remote",
         "/api/remote/devices/{id}/revoke",
         "/api/remote/revoke-all",
+        "/api/runs/refresh",
         "/api/subjects/{subject}/questions/{id}/check",
         "/api/activity",
     ):

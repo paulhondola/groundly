@@ -445,6 +445,25 @@ export function createRunStore(qc: QueryClient = queryClient) {
     return info;
   }
 
+  async function refreshProviders(): Promise<RunsInfo | null> {
+    const seq = ++stateSeq;
+    let info: RunsInfo;
+    try {
+      info = unwrap(await apiClient.POST("/api/runs/refresh", { body: {} }));
+    } catch {
+      return null;
+    }
+    if (seq !== stateSeq) {
+      return info;
+    }
+    available = info.available;
+    providers = info.providers ?? [];
+    reason = info.reason;
+    target = info.target;
+    setQueue(info);
+    return info;
+  }
+
   function start(subject: string, body: StartRunBody): Promise<RunSnapshot | null> {
     const session = sessionSeq;
     const send = () => postStart(subject, body, session);
@@ -534,7 +553,7 @@ export function createRunStore(qc: QueryClient = queryClient) {
           void qc.invalidateQueries({ queryKey: queryKeys.subjects() });
           void qc.invalidateQueries({ queryKey: queryKeys.subject(subject) });
         }
-        if (err.status === 409) await attach();
+        if (err.status === 409 || err.status === 429) await attach();
       }
       return null;
     }
@@ -704,6 +723,7 @@ export function createRunStore(qc: QueryClient = queryClient) {
       return dismissed;
     },
     attach,
+    refreshProviders,
     observe,
     start,
     stop,

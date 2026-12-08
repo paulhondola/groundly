@@ -21,7 +21,7 @@
     if (checking) return;
     checking = true;
     try {
-      await runStore.attach();
+      await runStore.refreshProviders();
     } finally {
       checking = false;
     }

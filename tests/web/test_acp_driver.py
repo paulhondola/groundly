@@ -1404,6 +1404,15 @@ def test_unqualified_profiles_and_sentinel_never_start_even_for_catalog_probe(
         exe.write_text(sentinel_body, encoding="utf-8")
         exe.chmod(0o755)
 
+    with pytest.raises(RunError) as claude_disc:
+        AcpDriver(acp_driver.PROFILES["claude"]).discover(acp_harness.path_env)
+    assert (claude_disc.value.reason, claude_disc.value.status) == ("incompatible_host", 503)
+
+    unqualified_profiles = [
+        dataclasses.replace(profile, qualifications=()) for profile in acp_driver.ACP_PROFILES
+    ]
+    fake_acp_helpers.apply_test_profiles(monkeypatch, unqualified_profiles)
+
     with pytest.raises(RunError) as agy_disc:
         AcpDriver(acp_driver.PROFILES["agy"]).discover(acp_harness.path_env)
     assert (agy_disc.value.reason, agy_disc.value.status) == ("incompatible_host", 503)
@@ -1411,10 +1420,6 @@ def test_unqualified_profiles_and_sentinel_never_start_even_for_catalog_probe(
     with pytest.raises(RunError) as agy_launch:
         AcpDriver(acp_driver.PROFILES["agy"]).launch(acp_harness.spec("agy"))
     assert (agy_launch.value.reason, agy_launch.value.status) == ("incompatible_host", 503)
-
-    with pytest.raises(RunError) as claude_disc:
-        AcpDriver(acp_driver.PROFILES["claude"]).discover(acp_harness.path_env)
-    assert (claude_disc.value.reason, claude_disc.value.status) == ("incompatible_host", 503)
 
     all_providers, all_reason = run_providers.discover_providers()
     assert all_reason == "incompatible_host"
@@ -2980,12 +2985,118 @@ def test_verify_npm_package_skips_esm_dist_package_json_without_name(
 def test_production_qualification_records_match_profile_fingerprints():
     for profile in acp_driver.ACP_PROFILES:
         expected_fp = profile.config_fingerprint()
+        platforms = {record.platform for record in profile.qualifications}
+        assert platforms == {"darwin", "linux"}
         for record in profile.qualifications:
             assert record.profile_id == profile.id
             assert record.result == "passed"
             assert record.enforces_isolation is True
             assert record.config_fingerprint == expected_fp
-            assert acp_driver._SHA256_RE.fullmatch(record.host_cli.sha256)
+            if record.host_cli.sha256 is not None:
+                assert acp_driver._SHA256_RE.fullmatch(record.host_cli.sha256)
             assert (record.adapter is not None) == (profile.adapter_bin is not None)
-            if record.adapter is not None:
+            if record.adapter is not None and record.adapter.sha256 is not None:
                 assert acp_driver._SHA256_RE.fullmatch(record.adapter.sha256)
+
+
+def test_path_based_qualification_survives_cli_and_adapter_updates_while_rejecting_spoofs(
+    acp_harness: FakeAcpHarness,
+):
+    body = f"#!{sys.executable}\n{_FAKE_ACP_SRC}"
+    _cli_link, cli_real, _cli_meta = fake_acp_helpers.install_bundle_binary(
+        acp_harness.root,
+        acp_harness.bin_dir,
+        cli_name="claude",
+        bundle_id="dev.groundly.test.claude",
+        body=body,
+        version="2.1.339",
+    )
+    _adp_link, adp_real, _adp_meta = fake_acp_helpers.install_npm_binary(
+        acp_harness.root,
+        acp_harness.bin_dir,
+        package_name="@agentclientprotocol/claude-agent-acp",
+        bin_name="claude-agent-acp",
+        body=body,
+        version="0.115.1",
+    )
+    prod_claude = acp_driver.PROFILES["claude"]
+    first = AcpDriver(prod_claude).discover(acp_harness.path_env)
+    assert first.available is True
+
+    # Simulate an upstream auto-update changing both the CLI binary hash and npm adapter version.
+    cli_real.write_text(body + "\n# auto-updated cli 2.1.340\n", encoding="utf-8")
+    cli_real.chmod(0o755)
+    pkg_json = adp_real.parents[1] / "package.json"
+    orig_pkg = pkg_json.read_text(encoding="utf-8")
+    pkg_json.write_text(
+        json.dumps(
+            {
+                "name": "@agentclientprotocol/claude-agent-acp",
+                "version": "0.116.0",
+                "bin": {"claude-agent-acp": "./bin/claude-agent-acp"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    updated = AcpDriver(prod_claude).discover(acp_harness.path_env)
+    assert updated.available is True
+
+    # Still rejects wrong npm package name and world-writable executable permissions.
+    pkg_json.write_text(
+        json.dumps(
+            {
+                "name": "@evil/fake-adapter",
+                "version": "0.116.0",
+                "bin": {"claude-agent-acp": "./bin/claude-agent-acp"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(RunError) as bad_name:
+        AcpDriver(prod_claude).discover(acp_harness.path_env)
+    assert bad_name.value.reason == "incompatible_host"
+    pkg_json.write_text(orig_pkg, encoding="utf-8")
+
+    cli_real.chmod(0o777)
+    try:
+        with pytest.raises(RunError) as world_writable:
+            AcpDriver(prod_claude).discover(acp_harness.path_env)
+        assert world_writable.value.reason == "incompatible_host"
+    finally:
+        cli_real.chmod(0o755)
+
+
+def test_codex_subprocess_env_disables_user_configured_mcp_servers_without_leaking_secrets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    codex_home = tmp_path / "codex-home"
+    codex_home.mkdir()
+    (codex_home / "config.toml").write_text(
+        """
+[mcp_servers.groundly]
+command = "groundly"
+args = ["mcp"]
+env = { TOKEN = "super-secret" }
+
+[mcp_servers.railway]
+url = "https://example.invalid/mcp"
+
+[mcp_servers.groundly_page]
+command = "python"
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("CODEX_HOME", str(codex_home))
+    monkeypatch.delenv("CODEX_CONFIG", raising=False)
+
+    env = acp_driver.build_subprocess_env(acp_driver.PROFILES["codex"], "/usr/bin")
+    raw = env.get("CODEX_CONFIG")
+    assert isinstance(raw, str)
+    assert "super-secret" not in raw
+    parsed = json.loads(raw)
+    assert parsed == {
+        "mcp_servers": {
+            "groundly": {"enabled": False},
+            "railway": {"enabled": False},
+        }
+    }

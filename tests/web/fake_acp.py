@@ -189,6 +189,22 @@ class FakeAcpAgent:
         prompt: list[Any],
         **kwargs: Any,
     ) -> schema.PromptResponse:
+        if (
+            not self._mcp_servers
+            and len(prompt) == 1
+            and getattr(prompt[0], "text", "").strip() == "/usage"
+            and not self._cfg.get("allow_usage_steps")
+        ):
+            assert self._conn is not None
+            if md := self._cfg.get("usage_markdown"):
+                await self._conn.session_update(
+                    session_id=session_id,
+                    update=schema.AgentMessageChunk(
+                        session_update="agent_message_chunk",
+                        content=schema.TextContentBlock(type="text", text=str(md)),
+                    ),
+                )
+            return schema.PromptResponse(stop_reason="end_turn")
         _log(
             {
                 "event": "prompt",
@@ -250,6 +266,18 @@ def main() -> None:
     _log({"event": "launch", "argv": sys.argv, "cwd": os.getcwd(), "pid": os.getpid()})
     if sys.argv[1:] == ["--version"] and cfg.get("version_stdout"):
         print(cfg["version_stdout"])
+        sys.exit(0)
+    if sys.argv[1:] == ["usage", "--json"]:
+        if (usage_json := cfg.get("usage_json")) is not None:
+            print(json.dumps(usage_json))
+        sys.exit(0)
+    if sys.argv[1:] == ["app-server"]:
+        if (rate_limits := cfg.get("rate_limits_json")) is not None:
+            init = json.loads(sys.stdin.readline())
+            print(json.dumps({"id": init["id"], "result": {}}), flush=True)
+            sys.stdin.readline()
+            req = json.loads(sys.stdin.readline())
+            print(json.dumps({"id": req["id"], "result": rate_limits}), flush=True)
         sys.exit(0)
     if stderr := cfg.get("stderr"):
         sys.stderr.write(stderr)
@@ -448,8 +476,7 @@ def qualify_profile(
     )
     if not records or not dataclasses.is_dataclass(profile):
         return profile
-    existing = getattr(profile, "qualifications", ())
-    return dataclasses.replace(profile, qualifications=(*existing, *records))
+    return dataclasses.replace(profile, qualifications=records)
 
 
 def baseline_profiles() -> tuple[Any, ...]:

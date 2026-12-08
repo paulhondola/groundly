@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { ProviderInfo } from "../api/client";
-import { createRunSelectionStore, providerLabel, selectionLabel } from "../run-selection.svelte";
+import {
+  activeExhaustedPool,
+  createRunSelectionStore,
+  formatResetTime,
+  poolForModel,
+  providerLabel,
+  selectionLabel,
+} from "../run-selection.svelte";
 
 const providers: ProviderInfo[] = [
   {
@@ -279,5 +286,108 @@ describe("run selection", () => {
     expect(selectionLabel({ provider: "<bad>", model: null, effort: null })).toBe(
       "Unknown provider · Provider default · Default",
     );
+  });
+
+  it("detects quota_exhausted per pool and formats reset timestamps cleanly", () => {
+    const futureToday = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    const futureWeek = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+
+    const agyProvider: ProviderInfo = {
+      id: "agy",
+      label: "Antigravity",
+      available: true,
+      reason: null,
+      supports_default_model: true,
+      models: [
+        { id: "gemini-4-neon", label: "Gemini 4 Neon", efforts: ["low", "high"] },
+        { id: "claude-opus-5-5", label: "Claude Opus 5.5", efforts: ["low"] },
+      ],
+      default_model: "gemini-4-neon",
+      usage: {
+        exhausted: false,
+        resets_at: null,
+        resets_label: null,
+        checked_at: "2026-12-08T12:50:00Z",
+        pools: [
+          {
+            id: "gemini",
+            label: "Gemini Models",
+            model_labels: ["Gemini 4 Neon"],
+            five_hour: {
+              window: "5h",
+              used_percent: 100,
+              resets_at: futureToday.toISOString(),
+              resets_label: null,
+            },
+            weekly: {
+              window: "weekly",
+              used_percent: 50,
+              resets_at: futureWeek.toISOString(),
+              resets_label: null,
+            },
+            exhausted: true,
+            resets_at: futureToday.toISOString(),
+            resets_label: null,
+          },
+          {
+            id: "claude_gpt",
+            label: "Claude and GPT models",
+            model_labels: ["Claude Opus 5.5"],
+            five_hour: { window: "5h", used_percent: 0, resets_at: null, resets_label: null },
+            weekly: { window: "weekly", used_percent: 10, resets_at: null, resets_label: null },
+            exhausted: false,
+            resets_at: null,
+            resets_label: null,
+          },
+        ],
+      },
+    };
+
+    const state = createRunSelectionStore(memoryStorage());
+    state.selectProvider("agy");
+    // Default model on agy is gemini-4-neon -> blocked by Gemini pool
+    expect(poolForModel(agyProvider, null)?.id).toBe("gemini");
+    expect(activeExhaustedPool(agyProvider, null)?.id).toBe("gemini");
+    expect(state.issue([agyProvider])).toBe("quota_exhausted");
+
+    // Switching to Claude Opus 5.5 selects Claude pool -> unblocked
+    state.selectModel("claude-opus-5-5", ["low"]);
+    expect(poolForModel(agyProvider, "claude-opus-5-5")?.id).toBe("claude_gpt");
+    expect(activeExhaustedPool(agyProvider, "claude-opus-5-5")).toBeNull();
+    expect(state.issue([agyProvider])).toBeNull();
+
+    // If single-pool Codex is exhausted -> blocked
+    const codexExhausted: ProviderInfo = {
+      ...providers[1],
+      usage: {
+        exhausted: true,
+        resets_at: futureToday.toISOString(),
+        resets_label: null,
+        checked_at: "2026-12-08T12:50:00Z",
+        pools: [
+          {
+            id: "default",
+            label: null,
+            model_labels: [],
+            five_hour: {
+              window: "5h",
+              used_percent: 100,
+              resets_at: futureToday.toISOString(),
+              resets_label: null,
+            },
+            weekly: null,
+            exhausted: true,
+            resets_at: futureToday.toISOString(),
+            resets_label: null,
+          },
+        ],
+      },
+    };
+    state.selectProvider("codex");
+    expect(state.issue([codexExhausted])).toBe("quota_exhausted");
+
+    expect(formatResetTime({ resets_label: "Dec 8, 5:30 PM GMT+2" })).toBe("Dec 8, 5:30 PM GMT+2");
+    expect(formatResetTime({ resets_at: futureToday.toISOString() })).toBeTruthy();
+    expect(formatResetTime({})).toBeNull();
   });
 });

@@ -1,4 +1,4 @@
-import type { ProviderInfo, RunSelection } from "./api/client";
+import type { ProviderInfo, RunSelection, UsagePool } from "./api/client";
 
 const STORAGE_KEY = "groundly-run-selection";
 const PROVIDER_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -96,6 +96,72 @@ export function selectionLabel(selection: RunSelection, provider?: ProviderInfo)
   ].join(" · ");
 }
 
+export function poolForModel(
+  provider: ProviderInfo | undefined,
+  modelId: string | null,
+): UsagePool | null {
+  const usage = provider?.usage;
+  if (!provider || !usage || usage.pools.length === 0) return null;
+  if (usage.pools.length === 1) return usage.pools[0] ?? null;
+  const targetId = modelId ?? provider.default_model ?? null;
+  if (!targetId) return null;
+  const modelInfo = provider.models?.find((entry) => entry.id === targetId);
+  const rawLabel = modelInfo?.label?.trim() ? modelInfo.label : targetId;
+  const needle = rawLabel.trim().toLowerCase();
+  for (const pool of usage.pools) {
+    if (pool.model_labels?.some((lbl) => lbl.trim().toLowerCase() === needle)) {
+      return pool;
+    }
+  }
+  if (needle.includes("gemini")) {
+    return usage.pools.find((pool) => pool.id === "gemini") ?? null;
+  }
+  if (needle.includes("claude") || needle.includes("gpt")) {
+    return usage.pools.find((pool) => pool.id === "claude_gpt") ?? null;
+  }
+  return null;
+}
+
+export function activeExhaustedPool(
+  provider: ProviderInfo | undefined,
+  modelId: string | null,
+): UsagePool | null {
+  const usage = provider?.usage;
+  if (!provider || !usage || usage.pools.length === 0) return null;
+  const matched = poolForModel(provider, modelId);
+  if (matched) return matched.exhausted ? matched : null;
+  if (usage.exhausted) return usage.pools.find((pool) => pool.exhausted) ?? null;
+  return null;
+}
+
+export function formatResetTime(target: {
+  resets_at?: string | null;
+  resets_label?: string | null;
+}): string | null {
+  const iso = target.resets_at?.trim();
+  if (iso) {
+    const parsed = new Date(iso);
+    if (!Number.isNaN(parsed.getTime())) {
+      const now = new Date();
+      const timeText = new Intl.DateTimeFormat([], {
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).format(parsed);
+      if (parsed.toDateString() === now.toDateString()) {
+        return timeText;
+      }
+      const dateText = new Intl.DateTimeFormat("en", {
+        month: "short",
+        day: "numeric",
+      }).format(parsed);
+      return `${dateText}, ${timeText}`;
+    }
+  }
+  const label = target.resets_label?.trim();
+  return label || null;
+}
+
 export function createRunSelectionStore(storage?: Storage) {
   const saved = readPreferences(storage);
   let configured = $state(saved.active !== null);
@@ -127,7 +193,9 @@ export function createRunSelectionStore(storage?: Storage) {
     const provider = providers.find((entry) => entry.id === current?.provider);
     if (!provider || !provider.available) return "provider_unavailable";
     if (current.model === null && current.effort === null) {
-      if (provider.supports_default_model) return null;
+      if (provider.supports_default_model) {
+        return activeExhaustedPool(provider, null) ? "quota_exhausted" : null;
+      }
       return provider.models === null ? "catalog_unavailable" : "invalid_selection";
     }
     if (provider.models === null) return "catalog_unavailable";
@@ -135,9 +203,10 @@ export function createRunSelectionStore(storage?: Storage) {
     const targetModelId = current.model ?? provider.default_model;
     if (!targetModelId) return "invalid_selection";
     const model = provider.models.find((entry) => entry.id === targetModelId);
-    return !model || (current.effort !== null && !model.efforts.includes(current.effort))
-      ? "invalid_selection"
-      : null;
+    if (!model || (current.effort !== null && !model.efforts.includes(current.effort))) {
+      return "invalid_selection";
+    }
+    return activeExhaustedPool(provider, current.model) ? "quota_exhausted" : null;
   }
 
   function rememberLaunch(selection: RunSelection) {
