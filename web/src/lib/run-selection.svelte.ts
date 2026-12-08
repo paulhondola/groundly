@@ -7,6 +7,12 @@ const KNOWN_LABELS = new Map<string, string>([
   ["codex", "Codex"],
   ["agy", "Antigravity"],
 ]);
+const UNAVAILABLE_REASONS = new Map<string, string>([
+  ["no_host", "Not installed on this machine"],
+  ["incompatible_host", "Incompatible host or adapter"],
+  ["unsupported_platform", "Unsupported platform (needs macOS or Linux)"],
+  ["provider_unavailable", "Unavailable on this machine"],
+]);
 type Provider = RunSelection["provider"];
 type Selection = Required<RunSelection>;
 type Preferences = { active: Provider | null; byProvider: Map<Provider, Selection> };
@@ -65,6 +71,17 @@ export function providerLabel(id: string, provider?: ProviderInfo): string {
   const known = KNOWN_LABELS.get(id);
   if (known) return known;
   return isProviderId(id) ? id : "Unknown provider";
+}
+
+export function unavailableReason(reason: string | null | undefined): string {
+  if (!reason) return "Unavailable";
+  return UNAVAILABLE_REASONS.get(reason) ?? reason;
+}
+
+export function unavailableDetail(provider: ProviderInfo): string {
+  const detail = provider.detail?.trim();
+  if (detail) return detail;
+  return unavailableReason(provider.reason);
 }
 
 export const effortLabel = (effort: string | null | undefined): string =>

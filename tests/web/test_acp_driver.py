@@ -408,8 +408,12 @@ def test_profile_hardening_and_skill_injection_per_provider(
         AcpDriver(acp_driver.PROFILES["claude"]).discover(acp_harness.path_env)
     assert missing_adapter_disc.value.reason == "no_host"
     assert missing_adapter_disc.value.status == 503
+    assert "CLI detected (claude)" in missing_adapter_disc.value.detail
     assert "claude-agent-acp" in missing_adapter_disc.value.detail
-    assert "@agentclientprotocol/claude-agent-acp" in missing_adapter_disc.value.detail
+    assert (
+        missing_adapter_disc.value.install_command
+        == "npm install -g @agentclientprotocol/claude-agent-acp"
+    )
     with pytest.raises(RunError) as missing_adapter_launch:
         AcpDriver(acp_driver.PROFILES["claude"]).launch(acp_harness.spec("claude"))
     assert missing_adapter_launch.value.reason == "no_host"
@@ -1578,6 +1582,9 @@ def test_unqualified_profiles_and_sentinel_never_start_even_for_catalog_probe(
     finally:
         real_cli.chmod(0o755)
 
+    assert "did not pass static verification" in perm_exc.value.detail
+    assert str(acp_harness.root) not in perm_exc.value.detail
+
 
 def test_missing_adapter_never_falls_back_to_npx_during_discovery(acp_harness: FakeAcpHarness):
     acp_harness.install("claude")
@@ -1587,14 +1594,21 @@ def test_missing_adapter_never_falls_back_to_npx_during_discovery(acp_harness: F
     providers, reason = run_providers.discover_providers()
     assert [p.id for p in providers] == ["claude", "codex", "agy"]
     assert all(not p.available and p.reason == "no_host" for p in providers)
+    assert providers[0].detail is not None
+    assert "CLI detected (claude)" in providers[0].detail
+    assert "claude-agent-acp" in providers[0].detail
+    assert providers[0].install_command == "npm install -g @agentclientprotocol/claude-agent-acp"
+    assert providers[1].install_command is None
+    assert "`" not in providers[0].detail
     assert reason == "no_host"
     assert not npx_marker.exists()
 
     with pytest.raises(RunError) as disc_exc:
         AcpDriver(acp_driver.PROFILES["claude"]).discover(acp_harness.path_env)
     assert (disc_exc.value.reason, disc_exc.value.status) == ("no_host", 503)
+    assert "CLI detected (claude)" in disc_exc.value.detail
     assert "claude-agent-acp" in disc_exc.value.detail
-    assert "@agentclientprotocol/claude-agent-acp" in disc_exc.value.detail
+    assert disc_exc.value.install_command == "npm install -g @agentclientprotocol/claude-agent-acp"
     assert not npx_marker.exists()
 
 
@@ -2961,3 +2975,17 @@ def test_verify_npm_package_skips_esm_dist_package_json_without_name(
     with pytest.raises(RunError) as sym_exc:
         AcpDriver(qualified).discover(acp_harness.path_env)
     assert sym_exc.value.reason == "incompatible_host"
+
+
+def test_production_qualification_records_match_profile_fingerprints():
+    for profile in acp_driver.ACP_PROFILES:
+        expected_fp = profile.config_fingerprint()
+        for record in profile.qualifications:
+            assert record.profile_id == profile.id
+            assert record.result == "passed"
+            assert record.enforces_isolation is True
+            assert record.config_fingerprint == expected_fp
+            assert acp_driver._SHA256_RE.fullmatch(record.host_cli.sha256)
+            assert (record.adapter is not None) == (profile.adapter_bin is not None)
+            if record.adapter is not None:
+                assert acp_driver._SHA256_RE.fullmatch(record.adapter.sha256)

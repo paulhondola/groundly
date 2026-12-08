@@ -1150,12 +1150,34 @@
             ],
             "title": "Default Model"
           },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
           "id": {
             "maxLength": 32,
             "minLength": 1,
             "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
             "title": "Id",
             "type": "string"
+          },
+          "install_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Command"
           },
           "label": {
             "title": "Label",

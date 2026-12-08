@@ -260,8 +260,33 @@ ACP_PROFILES: tuple[AcpProfile, ...] = (
         },
         default_effort_config_id="effort",
         setup_hint=(
-            "Install Claude Code (`claude`) and `@agentclientprotocol/claude-agent-acp` "
-            "(`claude-agent-acp`) locally and ensure both are on PATH."
+            "Install Claude Code (claude) and @agentclientprotocol/claude-agent-acp "
+            "(claude-agent-acp) locally and ensure both are on PATH."
+        ),
+        qualifications=(
+            HostQualification(
+                profile_id="claude",
+                platform="darwin",
+                arch="arm64",
+                host_cli=BinaryQualification(
+                    kind="binary",
+                    version="2.1.339",
+                    sha256="0f3681c1426926c04e2f9355e13cf5770c77ab228842d1e6cb420c95aeda3614",
+                ),
+                adapter=BinaryQualification(
+                    kind="npm",
+                    version="0.115.1",
+                    sha256="f766071bfb432f79036ca90c67efc5306373be6b5129a240820d03146d2f4cb9",
+                    package_name="@agentclientprotocol/claude-agent-acp",
+                    bin_name="claude-agent-acp",
+                    entrypoint_relpath="dist/index.js",
+                ),
+                flows=_REQUIRED_FLOWS,
+                fixture="disposable-darwin-arm64-2026-12-08",
+                result="passed",
+                config_fingerprint="76f480006abca8f88e0d8c9d859ff9b755183e8137206d511a94bd0582f4ac54",
+                enforces_isolation=True,
+            ),
         ),
     ),
     AcpProfile(
@@ -276,8 +301,8 @@ ACP_PROFILES: tuple[AcpProfile, ...] = (
         default_effort_config_id="reasoning_effort",
         unset_env=("WARP_CLI_AGENT_PROTOCOL_VERSION",),
         setup_hint=(
-            "Install Codex (`codex`) and `@agentclientprotocol/codex-acp` "
-            "(`codex-acp`) locally and ensure both are on PATH."
+            "Install Codex (codex) and @agentclientprotocol/codex-acp "
+            "(codex-acp) locally and ensure both are on PATH."
         ),
         require_target_mode=True,
     ),
@@ -291,7 +316,25 @@ ACP_PROFILES: tuple[AcpProfile, ...] = (
         target_mode="default",
         skill_delivery="antigravity_meta",
         default_effort_config_id="thought_level",
-        setup_hint="Install Antigravity (`agy`) locally and ensure it is on PATH.",
+        setup_hint="Install Antigravity (agy) locally and ensure it is on PATH.",
+        qualifications=(
+            HostQualification(
+                profile_id="agy",
+                platform="darwin",
+                arch="arm64",
+                host_cli=BinaryQualification(
+                    kind="binary",
+                    version="1.5.23",
+                    sha256="11b89f933b5657a42eb487f3ba20ede6520441989d89776a4a30a41ceb4b7744",
+                ),
+                adapter=None,
+                flows=_REQUIRED_FLOWS,
+                fixture="disposable-darwin-arm64-2026-12-08",
+                result="passed",
+                config_fingerprint="daf4c527177d15871aa998c7e79a1cdefa89bfc466566b5cec4d04410cd8d7fb",
+                enforces_isolation=True,
+            ),
+        ),
     ),
 )
 
@@ -512,19 +555,20 @@ def _verify_binary(raw_path_str: str, expected: BinaryQualification) -> _Artifac
 
 
 def _missing_cli_detail(profile: AcpProfile) -> str:
-    base = f"{profile.label} CLI ({profile.cli_name}) is not on PATH"
-    return f"{base}. {profile.setup_hint}" if profile.setup_hint else base
+    if profile.adapter_bin:
+        return (
+            f"CLI ({profile.cli_name}) not found on PATH — install {profile.label} "
+            f"and its {profile.adapter_bin} ACP adapter."
+        )
+    return f"CLI ({profile.cli_name}) not found on PATH — install {profile.label} locally."
 
 
 def _missing_adapter_detail(profile: AcpProfile) -> str:
-    if profile.adapter_package:
-        return (
-            f"{profile.label} adapter ({profile.adapter_bin}) is not on PATH; "
-            f"install {profile.adapter_package} locally "
-            f"(for example: npm install -g {profile.adapter_package})."
-        )
-    base = f"{profile.label} adapter ({profile.adapter_bin}) is not on PATH"
-    return f"{base}. {profile.setup_hint}" if profile.setup_hint else base
+    return f"CLI detected ({profile.cli_name}) — needs the {profile.adapter_bin} ACP adapter."
+
+
+def _missing_adapter_command(profile: AcpProfile) -> str | None:
+    return f"npm install -g {profile.adapter_package}" if profile.adapter_package else None
 
 
 def _resolve_qualified(
@@ -540,7 +584,12 @@ def _resolve_qualified(
     if profile.adapter_bin is not None:
         adapter = shutil.which(profile.adapter_bin, path=path_env)
         if adapter is None:
-            raise RunError("no_host", _missing_adapter_detail(profile), 503)
+            raise RunError(
+                "no_host",
+                _missing_adapter_detail(profile),
+                503,
+                install_command=_missing_adapter_command(profile),
+            )
 
     arch = platform.machine()
     fingerprint = profile.config_fingerprint()
@@ -559,11 +608,12 @@ def _resolve_qualified(
         and (record.adapter is not None) == (profile.adapter_bin is not None)
     ]
     if not candidates:
-        raise RunError(
-            "incompatible_host",
-            f"{profile.label} has no passing qualification record for {sys.platform}/{arch}",
-            503,
+        detail = (
+            f"CLI and adapter detected — not yet qualified for {sys.platform}/{arch} page runs."
+            if profile.adapter_bin is not None
+            else f"CLI detected ({profile.cli_name}) — not yet qualified for {sys.platform}/{arch} page runs."
         )
+        raise RunError("incompatible_host", detail, 503)
 
     last_error = "static binary verification failed"
     for record in candidates:
@@ -594,9 +644,10 @@ def _resolve_qualified(
             cache_key=cache_key,
         )
 
+    logger.debug("%s failed static verification: %s", profile.label, last_error)
     raise RunError(
         "incompatible_host",
-        f"{profile.label} failed static verification: {last_error}",
+        f"Installed build did not pass static verification for {sys.platform}/{arch}.",
         503,
     )
 
@@ -1884,9 +1935,10 @@ class AcpDriver:
                 lambda: _probe_catalog(self.profile, list(verified.argv), path_env)
             )
         except Exception as exc:
+            logger.debug("%s ACP catalog probe failed: %s", self.label, exc)
             raise RunError(
                 "incompatible_host",
-                f"this {self.label} executable does not support isolated ACP runs: {exc}",
+                "Installed executable does not support isolated ACP runs.",
                 503,
             ) from exc
 

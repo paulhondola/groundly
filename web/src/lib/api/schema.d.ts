@@ -847,8 +847,12 @@ export interface components {
       available: boolean;
       /** Default Model */
       default_model?: string | null;
+      /** Detail */
+      detail?: string | null;
       /** Id */
       id: string;
+      /** Install Command */
+      install_command?: string | null;
       /** Label */
       label: string;
       /** Models */

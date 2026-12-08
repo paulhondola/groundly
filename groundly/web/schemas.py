@@ -321,6 +321,8 @@ class ProviderInfo(BaseModel):
     label: str
     available: bool
     reason: str | None
+    detail: str | None = None
+    install_command: str | None = None
     supports_default_model: bool
     models: list[ModelInfo] | None
     default_model: str | None = None

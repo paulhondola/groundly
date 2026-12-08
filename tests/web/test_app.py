@@ -104,7 +104,8 @@ def test_page_routes_serve_html_under_a_self_only_csp(client, seeded):
         assert directives["base-uri"] == "'none'"
         assert directives["form-action"] == "'none'"
         assert directives["frame-ancestors"] == "'none'"
-        assert "/static/page.js" in r.text and "/static/page.css" in r.text
+        assert "/static/page.js?v=" in r.text and "/static/page.css?v=" in r.text
+        assert r.headers.get("cache-control") == "no-cache"
         assert directives["manifest-src"] == "'self'"
         for tag in (
             '<link rel="icon" href="/static/favicon.ico" sizes="32x32">',
@@ -123,6 +124,8 @@ def test_page_routes_serve_html_under_a_self_only_csp(client, seeded):
 def test_page_assets_are_served_with_their_own_types(client, seeded):
     css, js = client.get("/static/page.css"), client.get("/static/page.js")
     assert css.status_code == js.status_code == 200
+    assert css.headers.get("cache-control") == "no-cache"
+    assert js.headers.get("cache-control") == "no-cache"
     assert css.headers["content-type"].startswith("text/css")
     assert "javascript" in js.headers["content-type"]
     manifest = client.get("/static/manifest.webmanifest").headers["content-type"]
@@ -697,6 +700,8 @@ def test_runs_reports_availability_and_no_run(client, seeded, fake_acp, monkeypa
     for provider in providers:
         assert provider["available"] is True
         assert provider["reason"] is None
+        assert provider["detail"] is None
+        assert provider["install_command"] is None
         assert provider["supports_default_model"] is True
     by_id = {provider["id"]: provider for provider in providers}
     assert {"id": "sonnet", "label": "Sonnet", "efforts": ["low", "medium", "high"]} in (
@@ -720,6 +725,11 @@ def test_runs_reports_availability_and_no_run(client, seeded, fake_acp, monkeypa
     assert all(
         provider["available"] is False
         and provider["reason"] == "no_host"
+        and isinstance(provider["detail"], str)
+        and bool(provider["detail"].strip())
+        and provider["install_command"] is None
+        and str(fake_acp.root) not in provider["detail"]
+        and "/nonexistent" not in provider["detail"]
         and provider["supports_default_model"] is True
         and provider["models"] is None
         and provider["default_model"] is None
@@ -1740,3 +1750,62 @@ def test_runs_fourth_fixture_omitted_selection_fallback_and_settlement_fields(
     assert all_offline["available"] is False
     assert all_offline["providers"][0]["available"] is False
     assert all_offline["providers"][0]["supports_default_model"] is False
+
+
+def test_runs_reports_actionable_unavailable_details_without_leaking_paths(
+    client, seeded, fake_acp, monkeypatch
+):
+    from groundly.web import acp_driver
+    from tests.web import fake_acp as fake_acp_helpers
+
+    # Leave claude CLI without its adapter, leave agy unqualified, and break codex digest.
+    (fake_acp.bin_dir / "claude-agent-acp").unlink()
+    base = fake_acp_helpers.baseline_profiles()
+    claude_unqual = next(p for p in base if p.id == "claude")
+    codex_qual = next(p for p in base if p.id == "codex")
+    agy_unqual = next(p for p in base if p.id == "agy")
+    agy_unqual = acp_driver.AcpProfile(
+        id=agy_unqual.id,
+        label=agy_unqual.label,
+        cli_name=agy_unqual.cli_name,
+        adapter_bin=agy_unqual.adapter_bin,
+        adapter_package=agy_unqual.adapter_package,
+        cli_args=agy_unqual.cli_args,
+        target_mode=agy_unqual.target_mode,
+        skill_delivery=agy_unqual.skill_delivery,
+        session_meta=agy_unqual.session_meta,
+        default_model_config_id=agy_unqual.default_model_config_id,
+        default_effort_config_id=agy_unqual.default_effort_config_id,
+        unset_env=agy_unqual.unset_env,
+        setup_hint=agy_unqual.setup_hint,
+        qualifications=(),
+    )
+    # Tamper codex CLI permissions so static verification fails with a path-containing error internally.
+    codex_real = (fake_acp.bin_dir / "codex").resolve()
+    codex_real.chmod(0o777)
+    try:
+        fake_acp_helpers.apply_test_profiles(monkeypatch, (claude_unqual, codex_qual, agy_unqual))
+        payload = client.get("/api/runs").json()
+    finally:
+        codex_real.chmod(0o755)
+
+    assert payload["available"] is False
+    by_id = {p["id"]: p for p in payload["providers"]}
+    assert by_id["claude"]["reason"] == "no_host"
+    assert (
+        by_id["claude"]["detail"]
+        == "CLI detected (claude) — needs the claude-agent-acp ACP adapter."
+    )
+    assert (
+        by_id["claude"]["install_command"] == "npm install -g @agentclientprotocol/claude-agent-acp"
+    )
+    assert by_id["codex"]["reason"] == "incompatible_host"
+    assert "did not pass static verification" in by_id["codex"]["detail"]
+    assert by_id["codex"]["install_command"] is None
+    assert str(fake_acp.root) not in by_id["codex"]["detail"]
+    assert by_id["agy"]["reason"] == "incompatible_host"
+    assert "CLI detected (agy) — not yet qualified" in by_id["agy"]["detail"]
+    assert by_id["agy"]["install_command"] is None
+    for entry in payload["providers"]:
+        assert "`" not in (entry["detail"] or "")
+        assert str(fake_acp.root) not in (entry["detail"] or "")

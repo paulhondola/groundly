@@ -1659,14 +1659,18 @@ def test_missing_adapter_never_runs_npx_during_discovery_or_submit(fake_acp, tmp
     assert reason is None
     assert [p.id for p in providers] == ["claude", "codex", "agy"]
     assert providers[0].available is False and providers[0].reason == "no_host"
+    assert providers[0].install_command == "npm install -g @agentclientprotocol/claude-agent-acp"
     assert all(p.available and p.reason is None for p in providers[1:])
     assert not npx_marker.exists()
 
     with pytest.raises(runs.RunError) as resolve_err:
         run_providers.resolve_driver(RunSelection(provider="claude"))
     assert (resolve_err.value.reason, resolve_err.value.status) == ("no_host", 503)
+    assert "CLI detected (claude)" in resolve_err.value.detail
     assert "claude-agent-acp" in resolve_err.value.detail
-    assert "@agentclientprotocol/claude-agent-acp" in resolve_err.value.detail
+    assert (
+        resolve_err.value.install_command == "npm install -g @agentclientprotocol/claude-agent-acp"
+    )
 
     runner = runs.Runner()
     with pytest.raises(runs.RunError) as submit_err:

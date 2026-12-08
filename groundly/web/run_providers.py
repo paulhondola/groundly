@@ -57,7 +57,12 @@ def default_selection(drivers: Sequence[AgentDriver] | None = None) -> RunSelect
     return None
 
 
-def _unavailable_info(driver: AgentDriver, reason: str) -> ProviderInfo:
+def _unavailable_info(
+    driver: AgentDriver,
+    reason: str,
+    detail: str | None = None,
+    install_command: str | None = None,
+) -> ProviderInfo:
     profile = getattr(driver, "profile", None)
     supports_default = profile.supports_default_model if isinstance(profile, AcpProfile) else False
     return ProviderInfo(
@@ -65,6 +70,8 @@ def _unavailable_info(driver: AgentDriver, reason: str) -> ProviderInfo:
         label=driver.label,
         available=False,
         reason=reason,
+        detail=detail,
+        install_command=install_command,
         supports_default_model=supports_default,
         models=None,
         default_model=None,
@@ -75,9 +82,19 @@ def _probe_driver(driver: AgentDriver, path_env: str) -> ProviderInfo:
     try:
         info = driver.discover(path_env)
     except RunError as exc:
-        return _unavailable_info(driver, exc.reason)
+        detail = exc.detail.strip() if isinstance(exc.detail, str) and exc.detail.strip() else None
+        install_command = (
+            exc.install_command.strip()
+            if isinstance(exc.install_command, str) and exc.install_command.strip()
+            else None
+        )
+        return _unavailable_info(driver, exc.reason, detail=detail, install_command=install_command)
     if info.id != driver.id:
-        return _unavailable_info(driver, "incompatible_host")
+        return _unavailable_info(
+            driver,
+            "incompatible_host",
+            detail=f"{driver.label} reported an incompatible provider identity.",
+        )
     return info
 
 
@@ -90,7 +107,14 @@ def discover_providers(
         return [], "no_host"
     if sys.platform not in {"darwin", "linux"}:
         return (
-            [_unavailable_info(driver, "unsupported_platform") for driver in active_drivers],
+            [
+                _unavailable_info(
+                    driver,
+                    "unsupported_platform",
+                    detail="Page runs need macOS or Linux.",
+                )
+                for driver in active_drivers
+            ],
             "unsupported_platform",
         )
     providers: list[ProviderInfo] = []

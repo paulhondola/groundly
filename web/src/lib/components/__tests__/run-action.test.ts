@@ -38,7 +38,7 @@ describe("RunAction", () => {
     vi.unstubAllGlobals();
   });
 
-  it("renders unavailable hosts disabled with their reason and preserves keyboard selection across available hosts", async () => {
+  it("renders unavailable hosts as accessible tabs with setup guidance while keeping Run disabled", async () => {
     const posted: unknown[] = [];
     globalThis.fetch = vi.fn(async (request: Request) => {
       const path = new URL(request.url, "http://localhost").pathname;
@@ -139,33 +139,46 @@ describe("RunAction", () => {
       "Fourth Fixture",
     ]);
 
-    // Unavailable Codex button is disabled and its reason is surfaced in the popover.
+    // All provider buttons are accessible so unavailable hosts can be inspected.
     expect(providerButtons[0].disabled).toBe(false);
-    expect(providerButtons[1].disabled).toBe(true);
+    expect(providerButtons[1].disabled).toBe(false);
     expect(providerButtons[2].disabled).toBe(false);
-    const popoverText =
-      document.querySelector('[aria-label="Agent configuration"]')?.textContent ?? "";
-    expect(popoverText).toContain("Codex");
-    expect(popoverText).toMatch(/not installed|no_host/i);
 
-    // ArrowRight from Claude skips disabled Codex and focuses Fourth Fixture!
+    // ArrowRight moves across Claude Code -> Codex -> Fourth Fixture, and ArrowLeft / End navigate smoothly.
     providerButtons[0].focus();
     expect(document.activeElement).toBe(providerButtons[0]);
     providerButtons[0].dispatchEvent(
       new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
     );
     flushSync();
+    expect(document.activeElement).toBe(providerButtons[1]);
+
+    providerButtons[1].dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+    );
+    flushSync();
     expect(document.activeElement).toBe(providerButtons[2]);
 
-    // ArrowLeft wraps back over disabled Codex to Claude!
     providerButtons[2].dispatchEvent(
       new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }),
     );
     flushSync();
-    expect(document.activeElement).toBe(providerButtons[0]);
+    expect(document.activeElement).toBe(providerButtons[1]);
 
-    // End jumps to last enabled host (Fourth Fixture); clicking selects it.
-    providerButtons[0].dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    // Clicking unavailable Codex shows its setup panel without overwriting the saved available selection, and disables Run.
+    providerButtons[1].click();
+    flushSync();
+    const codexSetup = document.querySelector('[aria-label="Codex setup"]');
+    expect(codexSetup?.textContent).toContain("Not installed on this machine");
+    expect(runSelection.current?.provider).toBe("claude");
+    const runBtnWhileInspecting = Array.from(
+      document.querySelector('[aria-label="Agent configuration"]')?.querySelectorAll("button") ??
+        [],
+    ).find((b) => b.textContent?.trim() === "Run");
+    expect(runBtnWhileInspecting?.disabled).toBe(true);
+
+    // End jumps to Fourth Fixture; clicking selects it and clears the inspection panel.
+    providerButtons[1].dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
     flushSync();
     expect(document.activeElement).toBe(providerButtons[2]);
     providerButtons[2].click();
@@ -199,6 +212,130 @@ describe("RunAction", () => {
       kind: "map",
       selection: { provider: "fourth-fixture", model: "fourth-pro", effort: null },
     });
+
+    void unmount(inst);
+  });
+
+  it("shows per-provider setup panel with copyable install_command and Re-check when clicking unavailable providers", async () => {
+    const adapterHint = "CLI detected (codex) — needs the codex-acp ACP adapter.";
+    const installCmd = "npm install -g @agentclientprotocol/codex-acp";
+    let runsCalls = 0;
+    globalThis.fetch = vi.fn(async (request: Request) => {
+      const path = new URL(request.url, "http://localhost").pathname;
+      if (path === "/api/runs") {
+        runsCalls += 1;
+        return jsonResponse({
+          available: true,
+          providers: [
+            {
+              id: "claude",
+              label: "Claude Code",
+              available: true,
+              reason: null,
+              detail: null,
+              install_command: null,
+              supports_default_model: true,
+              models: [{ id: "sonnet", label: "Sonnet", efforts: ["low", "high"] }],
+              default_model: "sonnet",
+            },
+            {
+              id: "codex",
+              label: "Codex",
+              available: false,
+              reason: "no_host",
+              detail: adapterHint,
+              install_command: installCmd,
+              supports_default_model: true,
+              models: null,
+              default_model: null,
+            },
+            {
+              id: "agy",
+              label: "Antigravity",
+              available: false,
+              reason: "incompatible_host",
+              detail: null,
+              install_command: null,
+              supports_default_model: true,
+              models: null,
+              default_model: null,
+            },
+          ],
+          reason: null,
+          target: 10,
+          run: null,
+          queue: [],
+          recent: [],
+        });
+      }
+      return jsonResponse({});
+    }) as typeof fetch;
+
+    await runStore.attach();
+    runSelection.selectProvider("claude");
+    const inst = mount(RunAction, {
+      target: container,
+      props: { subject: "PDSS", kind: "map", label: "Create topic map" },
+    });
+    flushSync();
+
+    const trigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-label^="Agent configuration"], button[aria-label="Choose agent"]',
+    );
+    expect(trigger).toBeTruthy();
+    trigger?.click();
+    flushSync();
+
+    await vi.waitFor(() => {
+      expect(document.querySelector('[aria-label="Models"]')).toBeTruthy();
+    });
+    // Initial view for available Claude Code shows its models without unavailable clutter.
+    expect(document.querySelector('[aria-label="Codex setup"]')).toBeNull();
+
+    const providerBtns = Array.from(
+      document.querySelector('[aria-label="Providers"]')?.querySelectorAll("button") ?? [],
+    );
+    const codexBtn = providerBtns.find((b) => b.textContent?.includes("Codex"));
+    const agyBtn = providerBtns.find((b) => b.textContent?.includes("Antigravity"));
+    expect(codexBtn?.getAttribute("title")).toBe(adapterHint);
+
+    // Click Codex -> renders dedicated setup panel with copyable install_command and Re-check button.
+    codexBtn?.click();
+    flushSync();
+    const codexSetup = document.querySelector('[aria-label="Codex setup"]')!;
+    expect(codexSetup).toBeTruthy();
+    expect(codexSetup.textContent).toContain("Setup required");
+    expect(codexSetup.textContent).toContain(adapterHint);
+    expect(codexSetup.textContent).toContain(installCmd);
+    const codexButtons = Array.from(codexSetup.querySelectorAll("button")).map((b) =>
+      b.textContent?.trim(),
+    );
+    expect(codexButtons).toEqual(["Copy", "Re-check"]);
+
+    const recheckBtn = Array.from(codexSetup.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Re-check",
+    );
+    const beforeCalls = runsCalls;
+    recheckBtn?.click();
+    flushSync();
+    expect(recheckBtn?.disabled).toBe(true);
+    await vi.waitFor(() => {
+      expect(runsCalls).toBeGreaterThan(beforeCalls);
+      expect(recheckBtn?.disabled).toBe(false);
+    });
+    flushSync();
+
+    // Click Antigravity -> renders unavailable message without a Copy button.
+    agyBtn?.click();
+    flushSync();
+    const agySetup = document.querySelector('[aria-label="Antigravity setup"]')!;
+    expect(agySetup).toBeTruthy();
+    expect(agySetup.textContent).toContain("Unavailable");
+    expect(agySetup.textContent).toContain("Incompatible host or adapter");
+    const agyButtons = Array.from(agySetup.querySelectorAll("button")).map((b) =>
+      b.textContent?.trim(),
+    );
+    expect(agyButtons).toEqual(["Re-check"]);
 
     void unmount(inst);
   });
