@@ -222,7 +222,7 @@ describe("RunAction", () => {
     let runsCalls = 0;
     globalThis.fetch = vi.fn(async (request: Request) => {
       const path = new URL(request.url, "http://localhost").pathname;
-      if (path === "/api/runs") {
+      if (path === "/api/runs" || path === "/api/runs/refresh") {
         runsCalls += 1;
         return jsonResponse({
           available: true,
@@ -336,6 +336,257 @@ describe("RunAction", () => {
       b.textContent?.trim(),
     );
     expect(agyButtons).toEqual(["Re-check"]);
+
+    void unmount(inst);
+  });
+
+  it("keeps exhausted qualified hosts selectable, disables Run until switching pool or refreshing, and calls /api/runs/refresh", async () => {
+    let refreshCount = 0;
+    let codexExhausted = true;
+    const payload = () => ({
+      available: true,
+      providers: [
+        {
+          id: "codex",
+          label: "Codex",
+          available: true,
+          reason: null,
+          detail: null,
+          install_command: null,
+          supports_default_model: true,
+          models: [{ id: "gpt-5", label: "GPT 5", efforts: ["medium"] }],
+          default_model: "gpt-5",
+          usage: {
+            exhausted: codexExhausted,
+            resets_at: null,
+            resets_label: codexExhausted ? "14:55" : null,
+            checked_at: "2026-12-08T12:50:00Z",
+            pools: [
+              {
+                id: "default",
+                label: null,
+                model_labels: [],
+                five_hour: {
+                  window: "5h",
+                  used_percent: codexExhausted ? 100 : 12,
+                  resets_at: null,
+                  resets_label: codexExhausted ? "14:55" : null,
+                },
+                weekly: {
+                  window: "weekly",
+                  used_percent: 28,
+                  resets_at: null,
+                  resets_label: "Dec 14",
+                },
+                exhausted: codexExhausted,
+                resets_at: null,
+                resets_label: codexExhausted ? "14:55" : null,
+              },
+            ],
+          },
+        },
+        {
+          id: "agy",
+          label: "Antigravity",
+          available: true,
+          reason: null,
+          detail: null,
+          install_command: null,
+          supports_default_model: true,
+          models: [
+            { id: "gemini-4-neon", label: "Gemini 4 Neon", efforts: ["low"] },
+            { id: "claude-opus-5-5", label: "Claude Opus 5.5", efforts: ["low"] },
+          ],
+          default_model: "gemini-4-neon",
+          usage: {
+            exhausted: false,
+            resets_at: null,
+            resets_label: null,
+            checked_at: "2026-12-08T12:50:00Z",
+            pools: [
+              {
+                id: "gemini",
+                label: "Gemini Models",
+                model_labels: ["Gemini 4 Neon"],
+                five_hour: {
+                  window: "5h",
+                  used_percent: 100,
+                  resets_at: null,
+                  resets_label: "16:29",
+                },
+                weekly: null,
+                exhausted: true,
+                resets_at: null,
+                resets_label: "16:29",
+              },
+              {
+                id: "claude_gpt",
+                label: "Claude and GPT models",
+                model_labels: ["Claude Opus 5.5"],
+                five_hour: { window: "5h", used_percent: 0, resets_at: null, resets_label: null },
+                weekly: null,
+                exhausted: false,
+                resets_at: null,
+                resets_label: null,
+              },
+            ],
+          },
+        },
+      ],
+      reason: null,
+      target: 10,
+      run: null,
+      queue: [],
+      recent: [],
+    });
+
+    globalThis.fetch = vi.fn(async (request: Request) => {
+      const path = new URL(request.url, "http://localhost").pathname;
+      if (path === "/api/runs") {
+        return jsonResponse(payload());
+      }
+      if (path === "/api/runs/refresh" && request.method === "POST") {
+        refreshCount += 1;
+        codexExhausted = false;
+        return jsonResponse(payload());
+      }
+      return jsonResponse({});
+    }) as typeof fetch;
+
+    await runStore.attach();
+    runSelection.selectProvider("codex");
+    const inst = mount(RunAction, {
+      target: container,
+      props: { subject: "PDSS", kind: "map", label: "Create topic map" },
+    });
+    flushSync();
+
+    // Primary click with unconfigured selection opens popover on Codex (exhausted) -> Run disabled
+    const primary = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Create topic map"),
+    );
+    primary?.click();
+    flushSync();
+
+    await vi.waitFor(() => {
+      expect(document.querySelector('[aria-label="Providers"]')).toBeTruthy();
+    });
+
+    const pop = document.querySelector('[aria-label="Agent configuration"]')!;
+    expect(pop.textContent).toContain("Limit reached");
+    expect(pop.textContent).toContain("14:55");
+    const runBtn = Array.from(pop.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Run",
+    );
+    expect(runBtn?.disabled).toBe(true);
+
+    // Refresh via POST /api/runs/refresh unlocks Codex
+    const refreshBtn = pop.querySelector<HTMLButtonElement>('button[aria-label="Refresh usage"]');
+    refreshBtn?.click();
+    await vi.waitFor(() => {
+      expect(refreshCount).toBe(1);
+      expect(runBtn?.disabled).toBe(false);
+    });
+    expect(pop.textContent).toContain("12%");
+
+    // Switch to Antigravity: Gemini 4 Neon (default) is blocked, Claude Opus 5.5 is enabled
+    const agyTab = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[aria-label="Providers"] button'),
+    ).find((b) => b.textContent?.includes("Antigravity"));
+    agyTab?.click();
+    flushSync();
+    expect(pop.textContent).toContain("Gemini Models");
+    expect(pop.textContent).toContain("Claude and GPT models");
+    expect(runBtn?.disabled).toBe(true);
+
+    const claudeModelBtn = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[aria-label="Models"] button'),
+    ).find((b) => b.textContent?.includes("Claude Opus 5.5"));
+    claudeModelBtn?.click();
+    flushSync();
+    expect(runBtn?.disabled).toBe(false);
+
+    void unmount(inst);
+  });
+
+  it("opens picker and refreshes providers if POST /runs returns 429 quota_exhausted", async () => {
+    let phase = 0;
+    globalThis.fetch = vi.fn(async (request: Request) => {
+      const path = new URL(request.url, "http://localhost").pathname;
+      if (path === "/api/runs") {
+        const exhausted = phase > 0;
+        return jsonResponse({
+          available: true,
+          providers: [
+            {
+              id: "claude",
+              label: "Claude Code",
+              available: true,
+              reason: null,
+              supports_default_model: true,
+              models: [{ id: "sonnet", label: "Sonnet", efforts: ["low"] }],
+              default_model: "sonnet",
+              usage: exhausted
+                ? {
+                    exhausted: true,
+                    resets_at: null,
+                    resets_label: "17:30",
+                    checked_at: "2026-12-08T12:50:00Z",
+                    pools: [
+                      {
+                        id: "default",
+                        label: null,
+                        model_labels: [],
+                        five_hour: {
+                          window: "5h",
+                          used_percent: 100,
+                          resets_at: null,
+                          resets_label: "17:30",
+                        },
+                        weekly: null,
+                        exhausted: true,
+                        resets_at: null,
+                        resets_label: "17:30",
+                      },
+                    ],
+                  }
+                : null,
+            },
+          ],
+          reason: null,
+          target: 10,
+          run: null,
+          queue: [],
+          recent: [],
+        });
+      }
+      if (path.endsWith("/runs") && request.method === "POST") {
+        phase = 1;
+        return jsonResponse(
+          { error: "quota_exhausted", detail: "Claude Code limit reached — resets 17:30." },
+          429,
+        );
+      }
+      return jsonResponse({});
+    }) as typeof fetch;
+
+    await runStore.attach();
+    runSelection.selectProvider("claude");
+    runSelection.rememberLaunch({ provider: "claude", model: "sonnet", effort: null });
+    const inst = mount(RunAction, {
+      target: container,
+      props: { subject: "PDSS", kind: "map", label: "Create topic map" },
+    });
+    flushSync();
+
+    const primary = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Create topic map"),
+    );
+    primary?.click();
+    await vi.waitFor(() => {
+      const pop = document.querySelector('[aria-label="Agent configuration"]');
+      expect(pop?.textContent).toContain("Limit reached");
+    });
 
     void unmount(inst);
   });

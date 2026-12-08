@@ -20,6 +20,9 @@ export type RunSnapshot = components["schemas"]["RunSnapshot"];
 export type RunsInfo = components["schemas"]["RunsInfoResponse"];
 export type StartRunBody = operations["startRun"]["requestBody"]["content"]["application/json"];
 export type ProviderInfo = components["schemas"]["ProviderInfo"];
+export type ProviderUsage = components["schemas"]["ProviderUsage"];
+export type UsagePool = components["schemas"]["UsagePool"];
+export type UsageWindow = components["schemas"]["UsageWindow"];
 export type RunSelection = components["schemas"]["RunSelection"];
 
 export class ApiError extends Error {

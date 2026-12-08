@@ -226,6 +226,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/runs/refresh": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Refresh Runs
+     * @description Force-refresh host discovery and provider quota usage.
+     */
+    post: operations["refreshRuns"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/runs/stop": {
     parameters: {
       query?: never;
@@ -861,6 +881,23 @@ export interface components {
       reason: string | null;
       /** Supports Default Model */
       supports_default_model: boolean;
+      usage?: components["schemas"]["ProviderUsage"] | null;
+    };
+    /**
+     * ProviderUsage
+     * @description Privacy-safe quota snapshot across one provider's model pools.
+     */
+    ProviderUsage: {
+      /** Checked At */
+      checked_at: string;
+      /** Exhausted */
+      exhausted: boolean;
+      /** Pools */
+      pools: components["schemas"]["UsagePool"][];
+      /** Resets At */
+      resets_at?: string | null;
+      /** Resets Label */
+      resets_label?: string | null;
     };
     /**
      * QuestionOption
@@ -1233,6 +1270,46 @@ export interface components {
       title: string;
       /** Tree */
       tree: components["schemas"]["TopicNode"][];
+    };
+    /**
+     * UsagePool
+     * @description Normalized quota windows for one model pool (default or host-grouped).
+     */
+    UsagePool: {
+      /**
+       * Exhausted
+       * @default false
+       */
+      exhausted: boolean;
+      five_hour?: components["schemas"]["UsageWindow"] | null;
+      /** Id */
+      id: string;
+      /** Label */
+      label?: string | null;
+      /** Model Labels */
+      model_labels?: string[];
+      /** Resets At */
+      resets_at?: string | null;
+      /** Resets Label */
+      resets_label?: string | null;
+      weekly?: components["schemas"]["UsageWindow"] | null;
+    };
+    /**
+     * UsageWindow
+     * @description One host subscription quota window (5-hour or weekly).
+     */
+    UsageWindow: {
+      /** Resets At */
+      resets_at?: string | null;
+      /** Resets Label */
+      resets_label?: string | null;
+      /** Used Percent */
+      used_percent: number;
+      /**
+       * Window
+       * @enum {string}
+       */
+      window: "5h" | "weekly";
     };
     /** ValidationError */
     ValidationError: {
@@ -2251,6 +2328,93 @@ export interface operations {
       };
     };
   };
+  refreshRuns: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": Record<string, never>;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RunsInfoResponse"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Content Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unsupported Media Type */
+      415: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
   stopRun: {
     parameters: {
       query?: never;
@@ -3075,6 +3239,15 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
       /** @description Internal Server Error */

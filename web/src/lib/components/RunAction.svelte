@@ -3,6 +3,8 @@
   import { Popover } from "bits-ui";
   import type { RunKind } from "../api/client";
   import {
+    activeExhaustedPool,
+    formatResetTime,
     providerLabel,
     runSelection,
     selectionLabel,
@@ -12,6 +14,7 @@
   import CopyField from "./CopyField.svelte";
   import EffortSlider from "./EffortSlider.svelte";
   import ProviderMark from "./ProviderMark.svelte";
+  import ProviderUsagePanel from "./ProviderUsagePanel.svelte";
   import Button from "./ui/Button.svelte";
 
   interface Props {
@@ -73,10 +76,20 @@
         ? "Choose a supported model for this provider."
         : "The saved model or effort is unavailable. Choose a supported setting.";
     }
+    if (problem === "quota_exhausted") {
+      const blockedPool = activeExhaustedPool(provider, selection?.model ?? null);
+      const resetText = blockedPool ? formatResetTime(blockedPool) : null;
+      return `Limit reached${resetText ? ` · resets at ${resetText}` : ""}. Refresh or choose another provider.`;
+    }
     return null;
   });
   const needsChoice = new Set([
-    "no_host", "incompatible_host", "provider_unavailable", "catalog_unavailable", "invalid_selection",
+    "no_host",
+    "incompatible_host",
+    "provider_unavailable",
+    "catalog_unavailable",
+    "invalid_selection",
+    "quota_exhausted",
   ]);
   const rowClass = "flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
@@ -98,7 +111,7 @@
     if (rechecking) return;
     rechecking = true;
     try {
-      await runStore.attach();
+      await runStore.refreshProviders();
       const refreshed = runStore.providers.find((item) => item.id === targetId);
       if (refreshed?.available) {
         inspectedProviderId = null;
@@ -195,7 +208,7 @@
         sideOffset={8}
         collisionPadding={12}
         aria-label="Agent configuration"
-        class="z-50 w-80 max-w-[calc(100vw-24px)] rounded-[14px] border border-border bg-card p-2 text-card-foreground shadow-xl"
+        class="z-50 w-[22rem] max-w-[calc(100vw-24px)] rounded-[14px] border border-border bg-card p-2 text-card-foreground shadow-xl"
       >
         {#if pending}
           <div class="px-3 pt-2 pb-2">
@@ -222,6 +235,13 @@
                 onkeydown={moveFocus}
               >
                 <ProviderMark provider={entry.id} size={14} /><span class="truncate">{providerLabel(entry.id, entry)}</span>
+                {#if entry.available && entry.usage?.exhausted}
+                  <span
+                    class="h-1.5 w-1.5 shrink-0 rounded-full bg-destructive"
+                    title="Quota exhausted"
+                    aria-hidden="true"
+                  ></span>
+                {/if}
               </button>
             {/each}
           </div>
@@ -236,6 +256,12 @@
           </p>
         {/if}
         {#if viewedProvider && viewedAvailable}
+          <ProviderUsagePanel
+            provider={viewedProvider}
+            selectedModelId={selection?.model ?? null}
+            refreshing={rechecking}
+            onrefresh={() => void recheck(viewedProvider.id)}
+          />
           <div class="mt-1 max-h-[min(14rem,40vh)] overflow-y-auto" role="group" aria-label="Models">
             {#if viewedProvider.supports_default_model}
               <button type="button" class={rowClass} aria-pressed={selection?.model === null}

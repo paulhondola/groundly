@@ -134,14 +134,14 @@
   - Zero `{@html}` anywhere.
 - `RunAction.svelte` widens popover (`w-[22rem] max-w-[calc(100vw-24px)]`), keeps exhausted hosts selectable in `[aria-label="Providers"]` (with subtle dot indicator), embeds `<ProviderUsagePanel>` inside `viewedAvailable`, adds `"quota_exhausted"` to `needsChoice` and `problemMessage`, disables `Run` when exhausted, and wires `"Re-check"` + `"Refresh"` to `runStore.refreshProviders()`.
 
-- [ ] Regenerate TypeScript client types first: `cd web && pnpm run gen:api`, and export `ProviderUsage`, `UsagePool`, `UsageWindow` in `web/src/lib/api/client.ts`.
-- [ ] Write failing Vitest tests in `web/src/lib/__tests__/run-selection.test.ts`, `web/src/lib/components/__tests__/provider-usage-panel.test.ts`, and `web/src/lib/components/__tests__/run-action.test.ts` covering:
+- [x] Regenerate TypeScript client types first: `cd web && pnpm run gen:api`, and export `ProviderUsage`, `UsagePool`, `UsageWindow` in `web/src/lib/api/client.ts`.
+- [x] Write failing Vitest tests in `web/src/lib/__tests__/run-selection.test.ts`, `web/src/lib/components/__tests__/provider-usage-panel.test.ts`, and `web/src/lib/components/__tests__/run-action.test.ts` covering:
   - `activeExhaustedPool` for single-pool exhaustion and `agy` partial exhaustion (Gemini exhausted, Claude/GPT available) + `formatResetTime` (today `HH:MM`, future date, `resets_label` fallback).
   - `ProviderUsagePanel` rendering single-pool bars, side-by-side 2-column Antigravity pools, exhausted banner, null fallback, and text escaping (no `{@html}` injection).
   - `RunAction` keeping exhausted qualified provider selectable, disabling Run button, calling `POST /api/runs/refresh` when clicking `"Refresh"` or `"Re-check"`, unblocking Run when switching `agy` model pool, and handling `429 quota_exhausted` on start.
-- [ ] Run `(cd web && pnpm exec vp test run)` and confirm new frontend tests fail before component/store edits.
-- [ ] Implement updates in `web/src/lib/run.svelte.ts`, `web/src/lib/run-selection.svelte.ts`, `web/src/lib/components/ProviderUsagePanel.svelte`, and `web/src/lib/components/RunAction.svelte`.
-- [ ] Run `(cd web && pnpm run build)` to update `groundly/web/static/page.{js,css}` and re-run `(cd web && pnpm exec vp test run && pnpm exec svelte-check --tsconfig ./tsconfig.json)`. Commit Task 4.
+- [x] Run `(cd web && pnpm exec vp test run)` and confirm new frontend tests fail before component/store edits.
+- [x] Implement updates in `web/src/lib/run.svelte.ts`, `web/src/lib/run-selection.svelte.ts`, `web/src/lib/components/ProviderUsagePanel.svelte`, and `web/src/lib/components/RunAction.svelte`.
+- [x] Run `(cd web && pnpm run build)` to update `groundly/web/static/page.{js,css}` and re-run `(cd web && pnpm exec vp test run && pnpm exec svelte-check --tsconfig ./tsconfig.json)`. Commit Task 4.
 
 ---
 
@@ -149,16 +149,16 @@
 
 **Files** — All modified files across Tasks 1–4.
 
-- [ ] Run full backend verification suite from repo root:
+- [x] Run full backend verification suite from repo root:
   - `uv run pytest -q tests/web/ tests/mcp/`
   - `uv run ruff check .`
   - `uv run ruff format --check groundly/ tests/`
   - `uv run pyrefly check`
   - `uv run lint-imports`
   - `uv run python -m groundly.web.openapi --check`
-- [ ] Run full frontend verification suite in `web/`:
+- [x] Run full frontend verification suite in `web/`:
   - `cd web && pnpm exec vp fmt --check && pnpm exec vp lint && pnpm exec svelte-check --tsconfig ./tsconfig.json && pnpm exec vp test run && pnpm run build`
-- [ ] Run `graphify update .` from repo root to update `graphify-out/`.
+- [x] Run `graphify update .` from repo root to update `graphify-out/`.
 - [ ] Once the user restarts `uv run groundly start --tailscale`, verify `http://groundly.localhost:8765/s/apd` in the browser:
   - `Claude Code`, `Codex` (if Task 0 qualified it), and `Antigravity` all show real 5h & weekly `%` meters in the agent popover.
   - `Antigravity` displays `Gemini Models` and `Claude and GPT models` pools side by side.
