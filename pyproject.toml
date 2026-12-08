@@ -14,7 +14,7 @@ groundly-contracts = { workspace = true }
 [dependency-groups]
 dev = [
     "import-linter>=2.15",
-    "pyrefly==1.4.0",
+    "pyrefly>=1.4.0",
     "pytest>=8",
     "pytest-asyncio>=0.23",
     "ruff>=0.5",
