@@ -1,0 +1,116 @@
+# v1 → v2 parity matrix
+
+Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires it, and the tests that prove it. Phase numbers follow the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) §7. A row leaves `pending` only when its v2 tests exist; Phase 10 closes when no row is `pending`. Checked by `tests/architecture/test_parity_matrix.py`.
+
+## Capabilities
+
+| Capability | Kind | v1 reference | v2 phase | Status | Decision | v2 tests |
+|---|---|---|---|---|---|---|
+| `search` | mcp | groundly/mcp/server.py | 1 | pending | | |
+| `list_subjects` | mcp | groundly/mcp/server.py | 2 | pending | | |
+| `get_page` | mcp | groundly/mcp/server.py | 3 | pending | | |
+| `groundly://{subject}/{filename}` | mcp | groundly/mcp/server.py | 3 | redesigned | group 5: citations carry the relative path inside the source tree | |
+| `outline` | mcp | groundly/mcp/server.py | 6 | redesigned | group 5: source tree in Phase 2, topic tree added in Phase 6 | |
+| `submit_tree` | mcp | groundly/mcp/server.py, groundly/agents/topics.py | 6 | pending | | |
+| `topic` | mcp | groundly/mcp/server.py | 6 | pending | | |
+| `submit_questions` | mcp | groundly/mcp/server.py, groundly/agents/verifier.py | 6 | pending | | |
+| `remove_questions` | mcp | groundly/mcp/server.py | 6 | pending | | |
+| `progress` | mcp | groundly/mcp/server.py, groundly/core/progress.py | 7 | pending | | |
+| `review_answers` | mcp | groundly/mcp/server.py, groundly/agents/quiz.py | 7 | pending | | |
+| `groundly index` | cli | groundly/cli/subjects.py | 1 | redesigned | group 5: links folders in place by default, `--copy` for managed copies; runs as a job from Phase 2 | |
+| `groundly search` | cli | groundly/cli/search.py | 1 | redesigned | group 1: HTTP client of the running server | |
+| `groundly start` | cli | groundly/cli/serve.py | 1 | redesigned | group 1: the only way to start Groundly; runs in the background with `status` and `stop` | |
+| `groundly mcp` | cli | groundly/cli/mcp.py | 1 | redesigned | group 1: stdio relay to the one server | |
+| `groundly serve` | cli | groundly/cli/serve.py | 1 | retired | group 1: one server, started by `groundly start` | |
+| `groundly list` | cli | groundly/cli/subjects.py | 2 | redesigned | phase 2 spec: `groundly subjects`; materials through `outline` and the page | |
+| `groundly title` | cli | groundly/cli/subjects.py | 2 | pending | | |
+| `groundly remove` | cli | groundly/cli/subjects.py | 2 | redesigned | group 5: `groundly remove <subject>` deletes Groundly-owned data; linked files are never touched | |
+| `groundly drop` | cli | groundly/cli/subjects.py | 2 | redesigned | group 5: merged into `groundly remove <subject>` | |
+| `groundly models install` | cli | groundly/cli/models.py | 4 | pending | | |
+| `groundly models uninstall` | cli | groundly/cli/models.py | 4 | pending | | |
+| `groundly skill install` | cli | groundly/cli/skill.py | 6 | pending | | |
+| `groundly skill uninstall` | cli | groundly/cli/skill.py | 6 | pending | | |
+| `groundly export` | cli | groundly/cli/sharing.py, groundly/core/bundle.py | 9 | redesigned | group 5: bundle keeps the folder tree; knowledge-only or self-contained | |
+| `groundly import` | cli | groundly/cli/sharing.py, groundly/core/bundle.py | 9 | redesigned | group 5: v2 bundles only, v1 bundles are not read | |
+| `groundly backup` | cli | groundly/cli/backup.py, groundly/core/backup.py | 9 | pending | | |
+| `groundly restore` | cli | groundly/cli/backup.py, groundly/core/restore.py | 9 | pending | | |
+| `groundly config` | cli | groundly/cli/models.py | 9 | pending | | |
+| `groundly config set` | cli | groundly/cli/models.py | 9 | pending | | |
+| `GET /api/subjects` | api | groundly/web/app.py | 2 | pending | | |
+| `GET /api/subjects/{subject}/tree` | api | groundly/web/app.py | 6 | pending | | |
+| `GET /api/subjects/{subject}/test` | api | groundly/web/app.py | 7 | pending | | |
+| `GET /api/subjects/{subject}/attempts` | api | groundly/web/app.py | 7 | pending | | |
+| `POST /api/subjects/{subject}/attempts` | api | groundly/web/app.py | 7 | pending | | |
+| `GET /api/subjects/{subject}/attempts/{id}` | api | groundly/web/app.py | 7 | pending | | |
+| `POST /api/subjects/{subject}/questions/{id}/check` | api | groundly/web/app.py | 7 | pending | | |
+| `POST /api/subjects/{subject}/runs` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | | |
+| `GET /api/runs` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | | |
+| `POST /api/runs/queue/remove` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | | |
+| `POST /api/runs/refresh` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | | |
+| `POST /api/runs/stop` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | | |
+| `GET /api/runs/stream` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | | |
+| `GET /api/subjects/{subject}/export` | api | groundly/web/app.py, groundly/core/bundle.py | 9 | pending | | |
+| `GET /api/subjects/{subject}/export/info` | api | groundly/web/app.py | 9 | pending | | |
+| `GET /api/backup` | api | groundly/web/app.py, groundly/web/backup.py | 9 | pending | | |
+| `POST /api/backup/run` | api | groundly/web/app.py, groundly/web/backup.py | 9 | pending | | |
+| `POST /api/backup/settings` | api | groundly/web/app.py, groundly/web/backup.py | 9 | pending | | |
+| `GET /api/restore` | api | groundly/web/app.py, groundly/web/backup.py | 9 | pending | | |
+| `POST /api/restore` | api | groundly/web/app.py, groundly/web/backup.py | 9 | pending | | |
+| `POST /api/restore/inspect` | api | groundly/web/app.py, groundly/web/backup.py | 9 | pending | | |
+| `GET /api/activity` | api | groundly/web/app.py, groundly/core/activity.py | 9 | pending | | |
+| `GET /api/auth` | api | groundly/web/app.py, groundly/web/remote.py | 9 | pending | | |
+| `POST /api/pair` | api | groundly/web/app.py, groundly/web/remote.py | 9 | pending | | |
+| `GET /api/remote` | api | groundly/web/app.py, groundly/web/remote.py | 9 | pending | | |
+| `POST /api/remote/devices/{id}/revoke` | api | groundly/web/app.py, groundly/web/remote.py | 9 | pending | | |
+| `POST /api/remote/revoke-all` | api | groundly/web/app.py, groundly/web/remote.py | 9 | pending | | |
+| `/` | page | groundly/web/app.py, web/src | 1 | pending | | |
+| `/s/{subject}` | page | groundly/web/app.py, web/src | 2 | pending | | |
+| `/s/{subject}/materials/{id}` | page | groundly/web/app.py, web/src | 3 | pending | | |
+| `/s/{subject}/test` | page | groundly/web/app.py, web/src | 7 | pending | | |
+| `/s/{subject}/attempts/{id}` | page | groundly/web/app.py, web/src | 7 | pending | | |
+| `/pair` | page | groundly/web/app.py, web/src | 9 | pending | | |
+| `/connections` | page | groundly/web/app.py, web/src | 9 | pending | | |
+| Agent switcher | page | web/src | 8 | pending | | |
+| Run queue | page | web/src | 8 | pending | | |
+| Share dialog | page | web/src | 9 | pending | | |
+| Header status pill and devices popover | page | web/src | 9 | pending | | |
+| Backup settings | page | web/src | 9 | pending | | |
+| `start.json forwarding` | background | groundly/core/startfile.py, groundly/mcp/forward.py | 1 | redesigned | group 1: no local fallback; the relay forwards everything | |
+| `extraction isolation per file` | background | groundly/ingestion/extract.py, groundly/ingestion/extract_worker.py | 1 | pending | | |
+| `schema upgrades` | background | groundly/core/store.py | 3 | redesigned | group 5: clean v2 schema baseline, no v1 upgrade path | |
+| `idle model unload` | background | groundly/llm/embeddings.py | 4 | redesigned | group 3: the RAG service exits when idle; manual unload added | |
+| `activity logging` | background | groundly/core/activity.py, groundly/mcp/activity.py | 9 | pending | | |
+
+## High-risk behavior tests
+
+The v1 tests whose intent must survive. Each is ported in its phase, rewritten against v2 interfaces.
+
+| Area | v1 test | v2 phase |
+|---|---|---|
+| verification gate | `tests/agents/test_verifier.py::test_a_question_that_does_not_retrieve_its_citation_is_rejected` | 6 |
+| verification gate | `tests/agents/test_verifier.py::test_structural_faults_are_rejected_and_nothing_is_stored` | 6 |
+| verification gate | `tests/agents/test_verifier.py::test_a_duplicate_stored_by_a_concurrent_session_is_rejected_not_stored_twice` | 6 |
+| topic gate | `tests/agents/test_topics.py::test_off_topic_node_rejects_whole_tree_with_score_and_nearest` | 6 |
+| topic gate | `tests/agents/test_topics.py::test_score_exactly_at_cutoff_passes_and_below_is_rejected` | 6 |
+| evidence and citations | `tests/mcp/test_mcp_server.py::test_search_happy_path_returns_ranked_chunks_with_uri` | 1 |
+| evidence and citations | `tests/mcp/test_mcp_server.py::test_get_page_round_trips_a_search_uri` | 3 |
+| evidence and citations | `tests/core/test_store.py::test_removing_a_material_deletes_a_question_left_without_citations` | 6 |
+| transactions and cancellation | `tests/core/test_store.py::test_an_opener_waits_out_an_upgrade_longer_than_the_busy_timeout` | 1 |
+| transactions and cancellation | `tests/ingestion/test_pipeline.py::test_concurrent_failure_race_does_not_abort_run` | 2 |
+| transactions and cancellation | `tests/web/test_runs.py::test_stop_race_after_result_emits_single_done_and_sentinel` | 8 |
+| transactions and cancellation | `tests/web/test_driver_runner.py::test_runner_stop_and_isolation_abort_race_preserve_confirmed_gate_writes` | 8 |
+| import/export trust boundary | `tests/core/test_restore.py::test_zip_slip_and_allowlist_refused` | 9 |
+| import/export trust boundary | `tests/core/test_bundle.py::test_hostile_import_leaves_existing_subject_untouched` | 9 |
+| import/export trust boundary | `tests/core/test_restore.py::test_a_symlink_swapped_in_after_inspect_is_not_followed` | 9 |
+| privacy boundary | `tests/core/test_bundle.py::test_export_never_reads_progress_db_and_bundle_module_never_names_it` | 9 |
+| privacy boundary | `tests/core/test_bundle.py::test_export_import_roundtrip_preserves_data_and_resets_progress` | 9 |
+| worker isolation | `tests/ingestion/test_extract_session.py::test_a_crash_fails_only_that_file_and_a_fresh_worker_takes_the_next` | 1 |
+| worker isolation | `tests/ingestion/test_extract_session.py::test_a_timeout_names_the_limit_and_the_next_file_still_indexes` | 1 |
+| worker isolation | `tests/ingestion/test_extract_session.py::test_a_stalled_page_names_the_per_page_limit_and_the_next_file_indexes` | 3 |
+| local exposure | `tests/web/test_app.py::test_foreign_host_header_is_rejected` | 1 |
+| local exposure | `tests/web/test_app.py::test_start_app_mcp_refuses_foreign_host_and_origin` | 1 |
+| local exposure | `tests/web/test_remote.py::test_backup_and_restore_routes_are_404_on_tailscale` | 9 |
+| local exposure | `tests/web/test_remote.py::test_pair_commit_and_revoke_all_are_serialized` | 9 |
+| ACP isolation | `tests/web/test_acp_driver.py::test_profile_lacking_isolation_enforcement_is_rejected` | 8 |
+| ACP isolation | `tests/web/test_acp_driver.py::test_path_based_qualification_survives_cli_and_adapter_updates_while_rejecting_spoofs` | 8 |
+| ACP isolation | `tests/web/test_driver_runner.py::test_runner_aborts_immediately_on_audit_violation_and_separates_isolation` | 8 |

@@ -1,0 +1,76 @@
+"""The v1 → v2 parity matrix names every v1 capability exactly once, with a phase."""
+
+import re
+from pathlib import Path
+
+MATRIX = Path(__file__).parents[2] / "docs" / "v2" / "parity.md"
+
+MCP = {
+    "list_subjects", "search", "get_page", "outline", "submit_tree", "submit_questions",
+    "remove_questions", "progress", "review_answers", "topic", "groundly://{subject}/{filename}",
+}  # fmt: skip
+CLI = {
+    "groundly " + verb
+    for verb in (
+        "index", "list", "title", "remove", "drop", "search", "import", "export", "backup",
+        "restore", "config", "config set", "models install", "models uninstall",
+        "skill install", "skill uninstall", "mcp", "serve", "start",
+    )
+}  # fmt: skip
+API = {
+    "GET /api/activity", "GET /api/auth", "GET /api/backup", "POST /api/backup/run",
+    "POST /api/backup/settings", "POST /api/pair", "GET /api/remote",
+    "POST /api/remote/devices/{id}/revoke", "POST /api/remote/revoke-all", "GET /api/restore",
+    "POST /api/restore", "POST /api/restore/inspect", "GET /api/runs",
+    "POST /api/runs/queue/remove", "POST /api/runs/refresh", "POST /api/runs/stop",
+    "GET /api/runs/stream", "GET /api/subjects", "GET /api/subjects/{subject}/attempts",
+    "POST /api/subjects/{subject}/attempts", "GET /api/subjects/{subject}/attempts/{id}",
+    "GET /api/subjects/{subject}/export", "GET /api/subjects/{subject}/export/info",
+    "POST /api/subjects/{subject}/questions/{id}/check", "POST /api/subjects/{subject}/runs",
+    "GET /api/subjects/{subject}/test", "GET /api/subjects/{subject}/tree",
+}  # fmt: skip
+PAGE = {
+    "/", "/pair", "/connections", "/s/{subject}", "/s/{subject}/test",
+    "/s/{subject}/attempts/{id}", "/s/{subject}/materials/{id}",
+}  # fmt: skip
+BACKGROUND = {
+    "start.json forwarding", "activity logging", "idle model unload", "schema upgrades",
+    "extraction isolation per file",
+}  # fmt: skip
+AREAS = {
+    "verification gate", "topic gate", "evidence and citations",
+    "transactions and cancellation", "import/export trust boundary", "privacy boundary",
+    "worker isolation", "local exposure", "ACP isolation",
+}  # fmt: skip
+STATUSES = {"pending", "ported", "redesigned", "retired"}
+
+
+def _table(heading: str) -> list[list[str]]:
+    section = MATRIX.read_text().split(f"## {heading}\n", 1)[1].split("\n## ", 1)[0]
+    rows = [line for line in section.splitlines() if line.startswith("|")][2:]
+    return [[cell.strip().strip("`") for cell in row.strip("|").split("|")] for row in rows]
+
+
+def test_every_v1_capability_has_exactly_one_row():
+    names = [row[0] for row in _table("Capabilities")]
+    assert len(names) == len(set(names)), "duplicate capability rows"
+    missing = (MCP | CLI | API | PAGE | BACKGROUND) - set(names)
+    assert not missing, sorted(missing)
+
+
+def test_capability_rows_are_well_formed():
+    for name, kind, ref, phase, status, decision, _tests in _table("Capabilities"):
+        assert kind in {"mcp", "cli", "api", "page", "background"}, name
+        assert ref, f"{name}: no v1 reference"
+        assert phase.isdigit() and 0 <= int(phase) <= 10, f"{name}: phase {phase!r}"
+        assert status in STATUSES, f"{name}: status {status!r}"
+        if status in {"redesigned", "retired"}:
+            assert decision, f"{name}: {status} without a decision"
+
+
+def test_every_high_risk_area_names_a_v1_test():
+    rows = _table("High-risk behavior tests")
+    assert {row[0] for row in rows} == AREAS
+    for area, test, phase in rows:
+        assert re.fullmatch(r"tests/[\w/]+\.py::test_\w+", test), f"{area}: {test!r}"
+        assert phase.isdigit() and 0 <= int(phase) <= 10, f"{area}: phase {phase!r}"
