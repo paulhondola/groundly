@@ -1,12 +1,14 @@
 """`groundly mcp`: a stdio MCP server that relays every call to the running Groundly server.
 It loads no model and holds no data; with no server, every tool names the missing server."""
 
+from collections.abc import Callable
+
 import httpx
 from fastmcp import FastMCP
-from fastmcp.client.transports import ClientTransport
+from fastmcp.client.transports import ClientTransport, FastMCPTransport
 from fastmcp.exceptions import NotFoundError, ToolError
-from fastmcp.server import create_proxy
 from fastmcp.server.middleware import Middleware
+from fastmcp.server.providers.proxy import FastMCPProxy, ProxyClient
 from groundly_contracts.runtime import NOT_RUNNING
 
 __all__ = ["build_relay"]
@@ -67,9 +69,17 @@ class _NotRunning(Middleware):
             raise
 
 
-def build_relay(target: ClientTransport | None) -> FastMCP:
-    if target is None:
-        return _offline()
-    relay = create_proxy(target, name="groundly")
+def build_relay(resolve: Callable[[], ClientTransport | None]) -> FastMCP:
+    """`resolve` names the server's transport, or None when none runs. It is asked on every
+    request, so a server started, stopped or restarted after the host spawned the relay is
+    found without restarting the host."""
+
+    offline = _offline()
+
+    def client() -> ProxyClient:
+        target = resolve()
+        return ProxyClient(target if target is not None else FastMCPTransport(offline))
+
+    relay = FastMCPProxy(client_factory=client, provider_error_strategy="raise", name="groundly")
     relay.add_middleware(_NotRunning())
     return relay

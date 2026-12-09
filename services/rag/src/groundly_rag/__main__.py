@@ -2,6 +2,8 @@
 
 import os
 import signal
+import threading
+import time
 from pathlib import Path
 
 import uvicorn
@@ -18,6 +20,19 @@ def _on_signal(_signum, _frame) -> None:
     raise SystemExit(0)
 
 
+def _exit_with_parent() -> None:
+    """Core may die without stopping the service (SIGKILL, crash); an orphan would keep bge-m3
+    loaded. Once the parent is gone, stop as if Core had sent SIGTERM."""
+    parent = os.getppid()
+
+    def watch() -> None:
+        while os.getppid() == parent:
+            time.sleep(1)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
 def main() -> None:
     port = int(os.environ["GROUNDLY_RAG_PORT"])
     token = os.environ["GROUNDLY_RAG_TOKEN"]
@@ -28,6 +43,7 @@ def main() -> None:
     )
     setup_tracing("groundly-rag", root / "traces.db")
     signal.signal(signal.SIGTERM, _on_signal)
+    _exit_with_parent()
     try:
         uvicorn.run(
             create_app(token=token, home=root, embedder=embedder),

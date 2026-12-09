@@ -70,3 +70,30 @@ async def test_a_failed_file_does_not_stop_the_next(tmp_path):
 async def test_search_of_an_unindexed_subject_is_a_named_404(rag):
     r = await rag.post("/search", json={"subject": "nope", "query": "x"})
     assert r.status_code == 404 and r.json()["detail"] == "subject nope has no index"
+
+
+class _FailsOnce(HashEmbedder):
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls = 0
+
+    def encode_dense(self, texts):
+        self.calls += 1
+        if self.calls == 1:
+            raise RuntimeError("out of memory")
+        return super().encode_dense(texts)
+
+
+async def test_any_error_in_one_file_fails_only_that_file(tmp_path):
+    (tmp_path / "a.txt").write_text("x")
+    (tmp_path / "b.txt").write_text("x")
+    app = create_app(token="t", home=tmp_path, embedder=_FailsOnce(), extractor_argv=STUB)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    ) as c:
+        files = [{"path": str(tmp_path / n), "relative_path": n} for n in ("a.txt", "b.txt")]
+        out = (await c.post("/index", json={"subject": "s", "files": files})).json()["files"]
+    assert out[0]["status"] == "failed" and "out of memory" in out[0]["error"]
+    assert out[1]["status"] == "indexed"

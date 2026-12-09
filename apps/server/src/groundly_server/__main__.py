@@ -15,8 +15,21 @@ from groundly_server.infra.rag_process import RagProcess
 from groundly_server.settings import Settings
 
 
+def _answers(host: str, port: int) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
 def _bind(port: int) -> socket.socket | None:
-    """Bind Core's port before anything else starts, so a taken port costs no RAG process."""
+    """Bind Core's port before anything else starts, so a taken port costs no RAG process.
+    SO_REUSEADDR lets a restart bind past TIME_WAIT, but on macOS it also binds beside another
+    program's wildcard listener, and browsers try ::1 first; so anything answering on either
+    loopback address means the port is taken."""
+    if _answers("127.0.0.1", port) or _answers("::1", port):
+        return None
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:

@@ -85,12 +85,16 @@ def create_app(
         reason = formats.skip_reason(Path(path))
         if reason is not None:
             return outcome("skipped", error=reason)
+        # Isolation is per file: any extraction, embedding, storage or file-system error fails
+        # this file only, and the next one indexes.
         try:
             extraction = extractor.extract(Path(path))
+            vectors = emb.encode_dense([c.text for c in extraction.chunks])
+            store.replace_file(relative_path, extraction.chunks, vectors)
         except (ExtractionFailure, ModelUnavailable) as exc:
             return outcome("failed", error=str(exc))
-        vectors = emb.encode_dense([c.text for c in extraction.chunks])
-        store.replace_file(relative_path, extraction.chunks, vectors)
+        except Exception as exc:  # noqa: BLE001
+            return outcome("failed", error=f"indexing failed — {exc}")
         return outcome("indexed", pages=extraction.pages, chunks=len(extraction.chunks))
 
     @app.post("/index")

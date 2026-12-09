@@ -68,5 +68,6 @@ class RagProcess:
         try:
             await asyncio.to_thread(proc.wait, 5)
         except subprocess.TimeoutExpired:
-            proc.kill()
+            # The service leads its own process group: this also reaps its extraction worker.
+            os.killpg(proc.pid, signal.SIGKILL)
             await asyncio.to_thread(proc.wait)

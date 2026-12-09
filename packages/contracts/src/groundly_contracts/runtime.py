@@ -1,13 +1,15 @@
 """Groundly's home and start.json: a running Core announces its pid, port and version there, and
 every client (CLI, relay) finds it through that file. It is trusted only as a small regular file
 of this account's that no one else can write, opened without following symlinks, naming a live
-pid and this exact version — GROUNDLY_HOME may sit in a directory another account can write into.
+pid, and a server at its port that answers /api/status with this exact version (a pid alone may
+have been reused after a crash or reboot) — GROUNDLY_HOME may sit in a directory another account can write into.
 Private local state: no course text, never exported. Windows neither writes nor trusts it."""
 
 import json
 import os
 import stat
 import tempfile
+import urllib.request
 from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
@@ -96,6 +98,18 @@ def _load() -> StartInfo | None:
     return StartInfo(pid, port, ver)
 
 
+_LOOPBACK = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # never via a proxy
+
+
+def _answers_as_this_version(info: StartInfo) -> bool:
+    try:
+        with _LOOPBACK.open(f"{info.url}/api/status", timeout=2) as r:
+            data = json.loads(r.read(_MAX_BYTES))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get("version") == VERSION
+
+
 def read_start() -> StartInfo | None:
     """The live Core of this version the file names, or None."""
     if _WINDOWS:
@@ -103,7 +117,7 @@ def read_start() -> StartInfo | None:
     info = _load()
     if info is None or info.version != VERSION or not _pid_alive(info.pid):
         return None
-    return info
+    return info if _answers_as_this_version(info) else None
 
 
 def remove_start() -> None:

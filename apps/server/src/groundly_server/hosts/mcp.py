@@ -1,5 +1,6 @@
 """The MCP host: tools dispatch the same messages the HTTP routes do."""
 
+import fastmcp
 from dishka import AsyncContainer
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
@@ -24,6 +25,9 @@ _DOMAIN_ERRORS = (InvalidSubjectName, SubjectNotFound, RagUnavailable)
 
 
 def build_mcp(container: AsyncContainer) -> FastMCP:
+    # FastMCP's native spans carry error messages, arguments and session ids; Core's own spans
+    # (TracingMiddleware, mediator behaviors) are the only ones traces.db keeps.
+    fastmcp.settings.telemetry_mode = "off"
     mcp = FastMCP("groundly", instructions=SERVER_INSTRUCTIONS)
 
     @mcp.tool

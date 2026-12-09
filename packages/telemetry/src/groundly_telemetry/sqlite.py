@@ -13,6 +13,13 @@ _SCHEMA = """create table if not exists spans(
     start_ns INTEGER, end_ns INTEGER, status TEXT, attributes TEXT)"""
 
 
+def _status(span: ReadableSpan) -> str:
+    """The status code, plus its description only when that is a bare name (an exception type):
+    a library's description may carry a message, an argument or a query."""
+    code, text = span.status.status_code.name, span.status.description
+    return f"{code}: {text}" if text and text.isidentifier() else code
+
+
 class SQLiteSpanExporter(SpanExporter):
     def __init__(self, db_path: Path) -> None:
         self._db_path = db_path
@@ -33,8 +40,7 @@ class SQLiteSpanExporter(SpanExporter):
                     s.kind.name,
                     s.start_time,
                     s.end_time,
-                    s.status.status_code.name
-                    + (f": {s.status.description}" if s.status.description else ""),
+                    _status(s),
                     json.dumps(dict(s.attributes or {}), sort_keys=True),
                 )
             )
