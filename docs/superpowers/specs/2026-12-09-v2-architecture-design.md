@@ -67,7 +67,7 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 - **Every host reaches that one server.** HTTP-capable hosts register `http://127.0.0.1:8765/mcp`. Stdio-only hosts register `groundly mcp`, a stdio relay (`apps/mcp`) built on FastMCP's `create_proxy` over a `StreamableHttpTransport`; it loads no model and holds no data.
 - **No server running** → the relay's tools and every CLI verb fail with "Groundly isn't running — run `groundly start`".
 - **The CLI is an HTTP client** of the server, using the handwritten Python client (`packages/client`). This deliberately breaks v1's standalone CLI.
-- **ACP page runs use the same server.** The server gives the agent its own `/mcp` URL plus a per-run token that pins the subject and the flow's allowed tools and is revoked when the run ends (Phase 8). An agent that does not declare HTTP MCP support gets the stdio relay with the token in its environment. Which of our agents declare HTTP support is unverified.
+- **ACP page runs use the same server.** The server gives the agent its own `/mcp` URL plus a per-run token that pins the subject and the flow's allowed tools and is revoked when the run ends (Phase 8). Both current ACP adapters declare HTTP MCP support in their `initialize` answer, checked 2026-12-09: `@agentclientprotocol/claude-agent-acp` 0.115.1 (`http`, `sse`, `acp`) and `@agentclientprotocol/codex-acp` 2.13.0 (`http`; `acp` when Codex supports it), and codex-acp passes an HTTP MCP server's headers to Codex as `http_headers`, so the token travels as a header. An agent added later without HTTP support gets the stdio relay with the token in its environment. Phase 8 also weighs MCP over the ACP connection itself (`acp` capability), which scopes tools to the run without a token.
 - **Workers are private.** RAG (and later MeMo) run as child processes of the server on private loopback ports. No host sees them.
 - Desktop packaging (Tauri) stays possible: the frontend does not depend on how it is delivered.
 
@@ -96,7 +96,7 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 - **The RAG pipeline is composable:** typed strategy interfaces (extraction, chunking, channels, fusion, reranking) composed by declarative profiles with named presets. Profile changes that keep the index compatible (channels already indexed, fusion, RRF parameters, candidate pool, reranker, top-k, filters) never require reindexing; changes to OCR, chunking or the embedding model do.
 - **Strategies are preinstalled and registered explicitly** in a registry, and initialized lazily.
 - **Verification is independent.** The question gate uses its own fixed retrieval profile, so an experimental profile cannot loosen the gate. Knowledge systems may help write questions; only original-source evidence admits one.
-- **OCR adapters:** docling+RapidOCR (default) and granite-docling ship in the student install; MinerU2.5 is an adapter in the same workspace behind the `groundly[research]` extra and registers the same way. MinerU's license must be checked before it is distributed even as an extra.
+- **OCR adapters:** docling+RapidOCR (default) and granite-docling ship in the student install; MinerU2.5 is an adapter in the same workspace behind the `groundly[research]` extra and registers the same way. The extra is for install size, not licensing: the adapter uses `mineru-vl-utils` (Apache-2.0) and the `MinerU2.5-Pro` weights (Apache-2.0 model card), never the `mineru` package, whose MinerU Open Source License adds scale thresholds and an attribution duty for online services (checked 2026-12-09). Phase 5 rechecks the licenses of `mlx-vlm` and the non-Apple backend before shipping.
 - **Fusion:** RRF (ported from v1) plus at least one more strategy (choice left to Phase 5).
 - **Decided for when MeMo lands, not built now:** decision 37 becomes "no key, no remote model; local models may run inside a representation's worker" (covers dataset generation, training and recall); MeMo recall is a separate `recall` tool returning generated text never presented as citations, and Groundly runs an evidence search on each answer and attaches what it finds, marked "supported" or "no supporting evidence found".
 
@@ -120,7 +120,7 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 - `subject.db` (Core): sources, materials, revisions, topics, questions, evidence snapshots, representation catalog. `index.db` (RAG service): extracted text, chunks, vectors, lexical index.
 - **Evidence snapshots replace chunk foreign keys.** An accepted citation stores source identity and revision, relative path, locator (page, heading, line range), the exact verified passage and retrieval provenance (representation, profile). Identical evidence is shared. Questions and topics reference snapshots through SQLite foreign keys inside `subject.db`, so "no dangling citation" stays a database guarantee. A changed source marks its evidence historical until revalidated; removing a representation never removes verified material.
 - **Persistence:** plain-dataclass domain entities; SQLAlchemy imperative mapping for writes; SQLAlchemy Core or SQL for read projections; dedicated adapters for vector and lexical indexes; explicit, module-specific units of work, never a transaction held across extraction, embedding or an agent run.
-- **Schema:** clean baseline (`v2` starts at version 1). No v1 store migration; v1 subjects return to v2 through a re-index of their sources or a v2 import (open: whether v2 imports v1 `.groundly` bundles, settled in Phase 9).
+- **Schema:** clean baseline (`v2` starts at version 1). v1 is retired, so v2 reads no v1 store, home layout or bundle; subjects come into v2 by indexing their sources or importing a v2 bundle.
 
 ### Group 6 — Packaging
 
@@ -172,7 +172,7 @@ Each phase leaves a running system. Phases 0–2 have full specs; each later pha
 
 ## 8. Calls made while writing this down
 
-- **v2 stays out of v1's way until cutover.** v1 keeps running daily from `~/.groundly` on port 8765 and reads `start.json` there. Until Phase 10, v2 defaults to `~/.groundly-v2` and port 8766 (overridable with `GROUNDLY_HOME`); Phase 10 switches both to the final values.
+- **v1 is retired.** Nothing runs it, so v2 uses `~/.groundly` and port 8765 from Phase 1 (`GROUNDLY_HOME` overrides the home for tests) and needs no compatibility with v1 data. v1 stays the behavioral reference at `d4cc0fb`.
 - **The page ships prebuilt.** The SvelteKit static build is committed into the server package's static folder, as v1 does with `page.{js,css}`, so installing and testing need no Node.
 
 ## 9. Left to the builder

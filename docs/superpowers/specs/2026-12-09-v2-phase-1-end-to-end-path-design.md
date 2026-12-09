@@ -21,7 +21,7 @@ stdio host ─> groundly mcp (relay) ─> /mcp     OTel span                    
 ## Scope
 
 ### Runtime and CLI
-- `groundly start` launches Core in the background on 127.0.0.1 (8766 and `~/.groundly-v2` until cutover, see the parent §8) and writes `start.json` in Groundly's home (pid, port, version), using v1's trust rules for that file (small regular file of this account, not writable by others, opened without following symlinks, live pid, matching version). `groundly status` reports Core and RAG state; `groundly stop` stops both.
+- `groundly start` launches Core in the background on 127.0.0.1:8765 and writes `~/.groundly/start.json` (pid, port, version), using v1's trust rules for that file (small regular file of this account, not writable by others, opened without following symlinks, live pid, matching version). `groundly status` reports Core and RAG state; `groundly stop` stops both.
 - `groundly index <subject> <file-or-folder>` and `groundly search <subject> "<query>"` call Core through `packages/client`. With no server: "Groundly isn't running — run `groundly start`".
 - In this phase `index` is synchronous with per-file results; the job manager arrives in Phase 2. Subjects are created implicitly by the first `index` (the registry arrives in Phase 2).
 
