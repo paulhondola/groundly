@@ -11,8 +11,9 @@ dist/
 .env
 .env.*
 
-# Test data (never in the repo)
+# Test data (never in the repo), except the generated synthetic corpus
 fixtures/
+!tests/fixtures/
 
 # Local tooling state (agent harness, diagram/brainstorm scratch, per-machine MCP config)
 .archify/

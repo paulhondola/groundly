@@ -1,0 +1,27 @@
+[
+  {
+    "query": "time quantum round-robin",
+    "path": "Lectures/01-processes.pdf",
+    "page": 2
+  },
+  {
+    "query": "circular wait deadlock conditions",
+    "path": "Lectures/01-processes.pdf",
+    "page": 3
+  },
+  {
+    "query": "page fault not resident",
+    "path": "Lectures/02-memory.pdf",
+    "page": 1
+  },
+  {
+    "query": "fork execvp minimal shell",
+    "path": "Labs/README.md",
+    "page": null
+  },
+  {
+    "query": "clock algorithm LRU",
+    "path": "Labs/scan-clock.png",
+    "page": 1
+  }
+]
