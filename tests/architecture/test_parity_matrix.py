@@ -59,13 +59,15 @@ def test_every_v1_capability_has_exactly_one_row():
 
 
 def test_capability_rows_are_well_formed():
-    for name, kind, ref, phase, status, decision, _tests in _table("Capabilities"):
+    for name, kind, ref, phase, status, decision, tests in _table("Capabilities"):
         assert kind in {"mcp", "cli", "api", "page", "background"}, name
         assert ref, f"{name}: no v1 reference"
         assert phase.isdigit() and 0 <= int(phase) <= 10, f"{name}: phase {phase!r}"
         assert status in STATUSES, f"{name}: status {status!r}"
         if status in {"redesigned", "retired"}:
             assert decision, f"{name}: {status} without a decision"
+        if status in {"ported", "redesigned"}:
+            assert tests, f"{name}: {status} without v2 tests"
 
 
 def test_every_high_risk_area_names_a_v1_test():

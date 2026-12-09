@@ -1,6 +1,6 @@
 # v1 → v2 parity matrix
 
-Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires it, and the tests that prove it. Phase numbers follow the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) §7. A row leaves `pending` only when its v2 tests exist; Phase 10 closes when no row is `pending`. Checked by `tests/architecture/test_parity_matrix.py`.
+Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires it, and the tests that prove it. Phase numbers follow the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) §7. A row's Decision names the spec decision that changes it, and may be filled while the row is still `pending`. A row becomes `ported` or `redesigned` only when its v2 tests are listed, and `retired` only with a decision; Phase 10 closes when no row is `pending`. Checked by `tests/architecture/test_parity_matrix.py`.
 
 ## Capabilities
 
@@ -9,29 +9,29 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `search` | mcp | groundly/mcp/server.py | 1 | pending | | |
 | `list_subjects` | mcp | groundly/mcp/server.py | 2 | pending | | |
 | `get_page` | mcp | groundly/mcp/server.py | 3 | pending | | |
-| `groundly://{subject}/{filename}` | mcp | groundly/mcp/server.py | 3 | redesigned | group 5: citations carry the relative path inside the source tree | |
-| `outline` | mcp | groundly/mcp/server.py | 6 | redesigned | group 5: source tree in Phase 2, topic tree added in Phase 6 | |
+| `groundly://{subject}/{filename}` | mcp | groundly/mcp/server.py | 3 | pending | group 5: citations carry the relative path inside the source tree | |
+| `outline` | mcp | groundly/mcp/server.py | 6 | pending | group 5: source tree in Phase 2, topic tree added in Phase 6 | |
 | `submit_tree` | mcp | groundly/mcp/server.py, groundly/agents/topics.py | 6 | pending | | |
 | `topic` | mcp | groundly/mcp/server.py | 6 | pending | | |
 | `submit_questions` | mcp | groundly/mcp/server.py, groundly/agents/verifier.py | 6 | pending | | |
 | `remove_questions` | mcp | groundly/mcp/server.py | 6 | pending | | |
 | `progress` | mcp | groundly/mcp/server.py, groundly/core/progress.py | 7 | pending | | |
 | `review_answers` | mcp | groundly/mcp/server.py, groundly/agents/quiz.py | 7 | pending | | |
-| `groundly index` | cli | groundly/cli/subjects.py | 1 | redesigned | group 5: links folders in place by default, `--copy` for managed copies; runs as a job from Phase 2 | |
-| `groundly search` | cli | groundly/cli/search.py | 1 | redesigned | group 1: HTTP client of the running server | |
-| `groundly start` | cli | groundly/cli/serve.py | 1 | redesigned | group 1: the only way to start Groundly; runs in the background with `status` and `stop` | |
-| `groundly mcp` | cli | groundly/cli/mcp.py | 1 | redesigned | group 1: stdio relay to the one server | |
+| `groundly index` | cli | groundly/cli/subjects.py | 1 | pending | group 5: links folders in place by default, `--copy` for managed copies; runs as a job from Phase 2 | |
+| `groundly search` | cli | groundly/cli/search.py | 1 | pending | group 1: HTTP client of the running server | |
+| `groundly start` | cli | groundly/cli/serve.py | 1 | pending | group 1: the only way to start Groundly; runs in the background with `status` and `stop` | |
+| `groundly mcp` | cli | groundly/cli/mcp.py | 1 | pending | group 1: stdio relay to the one server | |
 | `groundly serve` | cli | groundly/cli/serve.py | 1 | retired | group 1: one server, started by `groundly start` | |
-| `groundly list` | cli | groundly/cli/subjects.py | 2 | redesigned | phase 2 spec: `groundly subjects`; materials through `outline` and the page | |
+| `groundly list` | cli | groundly/cli/subjects.py | 2 | pending | phase 2 spec: `groundly subjects`; materials through `outline` and the page | |
 | `groundly title` | cli | groundly/cli/subjects.py | 2 | pending | | |
-| `groundly remove` | cli | groundly/cli/subjects.py | 2 | redesigned | group 5: `groundly remove <subject>` deletes Groundly-owned data; linked files are never touched | |
-| `groundly drop` | cli | groundly/cli/subjects.py | 2 | redesigned | group 5: merged into `groundly remove <subject>` | |
+| `groundly remove` | cli | groundly/cli/subjects.py | 2 | pending | group 5: `groundly remove <subject>` deletes Groundly-owned data; linked files are never touched | |
+| `groundly drop` | cli | groundly/cli/subjects.py | 2 | pending | group 5: merged into `groundly remove <subject>` | |
 | `groundly models install` | cli | groundly/cli/models.py | 4 | pending | | |
 | `groundly models uninstall` | cli | groundly/cli/models.py | 4 | pending | | |
 | `groundly skill install` | cli | groundly/cli/skill.py | 6 | pending | | |
 | `groundly skill uninstall` | cli | groundly/cli/skill.py | 6 | pending | | |
-| `groundly export` | cli | groundly/cli/sharing.py, groundly/core/bundle.py | 9 | redesigned | group 5: bundle keeps the folder tree; knowledge-only or self-contained | |
-| `groundly import` | cli | groundly/cli/sharing.py, groundly/core/bundle.py | 9 | redesigned | group 5: v2 bundles only, v1 bundles are not read | |
+| `groundly export` | cli | groundly/cli/sharing.py, groundly/core/bundle.py | 9 | pending | group 5: bundle keeps the folder tree; knowledge-only or self-contained | |
+| `groundly import` | cli | groundly/cli/sharing.py, groundly/core/bundle.py | 9 | pending | group 5: v2 bundles only, v1 bundles are not read | |
 | `groundly backup` | cli | groundly/cli/backup.py, groundly/core/backup.py | 9 | pending | | |
 | `groundly restore` | cli | groundly/cli/backup.py, groundly/core/restore.py | 9 | pending | | |
 | `groundly config` | cli | groundly/cli/models.py | 9 | pending | | |
@@ -75,10 +75,10 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | Share dialog | page | web/src | 9 | pending | | |
 | Header status pill and devices popover | page | web/src | 9 | pending | | |
 | Backup settings | page | web/src | 9 | pending | | |
-| `start.json forwarding` | background | groundly/core/startfile.py, groundly/mcp/forward.py | 1 | redesigned | group 1: no local fallback; the relay forwards everything | |
+| `start.json forwarding` | background | groundly/core/startfile.py, groundly/mcp/forward.py | 1 | pending | group 1: no local fallback; the relay forwards everything | |
 | `extraction isolation per file` | background | groundly/ingestion/extract.py, groundly/ingestion/extract_worker.py | 1 | pending | | |
-| `schema upgrades` | background | groundly/core/store.py | 3 | redesigned | group 5: clean v2 schema baseline, no v1 upgrade path | |
-| `idle model unload` | background | groundly/llm/embeddings.py | 4 | redesigned | group 3: the RAG service exits when idle; manual unload added | |
+| `schema upgrades` | background | groundly/core/store.py | 3 | pending | group 5: clean v2 schema baseline, no v1 upgrade path | |
+| `idle model unload` | background | groundly/llm/embeddings.py | 4 | pending | group 3: the RAG service exits when idle; manual unload added | |
 | `activity logging` | background | groundly/core/activity.py, groundly/mcp/activity.py | 9 | pending | | |
 
 ## High-risk behavior tests
@@ -94,8 +94,8 @@ The v1 tests whose intent must survive. Each is ported in its phase, rewritten a
 | topic gate | `tests/agents/test_topics.py::test_score_exactly_at_cutoff_passes_and_below_is_rejected` | 6 |
 | evidence and citations | `tests/mcp/test_mcp_server.py::test_search_happy_path_returns_ranked_chunks_with_uri` | 1 |
 | evidence and citations | `tests/mcp/test_mcp_server.py::test_get_page_round_trips_a_search_uri` | 3 |
-| evidence and citations | `tests/core/test_store.py::test_removing_a_material_deletes_a_question_left_without_citations` | 6 |
-| transactions and cancellation | `tests/core/test_store.py::test_an_opener_waits_out_an_upgrade_longer_than_the_busy_timeout` | 1 |
+| evidence and citations | `tests/agents/test_verifier.py::test_unresolvable_chunk_ids_are_named_in_the_detail` | 6 |
+| transactions and cancellation | `tests/mcp/test_mcp_server.py::test_submit_tree_names_a_material_removed_during_the_check` | 6 |
 | transactions and cancellation | `tests/ingestion/test_pipeline.py::test_concurrent_failure_race_does_not_abort_run` | 2 |
 | transactions and cancellation | `tests/web/test_runs.py::test_stop_race_after_result_emits_single_done_and_sentinel` | 8 |
 | transactions and cancellation | `tests/web/test_driver_runner.py::test_runner_stop_and_isolation_abort_race_preserve_confirmed_gate_writes` | 8 |

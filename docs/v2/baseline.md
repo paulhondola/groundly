@@ -9,9 +9,17 @@ The numbers v2 is compared against in Phase 10. Measured with v1's own `bench/` 
 | v1 commit | `d4cc0fb` |
 | Session | `20261209T172716Z` |
 | Subject | apd: 200 files, 1,395 chunks, `~/.groundly/apd/materials` |
+| Input digest | `3c11d58782adce682cc97bcc0924317801e058d6d12a70596763ad10ed51aaa5` |
+| Input copy | `bench/reference/apd-materials/` in the main checkout (gitignored), because v2 takes over `~/.groundly` |
 | Power sampling | off (`--no-power`; `powermetrics` needs an interactive sudo prompt) |
 
 ## Commands
+
+Phase 10 indexes the same 200 files. Check the input first; the digest must match the one above:
+
+```bash
+cd bench/reference/apd-materials && find . -type f | LC_ALL=C sort | xargs -I{} shasum -a 256 {} | shasum -a 256
+```
 
 From the v1 checkout:
 

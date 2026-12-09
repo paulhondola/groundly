@@ -7,6 +7,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 - One Core server, started only by `groundly start` (background; `status`, `stop`). No daemon, no auto-start; nothing else starts a server.
 - Every host reaches that server: HTTP hosts at `http://127.0.0.1:8765/mcp`, stdio hosts through `groundly mcp` (a relay that loads no model and holds no data). With no server, the CLI and the relay fail with "Groundly isn't running — run `groundly start`".
 - The CLI is an HTTP client of Core through `packages/client`. ACP page runs get Core's `/mcp` with a per-run token scoped to subject and flow.
+- Local exposure: the server binds 127.0.0.1 only by default, never `0.0.0.0` or `::`. Every route checks its socket's Host allowlist; write routes also require the page's own Origin and a JSON body. Tailscale is opt-in, keeping v1's per-socket perimeter (cookie-gated routes, `/mcp`, backup and restore `404` on the Tailscale socket).
 - Workers (the RAG service, later MeMo) are private child processes of Core on loopback ports with a token. No host talks to them.
 
 ## Modules

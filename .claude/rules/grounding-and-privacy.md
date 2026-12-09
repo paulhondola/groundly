@@ -14,6 +14,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 - Question gate: structural checks first, then re-retrieval of the item's own text must return one of its cited passages. Never call an answer key verified. Rejections return machine-readable reasons.
 - The gate uses its own fixed retrieval profile; an experimental profile never changes it.
 - A re-map never destroys questions silently.
+- Code questions are refused at the door until a sandboxed runner (subprocess, timeout, tempdir, output cap) exists; the guarantee is unbuilt, never weakened.
 
 ## Evidence
 
