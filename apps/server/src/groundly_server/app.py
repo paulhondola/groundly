@@ -9,7 +9,6 @@ import httpx
 from dishka import make_async_container
 from dishka.integrations.fastapi import setup_dishka
 from fastapi import FastAPI
-from fastapi.openapi.utils import get_openapi
 from fastmcp.utilities.lifespan import combine_lifespans
 from groundly_contracts.runtime import VERSION
 from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
@@ -54,5 +53,6 @@ def build_app(settings: Settings, rag_client: httpx.AsyncClient) -> FastAPI:
 
 def openapi_document(app: FastAPI) -> dict[str, Any]:
     """The OpenAPI document of the /api routes only, for the page's generated types."""
-    routes = [r for r in app.routes if getattr(r, "path", "").startswith("/api/")]
-    return get_openapi(title=app.title, version=app.version, routes=routes)
+    document = app.openapi()
+    document["paths"] = {p: v for p, v in document["paths"].items() if p.startswith("/api/")}
+    return document
