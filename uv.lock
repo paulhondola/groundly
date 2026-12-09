@@ -4,20 +4,13 @@ requires-python = ">=3.11, <3.15"
 
 [manifest]
 members = [
+    "groundly",
     "groundly-cli",
     "groundly-client",
     "groundly-contracts",
+    "groundly-mcp",
     "groundly-rag",
     "groundly-server",
-]
-
-[manifest.dependency-groups]
-dev = [
-    { name = "import-linter", specifier = ">=2.15" },
-    { name = "pyrefly", specifier = "==1.4.0" },
-    { name = "pytest", specifier = ">=8" },
-    { name = "pytest-asyncio", specifier = ">=0.23" },
-    { name = "ruff", specifier = ">=0.5" },
 ]
 
 [[package]]
@@ -122,6 +115,43 @@ wheels = [
 ]
 
 [[package]]
+name = "groundly"
+version = "2.0.0.dev0"
+source = { editable = "." }
+dependencies = [
+    { name = "groundly-cli" },
+    { name = "groundly-mcp" },
+    { name = "groundly-rag" },
+    { name = "groundly-server" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "import-linter" },
+    { name = "pyrefly" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "groundly-cli", editable = "apps/cli" },
+    { name = "groundly-mcp", editable = "apps/mcp" },
+    { name = "groundly-rag", editable = "services/rag" },
+    { name = "groundly-server", editable = "apps/server" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "import-linter", specifier = ">=2.15" },
+    { name = "pyrefly", specifier = ">=1.4.0" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "pytest-asyncio", specifier = ">=0.23" },
+    { name = "ruff", specifier = ">=0.5" },
+]
+
+[[package]]
 name = "groundly-cli"
 version = "2.0.0.dev0"
 source = { editable = "apps/cli" }
@@ -147,6 +177,17 @@ requires-dist = [{ name = "groundly-contracts", editable = "packages/contracts" 
 name = "groundly-contracts"
 version = "2.0.0.dev0"
 source = { editable = "packages/contracts" }
+
+[[package]]
+name = "groundly-mcp"
+version = "2.0.0.dev0"
+source = { editable = "apps/mcp" }
+dependencies = [
+    { name = "groundly-client" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "groundly-client", editable = "packages/client" }]
 
 [[package]]
 name = "groundly-rag"

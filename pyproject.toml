@@ -1,6 +1,24 @@
+[project]
+name = "groundly"
+version = "2.0.0.dev0"
+description = "Groundly CLI, MCP adapter, application server and RAG service"
+license = "MIT"
+requires-python = ">=3.11,<3.15"
+dependencies = [
+    "groundly-cli==2.0.0.dev0",
+    "groundly-mcp==2.0.0.dev0",
+    "groundly-rag==2.0.0.dev0",
+    "groundly-server==2.0.0.dev0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
 [tool.uv.workspace]
 members = [
     "apps/cli",
+    "apps/mcp",
     "apps/server",
     "packages/client",
     "packages/contracts",
@@ -8,8 +26,12 @@ members = [
 ]
 
 [tool.uv.sources]
+groundly-cli = { workspace = true }
 groundly-client = { workspace = true }
 groundly-contracts = { workspace = true }
+groundly-mcp = { workspace = true }
+groundly-rag = { workspace = true }
+groundly-server = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -25,7 +47,7 @@ line-length = 100
 target-version = "py311"
 
 [tool.pyrefly]
-project-includes = ["apps/*/src", "packages/*/src", "services/*/src"]
+project-includes = ["src", "apps/*/src", "packages/*/src", "services/*/src"]
 python-version = "3.11"
 
 [tool.pytest.ini_options]
@@ -38,6 +60,7 @@ root_packages = [
     "groundly_cli",
     "groundly_client",
     "groundly_contracts",
+    "groundly_mcp",
     "groundly_rag",
     "groundly_server",
 ]
@@ -46,7 +69,7 @@ root_packages = [
 name = "The client and contracts are independent of their consumers"
 type = "layers"
 layers = [
-    "groundly_cli | groundly_server | groundly_rag",
+    "groundly_cli | groundly_mcp | groundly_server | groundly_rag",
     "groundly_client",
     "groundly_contracts",
 ]
