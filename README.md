@@ -45,6 +45,6 @@ Use `uv add --package <member> <dependency>` for runtime dependencies. The CLI a
 
 ## Planning and migration
 
-The v1 reference is commit `d4cc0fb`. The [existing specification](docs/groundly-spec.md), use cases and design history describe v1. Use them to identify behavior worth preserving. The v2 implementation phases are still being planned.
+The v2 architecture and phase specs are in `docs/superpowers/specs/2026-12-09-v2-*.md`, and [docs/v2/parity.md](docs/v2/parity.md) tracks every v1 capability. The v1 reference is commit `d4cc0fb`; its documents are kept in [docs/v1/](docs/v1/README.md).
 
 Inspect individual files with `git show d4cc0fb:path/to/file`. For example, `git show d4cc0fb:tests/agents/test_verifier.py` shows the grounding tests.

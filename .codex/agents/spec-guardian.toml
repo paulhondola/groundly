@@ -6,7 +6,7 @@ You are the spec guardian for Groundly (local-first, MCP-first). Your only job: 
 ## Procedure
 
 1. Get the change set (`git diff` / `git diff --staged`, or files named in your prompt).
-2. Check the checklist against the diff. Authoritative rules: `.Codex/rules/architecture.md`, `docs/architecture/overview.md`, `docs/architecture/data-model.md`.
+2. Check the checklist against the diff. Authoritative rules: `.Codex/rules/architecture.md`, `docs/v1/architecture/overview.md`, `docs/v1/architecture/data-model.md`.
 3. Report only violations and doc drift, each with file:line, the rule broken, and the doc stating it. If clean, say so in one line.
 
 ## Checklist

@@ -1,35 +1,32 @@
-# Architecture invariants
+# Architecture rules
 
-Source of truth: `docs/architecture/overview.md`. Violating these is a bug even if tests pass.
+Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (§5 groups 1–3, 6). Violating these is a bug even if tests pass.
 
-## Module boundaries (`groundly/`)
+## Runtime and hosts
 
-Layers: clients (`cli/`, `mcp/`, `web/`) → services (`agents/`, `retrieval/`, `ingestion/`) → foundations (`llm/`, `core/`).
+- One Core server, started only by `groundly start` (background; `status`, `stop`). No daemon, no auto-start; nothing else starts a server.
+- Every host reaches that server: HTTP hosts at `http://127.0.0.1:8765/mcp`, stdio hosts through `groundly mcp` (a relay that loads no model and holds no data). With no server, the CLI and the relay fail with "Groundly isn't running — run `groundly start`".
+- The CLI is an HTTP client of Core through `packages/client`. ACP page runs get Core's `/mcp` with a per-run token scoped to subject and flow.
+- Workers (the RAG service, later MeMo) are private child processes of Core on loopback ports with a token. No host talks to them.
 
-- Dependencies point one way; **nothing imports the client layer** except `groundly/__main__.py` (`python -m groundly`, a page run's stdio Groundly), its own top layer — enforced by the import-linter contract in `pyproject.toml` (`uv run lint-imports`); a new subpackage must be placed in a layer there.
-- `agents` may call `retrieval` (the verifier re-retrieves); `retrieval` never calls `agents`.
-- Three writers touch `store.db`: `ingestion` (materials, chunks, vectors), the topic gate in `agents/topics.py` (the tree, reached from `submit_tree`) and the question gate in `agents/verifier.py` (the question bank, written through the gate from `submit_questions`; `remove_questions` takes questions out). `ingestion` never serves queries. `web/` writes no rows to `store.db`; its one row write is a submitted test attempt to `progress.db`, made through `agents/quiz.py` (decision 44). Its backup and restore (decision 60) write files outside `~/.groundly` (the student's backup folder) and create or replace whole checked courses through `core/restore.py`, never rows. A page run it starts (decision 46) writes only through the MCP gates, in its own process. Any opener of an older `store.db` or `progress.db`, the page and read-only tools included, runs that file's in-place upgrade once (below).
+## Modules
 
-## No LLM, no key (hard rule)
+- Each business module in `apps/server` has `domain`, `application`, `ports`, `adapters` (files until they need packages); its `__init__.py` is its public API.
+- `domain` imports nothing from the other layers or any framework. Adapters are imported only by the composition root.
+- Hosts (HTTP routes, MCP tools, SSE) dispatch Mediary commands and queries only; they never touch repositories or adapters.
+- Inbound contracts belong to the provider, outbound ports to the consumer. Dishka stays out of domain code; inject repositories and factories, never live connections.
+- Mediary: Groundly's own tracing behavior (no automatic exception capture), failure-isolated notifications, explicit cancellation checks before a commit, no automatic retries of state-changing operations.
 
-- **Groundly constructs no LLM client and holds no key** (decision 37). `groundly/llm/` holds only the local bge-m3 embedder and reranker. Adding a provider, an API-key setting or any network model call is a decision change, not a feature.
-- **Zero-key is total**: every verb and tool works with nothing configured; `config.toml` has no providers.
-- **Groundly runs no answer-generation loop.** The host composes answers from `search` results (decision 33); adding a server-side generation path is a decision change, not a feature.
-- **Page runs use ACP only** (decisions 46, 55, 57, 58, 62). Keep one active run and ten queued, revalidate on start, and reap the process group. Use trusted profiles, fixed prompts with validated identifiers, scoped stdio MCP and per-flow allowlists. No course text in launch prompts. Reject forbidden actions before effects and stop on violations. Audit-only evidence cannot qualify a host. Preserve manual prompts and independent MCP. See the [Phase 1 specification](../../docs/superpowers/specs/2026-12-06-01-architecture-design.md).
-- Embeddings: `bge-m3`, pinned incl. hf_revision — the pin is the interchange compatibility contract. Changing it = full re-index migration + manifest bump, never a tweak.
-- The engine is not part of the pin (decision 48): MLX on Apple Silicon (macOS 14+), FlagEmbedding/torch elsewhere. Any engine must stay within the recorded tolerance: dense cosine ≥ 0.9997; sparse top-10 identical up to f16 near-ties (worst 1.1e-3); rerank top-5 identical as a set, adjacent near-ties may swap; max score diff 0.026. torch stays installed for docling's extraction worker.
-- **On Apple Silicon, torch, FlagEmbedding and sentence-transformers are never imported by long-running processes** (`start`, `mcp`, `serve`), nor by the indexing parent; `bge-m3` and `bge-reranker-v2-m3` weights are converted to `f16` safetensors in child processes (torch-free for the reranker), and `word_embeddings` stays memory-mapped directly out of `.safetensors` (decisions 48, 61).
-- **One warm extraction worker per indexing run, isolation per file** (decision 48): a crash (`parser failed: …`), a timeout (`extraction timed out — no page finished within Ns`, the wait restarting on every page line, which arrive per 32-page batch, decisions 49, 61), an oversized file (`file too large — …`, or `too many pages — …` over `ingestion.max_pages`) or a no-text file (`no readable text — OCR found nothing to extract`) each ends that file `extraction_failed` with that message, and the next file indexes (a fresh worker after a crash or timeout). The worker never outlives the run.
+## Compute and storage
 
-## Storage & concurrency
+- Core never imports torch, docling or an embedder. The RAG service owns extraction (docling in a child process), chunking, embeddings, reranking, `index.db` and retrieval. On Apple Silicon no long-running process imports torch.
+- `bge-m3` with its `hf_revision` is pinned; the engine stays within the recorded tolerance.
+- Models load lazily and unload after idle timeouts or on `groundly models unload`.
+- Long work runs as jobs (`jobs.db`): queued, running, succeeded, failed, interrupted, cancelling, cancelled. Record what actually happened; a crash leaves jobs interrupted; nothing restarts automatically.
+- One memory-heavy job at a time (shared permit).
+- SQLite everywhere with WAL and `busy_timeout`. Units of work are explicit and never span extraction, embedding or an agent run.
+- Linked source files are never modified or deleted by Groundly.
 
-- SQLite **WAL + busy_timeout on every connection** (one-shot CLI and host-spawned MCP share store.db); schema via `PRAGMA user_version`, no migration framework. Upgrades add empty tables (v1→v2), rebuild `vectors` from its own rows (v2→v3), and rebuild `sparse_terms` as `WITHOUT ROWID` (v1/v2/v3→v4); any opener runs them, the page included (decisions 44, 56, 61).
-- **Lazy model loading** — never load bge-m3/reranker at MCP spawn; load on first use. Each is one shared instance per process, dropped (and the device cache emptied) after `IDLE_UNLOAD_SECONDS` without a use, so a long-lived `start` or host-spawned process gives the memory back.
-- **A stdio `groundly mcp` forwards `search`, `submit_tree` and `submit_questions` to a running `start`** (decision 54), found through `start.json` in Groundly's home (pid/port/version; trusted only as a small regular file of this account's that no one else can write, opened without following symlinks; a single live pid signalable by this account; same version in the file and in a `serverInfo` answered within 5 s). Failure before the call is sent → serve locally; after it → tool error, never a local retry. Windows and `mcp --http` never forward. `start` skips logging requests with `X-Groundly-Forwarded`.
-- `groundly mcp --http` binds **127.0.0.1 only**. `groundly serve` and `groundly start` (page + `/mcp` in one process) default to **127.0.0.1 only** (`HOSTS`: `127.0.0.1`, `localhost`, `groundly.localhost`) and support opt-in Tailscale dual-socket serving (`[web] tailscale = false` in `config.toml` or `--tailscale` / `--no-tailscale`, binding `127.0.0.1` + `100.64.0.0/10`, never `0.0.0.0`/`::` and with `proxy_headers=False`; decision 52). `_SocketPerimeterMiddleware` (`groundly/web/remote.py`) enforces per-socket Host allowlists, keeps `/mcp`, `/api/remote*`, `/api/backup*` and `/api/restore*` `404` on the Tailscale socket (decision 60), serves unauthenticated shell HTML without probing subject existence, and gates all other Tailscale routes on `groundly_session` cookies (`HttpOnly; SameSite=Strict`) backed by `sha256` hashes in `~/.groundly/remote.db` (`0600`, SQLite WAL, created only on demand, never exported) and single-use auto-rotating `#fragment` QR tokens (`segno`). The page loads no model and writes no rows to `store.db`; write routes require the page's own `Origin` and a JSON body.
-- **One backup or restore at a time, machine-wide** (`backup.lock`, never waits; decision 60). Backup snapshots databases with SQLite's backup API, lands each file as a temp name then rename, writes `backup.json` last, deletes only paths the previous `backup.json` names, and replaces another install's backup only on the student's confirmation, never from the hourly timer.
-- `progress.db`, `remote.db` and `activity.db` are private local state (test attempts/answers, paired Tailscale session hashes, and what hosts and index runs are doing; never exported; only `progress.db` is backed up, decision 60); `search` and the topic tree write nothing to the first two. `activity.db` (decision 53) is written best-effort by `ActivityMiddleware` (`groundly/mcp/activity.py`, registered by `groundly mcp` and `groundly start`, never at import) and by `groundly index`, and read only by `GET /api/activity`; it holds no course text, and a failed write never fails a tool call or an index run.
+## Packaging
 
-## Frameworks
-
-Exactly one for the tool surface: FastMCP. FastAPI (`docs_url=None`, `redoc_url=None`, `openapi_url=None`, strict Pydantic v2 after `_require_page_json`; offline `/api/*`-only OpenAPI export in `groundly/web/openapi.py` → `web/openapi.json`), Starlette, uvicorn, and `segno` (pure-Python QR matrix/terminal encoder) serve the topic-tree page, SSE stream, and opt-in Tailscale QR pairing (`groundly/web/static/page.{js,css}` compiled from `web/` via Vite+ / Svelte 5 using `openapi-typescript` + `openapi-fetch`, `@tanstack/svelte-query` v6, and `sv-router`, zero Node at install/runtime — decisions 50, 51, 52); they are not a second tool-surface framework. Exact pins for docling/sentence-transformers/FlagEmbedding/rapidocr/mlx are guarded by `.claude/hooks/guard-pins.sh`; upgrades are deliberate events recorded in docs + manifest.
+- uv workspace, one lockfile; one bundled student install. `groundly[research]` adds research-only adapters (MinerU).

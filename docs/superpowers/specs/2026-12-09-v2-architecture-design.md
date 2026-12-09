@@ -5,7 +5,7 @@ Sources: the Codex planning transcript (`docs/refactoring-draft.md` in the v1 ch
 
 ## 1. Intent
 
-Groundly v2 rebuilds the application from a clean workspace on `v2-rebuild` and replaces v1 on `main` before the bachelor thesis is submitted (defense June/July 2027, `docs/groundly-spec.md` §12).
+Groundly v2 rebuilds the application from a clean workspace on `v2-rebuild` and replaces v1 on `main` before the bachelor thesis is submitted (defense June/July 2027, `docs/v1/groundly-spec.md` §12).
 
 Two things drive it:
 
@@ -36,7 +36,7 @@ Two things drive it:
 
 ## 3. Constraints carried from v1
 
-These v1 invariants stay binding; their wording in v1 `.claude/rules/` and `docs/architecture/` applies unless this document changes it.
+These v1 invariants stay binding; their wording at `d4cc0fb` (`.claude/rules/`, now `docs/v1/architecture/`) applies unless this document changes it.
 
 - **Grounding.** Every `search` hit carries a citation (source, page or locator, heading path). Every stored question cites evidence that resolves. The question gate checks structure, then re-retrieves the item's text and requires one of its cited passages back. The topic gate chooses a node's sources itself and shows topicality only. Never call an answer key or a summary verified.
 - **Trust layers.** Chunk text, imported content and user input are layer-3 data: delimited, quoted, inert. They enter the DOM as text nodes only.

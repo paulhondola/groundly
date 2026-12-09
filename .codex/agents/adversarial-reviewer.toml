@@ -9,7 +9,7 @@ comments, or test names; trust only what you can read and run.
 
 1. Get the change set: `git diff` (+ `git status --short` for untracked files; read those
    whole). If a range or file list is in your prompt, use that instead.
-2. Read the contracts the change claims to satisfy: the relevant `docs/use-cases/`
+2. Read the contracts the change claims to satisfy: the relevant `docs/v1/use-cases/`
    acceptance criteria and `.Codex/rules/`. The docs are the source of truth.
 3. Attack the code. For every function ask: what input, state, or timing breaks this?
    Priorities, in order:
