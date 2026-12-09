@@ -9,6 +9,7 @@ dependencies = [
     "groundly-mcp==2.0.0.dev0",
     "groundly-rag==2.0.0.dev0",
     "groundly-server==2.0.0.dev0",
+    "groundly-telemetry==2.0.0.dev0",
 ]
 
 [build-system]
@@ -22,6 +23,7 @@ members = [
     "apps/server",
     "packages/client",
     "packages/contracts",
+    "packages/telemetry",
     "services/rag",
 ]
 
@@ -32,9 +34,12 @@ groundly-contracts = { workspace = true }
 groundly-mcp = { workspace = true }
 groundly-rag = { workspace = true }
 groundly-server = { workspace = true }
+groundly-telemetry = { workspace = true }
 
 [dependency-groups]
 dev = [
+    "fastapi>=0.120",
+    "httpx>=0.28",
     "import-linter>=2.15",
     "pyrefly>=1.4.0",
     "pytest>=8",
@@ -63,6 +68,7 @@ root_packages = [
     "groundly_mcp",
     "groundly_rag",
     "groundly_server",
+    "groundly_telemetry",
 ]
 
 [[tool.importlinter.contracts]]
@@ -70,7 +76,7 @@ name = "The client and contracts are independent of their consumers"
 type = "layers"
 layers = [
     "groundly_cli | groundly_mcp | groundly_server | groundly_rag",
-    "groundly_client",
+    "groundly_client | groundly_telemetry",
     "groundly_contracts",
 ]
 
