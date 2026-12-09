@@ -53,6 +53,7 @@ dev = [
 
 [tool.ruff]
 line-length = 100
+extend-exclude = ["docs"]
 target-version = "py311"
 
 [tool.pyrefly]
@@ -66,6 +67,7 @@ markers = ["slow: starts real processes or loads real models"]
 testpaths = ["tests", "apps", "packages", "services"]
 
 [tool.importlinter]
+include_external_packages = true
 root_packages = [
     "groundly_cli",
     "groundly_client",
@@ -90,3 +92,53 @@ name = "The public HTTP client belongs on the consumer side"
 type = "forbidden"
 source_modules = ["groundly_server", "groundly_rag"]
 forbidden_modules = ["groundly_client"]
+
+[[tool.importlinter.contracts]]
+name = "Core module layers"
+type = "layers"
+containers = [
+    "groundly_server.modules.subjects",
+    "groundly_server.modules.indexing",
+    "groundly_server.modules.retrieval",
+]
+layers = ["(adapters)", "(application)", "(ports)", "(domain)"]
+exhaustive = false
+
+[[tool.importlinter.contracts]]
+name = "Adapters and infrastructure are wired only by the composition root"
+type = "forbidden"
+source_modules = ["groundly_server.modules", "groundly_server.hosts"]
+forbidden_modules = [
+    "groundly_server.modules.*.adapters",
+    "groundly_server.infra.rag",
+    "groundly_server.infra.rag_process",
+    "groundly_server.container",
+    "groundly_server.app",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Hosts reach only the mediator and contracts"
+type = "forbidden"
+source_modules = ["groundly_server.hosts"]
+forbidden_modules = [
+    "groundly_server.modules.*.ports",
+    "groundly_server.modules.*.adapters",
+    "groundly_server.modules.*.domain",
+    "groundly_server.infra.db",
+    "sqlalchemy",
+    "sqlite3",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Domain is framework-free"
+type = "forbidden"
+source_modules = ["groundly_server.modules.*.domain"]
+forbidden_modules = ["sqlalchemy", "fastapi", "fastmcp", "dishka", "mediary", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "Core loads no model"
+type = "forbidden"
+source_modules = ["groundly_server"]
+forbidden_modules = ["groundly_rag", "torch", "docling", "FlagEmbedding", "transformers", "mlx"]
