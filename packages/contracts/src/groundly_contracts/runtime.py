@@ -1,0 +1,117 @@
+"""Groundly's home and start.json: a running Core announces its pid, port and version there, and
+every client (CLI, relay) finds it through that file. It is trusted only as a small regular file
+of this account's that no one else can write, opened without following symlinks, naming a live
+pid and this exact version — GROUNDLY_HOME may sit in a directory another account can write into.
+Private local state: no course text, never exported. Windows neither writes nor trusts it."""
+
+import json
+import os
+import stat
+import tempfile
+from dataclasses import dataclass
+from importlib.metadata import version
+from pathlib import Path
+
+VERSION = version("groundly-contracts")
+NOT_RUNNING = "Groundly isn't running — run `groundly start`"
+_WINDOWS = os.name == "nt"
+_MAX_BYTES = 4096
+_MAX_PID = 2**31 - 1
+
+
+def home() -> Path:
+    override = os.environ.get("GROUNDLY_HOME")
+    return Path(override) if override else Path.home() / ".groundly"
+
+
+@dataclass(frozen=True)
+class StartInfo:
+    pid: int
+    port: int
+    version: str
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+
+def start_path() -> Path:
+    return home() / "start.json"
+
+
+def _pid_alive(pid: int) -> bool:
+    """Core runs as the student, so a pid only another account may signal is a reused pid."""
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, PermissionError):
+        return False
+    return True
+
+
+def write_start(port: int) -> None:
+    if _WINDOWS:
+        return
+    target = start_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".start-")  # mode 0600
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump({"pid": os.getpid(), "port": port, "version": VERSION}, f)
+        os.replace(tmp, target)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def _text() -> str | None:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(start_path(), flags)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o022:
+            return None
+        raw = f.read(_MAX_BYTES + 1)
+    return raw.decode("utf-8", "replace") if len(raw) <= _MAX_BYTES else None
+
+
+def _load() -> StartInfo | None:
+    text = _text()
+    if text is None:
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    pid, port, ver = data.get("pid"), data.get("port"), data.get("version")
+    if type(pid) is not int or type(port) is not int or not isinstance(ver, str):
+        return None
+    # pid 0 and -1 name a group (os.kill succeeds on them); a huge one overflows.
+    if not 1 <= port <= 65535 or not 1 <= pid <= _MAX_PID:
+        return None
+    return StartInfo(pid, port, ver)
+
+
+def read_start() -> StartInfo | None:
+    """The live Core of this version the file names, or None."""
+    if _WINDOWS:
+        return None
+    info = _load()
+    if info is None or info.version != VERSION or not _pid_alive(info.pid):
+        return None
+    return info
+
+
+def remove_start() -> None:
+    """Delete the file only while it names this process: a later Core may have replaced it."""
+    info = _load()
+    if info is None or info.pid != os.getpid():
+        return
+    try:
+        start_path().unlink()
+    except OSError:
+        pass
