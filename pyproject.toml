@@ -16,6 +16,10 @@ dependencies = [
 requires = ["uv_build>=0.13.13,<0.14.0"]
 build-backend = "uv_build"
 
+[tool.uv]
+# docling pulls opencv-python; RapidOCR runs on onnxruntime, so the wheel is never needed.
+override-dependencies = ["opencv-python ; sys_platform == 'never'"]
+
 [tool.uv.workspace]
 members = [
     "apps/cli",
