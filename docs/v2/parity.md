@@ -6,7 +6,7 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 
 | Capability | Kind | v1 reference | v2 phase | Status | Decision | v2 tests |
 |---|---|---|---|---|---|---|
-| `search` | mcp | groundly/mcp/server.py | 1 | pending | | |
+| `search` | mcp | groundly/mcp/server.py | 1 | ported | | `tests/integration/test_core_paths.py::test_mcp_search_returns_the_same_hits_as_http` |
 | `list_subjects` | mcp | groundly/mcp/server.py | 2 | pending | | |
 | `get_page` | mcp | groundly/mcp/server.py | 3 | pending | | |
 | `groundly://{subject}/{filename}` | mcp | groundly/mcp/server.py | 3 | pending | group 5: citations carry the relative path inside the source tree | |
@@ -17,10 +17,10 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `remove_questions` | mcp | groundly/mcp/server.py | 6 | pending | | |
 | `progress` | mcp | groundly/mcp/server.py, groundly/core/progress.py | 7 | pending | | |
 | `review_answers` | mcp | groundly/mcp/server.py, groundly/agents/quiz.py | 7 | pending | | |
-| `groundly index` | cli | groundly/cli/subjects.py | 1 | pending | group 5: links folders in place by default, `--copy` for managed copies; runs as a job from Phase 2 | |
-| `groundly search` | cli | groundly/cli/search.py | 1 | pending | group 1: HTTP client of the running server | |
-| `groundly start` | cli | groundly/cli/serve.py | 1 | pending | group 1: the only way to start Groundly; runs in the background with `status` and `stop` | |
-| `groundly mcp` | cli | groundly/cli/mcp.py | 1 | pending | group 1: stdio relay to the one server | |
+| `groundly index` | cli | groundly/cli/subjects.py | 1 | redesigned | group 5: links folders in place by default, `--copy` for managed copies; runs as a job from Phase 2 | `tests/e2e/test_acceptance.py::test_1_cli_index_then_search_cites_page_3` |
+| `groundly search` | cli | groundly/cli/search.py | 1 | redesigned | group 1: HTTP client of the running server | `tests/e2e/test_acceptance.py::test_1_cli_index_then_search_cites_page_3` |
+| `groundly start` | cli | groundly/cli/serve.py | 1 | redesigned | group 1: the only way to start Groundly; runs in the background with `status` and `stop` | `tests/cli/test_cli.py::test_every_verb_names_the_missing_server` |
+| `groundly mcp` | cli | groundly/cli/mcp.py | 1 | redesigned | group 1: stdio relay to the one server | `tests/relay/test_relay.py::test_no_server_means_every_call_names_it` |
 | `groundly serve` | cli | groundly/cli/serve.py | 1 | retired | group 1: one server, started by `groundly start` | |
 | `groundly list` | cli | groundly/cli/subjects.py | 2 | pending | phase 2 spec: `groundly subjects`; materials through `outline` and the page | |
 | `groundly title` | cli | groundly/cli/subjects.py | 2 | pending | | |
@@ -63,7 +63,7 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `GET /api/remote` | api | groundly/web/app.py, groundly/web/remote.py | 9 | pending | | |
 | `POST /api/remote/devices/{id}/revoke` | api | groundly/web/app.py, groundly/web/remote.py | 9 | pending | | |
 | `POST /api/remote/revoke-all` | api | groundly/web/app.py, groundly/web/remote.py | 9 | pending | | |
-| `/` | page | groundly/web/app.py, web/src | 1 | pending | | |
+| `/` | page | groundly/web/app.py, web/src | 1 | redesigned | phase 1 spec: search view | `tests/integration/test_page.py::test_the_page_and_its_deep_links_serve_the_spa` |
 | `/s/{subject}` | page | groundly/web/app.py, web/src | 2 | pending | | |
 | `/s/{subject}/materials/{id}` | page | groundly/web/app.py, web/src | 3 | pending | | |
 | `/s/{subject}/test` | page | groundly/web/app.py, web/src | 7 | pending | | |
@@ -75,8 +75,8 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | Share dialog | page | web/src | 9 | pending | | |
 | Header status pill and devices popover | page | web/src | 9 | pending | | |
 | Backup settings | page | web/src | 9 | pending | | |
-| `start.json forwarding` | background | groundly/core/startfile.py, groundly/mcp/forward.py | 1 | pending | group 1: no local fallback; the relay forwards everything | |
-| `extraction isolation per file` | background | groundly/ingestion/extract.py, groundly/ingestion/extract_worker.py | 1 | pending | | |
+| `start.json forwarding` | background | groundly/core/startfile.py, groundly/mcp/forward.py | 1 | redesigned | group 1: no local fallback; the relay forwards everything | `tests/contracts/test_runtime.py::test_untrusted_or_stale_file_reads_as_not_running` |
+| `extraction isolation per file` | background | groundly/ingestion/extract.py, groundly/ingestion/extract_worker.py | 1 | ported | | `tests/rag/test_extract_session.py::test_a_crash_fails_only_that_file_and_a_fresh_worker_takes_the_next` |
 | `schema upgrades` | background | groundly/core/store.py | 3 | pending | group 5: clean v2 schema baseline, no v1 upgrade path | |
 | `idle model unload` | background | groundly/llm/embeddings.py | 4 | pending | group 3: the RAG service exits when idle; manual unload added | |
 | `activity logging` | background | groundly/core/activity.py, groundly/mcp/activity.py | 9 | pending | | |
