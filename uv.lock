@@ -1220,11 +1220,15 @@ name = "groundly-mcp"
 version = "2.0.0.dev0"
 source = { editable = "apps/mcp" }
 dependencies = [
+    { name = "fastmcp" },
     { name = "groundly-client" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "groundly-client", editable = "packages/client" }]
+requires-dist = [
+    { name = "fastmcp", specifier = ">=4.1.6,<5" },
+    { name = "groundly-client", editable = "packages/client" },
+]
 
 [[package]]
 name = "groundly-rag"

@@ -1,0 +1,40 @@
+from pathlib import Path
+
+import pytest
+from fastmcp import Client
+from fastmcp.client.transports import FastMCPTransport, StreamableHttpTransport
+from fastmcp.exceptions import ToolError
+from groundly_mcp import build_relay
+
+QUERY = "circular wait deadlock conditions"
+
+
+async def test_the_relay_returns_the_servers_hits(core):
+    app, client = core
+    pdf = Path(__file__).parents[1] / "fixtures/corpus/Lectures/01-processes.pdf"
+    await client.post("/api/subjects/demo/index", json={"path": str(pdf)})
+    direct = (await client.get("/api/subjects/demo/search", params={"q": QUERY})).json()["hits"]
+    async with Client(build_relay(FastMCPTransport(app.state.mcp))) as relay:
+        result = await relay.call_tool("search", {"subject": "demo", "query": QUERY})
+    assert result.structured_content["result"] == direct
+
+
+async def test_no_server_means_every_call_names_it():
+    async with Client(build_relay(None)) as relay:
+        with pytest.raises(ToolError, match="isn't running"):
+            await relay.call_tool("search", {"subject": "demo", "query": "q"})
+
+
+async def test_a_server_that_went_away_names_it_too():
+    relay = build_relay(StreamableHttpTransport("http://127.0.0.1:9/mcp/"))
+    async with Client(relay) as c:
+        with pytest.raises(ToolError, match="isn't running"):
+            await c.call_tool("search", {"subject": "demo", "query": "q"})
+
+
+async def test_offline_search_has_the_servers_parameters(core):
+    app, _ = core
+    async with Client(app.state.mcp) as online, Client(build_relay(None)) as offline:
+        on = {t.name: t.inputSchema for t in await online.list_tools()}
+        off = {t.name: t.inputSchema for t in await offline.list_tools()}
+    assert on["search"]["properties"].keys() == off["search"]["properties"].keys()
