@@ -1,4 +1,5 @@
 import asyncio
+import shutil
 import threading
 from pathlib import Path
 from typing import ClassVar
@@ -98,6 +99,9 @@ class FakeClient:
         if isinstance(step, BaseException):
             raise step
         return step
+
+    def subjects(self):
+        return SubjectList(subjects=[], broken=[])
 
     def jobs(self):
         return JobList(jobs=[_job(8, "running"), _job(7, "failed", error="RAG down")])
@@ -255,6 +259,20 @@ def test_index_follows_the_job_and_exits_with_its_outcome(inprocess):
     ]
     r = CliRunner().invoke(app, ["index", "demo", "--name", "labs"])
     assert r.exit_code == 1 and "pass the folder" in r.output
+
+
+def test_a_source_whose_folder_is_gone_is_reported(inprocess):
+    for name in ("notes", "labs"):
+        (inprocess / name).mkdir()
+        (inprocess / name / "a.md").write_text(f"# {name}\n\nA page fault occurs.")
+        assert CliRunner().invoke(app, ["index", "demo", str(inprocess / name)]).exit_code == 0
+    shutil.rmtree(inprocess / "labs")
+    r = CliRunner().invoke(app, ["index", "demo"])
+    assert r.exit_code == 0, r.output
+    lines = r.output.splitlines()
+    assert "source labs is unavailable — its folder is missing; its files are kept" in lines
+    assert lines[-2:] == ["0 indexed, 1 unchanged, 0 missing, 0 failed", "job 3 succeeded"]
+    assert not any("source notes" in line for line in lines)
 
 
 class FakeSubjects:

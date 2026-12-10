@@ -52,8 +52,10 @@ async def core(tmp_path):
 FINISHED = ("succeeded", "failed", "interrupted", "cancelled")
 
 
-async def wait_job(client: httpx.AsyncClient, job_id: int, timeout: float = 60) -> dict:
-    """Poll the job until it is finished and return its detail."""
+async def wait_job(client: httpx.AsyncClient, job_id: int, timeout: float = 600) -> dict:
+    """Poll the job until it is finished and return its detail. The cap is above the RAG
+    service's 300 s per-page extraction limit: a cold docling start under a loaded test run can
+    take over a minute, which is slow, not stuck."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     while True:

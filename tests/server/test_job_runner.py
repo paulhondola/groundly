@@ -353,6 +353,23 @@ async def test_active_never_reports_a_finished_job():
     await runner.shutdown()
 
 
+async def test_active_sees_a_job_while_the_worker_starts_it():
+    seen = []
+
+    class Peeking(InMemoryJobStore):
+        async def save(self, job: Job) -> None:
+            if job.state == "running":
+                seen.append(runner.active(job.subject))
+            await super().save(job)
+
+    store = Peeking()
+    runner, _, _ = await make(done(), store=store)
+    job = await runner.enqueue_index("os", None)
+    await finished(store, job.id)
+    assert seen == [(job.id, "running")]
+    await runner.shutdown()
+
+
 async def test_requests_after_shutdown_are_refused_by_name():
     runner, store, _ = await make(raising(RagUnavailable()))
     failed = await runner.enqueue_index("os", None)

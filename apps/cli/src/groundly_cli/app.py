@@ -118,6 +118,24 @@ def _cause(job: JobInfo) -> list[str]:
     return [f"— {cause}"] if cause else []
 
 
+def _print_unavailable(client: Client, subject: str) -> None:
+    """Job items name files, not sources: a source whose folder is gone is read from the
+    subject list."""
+    try:
+        listed = client.subjects().subjects
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    for info in listed:
+        if info.name != subject:
+            continue
+        for source in info.sources:
+            if not source.available:
+                typer.echo(
+                    f"source {source.name} is unavailable — its folder is missing; "
+                    "its files are kept"
+                )
+
+
 def _follow(client: Client, job_id: int, verbose: bool) -> None:
     """Print each file as the job records it, then its summary and final state. Exits 0 only
     for a job that succeeded with no failed file; Ctrl-C leaves the job running."""
@@ -136,6 +154,7 @@ def _follow(client: Client, job_id: int, verbose: bool) -> None:
         raise typer.Exit(130) from None
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
+    _print_unavailable(client, job.subject)
     typer.echo(_summary(job.items))
     typer.echo(" ".join(["job", str(job_id), job.state, *_cause(job)]))
     if job.state != "succeeded" or any(f.status == "failed" for f in job.items):

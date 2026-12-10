@@ -175,6 +175,9 @@ class RemoveSubjectHandler:
         refused drop leaves the subject whole. Only Groundly's own folder is deleted; no source
         path is resolved or opened."""
         subject = SubjectName.parse(cmd.subject)
+        # ponytail: a job enqueued just after this check may pass its manifest check before the
+        # removal and reach the RAG service after it, leaving a stray representations/ folder;
+        # hold the job runner's lock across drop and remove if that ever matters.
         if (active := self._jobs.active(subject)) is not None:
             raise SubjectBusy(subject, *active)
         if not await asyncio.to_thread(self._exists, subject):

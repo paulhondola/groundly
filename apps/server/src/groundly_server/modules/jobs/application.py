@@ -188,11 +188,17 @@ class JobRunner:
             job = await self._store.get(job_id)
             if self._stopped or job is None or job.state != "queued":
                 return  # cancelled while it waited
+            # The job becomes the current one before it leaves the queue, so active() sees it
+            # as queued or running throughout, the save included.
+            job.start(self._now())
+            self._current, self._cancel = job, asyncio.Event()
             if self._queued.get(job.subject) == job_id:
                 del self._queued[job.subject]
-            job.start(self._now())
-            await self._store.save(job)
-            self._current, self._cancel = job, asyncio.Event()
+            try:
+                await self._store.save(job)
+            except BaseException:
+                self._current = None
+                raise
 
         async def record(outcome: FileOutcome) -> None:
             await self._store.add_item(job_id, outcome, self._now())
