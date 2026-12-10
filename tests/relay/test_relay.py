@@ -58,7 +58,8 @@ async def test_a_server_started_after_the_relay_is_found(core, tmp_path):
         target = FastMCPTransport(app.state.mcp)
         result = await relay.call_tool("search", {"subject": "demo", "query": QUERY})
     assert (
-        result.structured_content["result"][0]["uri"] == "groundly://demo/01-processes.pdf#page=3"
+        result.structured_content["result"][0]["uri"]
+        == "groundly://demo/lectures/01-processes.pdf#page=3"
     )
 
 

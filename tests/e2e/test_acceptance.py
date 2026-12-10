@@ -34,7 +34,7 @@ def test_1_cli_index_then_search_cites_page_3(started):
     indexed = groundly("index", "demo", LECTURES)
     assert indexed.returncode == 0, indexed.stdout + indexed.stderr
     out = groundly("search", "demo", QUERY).stdout
-    assert out.splitlines()[0].startswith("1. groundly://demo/01-processes.pdf#page=3")
+    assert out.splitlines()[0].startswith("1. groundly://demo/Lectures/01-processes.pdf#page=3")
 
 
 async def test_2_the_relay_returns_the_same_first_hit(started):
@@ -43,7 +43,8 @@ async def test_2_the_relay_returns_the_same_first_hit(started):
     async with Client(transport) as relay:
         result = await relay.call_tool("search", {"subject": "demo", "query": QUERY})
     assert (
-        result.structured_content["result"][0]["uri"] == "groundly://demo/01-processes.pdf#page=3"
+        result.structured_content["result"][0]["uri"]
+        == "groundly://demo/Lectures/01-processes.pdf#page=3"
     )
 
 

@@ -150,6 +150,10 @@
       "SearchHit": {
         "additionalProperties": false,
         "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
           "heading_path": {
             "anyOf": [
               {
@@ -180,6 +184,10 @@
             "title": "Score",
             "type": "number"
           },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
           "text": {
             "title": "Text",
             "type": "string"
@@ -191,11 +199,13 @@
         },
         "required": [
           "uri",
+          "source",
           "relative_path",
           "page",
           "heading_path",
           "text",
-          "score"
+          "score",
+          "available"
         ],
         "title": "SearchHit",
         "type": "object"

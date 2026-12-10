@@ -132,7 +132,8 @@ def search(subject: str, query: str, k: Annotated[int, typer.Option("-k", "--k")
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
     for n, hit in enumerate(result.hits, 1):
-        typer.echo(f"{n}. {hit.uri}  ({hit.score:.3f})")
+        mark = "" if hit.available else "  [unavailable]"
+        typer.echo(f"{n}. {hit.uri}  ({hit.score:.3f}){mark}")
         if hit.heading_path:
             typer.echo(f"   {hit.heading_path}")
         typer.echo(f"   {hit.text[:300]}")

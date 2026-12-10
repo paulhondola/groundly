@@ -109,6 +109,8 @@ export interface components {
     };
     /** SearchHit */
     SearchHit: {
+      /** Available */
+      available: boolean;
       /** Heading Path */
       heading_path: string | null;
       /** Page */
@@ -117,6 +119,8 @@ export interface components {
       relative_path: string;
       /** Score */
       score: number;
+      /** Source */
+      source: string;
       /** Text */
       text: string;
       /** Uri */

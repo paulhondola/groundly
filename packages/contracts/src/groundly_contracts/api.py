@@ -34,11 +34,13 @@ class IndexResult(_Strict):
 
 class SearchHit(_Strict):
     uri: str
+    source: str
     relative_path: str
     page: int | None
     heading_path: str | None
     text: str
     score: float
+    available: bool
 
 
 class SearchResult(_Strict):

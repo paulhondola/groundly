@@ -1,5 +1,6 @@
 import os
 import re
+import shutil
 
 import pytest
 from groundly_contracts.rag import RagFileOutcome, RagHit, RagIndexResponse, RagSearchResponse
@@ -224,16 +225,50 @@ async def test_symlinks_unreadable_files_and_unlisted_folders_are_reported(tmp_p
     assert [f.relative_path for f in w.rag.requests[0].files] == ["ok.md"]
 
 
-async def test_search_builds_the_citation_from_the_relative_path(tmp_path):
+async def _indexed_demo(tmp_path):
+    corpus = tmp_path / "corpus"
+    (corpus / "Lectures").mkdir(parents=True)
+    (corpus / "Lectures" / "01 processes.pdf").write_text("x")
     w = World(tmp_path)
-    (tmp_path / "corpus").mkdir()
-    await w.link("demo", tmp_path / "corpus")
-    result = await SearchHandler(w.registry, w.store, FakeRag()).handle(Search("demo", "deadlock"))
-    assert result.hits[0].uri == "groundly://demo/Lectures/01%20processes.pdf#page=3"
+    await w.link_and_index("demo", corpus)
+    return w, corpus
+
+
+async def _search(w):
+    return await SearchHandler(w.registry, w.store, FakeRag()).handle(Search("demo", "deadlock"))
+
+
+async def test_search_builds_the_citation_from_source_and_path(tmp_path):
+    w, _ = await _indexed_demo(tmp_path)
+    hit = (await _search(w)).hits[0]
+    assert hit.uri == "groundly://demo/corpus/Lectures/01%20processes.pdf#page=3"
+    assert (hit.source, hit.available) == ("corpus", True)
 
 
 def test_citation_omits_the_fragment_without_a_page():
-    assert citation_uri("demo", "Labs/README.md", None) == "groundly://demo/Labs/README.md"
+    assert (
+        citation_uri("demo", "corpus", "Labs/README.md", None)
+        == "groundly://demo/corpus/Labs/README.md"
+    )
+
+
+async def test_hits_from_a_missing_file_are_unavailable(tmp_path):
+    w, corpus = await _indexed_demo(tmp_path)
+    (corpus / "Lectures" / "01 processes.pdf").unlink()
+    await w.index("demo")
+    assert (await _search(w)).hits[0].available is False
+
+
+async def test_hits_from_an_unplugged_source_are_unavailable(tmp_path):
+    w, corpus = await _indexed_demo(tmp_path)
+    shutil.rmtree(corpus)
+    assert (await _search(w)).hits[0].available is False
+
+
+async def test_hits_from_an_unlisted_source_are_unavailable(tmp_path):
+    w, _ = await _indexed_demo(tmp_path)
+    (tmp_path / "home" / "subjects" / "demo" / "sources.toml").write_text("")
+    assert (await _search(w)).hits[0].available is False
 
 
 @pytest.mark.parametrize("name", ["../x", "a/b", "", "-x", "x\n"])
