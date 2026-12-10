@@ -1,0 +1,114 @@
+"""Subject registry on plain files: manifest.json and sources.toml per subject folder."""
+
+import json
+import os
+import shutil
+import tomllib
+from dataclasses import asdict
+from pathlib import Path
+
+from groundly_server.modules.subjects.domain import (
+    InvalidSourceName,
+    Manifest,
+    Source,
+    SourceName,
+    SourcesFileInvalid,
+)
+
+_KEYS = {"name", "mode", "path"}
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _quote(value: str) -> str:
+    # JSON basic strings are valid TOML basic strings.
+    return json.dumps(value, ensure_ascii=False)
+
+
+class FileRegistry:
+    def __init__(self, home: Path) -> None:
+        self._root = home / "subjects"
+
+    def _folder(self, subject: str) -> Path:
+        return self._root / SourceName.parse(subject)
+
+    def manifest(self, subject: str) -> Manifest | None:
+        path = self._folder(subject) / "manifest.json"
+        if not path.is_file():
+            return None
+        return Manifest(**json.loads(path.read_text(encoding="utf-8")))
+
+    def write_manifest(self, manifest: Manifest) -> None:
+        folder = self._folder(manifest.name)
+        folder.mkdir(parents=True, exist_ok=True)
+        _atomic_write(folder / "manifest.json", json.dumps(asdict(manifest), ensure_ascii=False))
+
+    def manifests(self) -> list[Manifest | SourcesFileInvalid]:
+        found: list[Manifest | SourcesFileInvalid] = []
+        for folder in sorted(self._root.glob("*")) if self._root.is_dir() else []:
+            if not (folder / "manifest.json").is_file():
+                continue
+            try:
+                manifest = self.manifest(folder.name)
+                self.sources(folder.name)
+            except SourcesFileInvalid as error:
+                found.append(error)
+            except (ValueError, TypeError, InvalidSourceName) as error:
+                found.append(SourcesFileInvalid(folder / "manifest.json", "manifest", str(error)))
+            else:
+                if manifest is not None:
+                    found.append(manifest)
+        return found
+
+    def sources(self, subject: str) -> list[Source]:
+        path = self._folder(subject) / "sources.toml"
+        if not path.is_file():
+            return []
+        try:
+            entries = tomllib.loads(path.read_text(encoding="utf-8")).get("sources", [])
+        except tomllib.TOMLDecodeError as error:
+            raise SourcesFileInvalid(path, "file", str(error)) from error
+        sources: list[Source] = []
+        for index, entry in enumerate(entries, 1):
+            label = f"source {entry.get('name', f'#{index}')}"
+            if unknown := sorted(set(entry) - _KEYS):
+                raise SourcesFileInvalid(path, label, f"unknown key {unknown[0]!r}")
+            if missing := sorted(_KEYS - set(entry)):
+                raise SourcesFileInvalid(path, label, f"missing key {missing[0]!r}")
+            try:
+                name = SourceName.parse(entry["name"])
+            except InvalidSourceName as error:
+                raise SourcesFileInvalid(path, label, str(error)) from error
+            if entry["mode"] != "linked":
+                raise SourcesFileInvalid(path, label, f"mode {entry['mode']!r} is not 'linked'")
+            folder = Path(entry["path"])
+            if not folder.is_absolute():
+                raise SourcesFileInvalid(path, label, f"path {entry['path']!r} is not absolute")
+            if any(s.name == name for s in sources):
+                raise SourcesFileInvalid(path, label, "name appears twice")
+            for other in sources:
+                if folder.is_relative_to(other.path) or other.path.is_relative_to(folder):
+                    raise SourcesFileInvalid(path, label, f"nests with source {other.name}")
+            sources.append(Source(name, folder))
+        return sources
+
+    def write_sources(self, subject: str, sources: list[Source]) -> None:
+        folder = self._folder(subject)
+        folder.mkdir(parents=True, exist_ok=True)
+        text = "".join(
+            f"[[sources]]\nname = {_quote(s.name)}\nmode = {_quote(s.mode)}\n"
+            f"path = {_quote(str(s.path))}\n\n"
+            for s in sources
+        )
+        _atomic_write(folder / "sources.toml", text)
+
+    def leftover(self, subject: str) -> bool:
+        folder = self._folder(subject)
+        return folder.is_dir() and not (folder / "manifest.json").is_file()
+
+    def remove(self, subject: str) -> None:
+        shutil.rmtree(self._folder(subject), ignore_errors=True)

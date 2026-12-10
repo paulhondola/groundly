@@ -1,17 +1,38 @@
 from groundly_server.modules.subjects.domain import (
+    InvalidSourceName,
     InvalidSubjectName,
+    LeftoverSubjectData,
+    Manifest,
     Material,
+    NotAFolder,
+    Source,
+    SourceName,
+    SourceNameTaken,
+    SourceNested,
+    SourcesFileInvalid,
     StoreTooNew,
     SubjectName,
     SubjectNotFound,
+    check_link,
 )
-from groundly_server.modules.subjects.ports import SubjectStore
+from groundly_server.modules.subjects.ports import SubjectRegistry, SubjectStore
 
 __all__ = [
+    "InvalidSourceName",
     "InvalidSubjectName",
+    "LeftoverSubjectData",
+    "Manifest",
     "Material",
+    "NotAFolder",
+    "Source",
+    "SourceName",
+    "SourceNameTaken",
+    "SourceNested",
+    "SourcesFileInvalid",
     "StoreTooNew",
     "SubjectName",
     "SubjectNotFound",
+    "SubjectRegistry",
     "SubjectStore",
+    "check_link",
 ]

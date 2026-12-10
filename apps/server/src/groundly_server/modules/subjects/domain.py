@@ -2,6 +2,8 @@
 
 import re
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
 
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
@@ -44,3 +46,83 @@ class Material:
     indexed_at: str
     source_path: str | None = None
     id: int | None = None
+
+
+class InvalidSourceName(ValueError):
+    def __init__(self, name: str) -> None:
+        super().__init__(f"invalid source name {name!r}: use letters, digits, - and _")
+
+
+class SourceNameTaken(ValueError):
+    def __init__(self, subject: str, name: str) -> None:
+        super().__init__(f"source name {name} is taken in {subject} — pass --name <other>")
+
+
+class SourceNested(ValueError):
+    def __init__(self, folder: Path, other: "Source", *, inside: bool) -> None:
+        relation = "inside" if inside else "contains"
+        super().__init__(f"{folder} {relation} source {other.name} ({other.path})")
+
+
+class NotAFolder(ValueError):
+    def __init__(self, path: Path, subject: str) -> None:
+        super().__init__(
+            f"{path} is a file — link its folder: groundly index {subject} {path.parent}"
+        )
+
+
+class LeftoverSubjectData(RuntimeError):
+    def __init__(self, folder: Path) -> None:
+        super().__init__(
+            f"{folder} holds data from an earlier development build of Groundly — "
+            "remove that folder first"
+        )
+
+
+class SourcesFileInvalid(ValueError):
+    def __init__(self, path: Path, entry: str, fault: str) -> None:
+        super().__init__(f"{path}: {entry}: {fault}")
+        self.path, self.entry, self.fault = path, entry, fault
+
+
+class SourceName:
+    @staticmethod
+    def parse(raw: str) -> str:
+        if not _NAME.fullmatch(raw):
+            raise InvalidSourceName(raw)
+        return raw
+
+    @staticmethod
+    def derive(folder: Path) -> str:
+        name = re.sub(r"-{2,}", "-", re.sub(r"[^A-Za-z0-9_-]", "-", folder.name))
+        return name.strip("-_") or "source"
+
+
+@dataclass(frozen=True)
+class Source:
+    name: str
+    path: Path
+    mode: Literal["linked"] = "linked"
+
+
+@dataclass
+class Manifest:
+    name: str
+    title: str | None
+    created_at: str
+    format: int = 1
+
+
+def check_link(
+    existing: list[Source], folder: Path, name: str, subject: str = "this subject"
+) -> None:
+    """Refuse a name already used or a folder that nests with a linked one."""
+    target = folder.resolve()
+    for source in existing:
+        other = source.path.resolve()
+        if target.is_relative_to(other):
+            raise SourceNested(folder, source, inside=True)
+        if other.is_relative_to(target):
+            raise SourceNested(folder, source, inside=False)
+    if any(s.name == name for s in existing):
+        raise SourceNameTaken(subject, name)
