@@ -11,6 +11,7 @@ from groundly_contracts.api import FileOutcome, IndexResult
 from groundly_contracts.rag import RagFile, RagIndexRequest
 from mediary.cqrs import Command, command
 
+from groundly_server.modules.indexing.domain import DiskFile
 from groundly_server.modules.indexing.ports import RagIndexer
 from groundly_server.modules.subjects import Material, SubjectName, SubjectStore
 
@@ -52,6 +53,58 @@ def _sha256(path: Path) -> str | OSError:
             return hashlib.file_digest(f, "sha256").hexdigest()
     except OSError as exc:
         return exc
+
+
+@dataclass(frozen=True)
+class Walk:
+    files: dict[str, DiskFile]
+    symlinks: list[str]
+    outside: list[str]
+
+
+def walk_source(root: Path) -> Walk | None:
+    """The regular, non-hidden files below a source folder, keyed by relative POSIX path. Hidden
+    and IGNORED_DIRS folders are not entered and symlinks are listed, never followed. None when
+    `root` is not a directory."""
+    if not root.is_dir():
+        return None
+    real_root = root.resolve()
+    files: dict[str, DiskFile] = {}
+    symlinks: list[str] = []
+    outside: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        here = Path(dirpath)
+        kept = []
+        for d in sorted(dirnames):
+            if d.startswith(".") or d in IGNORED_DIRS:
+                continue
+            if (here / d).is_symlink():
+                symlinks.append((here / d).relative_to(root).as_posix())
+            else:
+                kept.append(d)
+        dirnames[:] = kept
+        for name in sorted(filenames):
+            path = here / name
+            rel = path.relative_to(root).as_posix()
+            if name.startswith("."):
+                continue
+            if path.is_symlink():
+                symlinks.append(rel)
+                continue
+            if not path.is_file():
+                continue
+            if not path.resolve().is_relative_to(real_root):
+                outside.append(rel)
+                continue
+            st = path.stat()
+            files[rel] = DiskFile(rel, path, st.st_size, st.st_mtime_ns)
+    return Walk(dict(sorted(files.items())), symlinks, outside)
+
+
+def digest(f: DiskFile) -> str:
+    """The file's sha256; raises OSError when it cannot be read."""
+    with open(f.path, "rb") as fh:
+        return hashlib.file_digest(fh, "sha256").hexdigest()
 
 
 def _failed(relative_path: str, error: str) -> FileOutcome:
