@@ -315,6 +315,15 @@ def test_subjects_lists_titles_and_unavailable_sources(monkeypatch):
     assert r.stderr.splitlines() == ["ml: sources.toml: file: bad"]
 
 
+def test_a_file_without_pages_prints_only_its_chunks(tmp_path, fake):
+    md = FileOutcome(
+        source="corpus", relative_path="n.md", status="indexed", pages=None, chunks=3, error=None
+    )
+    fake.script[:] = [_job(state="succeeded", items=[md])]
+    r = CliRunner().invoke(app, ["index", "os", str(tmp_path)])
+    assert "indexed  corpus/n.md  (3 chunks)" in r.output and "None" not in r.output
+
+
 def test_title_and_remove_ask_before_deleting(monkeypatch):
     monkeypatch.setattr(cli, "Client", FakeSubjects)
     r = CliRunner().invoke(app, ["title", "os", "Operating Systems"])

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { api } from "#lib/api/client.js";
+  import { api, UNREACHABLE } from "#lib/api/client.js";
   import { Button } from "#lib/components/ui/button/index.js";
 
   let { onpick }: { onpick: (name: string) => void } = $props();
@@ -19,11 +19,15 @@
 
   async function reindex(subject: string) {
     indexError = null;
-    const { error } = await api.POST("/api/subjects/{subject}/index", {
-      params: { path: { subject } },
-      body: {},
-    });
-    if (error) indexError = String((error as { detail?: unknown }).detail ?? `could not re-index ${subject}`);
+    try {
+      const { error } = await api.POST("/api/subjects/{subject}/index", {
+        params: { path: { subject } },
+        body: {},
+      });
+      if (error) indexError = String((error as { detail?: unknown }).detail ?? `could not re-index ${subject}`);
+    } catch {
+      indexError = UNREACHABLE;
+    }
     await client.invalidateQueries({ queryKey: ["jobs"] });
   }
 </script>

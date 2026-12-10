@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { api } from "#lib/api/client.js";
+  import { api, UNREACHABLE } from "#lib/api/client.js";
   import { Button } from "#lib/components/ui/button/index.js";
 
   // Mirrors the server's finished states; anything else is still moving, so it is polled.
@@ -20,12 +20,18 @@
   const jobs = createQuery(() => ({
     queryKey: ["jobs"],
     queryFn: async () => {
+      const before = client.getQueryData<{ jobs: { id: number; state: string }[] }>(["jobs"]);
       const { data, error } = await api.GET("/api/jobs");
       if (error) throw new Error(detail(error, "could not list jobs"));
+      // A job that finished since the last poll changed its subject's materials and sources.
+      const known = new Map(before?.jobs.map((j) => [j.id, j.state]));
+      if (before && data.jobs.some((j) => FINISHED.has(j.state) && known.get(j.id) !== j.state)) {
+        void client.invalidateQueries({ queryKey: ["subjects"] });
+      }
       return data;
     },
-    refetchInterval: (q) =>
-      q.state.data?.jobs.some((j) => !FINISHED.has(j.state)) ? 1000 : false,
+    // Fast while a job moves; slow when idle, so jobs started from the CLI still appear.
+    refetchInterval: (q) => (q.state.data?.jobs.some((j) => !FINISHED.has(j.state)) ? 1000 : 5000),
   }));
 
   const job = createQuery(() => ({
@@ -44,8 +50,12 @@
   async function act(id: number, action: "cancel" | "retry") {
     actionError = null;
     const path = action === "cancel" ? "/api/jobs/{job_id}/cancel" : "/api/jobs/{job_id}/retry";
-    const { error } = await api.POST(path, { params: { path: { job_id: id } }, body: {} });
-    if (error) actionError = detail(error, `could not ${action} job ${id}`);
+    try {
+      const { error } = await api.POST(path, { params: { path: { job_id: id } }, body: {} });
+      if (error) actionError = detail(error, `could not ${action} job ${id}`);
+    } catch {
+      actionError = UNREACHABLE;
+    }
     await client.invalidateQueries({ queryKey: ["jobs"] });
   }
 </script>

@@ -114,7 +114,9 @@ def test_4_a_deleted_file_is_unavailable_but_searchable(started, corpus):
     assert hit.endswith("[unavailable]")
 
 
-MANY = 80  # enough notes that a cancel or a kill lands while the real model is still working
+# Enough notes that a cancel or a kill lands while the real model is still working, with
+# margin for a slow CLI start before the cancel.
+MANY = 300
 
 
 def _until(check, what: str, timeout: float = 600):
@@ -132,7 +134,7 @@ def test_5_a_job_survives_refresh_cancel_and_kill_9(started, tmp_path, monkeypat
     many = tmp_path / "many"
     many.mkdir()
     for n in range(MANY):
-        (many / f"note-{n:02}.md").write_text(f"# Note {n}\n\nLecture note number {n}.\n")
+        (many / f"note-{n:03}.md").write_text(f"# Note {n}\n\nLecture note number {n}.\n")
 
     def url() -> str:
         info = runtime.read_start()
@@ -154,6 +156,8 @@ def test_5_a_job_survives_refresh_cancel_and_kill_9(started, tmp_path, monkeypat
     refreshed = job(first_id)
     assert refreshed["state"] == "running" and len(refreshed["items"]) >= len(seen["items"])
 
+    running = job(first_id)
+    assert running["state"] == "running" and len(running["items"]) < MANY, "no margin to cancel"
     cancelled = groundly("jobs", "cancel", str(first_id))
     assert cancelled.stdout.strip() == f"job {first_id} cancelling", cancelled.stderr
     done = _until(lambda: (j := job(first_id))["state"] in FINISHED and j, "the cancel")

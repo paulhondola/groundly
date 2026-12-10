@@ -108,3 +108,13 @@ def test_subject_calls_use_their_routes():
         ("POST", "/api/subjects/os/remove", {}),
         ("GET", "/api/subjects/os/outline", None),
     ]
+
+
+@pytest.mark.parametrize(("title", "cause"), [("  ", "empty"), ("x" * 201, "over 200")])
+def test_a_title_the_server_would_refuse_is_named_before_sending(title, cause):
+    def answer(request):
+        raise AssertionError("nothing is sent")
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
+    with pytest.raises(GroundlyError, match=f"the title is {cause}"):
+        client.title("os", title)

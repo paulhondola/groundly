@@ -19,7 +19,7 @@ from groundly_contracts.api import (
     TitleBody,
 )
 from groundly_contracts.runtime import NOT_RUNNING, read_start
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 __all__ = ["Client", "GroundlyError", "NotRunning"]
 
@@ -103,7 +103,11 @@ class Client:
         return self._call(SubjectList, "GET", "/api/subjects")
 
     def title(self, subject: str, title: str) -> SubjectInfo:
-        body = TitleBody(title=title).model_dump()
+        try:
+            body = TitleBody(title=title).model_dump()
+        except ValidationError as exc:
+            cause = "empty" if not title.strip() else "over 200 characters"
+            raise GroundlyError(f"the title is {cause} — give 1 to 200 characters") from exc
         return self._call(SubjectInfo, "POST", f"/api/subjects/{subject}/title", json=body)
 
     def remove(self, subject: str) -> Removed:

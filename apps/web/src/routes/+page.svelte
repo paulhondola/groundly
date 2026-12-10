@@ -25,7 +25,11 @@
 
   function search(event: SubmitEvent) {
     event.preventDefault();
-    if (subject.trim() && query.trim()) submitted = { subject: subject.trim(), q: query.trim() };
+    if (!subject.trim() || !query.trim()) return;
+    const next = { subject: subject.trim(), q: query.trim() };
+    // The same search again is asked afresh: availability may have changed since.
+    if (submitted?.subject === next.subject && submitted.q === next.q) void results.refetch();
+    else submitted = next;
   }
 </script>
 

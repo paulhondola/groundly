@@ -99,7 +99,8 @@ def _print_outcome(f: FileOutcome, verbose: bool) -> None:
     if f.status == "unchanged" and not verbose:
         return
     if f.status == "indexed":
-        typer.echo(f"indexed  {path}  ({f.pages} pages, {f.chunks} chunks)")
+        pages = f"{f.pages} pages, " if f.pages is not None else ""
+        typer.echo(f"indexed  {path}  ({pages}{f.chunks} chunks)")
     else:
         typer.echo(f"{f.status:<8} {path}" + (f"  — {f.error}" if f.error else ""))
 
