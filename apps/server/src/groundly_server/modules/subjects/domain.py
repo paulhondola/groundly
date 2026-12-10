@@ -37,14 +37,17 @@ class SubjectName:
 
 @dataclass
 class Material:
+    source: str
     relative_path: str
     sha256: str
-    status: str
+    size: int
+    mtime_ns: int
+    status: Literal["indexed", "failed", "skipped"]
+    available: bool
     pages: int | None
     chunks: int
     error: str | None
     indexed_at: str
-    source_path: str | None = None
     id: int | None = None
 
 
