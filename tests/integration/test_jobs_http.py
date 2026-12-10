@@ -38,13 +38,13 @@ class GatedRag(httpx.AsyncBaseTransport):
 @pytest.fixture
 async def gated(tmp_path):
     gate = asyncio.Event()
-    rag_app = create_rag(token="t", home=tmp_path, embedder=HashEmbedder())
+    rag_app = create_rag(token="t", home=tmp_path / "home", embedder=HashEmbedder())
     rag_client = httpx.AsyncClient(
         transport=GatedRag(rag_app, gate),
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    app = build_app(Settings(home=tmp_path, port=8765), rag_client)
+    app = build_app(Settings(home=tmp_path / "home", port=8765), rag_client)
     async with (
         running(app),
         httpx.AsyncClient(
@@ -115,11 +115,11 @@ async def test_remove_is_refused_while_a_job_runs(gated, tmp_path):
     assert r.json()["detail"] == (
         f"demo has job {job_id} running — wait for it or run `groundly jobs cancel {job_id}`"
     )
-    assert (tmp_path / "subjects/demo/manifest.json").is_file()
+    assert (tmp_path / "home/subjects/demo/manifest.json").is_file()
     gate.set()
     await wait_job(client, job_id)
     r = await client.post("/api/subjects/demo/remove", json={})
-    assert r.status_code == 200 and not (tmp_path / "subjects/demo").exists()
+    assert r.status_code == 200 and not (tmp_path / "home/subjects/demo").exists()
 
 
 async def test_cancel_and_retry_over_http(gated, tmp_path):
@@ -154,4 +154,4 @@ async def test_index_refusals_come_before_any_job(core, tmp_path):
     r = await client.post("/api/subjects/demo/index", json={"path": "notes"})
     assert r.status_code == 422 and "not an absolute path" in r.json()["detail"]
     assert (await client.get("/api/jobs")).json()["jobs"] == []
-    assert not (tmp_path / "subjects/demo").exists()
+    assert not (tmp_path / "home/subjects/demo").exists()

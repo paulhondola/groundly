@@ -33,13 +33,13 @@ async def running(app):
 @pytest.fixture
 async def core(tmp_path):
     """In-process Core with the RAG app on ASGITransport and a stub embedder."""
-    rag_app = create_rag(token="t", home=tmp_path, embedder=HashEmbedder())
+    rag_app = create_rag(token="t", home=tmp_path / "home", embedder=HashEmbedder())
     rag_client = httpx.AsyncClient(
         transport=httpx.ASGITransport(rag_app),
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    app = build_app(Settings(home=tmp_path, port=8765), rag_client)
+    app = build_app(Settings(home=tmp_path / "home", port=8765), rag_client)
     async with (
         running(app),
         httpx.AsyncClient(

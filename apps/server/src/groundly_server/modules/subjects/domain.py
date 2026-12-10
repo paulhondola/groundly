@@ -84,6 +84,18 @@ class FolderNotAbsolute(ValueError):
         super().__init__(f"{path} is not an absolute path — pass the folder's full path")
 
 
+class FolderNotFound(LookupError):
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"no folder at {path} — check the path")
+
+
+class FolderOverlapsHome(ValueError):
+    def __init__(self, path: Path, home: Path) -> None:
+        super().__init__(
+            f"{path} overlaps Groundly's own folder {home} — link a course folder outside it"
+        )
+
+
 class NotAFolder(ValueError):
     def __init__(self, path: Path, subject: str) -> None:
         super().__init__(
@@ -133,16 +145,34 @@ class Manifest:
     format: int = 1
 
 
+def _identity(folder: Path) -> tuple[int, int] | None:
+    """The folder's (device, inode); None when it does not exist or cannot be read."""
+    try:
+        st = folder.stat()
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino
+
+
+def within(folder: Path, ancestor: Path) -> bool:
+    """`folder` is `ancestor` or below it, compared by file identity, so a case variant on a
+    case-insensitive disk or a symlinked alias is still caught. False when either is gone."""
+    wanted = _identity(ancestor)
+    if wanted is None:
+        return False
+    resolved = folder.resolve()
+    return any(_identity(p) == wanted for p in (resolved, *resolved.parents))
+
+
 def check_link(
     existing: list[Source], folder: Path, name: str, subject: str = "this subject"
 ) -> None:
-    """Refuse a name already used or a folder that nests with a linked one."""
-    target = folder.resolve()
+    """Refuse a name already used or a folder that nests with a linked one. Sources whose
+    folder no longer exists are left out of the comparison."""
     for source in existing:
-        other = source.path.resolve()
-        if target.is_relative_to(other):
+        if within(folder, source.path):
             raise SourceNested(folder, source, inside=True)
-        if other.is_relative_to(target):
+        if within(source.path, folder):
             raise SourceNested(folder, source, inside=False)
     if any(s.name == name for s in existing):
         raise SourceNameTaken(subject, name)

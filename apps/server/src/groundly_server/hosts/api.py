@@ -38,6 +38,8 @@ from groundly_server.modules.jobs import (
 from groundly_server.modules.retrieval import GetStatus, RagFailed, RagUnavailable, Search
 from groundly_server.modules.subjects import (
     FolderNotAbsolute,
+    FolderNotFound,
+    FolderOverlapsHome,
     InvalidSourceName,
     InvalidSubjectName,
     LeftoverSubjectData,
@@ -153,6 +155,7 @@ _STATUS: dict[type[Exception], int] = {
     SourceNested: 422,
     NotAFolder: 422,
     FolderNotAbsolute: 422,
+    FolderOverlapsHome: 422,
     LeftoverSubjectData: 409,
     SubjectBeingIndexed: 409,
     SubjectBusy: 409,
@@ -162,7 +165,7 @@ _STATUS: dict[type[Exception], int] = {
     SubjectNotFound: 404,
     UnknownSource: 404,
     JobNotFound: 404,
-    FileNotFoundError: 404,
+    FolderNotFound: 404,
     RagUnavailable: 503,
     CoreStopping: 503,
     RagFailed: 502,

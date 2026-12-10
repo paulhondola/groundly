@@ -19,7 +19,7 @@ def test_core_serves_index_and_search_without_loading_any_model_stack(tmp_path):
             return httpx.Response(200, json={{"hits": []}})
         async def main():
             client = httpx.AsyncClient(transport=httpx.MockTransport(rag), base_url="http://rag")
-            app = build_app(Settings(home=Path({str(tmp_path)!r}), port=8765), client)
+            app = build_app(Settings(home=Path({str(tmp_path / "home")!r}), port=8765), client)
             async with app.router.lifespan_context(app):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app),
                                              base_url="http://127.0.0.1:8765") as c:

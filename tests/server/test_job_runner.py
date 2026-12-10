@@ -384,8 +384,8 @@ async def test_requests_after_shutdown_are_refused_by_name():
 
 async def test_core_runs_jobs_through_the_mediator(core, tmp_path):
     app, _client = core
-    FileRegistry(tmp_path).write_manifest(Manifest("ghost", None, "t"))
-    (tmp_path / "subjects/ghost/sources.toml").write_text("[[sources]\n")
+    FileRegistry(tmp_path / "home").write_manifest(Manifest("ghost", None, "t"))
+    (tmp_path / "home/subjects/ghost/sources.toml").write_text("[[sources]\n")
     async with app.state.dishka_container() as request:
         mediator = await request.get(Mediator)
         with pytest.raises(SubjectNotFound):

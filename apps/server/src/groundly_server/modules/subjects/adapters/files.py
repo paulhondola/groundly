@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import tempfile
 import tomllib
 from dataclasses import asdict
 from pathlib import Path
@@ -19,18 +20,27 @@ _KEYS = {"name", "mode", "path"}
 
 
 def _atomic_write(path: Path, text: str) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    """A temp file of its own in the same folder, then a rename: concurrent writers never share
+    a temp file, and readers see the old file or the new one."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def _quote(value: str) -> str:
-    # JSON basic strings are valid TOML basic strings.
-    return json.dumps(value, ensure_ascii=False)
+    # ASCII JSON strings are valid TOML basic strings: every control character (U+007F
+    # included) and every non-ASCII one is written as a \uXXXX escape.
+    return json.dumps(value, ensure_ascii=True)
 
 
 class FileRegistry:
     def __init__(self, home: Path) -> None:
+        self.home = home
         self._root = home / "subjects"
 
     def _folder(self, subject: str) -> Path:
@@ -40,7 +50,10 @@ class FileRegistry:
         path = self._folder(subject) / "manifest.json"
         if not path.is_file():
             return None
-        return Manifest(**json.loads(path.read_text(encoding="utf-8")))
+        try:
+            return Manifest(**json.loads(path.read_text(encoding="utf-8")))
+        except (ValueError, TypeError) as error:  # bad JSON or UTF-8, a non-object, wrong keys
+            raise SourcesFileInvalid(path, "manifest", str(error)) from error
 
     def write_manifest(self, manifest: Manifest) -> None:
         folder = self._folder(manifest.name)

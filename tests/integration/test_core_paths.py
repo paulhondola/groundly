@@ -49,12 +49,17 @@ async def test_link_refusals_are_named_and_mapped(core, tmp_path):
     assert r.status_code == 422 and "link its folder" in r.json()["detail"]
     r = await client.post("/api/subjects/demo/index", json={})
     assert r.status_code == 404 and "groundly index demo" in r.json()["detail"]
+    r = await client.post("/api/subjects/demo/index", json={"path": str(tmp_path / "none")})
+    assert r.status_code == 404 and f"no folder at {tmp_path / 'none'}" in r.json()["detail"]
+    for overlapping in (tmp_path, tmp_path / "home"):
+        r = await client.post("/api/subjects/demo/index", json={"path": str(overlapping)})
+        assert r.status_code == 422 and "Groundly's own folder" in r.json()["detail"]
     folder = tmp_path / "notes"
     (folder / "week1").mkdir(parents=True)
     await indexed(client, "demo", path=str(folder))
     r = await client.post("/api/subjects/demo/index", json={"path": str(folder / "week1")})
     assert r.status_code == 422 and "inside source notes" in r.json()["detail"]
-    (tmp_path / "subjects" / "old").mkdir()
+    (tmp_path / "home/subjects" / "old").mkdir()
     r = await client.post("/api/subjects/old/index", json={"path": str(folder)})
     assert r.status_code == 409 and "earlier development build" in r.json()["detail"]
 
@@ -74,7 +79,7 @@ async def test_unknown_and_malformed_subjects_are_named_and_create_nothing(core,
     assert r.status_code == 404 and "groundly index demo" in r.json()["detail"]
     r = await client.post("/api/subjects/..%2Fx/index", json={"path": str(PDF)})
     assert r.status_code in (404, 422)
-    assert not (tmp_path / "x").exists() and not (tmp_path / "subjects" / "demo").exists()
+    assert not (tmp_path / "x").exists() and not (tmp_path / "home/subjects" / "demo").exists()
 
 
 async def test_mcp_answers_at_exactly_the_documented_url(core):
@@ -126,9 +131,9 @@ async def test_one_unreadable_file_fails_alone_and_tooling_folders_are_skipped(c
 async def test_a_subject_db_from_a_newer_groundly_is_named(core, tmp_path):
     _app, client = core
     await indexed(client, "demo", path=str(corpus(tmp_path)))
-    with sqlite3.connect(tmp_path / "subjects" / "demo" / "subject.db") as c:
+    with sqlite3.connect(tmp_path / "home/subjects" / "demo" / "subject.db") as c:
         c.execute("pragma user_version = 99")
-    app2 = build_app(Settings(home=tmp_path, port=8765), httpx.AsyncClient())
+    app2 = build_app(Settings(home=tmp_path / "home", port=8765), httpx.AsyncClient())
     async with (
         running(app2),
         httpx.AsyncClient(
@@ -152,7 +157,7 @@ async def test_one_broken_subject_does_not_hide_the_others(core, tmp_path):
     (tmp_path / "b").mkdir()
     await indexed(client, "demo", path=str(tmp_path / "a"))
     await indexed(client, "other", path=str(tmp_path / "b"))
-    (tmp_path / "subjects/other/sources.toml").write_text("[[sources]]\nname = 1\n")
+    (tmp_path / "home/subjects/other/sources.toml").write_text("[[sources]]\nname = 1\n")
     r = await client.get("/api/subjects")
     body = r.json()
     assert r.status_code == 200
@@ -165,9 +170,9 @@ async def test_outline_keeps_the_folder_tree(core, tmp_path):
     app, client = core
     folder = tmp_path / "corpus"
     folder.mkdir()
-    FileRegistry(tmp_path).write_manifest(Manifest("demo", "OS", "t"))
-    FileRegistry(tmp_path).write_sources("demo", [Source("corpus", folder)])
-    await SqlSubjectStore(tmp_path).save(
+    FileRegistry(tmp_path / "home").write_manifest(Manifest("demo", "OS", "t"))
+    FileRegistry(tmp_path / "home").write_sources("demo", [Source("corpus", folder)])
+    await SqlSubjectStore(tmp_path / "home").save(
         "demo",
         [
             _material("corpus", "Lectures/02-memory.pdf", 2),
@@ -224,7 +229,7 @@ async def test_a_removed_subject_can_be_indexed_again(core, tmp_path):
     await indexed(client, "demo", path=str(corpus(tmp_path)))
     r = await client.post("/api/subjects/demo/remove", json={})
     assert r.status_code == 200 and r.json() == {"subject": "demo"}
-    assert not (tmp_path / "subjects/demo").exists()
+    assert not (tmp_path / "home/subjects/demo").exists()
     r = await client.get("/api/subjects/demo/outline")
     assert r.status_code == 404
     job = await indexed(client, "demo", path=str(tmp_path / "corpus"))

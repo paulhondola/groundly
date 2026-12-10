@@ -34,12 +34,12 @@ async def test_remove_leaves_the_linked_folder_byte_identical(core, tmp_path):
     r = await client.post("/api/subjects/demo/remove", json={})
     assert r.status_code == 200
     assert _tree_digest(corpus) == before
-    assert not (tmp_path / "subjects/demo").exists()
+    assert not (tmp_path / "home/subjects/demo").exists()
 
 
 async def test_remove_refuses_names_that_leave_the_subjects_folder(core, tmp_path):
     _app, client = core
-    (tmp_path / "subjects").mkdir()
+    (tmp_path / "home/subjects").mkdir()
     keep = tmp_path / "keep.txt"
     keep.write_text("x")
     for raw in ("%2E%2E", ".x", "a%20b"):
@@ -47,7 +47,7 @@ async def test_remove_refuses_names_that_leave_the_subjects_folder(core, tmp_pat
         assert r.status_code == 422 and "invalid subject name" in r.json()["detail"], raw
     r = await client.post("/api/subjects/..%2F..%2Fx/remove", json={})
     assert r.status_code in (404, 422)
-    assert keep.read_text() == "x" and (tmp_path / "subjects").is_dir()
+    assert keep.read_text() == "x" and (tmp_path / "home/subjects").is_dir()
 
 
 async def test_remove_of_an_unknown_subject_is_named(core):

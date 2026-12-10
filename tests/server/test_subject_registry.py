@@ -25,6 +25,8 @@ def test_source_names_derive_from_the_folder():
 
 
 def test_nested_or_containing_folders_and_taken_names_are_refused(tmp_path):
+    (tmp_path / "corpus" / "Labs").mkdir(parents=True)
+    (tmp_path / "other").mkdir()
     a = Source("corpus", tmp_path / "corpus")
     with pytest.raises(SourceNested, match="inside source corpus"):
         check_link([a], tmp_path / "corpus" / "Labs", "Labs")
@@ -84,6 +86,22 @@ def test_duplicate_and_nested_entries_are_refused(tmp_path):
     reg = _bad(tmp_path, nested)
     with pytest.raises(SourcesFileInvalid, match="source b: nests with source a"):
         reg.sources("os")
+
+
+def test_control_characters_in_a_path_round_trip(tmp_path):
+    reg = FileRegistry(tmp_path)
+    src = Source("lab-1", tmp_path / "a\x7fb\x01c\u00e9")
+    reg.write_sources("os", [src])
+    assert reg.sources("os") == [src]
+
+
+@pytest.mark.parametrize("body", ["{not json", "[1, 2]", '{"name": "os"}', "\xff"])
+def test_an_unreadable_manifest_is_named(tmp_path, body):
+    reg = FileRegistry(tmp_path)
+    reg.write_manifest(Manifest("os", None, "t"))
+    (tmp_path / "subjects/os/manifest.json").write_bytes(body.encode("latin-1"))
+    with pytest.raises(SourcesFileInvalid, match=r"manifest\.json: manifest: "):
+        reg.manifest("os")
 
 
 def test_a_folder_without_a_manifest_is_leftover_not_a_subject(tmp_path):

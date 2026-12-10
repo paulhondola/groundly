@@ -28,7 +28,12 @@ class SubjectStore(Protocol):
 class SubjectRegistry(Protocol):
     """Which subjects exist and which folders they link; files under the Groundly home."""
 
-    def manifest(self, subject: str) -> Manifest | None: ...
+    home: Path
+
+    def manifest(self, subject: str) -> Manifest | None:
+        """None when the subject does not exist; raises SourcesFileInvalid when its
+        manifest.json cannot be read."""
+        ...
 
     def write_manifest(self, manifest: Manifest) -> None: ...
 

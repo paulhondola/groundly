@@ -9,12 +9,15 @@ from groundly_contracts.rag import RagFileOutcome, RagHit, RagIndexDone, RagSear
 from groundly_server.modules.indexing import SourceIndexer, UnknownSource
 from groundly_server.modules.retrieval import RagFailed, Search, SearchHandler, citation_uri
 from groundly_server.modules.subjects import (
+    FolderNotFound,
+    FolderOverlapsHome,
     InvalidSubjectName,
     LeftoverSubjectData,
     LinkResult,
     LinkSource,
     LinkSourceHandler,
     NotAFolder,
+    SourceNested,
     SubjectNotFound,
 )
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
@@ -457,6 +460,56 @@ async def test_linking_the_same_folder_through_a_symlink_reuses_the_source(tmp_p
         "corpus", created=False
     )
     assert [s.name for s in w.registry.sources("os")] == ["corpus"]
+
+
+async def test_concurrent_links_to_one_subject_all_land(tmp_path):
+    folders = []
+    for i in range(12):
+        (tmp_path / f"f{i}").mkdir()
+        folders.append(tmp_path / f"f{i}")
+    for trial in range(5):
+        w = World(tmp_path / f"t{trial}")
+        results = await asyncio.gather(*(w.link("os", f) for f in folders))
+        assert all(r.created for r in results)
+        assert sorted(s.name for s in w.registry.sources("os")) == sorted(f.name for f in folders)
+
+
+async def test_a_case_variant_of_a_linked_folder_is_the_same_source(tmp_path):
+    course = tmp_path / "Course"
+    (course / "Labs").mkdir(parents=True)
+    if not os.path.exists(tmp_path / "COURSE"):
+        pytest.skip("the file system is case-sensitive")
+    w = World(tmp_path)
+    assert await w.link("os", course) == LinkResult("Course", created=True)
+    assert await w.link("os", tmp_path / "course") == LinkResult("Course", created=False)
+    with pytest.raises(SourceNested, match="inside source Course"):
+        await w.link("os", tmp_path / "COURSE" / "Labs")
+    assert [s.name for s in w.registry.sources("os")] == ["Course"]
+
+
+async def test_a_symlink_alias_cannot_nest_with_a_linked_folder(tmp_path):
+    course = tmp_path / "Course"
+    (course / "Labs").mkdir(parents=True)
+    (tmp_path / "alias").symlink_to(course)
+    w = World(tmp_path)
+    await w.link("os", course / "Labs")
+    with pytest.raises(SourceNested, match="contains source Labs"):
+        await w.link("os", tmp_path / "alias")
+
+
+async def test_the_groundly_home_never_overlaps_a_linked_folder(tmp_path):
+    w = World(tmp_path)
+    inside = tmp_path / "home" / "notes"
+    inside.mkdir(parents=True)
+    for folder in (tmp_path, tmp_path / "home", inside):
+        with pytest.raises(FolderOverlapsHome, match="Groundly's own folder"):
+            await w.link("os", folder)
+    assert w.registry.manifest("os") is None
+
+
+async def test_a_missing_folder_is_named(tmp_path):
+    with pytest.raises(FolderNotFound, match=re.escape(f"no folder at {tmp_path / 'none'}")):
+        await World(tmp_path).link("os", tmp_path / "none")
 
 
 async def test_two_sources_with_a_readme_each_are_both_indexed(tmp_path):

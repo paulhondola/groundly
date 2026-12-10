@@ -1,6 +1,8 @@
 """Subjects and their sources: link a folder, list, title, remove and outline subjects."""
 
 import asyncio
+import os
+import threading
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,6 +20,8 @@ from mediary.cqrs import Command, Query, command, query
 
 from groundly_server.modules.subjects.domain import (
     FolderNotAbsolute,
+    FolderNotFound,
+    FolderOverlapsHome,
     LeftoverSubjectData,
     Manifest,
     NotAFolder,
@@ -30,6 +34,7 @@ from groundly_server.modules.subjects.domain import (
     SubjectNotFound,
     build_outline,
     check_link,
+    within,
 )
 from groundly_server.modules.subjects.ports import (
     ActiveJobs,
@@ -37,6 +42,11 @@ from groundly_server.modules.subjects.ports import (
     SubjectRegistry,
     SubjectStore,
 )
+
+# ponytail: one process-wide lock around every read-modify-write of manifest.json and
+# sources.toml; it holds because one Core process is the only writer. A second writer process
+# would need a file lock.
+REGISTRY_WRITE = threading.Lock()
 
 
 async def source_availability(registry: SubjectRegistry, subject: str) -> dict[str, bool]:
@@ -88,24 +98,36 @@ class LinkSourceHandler:
         """Every refusal comes before anything is written, so a refused link creates nothing."""
         if not folder.is_absolute():
             raise FolderNotAbsolute(folder)
-        manifest = self._registry.manifest(subject)
-        if manifest is None and (leftover := self._registry.leftover(subject)) is not None:
-            raise LeftoverSubjectData(leftover)
         if folder.is_file():
             raise NotAFolder(folder, subject)
         if not folder.is_dir():
-            raise FileNotFoundError(f"no such folder: {folder}")
+            raise FolderNotFound(folder)
+        home = self._registry.home
+        if within(folder, home) or within(home, folder):
+            raise FolderOverlapsHome(folder, home)
         target = folder.resolve()
-        existing = self._registry.sources(subject) if manifest is not None else []
-        for source in existing:
-            if source.path.resolve() == target:
-                return LinkResult(source.name, created=False)
-        source_name = SourceName.parse(name) if name is not None else SourceName.derive(target)
-        check_link(existing, target, source_name, subject=subject)
-        if manifest is None:
-            self._registry.write_manifest(Manifest(subject, None, datetime.now(UTC).isoformat()))
-        self._registry.write_sources(subject, [*existing, Source(source_name, target)])
+        with REGISTRY_WRITE:
+            manifest = self._registry.manifest(subject)
+            if manifest is None and (leftover := self._registry.leftover(subject)) is not None:
+                raise LeftoverSubjectData(leftover)
+            existing = self._registry.sources(subject) if manifest is not None else []
+            for source in existing:
+                if _same_folder(source.path, target):
+                    return LinkResult(source.name, created=False)
+            source_name = SourceName.parse(name) if name is not None else SourceName.derive(target)
+            check_link(existing, target, source_name, subject=subject)
+            if manifest is None:
+                now = datetime.now(UTC).isoformat()
+                self._registry.write_manifest(Manifest(subject, None, now))
+            self._registry.write_sources(subject, [*existing, Source(source_name, target)])
         return LinkResult(source_name, created=True)
+
+
+def _same_folder(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:  # a source folder that is gone is not this one
+        return False
 
 
 @query
@@ -145,9 +167,14 @@ class SetTitleHandler:
         self._registry = registry
         self._store = store
 
+    def _set(self, subject: str, title: str) -> Manifest:
+        with REGISTRY_WRITE:
+            manifest = replace(_manifest(self._registry, subject), title=title)
+            self._registry.write_manifest(manifest)
+        return manifest
+
     async def handle(self, cmd: SetTitle) -> SubjectInfo:
-        manifest = replace(_manifest(self._registry, cmd.subject), title=cmd.title)
-        await asyncio.to_thread(self._registry.write_manifest, manifest)
+        manifest = await asyncio.to_thread(self._set, cmd.subject, cmd.title)
         return await _info(self._registry, self._store, manifest)
 
 

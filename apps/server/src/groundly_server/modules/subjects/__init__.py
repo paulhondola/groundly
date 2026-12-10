@@ -14,6 +14,8 @@ from groundly_server.modules.subjects.application import (
 )
 from groundly_server.modules.subjects.domain import (
     FolderNotAbsolute,
+    FolderNotFound,
+    FolderOverlapsHome,
     InvalidSourceName,
     InvalidSubjectName,
     LeftoverSubjectData,
@@ -44,6 +46,8 @@ from groundly_server.modules.subjects.ports import (
 __all__ = [
     "ActiveJobs",
     "FolderNotAbsolute",
+    "FolderNotFound",
+    "FolderOverlapsHome",
     "InvalidSourceName",
     "InvalidSubjectName",
     "LeftoverSubjectData",
