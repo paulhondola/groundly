@@ -6,17 +6,42 @@ on:
     branches: [v2-rebuild]
 
 jobs:
-  python:
+  py:
+    name: py (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: cli, src: apps/cli, tests: tests/cli }
+          - { name: mcp, src: apps/mcp, tests: tests/relay }
+          - { name: server, src: apps/server, tests: tests/server }
+          - { name: client, src: packages/client, tests: tests/client }
+          - { name: contracts, src: packages/contracts, tests: tests/contracts }
+          - { name: telemetry, src: packages/telemetry, tests: tests/telemetry }
+          - { name: rag, src: services/rag, tests: tests/rag }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      # -c keeps the root config (the mlx.* ignore) when checking one member's files.
+      - run: uv run --locked pyrefly check -c pyproject.toml ${{ matrix.src }}/src
+      - run: uv run --locked pytest ${{ matrix.tests }} -m "not slow" -q
+
+  workspace:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
       - run: uv sync --locked
       - run: uv run --locked ruff check .
       - run: uv run --locked ruff format --check .
       - run: uv run --locked lint-imports
-      - run: uv run --locked pyrefly check
-      - run: uv run --locked pytest -m "not slow" -q
+      - run: uv run --locked pytest tests/architecture tests/integration tests/e2e tests/security -m "not slow" -q
 
   web:
     runs-on: ubuntu-latest
@@ -30,7 +55,7 @@ jobs:
           version: 12.26.0
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: lts/*
           cache: pnpm
           cache-dependency-path: apps/web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
@@ -46,7 +71,7 @@ jobs:
           git diff --exit-code ../server/src/groundly_server/static
 
   macos:
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
