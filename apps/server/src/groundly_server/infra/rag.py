@@ -107,10 +107,11 @@ class HttpRag:
 
     async def drop(self, subject: str) -> None:
         response = await self._post(f"/subjects/{subject}/drop", None, timeout=60)
-        if response.status_code == 409:
-            raise SubjectBeingIndexed(subject)
         if response.status_code != 200:
-            raise self._fail(response)
+            error = self._fail(response)
+            if response.status_code == 409 and str(error) == str(SubjectBeingIndexed(subject)):
+                raise SubjectBeingIndexed(subject)
+            raise error  # a refusal or failure that names its own cause
         RagDropResponse.model_validate_json(response.content)
 
     async def health(self) -> bool:

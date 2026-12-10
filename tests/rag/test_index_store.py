@@ -4,7 +4,7 @@ import sqlite3
 import pytest
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.extraction.extract import ChunkData
-from groundly_rag.index_store import IndexStore
+from groundly_rag.index_store import IndexMissing, IndexStore
 
 
 def _chunks(*texts, page=1):
@@ -28,18 +28,34 @@ def test_index_db_is_wal_versioned_and_names_its_model(tmp_path):
     IndexStore(tmp_path / "index.db").close()
     with sqlite3.connect(tmp_path / "index.db") as c:
         assert c.execute("pragma journal_mode").fetchone()[0] == "wal"
-        assert c.execute("pragma user_version").fetchone()[0] == 1
+        assert c.execute("pragma user_version").fetchone()[0] == 2
     assert json.loads((tmp_path / "manifest.json").read_text())["hf_revision"]
 
 
 def test_a_newer_index_db_is_refused_by_name(tmp_path):
     IndexStore(tmp_path / "index.db").close()
     with sqlite3.connect(tmp_path / "index.db") as c:
-        c.execute("pragma user_version = 2")
+        c.execute("pragma user_version = 3")
     with pytest.raises(
-        RuntimeError, match=r"index\.db was written by a newer Groundly \(schema 2\)"
+        RuntimeError, match=r"index\.db was written by a newer Groundly \(schema 3\)"
     ):
         IndexStore(tmp_path / "index.db")
+
+
+def test_an_index_db_from_before_source_keyed_chunks_is_refused_by_name(tmp_path):
+    IndexStore(tmp_path / "index.db").close()
+    with sqlite3.connect(tmp_path / "index.db") as c:
+        c.execute("pragma user_version = 1")
+    with pytest.raises(
+        RuntimeError, match=r"index\.db was written by an earlier Groundly \(schema 1\)"
+    ):
+        IndexStore(tmp_path / "index.db")
+
+
+def test_a_read_only_store_never_creates_files(tmp_path):
+    with pytest.raises(IndexMissing):
+        IndexStore(tmp_path / "gone" / "index.db", read_only=True)
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_two_sources_with_the_same_path_keep_separate_chunks(tmp_path):

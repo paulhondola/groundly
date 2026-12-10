@@ -13,11 +13,20 @@ from groundly_contracts.rag import RagHit
 from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
 
-SCHEMA_VERSION = 1
+# 2: chunks keyed by (source, relative_path).
+SCHEMA_VERSION = 2
 
 
 class IndexTooNew(RuntimeError):
     """index.db was written by a newer Groundly."""
+
+
+class IndexTooOld(RuntimeError):
+    """index.db was written by an earlier development build, in a schema this one cannot read."""
+
+
+class IndexMissing(LookupError):
+    """A read-only open found no index.db."""
 
 
 _DDL = (
@@ -37,10 +46,20 @@ _DDL = (
 
 
 class IndexStore:
-    def __init__(self, path: Path) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(path, check_same_thread=False)
-        conn.execute("PRAGMA journal_mode=WAL")
+    def __init__(self, path: Path, *, read_only: bool = False) -> None:
+        """`read_only` creates nothing, not even a folder: a missing or empty index.db raises
+        IndexMissing, so a search racing a drop never brings the index back."""
+        if read_only:
+            try:
+                conn = sqlite3.connect(
+                    f"{path.absolute().as_uri()}?mode=ro", uri=True, check_same_thread=False
+                )
+            except sqlite3.OperationalError as exc:
+                raise IndexMissing(str(path)) from exc
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            conn = sqlite3.connect(path, check_same_thread=False)
+            conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA busy_timeout=5000")
         conn.enable_load_extension(True)
         sqlite_vec.load(conn)
@@ -51,6 +70,18 @@ class IndexStore:
             raise IndexTooNew(
                 f"{path.name} was written by a newer Groundly (schema {version}) — upgrade Groundly"
             )
+        if 0 < version < SCHEMA_VERSION:
+            conn.close()
+            raise IndexTooOld(
+                f"{path.name} was written by an earlier Groundly (schema {version}) — remove the "
+                "subject and index it again"
+            )
+        if read_only:
+            if version == 0:
+                conn.close()
+                raise IndexMissing(str(path))
+            self._conn = conn
+            return
         if version == 0:
             with conn:
                 for ddl in _DDL:

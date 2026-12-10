@@ -27,7 +27,7 @@ from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
 from groundly_rag.embedder import BgeM3Dense, Embedder
 from groundly_rag.extraction import formats
 from groundly_rag.extraction.extract import ExtractionFailure, ModelUnavailable, SubprocessExtractor
-from groundly_rag.index_store import IndexStore, IndexTooNew
+from groundly_rag.index_store import IndexMissing, IndexStore, IndexTooNew, IndexTooOld
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
@@ -71,10 +71,10 @@ def _index_path(home: Path, subject: str, representation: str) -> Path:
     return home / "subjects" / subject / "representations" / representation / "index.db"
 
 
-def _open(path: Path) -> IndexStore:
+def _open(path: Path, *, read_only: bool = False) -> IndexStore:
     try:
-        return IndexStore(path)
-    except IndexTooNew as exc:
+        return IndexStore(path, read_only=read_only)
+    except (IndexTooNew, IndexTooOld) as exc:
         raise HTTPException(409, str(exc)) from exc
 
 
@@ -221,10 +221,14 @@ def create_app(
 
     def _search(req: RagSearchRequest) -> RagSearchResponse:
         path = _index_path(home, req.subject, req.representation)
+        missing = HTTPException(404, f"subject {req.subject} has no index")
         if not path.is_file():
-            raise HTTPException(404, f"subject {req.subject} has no index")
+            raise missing
         vector = emb.encode_dense([req.query])[0]
-        store = _open(path)
+        try:
+            store = _open(path, read_only=True)
+        except IndexMissing as exc:  # dropped since the check above
+            raise missing from exc
         try:
             return RagSearchResponse(hits=store.search(vector, req.k))
         finally:
@@ -240,10 +244,24 @@ def create_app(
         with in_flight_lock:
             if subject in in_flight:
                 raise HTTPException(409, f"subject {subject} is being indexed")
+            # A symlink anywhere on the way would point the delete outside the home folder.
+            for part in ("subjects", f"subjects/{subject}", f"subjects/{subject}/representations"):
+                if (home / part).is_symlink():
+                    raise HTTPException(
+                        409,
+                        f"{part} is a symlink — Groundly deletes only its "
+                        "own folders; remove the link by hand",
+                    )
             target = home / "subjects" / subject / "representations"
             removed = target.is_dir()
             if removed:
-                shutil.rmtree(target)
+                try:
+                    shutil.rmtree(target)
+                except OSError as exc:
+                    raise HTTPException(
+                        500,
+                        f"could not delete the index of {subject} — {exc.strerror}: {exc.filename}",
+                    ) from exc
         return RagDropResponse(subject=subject, removed=removed)
 
     @app.post("/subjects/{subject}/drop")

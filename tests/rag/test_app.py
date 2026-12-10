@@ -1,5 +1,6 @@
 import asyncio
 import json
+import shutil
 import sys
 import threading
 from pathlib import Path
@@ -358,10 +359,10 @@ async def test_drop_cannot_remove_the_folder_once_an_index_is_accepted(tmp_path,
     opening, release = threading.Event(), threading.Event()
 
     class _SlowOpen(IndexStore):
-        def __init__(self, path):
+        def __init__(self, path, **kwargs):
             opening.set()
             release.wait(5)
-            super().__init__(path)
+            super().__init__(path, **kwargs)
 
     monkeypatch.setattr(rag_app, "IndexStore", _SlowOpen)
     app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), extractor_argv=STUB)
@@ -377,7 +378,7 @@ async def test_drop_cannot_remove_the_folder_once_an_index_is_accepted(tmp_path,
 
 
 async def test_an_index_that_cannot_open_releases_the_subject(tmp_path, monkeypatch):
-    def too_new(path):
+    def too_new(path, **kwargs):
         raise IndexTooNew("index.db was written by a newer Groundly")
 
     monkeypatch.setattr(rag_app, "IndexStore", too_new)
@@ -407,3 +408,23 @@ async def test_a_store_that_fails_to_close_still_ends_the_stream(tmp_path, monke
         assert _outcomes(r)[0]["status"] == "indexed"
         assert (await c.post("/index/op-close01/cancel")).json() == {"found": False}
         assert (await c.post("/subjects/os/drop")).status_code == 200
+
+
+async def test_a_search_racing_a_drop_never_recreates_the_index(tmp_path):
+    """The subject is removed while the search embeds its query, after it found the index."""
+    IndexStore(tmp_path / "subjects/os/representations/default/index.db").close()
+
+    class RemovedWhileEmbedding(HashEmbedder):
+        def encode_dense(self, texts):
+            shutil.rmtree(tmp_path / "subjects/os")
+            return super().encode_dense(texts)
+
+    app = create_app(token="t", home=tmp_path, embedder=RemovedWhileEmbedding())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    ) as c:
+        r = await c.post("/search", json={"subject": "os", "query": "x"})
+    assert r.status_code == 404 and r.json()["detail"] == "subject os has no index"
+    assert not (tmp_path / "subjects/os").exists()

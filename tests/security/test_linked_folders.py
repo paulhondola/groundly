@@ -4,6 +4,13 @@ import hashlib
 import os
 from pathlib import Path
 
+import httpx
+import pytest
+from groundly_rag.app import create_app as create_rag
+from groundly_rag.embedder import HashEmbedder
+from groundly_server.infra.rag import HttpRag
+from groundly_server.modules.retrieval import RagFailed
+
 from tests.conftest import indexed
 
 
@@ -64,3 +71,45 @@ async def test_remove_is_a_json_post(core):
         "/api/subjects/demo/remove", content="", headers={"Content-Type": "text/plain"}
     )
     assert r.status_code == 415
+
+
+def _rag(home: Path) -> HttpRag:
+    app = create_rag(token="t", home=home, embedder=HashEmbedder())
+    return HttpRag(
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app),
+            base_url="http://rag",
+            headers={"Authorization": "Bearer t"},
+        )
+    )
+
+
+@pytest.mark.parametrize("link", ["subjects", "subjects/os", "subjects/os/representations"])
+async def test_the_rag_drop_never_follows_a_symlink(tmp_path, link):
+    outside = tmp_path / "outside"
+    (outside / "os/representations/default").mkdir(parents=True)
+    (outside / "representations/default").mkdir(parents=True)
+    home = tmp_path / "home"
+    target = {
+        "subjects": outside,
+        "subjects/os": outside / "os",
+        "subjects/os/representations": outside / "representations",
+    }[link]
+    (home / link).parent.mkdir(parents=True, exist_ok=True)
+    (home / link).symlink_to(target, target_is_directory=True)
+    with pytest.raises(RagFailed, match=f"{link} is a symlink"):
+        await _rag(home).drop("os")
+    assert (outside / "os/representations/default").is_dir()
+    assert (outside / "representations/default").is_dir()
+
+
+async def test_a_failed_rag_drop_is_named(tmp_path):
+    reps = tmp_path / "subjects/os/representations"
+    (reps / "default").mkdir(parents=True)
+    (reps / "default/index.db").write_text("x")
+    (reps / "default").chmod(0o500)
+    try:
+        with pytest.raises(RagFailed, match="could not delete the index of os"):
+            await _rag(tmp_path).drop("os")
+    finally:
+        (reps / "default").chmod(0o700)
