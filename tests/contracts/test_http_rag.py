@@ -25,6 +25,15 @@ async def test_a_reply_that_breaks_the_contract_is_refused():
         await rag.search(RagSearchRequest(subject="s", query="q"))
 
 
+async def test_a_cancel_the_service_does_not_know_is_logged(caplog):
+    def handler(request):
+        return httpx.Response(200, json={"found": False})
+
+    rag = HttpRag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
+    await rag.cancel("op-00001")
+    assert "op-00001" in caplog.text and "no running operation" in caplog.text
+
+
 async def test_the_adapter_round_trips_against_the_rag_app(tmp_path):
     pdf = Path(__file__).parents[1] / "fixtures/corpus/Lectures/02-memory.pdf"
     app = create_app(token="t", home=tmp_path, embedder=HashEmbedder())

@@ -1,6 +1,7 @@
 """The RAG service over HTTP. Core validates every reply against the contract models before
 anything uses it."""
 
+import logging
 from collections.abc import AsyncGenerator
 
 import httpx
@@ -19,6 +20,8 @@ from pydantic import BaseModel
 
 from groundly_server.modules.retrieval import RagFailed, RagUnavailable
 from groundly_server.modules.subjects import SubjectBeingIndexed, SubjectNotFound
+
+log = logging.getLogger(__name__)
 
 
 class HttpRag:
@@ -86,7 +89,9 @@ class HttpRag:
         response = await self._post(f"/index/{operation}/cancel", None, timeout=60)
         if response.status_code != 200:
             raise self._fail(response)
-        RagCancelResponse.model_validate_json(response.content)
+        if not RagCancelResponse.model_validate_json(response.content).found:
+            # The run already ended, or never started: nothing was stopped.
+            log.warning("the RAG service had no running operation %s to stop", operation)
 
     async def search(self, request: RagSearchRequest) -> RagSearchResponse:
         response = await self._post("/search", request, timeout=60)

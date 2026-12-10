@@ -150,16 +150,64 @@ class StopAfterFirstRag(FakeRag):
 
     async def index(self, request):
         self.requests.append(request)
-        f = request.files[0]
-        yield _indexed(f.relative_path)
-        await self.stopped.wait()
-        yield RagIndexDone(done=True, cancelled=True)
+        try:
+            f = request.files[0]
+            yield _indexed(f.relative_path)
+            await self.stopped.wait()
+            yield RagIndexDone(done=True, cancelled=True)
+        finally:
+            self.closed = True
 
     async def cancel(self, operation):
         self.cancelled.append(operation)
         self.stopped.set()
         if self.cancel_error:
             raise self.cancel_error
+
+
+async def _let_the_loop_run():
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+
+class RegisteringRag(FakeRag):
+    """Knows an operation only once its stream has started, as the RAG service registers a run
+    when it accepts the request: a cancel before that is answered found=False and lost. Checks
+    for a stop between files."""
+
+    def __init__(self, on_post=None):
+        super().__init__()
+        self.on_post = on_post
+        self.live = None
+        self.stop = False
+        self.missed = []
+
+    async def index(self, request):
+        self.requests.append(request)
+        if self.on_post:
+            self.on_post()
+        await _let_the_loop_run()  # the request is in flight, not yet registered
+        self.live = request.operation
+        cancelled = False
+        try:
+            for i, f in enumerate(request.files):
+                if i:
+                    await _let_the_loop_run()  # the service moves on to the next file
+                if self.stop:
+                    cancelled = True
+                    break
+                yield _indexed(f.relative_path)
+            yield RagIndexDone(done=True, cancelled=cancelled)
+        finally:
+            self.live = None
+            self.closed = True
+
+    async def cancel(self, operation):
+        self.cancelled.append(operation)
+        if operation == self.live:
+            self.stop = True
+        else:
+            self.missed.append(operation)
 
 
 class FailingOnceStore(InMemorySubjectStore):
@@ -232,11 +280,71 @@ async def test_a_failed_cancel_still_reads_the_stream_to_its_end(tmp_path, caplo
     w = World(tmp_path, StopAfterFirstRag(cancel_error=RagFailed("the RAG service is gone")))
     await w.link("os", _two_files(tmp_path))
     cancel = asyncio.Event()
-    cancel.set()
-    run = await _run(w, "os", None, cancel)
+
+    async def on_outcome(o):
+        cancel.set()
+
+    run = await _run(w, "os", on_outcome, cancel)
     assert run.stopped_on_cancel is True
     assert set(w.store.rows["os"]) == {("corpus", "a.md")}
     assert "the RAG service is gone" in caplog.text
+
+
+async def test_a_cancel_during_the_scan_stops_before_the_rag_run(tmp_path):
+    corpus = _two_files(tmp_path)
+    w = World(tmp_path, RegisteringRag())
+    await w.link_and_index("os", corpus)
+    (corpus / "c.md").write_text("c")
+    cancel = asyncio.Event()
+
+    async def on_outcome(o):
+        cancel.set()  # reported before the RAG run: the scan's own outcomes
+
+    run = await _run(w, "os", on_outcome, cancel)
+    assert run.stopped_on_cancel is True
+    assert _statuses(run.result) == {"a.md": "unchanged", "b.md": "unchanged"}
+    assert (len(w.rag.requests), w.rag.cancelled) == (1, [])
+    assert ("corpus", "c.md") not in w.store.rows["os"]
+
+
+async def test_a_cancel_right_after_the_request_still_reaches_the_service(tmp_path):
+    cancel = asyncio.Event()
+    w = World(tmp_path, RegisteringRag(on_post=cancel.set))
+    await w.link("os", _two_files(tmp_path))
+    run = await _run(w, "os", None, cancel)
+    assert (run.stopped_on_cancel, w.rag.missed) == (True, [])
+    assert w.rag.cancelled == [w.rag.requests[0].operation]
+    assert set(w.store.rows["os"]) == {("corpus", "a.md")}
+
+
+async def test_the_cancel_watcher_ends_when_the_stream_fails(tmp_path):
+    rag = FakeRag(events=[_indexed("ghost.md")])
+    w = World(tmp_path, rag)
+    await w.link("os", _two_files(tmp_path))
+    before = asyncio.all_tasks()
+    with pytest.raises(RagFailed, match="corpus/ghost.md"):
+        await _run(w, "os", None, asyncio.Event())
+    assert asyncio.all_tasks() == before
+    assert (rag.closed, rag.cancelled) == (True, [])
+
+
+async def test_the_cancel_watcher_ends_when_the_run_is_cancelled(tmp_path):
+    w = World(tmp_path, StopAfterFirstRag())
+    await w.link("os", _two_files(tmp_path))
+    committed = asyncio.Event()
+
+    async def on_outcome(o):
+        committed.set()
+
+    before = asyncio.all_tasks()
+    task = asyncio.create_task(_run(w, "os", on_outcome, asyncio.Event()))
+    await committed.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert asyncio.all_tasks() == before
+    assert (w.rag.closed, w.rag.cancelled) == (True, [])
+    assert set(w.store.rows["os"]) == {("corpus", "a.md")}
 
 
 async def test_a_cancel_with_nothing_to_send_never_reaches_the_rag_service(tmp_path):

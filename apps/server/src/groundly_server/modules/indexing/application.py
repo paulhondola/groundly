@@ -264,7 +264,13 @@ class SourceIndexer:
             await self._store.save(subject, [_material(f, o, now)])
             await report(FileOutcome(**o.model_dump()))
 
-        stopped = await self._index(subject, sent, commit, cancel) if sent else False
+        stopped = False
+        if sent:
+            # The explicit cancellation check before the RAG run: a cancel during the scan sends
+            # nothing, and every outcome so far is already recorded.
+            stopped = cancel is not None and cancel.is_set()
+            if not stopped:
+                stopped = await self._index(subject, sent, commit, cancel)
         result = IndexResult(
             subject=subject,
             linked=None,
@@ -290,7 +296,12 @@ class SourceIndexer:
                 for f in sent.values()
             ],
         )
-        watcher = None if cancel is None else asyncio.create_task(self._forward(cancel, operation))
+        started = asyncio.Event()
+        watcher = (
+            None
+            if cancel is None
+            else asyncio.create_task(self._forward(cancel, started, operation))
+        )
         done: RagIndexDone | None = None
         unanswered = dict(sent)
         try:
@@ -298,6 +309,7 @@ class SourceIndexer:
             # after the service's current file.
             async with aclosing(self._rag.index(request)) as events:
                 async for event in events:
+                    started.set()
                     if isinstance(event, RagIndexDone):
                         done = event
                         continue
@@ -330,8 +342,11 @@ class SourceIndexer:
             await commit(f, o)
         return False
 
-    async def _forward(self, cancel: asyncio.Event, operation: str) -> None:
+    async def _forward(self, cancel: asyncio.Event, started: asyncio.Event, operation: str) -> None:
         await cancel.wait()
+        # The service knows an operation only once its stream has started, and it stops only
+        # between files: waiting for the first event never delays a stop, and never loses one.
+        await started.wait()
         try:
             await self._rag.cancel(operation)
         except Exception as exc:  # noqa: BLE001 - the run reads its stream to the end either way
