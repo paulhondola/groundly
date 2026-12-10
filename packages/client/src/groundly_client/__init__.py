@@ -42,8 +42,11 @@ class Client:
         if base_url is None:
             info = read_start()
             base_url = info.url if info is not None else None
+        # Core is on loopback: a proxy from the environment must never see its traffic.
         self._http = (
-            httpx.Client(base_url=base_url, transport=transport) if base_url is not None else None
+            httpx.Client(base_url=base_url, transport=transport, trust_env=False)
+            if base_url is not None
+            else None
         )
 
     def _call(

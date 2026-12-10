@@ -20,6 +20,16 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def worker_client(port: int, token: str) -> httpx.AsyncClient:
+    """trust_env=False: a proxy from the environment must never see the token, the paths or
+    the queries."""
+    return httpx.AsyncClient(
+        base_url=f"http://127.0.0.1:{port}",
+        headers={"Authorization": f"Bearer {token}"},
+        trust_env=False,
+    )
+
+
 class RagProcess:
     def __init__(self, home: Path) -> None:
         self._home = home
@@ -44,9 +54,7 @@ class RagProcess:
                 stdin=subprocess.DEVNULL,
                 start_new_session=True,
             )
-        client = httpx.AsyncClient(
-            base_url=f"http://127.0.0.1:{port}", headers={"Authorization": f"Bearer {token}"}
-        )
+        client = worker_client(port, token)
         for _ in range(300):  # 60 s
             if self._proc.poll() is not None:
                 break
