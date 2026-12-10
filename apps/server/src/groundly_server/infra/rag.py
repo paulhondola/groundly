@@ -1,11 +1,16 @@
 """The RAG service over HTTP. Core validates every reply against the contract models before
 anything uses it."""
 
+from collections.abc import AsyncIterator
+
 import httpx
 from groundly_contracts.rag import (
+    RAG_INDEX_EVENT,
+    RagCancelResponse,
     RagDropResponse,
+    RagFileOutcome,
+    RagIndexDone,
     RagIndexRequest,
-    RagIndexResponse,
     RagSearchRequest,
     RagSearchResponse,
 )
@@ -43,11 +48,36 @@ class HttpRag:
             return RagFailed(detail)
         return RagFailed(f"the RAG service failed with HTTP {response.status_code}")
 
-    async def index(self, request: RagIndexRequest) -> RagIndexResponse:
-        response = await self._post("/index", request, timeout=None)
+    async def index(self, request: RagIndexRequest) -> AsyncIterator[RagFileOutcome | RagIndexDone]:
+        """Each line validated as it arrives. Closing this iterator early closes the connection,
+        which stops the run after its current file."""
+        try:
+            async with self._client.stream(
+                "POST",
+                "/index",
+                content=request.model_dump_json(),
+                headers=inject_headers({"Content-Type": "application/json"}),
+                timeout=None,
+            ) as response:
+                if response.status_code != 200:
+                    await response.aread()
+                    raise self._fail(response)
+                async for line in response.aiter_lines():
+                    if not line:
+                        continue
+                    event = RAG_INDEX_EVENT.validate_json(line)
+                    yield event
+                    if isinstance(event, RagIndexDone):
+                        return
+        except httpx.TransportError as exc:
+            raise RagUnavailable() from exc
+        raise RagFailed("the RAG service stopped before finishing the run")
+
+    async def cancel(self, operation: str) -> None:
+        response = await self._post(f"/index/{operation}/cancel", None, timeout=60)
         if response.status_code != 200:
             raise self._fail(response)
-        return RagIndexResponse.model_validate_json(response.content)
+        RagCancelResponse.model_validate_json(response.content)
 
     async def search(self, request: RagSearchRequest) -> RagSearchResponse:
         response = await self._post("/search", request, timeout=60)

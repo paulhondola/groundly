@@ -3,14 +3,14 @@ import re
 import shutil
 
 import pytest
-from groundly_contracts.rag import RagFileOutcome, RagHit, RagIndexResponse, RagSearchResponse
+from groundly_contracts.rag import RagFileOutcome, RagHit, RagIndexDone, RagSearchResponse
 from groundly_server.modules.indexing import (
     IndexSources,
     IndexSourcesHandler,
     SourceIndexer,
     UnknownSource,
 )
-from groundly_server.modules.retrieval import Search, SearchHandler, citation_uri
+from groundly_server.modules.retrieval import RagFailed, Search, SearchHandler, citation_uri
 from groundly_server.modules.subjects import (
     InvalidSubjectName,
     LeftoverSubjectData,
@@ -26,25 +26,29 @@ from tests.server.fakes import InMemorySubjectStore
 
 
 class FakeRag:
-    def __init__(self, fail=()):
+    """Streams one outcome per sent file, then the done line; `events` replaces that stream."""
+
+    def __init__(self, fail=(), events=None):
         self.requests = []
         self.fail = set(fail)
+        self.events = events
 
     async def index(self, request):
         self.requests.append(request)
-        return RagIndexResponse(
-            files=[
-                RagFileOutcome(
-                    source=f.source,
-                    relative_path=f.relative_path,
-                    status="failed" if f.relative_path in self.fail else "indexed",
-                    pages=3,
-                    chunks=4,
-                    error="broken" if f.relative_path in self.fail else None,
-                )
-                for f in request.files
-            ]
-        )
+        if self.events is not None:
+            for event in self.events:
+                yield event
+            return
+        for f in request.files:
+            yield RagFileOutcome(
+                source=f.source,
+                relative_path=f.relative_path,
+                status="failed" if f.relative_path in self.fail else "indexed",
+                pages=3,
+                chunks=4,
+                error="broken" if f.relative_path in self.fail else None,
+            )
+        yield RagIndexDone(done=True, cancelled=False)
 
     async def health(self):
         return True
@@ -84,6 +88,45 @@ class World:
 
 def _statuses(result):
     return {f.relative_path: f.status for f in result.files}
+
+
+def _indexed(relative_path):
+    return RagFileOutcome(
+        source="corpus",
+        relative_path=relative_path,
+        status="indexed",
+        pages=1,
+        chunks=1,
+        error=None,
+    )
+
+
+def _two_files(tmp_path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    for name in ("a.md", "b.md"):
+        (corpus / name).write_text(name)
+    return corpus
+
+
+async def test_an_outcome_for_a_file_that_was_not_sent_is_refused_by_name(tmp_path):
+    rag = FakeRag(events=[_indexed("ghost.md"), RagIndexDone(done=True, cancelled=False)])
+    with pytest.raises(RagFailed, match="corpus/ghost.md"):
+        await World(tmp_path, rag).link_and_index("os", _two_files(tmp_path))
+
+
+async def test_a_sent_file_with_no_outcome_fails_when_the_run_finished(tmp_path):
+    rag = FakeRag(events=[_indexed("a.md"), RagIndexDone(done=True, cancelled=False)])
+    result = await World(tmp_path, rag).link_and_index("os", _two_files(tmp_path))
+    b = next(f for f in result.files if f.relative_path == "b.md")
+    assert _statuses(result) == {"a.md": "indexed", "b.md": "failed"}
+    assert b.error == "the RAG service returned no outcome for this file"
+
+
+async def test_a_cancelled_run_reports_only_the_files_it_processed(tmp_path):
+    rag = FakeRag(events=[_indexed("a.md"), RagIndexDone(done=True, cancelled=True)])
+    result = await World(tmp_path, rag).link_and_index("os", _two_files(tmp_path))
+    assert _statuses(result) == {"a.md": "indexed"}
 
 
 async def test_reindex_sends_only_new_modified_and_failed_files(tmp_path):

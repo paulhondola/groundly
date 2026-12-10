@@ -1,5 +1,5 @@
 """Index a subject's sources: scan each folder against subject.db, send only what changed to the
-RAG service in one request, and record every outcome."""
+RAG service in one streamed run, and record every outcome."""
 
 import asyncio
 import hashlib
@@ -8,9 +8,10 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
+from uuid import uuid4
 
 from groundly_contracts.api import FileOutcome, IndexResult
-from groundly_contracts.rag import RagFile, RagIndexRequest
+from groundly_contracts.rag import RagFile, RagFileOutcome, RagIndexDone, RagIndexRequest
 from mediary.cqrs import Command, command
 
 from groundly_server.modules.indexing.domain import (
@@ -23,6 +24,7 @@ from groundly_server.modules.indexing.domain import (
     plan_source,
 )
 from groundly_server.modules.indexing.ports import RagIndexer
+from groundly_server.modules.retrieval import RagFailed
 from groundly_server.modules.subjects import (
     Material,
     Source,
@@ -157,6 +159,22 @@ def _scan(
     return plans, refused
 
 
+def _material(f: PlannedFile, o: RagFileOutcome, now: str) -> Material:
+    return Material(
+        f.source,
+        f.relative_path,
+        str(f.sha256),
+        f.size,
+        f.mtime_ns,
+        o.status,
+        True,
+        o.pages,
+        o.chunks,
+        o.error,
+        now,
+    )
+
+
 class SourceIndexer:
     def __init__(self, registry: SubjectRegistry, store: SubjectStore, rag: RagIndexer) -> None:
         self._registry = registry
@@ -188,33 +206,45 @@ class SourceIndexer:
         now = datetime.now(UTC).isoformat()
         saved: list[Material] = []
         if sent:
-            response = await self._rag.index(
+            events = self._rag.index(
                 RagIndexRequest(
                     subject=subject,
+                    operation=uuid4().hex,
                     files=[
                         RagFile(source=f.source, relative_path=f.relative_path, path=str(f.path))
                         for f in sent.values()
                     ],
                 )
             )
-            for o in response.files:
-                f = sent[(o.source, o.relative_path)]
-                saved.append(
-                    Material(
-                        f.source,
-                        f.relative_path,
-                        str(f.sha256),
-                        f.size,
-                        f.mtime_ns,
-                        o.status,
-                        True,
-                        o.pages,
-                        o.chunks,
-                        o.error,
-                        now,
+            done: RagIndexDone | None = None
+            unanswered = dict(sent)
+            async for event in events:
+                if isinstance(event, RagIndexDone):
+                    done = event
+                    continue
+                f = sent.get((event.source, event.relative_path))
+                if f is None:
+                    raise RagFailed(
+                        "the RAG service returned an outcome for "
+                        f"{event.source}/{event.relative_path}, which was not sent"
                     )
-                )
-                outcomes.append(FileOutcome(**o.model_dump()))
+                unanswered.pop((f.source, f.relative_path), None)
+                saved.append(_material(f, event, now))
+                outcomes.append(FileOutcome(**event.model_dump()))
+            if not (done and done.cancelled):
+                # A finished run answers for every file sent; a cancelled one leaves the rest
+                # unprocessed, with no outcome.
+                for f in unanswered.values():
+                    o = RagFileOutcome(
+                        source=f.source,
+                        relative_path=f.relative_path,
+                        status="failed",
+                        pages=None,
+                        chunks=0,
+                        error="the RAG service returned no outcome for this file",
+                    )
+                    saved.append(_material(f, o, now))
+                    outcomes.append(FileOutcome(**o.model_dump()))
         missing: list[tuple[str, str]] = []
         for f in planned:
             key = (f.source, f.relative_path)

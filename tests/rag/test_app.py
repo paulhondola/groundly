@@ -1,4 +1,5 @@
 import asyncio
+import json
 import sys
 import threading
 from pathlib import Path
@@ -10,6 +11,22 @@ from groundly_rag.embedder import HashEmbedder
 
 CORPUS = Path(__file__).parents[1] / "fixtures" / "corpus"
 STUB = [sys.executable, str(Path(__file__).parent / "stub_worker.py")]
+
+
+def _body(subject, files, operation="op-00001"):
+    return {"subject": subject, "operation": operation, "files": files}
+
+
+def _lines(response):
+    """The NDJSON events of an /index response, outcomes then the done line."""
+    assert response.headers["content-type"] == "application/x-ndjson"
+    return [json.loads(line) for line in response.text.splitlines()]
+
+
+def _outcomes(response):
+    *files, done = _lines(response)
+    assert done == {"done": True, "cancelled": False}
+    return files
 
 
 @pytest.fixture
@@ -39,19 +56,18 @@ async def test_index_then_search_returns_the_cited_page(rag):
     pdf = CORPUS / "Lectures/01-processes.pdf"
     r = await rag.post(
         "/index",
-        json={
-            "subject": "demo",
-            "files": [
-                {"source": "lec", "path": str(pdf), "relative_path": "Lectures/01-processes.pdf"}
-            ],
-        },
+        json=_body(
+            "demo",
+            [{"source": "lec", "path": str(pdf), "relative_path": "Lectures/01-processes.pdf"}],
+        ),
     )
-    assert r.json()["files"][0] | {"error": None} == {
+    [out] = _outcomes(r)
+    assert out | {"error": None} == {
         "source": "lec",
         "relative_path": "Lectures/01-processes.pdf",
         "status": "indexed",
         "pages": 3,
-        "chunks": r.json()["files"][0]["chunks"],
+        "chunks": out["chunks"],
         "error": None,
     }
     hits = (
@@ -79,7 +95,7 @@ async def test_a_failed_file_does_not_stop_the_next(tmp_path):
             {"source": "x", "path": str(tmp_path / n), "relative_path": n}
             for n in ("crash.pdf", "ok.txt")
         ]
-        out = (await c.post("/index", json={"subject": "s", "files": files})).json()["files"]
+        out = _outcomes(await c.post("/index", json=_body("s", files)))
     assert out[0]["status"] == "failed" and out[0]["error"].startswith("parser failed:")
     assert out[1]["status"] == "indexed"
 
@@ -114,7 +130,7 @@ async def test_any_error_in_one_file_fails_only_that_file(tmp_path):
             {"source": "x", "path": str(tmp_path / n), "relative_path": n}
             for n in ("a.txt", "b.txt")
         ]
-        out = (await c.post("/index", json={"subject": "s", "files": files})).json()["files"]
+        out = _outcomes(await c.post("/index", json=_body("s", files)))
     assert out[0]["status"] == "failed" and "out of memory" in out[0]["error"]
     assert out[1]["status"] == "indexed"
 
@@ -128,13 +144,10 @@ async def test_a_file_that_now_fails_stops_being_citable(tmp_path):
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     ) as c:
-        body = {
-            "subject": "s",
-            "files": [{"source": "x", "path": str(note), "relative_path": "note.txt"}],
-        }
-        assert (await c.post("/index", json=body)).json()["files"][0]["status"] == "indexed"
+        body = _body("s", [{"source": "x", "path": str(note), "relative_path": "note.txt"}])
+        assert _outcomes(await c.post("/index", json=body))[0]["status"] == "indexed"
         note.write_bytes(b"\x00\x01binary")  # now skipped as binary content
-        assert (await c.post("/index", json=body)).json()["files"][0]["status"] == "skipped"
+        assert _outcomes(await c.post("/index", json=body))[0]["status"] == "skipped"
         hits = (await c.post("/search", json={"subject": "s", "query": "quantum"})).json()
     assert hits["hits"] == []
 
@@ -142,8 +155,8 @@ async def test_a_file_that_now_fails_stops_being_citable(tmp_path):
 async def _index_note(client, subject, home):
     note = home / f"{subject}.txt"
     note.write_text("round robin quantum")
-    body = {"subject": subject, "files": [{"source": "x", "path": str(note), "relative_path": "n"}]}
-    assert (await client.post("/index", json=body)).json()["files"][0]["status"] == "indexed"
+    body = _body(subject, [{"source": "x", "path": str(note), "relative_path": "n"}])
+    assert _outcomes(await client.post("/index", json=body))[0]["status"] == "indexed"
 
 
 async def test_drop_removes_only_that_subjects_representations(tmp_path):
@@ -167,34 +180,173 @@ async def test_drop_removes_only_that_subjects_representations(tmp_path):
 
 
 class _Blocks(HashEmbedder):
-    def __init__(self) -> None:
+    """Blocks inside the embedding of the `on`-th file until the test releases it."""
+
+    def __init__(self, on: int = 1) -> None:
         super().__init__()
+        self.on = on
+        self.calls = 0
         self.entered = threading.Event()
         self.release = threading.Event()
 
     def encode_dense(self, texts):
-        self.entered.set()
-        self.release.wait(5)
+        self.calls += 1
+        if self.calls == self.on:
+            self.entered.set()
+            self.release.wait(5)
         return super().encode_dense(texts)
 
 
-async def test_drop_during_an_index_of_that_subject_is_a_409(tmp_path):
-    emb = _Blocks()
-    app = create_app(token="t", home=tmp_path, embedder=emb, extractor_argv=STUB)
-    async with httpx.AsyncClient(
+def _client(app):
+    return httpx.AsyncClient(
         transport=httpx.ASGITransport(app),
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
-    ) as c:
-        note = tmp_path / "n.txt"
-        note.write_text("x")
-        body = {
-            "subject": "os",
-            "files": [{"source": "x", "path": str(note), "relative_path": "n"}],
-        }
+    )
+
+
+def _notes(home, *names):
+    files = []
+    for name in names:
+        (home / name).write_text(f"notes on {name}")
+        files.append({"source": "x", "path": str(home / name), "relative_path": name})
+    return files
+
+
+async def test_outcomes_stream_one_per_file_then_done(tmp_path):
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), extractor_argv=STUB)
+    async with _client(app) as c:
+        r = await c.post("/index", json=_body("s", _notes(tmp_path, "a.txt", "b.txt", "c.txt")))
+    assert r.status_code == 200
+    assert [(e.get("relative_path"), e.get("status")) for e in _lines(r)] == [
+        ("a.txt", "indexed"),
+        ("b.txt", "indexed"),
+        ("c.txt", "indexed"),
+        (None, None),
+    ]
+    assert _lines(r)[-1] == {"done": True, "cancelled": False}
+
+
+async def test_cancel_after_a_commit_keeps_that_file(tmp_path):
+    emb = _Blocks()
+    app = create_app(token="t", home=tmp_path, embedder=emb, extractor_argv=STUB)
+    async with _client(app) as c:
+        body = _body("s", _notes(tmp_path, "a.txt", "b.txt"), operation="op-cancel1")
         task = asyncio.create_task(c.post("/index", json=body))
+        await asyncio.to_thread(emb.entered.wait, 5)
+        assert (await c.post("/index/op-cancel1/cancel")).json() == {"found": True}
+        emb.release.set()
+        events = _lines(await task)
+        hits = (await c.post("/search", json={"subject": "s", "query": "notes"})).json()["hits"]
+        assert (await c.post("/index/op-cancel1/cancel")).json() == {"found": False}
+    assert [(e.get("relative_path"), e.get("status")) for e in events[:-1]] == [
+        ("a.txt", "indexed")
+    ]
+    assert events[-1] == {"done": True, "cancelled": True}
+    assert {h["relative_path"] for h in hits} == {"a.txt"}
+
+
+async def test_a_cancel_after_the_last_file_reports_not_cancelled(tmp_path):
+    emb = _Blocks()
+    app = create_app(token="t", home=tmp_path, embedder=emb, extractor_argv=STUB)
+    async with _client(app) as c:
+        body = _body("s", _notes(tmp_path, "a.txt"), operation="op-cancel2")
+        task = asyncio.create_task(c.post("/index", json=body))
+        await asyncio.to_thread(emb.entered.wait, 5)
+        assert (await c.post("/index/op-cancel2/cancel")).json() == {"found": True}
+        emb.release.set()
+        events = _lines(await task)
+    assert events[0]["status"] == "indexed"
+    assert events[-1] == {"done": True, "cancelled": False}
+
+
+async def test_cancel_of_an_unknown_operation_is_not_found(rag):
+    assert (await rag.post("/index/nothing-here/cancel")).json() == {"found": False}
+
+
+async def test_a_running_operation_id_cannot_start_twice(tmp_path):
+    emb = _Blocks()
+    app = create_app(token="t", home=tmp_path, embedder=emb, extractor_argv=STUB)
+    async with _client(app) as c:
+        body = _body("s", _notes(tmp_path, "a.txt"), operation="op-twice1")
+        task = asyncio.create_task(c.post("/index", json=body))
+        await asyncio.to_thread(emb.entered.wait, 5)
+        again = await c.post("/index", json=_body("t", [], operation="op-twice1"))
+        emb.release.set()
+        assert (await task).status_code == 200
+        later = await c.post("/index", json=_body("t", [], operation="op-twice1"))
+    assert (again.status_code, again.json()["detail"]) == (
+        409,
+        "operation op-twice1 is already running",
+    )
+    assert _lines(later) == [{"done": True, "cancelled": False}]
+
+
+async def test_an_operation_id_outside_the_pattern_is_refused(rag):
+    r = await rag.post("/index", json=_body("s", [], operation="bad/op"))
+    assert r.status_code == 422
+
+
+async def test_drop_during_a_streaming_index_of_that_subject_is_a_409(tmp_path):
+    emb = _Blocks(on=2)  # the first file is committed and streamed; the second is in progress
+    app = create_app(token="t", home=tmp_path, embedder=emb, extractor_argv=STUB)
+    async with _client(app) as c:
+        task = asyncio.create_task(
+            c.post("/index", json=_body("os", _notes(tmp_path, "a.txt", "b.txt")))
+        )
         await asyncio.to_thread(emb.entered.wait, 5)
         r = await c.post("/subjects/os/drop")
         assert (r.status_code, r.json()["detail"]) == (409, "subject os is being indexed")
         emb.release.set()
-        assert (await task).status_code == 200
+        assert len(_outcomes(await task)) == 2
+        assert (await c.post("/subjects/os/drop")).status_code == 200
+
+
+async def test_a_closed_connection_stops_after_the_current_file(tmp_path):
+    emb = _Blocks()
+    app = create_app(token="t", home=tmp_path, embedder=emb, extractor_argv=STUB)
+    body = json.dumps(_body("s", _notes(tmp_path, "a.txt", "b.txt"), operation="op-gone01"))
+    gone = asyncio.Event()
+    requested = False
+
+    async def receive():
+        nonlocal requested
+        if not requested:
+            requested = True
+            return {"type": "http.request", "body": body.encode(), "more_body": False}
+        await gone.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        pass
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/index",
+        "raw_path": b"/index",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"authorization", b"Bearer t"), (b"content-type", b"application/json")],
+        "server": ("rag", 80),
+        "client": ("127.0.0.1", 1),
+    }
+    call = asyncio.create_task(app(scope, receive, send))
+    await asyncio.to_thread(emb.entered.wait, 5)
+    gone.set()
+    await asyncio.wait_for(call, 5)
+    emb.release.set()
+    for _ in range(100):  # the worker finishes the current file, then ends
+        if not any(t.name == "rag-index" for t in threading.enumerate()):
+            break
+        await asyncio.sleep(0.05)
+    else:
+        raise AssertionError("the run is still going after its client left")
+    async with _client(app) as c:
+        assert (await c.post("/index/op-gone01/cancel")).json() == {"found": False}
+        hits = (await c.post("/search", json={"subject": "s", "query": "notes"})).json()["hits"]
+        assert (await c.post("/subjects/s/drop")).status_code == 200
+    assert {h["relative_path"] for h in hits} == {"a.txt"}

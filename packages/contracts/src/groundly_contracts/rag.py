@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 
 class _Strict(BaseModel):
@@ -18,6 +18,7 @@ class RagFile(_Strict):
 class RagIndexRequest(_Strict):
     subject: str
     representation: str = "default"
+    operation: str = Field(pattern=r"^[A-Za-z0-9-]{8,64}$")
     files: list[RagFile]
 
 
@@ -30,8 +31,20 @@ class RagFileOutcome(_Strict):
     error: str | None
 
 
-class RagIndexResponse(_Strict):
-    files: list[RagFileOutcome]
+class RagIndexDone(_Strict):
+    """The last line of an /index stream. `cancelled` is true only when files were left
+    unprocessed; a stream without this line did not finish."""
+
+    done: Literal[True]
+    cancelled: bool
+
+
+RagIndexEvent = RagFileOutcome | RagIndexDone
+RAG_INDEX_EVENT: TypeAdapter[RagIndexEvent] = TypeAdapter(RagIndexEvent)
+
+
+class RagCancelResponse(_Strict):
+    found: bool
 
 
 class RagSearchRequest(_Strict):

@@ -2,11 +2,17 @@ from pathlib import Path
 
 import httpx
 import pytest
-from groundly_contracts.rag import RagFile, RagIndexRequest, RagSearchRequest
+from groundly_contracts.rag import (
+    RagFile,
+    RagFileOutcome,
+    RagIndexDone,
+    RagIndexRequest,
+    RagSearchRequest,
+)
 from groundly_rag.app import create_app
 from groundly_rag.embedder import HashEmbedder
 from groundly_server.infra.rag import HttpRag
-from groundly_server.modules.retrieval import RagUnavailable
+from groundly_server.modules.retrieval import RagFailed, RagUnavailable
 from groundly_server.modules.subjects import SubjectBeingIndexed
 
 
@@ -29,12 +35,15 @@ async def test_the_adapter_round_trips_against_the_rag_app(tmp_path):
             headers={"Authorization": "Bearer t"},
         )
     )
-    out = await rag.index(
-        RagIndexRequest(
-            subject="s", files=[RagFile(source="src", path=str(pdf), relative_path="m.pdf")]
-        )
+    request = RagIndexRequest(
+        subject="s",
+        operation="op-00001",
+        files=[RagFile(source="src", path=str(pdf), relative_path="m.pdf")],
     )
-    assert out.files[0].status == "indexed"
+    outcome, done = [event async for event in rag.index(request)]
+    assert isinstance(outcome, RagFileOutcome) and outcome.status == "indexed"
+    assert done == RagIndexDone(done=True, cancelled=False)
+    await rag.cancel("op-00001")  # a finished operation is no longer known: not an error
     hits = (await rag.search(RagSearchRequest(subject="s", query="page fault not resident"))).hits
     assert (hits[0].source, hits[0].relative_path, hits[0].page) == ("src", "m.pdf", 1)
     assert await rag.health()
@@ -77,3 +86,44 @@ async def test_drop_removes_the_representations_in_the_rag_app(tmp_path):
     (tmp_path / "subjects/s/representations").mkdir(parents=True)
     await HttpRag(client).drop("s")
     assert not (tmp_path / "subjects/s/representations").exists()
+
+
+_OUTCOME = (
+    '{"source": "s", "relative_path": "a.pdf", "status": "indexed", "pages": 1, "chunks": 1,'
+    ' "error": null}\n'
+)
+
+
+async def test_core_names_a_stream_that_ends_early():
+    def handler(request):
+        return httpx.Response(
+            200, content=_OUTCOME, headers={"content-type": "application/x-ndjson"}
+        )
+
+    rag = HttpRag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
+    request = RagIndexRequest(subject="s", operation="op-00001", files=[])
+    events = []
+    with pytest.raises(RagFailed, match="the RAG service stopped before finishing the run"):
+        async for event in rag.index(request):
+            events.append(event)
+    assert [type(e) for e in events] == [RagFileOutcome]
+
+
+async def test_a_stream_line_that_breaks_the_contract_is_refused():
+    def handler(request):
+        return httpx.Response(200, content='{"done": true, "cancelled": "maybe"}\n')
+
+    rag = HttpRag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
+    request = RagIndexRequest(subject="s", operation="op-00001", files=[])
+    with pytest.raises(Exception, match="validation"):
+        [event async for event in rag.index(request)]
+
+
+async def test_index_names_the_cause_of_a_refused_run():
+    def handler(request):
+        return httpx.Response(409, json={"detail": "operation op-00001 is already running"})
+
+    rag = HttpRag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
+    request = RagIndexRequest(subject="s", operation="op-00001", files=[])
+    with pytest.raises(RagFailed, match="operation op-00001 is already running"):
+        [event async for event in rag.index(request)]

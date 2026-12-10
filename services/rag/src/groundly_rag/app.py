@@ -1,21 +1,24 @@
 """The RAG service's HTTP app: index files into a representation's index.db and search it.
 Reached only by Core, over loopback, with the bearer token Core generated at spawn."""
 
+import asyncio
 import contextlib
 import hmac
 import re
 import shutil
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from groundly_contracts.rag import (
+    RagCancelResponse,
     RagDropResponse,
     RagFileOutcome,
+    RagIndexDone,
     RagIndexRequest,
-    RagIndexResponse,
     RagSearchRequest,
     RagSearchResponse,
 )
@@ -46,6 +49,21 @@ class _BearerToken:
         await self.app(scope, receive, send)
 
 
+class _EventStream(StreamingResponse):
+    """An NDJSON stream that calls `on_close` once the response ends for any reason, a closed
+    connection included, so the run behind it stops after its current file."""
+
+    def __init__(self, content, on_close: Callable[[], None]) -> None:
+        super().__init__(content, media_type="application/x-ndjson")
+        self._on_close = on_close
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._on_close()
+
+
 def _index_path(home: Path, subject: str, representation: str) -> Path:
     for name in (subject, representation):
         if not _NAME.fullmatch(name):
@@ -70,36 +88,41 @@ def create_app(
     emb: Embedder = embedder or BgeM3Dense()
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, telemetry=FASTAPI_TELEMETRY_OFF)
 
-    # Subjects with an /index call running; a drop must not delete files under it.
+    # Subjects with an /index run in progress, which a drop must not delete files under, and each
+    # running operation's stop flag. Both are held until the run's worker thread has finished.
     in_flight: dict[str, int] = {}
+    operations: dict[str, threading.Event] = {}
     in_flight_lock = threading.Lock()
 
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    def _index(req: RagIndexRequest) -> RagIndexResponse:
-        path = _index_path(home, req.subject, req.representation)
-        with in_flight_lock:
-            in_flight[req.subject] = in_flight.get(req.subject, 0) + 1
+    def _run(
+        req: RagIndexRequest,
+        store: IndexStore,
+        stop: threading.Event,
+        emit: Callable[[RagFileOutcome | RagIndexDone | None], None],
+    ) -> None:
+        """Index the files in order, emitting each outcome after its commit, then the done line.
+        `stop` is checked before each file, so a cancel never interrupts a file mid-commit."""
         try:
-            return _index_locked(req, path)
+            cancelled = False
+            with SubprocessExtractor(argv=extractor_argv) as extractor:
+                for f in req.files:
+                    if stop.is_set():
+                        cancelled = True
+                        break
+                    emit(_index_one(f.source, f.path, f.relative_path, extractor, store))
+            emit(RagIndexDone(done=True, cancelled=cancelled))
         finally:
+            store.close()
             with in_flight_lock:
+                del operations[req.operation]
                 in_flight[req.subject] -= 1
                 if not in_flight[req.subject]:
                     del in_flight[req.subject]
-
-    def _index_locked(req: RagIndexRequest, path: Path) -> RagIndexResponse:
-        store = _open(path)
-        outcomes: list[RagFileOutcome] = []
-        try:
-            with SubprocessExtractor(argv=extractor_argv) as extractor:
-                for f in req.files:
-                    outcomes.append(_index_one(f.source, f.path, f.relative_path, extractor, store))
-        finally:
-            store.close()
-        return RagIndexResponse(files=outcomes)
+            emit(None)
 
     def _index_one(
         source: str,
@@ -149,8 +172,39 @@ def create_app(
         return outcome("indexed", pages=extraction.pages, chunks=len(extraction.chunks))
 
     @app.post("/index")
-    async def index(req: RagIndexRequest) -> RagIndexResponse:
-        return await run_in_threadpool(_index, req)
+    async def index(req: RagIndexRequest) -> StreamingResponse:
+        store = await run_in_threadpool(_open, _index_path(home, req.subject, req.representation))
+        stop = threading.Event()
+        with in_flight_lock:
+            if req.operation in operations:
+                store.close()
+                raise HTTPException(409, f"operation {req.operation} is already running")
+            operations[req.operation] = stop
+            in_flight[req.subject] = in_flight.get(req.subject, 0) + 1
+        loop = asyncio.get_running_loop()
+        lines: asyncio.Queue[str | None] = asyncio.Queue()
+
+        def emit(event: RagFileOutcome | RagIndexDone | None) -> None:
+            line = None if event is None else event.model_dump_json() + "\n"
+            loop.call_soon_threadsafe(lines.put_nowait, line)
+
+        # Extraction stays off the event loop; the thread outlives a closed connection only
+        # until its current file is committed.
+        threading.Thread(target=_run, args=(req, store, stop, emit), name="rag-index").start()
+
+        async def body():
+            while (line := await lines.get()) is not None:
+                yield line
+
+        return _EventStream(body(), on_close=stop.set)
+
+    @app.post("/index/{operation}/cancel")
+    async def cancel(operation: str) -> RagCancelResponse:
+        with in_flight_lock:
+            stop = operations.get(operation)
+        if stop is not None:
+            stop.set()
+        return RagCancelResponse(found=stop is not None)
 
     def _search(req: RagSearchRequest) -> RagSearchResponse:
         path = _index_path(home, req.subject, req.representation)

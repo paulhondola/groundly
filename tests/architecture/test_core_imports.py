@@ -13,8 +13,9 @@ def test_core_serves_index_and_search_without_loading_any_model_stack(tmp_path):
         from groundly_server.settings import Settings
         def rag(request):
             if request.url.path == "/index":
-                return httpx.Response(200, json={{"files": [{{"source": "corpus", "relative_path": "a.pdf",
-                    "status": "indexed", "pages": 1, "chunks": 1, "error": None}}]}})
+                return httpx.Response(200, content='{{"source": "corpus", "relative_path": "a.pdf", '
+                    '"status": "indexed", "pages": 1, "chunks": 1, "error": null}}\\n'
+                    '{{"done": true, "cancelled": false}}\\n')
             return httpx.Response(200, json={{"hits": []}})
         async def main():
             client = httpx.AsyncClient(transport=httpx.MockTransport(rag), base_url="http://rag")
