@@ -17,7 +17,7 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `remove_questions` | mcp | groundly/mcp/server.py | 6 | pending | | |
 | `progress` | mcp | groundly/mcp/server.py, groundly/core/progress.py | 7 | pending | | |
 | `review_answers` | mcp | groundly/mcp/server.py, groundly/agents/quiz.py | 7 | pending | | |
-| `groundly index` | cli | groundly/cli/subjects.py | 1 | redesigned | group 5: links folders in place by default, `--copy` for managed copies from Phase 9; runs as a job from Phase 2 | `tests/e2e/test_acceptance.py::test_1_index_links_the_tree_and_cites_the_source` |
+| `groundly index` | cli | groundly/cli/subjects.py | 1 | redesigned | group 5: links folders in place by default, `--copy` for managed copies from Phase 9; runs as a job from Phase 2 | `tests/e2e/test_acceptance.py::test_1_index_links_the_tree_and_cites_the_source`, `tests/e2e/test_acceptance.py::test_5_a_job_survives_refresh_cancel_and_kill_9` |
 | `groundly search` | cli | groundly/cli/search.py | 1 | redesigned | group 1: HTTP client of the running server | `tests/e2e/test_acceptance.py::test_1_index_links_the_tree_and_cites_the_source` |
 | `groundly start` | cli | groundly/cli/serve.py | 1 | redesigned | group 1: the only way to start Groundly; runs in the background with `status` and `stop` | `tests/cli/test_cli.py::test_every_verb_names_the_missing_server` |
 | `groundly mcp` | cli | groundly/cli/mcp.py | 1 | redesigned | group 1: stdio relay to the one server | `tests/relay/test_relay.py::test_no_server_means_every_call_names_it` |

@@ -2,6 +2,7 @@
 
 import os
 import signal
+import sys
 import threading
 import time
 from pathlib import Path
@@ -41,12 +42,15 @@ def main() -> None:
     embedder: Embedder | None = (
         HashEmbedder() if os.environ.get("GROUNDLY_RAG_EMBEDDER") == "hash" else None
     )
+    # GROUNDLY_RAG_EXTRACTOR=<script> replaces the extraction worker; for tests only.
+    stub = os.environ.get("GROUNDLY_RAG_EXTRACTOR")
+    extractor_argv = [sys.executable, stub] if stub else None
     setup_tracing("groundly-rag", root / "traces.db")
     signal.signal(signal.SIGTERM, _on_signal)
     _exit_with_parent()
     try:
         uvicorn.run(
-            create_app(token=token, home=root, embedder=embedder),
+            create_app(token=token, home=root, embedder=embedder, extractor_argv=extractor_argv),
             host="127.0.0.1",
             port=port,
             log_level="warning",

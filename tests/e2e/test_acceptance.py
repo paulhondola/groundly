@@ -1,17 +1,24 @@
 import hashlib
 import json
 import os
+import re
 import shutil
+import signal
 import sqlite3
 import subprocess
+import time
 
+import httpx
 import pytest
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
+from groundly_client import Client as GroundlyClient
+from groundly_contracts import runtime
 
 pytestmark = pytest.mark.slow
 CORPUS = "tests/fixtures/corpus"
 QUERY = "circular wait deadlock conditions"
+FINISHED = ("succeeded", "failed", "interrupted", "cancelled")
 
 
 @pytest.fixture(scope="module")
@@ -93,6 +100,8 @@ def test_3_editing_one_file_reprocesses_only_it(started, corpus):
     indexed = [line for line in out.splitlines() if line.startswith("indexed")]
     assert len(indexed) == 1
     assert indexed[0].startswith("indexed  corpus/Labs/README.md")
+    unchanged = re.search(r"(\d+) unchanged", out)
+    assert unchanged and int(unchanged[1]) > 0, out
 
 
 def test_4_a_deleted_file_is_unavailable_but_searchable(started, corpus):
@@ -105,6 +114,69 @@ def test_4_a_deleted_file_is_unavailable_but_searchable(started, corpus):
     assert hit.endswith("[unavailable]")
 
 
+MANY = 80  # enough notes that a cancel or a kill lands while the real model is still working
+
+
+def _until(check, what: str, timeout: float = 600):
+    """Poll `check` until it returns something truthy; fail naming `what` after `timeout`."""
+    deadline = time.monotonic() + timeout
+    while not (value := check()):
+        assert time.monotonic() < deadline, f"timed out after {timeout} s waiting for {what}"
+        time.sleep(0.1)
+    return value
+
+
+def test_5_a_job_survives_refresh_cancel_and_kill_9(started, tmp_path, monkeypatch):
+    home, _env, groundly = started
+    monkeypatch.setenv("GROUNDLY_HOME", str(home))
+    many = tmp_path / "many"
+    many.mkdir()
+    for n in range(MANY):
+        (many / f"note-{n:02}.md").write_text(f"# Note {n}\n\nLecture note number {n}.\n")
+
+    def url() -> str:
+        info = runtime.read_start()
+        assert info is not None, "Core is not running"
+        return info.url
+
+    def job(job_id: int) -> dict:
+        """What the page reads on every poll, from a fresh connection as after a refresh."""
+        r = httpx.get(f"{url()}/api/jobs/{job_id}")
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def has_indexed(job_id: int) -> dict | None:
+        j = job(job_id)
+        return j if any(f["status"] == "indexed" for f in j["items"]) else None
+
+    first_id = GroundlyClient(url()).index("crash", many).id
+    seen = _until(lambda: has_indexed(first_id), f"job {first_id} to commit a file")
+    refreshed = job(first_id)
+    assert refreshed["state"] == "running" and len(refreshed["items"]) >= len(seen["items"])
+
+    cancelled = groundly("jobs", "cancel", str(first_id))
+    assert cancelled.stdout.strip() == f"job {first_id} cancelling", cancelled.stderr
+    done = _until(lambda: (j := job(first_id))["state"] in FINISHED and j, "the cancel")
+    assert done["state"] == "cancelled" and len(done["items"]) < MANY
+
+    second_id = GroundlyClient(url()).index("crash").id
+    _until(lambda: has_indexed(second_id), f"job {second_id} to commit a file")
+    core = runtime.read_start()
+    assert core is not None
+    os.kill(core.pid, signal.SIGKILL)
+    _until(lambda: runtime.read_start() is None, "the killed Core to stop answering")
+
+    restarted = groundly("start")
+    assert restarted.returncode == 0, restarted.stderr
+    killed = job(second_id)
+    assert (killed["state"], killed["reason"]) == ("interrupted", "Core exited unexpectedly")
+    retried = groundly("jobs", "retry", str(second_id))
+    assert retried.returncode == 0, retried.stdout + retried.stderr
+    assert retried.stdout.splitlines()[-1].endswith("succeeded")
+    files = httpx.get(f"{url()}/api/subjects/crash/outline").json()["sources"][0]["children"]
+    assert len(files) == MANY
+
+
 def test_6_remove_leaves_the_folders_identical(started, corpus, notes):
     _home, _env, groundly = started
     folders = (corpus, notes)
@@ -112,6 +184,8 @@ def test_6_remove_leaves_the_folders_identical(started, corpus, notes):
     removed = groundly("remove", "demo", "-y")
     assert removed.returncode == 0, removed.stdout + removed.stderr
     assert snapshot(*folders) == before
+    listed = groundly("subjects").stdout.splitlines()
+    assert not any(line.split()[0] == "demo" for line in listed if line.strip()), listed
 
 
 def test_7_one_trace_spans_core_and_rag(started):

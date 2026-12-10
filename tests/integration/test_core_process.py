@@ -1,12 +1,15 @@
+import contextlib
 import os
 import signal
 import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import httpx
 import pytest
+from groundly_client import Client
 from groundly_contracts import runtime
 
 pytestmark = pytest.mark.slow
@@ -72,3 +75,106 @@ def test_a_taken_port_is_named_and_leaves_no_start_json(tmp_path, monkeypatch):
     monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path))
     assert r.returncode == 1 and f"port {port} is in use" in r.stderr
     assert not runtime.start_path().exists()
+
+
+STUB_WORKER = Path(__file__).parents[1] / "rag" / "stub_worker.py"
+FILES = 6  # each takes the stub worker 1.8 s, so a stop or kill lands mid-run
+
+
+def _until(check, what: str, timeout: float = 60):
+    """Poll `check` until it returns something truthy; fail naming `what` after `timeout`."""
+    deadline = time.monotonic() + timeout
+    while not (value := check()):
+        assert time.monotonic() < deadline, f"timed out after {timeout} s waiting for {what}"
+        time.sleep(0.1)
+    return value
+
+
+@pytest.fixture
+def slow_core(tmp_path, monkeypatch):
+    """A real Core started with `groundly start` in an isolated home, on the hash embedder and
+    a stub extraction worker that sleeps per file; a course folder of FILES such files. Yields
+    the CLI runner and the folder; whatever Core is left running is stopped in teardown."""
+    home = tmp_path / "home"
+    course = tmp_path / "course"
+    course.mkdir()
+    for n in range(FILES):
+        (course / f"slowpages-{n}.txt").write_text(f"note {n}\n")
+    env = {
+        **os.environ,
+        "GROUNDLY_HOME": str(home),
+        "GROUNDLY_PORT": str(_free_port()),
+        "GROUNDLY_RAG_EMBEDDER": "hash",
+        "GROUNDLY_RAG_EXTRACTOR": str(STUB_WORKER),
+    }
+    monkeypatch.setenv("GROUNDLY_HOME", str(home))
+
+    def groundly(*argv):
+        return subprocess.run(
+            ["groundly", *argv], env=env, capture_output=True, text=True, timeout=120, check=False
+        )
+
+    started = groundly("start")
+    assert started.returncode == 0, started.stdout + started.stderr
+    try:
+        yield groundly, course
+    finally:
+        info = runtime.read_start()
+        if info is not None:
+            groundly("stop")
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(info.pid, signal.SIGKILL)
+
+
+def _client() -> Client:
+    info = runtime.read_start()
+    assert info is not None, "Core is not running"
+    return Client(info.url)
+
+
+def _index_until_one_file_is_committed(course: Path) -> int:
+    job = _client().index("demo", course)
+    _until(lambda: _client().job(job.id).items, f"job {job.id} to commit its first file")
+    detail = _client().job(job.id)
+    assert detail.state == "running" and len(detail.items) < FILES, detail
+    return job.id
+
+
+def _indexed(job) -> set[str]:
+    return {f.relative_path for f in job.items if f.status == "indexed"}
+
+
+def test_stop_during_a_job_records_interrupted_server_stopped(slow_core):
+    groundly, course = slow_core
+    job_id = _index_until_one_file_is_committed(course)
+    stopped = groundly("stop")
+    assert stopped.returncode == 0, stopped.stdout + stopped.stderr
+    assert groundly("start").returncode == 0
+    job = _client().job(job_id)
+    assert (job.state, job.reason) == ("interrupted", "server stopped")
+    kept = _indexed(job)
+    assert kept, "the files committed before the stop are recorded"
+    assert {m.name for m in _client().outline("demo").sources[0].children} >= kept
+
+
+def test_kill_9_during_a_job_is_interrupted_on_the_next_start(slow_core):
+    groundly, course = slow_core
+    job_id = _index_until_one_file_is_committed(course)
+    info = runtime.read_start()
+    assert info is not None
+    os.kill(info.pid, signal.SIGKILL)
+    _until(lambda: runtime.read_start() is None, "the killed Core to stop answering")
+    assert groundly("start").returncode == 0
+    jobs = _client().jobs().jobs
+    assert [(j.id, j.state, j.reason) for j in jobs] == [
+        (job_id, "interrupted", "Core exited unexpectedly")
+    ], "nothing restarts on its own"
+    first = _client().job(job_id)
+    retried = groundly("jobs", "retry", str(job_id))
+    assert retried.returncode == 0, retried.stdout + retried.stderr
+    second = _client().job(_client().jobs().jobs[0].id)
+    assert (second.state, second.retry_of) == ("succeeded", job_id)
+    unchanged = {f.relative_path for f in second.items if f.status == "unchanged"}
+    assert _indexed(first) <= unchanged, "files the first run committed are not sent again"
+    assert unchanged | _indexed(second) == {f"slowpages-{n}.txt" for n in range(FILES)}
+    assert not unchanged & _indexed(second)
