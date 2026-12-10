@@ -4,8 +4,8 @@ import textwrap
 
 
 def test_core_serves_index_and_search_without_loading_any_model_stack(tmp_path):
-    pdf = tmp_path / "a.pdf"
-    pdf.write_bytes(b"%PDF-1.4")
+    (tmp_path / "corpus").mkdir()
+    (tmp_path / "corpus" / "a.pdf").write_bytes(b"%PDF-1.4")
     code = textwrap.dedent(f"""
         import asyncio, sys, httpx
         from pathlib import Path
@@ -13,7 +13,7 @@ def test_core_serves_index_and_search_without_loading_any_model_stack(tmp_path):
         from groundly_server.settings import Settings
         def rag(request):
             if request.url.path == "/index":
-                return httpx.Response(200, json={{"files": [{{"relative_path": "a.pdf",
+                return httpx.Response(200, json={{"files": [{{"source": "corpus", "relative_path": "a.pdf",
                     "status": "indexed", "pages": 1, "chunks": 1, "error": None}}]}})
             return httpx.Response(200, json={{"hits": []}})
         async def main():
@@ -22,7 +22,7 @@ def test_core_serves_index_and_search_without_loading_any_model_stack(tmp_path):
             async with app.router.lifespan_context(app):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app),
                                              base_url="http://127.0.0.1:8765") as c:
-                    r = await c.post("/api/subjects/demo/index", json={{"path": {str(pdf)!r}}})
+                    r = await c.post("/api/subjects/demo/index", json={{"path": {str(tmp_path / "corpus")!r}}})
                     assert r.status_code == 200, r.text
                     r = await c.get("/api/subjects/demo/search", params={{"q": "x"}})
                     assert r.status_code == 200, r.text

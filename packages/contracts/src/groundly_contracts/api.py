@@ -10,12 +10,16 @@ class _Strict(BaseModel):
 
 
 class IndexBody(_Strict):
-    path: str
+    """With a path, link that folder (if new) and index it; without, re-index every source."""
+
+    path: str | None = None
+    name: str | None = None
 
 
 class FileOutcome(_Strict):
+    source: str
     relative_path: str
-    status: Literal["indexed", "failed", "skipped"]
+    status: Literal["indexed", "failed", "skipped", "unchanged", "missing", "returned"]
     pages: int | None
     chunks: int
     error: str | None
@@ -23,7 +27,9 @@ class FileOutcome(_Strict):
 
 class IndexResult(_Strict):
     subject: str
+    linked: str | None
     files: list[FileOutcome]
+    unavailable_sources: list[str]
 
 
 class SearchHit(_Strict):

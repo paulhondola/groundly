@@ -1,58 +1,49 @@
-"""IndexMaterials: send a file or folder's files to the RAG service and record each outcome."""
+"""Index a subject's sources: scan each folder against subject.db, send only what changed to the
+RAG service in one request, and record every outcome."""
 
 import asyncio
 import hashlib
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from groundly_contracts.api import FileOutcome, IndexResult
 from groundly_contracts.rag import RagFile, RagIndexRequest
 from mediary.cqrs import Command, command
 
-from groundly_server.modules.indexing.domain import DiskFile
+from groundly_server.modules.indexing.domain import (
+    DiskFile,
+    FileClass,
+    PlannedFile,
+    Recorded,
+    SourcePlan,
+    UnknownSource,
+    plan_source,
+)
 from groundly_server.modules.indexing.ports import RagIndexer
-from groundly_server.modules.subjects import Material, SubjectName, SubjectStore
+from groundly_server.modules.subjects import (
+    Material,
+    Source,
+    SubjectName,
+    SubjectNotFound,
+    SubjectRegistry,
+    SubjectStore,
+)
 
 
 @command
 @dataclass(frozen=True)
-class IndexMaterials(Command[IndexResult]):
+class IndexSources(Command[IndexResult]):
+    """Index the named sources of a subject, or all of them when `sources` is None."""
+
     subject: str
-    path: str
+    sources: tuple[str, ...] | None = None
 
 
 # Tooling and build output that is never course material, as v1 skipped it.
 IGNORED_DIRS = frozenset({"node_modules", "venv", "dist", "build", "__pycache__", "target"})
-
-
-def _files(root: Path) -> list[tuple[Path, str]]:
-    """(path, relative POSIX path) for a file, or for every regular, non-hidden file below a
-    folder, sorted. Hidden and IGNORED_DIRS folders are not entered and symlinks are not
-    followed."""
-    if root.is_file():
-        return [(root, root.name)]
-    if not root.is_dir():
-        raise FileNotFoundError(f"no such file or folder: {root}")
-    found: list[tuple[Path, str]] = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in IGNORED_DIRS]
-        for name in filenames:
-            path = Path(dirpath) / name
-            if name.startswith(".") or path.is_symlink() or not path.is_file():
-                continue
-            found.append((path, path.relative_to(root).as_posix()))
-    return sorted(found, key=lambda f: f[1])
-
-
-def _sha256(path: Path) -> str | OSError:
-    """The file's digest, or the error that kept it from being read."""
-    try:
-        with open(path, "rb") as f:
-            return hashlib.file_digest(f, "sha256").hexdigest()
-    except OSError as exc:
-        return exc
 
 
 @dataclass(frozen=True)
@@ -116,64 +107,144 @@ def digest(f: DiskFile) -> str:
         return hashlib.file_digest(fh, "sha256").hexdigest()
 
 
-def _failed(relative_path: str, error: str) -> FileOutcome:
+Status = Literal["indexed", "failed", "skipped", "unchanged", "missing", "returned"]
+
+
+def _outcome(
+    source: str,
+    relative_path: str,
+    status: Status,
+    pages: int | None = None,
+    chunks: int = 0,
+    error: str | None = None,
+) -> FileOutcome:
     return FileOutcome(
-        relative_path=relative_path, status="failed", pages=None, chunks=0, error=error
+        source=source,
+        relative_path=relative_path,
+        status=status,
+        pages=pages,
+        chunks=chunks,
+        error=error,
     )
 
 
-class IndexMaterialsHandler:
-    def __init__(self, store: SubjectStore, rag: RagIndexer) -> None:
+def _scan(
+    sources: list[Source], recorded: dict[str, dict[str, Recorded]]
+) -> tuple[list[SourcePlan], list[FileOutcome]]:
+    """A plan per source, and the paths the walk itself refused: symlinks, files resolving
+    outside the source and folders that could not be listed."""
+    plans: list[SourcePlan] = []
+    refused: list[FileOutcome] = []
+    for source in sources:
+        walk = walk_source(source.path)
+        known = recorded.get(source.name, {})
+        if walk is None:
+            plans.append(plan_source(source.name, None, known, digest))
+            continue
+        plans.append(plan_source(source.name, walk.files, known, digest, unlisted=walk.unlisted))
+        name = source.name
+        refused += [
+            _outcome(name, p, "skipped", error="symlink — not followed") for p in walk.symlinks
+        ]
+        refused += [
+            _outcome(name, p, "failed", error="outside the source folder — not indexed")
+            for p in walk.outside
+        ]
+        refused += [
+            _outcome(name, p, "failed", error="cannot list folder — check its permissions")
+            for p in walk.unlisted
+        ]
+    return plans, refused
+
+
+class SourceIndexer:
+    def __init__(self, registry: SubjectRegistry, store: SubjectStore, rag: RagIndexer) -> None:
+        self._registry = registry
         self._store = store
         self._rag = rag
 
-    async def handle(self, cmd: IndexMaterials) -> IndexResult:
-        subject = SubjectName.parse(cmd.subject)
+    async def run(self, subject: str, sources: list[str] | None) -> IndexResult:
+        subject = SubjectName.parse(subject)
+        if self._registry.manifest(subject) is None:
+            raise SubjectNotFound(subject)
+        linked = self._registry.sources(subject)
+        by_name = {s.name: s for s in linked}
+        for name in sources or []:
+            if name not in by_name:
+                raise UnknownSource(subject, name, list(by_name))
+        chosen = linked if sources is None else [by_name[n] for n in dict.fromkeys(sources)]
+        rows = {(m.source, m.relative_path): m for m in await self._store.materials(subject)}
+        recorded: dict[str, dict[str, Recorded]] = {}
+        for m in rows.values():
+            recorded.setdefault(m.source, {})[m.relative_path] = Recorded(
+                m.sha256, m.size, m.mtime_ns, m.status, m.available
+            )
         # Walking and hashing a course folder can take minutes: never on the event loop.
-        files = await asyncio.to_thread(_files, Path(cmd.path))
-        known = await self._store.sources(subject)
-        refused: list[FileOutcome] = []
-        accepted: list[tuple[Path, str]] = []
-        for path, rel in files:
-            other = known.get(rel)
-            if other is not None and other != str(path):
-                refused.append(
-                    _failed(
-                        rel,
-                        f"name taken — {rel} is already indexed from {other}; "
-                        "index their common parent folder instead",
+        plans, outcomes = await asyncio.to_thread(_scan, chosen, recorded)
+        planned = [f for plan in plans for f in plan.files]
+        sent: dict[tuple[str, str], PlannedFile] = {
+            (f.source, f.relative_path): f for plan in plans for f in plan.to_index()
+        }
+        now = datetime.now(UTC).isoformat()
+        saved: list[Material] = []
+        if sent:
+            response = await self._rag.index(
+                RagIndexRequest(
+                    subject=subject,
+                    files=[
+                        RagFile(source=f.source, relative_path=f.relative_path, path=str(f.path))
+                        for f in sent.values()
+                    ],
+                )
+            )
+            for o in response.files:
+                f = sent[(o.source, o.relative_path)]
+                saved.append(
+                    Material(
+                        f.source,
+                        f.relative_path,
+                        str(f.sha256),
+                        f.size,
+                        f.mtime_ns,
+                        o.status,
+                        True,
+                        o.pages,
+                        o.chunks,
+                        o.error,
+                        now,
                     )
                 )
-            else:
-                accepted.append((path, rel))
-        digests = await asyncio.to_thread(lambda: {rel: _sha256(p) for p, rel in accepted})
-        for rel, digest in digests.items():
-            if isinstance(digest, OSError):
-                refused.append(_failed(rel, f"cannot read: {digest.strerror or digest}"))
-        sent = [(p, rel) for p, rel in accepted if isinstance(digests[rel], str)]
-        response = await self._rag.index(
-            RagIndexRequest(
-                subject=subject,
-                files=[RagFile(path=str(path), relative_path=rel) for path, rel in sent],
-            )
+                outcomes.append(FileOutcome(**o.model_dump()))
+        missing: list[tuple[str, str]] = []
+        for f in planned:
+            key = (f.source, f.relative_path)
+            if f.cls is FileClass.UNREADABLE:
+                outcomes.append(_outcome(f.source, f.relative_path, "failed", error=f.error))
+            elif f.cls is FileClass.MISSING:
+                missing.append(key)
+                row = rows[key]
+                outcomes.append(_outcome(*key, "missing", row.pages, row.chunks, row.error))
+            elif f.cls in (FileClass.UNCHANGED, FileClass.RETURNED):
+                row = rows[key]
+                if (row.size, row.mtime_ns, row.available) != (f.size, f.mtime_ns, True):
+                    saved.append(replace(row, size=f.size, mtime_ns=f.mtime_ns, available=True))
+                status: Status = "unchanged" if f.cls is FileClass.UNCHANGED else "returned"
+                outcomes.append(_outcome(*key, status, row.pages, row.chunks, row.error))
+        if saved:
+            await self._store.save(subject, saved)
+        await self._store.set_available(subject, missing, False)
+        return IndexResult(
+            subject=subject,
+            linked=None,
+            files=sorted(outcomes, key=lambda o: (o.source, o.relative_path)),
+            unavailable_sources=[p.source for p in plans if not p.available],
         )
-        sources = {rel: str(path) for path, rel in sent}
-        now = datetime.now(UTC).isoformat()
-        await self._store.save_materials(
-            subject,
-            [
-                Material(
-                    o.relative_path,
-                    str(digests[o.relative_path]),
-                    o.status,
-                    o.pages,
-                    o.chunks,
-                    o.error,
-                    now,
-                    sources[o.relative_path],
-                )
-                for o in response.files
-            ],
-        )
-        outcomes = [FileOutcome(**o.model_dump()) for o in response.files] + refused
-        return IndexResult(subject=subject, files=sorted(outcomes, key=lambda o: o.relative_path))
+
+
+class IndexSourcesHandler:
+    def __init__(self, indexer: SourceIndexer) -> None:
+        self._indexer = indexer
+
+    async def handle(self, cmd: IndexSources) -> IndexResult:
+        sources = None if cmd.sources is None else list(cmd.sources)
+        return await self._indexer.run(cmd.subject, sources)

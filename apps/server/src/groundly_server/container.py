@@ -6,7 +6,12 @@ from mediary.ext.dishka import MediaryProvider
 
 from groundly_server.infra.mediation import build_mediator
 from groundly_server.infra.rag import HttpRag
-from groundly_server.modules.indexing import IndexMaterials, IndexMaterialsHandler, RagIndexer
+from groundly_server.modules.indexing import (
+    IndexSources,
+    IndexSourcesHandler,
+    RagIndexer,
+    SourceIndexer,
+)
 from groundly_server.modules.retrieval import (
     GetStatus,
     GetStatusHandler,
@@ -14,8 +19,13 @@ from groundly_server.modules.retrieval import (
     Search,
     SearchHandler,
 )
-from groundly_server.modules.subjects import SubjectStore
-from groundly_server.modules.subjects.adapters import SqlSubjectStore
+from groundly_server.modules.subjects import (
+    LinkSource,
+    LinkSourceHandler,
+    SubjectRegistry,
+    SubjectStore,
+)
+from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.settings import Settings
 
 
@@ -33,13 +43,20 @@ class CoreProvider(Provider):
     def subject_store(self) -> SubjectStore:
         return SqlSubjectStore(self._settings.home)
 
+    @provide
+    def subject_registry(self) -> SubjectRegistry:
+        return FileRegistry(self._settings.home)
+
+    source_indexer = provide(SourceIndexer)
+
     @provide(provides=AnyOf[HttpRag, RagIndexer, RagSearcher])
     def rag(self) -> HttpRag:
         return self._rag
 
 
 def _register(m: Mediator) -> None:
-    m.register(IndexMaterials, IndexMaterialsHandler)
+    m.register(LinkSource, LinkSourceHandler)
+    m.register(IndexSources, IndexSourcesHandler)
     m.register(Search, SearchHandler)
     m.register(GetStatus, GetStatusHandler)
 

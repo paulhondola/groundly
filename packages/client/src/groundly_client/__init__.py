@@ -60,8 +60,10 @@ class Client:
             raise GroundlyError(str(detail))
         return model.model_validate_json(r.content)
 
-    def index(self, subject: str, path: Path) -> IndexResult:
-        body = IndexBody(path=str(path.resolve())).model_dump()
+    def index(self, subject: str, path: Path | None = None, name: str | None = None) -> IndexResult:
+        """Link `path` (if new) and index it, or re-index every source when it is None."""
+        folder = str(path.resolve()) if path is not None else None
+        body = IndexBody(path=folder, name=name).model_dump()
         return self._call(
             IndexResult, "POST", f"/api/subjects/{subject}/index", json=body, timeout=None
         )

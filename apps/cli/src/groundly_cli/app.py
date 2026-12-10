@@ -5,6 +5,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Annotated
 
@@ -89,18 +90,37 @@ def stop() -> None:
 
 
 @app.command()
-def index(subject: str, path: Path) -> None:
-    """Index a file or folder into SUBJECT."""
+def index(
+    subject: str,
+    folder: Annotated[Path | None, typer.Argument()] = None,
+    name: Annotated[str | None, typer.Option("--name", help="Source name for a new folder")] = None,
+    verbose: Annotated[bool, typer.Option("-v", "--verbose", help="Also list unchanged")] = False,
+) -> None:
+    """Link FOLDER to SUBJECT (if new) and index it; without FOLDER, re-index every source."""
+    if name is not None and folder is None:
+        raise _fail("--name names a new folder — pass the FOLDER to link too")
     try:
-        result = Client().index(subject, path)
+        result = Client().index(subject, folder, name)
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
+    if result.linked is not None and folder is not None:
+        typer.echo(f"linked {result.linked} → {folder.resolve()}")
+    for source in result.unavailable_sources:
+        typer.echo(f"source {source} is unavailable — its folder is missing; its files are kept")
     for f in result.files:
+        path = f"{f.source}/{f.relative_path}"
+        if f.status == "unchanged" and not verbose:
+            continue
         if f.status == "indexed":
-            typer.echo(f"indexed  {f.relative_path}  ({f.pages} pages, {f.chunks} chunks)")
+            typer.echo(f"indexed  {path}  ({f.pages} pages, {f.chunks} chunks)")
         else:
-            typer.echo(f"{f.status:<8} {f.relative_path}  — {f.error}")
-    if any(f.status == "failed" for f in result.files):
+            typer.echo(f"{f.status:<8} {path}" + (f"  — {f.error}" if f.error else ""))
+    count = Counter(f.status for f in result.files)
+    typer.echo(
+        f"{count['indexed']} indexed, {count['unchanged']} unchanged, "
+        f"{count['missing']} missing, {count['failed']} failed"
+    )
+    if count["failed"]:
         raise typer.Exit(1)
 
 

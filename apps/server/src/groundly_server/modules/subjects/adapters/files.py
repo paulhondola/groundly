@@ -110,9 +110,9 @@ class FileRegistry:
         )
         _atomic_write(folder / "sources.toml", text)
 
-    def leftover(self, subject: str) -> bool:
+    def leftover(self, subject: str) -> Path | None:
         folder = self._folder(subject)
-        return folder.is_dir() and not (folder / "manifest.json").is_file()
+        return folder if folder.is_dir() and not (folder / "manifest.json").is_file() else None
 
     def remove(self, subject: str) -> None:
         folder = self._folder(subject)

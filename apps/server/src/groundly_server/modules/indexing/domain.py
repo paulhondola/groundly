@@ -7,6 +7,12 @@ from enum import StrEnum
 from pathlib import Path
 
 
+class UnknownSource(LookupError):
+    def __init__(self, subject: str, name: str, known: Sequence[str]) -> None:
+        listed = ", ".join(known) if known else "none yet"
+        super().__init__(f"no source named {name} in {subject} — its sources: {listed}")
+
+
 @dataclass(frozen=True)
 class DiskFile:
     relative_path: str

@@ -30,7 +30,11 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Index */
+    /**
+     * Index
+     * @description With a path: link the folder if it is new, then index that source only. Without: re-index
+     *     every source of the subject.
+     */
     post: operations["index_api_subjects__subject__index_post"];
     delete?: never;
     options?: never;
@@ -69,28 +73,39 @@ export interface components {
       pages: number | null;
       /** Relative Path */
       relative_path: string;
+      /** Source */
+      source: string;
       /**
        * Status
        * @enum {string}
        */
-      status: "indexed" | "failed" | "skipped";
+      status: "indexed" | "failed" | "skipped" | "unchanged" | "missing" | "returned";
     };
     /** HTTPValidationError */
     HTTPValidationError: {
       /** Detail */
       detail?: components["schemas"]["ValidationError"][];
     };
-    /** IndexBody */
+    /**
+     * IndexBody
+     * @description With a path, link that folder (if new) and index it; without, re-index every source.
+     */
     IndexBody: {
+      /** Name */
+      name?: string | null;
       /** Path */
-      path: string;
+      path?: string | null;
     };
     /** IndexResult */
     IndexResult: {
       /** Files */
       files: components["schemas"]["FileOutcome"][];
+      /** Linked */
+      linked: string | null;
       /** Subject */
       subject: string;
+      /** Unavailable Sources */
+      unavailable_sources: string[];
     };
     /** SearchHit */
     SearchHit: {

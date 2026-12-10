@@ -1,13 +1,16 @@
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
+from groundly_cli import app as cli
 from groundly_cli.app import app
+from groundly_contracts.api import FileOutcome, IndexResult
 from groundly_contracts.runtime import NOT_RUNNING, start_path
 from typer.testing import CliRunner
 
 from tests.cli.conftest import free_port
 
-PDF = Path(__file__).parents[1] / "fixtures/corpus/Lectures/01-processes.pdf"
+CORPUS = Path(__file__).parents[1] / "fixtures/corpus"
 
 
 def test_every_verb_names_the_missing_server(tmp_path, monkeypatch):
@@ -17,14 +20,58 @@ def test_every_verb_names_the_missing_server(tmp_path, monkeypatch):
         assert r.exit_code == 1 and NOT_RUNNING in r.output, argv
 
 
+def _outcome(path, status, error=None):
+    return FileOutcome(
+        source="corpus", relative_path=path, status=status, pages=2, chunks=5, error=error
+    )
+
+
+class FakeClient:
+    calls: ClassVar[list] = []
+    result = IndexResult(
+        subject="os",
+        linked="corpus",
+        files=[
+            _outcome("a.md", "unchanged"),
+            _outcome("b.md", "indexed"),
+            _outcome("c.md", "missing"),
+            _outcome("d.md", "failed", "cannot read: denied"),
+        ],
+        unavailable_sources=[],
+    )
+
+    def index(self, subject, path=None, name=None):
+        self.calls.append((subject, path, name))
+        return self.result
+
+
+def test_index_links_prints_outcomes_and_a_summary(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "Client", FakeClient)
+    r = CliRunner().invoke(app, ["index", "os", str(tmp_path), "--name", "corpus"])
+    assert FakeClient.calls[-1] == ("os", tmp_path, "corpus")
+    assert r.exit_code == 1  # a file failed
+    lines = r.output.splitlines()
+    assert lines[0] == f"linked corpus → {tmp_path.resolve()}"
+    assert "indexed  corpus/b.md  (2 pages, 5 chunks)" in lines
+    assert "missing  corpus/c.md" in lines
+    assert "failed   corpus/d.md  — cannot read: denied" in lines
+    assert not any("a.md" in line for line in lines)
+    assert lines[-1] == "1 indexed, 1 unchanged, 1 missing, 1 failed"
+    r = CliRunner().invoke(app, ["index", "os", "-v"])
+    assert FakeClient.calls[-1] == ("os", None, None)
+    assert "unchanged corpus/a.md" in r.output.splitlines()
+    r = CliRunner().invoke(app, ["index", "os", "--name", "labs"])
+    assert r.exit_code == 1 and "pass the FOLDER" in r.output
+
+
 @pytest.mark.slow
 def test_index_and_search_print_files_and_cited_hits(core_url):
-    r = CliRunner().invoke(app, ["index", "demo", str(PDF)])
+    r = CliRunner().invoke(app, ["index", "demo", str(CORPUS)])
     assert r.exit_code == 0, r.output
-    assert "indexed  01-processes.pdf  (3 pages," in r.output
+    assert "indexed  corpus/Lectures/01-processes.pdf  (3 pages," in r.output
     r = CliRunner().invoke(app, ["search", "demo", "circular wait deadlock conditions"])
     assert r.exit_code == 0, r.output
-    assert "groundly://demo/01-processes.pdf#page=3" in r.output.splitlines()[0]
+    assert "groundly://demo/corpus/Lectures/01-processes.pdf#page=3" in r.output.splitlines()[0]
 
 
 @pytest.mark.slow

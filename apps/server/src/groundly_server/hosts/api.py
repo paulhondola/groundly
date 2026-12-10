@@ -8,16 +8,33 @@ from fastapi.responses import JSONResponse
 from groundly_contracts.api import IndexBody, IndexResult, SearchResult, Status
 from mediary import Mediator
 
-from groundly_server.modules.indexing import IndexMaterials
+from groundly_server.modules.indexing import IndexSources, UnknownSource
 from groundly_server.modules.retrieval import GetStatus, RagFailed, RagUnavailable, Search
-from groundly_server.modules.subjects import InvalidSubjectName, StoreTooNew, SubjectNotFound
+from groundly_server.modules.subjects import (
+    InvalidSourceName,
+    InvalidSubjectName,
+    LeftoverSubjectData,
+    LinkSource,
+    NotAFolder,
+    SourceNameTaken,
+    SourceNested,
+    SourcesFileInvalid,
+    StoreTooNew,
+    SubjectNotFound,
+)
 
 router = APIRouter(prefix="/api", route_class=DishkaRoute)
 
 
 @router.post("/subjects/{subject}/index")
 async def index(subject: str, body: IndexBody, mediator: FromDishka[Mediator]) -> IndexResult:
-    return await mediator.send(IndexMaterials(subject, body.path))
+    """With a path: link the folder if it is new, then index that source only. Without: re-index
+    every source of the subject."""
+    if body.path is None:
+        return await mediator.send(IndexSources(subject))
+    link = await mediator.send(LinkSource(subject, body.path, body.name))
+    result = await mediator.send(IndexSources(subject, (link.source,)))
+    return result.model_copy(update={"linked": link.source if link.created else None})
 
 
 @router.get("/subjects/{subject}/search")
@@ -48,7 +65,14 @@ async def no_such_route(rest: str) -> JSONResponse:
 
 _STATUS: dict[type[Exception], int] = {
     InvalidSubjectName: 422,
+    InvalidSourceName: 422,
+    SourceNameTaken: 422,
+    SourceNested: 422,
+    NotAFolder: 422,
+    LeftoverSubjectData: 409,
+    SourcesFileInvalid: 409,
     SubjectNotFound: 404,
+    UnknownSource: 404,
     FileNotFoundError: 404,
     RagUnavailable: 503,
     RagFailed: 502,

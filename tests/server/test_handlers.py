@@ -1,22 +1,45 @@
+import os
+import re
+
 import pytest
 from groundly_contracts.rag import RagFileOutcome, RagHit, RagIndexResponse, RagSearchResponse
-from groundly_server.modules.indexing import IndexMaterials, IndexMaterialsHandler
+from groundly_server.modules.indexing import (
+    IndexSources,
+    IndexSourcesHandler,
+    SourceIndexer,
+    UnknownSource,
+)
 from groundly_server.modules.retrieval import Search, SearchHandler, citation_uri
-from groundly_server.modules.subjects import InvalidSubjectName, SubjectNotFound
+from groundly_server.modules.subjects import (
+    InvalidSubjectName,
+    LeftoverSubjectData,
+    LinkResult,
+    LinkSource,
+    LinkSourceHandler,
+    NotAFolder,
+    SubjectNotFound,
+)
+from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 
 from tests.server.fakes import InMemorySubjectStore
 
 
 class FakeRag:
-    def __init__(self):
+    def __init__(self, fail=()):
         self.requests = []
+        self.fail = set(fail)
 
     async def index(self, request):
         self.requests.append(request)
         return RagIndexResponse(
             files=[
                 RagFileOutcome(
-                    relative_path=f.relative_path, status="indexed", pages=3, chunks=4, error=None
+                    source=f.source,
+                    relative_path=f.relative_path,
+                    status="failed" if f.relative_path in self.fail else "indexed",
+                    pages=3,
+                    chunks=4,
+                    error="broken" if f.relative_path in self.fail else None,
                 )
                 for f in request.files
             ]
@@ -29,6 +52,7 @@ class FakeRag:
         return RagSearchResponse(
             hits=[
                 RagHit(
+                    source="corpus",
                     relative_path="Lectures/01 processes.pdf",
                     page=3,
                     heading_path="1.2 Deadlock",
@@ -39,24 +63,172 @@ class FakeRag:
         )
 
 
-async def test_index_sends_sorted_relative_paths_and_skips_hidden_files(tmp_path):
-    (tmp_path / "b").mkdir()
-    (tmp_path / "b" / "2.pdf").write_bytes(b"x")
-    (tmp_path / "1.md").write_text("x")
-    (tmp_path / ".hidden").write_text("x")
-    (tmp_path / ".git").mkdir()
-    (tmp_path / ".git" / "c").write_text("x")
-    rag, store = FakeRag(), InMemorySubjectStore()
-    result = await IndexMaterialsHandler(store, rag).handle(IndexMaterials("demo", str(tmp_path)))
-    assert [f.relative_path for f in rag.requests[0].files] == ["1.md", "b/2.pdf"]
-    assert [m.relative_path for m in store.materials["demo"]] == ["1.md", "b/2.pdf"]
-    assert result.files[0].status == "indexed"
+class World:
+    def __init__(self, tmp_path, rag=None, store=None):
+        self.registry = FileRegistry(tmp_path / "home")
+        self.store = store or InMemorySubjectStore()
+        self.rag = rag or FakeRag()
+
+    async def link(self, subject, folder, name=None) -> LinkResult:
+        return await LinkSourceHandler(self.registry).handle(LinkSource(subject, str(folder), name))
+
+    async def index(self, subject, sources=None):
+        indexer = SourceIndexer(self.registry, self.store, self.rag)
+        return await IndexSourcesHandler(indexer).handle(IndexSources(subject, sources))
+
+    async def link_and_index(self, subject, folder, name=None):
+        link = await self.link(subject, folder, name)
+        return await self.index(subject, (link.source,))
 
 
-async def test_search_builds_the_citation_from_the_relative_path():
-    store = InMemorySubjectStore()
-    store.materials["demo"] = []
-    result = await SearchHandler(store, FakeRag()).handle(Search("demo", "deadlock"))
+def _statuses(result):
+    return {f.relative_path: f.status for f in result.files}
+
+
+async def test_reindex_sends_only_new_modified_and_failed_files(tmp_path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    for name in ("a.md", "b.md", "c.md"):
+        (corpus / name).write_text(name)
+    w = World(tmp_path, FakeRag(fail={"c.md"}))
+    first = await w.link_and_index("os", corpus)
+    assert _statuses(first) == {"a.md": "indexed", "b.md": "indexed", "c.md": "failed"}
+    w.rag.fail.clear()
+    (corpus / "b.md").write_text("b, edited")
+    os.utime(corpus / "b.md", ns=(1, 1))
+    result = await w.index("os")
+    assert [f.relative_path for f in w.rag.requests[1].files] == ["b.md", "c.md"]
+    assert _statuses(result) == {"a.md": "unchanged", "b.md": "indexed", "c.md": "indexed"}
+    assert {f.source for f in result.files} == {"corpus"}
+    assert w.store.rows["os"][("corpus", "b.md")].mtime_ns == 1
+
+
+@pytest.mark.parametrize("sql", [False, True], ids=["memory", "sql"])
+async def test_a_deleted_file_is_missing_and_kept_then_returns(tmp_path, sql):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "a.md").write_text("a")
+    (corpus / "b.md").write_text("b")
+    w = World(tmp_path, store=SqlSubjectStore(tmp_path / "home") if sql else None)
+
+    async def b_available():
+        rows = {m.relative_path: m for m in await w.store.materials("os")}
+        return rows["b.md"].available
+
+    await w.link_and_index("os", corpus)
+    (corpus / "b.md").unlink()
+    result = await w.index("os")
+    assert _statuses(result) == {"a.md": "unchanged", "b.md": "missing"}
+    assert await b_available() is False
+    assert len(w.rag.requests) == 1  # nothing new to send
+    (corpus / "b.md").write_text("b")
+    result = await w.index("os")
+    assert _statuses(result)["b.md"] == "returned"
+    assert await b_available() is True
+    assert len(w.rag.requests) == 1
+    assert _statuses(await w.index("os", ("corpus", "corpus")))["b.md"] == "unchanged"
+
+
+async def test_a_file_path_is_refused_with_its_folder_named(tmp_path):
+    (tmp_path / "x.md").write_text("x")
+    w = World(tmp_path)
+    with pytest.raises(NotAFolder, match=re.escape(f"groundly index os {tmp_path}")):
+        await w.link("os", tmp_path / "x.md")
+    assert not (tmp_path / "home" / "subjects" / "os").exists()
+
+
+async def test_linking_the_same_folder_through_a_symlink_reuses_the_source(tmp_path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (tmp_path / "alias").symlink_to(corpus)
+    w = World(tmp_path)
+    assert await w.link("os", corpus) == LinkResult("corpus", created=True)
+    assert await w.link("os", tmp_path / "alias", name="other") == LinkResult(
+        "corpus", created=False
+    )
+    assert [s.name for s in w.registry.sources("os")] == ["corpus"]
+
+
+async def test_two_sources_with_a_readme_each_are_both_indexed(tmp_path):
+    w = World(tmp_path)
+    for lab in ("lab1", "lab2"):
+        (tmp_path / lab).mkdir()
+        (tmp_path / lab / "README.md").write_text(lab)
+        await w.link("os", tmp_path / lab)
+    result = await w.index("os")
+    assert [(f.source, f.relative_path, f.status) for f in result.files] == [
+        ("lab1", "README.md", "indexed"),
+        ("lab2", "README.md", "indexed"),
+    ]
+    assert set(w.store.rows["os"]) == {("lab1", "README.md"), ("lab2", "README.md")}
+
+
+async def test_leftover_phase_1_data_is_refused(tmp_path):
+    (tmp_path / "home" / "subjects" / "os").mkdir(parents=True)
+    (tmp_path / "home" / "subjects" / "os" / "subject.db").write_bytes(b"")
+    (tmp_path / "corpus").mkdir()
+    with pytest.raises(LeftoverSubjectData, match=re.escape(str(tmp_path / "home"))):
+        await World(tmp_path).link("os", tmp_path / "corpus")
+
+
+async def test_an_unknown_source_names_the_subjects_sources(tmp_path):
+    (tmp_path / "corpus").mkdir()
+    w = World(tmp_path)
+    await w.link("os", tmp_path / "corpus")
+    with pytest.raises(UnknownSource, match="no source named labs in os — its sources: corpus"):
+        await w.index("os", ("labs",))
+
+
+async def test_indexing_a_subject_without_a_manifest_names_how_to_create_it(tmp_path):
+    with pytest.raises(SubjectNotFound, match="groundly index os <folder>"):
+        await World(tmp_path).index("os")
+
+
+async def test_an_unplugged_source_is_unavailable_and_nothing_goes_missing(tmp_path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "a.md").write_text("a")
+    w = World(tmp_path)
+    await w.link_and_index("os", corpus)
+    corpus.rename(tmp_path / "unplugged")
+    result = await w.index("os")
+    assert result.unavailable_sources == ["corpus"] and result.files == []
+    assert w.store.rows["os"][("corpus", "a.md")].available is True
+
+
+async def test_symlinks_unreadable_files_and_unlisted_folders_are_reported(tmp_path):
+    corpus = tmp_path / "corpus"
+    (corpus / "locked").mkdir(parents=True)
+    (corpus / "ok.md").write_text("ok")
+    (corpus / "secret.md").write_text("s")
+    (corpus / "link.md").symlink_to(corpus / "ok.md")
+    w = World(tmp_path)
+    (corpus / "secret.md").chmod(0)
+    (corpus / "locked").chmod(0)
+    try:
+        result = await w.link_and_index("os", corpus)
+    finally:
+        (corpus / "secret.md").chmod(0o600)
+        (corpus / "locked").chmod(0o700)
+    by_path = {f.relative_path: f for f in result.files}
+    assert (by_path["link.md"].status, by_path["link.md"].error) == (
+        "skipped",
+        "symlink — not followed",
+    )
+    assert (by_path["locked"].status, by_path["locked"].error) == (
+        "failed",
+        "cannot list folder — check its permissions",
+    )
+    assert by_path["secret.md"].status == "failed"
+    assert by_path["secret.md"].error.startswith("cannot read:")
+    assert [f.relative_path for f in w.rag.requests[0].files] == ["ok.md"]
+
+
+async def test_search_builds_the_citation_from_the_relative_path(tmp_path):
+    w = World(tmp_path)
+    (tmp_path / "corpus").mkdir()
+    await w.link("demo", tmp_path / "corpus")
+    result = await SearchHandler(w.registry, w.store, FakeRag()).handle(Search("demo", "deadlock"))
     assert result.hits[0].uri == "groundly://demo/Lectures/01%20processes.pdf#page=3"
 
 
@@ -65,11 +237,16 @@ def test_citation_omits_the_fragment_without_a_page():
 
 
 @pytest.mark.parametrize("name", ["../x", "a/b", "", "-x", "x\n"])
-async def test_bad_subject_names_are_refused_before_any_io(name):
+async def test_bad_subject_names_are_refused_before_any_io(name, tmp_path):
+    w = World(tmp_path)
     with pytest.raises(InvalidSubjectName):
-        await SearchHandler(InMemorySubjectStore(), FakeRag()).handle(Search(name, "q"))
+        await SearchHandler(w.registry, w.store, FakeRag()).handle(Search(name, "q"))
+    with pytest.raises(InvalidSubjectName):
+        await w.link(name, tmp_path)
+    assert not (tmp_path / "home").exists()
 
 
-async def test_search_of_an_unknown_subject_names_how_to_create_it():
+async def test_search_of_an_unknown_subject_names_how_to_create_it(tmp_path):
+    w = World(tmp_path)
     with pytest.raises(SubjectNotFound, match="index it first: groundly index demo <folder>"):
-        await SearchHandler(InMemorySubjectStore(), FakeRag()).handle(Search("demo", "q"))
+        await SearchHandler(w.registry, w.store, FakeRag()).handle(Search("demo", "q"))

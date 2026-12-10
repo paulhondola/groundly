@@ -34,17 +34,25 @@
             "title": "Relative Path",
             "type": "string"
           },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
           "status": {
             "enum": [
               "indexed",
               "failed",
-              "skipped"
+              "skipped",
+              "unchanged",
+              "missing",
+              "returned"
             ],
             "title": "Status",
             "type": "string"
           }
         },
         "required": [
+          "source",
           "relative_path",
           "status",
           "pages",
@@ -69,15 +77,31 @@
       },
       "IndexBody": {
         "additionalProperties": false,
+        "description": "With a path, link that folder (if new) and index it; without, re-index every source.",
         "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
           "path": {
-            "title": "Path",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
           }
         },
-        "required": [
-          "path"
-        ],
         "title": "IndexBody",
         "type": "object"
       },
@@ -91,14 +115,34 @@
             "title": "Files",
             "type": "array"
           },
+          "linked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked"
+          },
           "subject": {
             "title": "Subject",
             "type": "string"
+          },
+          "unavailable_sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unavailable Sources",
+            "type": "array"
           }
         },
         "required": [
           "subject",
-          "files"
+          "linked",
+          "files",
+          "unavailable_sources"
         ],
         "title": "IndexResult",
         "type": "object"
@@ -274,6 +318,7 @@
     },
     "/api/subjects/{subject}/index": {
       "post": {
+        "description": "With a path: link the folder if it is new, then index that source only. Without: re-index\nevery source of the subject.",
         "operationId": "index_api_subjects__subject__index_post",
         "parameters": [
           {

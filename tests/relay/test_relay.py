@@ -1,3 +1,4 @@
+import shutil
 from pathlib import Path
 
 import pytest
@@ -7,12 +8,19 @@ from fastmcp.exceptions import ToolError
 from groundly_mcp import build_relay
 
 QUERY = "circular wait deadlock conditions"
+PDF = Path(__file__).parents[1] / "fixtures/corpus/Lectures/01-processes.pdf"
 
 
-async def test_the_relay_returns_the_servers_hits(core):
+def lectures(tmp_path: Path) -> str:
+    """A linked folder holding only the lecture PDF."""
+    (tmp_path / "lectures").mkdir()
+    shutil.copy(PDF, tmp_path / "lectures")
+    return str(tmp_path / "lectures")
+
+
+async def test_the_relay_returns_the_servers_hits(core, tmp_path):
     app, client = core
-    pdf = Path(__file__).parents[1] / "fixtures/corpus/Lectures/01-processes.pdf"
-    await client.post("/api/subjects/demo/index", json={"path": str(pdf)})
+    await client.post("/api/subjects/demo/index", json={"path": lectures(tmp_path)})
     direct = (await client.get("/api/subjects/demo/search", params={"q": QUERY})).json()["hits"]
     async with Client(build_relay(lambda: FastMCPTransport(app.state.mcp))) as relay:
         result = await relay.call_tool("search", {"subject": "demo", "query": QUERY})
@@ -40,10 +48,9 @@ async def test_offline_search_has_the_servers_parameters(core):
     assert on["search"]["properties"].keys() == off["search"]["properties"].keys()
 
 
-async def test_a_server_started_after_the_relay_is_found(core):
+async def test_a_server_started_after_the_relay_is_found(core, tmp_path):
     app, client = core
-    pdf = Path(__file__).parents[1] / "fixtures/corpus/Lectures/01-processes.pdf"
-    await client.post("/api/subjects/demo/index", json={"path": str(pdf)})
+    await client.post("/api/subjects/demo/index", json={"path": lectures(tmp_path)})
     target = None
     async with Client(build_relay(lambda: target)) as relay:
         with pytest.raises(ToolError, match="isn't running"):

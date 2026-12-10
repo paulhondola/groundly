@@ -8,7 +8,7 @@ from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
 
 pytestmark = pytest.mark.slow
-PDF = "tests/fixtures/corpus/Lectures/01-processes.pdf"
+LECTURES = "tests/fixtures/corpus/Lectures"
 QUERY = "circular wait deadlock conditions"
 
 
@@ -31,7 +31,7 @@ def started(tmp_path_factory):
 
 def test_1_cli_index_then_search_cites_page_3(started):
     _home, _env, groundly = started
-    indexed = groundly("index", "demo", PDF)
+    indexed = groundly("index", "demo", LECTURES)
     assert indexed.returncode == 0, indexed.stdout + indexed.stderr
     out = groundly("search", "demo", QUERY).stdout
     assert out.splitlines()[0].startswith("1. groundly://demo/01-processes.pdf#page=3")

@@ -1,3 +1,8 @@
+from groundly_server.modules.subjects.application import (
+    LinkResult,
+    LinkSource,
+    LinkSourceHandler,
+)
 from groundly_server.modules.subjects.domain import (
     InvalidSourceName,
     InvalidSubjectName,
@@ -21,6 +26,9 @@ __all__ = [
     "InvalidSourceName",
     "InvalidSubjectName",
     "LeftoverSubjectData",
+    "LinkResult",
+    "LinkSource",
+    "LinkSourceHandler",
     "Manifest",
     "Material",
     "NotAFolder",

@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Protocol
 
 from groundly_server.modules.subjects.domain import (
@@ -41,8 +42,8 @@ class SubjectRegistry(Protocol):
 
     def write_sources(self, subject: str, sources: list[Source]) -> None: ...
 
-    def leftover(self, subject: str) -> bool:
-        """A subject folder exists but holds no manifest."""
+    def leftover(self, subject: str) -> Path | None:
+        """The subject's folder when it exists but holds no manifest."""
         ...
 
     def remove(self, subject: str) -> None: ...
