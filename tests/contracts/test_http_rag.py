@@ -29,11 +29,13 @@ async def test_the_adapter_round_trips_against_the_rag_app(tmp_path):
         )
     )
     out = await rag.index(
-        RagIndexRequest(subject="s", files=[RagFile(path=str(pdf), relative_path="m.pdf")])
+        RagIndexRequest(
+            subject="s", files=[RagFile(source="src", path=str(pdf), relative_path="m.pdf")]
+        )
     )
     assert out.files[0].status == "indexed"
     hits = (await rag.search(RagSearchRequest(subject="s", query="page fault not resident"))).hits
-    assert (hits[0].relative_path, hits[0].page) == ("m.pdf", 1)
+    assert (hits[0].source, hits[0].relative_path, hits[0].page) == ("src", "m.pdf", 1)
     assert await rag.health()
 
 

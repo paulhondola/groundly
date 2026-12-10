@@ -23,12 +23,13 @@ class IndexTooNew(RuntimeError):
 _DDL = (
     """CREATE TABLE IF NOT EXISTS chunks(
         id INTEGER PRIMARY KEY,
+        source TEXT NOT NULL,
         relative_path TEXT NOT NULL,
         page INTEGER,
         heading_path TEXT,
         text TEXT NOT NULL,
         token_count INTEGER NOT NULL)""",
-    "CREATE INDEX IF NOT EXISTS chunks_relative_path ON chunks(relative_path)",
+    "CREATE INDEX IF NOT EXISTS chunks_source_path ON chunks(source, relative_path)",
     f"""CREATE VIRTUAL TABLE IF NOT EXISTS vectors USING vec0(
         chunk_id INTEGER PRIMARY KEY,
         embedding float[{EMBEDDING_DIM}] distance_metric=cosine)""",
@@ -73,7 +74,7 @@ class IndexStore:
             )
 
     def replace_file(
-        self, relative_path: str, chunks: list[ChunkData], vectors: Sequence[Any]
+        self, source: str, relative_path: str, chunks: list[ChunkData], vectors: Sequence[Any]
     ) -> None:
         """Swap one file's chunks and vectors in a single transaction; no chunks removes the file."""
         if len(chunks) != len(vectors):
@@ -82,16 +83,26 @@ class IndexStore:
             ids = [
                 r[0]
                 for r in self._conn.execute(
-                    "SELECT id FROM chunks WHERE relative_path = ?", (relative_path,)
+                    "SELECT id FROM chunks WHERE source = ? AND relative_path = ?",
+                    (source, relative_path),
                 )
             ]
             self._conn.executemany("DELETE FROM vectors WHERE chunk_id = ?", [(i,) for i in ids])
-            self._conn.execute("DELETE FROM chunks WHERE relative_path = ?", (relative_path,))
+            self._conn.execute(
+                "DELETE FROM chunks WHERE source = ? AND relative_path = ?", (source, relative_path)
+            )
             for chunk, vec in zip(chunks, vectors, strict=True):
                 cur = self._conn.execute(
-                    "INSERT INTO chunks(relative_path, page, heading_path, text, token_count) "
-                    "VALUES (?,?,?,?,?)",
-                    (relative_path, chunk.page, chunk.heading_path, chunk.text, chunk.token_count),
+                    "INSERT INTO chunks(source, relative_path, page, heading_path, text, token_count) "
+                    "VALUES (?,?,?,?,?,?)",
+                    (
+                        source,
+                        relative_path,
+                        chunk.page,
+                        chunk.heading_path,
+                        chunk.text,
+                        chunk.token_count,
+                    ),
                 )
                 self._conn.execute(
                     "INSERT INTO vectors(chunk_id, embedding) VALUES (?,?)",
@@ -100,7 +111,7 @@ class IndexStore:
 
     def search(self, vector: list[float], k: int) -> list[RagHit]:
         rows = self._conn.execute(
-            """SELECT c.relative_path, c.page, c.heading_path, c.text, v.distance
+            """SELECT c.source, c.relative_path, c.page, c.heading_path, c.text, v.distance
                FROM (SELECT chunk_id, distance FROM vectors
                      WHERE embedding MATCH ? AND k = ?) v
                JOIN chunks c ON c.id = v.chunk_id
@@ -108,8 +119,8 @@ class IndexStore:
             (sqlite_vec.serialize_float32(vector), k),
         ).fetchall()
         return [
-            RagHit(relative_path=p, page=pg, heading_path=h, text=t, score=1.0 - d)
-            for p, pg, h, t, d in rows
+            RagHit(source=s, relative_path=p, page=pg, heading_path=h, text=t, score=1.0 - d)
+            for s, p, pg, h, t, d in rows
         ]
 
     def close(self) -> None:

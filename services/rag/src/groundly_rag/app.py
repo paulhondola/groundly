@@ -4,12 +4,15 @@ Reached only by Core, over loopback, with the bearer token Core generated at spa
 import contextlib
 import hmac
 import re
+import shutil
+import threading
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from groundly_contracts.rag import (
+    RagDropResponse,
     RagFileOutcome,
     RagIndexRequest,
     RagIndexResponse,
@@ -67,32 +70,57 @@ def create_app(
     emb: Embedder = embedder or BgeM3Dense()
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, telemetry=FASTAPI_TELEMETRY_OFF)
 
+    # Subjects with an /index call running; a drop must not delete files under it.
+    in_flight: dict[str, int] = {}
+    in_flight_lock = threading.Lock()
+
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
     def _index(req: RagIndexRequest) -> RagIndexResponse:
-        store = _open(_index_path(home, req.subject, req.representation))
+        path = _index_path(home, req.subject, req.representation)
+        with in_flight_lock:
+            in_flight[req.subject] = in_flight.get(req.subject, 0) + 1
+        try:
+            return _index_locked(req, path)
+        finally:
+            with in_flight_lock:
+                in_flight[req.subject] -= 1
+                if not in_flight[req.subject]:
+                    del in_flight[req.subject]
+
+    def _index_locked(req: RagIndexRequest, path: Path) -> RagIndexResponse:
+        store = _open(path)
         outcomes: list[RagFileOutcome] = []
         try:
             with SubprocessExtractor(argv=extractor_argv) as extractor:
                 for f in req.files:
-                    outcomes.append(_index_one(f.path, f.relative_path, extractor, store))
+                    outcomes.append(_index_one(f.source, f.path, f.relative_path, extractor, store))
         finally:
             store.close()
         return RagIndexResponse(files=outcomes)
 
     def _index_one(
-        path: str, relative_path: str, extractor: SubprocessExtractor, store: IndexStore
+        source: str,
+        path: str,
+        relative_path: str,
+        extractor: SubprocessExtractor,
+        store: IndexStore,
     ) -> RagFileOutcome:
         def outcome(status, pages=None, chunks=0, error=None) -> RagFileOutcome:
             if status != "indexed":
                 # The file's earlier chunks no longer match it: they stop being citable.
                 # best effort: the outcome still names the cause
                 with contextlib.suppress(Exception):
-                    store.replace_file(relative_path, [], [])
+                    store.replace_file(source, relative_path, [], [])
             return RagFileOutcome(
-                relative_path=relative_path, status=status, pages=pages, chunks=chunks, error=error
+                source=source,
+                relative_path=relative_path,
+                status=status,
+                pages=pages,
+                chunks=chunks,
+                error=error,
             )
 
         reason = formats.skip_reason(Path(path))
@@ -103,11 +131,16 @@ def create_app(
         try:
             extraction = extractor.extract(Path(path))
             vectors = emb.encode_dense([c.text for c in extraction.chunks])
-            store.replace_file(relative_path, extraction.chunks, vectors)
+            store.replace_file(source, relative_path, extraction.chunks, vectors)
         except ModelUnavailable as exc:
             # The environment, not the file: its earlier chunks stay until a retry succeeds.
             return RagFileOutcome(
-                relative_path=relative_path, status="failed", pages=None, chunks=0, error=str(exc)
+                source=source,
+                relative_path=relative_path,
+                status="failed",
+                pages=None,
+                chunks=0,
+                error=str(exc),
             )
         except ExtractionFailure as exc:
             return outcome("failed", error=str(exc))
@@ -133,6 +166,22 @@ def create_app(
     @app.post("/search")
     async def search(req: RagSearchRequest) -> RagSearchResponse:
         return await run_in_threadpool(_search, req)
+
+    def _drop(subject: str) -> RagDropResponse:
+        if not _NAME.fullmatch(subject):
+            raise HTTPException(422, f"invalid name {subject!r}")
+        with in_flight_lock:
+            if subject in in_flight:
+                raise HTTPException(409, f"subject {subject} is being indexed")
+            target = home / "subjects" / subject / "representations"
+            removed = target.is_dir()
+            if removed:
+                shutil.rmtree(target)
+        return RagDropResponse(subject=subject, removed=removed)
+
+    @app.post("/subjects/{subject}/drop")
+    async def drop(subject: str) -> RagDropResponse:
+        return await run_in_threadpool(_drop, subject)
 
     app.add_middleware(_BearerToken, token=token)
     app.add_middleware(TracingMiddleware)

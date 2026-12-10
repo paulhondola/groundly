@@ -10,6 +10,7 @@ class _Strict(BaseModel):
 
 
 class RagFile(_Strict):
+    source: str
     path: str
     relative_path: str
 
@@ -21,6 +22,7 @@ class RagIndexRequest(_Strict):
 
 
 class RagFileOutcome(_Strict):
+    source: str
     relative_path: str
     status: Literal["indexed", "failed", "skipped"]
     pages: int | None
@@ -40,6 +42,7 @@ class RagSearchRequest(_Strict):
 
 
 class RagHit(_Strict):
+    source: str
     relative_path: str
     page: int | None
     heading_path: str | None
@@ -49,3 +52,8 @@ class RagHit(_Strict):
 
 class RagSearchResponse(_Strict):
     hits: list[RagHit]
+
+
+class RagDropResponse(_Strict):
+    subject: str
+    removed: bool

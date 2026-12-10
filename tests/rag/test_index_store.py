@@ -16,10 +16,10 @@ def test_search_ranks_the_matching_chunk_first_and_reindex_replaces_rows(tmp_pat
     store = IndexStore(tmp_path / "index.db")
     a = _chunks("round-robin gives a fixed time quantum", page=2)
     b = _chunks("deadlock needs circular wait", page=3)
-    store.replace_file("L/01.pdf", a + b, emb.encode_dense([c.text for c in a + b]))
+    store.replace_file("lec", "L/01.pdf", a + b, emb.encode_dense([c.text for c in a + b]))
     hits = store.search(emb.encode_dense(["circular wait"])[0], k=2)
-    assert (hits[0].relative_path, hits[0].page) == ("L/01.pdf", 3)
-    store.replace_file("L/01.pdf", a, emb.encode_dense([a[0].text]))
+    assert (hits[0].source, hits[0].relative_path, hits[0].page) == ("lec", "L/01.pdf", 3)
+    store.replace_file("lec", "L/01.pdf", a, emb.encode_dense([a[0].text]))
     assert len(store.search(emb.encode_dense(["x"])[0], k=10)) == 1
     store.close()
 
@@ -40,3 +40,13 @@ def test_a_newer_index_db_is_refused_by_name(tmp_path):
         RuntimeError, match=r"index\.db was written by a newer Groundly \(schema 2\)"
     ):
         IndexStore(tmp_path / "index.db")
+
+
+def test_two_sources_with_the_same_path_keep_separate_chunks(tmp_path):
+    emb = HashEmbedder()
+    store = IndexStore(tmp_path / "index.db")
+    for source, text in (("a", "alpha"), ("b", "beta")):
+        store.replace_file(source, "README.md", _chunks(text), emb.encode_dense([text]))
+    store.replace_file("a", "README.md", [], [])
+    assert {h.source for h in store.search(emb.encode_dense(["beta"])[0], 8)} == {"b"}
+    store.close()
