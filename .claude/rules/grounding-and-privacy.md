@@ -5,7 +5,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 ## Grounding
 
 - Every `search` hit carries a citation (source, page or locator, heading path); a hit that cannot be cited is a bug. `search` returns evidence only, never generated text.
-- Citations are `groundly://<subject>/<relative-path>#page=N` and resolve to verbatim source text only.
+- Citations are `groundly://<subject>/<source>/<relative-path>#page=N` and resolve to verbatim source text only. A source's name is never renamed.
 - The host composes answers; never claim enforced grounding for them.
 
 ## Gates

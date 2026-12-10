@@ -9,7 +9,7 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `search` | mcp | groundly/mcp/server.py | 1 | ported | | `tests/integration/test_core_paths.py::test_mcp_search_returns_the_same_hits_as_http` |
 | `list_subjects` | mcp | groundly/mcp/server.py | 2 | pending | | |
 | `get_page` | mcp | groundly/mcp/server.py | 3 | pending | | |
-| `groundly://{subject}/{filename}` | mcp | groundly/mcp/server.py | 3 | pending | group 5: citations carry the relative path inside the source tree | |
+| `groundly://{subject}/{filename}` | mcp | groundly/mcp/server.py | 3 | pending | group 5: citations name the source, `groundly://<subject>/<source>/<relative-path>` | |
 | `outline` | mcp | groundly/mcp/server.py | 6 | pending | group 5: source tree in Phase 2, topic tree added in Phase 6 | |
 | `submit_tree` | mcp | groundly/mcp/server.py, groundly/agents/topics.py | 6 | pending | | |
 | `topic` | mcp | groundly/mcp/server.py | 6 | pending | | |
@@ -17,7 +17,7 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `remove_questions` | mcp | groundly/mcp/server.py | 6 | pending | | |
 | `progress` | mcp | groundly/mcp/server.py, groundly/core/progress.py | 7 | pending | | |
 | `review_answers` | mcp | groundly/mcp/server.py, groundly/agents/quiz.py | 7 | pending | | |
-| `groundly index` | cli | groundly/cli/subjects.py | 1 | redesigned | group 5: links folders in place by default, `--copy` for managed copies; runs as a job from Phase 2 | `tests/e2e/test_acceptance.py::test_1_cli_index_then_search_cites_page_3` |
+| `groundly index` | cli | groundly/cli/subjects.py | 1 | redesigned | group 5: links folders in place by default, `--copy` for managed copies from Phase 9; runs as a job from Phase 2 | `tests/e2e/test_acceptance.py::test_1_cli_index_then_search_cites_page_3` |
 | `groundly search` | cli | groundly/cli/search.py | 1 | redesigned | group 1: HTTP client of the running server | `tests/e2e/test_acceptance.py::test_1_cli_index_then_search_cites_page_3` |
 | `groundly start` | cli | groundly/cli/serve.py | 1 | redesigned | group 1: the only way to start Groundly; runs in the background with `status` and `stop` | `tests/cli/test_cli.py::test_every_verb_names_the_missing_server` |
 | `groundly mcp` | cli | groundly/cli/mcp.py | 1 | redesigned | group 1: stdio relay to the one server | `tests/relay/test_relay.py::test_no_server_means_every_call_names_it` |
@@ -64,7 +64,7 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `POST /api/remote/devices/{id}/revoke` | api | groundly/web/app.py, groundly/web/remote.py | 9 | pending | | |
 | `POST /api/remote/revoke-all` | api | groundly/web/app.py, groundly/web/remote.py | 9 | pending | | |
 | `/` | page | groundly/web/app.py, web/src | 1 | redesigned | phase 1 spec: search view | `tests/integration/test_page.py::test_the_page_and_its_deep_links_serve_the_spa` |
-| `/s/{subject}` | page | groundly/web/app.py, web/src | 2 | pending | | |
+| `/s/{subject}` | page | groundly/web/app.py, web/src | 3 | pending | phase 2 spec: subject list in Phase 2, source-tree view with the material view | |
 | `/s/{subject}/materials/{id}` | page | groundly/web/app.py, web/src | 3 | pending | | |
 | `/s/{subject}/test` | page | groundly/web/app.py, web/src | 7 | pending | | |
 | `/s/{subject}/attempts/{id}` | page | groundly/web/app.py, web/src | 7 | pending | | |

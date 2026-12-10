@@ -87,7 +87,7 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 - **Supervisor (Phase 4):** starts the service on a free port with a token, waits for health, restarts on crash, stops it after an idle timeout or on `groundly models unload`, and stops it with the server.
 - **Model lifecycle:** configurable idle timeouts per resource (provisional: RAG service 15 min, embedder 10 min, reranker 5 min, OCR worker released after each index job), plus explicit manual unload.
 - **Job manager** in Core: persistent history in `jobs.db`; states queued → running → succeeded / failed / interrupted, or cancelling → cancelled. Cancellation and completion races record what actually happened, including committed work. A crash leaves running jobs marked interrupted on the next start; nothing restarts automatically; retry creates a new job linked to the old one.
-- **Scheduling:** independent queues (indexing, ACP runs) plus one shared permit for memory-heavy work, so two index jobs never run at once. Built on `asyncio` queues and semaphores; no job framework.
+- **Scheduling:** independent queues (indexing, ACP runs) plus one shared permit for memory-heavy work, so two index jobs never run at once. Built on `asyncio` queues and semaphores; no job framework. The indexing queue runs one job at a time from Phase 2; the shared permit arrives with the second memory-heavy queue (Phase 5).
 
 ### Group 4 — Knowledge and retrieval
 
@@ -102,9 +102,9 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 
 ### Group 5 — Sources and storage
 
-- **Linked indexing by default.** A subject's sources are folders indexed in place; `--copy` makes a managed copy. Groundly never modifies or deletes linked files.
+- **Linked indexing by default.** A subject's sources are folders indexed in place; `--copy` makes a managed copy (Phase 9, with import). Groundly never modifies or deletes linked files.
 - **Configuration:** `~/.groundly/subjects/<name>/sources.toml` lists the subject's sources (local absolute paths, never exported). A source folder may contain an optional, declarative, validated `.groundly/config.toml` and `.groundly/ignore`; it can never install models, run scripts or reach outside its folder.
-- **Folder hierarchy is first-class.** Source identity is source ID + relative path; content revision is a sha256 digest. The source tree is preserved through ingestion, retrieval metadata, MCP access, export and import, and is independent of the topic tree.
+- **Folder hierarchy is first-class.** Source identity is the source's name + relative path; a source's name is strict (the subject-name charset), unique in its subject and never renamed, and citations carry it: `groundly://<subject>/<source>/<relative-path>#page=N`; content revision is a sha256 digest. The source tree is preserved through ingestion, retrieval metadata, MCP access, export and import, and is independent of the topic tree.
 - **Layout:**
 
 ```text
@@ -161,13 +161,13 @@ Each phase leaves a running system. Phases 0–2 have full specs; each later pha
 0. **Baseline** — parity matrix, v1 baseline measurements, the v2 agent instructions. [spec](2026-12-09-v2-phase-0-baseline-design.md)
 1. **End-to-end path** — index one fixture PDF and `search` it through every layer and host. [spec](2026-12-09-v2-phase-1-end-to-end-path-design.md)
 2. **Subjects, sources and jobs** — subject registry, linked sources with folder trees, revisions, the job manager. [spec](2026-12-09-v2-phase-2-subjects-sources-jobs-design.md)
-3. **Full RAG service** — all channels (dense, sparse, BM25), RRF, profiles and presets, reranking, incremental re-index, `get_page` and `outline`, MLX/torch engine tolerance tests ported.
-4. **RAG supervisor** — service lifecycle (free port, token, health, crash restart, idle exit, manual unload), progress and cancellation across the process boundary.
-5. **Extension proofs** — second fusion strategy, granite adapter, MinerU adapter behind `groundly[research]`, the extensibility check recorded for each, `bench/` driving the product's ports.
+3. **Full RAG service** — all channels (dense, sparse, BM25), RRF, profiles and presets, reranking, reuse of the index across compatible profile changes, `get_page` and the page's source-tree and material views, `<folder>/.groundly/` configuration, MLX/torch engine tolerance tests ported.
+4. **RAG supervisor** — service lifecycle (free port, token, health, crash restart, idle exit, manual unload). Per-file progress and cancellation across the process boundary arrive in Phase 2.
+5. **Extension proofs** — the shared memory-heavy permit, second fusion strategy, granite adapter, MinerU adapter behind `groundly[research]`, the extensibility check recorded for each, `bench/` driving the product's ports.
 6. **Grounded knowledge** — topic gate (`submit_tree`, `topic`), evidence snapshots, question gate (`submit_questions`, `remove_questions`), `groundly skill`.
 7. **Assessments** — question bank, tests on the page, grading (`review_answers`), `progress`, mastery.
 8. **Agent runs** — ACP drivers (Claude, Codex), queue, per-run tokens in the Mediary pipeline, provider discovery and quota.
-9. **Sharing and operations** — export/import (folder tree preserved), backup/restore, Tailscale pairing, activity and devices view, minimal trace view, `groundly models`.
+9. **Sharing and operations** — export/import (folder tree preserved), managed copies (`--copy`), backup/restore, Tailscale pairing, activity and devices view, minimal trace view, `groundly models`.
 10. **Release** — parity review against the matrix, security review, performance against the Phase 0 baseline, cross-platform install smoke tests, docs, merge into `main`, Groundly 2.0.
 
 ## 8. Calls made while writing this down
