@@ -98,6 +98,13 @@ def create_app(
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    def _release(req: RagIndexRequest) -> None:
+        with in_flight_lock:
+            del operations[req.operation]
+            in_flight[req.subject] -= 1
+            if not in_flight[req.subject]:
+                del in_flight[req.subject]
+
     def _run(
         req: RagIndexRequest,
         store: IndexStore,
@@ -116,13 +123,13 @@ def create_app(
                     emit(_index_one(f.source, f.path, f.relative_path, extractor, store))
             emit(RagIndexDone(done=True, cancelled=cancelled))
         finally:
-            store.close()
-            with in_flight_lock:
-                del operations[req.operation]
-                in_flight[req.subject] -= 1
-                if not in_flight[req.subject]:
-                    del in_flight[req.subject]
-            emit(None)
+            # The store is closed before the subject is released, so a drop never deletes an
+            # open index; release and end-of-stream happen even if closing fails.
+            try:
+                store.close()
+            finally:
+                _release(req)
+                emit(None)
 
     def _index_one(
         source: str,
@@ -173,14 +180,20 @@ def create_app(
 
     @app.post("/index")
     async def index(req: RagIndexRequest) -> StreamingResponse:
-        store = await run_in_threadpool(_open, _index_path(home, req.subject, req.representation))
+        path = _index_path(home, req.subject, req.representation)
         stop = threading.Event()
+        # Registered before the store is opened (which creates index.db), so a drop that arrives
+        # once the run is accepted is refused instead of deleting the folder under it.
         with in_flight_lock:
             if req.operation in operations:
-                store.close()
                 raise HTTPException(409, f"operation {req.operation} is already running")
             operations[req.operation] = stop
             in_flight[req.subject] = in_flight.get(req.subject, 0) + 1
+        try:
+            store = await run_in_threadpool(_open, path)
+        except BaseException:
+            _release(req)
+            raise
         loop = asyncio.get_running_loop()
         lines: asyncio.Queue[str | None] = asyncio.Queue()
 

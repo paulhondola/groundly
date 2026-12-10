@@ -50,7 +50,9 @@ class HttpRag:
 
     async def index(self, request: RagIndexRequest) -> AsyncIterator[RagFileOutcome | RagIndexDone]:
         """Each line validated as it arrives. Closing this iterator early closes the connection,
-        which stops the run after its current file."""
+        which stops the run after its current file. The done line is yielded only once the stream
+        has ended, when the service has released the subject."""
+        done: RagIndexDone | None = None
         try:
             async with self._client.stream(
                 "POST",
@@ -65,13 +67,18 @@ class HttpRag:
                 async for line in response.aiter_lines():
                     if not line:
                         continue
+                    if done is not None:
+                        raise RagFailed("the RAG service sent more after the end of the run")
                     event = RAG_INDEX_EVENT.validate_json(line)
-                    yield event
                     if isinstance(event, RagIndexDone):
-                        return
+                        done = event
+                    else:
+                        yield event
         except httpx.TransportError as exc:
             raise RagUnavailable() from exc
-        raise RagFailed("the RAG service stopped before finishing the run")
+        if done is None:
+            raise RagFailed("the RAG service stopped before finishing the run")
+        yield done
 
     async def cancel(self, operation: str) -> None:
         response = await self._post(f"/index/{operation}/cancel", None, timeout=60)

@@ -4,10 +4,12 @@ import sys
 import threading
 from pathlib import Path
 
+import groundly_rag.app as rag_app
 import httpx
 import pytest
 from groundly_rag.app import create_app
 from groundly_rag.embedder import HashEmbedder
+from groundly_rag.index_store import IndexStore, IndexTooNew
 
 CORPUS = Path(__file__).parents[1] / "fixtures" / "corpus"
 STUB = [sys.executable, str(Path(__file__).parent / "stub_worker.py")]
@@ -350,3 +352,58 @@ async def test_a_closed_connection_stops_after_the_current_file(tmp_path):
         hits = (await c.post("/search", json={"subject": "s", "query": "notes"})).json()["hits"]
         assert (await c.post("/subjects/s/drop")).status_code == 200
     assert {h["relative_path"] for h in hits} == {"a.txt"}
+
+
+async def test_drop_cannot_remove_the_folder_once_an_index_is_accepted(tmp_path, monkeypatch):
+    opening, release = threading.Event(), threading.Event()
+
+    class _SlowOpen(IndexStore):
+        def __init__(self, path):
+            opening.set()
+            release.wait(5)
+            super().__init__(path)
+
+    monkeypatch.setattr(rag_app, "IndexStore", _SlowOpen)
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), extractor_argv=STUB)
+    async with _client(app) as c:
+        task = asyncio.create_task(c.post("/index", json=_body("os", _notes(tmp_path, "a.txt"))))
+        await asyncio.to_thread(opening.wait, 5)
+        r = await c.post("/subjects/os/drop")
+        release.set()
+        assert (r.status_code, r.json()["detail"]) == (409, "subject os is being indexed")
+        assert _outcomes(await task)[0]["status"] == "indexed"
+        hits = (await c.post("/search", json={"subject": "os", "query": "notes"})).json()["hits"]
+    assert {h["relative_path"] for h in hits} == {"a.txt"}
+
+
+async def test_an_index_that_cannot_open_releases_the_subject(tmp_path, monkeypatch):
+    def too_new(path):
+        raise IndexTooNew("index.db was written by a newer Groundly")
+
+    monkeypatch.setattr(rag_app, "IndexStore", too_new)
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), extractor_argv=STUB)
+    async with _client(app) as c:
+        r = await c.post("/index", json=_body("os", [], operation="op-toonew1"))
+        assert (r.status_code, r.json()["detail"]) == (
+            409,
+            "index.db was written by a newer Groundly",
+        )
+        assert (await c.post("/index/op-toonew1/cancel")).json() == {"found": False}
+        assert (await c.post("/subjects/os/drop")).status_code == 200
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+async def test_a_store_that_fails_to_close_still_ends_the_stream(tmp_path, monkeypatch):
+    class _BadClose(IndexStore):
+        def close(self):
+            super().close()
+            raise RuntimeError("close failed")
+
+    monkeypatch.setattr(rag_app, "IndexStore", _BadClose)
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), extractor_argv=STUB)
+    async with _client(app) as c:
+        body = _body("os", _notes(tmp_path, "a.txt"), operation="op-close01")
+        r = await asyncio.wait_for(c.post("/index", json=body), 10)
+        assert _outcomes(r)[0]["status"] == "indexed"
+        assert (await c.post("/index/op-close01/cancel")).json() == {"found": False}
+        assert (await c.post("/subjects/os/drop")).status_code == 200

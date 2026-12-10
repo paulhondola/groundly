@@ -127,3 +127,17 @@ async def test_index_names_the_cause_of_a_refused_run():
     request = RagIndexRequest(subject="s", operation="op-00001", files=[])
     with pytest.raises(RagFailed, match="operation op-00001 is already running"):
         [event async for event in rag.index(request)]
+
+
+async def test_a_line_after_the_done_line_is_refused():
+    def handler(request):
+        done = '{"done": true, "cancelled": false}\n'
+        return httpx.Response(200, content=_OUTCOME + done + _OUTCOME)
+
+    rag = HttpRag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
+    request = RagIndexRequest(subject="s", operation="op-00001", files=[])
+    events = []
+    with pytest.raises(RagFailed, match="the RAG service sent more after the end of the run"):
+        async for event in rag.index(request):
+            events.append(event)
+    assert [type(e) for e in events] == [RagFileOutcome]  # done is yielded only at the end
