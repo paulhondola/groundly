@@ -135,3 +135,14 @@ def test_the_walk_reports_a_folder_it_cannot_list(tmp_path: Path):
         locked.chmod(0o700)
     assert walk is not None
     assert walk.unlisted == ["locked"] and list(walk.files) == ["ok/a.pdf"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can list any folder")
+def test_a_root_that_cannot_be_listed_is_unreachable(tmp_path: Path):
+    root = tmp_path / "course"
+    root.mkdir()
+    root.chmod(0)
+    try:
+        assert walk_source(root) is None
+    finally:
+        root.chmod(0o700)

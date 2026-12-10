@@ -66,7 +66,7 @@ class Walk:
 def walk_source(root: Path) -> Walk | None:
     """The regular, non-hidden files below a source folder, keyed by relative POSIX path. Hidden
     and IGNORED_DIRS folders are not entered and symlinks are listed, never followed. None when
-    `root` is not a directory."""
+    `root` is not a directory or cannot be listed."""
     if not root.is_dir():
         return None
     real_root = root.resolve()
@@ -105,6 +105,8 @@ def walk_source(root: Path) -> Walk | None:
                 continue
             st = path.stat()
             files[rel] = DiskFile(rel, path, st.st_size, st.st_mtime_ns)
+    if "." in unlisted:  # the root itself cannot be listed: the source is unreachable
+        return None
     return Walk(dict(sorted(files.items())), symlinks, outside, sorted(unlisted))
 
 
