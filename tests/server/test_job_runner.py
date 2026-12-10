@@ -10,6 +10,7 @@ from groundly_server.modules.jobs import (
     FINISHED,
     SERVER_STOPPED,
     CancelJob,
+    CoreStopping,
     EnqueueIndex,
     GetJob,
     Job,
@@ -21,6 +22,8 @@ from groundly_server.modules.jobs import (
     RetryRefused,
 )
 from groundly_server.modules.retrieval import RagUnavailable
+from groundly_server.modules.subjects import Manifest, SubjectNotFound
+from groundly_server.modules.subjects.adapters import FileRegistry
 from mediary import Mediator
 
 from tests.server.fakes import InMemoryJobStore
@@ -333,10 +336,43 @@ async def test_one_files_failure_never_aborts_the_job():
     await runner.shutdown()
 
 
-async def test_core_runs_jobs_through_the_mediator(core):
+async def test_active_never_reports_a_finished_job():
+    seen = []
+
+    class Peeking(InMemoryJobStore):
+        async def save(self, job: Job) -> None:
+            await super().save(job)
+            if job.state in FINISHED:
+                seen.append(runner.active(job.subject))
+
+    store = Peeking()
+    runner, _, _ = await make(done(), store=store)
+    job = await runner.enqueue_index("os", None)
+    await finished(store, job.id)
+    assert seen == [None]
+    await runner.shutdown()
+
+
+async def test_requests_after_shutdown_are_refused_by_name():
+    runner, store, _ = await make(raising(RagUnavailable()))
+    failed = await runner.enqueue_index("os", None)
+    await finished(store, failed.id)
+    await runner.shutdown()
+    with pytest.raises(CoreStopping, match="Groundly is stopping"):
+        await runner.enqueue_index("db", None)
+    with pytest.raises(CoreStopping):
+        await runner.retry(failed.id)
+    assert [j.id for j in await store.recent()] == [failed.id]
+
+
+async def test_core_runs_jobs_through_the_mediator(core, tmp_path):
     app, _client = core
+    FileRegistry(tmp_path).write_manifest(Manifest("ghost", None, "t"))
+    (tmp_path / "subjects/ghost/sources.toml").write_text("[[sources]\n")
     async with app.state.dishka_container() as request:
         mediator = await request.get(Mediator)
+        with pytest.raises(SubjectNotFound):
+            await mediator.send(EnqueueIndex("nobody", None))
         job = await mediator.send(EnqueueIndex("ghost", None))
         for _ in range(200):
             got, items = await mediator.send(GetJob(job.id))
@@ -344,7 +380,7 @@ async def test_core_runs_jobs_through_the_mediator(core):
                 break
             await asyncio.sleep(0.01)
         assert (got.state, items) == ("failed", [])
-        assert got.error.startswith("no subject named ghost")
+        assert "sources.toml" in got.error
         assert [j.id for j in await mediator.send(ListJobs())] == [job.id]
         assert (await mediator.send(CancelJob(job.id))).state == "failed"
         retry = await mediator.send(RetryJob(job.id))

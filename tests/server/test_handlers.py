@@ -6,12 +6,7 @@ import shutil
 
 import pytest
 from groundly_contracts.rag import RagFileOutcome, RagHit, RagIndexDone, RagSearchResponse
-from groundly_server.modules.indexing import (
-    IndexSources,
-    IndexSourcesHandler,
-    SourceIndexer,
-    UnknownSource,
-)
+from groundly_server.modules.indexing import SourceIndexer, UnknownSource
 from groundly_server.modules.retrieval import RagFailed, Search, SearchHandler, citation_uri
 from groundly_server.modules.subjects import (
     InvalidSubjectName,
@@ -89,7 +84,7 @@ class World:
 
     async def index(self, subject, sources=None):
         indexer = SourceIndexer(self.registry, self.store, self.rag)
-        return await IndexSourcesHandler(indexer).handle(IndexSources(subject, sources))
+        return (await indexer.run(subject, None if sources is None else list(sources))).result
 
     async def link_and_index(self, subject, folder, name=None):
         link = await self.link(subject, folder, name)

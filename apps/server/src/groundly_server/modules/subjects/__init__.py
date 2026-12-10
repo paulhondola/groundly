@@ -13,6 +13,7 @@ from groundly_server.modules.subjects.application import (
     source_availability,
 )
 from groundly_server.modules.subjects.domain import (
+    FolderNotAbsolute,
     InvalidSourceName,
     InvalidSubjectName,
     LeftoverSubjectData,
@@ -26,15 +27,23 @@ from groundly_server.modules.subjects.domain import (
     SourcesFileInvalid,
     StoreTooNew,
     SubjectBeingIndexed,
+    SubjectBusy,
     SubjectName,
     SubjectNotFound,
     TreeNode,
     build_outline,
     check_link,
 )
-from groundly_server.modules.subjects.ports import RagAdmin, SubjectRegistry, SubjectStore
+from groundly_server.modules.subjects.ports import (
+    ActiveJobs,
+    RagAdmin,
+    SubjectRegistry,
+    SubjectStore,
+)
 
 __all__ = [
+    "ActiveJobs",
+    "FolderNotAbsolute",
     "InvalidSourceName",
     "InvalidSubjectName",
     "LeftoverSubjectData",
@@ -60,6 +69,7 @@ __all__ = [
     "SourcesFileInvalid",
     "StoreTooNew",
     "SubjectBeingIndexed",
+    "SubjectBusy",
     "SubjectName",
     "SubjectNotFound",
     "SubjectRegistry",

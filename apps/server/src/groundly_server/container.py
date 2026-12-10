@@ -6,12 +6,7 @@ from mediary.ext.dishka import MediaryProvider
 
 from groundly_server.infra.mediation import build_mediator
 from groundly_server.infra.rag import HttpRag
-from groundly_server.modules.indexing import (
-    IndexSources,
-    IndexSourcesHandler,
-    RagIndexer,
-    SourceIndexer,
-)
+from groundly_server.modules.indexing import RagIndexer, SourceIndexer
 from groundly_server.modules.jobs import (
     CancelJob,
     CancelJobHandler,
@@ -36,6 +31,7 @@ from groundly_server.modules.retrieval import (
     SearchHandler,
 )
 from groundly_server.modules.subjects import (
+    ActiveJobs,
     LinkSource,
     LinkSourceHandler,
     ListSubjects,
@@ -79,7 +75,7 @@ class CoreProvider(Provider):
     def job_store(self) -> JobStore:
         return SqlJobStore(self._settings.home / "jobs.db")
 
-    @provide
+    @provide(provides=AnyOf[JobRunner, ActiveJobs])
     def job_runner(self, store: JobStore, executor: IndexExecutor) -> JobRunner:
         return JobRunner(store, executor)
 
@@ -94,7 +90,6 @@ def _register(m: Mediator) -> None:
     m.register(SetTitle, SetTitleHandler)
     m.register(RemoveSubject, RemoveSubjectHandler)
     m.register(Outline, OutlineHandler)
-    m.register(IndexSources, IndexSourcesHandler)
     m.register(EnqueueIndex, EnqueueIndexHandler)
     m.register(CancelJob, CancelJobHandler)
     m.register(RetryJob, RetryJobHandler)

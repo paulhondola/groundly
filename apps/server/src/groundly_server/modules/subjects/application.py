@@ -17,6 +17,7 @@ from groundly_contracts.api import (
 from mediary.cqrs import Command, Query, command, query
 
 from groundly_server.modules.subjects.domain import (
+    FolderNotAbsolute,
     LeftoverSubjectData,
     Manifest,
     NotAFolder,
@@ -24,12 +25,18 @@ from groundly_server.modules.subjects.domain import (
     SourceName,
     SourcesFileInvalid,
     StoreTooNew,
+    SubjectBusy,
     SubjectName,
     SubjectNotFound,
     build_outline,
     check_link,
 )
-from groundly_server.modules.subjects.ports import RagAdmin, SubjectRegistry, SubjectStore
+from groundly_server.modules.subjects.ports import (
+    ActiveJobs,
+    RagAdmin,
+    SubjectRegistry,
+    SubjectStore,
+)
 
 
 async def source_availability(registry: SubjectRegistry, subject: str) -> dict[str, bool]:
@@ -79,6 +86,8 @@ class LinkSourceHandler:
 
     def _link(self, subject: str, folder: Path, name: str | None) -> LinkResult:
         """Every refusal comes before anything is written, so a refused link creates nothing."""
+        if not folder.is_absolute():
+            raise FolderNotAbsolute(folder)
         manifest = self._registry.manifest(subject)
         if manifest is None and (leftover := self._registry.leftover(subject)) is not None:
             raise LeftoverSubjectData(leftover)
@@ -149,9 +158,10 @@ class RemoveSubject(Command[Removed]):
 
 
 class RemoveSubjectHandler:
-    def __init__(self, registry: SubjectRegistry, rag: RagAdmin) -> None:
+    def __init__(self, registry: SubjectRegistry, rag: RagAdmin, jobs: ActiveJobs) -> None:
         self._registry = registry
         self._rag = rag
+        self._jobs = jobs
 
     def _exists(self, subject: str) -> bool:
         try:
@@ -161,9 +171,12 @@ class RemoveSubjectHandler:
         return manifest is not None or self._registry.leftover(subject) is not None
 
     async def handle(self, cmd: RemoveSubject) -> Removed:
-        """The index goes first, so a refused drop leaves the subject whole. Only Groundly's own
-        folder is deleted; no source path is resolved or opened."""
+        """Refused while the subject has a queued or running job. The index goes first, so a
+        refused drop leaves the subject whole. Only Groundly's own folder is deleted; no source
+        path is resolved or opened."""
         subject = SubjectName.parse(cmd.subject)
+        if (active := self._jobs.active(subject)) is not None:
+            raise SubjectBusy(subject, *active)
         if not await asyncio.to_thread(self._exists, subject):
             raise SubjectNotFound(subject)
         await self._rag.drop(subject)

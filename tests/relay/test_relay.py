@@ -7,6 +7,8 @@ from fastmcp.client.transports import FastMCPTransport, StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 from groundly_mcp import build_relay
 
+from tests.conftest import indexed
+
 QUERY = "circular wait deadlock conditions"
 PDF = Path(__file__).parents[1] / "fixtures/corpus/Lectures/01-processes.pdf"
 TOOLS = ["search", "list_subjects", "outline"]
@@ -21,7 +23,7 @@ def lectures(tmp_path: Path) -> str:
 
 async def test_the_relay_returns_the_servers_hits(core, tmp_path):
     app, client = core
-    await client.post("/api/subjects/demo/index", json={"path": lectures(tmp_path)})
+    await indexed(client, "demo", path=lectures(tmp_path))
     direct = (await client.get("/api/subjects/demo/search", params={"q": QUERY})).json()["hits"]
     async with Client(build_relay(lambda: FastMCPTransport(app.state.mcp))) as relay:
         result = await relay.call_tool("search", {"subject": "demo", "query": QUERY})
@@ -69,7 +71,7 @@ async def test_the_relay_lists_the_servers_tools(core):
 
 async def test_a_server_started_after_the_relay_is_found(core, tmp_path):
     app, client = core
-    await client.post("/api/subjects/demo/index", json={"path": lectures(tmp_path)})
+    await indexed(client, "demo", path=lectures(tmp_path))
     target = None
     async with Client(build_relay(lambda: target)) as relay:
         with pytest.raises(ToolError, match="isn't running"):

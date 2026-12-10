@@ -7,7 +7,9 @@ import httpx
 from groundly_contracts.api import (
     Empty,
     IndexBody,
-    IndexResult,
+    JobDetail,
+    JobInfo,
+    JobList,
     Removed,
     SearchResult,
     Status,
@@ -63,7 +65,7 @@ class Client:
             raise GroundlyError(f"Groundly did not answer within {timeout} s") from exc
         except httpx.TransportError as exc:
             raise NotRunning() from exc
-        if r.status_code != 200:
+        if r.status_code not in (200, 202):
             try:
                 detail = r.json()["detail"]
             except (ValueError, KeyError, TypeError):
@@ -71,13 +73,23 @@ class Client:
             raise GroundlyError(str(detail))
         return model.model_validate_json(r.content)
 
-    def index(self, subject: str, path: Path | None = None, name: str | None = None) -> IndexResult:
-        """Link `path` (if new) and index it, or re-index every source when it is None."""
+    def index(self, subject: str, path: Path | None = None, name: str | None = None) -> JobInfo:
+        """Queue indexing of `path` (linked first if new), or of every source when it is None."""
         folder = str(path.resolve()) if path is not None else None
         body = IndexBody(path=folder, name=name).model_dump()
-        return self._call(
-            IndexResult, "POST", f"/api/subjects/{subject}/index", json=body, timeout=None
-        )
+        return self._call(JobInfo, "POST", f"/api/subjects/{subject}/index", json=body)
+
+    def jobs(self) -> JobList:
+        return self._call(JobList, "GET", "/api/jobs")
+
+    def job(self, job_id: int) -> JobDetail:
+        return self._call(JobDetail, "GET", f"/api/jobs/{job_id}")
+
+    def cancel_job(self, job_id: int) -> JobInfo:
+        return self._call(JobInfo, "POST", f"/api/jobs/{job_id}/cancel", json=Empty().model_dump())
+
+    def retry_job(self, job_id: int) -> JobInfo:
+        return self._call(JobInfo, "POST", f"/api/jobs/{job_id}/retry", json=Empty().model_dump())
 
     def search(self, subject: str, query: str, k: int = 8) -> SearchResult:
         return self._call(

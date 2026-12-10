@@ -20,7 +20,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session, registry
 
 from groundly_server.infra.db import run_unit_of_work, sqlite_engine
-from groundly_server.modules.subjects.domain import Material, StoreTooNew
+from groundly_server.modules.subjects.domain import Material, StoreTooNew, SubjectNotFound
 
 SCHEMA_VERSION = 1
 
@@ -72,6 +72,10 @@ class SqlSubjectStore:
         return self._home / "subjects" / subject / "subject.db"
 
     def _engine(self, subject: str) -> Engine:
+        """Refused once the subject's manifest is gone: a job that races a removal fails by name
+        and never recreates the subject's folder."""
+        if not (self._home / "subjects" / subject / "manifest.json").is_file():
+            raise SubjectNotFound(subject)
         path = self._path(subject)
         engine = self._engines.get(subject)
         if engine is not None and path.is_file():  # a removed subject starts a fresh db

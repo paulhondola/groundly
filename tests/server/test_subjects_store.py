@@ -1,8 +1,13 @@
 import sqlite3
 
 import pytest
-from groundly_server.modules.subjects import Material, StoreTooNew
-from groundly_server.modules.subjects.adapters import SqlSubjectStore
+from groundly_server.modules.subjects import Manifest, Material, StoreTooNew, SubjectNotFound
+from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
+
+
+@pytest.fixture(autouse=True)
+def os_subject(tmp_path):
+    FileRegistry(tmp_path).write_manifest(Manifest("os", None, "t"))
 
 
 def _m(source, path, sha256="s", status="indexed"):
@@ -39,8 +44,18 @@ async def test_schema_is_version_1(tmp_path):
 
 async def test_a_newer_schema_is_named(tmp_path):
     folder = tmp_path / "subjects" / "os"
-    folder.mkdir(parents=True)
     with sqlite3.connect(folder / "subject.db") as c:
         c.execute("PRAGMA user_version = 2")
     with pytest.raises(StoreTooNew, match="schema 2"):
         await SqlSubjectStore(tmp_path).materials("os")
+
+
+async def test_a_subject_without_a_manifest_is_never_recreated(tmp_path):
+    """A job that races a removal fails by name instead of recreating the subject's folder."""
+    store = SqlSubjectStore(tmp_path)
+    await store.save("os", [_m("a", "x.pdf")])
+    FileRegistry(tmp_path).remove("os")
+    for call in (store.save("os", [_m("a", "y.pdf")]), store.save("db", [_m("a", "x.pdf")])):
+        with pytest.raises(SubjectNotFound):
+            await call
+    assert not (tmp_path / "subjects/os").exists() and not (tmp_path / "subjects/db").exists()

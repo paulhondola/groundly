@@ -22,21 +22,63 @@ def test_a_slow_server_is_named_slow_not_missing():
     assert not isinstance(info.value, NotRunning)
 
 
-def test_index_sends_the_resolved_folder_and_name(tmp_path):
+JOB = {
+    "id": 3,
+    "kind": "index",
+    "subject": "os",
+    "sources": ["labs"],
+    "state": "queued",
+    "created_at": "t",
+    "started_at": None,
+    "finished_at": None,
+    "retry_of": None,
+    "error": None,
+    "reason": None,
+}
+
+
+def test_index_sends_the_resolved_folder_and_name_and_takes_202_as_success(tmp_path):
     sent = []
 
     def answer(request):
         sent.append(json.loads(request.content))
-        body = {"subject": "os", "linked": None, "files": [], "unavailable_sources": []}
-        return httpx.Response(200, json=body)
+        return httpx.Response(202, json={**JOB, "linked": "labs"})
 
     client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
     (tmp_path / "corpus").mkdir()
-    client.index("os", tmp_path / "corpus" / ".." / "corpus", name="labs")
+    job = client.index("os", tmp_path / "corpus" / ".." / "corpus", name="labs")
+    assert (job.id, job.state, job.linked) == (3, "queued", "labs")
     client.index("os")
     assert sent == [
         {"path": str((tmp_path / "corpus").resolve()), "name": "labs"},
         {"path": None, "name": None},
+    ]
+
+
+def test_job_calls_use_their_routes():
+    sent = []
+    replies = {
+        "/api/jobs": {"jobs": [JOB]},
+        "/api/jobs/3": {**JOB, "items": []},
+        "/api/jobs/3/cancel": {**JOB, "state": "cancelled"},
+        "/api/jobs/3/retry": {**JOB, "id": 4, "retry_of": 3},
+    }
+
+    def answer(request):
+        body = json.loads(request.content) if request.content else None
+        sent.append((request.method, request.url.path, body))
+        return httpx.Response(200, json=replies[request.url.path])
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
+    assert [j.id for j in client.jobs().jobs] == [3]
+    assert client.job(3).items == []
+    assert client.cancel_job(3).state == "cancelled"
+    assert client.retry_job(3).retry_of == 3
+    assert sent == [
+        ("GET", "/api/jobs", None),
+        ("GET", "/api/jobs/3", None),
+        ("POST", "/api/jobs/3/cancel", {}),
+        ("POST", "/api/jobs/3/retry", {}),
     ]
 
 

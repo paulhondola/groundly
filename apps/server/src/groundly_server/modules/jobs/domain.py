@@ -16,6 +16,11 @@ class JobNotFound(LookupError):
         super().__init__(f"job {job_id} does not exist")
 
 
+class CoreStopping(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__("Groundly is stopping — try again after `groundly start`")
+
+
 class InvalidTransition(RuntimeError):
     def __init__(self, job_id: int | None, state: str, action: str) -> None:
         super().__init__(f"job {job_id} is {state} — it cannot {action}")

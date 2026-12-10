@@ -14,6 +14,7 @@ from groundly_server.modules.subjects import (
     SetTitleHandler,
     Source,
     SubjectBeingIndexed,
+    SubjectBusy,
     SubjectNotFound,
     build_outline,
 )
@@ -47,6 +48,14 @@ class FakeRag:
         if self.fail is not None:
             raise self.fail
         self.dropped.append(subject)
+
+
+class FakeJobs:
+    def __init__(self, active=None):
+        self._active = active
+
+    def active(self, subject):
+        return self._active
 
 
 def subject(registry, tmp_path, name="demo", folder="corpus"):
@@ -111,7 +120,7 @@ async def test_a_title_is_stored_as_a_label_and_the_name_stays(tmp_path):
 async def test_remove_drops_the_index_then_the_subject(tmp_path):
     registry, rag = FileRegistry(tmp_path / "home"), FakeRag()
     subject(registry, tmp_path)
-    removed = await RemoveSubjectHandler(registry, rag).handle(RemoveSubject("demo"))
+    removed = await RemoveSubjectHandler(registry, rag, FakeJobs()).handle(RemoveSubject("demo"))
     assert removed.subject == "demo" and rag.dropped == ["demo"]
     assert registry.manifest("demo") is None and (tmp_path / "corpus").is_dir()
 
@@ -121,16 +130,32 @@ async def test_a_failed_drop_keeps_the_subject(tmp_path, fail):
     registry = FileRegistry(tmp_path / "home")
     subject(registry, tmp_path)
     with pytest.raises(type(fail)):
-        await RemoveSubjectHandler(registry, FakeRag(fail)).handle(RemoveSubject("demo"))
+        await RemoveSubjectHandler(registry, FakeRag(fail), FakeJobs()).handle(
+            RemoveSubject("demo")
+        )
     assert registry.manifest("demo") is not None
+
+
+@pytest.mark.parametrize("state", ["queued", "running", "cancelling"])
+async def test_remove_is_refused_while_the_subject_has_a_job(tmp_path, state):
+    registry, rag = FileRegistry(tmp_path / "home"), FakeRag()
+    subject(registry, tmp_path)
+    with pytest.raises(SubjectBusy) as info:
+        await RemoveSubjectHandler(registry, rag, FakeJobs((7, state))).handle(
+            RemoveSubject("demo")
+        )
+    assert str(info.value) == (
+        f"demo has job 7 {state} — wait for it or run `groundly jobs cancel 7`"
+    )
+    assert rag.dropped == [] and registry.manifest("demo") is not None
 
 
 async def test_remove_refuses_bad_and_unknown_names_before_the_rag(tmp_path):
     registry, rag = FileRegistry(tmp_path / "home"), FakeRag()
     with pytest.raises(InvalidSubjectName):
-        await RemoveSubjectHandler(registry, rag).handle(RemoveSubject(".."))
+        await RemoveSubjectHandler(registry, rag, FakeJobs()).handle(RemoveSubject(".."))
     with pytest.raises(SubjectNotFound):
-        await RemoveSubjectHandler(registry, rag).handle(RemoveSubject("demo"))
+        await RemoveSubjectHandler(registry, rag, FakeJobs()).handle(RemoveSubject("demo"))
     assert rag.dropped == []
 
 
@@ -138,7 +163,7 @@ async def test_a_subject_with_an_unreadable_manifest_can_still_be_removed(tmp_pa
     registry, rag = FileRegistry(tmp_path / "home"), FakeRag()
     subject(registry, tmp_path)
     (tmp_path / "home/subjects/demo/manifest.json").write_text("{not json")
-    await RemoveSubjectHandler(registry, rag).handle(RemoveSubject("demo"))
+    await RemoveSubjectHandler(registry, rag, FakeJobs()).handle(RemoveSubject("demo"))
     assert not (tmp_path / "home/subjects/demo").exists()
 
 

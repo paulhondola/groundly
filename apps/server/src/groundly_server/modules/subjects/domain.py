@@ -32,6 +32,13 @@ class SubjectBeingIndexed(RuntimeError):
         super().__init__(f"subject {name} is being indexed")
 
 
+class SubjectBusy(RuntimeError):
+    def __init__(self, subject: str, job_id: int, state: str) -> None:
+        super().__init__(
+            f"{subject} has job {job_id} {state} — wait for it or run `groundly jobs cancel {job_id}`"
+        )
+
+
 class SubjectName:
     @staticmethod
     def parse(raw: str) -> str:
@@ -70,6 +77,11 @@ class SourceNested(ValueError):
     def __init__(self, folder: Path, other: "Source", *, inside: bool) -> None:
         relation = "inside" if inside else "contains"
         super().__init__(f"{folder} {relation} source {other.name} ({other.path})")
+
+
+class FolderNotAbsolute(ValueError):
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"{path} is not an absolute path — pass the folder's full path")
 
 
 class NotAFolder(ValueError):

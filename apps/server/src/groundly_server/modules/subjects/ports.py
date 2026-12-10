@@ -53,3 +53,10 @@ class RagAdmin(Protocol):
     async def drop(self, subject: str) -> None:
         """Delete the subject's representations; raises SubjectBeingIndexed while it indexes."""
         ...
+
+
+class ActiveJobs(Protocol):
+    def active(self, subject: str) -> tuple[int, str] | None:
+        """The subject's queued, running or cancelling job as (id, state); None when it has
+        none."""
+        ...

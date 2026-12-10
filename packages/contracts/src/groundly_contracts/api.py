@@ -32,6 +32,42 @@ class IndexResult(_Strict):
     unavailable_sources: list[str]
 
 
+# Mirrors Core's job states; contracts never import Core.
+JobState = Literal[
+    "queued", "running", "succeeded", "failed", "interrupted", "cancelling", "cancelled"
+]
+
+
+class JobInfo(_Strict):
+    """`sources` None means every source of the subject. `linked` names the source the index
+    request created, on that request's answer only."""
+
+    id: int
+    kind: Literal["index"]
+    subject: str
+    sources: list[str] | None
+    state: JobState
+    created_at: str
+    started_at: str | None
+    finished_at: str | None
+    retry_of: int | None
+    error: str | None
+    reason: str | None
+    linked: str | None = None
+
+
+class JobDetail(JobInfo):
+    """The job with its per-file outcomes in the order recorded."""
+
+    items: list[FileOutcome]
+
+
+class JobList(_Strict):
+    """Newest first."""
+
+    jobs: list[JobInfo]
+
+
 class SearchHit(_Strict):
     uri: str
     source: str

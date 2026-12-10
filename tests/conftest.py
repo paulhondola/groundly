@@ -47,3 +47,27 @@ async def core(tmp_path):
         ) as client,
     ):
         yield app, client
+
+
+FINISHED = ("succeeded", "failed", "interrupted", "cancelled")
+
+
+async def wait_job(client: httpx.AsyncClient, job_id: int, timeout: float = 60) -> dict:
+    """Poll the job until it is finished and return its detail."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while True:
+        r = await client.get(f"/api/jobs/{job_id}")
+        assert r.status_code == 200, r.text
+        job = r.json()
+        if job["state"] in FINISHED:
+            return job
+        assert loop.time() < deadline, f"job {job_id} did not finish: {job}"
+        await asyncio.sleep(0.02)
+
+
+async def indexed(client: httpx.AsyncClient, subject: str, **body) -> dict:
+    """POST the index route and wait for its job; returns the finished job with `linked`."""
+    r = await client.post(f"/api/subjects/{subject}/index", json=body)
+    assert r.status_code == 202, r.text
+    return {**await wait_job(client, r.json()["id"]), "linked": r.json()["linked"]}

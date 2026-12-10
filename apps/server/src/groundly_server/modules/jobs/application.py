@@ -14,6 +14,7 @@ from groundly_server.modules.indexing import UnknownSource
 from groundly_server.modules.jobs.domain import (
     CORE_EXITED,
     SERVER_STOPPED,
+    CoreStopping,
     Job,
     JobNotFound,
     NotRetryable,
@@ -30,6 +31,7 @@ from groundly_server.modules.subjects import (
     StoreTooNew,
     SubjectName,
     SubjectNotFound,
+    SubjectRegistry,
 )
 
 log = logging.getLogger(__name__)
@@ -89,6 +91,9 @@ class JobRunner:
             return await self._enqueue(subject, sources, retry_of)
 
     async def _enqueue(self, subject: str, sources: list[str] | None, retry_of: int | None) -> Job:
+        """Refused once shutdown began: the worker is gone, so the job would never run."""
+        if self._stopped:
+            raise CoreStopping()
         queued_id = self._queued.get(subject)
         if queued_id is not None:
             job = await self._get(queued_id)
@@ -134,9 +139,15 @@ class JobRunner:
             return await self._enqueue(job.subject, job.sources, job_id)
 
     def active(self, subject: str) -> tuple[int, str] | None:
-        """The subject's running (or cancelling) job, else its queued one."""
+        """The subject's running (or cancelling) job, else its queued one. The worker's job is
+        already finished during its final save, and is then not reported."""
         current = self._current
-        if current is not None and current.subject == subject and current.id is not None:
+        if (
+            current is not None
+            and current.subject == subject
+            and current.id is not None
+            and current.state in ("running", "cancelling")
+        ):
             return current.id, current.state
         queued_id = self._queued.get(subject)
         return None if queued_id is None else (queued_id, "queued")
@@ -249,12 +260,17 @@ class GetJob(Query[tuple[Job, list[FileOutcome]]]):
 
 
 class EnqueueIndexHandler:
-    def __init__(self, runner: JobRunner) -> None:
+    def __init__(self, runner: JobRunner, registry: SubjectRegistry) -> None:
         self._runner = runner
+        self._registry = registry
 
     async def handle(self, cmd: EnqueueIndex) -> Job:
+        """An unknown subject is refused here, before any job exists."""
+        subject = SubjectName.parse(cmd.subject)
+        if await asyncio.to_thread(self._registry.manifest, subject) is None:
+            raise SubjectNotFound(subject)
         sources = None if cmd.sources is None else list(cmd.sources)
-        return await self._runner.enqueue_index(cmd.subject, sources)
+        return await self._runner.enqueue_index(subject, sources)
 
 
 class CancelJobHandler:

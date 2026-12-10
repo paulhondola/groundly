@@ -24,7 +24,11 @@ def test_core_serves_index_and_search_without_loading_any_model_stack(tmp_path):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app),
                                              base_url="http://127.0.0.1:8765") as c:
                     r = await c.post("/api/subjects/demo/index", json={{"path": {str(tmp_path / "corpus")!r}}})
-                    assert r.status_code == 200, r.text
+                    assert r.status_code == 202, r.text
+                    while r.json()["state"] not in ("succeeded", "failed", "interrupted"):
+                        await asyncio.sleep(0.01)
+                        r = await c.get(f"/api/jobs/{{r.json()['id']}}")
+                    assert r.json()["state"] == "succeeded", r.text
                     r = await c.get("/api/subjects/demo/search", params={{"q": "x"}})
                     assert r.status_code == 200, r.text
         asyncio.run(main())

@@ -4,6 +4,8 @@ import hashlib
 import os
 from pathlib import Path
 
+from tests.conftest import indexed
+
 
 def _tree_digest(root: Path) -> str:
     """Every path, kind, mode and content below `root`, symlinks read as links."""
@@ -27,8 +29,7 @@ async def test_remove_leaves_the_linked_folder_byte_identical(core, tmp_path):
     (corpus / "Labs" / "README.md").write_text("# Shell\n\nfork and execvp.")
     (corpus / "notes.md").write_text("# Faults\n\nA page fault occurs.")
     (corpus / "link.md").symlink_to(corpus / "notes.md")
-    r = await client.post("/api/subjects/demo/index", json={"path": str(corpus)})
-    assert r.status_code == 200
+    assert (await indexed(client, "demo", path=str(corpus)))["state"] == "succeeded"
     before = _tree_digest(corpus)
     r = await client.post("/api/subjects/demo/remove", json={})
     assert r.status_code == 200

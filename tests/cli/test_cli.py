@@ -1,22 +1,33 @@
+import asyncio
+import threading
 from pathlib import Path
 from typing import ClassVar
 
+import httpx
 import pytest
 from groundly_cli import app as cli
 from groundly_cli.app import app
+from groundly_client import Client, NotRunning
 from groundly_contracts.api import (
     BrokenSubject,
     FileOutcome,
-    IndexResult,
+    JobDetail,
+    JobInfo,
+    JobList,
     Removed,
     SourceInfo,
     SubjectInfo,
     SubjectList,
 )
 from groundly_contracts.runtime import NOT_RUNNING, start_path
+from groundly_rag.app import create_app as create_rag
+from groundly_rag.embedder import HashEmbedder
+from groundly_server.app import build_app
+from groundly_server.settings import Settings
 from typer.testing import CliRunner
 
 from tests.cli.conftest import free_port
+from tests.conftest import running
 
 CORPUS = Path(__file__).parents[1] / "fixtures/corpus"
 
@@ -31,6 +42,9 @@ def test_every_verb_names_the_missing_server(tmp_path, monkeypatch):
         ["subjects"],
         ["title", "demo", "OS"],
         ["remove", "demo", "-y"],
+        ["jobs"],
+        ["jobs", "cancel", "1"],
+        ["jobs", "retry", "1"],
     ):
         r = CliRunner().invoke(app, argv)
         assert r.exit_code == 1 and NOT_RUNNING in r.output, argv
@@ -42,42 +56,205 @@ def _outcome(path, status, error=None):
     )
 
 
+A, B, C, D = (
+    _outcome("a.md", "unchanged"),
+    _outcome("b.md", "indexed"),
+    _outcome("c.md", "missing"),
+    _outcome("d.md", "failed", "cannot read: denied"),
+)
+
+
+def _job(job_id=7, state="queued", items=None, **fields):
+    base = {
+        "id": job_id,
+        "kind": "index",
+        "subject": "os",
+        "sources": None,
+        "state": state,
+        "created_at": "t",
+        "started_at": None,
+        "finished_at": None,
+        "retry_of": None,
+        "error": None,
+        "reason": None,
+        **fields,
+    }
+    return JobInfo(**base) if items is None else JobDetail(**base, items=items)
+
+
 class FakeClient:
+    """Each job() poll returns the next scripted step, or raises it."""
+
     calls: ClassVar[list] = []
-    result = IndexResult(
-        subject="os",
-        linked="corpus",
-        files=[
-            _outcome("a.md", "unchanged"),
-            _outcome("b.md", "indexed"),
-            _outcome("c.md", "missing"),
-            _outcome("d.md", "failed", "cannot read: denied"),
-        ],
-        unavailable_sources=[],
-    )
+    script: ClassVar[list] = []
 
     def index(self, subject, path=None, name=None):
-        self.calls.append((subject, path, name))
-        return self.result
+        self.calls.append(("index", subject, path, name))
+        return _job(linked="corpus" if path is not None else None)
+
+    def job(self, job_id):
+        self.calls.append(("job", job_id))
+        step = self.script.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        return step
+
+    def jobs(self):
+        return JobList(jobs=[_job(8, "running"), _job(7, "failed", error="RAG down")])
+
+    def cancel_job(self, job_id):
+        self.calls.append(("cancel", job_id))
+        return _job(job_id, "cancelling")
+
+    def retry_job(self, job_id):
+        self.calls.append(("retry", job_id))
+        return _job(9, retry_of=job_id)
 
 
-def test_index_links_prints_outcomes_and_a_summary(tmp_path, monkeypatch):
+@pytest.fixture
+def fake(monkeypatch):
     monkeypatch.setattr(cli, "Client", FakeClient)
+    monkeypatch.setattr(cli, "POLL_SECONDS", 0)
+    FakeClient.calls.clear()
+    FakeClient.script.clear()
+    return FakeClient
+
+
+def test_index_prints_each_item_once_then_the_summary_and_the_state(tmp_path, fake):
+    fake.script += [
+        _job(state="running", items=[A, B]),
+        _job(state="succeeded", items=[A, B, C, D]),
+    ]
     r = CliRunner().invoke(app, ["index", "os", str(tmp_path), "--name", "corpus"])
-    assert FakeClient.calls[-1] == ("os", tmp_path, "corpus")
+    assert fake.calls == [("index", "os", tmp_path, "corpus"), ("job", 7), ("job", 7)]
     assert r.exit_code == 1  # a file failed
-    lines = r.output.splitlines()
-    assert lines[0] == f"linked corpus → {tmp_path.resolve()}"
-    assert "indexed  corpus/b.md  (2 pages, 5 chunks)" in lines
-    assert "missing  corpus/c.md" in lines
-    assert "failed   corpus/d.md  — cannot read: denied" in lines
-    assert not any("a.md" in line for line in lines)
-    assert lines[-1] == "1 indexed, 1 unchanged, 1 missing, 1 failed"
+    assert r.output.splitlines() == [
+        "job 7 queued",
+        f"linked corpus → {tmp_path.resolve()}",
+        "indexed  corpus/b.md  (2 pages, 5 chunks)",
+        "missing  corpus/c.md",
+        "failed   corpus/d.md  — cannot read: denied",
+        "1 indexed, 1 unchanged, 1 missing, 1 failed",
+        "job 7 succeeded",
+    ]
+    fake.script += [_job(state="succeeded", items=[A, B])]
     r = CliRunner().invoke(app, ["index", "os", "-v"])
-    assert FakeClient.calls[-1] == ("os", None, None)
+    assert r.exit_code == 0 and fake.calls[-2] == ("index", "os", None, None)
     assert "unchanged corpus/a.md" in r.output.splitlines()
-    r = CliRunner().invoke(app, ["index", "os", "--name", "labs"])
-    assert r.exit_code == 1 and "pass the FOLDER" in r.output
+
+
+def test_a_job_that_did_not_succeed_exits_non_zero_with_its_cause(fake):
+    fake.script += [_job(state="failed", items=[B], error="the RAG service is not running")]
+    r = CliRunner().invoke(app, ["index", "os"])
+    assert r.exit_code == 1
+    assert r.output.splitlines()[-1] == "job 7 failed — the RAG service is not running"
+    fake.script += [_job(state="interrupted", items=[], reason="server stopped")]
+    r = CliRunner().invoke(app, ["index", "os"])
+    assert r.exit_code == 1 and r.output.splitlines()[-1] == "job 7 interrupted — server stopped"
+
+
+def test_ctrl_c_stops_following_and_names_the_cancel_command(fake):
+    fake.script += [_job(state="running", items=[B]), KeyboardInterrupt()]
+    r = CliRunner().invoke(app, ["index", "os"])
+    assert r.exit_code == 130
+    assert r.output.splitlines() == [
+        "job 7 queued",
+        "indexed  corpus/b.md  (2 pages, 5 chunks)",
+        "still running — groundly jobs cancel 7",
+    ]
+    assert ("cancel", 7) not in fake.calls
+
+
+def test_a_server_that_goes_away_mid_follow_is_named(fake):
+    fake.script += [_job(state="running", items=[]), NotRunning()]
+    r = CliRunner().invoke(app, ["index", "os"])
+    assert r.exit_code == 1 and r.output.splitlines()[-1] == NOT_RUNNING
+
+
+def test_jobs_lists_cancels_and_retries(fake):
+    fake.script += [_job(8, "running", items=[B]), _job(7, "failed", items=[B, D])]
+    r = CliRunner().invoke(app, ["jobs"])
+    assert r.exit_code == 0, r.output
+    assert r.output.splitlines() == [
+        "8  os  running  1 indexed, 0 unchanged, 0 missing, 0 failed",
+        "7  os  failed  1 indexed, 0 unchanged, 0 missing, 1 failed  — RAG down",
+    ]
+    r = CliRunner().invoke(app, ["jobs", "cancel", "8"])
+    assert r.exit_code == 0 and r.output.splitlines() == ["job 8 cancelling"]
+    fake.script += [_job(9, "succeeded", items=[B])]
+    r = CliRunner().invoke(app, ["jobs", "retry", "7"])
+    assert r.exit_code == 0, r.output
+    assert r.output.splitlines()[0] == "job 9 queued (retry of 7)"
+    assert r.output.splitlines()[-1] == "job 9 succeeded"
+
+
+class LoopTransport(httpx.BaseTransport):
+    """A sync transport onto an ASGI app served by an event loop on another thread."""
+
+    def __init__(self, app, loop: asyncio.AbstractEventLoop) -> None:
+        self._inner = httpx.ASGITransport(app)
+        self._loop = loop
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        async def send():
+            r = await self._inner.handle_async_request(request)
+            return r.status_code, r.headers, await r.aread()
+
+        status, headers, body = asyncio.run_coroutine_threadsafe(send(), self._loop).result()
+        return httpx.Response(status, headers=headers, content=body)
+
+
+@pytest.fixture
+def inprocess(tmp_path, monkeypatch):
+    """The CLI's client against an in-process Core (stub embedder) whose lifespan and job worker
+    run on a loop of their own."""
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    rag_app = create_rag(token="t", home=tmp_path, embedder=HashEmbedder())
+    rag_client = httpx.AsyncClient(
+        transport=httpx.ASGITransport(rag_app),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    )
+    core = build_app(Settings(home=tmp_path, port=8765), rag_client)
+    lifespan = running(core)
+    asyncio.run_coroutine_threadsafe(lifespan.__aenter__(), loop).result()
+    transport = LoopTransport(core, loop)
+    monkeypatch.setattr(cli, "Client", lambda: Client("http://127.0.0.1:8765", transport))
+    monkeypatch.setattr(cli, "POLL_SECONDS", 0.05)
+    try:
+        yield tmp_path
+    finally:
+        asyncio.run_coroutine_threadsafe(lifespan.__aexit__(None, None, None), loop).result()
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join()
+        loop.close()
+
+
+def test_index_follows_the_job_and_exits_with_its_outcome(inprocess):
+    notes = inprocess / "notes"
+    notes.mkdir()
+    (notes / "faults.md").write_text("# Faults\n\nA page fault occurs on a missing page.")
+    r = CliRunner().invoke(app, ["index", "demo", str(notes)])
+    assert r.exit_code == 0, r.output
+    lines = r.output.splitlines()
+    assert lines[:2] == ["job 1 queued", f"linked notes → {notes.resolve()}"]
+    assert lines[2].startswith("indexed  notes/faults.md  (")
+    assert lines[-2:] == ["1 indexed, 0 unchanged, 0 missing, 0 failed", "job 1 succeeded"]
+    (notes / "locked.md").write_text("secret")
+    (notes / "locked.md").chmod(0)
+    try:
+        r = CliRunner().invoke(app, ["index", "demo"])
+    finally:
+        (notes / "locked.md").chmod(0o600)
+    assert r.exit_code == 1, r.output
+    assert r.output.splitlines()[-2:] == [
+        "0 indexed, 1 unchanged, 0 missing, 1 failed",
+        "job 2 succeeded",
+    ]
+    r = CliRunner().invoke(app, ["index", "demo", "--name", "labs"])
+    assert r.exit_code == 1 and "pass the folder" in r.output
 
 
 class FakeSubjects:

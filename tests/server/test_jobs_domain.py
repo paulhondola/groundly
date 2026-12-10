@@ -1,5 +1,18 @@
+from typing import get_args
+
 import pytest
-from groundly_server.modules.jobs.domain import FINISHED, InvalidTransition, Job, merge_sources
+from groundly_contracts import api
+from groundly_server.modules.jobs.domain import (
+    FINISHED,
+    InvalidTransition,
+    Job,
+    JobState,
+    merge_sources,
+)
+
+
+def test_the_public_job_states_mirror_the_domain():
+    assert get_args(api.JobState) == get_args(JobState)
 
 
 def test_the_lifecycle_records_what_happened():
