@@ -7,9 +7,11 @@ async def test_the_page_and_its_deep_links_serve_the_spa(core):
 
 
 def test_the_committed_build_lists_subjects_route():
+    import re
     from pathlib import Path
 
     import groundly_server
 
     static = Path(groundly_server.__file__).parent / "static" / "_app"
-    assert any('"/api/subjects"' in p.read_text() for p in static.rglob("*.js"))
+    # the bare list path, not the per-subject search route that shares its prefix
+    assert any(re.search(r'["`]/api/subjects["`]', p.read_text()) for p in static.rglob("*.js"))
