@@ -1,0 +1,176 @@
+"""jobs.db through SQLAlchemy imperative mapping of the plain Job dataclass."""
+
+from pathlib import Path
+
+from groundly_contracts.api import FileOutcome
+from sqlalchemy import (
+    JSON,
+    Column,
+    Engine,
+    ForeignKey,
+    Integer,
+    MetaData,
+    Table,
+    Text,
+    insert,
+    select,
+    text,
+)
+from sqlalchemy.orm import Session, registry
+
+from groundly_server.infra.db import run_unit_of_work, sqlite_engine
+from groundly_server.modules.jobs.domain import FINISHED, Job
+from groundly_server.modules.subjects import StoreTooNew
+
+SCHEMA_VERSION = 1
+
+metadata = MetaData()
+jobs_table = Table(
+    "jobs",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("kind", Text, nullable=False),
+    Column("subject", Text, nullable=False),
+    Column("sources", JSON(none_as_null=True)),
+    Column("state", Text, nullable=False),
+    Column("created_at", Text, nullable=False),
+    Column("started_at", Text),
+    Column("finished_at", Text),
+    Column("retry_of", Integer),
+    Column("error", Text),
+    Column("reason", Text),
+)
+items_table = Table(
+    "job_items",
+    metadata,
+    Column("job_id", Integer, ForeignKey("jobs.id"), primary_key=True),
+    Column("seq", Integer, primary_key=True),
+    Column("source", Text, nullable=False),
+    Column("relative_path", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("pages", Integer),
+    Column("chunks", Integer, nullable=False),
+    Column("error", Text),
+    Column("at", Text, nullable=False),
+)
+registry().map_imperatively(Job, jobs_table)
+
+
+class SqlJobStore:
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._engine_: Engine | None = None
+
+    def _engine(self) -> Engine:
+        if self._engine_ is not None:
+            return self._engine_
+        engine = sqlite_engine(self._path)
+        with engine.begin() as conn:
+            version = conn.execute(text("PRAGMA user_version")).scalar() or 0
+            if version > SCHEMA_VERSION:
+                raise StoreTooNew(self._path.name, version)
+            if version == 0:
+                metadata.create_all(conn)
+                conn.execute(text(f"PRAGMA user_version = {SCHEMA_VERSION}"))
+        self._engine_ = engine
+        return engine
+
+    async def add(self, job: Job) -> Job:
+        engine = self._engine()
+
+        def work(check) -> Job:
+            with Session(engine, expire_on_commit=False) as session:
+                session.add(job)
+                session.flush()
+                check()
+                session.commit()
+                return job
+
+        return await run_unit_of_work(work)
+
+    async def save(self, job: Job) -> None:
+        engine = self._engine()
+
+        def work(check) -> None:
+            with Session(engine, expire_on_commit=False) as session:
+                session.merge(job)
+                check()
+                session.commit()
+
+        await run_unit_of_work(work)
+
+    async def get(self, job_id: int) -> Job | None:
+        engine = self._engine()
+
+        def work(_check) -> Job | None:
+            with Session(engine, expire_on_commit=False) as session:
+                return session.get(Job, job_id)
+
+        return await run_unit_of_work(work)
+
+    async def recent(self, limit: int = 50) -> list[Job]:
+        return await self._select(select(Job).order_by(jobs_table.c.id.desc()).limit(limit))
+
+    async def unfinished(self) -> list[Job]:
+        return await self._select(
+            select(Job).where(jobs_table.c.state.not_in(FINISHED)).order_by(jobs_table.c.id)
+        )
+
+    async def _select(self, query) -> list[Job]:
+        engine = self._engine()
+
+        def work(_check) -> list[Job]:
+            with Session(engine, expire_on_commit=False) as session:
+                return list(session.scalars(query))
+
+        return await run_unit_of_work(work)
+
+    async def add_item(self, job_id: int, outcome: FileOutcome, at: str) -> None:
+        engine = self._engine()
+
+        def work(check) -> None:
+            with engine.begin() as conn:
+                seq = conn.execute(
+                    select(items_table.c.seq)
+                    .where(items_table.c.job_id == job_id)
+                    .order_by(items_table.c.seq.desc())
+                    .limit(1)
+                ).scalar()
+                conn.execute(
+                    insert(items_table).values(
+                        job_id=job_id,
+                        seq=(seq or 0) + 1,
+                        source=outcome.source,
+                        relative_path=outcome.relative_path,
+                        status=outcome.status,
+                        pages=outcome.pages,
+                        chunks=outcome.chunks,
+                        error=outcome.error,
+                        at=at,
+                    )
+                )
+                check()
+
+        await run_unit_of_work(work)
+
+    async def items(self, job_id: int) -> list[FileOutcome]:
+        engine = self._engine()
+
+        def work(_check) -> list[FileOutcome]:
+            with engine.connect() as conn:
+                rows = conn.execute(
+                    select(items_table).where(items_table.c.job_id == job_id).order_by("seq")
+                )
+                return [
+                    FileOutcome(
+                        source=r.source,
+                        relative_path=r.relative_path,
+                        status=r.status,
+                        pages=r.pages,
+                        chunks=r.chunks,
+                        error=r.error,
+                    )
+                    for r in rows
+                ]
+
+        return await run_unit_of_work(work)

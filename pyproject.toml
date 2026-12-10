@@ -101,6 +101,7 @@ name = "Core module layers"
 type = "layers"
 containers = [
     "groundly_server.modules.subjects",
+    "groundly_server.modules.jobs",
     "groundly_server.modules.indexing",
     "groundly_server.modules.retrieval",
 ]
