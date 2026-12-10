@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from groundly_server.modules.retrieval import RagUnavailable
 from groundly_server.modules.subjects import (
@@ -56,6 +58,9 @@ class FakeJobs:
 
     def active(self, subject):
         return self._active
+
+    def admission(self, subject):
+        return asyncio.Lock()
 
 
 def subject(registry, tmp_path, name="demo", folder="corpus"):

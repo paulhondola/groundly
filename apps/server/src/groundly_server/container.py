@@ -32,8 +32,6 @@ from groundly_server.modules.retrieval import (
 )
 from groundly_server.modules.subjects import (
     ActiveJobs,
-    LinkSource,
-    LinkSourceHandler,
     ListSubjects,
     ListSubjectsHandler,
     Outline,
@@ -85,7 +83,6 @@ class CoreProvider(Provider):
 
 
 def _register(m: Mediator) -> None:
-    m.register(LinkSource, LinkSourceHandler)
     m.register(ListSubjects, ListSubjectsHandler)
     m.register(SetTitle, SetTitleHandler)
     m.register(RemoveSubject, RemoveSubjectHandler)

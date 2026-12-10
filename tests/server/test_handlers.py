@@ -14,11 +14,10 @@ from groundly_server.modules.subjects import (
     InvalidSubjectName,
     LeftoverSubjectData,
     LinkResult,
-    LinkSource,
-    LinkSourceHandler,
     NotAFolder,
     SourceNested,
     SubjectNotFound,
+    link_source,
 )
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 
@@ -83,7 +82,7 @@ class World:
         self.rag = rag or FakeRag()
 
     async def link(self, subject, folder, name=None) -> LinkResult:
-        return await LinkSourceHandler(self.registry).handle(LinkSource(subject, str(folder), name))
+        return await asyncio.to_thread(link_source, self.registry, subject, folder, name)
 
     async def index(self, subject, sources=None):
         indexer = SourceIndexer(self.registry, self.store, self.rag)

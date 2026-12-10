@@ -390,7 +390,7 @@ async def test_core_runs_jobs_through_the_mediator(core, tmp_path):
         mediator = await request.get(Mediator)
         with pytest.raises(SubjectNotFound):
             await mediator.send(EnqueueIndex("nobody", None))
-        job = await mediator.send(EnqueueIndex("ghost", None))
+        job = (await mediator.send(EnqueueIndex("ghost", None))).job
         for _ in range(200):
             got, items = await mediator.send(GetJob(job.id))
             if got.state in FINISHED:
@@ -436,4 +436,46 @@ async def test_a_start_that_cannot_be_recorded_leaves_the_job_queued_and_runnabl
     gate.set()
     assert (await finished(store, first.id)).state == "succeeded"
     assert (await finished(store, second.id)).state == "succeeded"
+    await runner.shutdown()
+
+
+async def test_a_job_cannot_be_admitted_while_its_subject_is_removed(tmp_path):
+    from groundly_server.modules.jobs import EnqueueIndexHandler
+    from groundly_server.modules.subjects import RemoveSubject, RemoveSubjectHandler
+
+    registry = FileRegistry(tmp_path / "home")
+    registry.write_manifest(Manifest("os", None, "t"))
+    dropping, release = asyncio.Event(), asyncio.Event()
+
+    class SlowDrop:
+        async def drop(self, subject):
+            dropping.set()
+            await release.wait()
+
+    runner, store, executor = await make(done())
+    remove = asyncio.create_task(
+        RemoveSubjectHandler(registry, SlowDrop(), runner).handle(RemoveSubject("os"))
+    )
+    await dropping.wait()
+    enqueue = asyncio.create_task(EnqueueIndexHandler(runner, registry).handle(EnqueueIndex("os")))
+    await asyncio.sleep(0.05)
+    assert not enqueue.done()  # it waits for the removal instead of racing it
+    release.set()
+    await remove
+    with pytest.raises(SubjectNotFound):
+        await enqueue
+    assert executor.calls == [] and await store.recent() == []
+    await runner.shutdown()
+
+
+async def test_retry_is_refused_once_the_subject_is_gone(tmp_path):
+    from groundly_server.modules.jobs import RetryJobHandler
+
+    registry = FileRegistry(tmp_path / "home")
+    runner, store, _ = await make(raising(RagUnavailable()))
+    failed = await runner.enqueue_index("os", None)
+    await finished(store, failed.id)
+    with pytest.raises(SubjectNotFound):
+        await RetryJobHandler(runner, store, registry).handle(RetryJob(failed.id))
+    assert [j.id for j in await store.recent()] == [failed.id]
     await runner.shutdown()

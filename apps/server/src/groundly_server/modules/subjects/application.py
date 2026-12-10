@@ -78,49 +78,38 @@ class LinkResult:
     created: bool
 
 
-@command
-@dataclass(frozen=True)
-class LinkSource(Command[LinkResult]):
-    subject: str
-    folder: str
-    name: str | None = None
-
-
-class LinkSourceHandler:
-    def __init__(self, registry: SubjectRegistry) -> None:
-        self._registry = registry
-
-    async def handle(self, cmd: LinkSource) -> LinkResult:
-        subject = SubjectName.parse(cmd.subject)
-        return await asyncio.to_thread(self._link, subject, Path(cmd.folder), cmd.name)
-
-    def _link(self, subject: str, folder: Path, name: str | None) -> LinkResult:
-        """Every refusal comes before anything is written, so a refused link creates nothing."""
-        if not folder.is_absolute():
-            raise FolderNotAbsolute(folder)
-        if folder.is_file():
-            raise NotAFolder(folder, subject)
-        if not folder.is_dir():
-            raise FolderNotFound(folder)
-        home = self._registry.home
-        if within(folder, home) or within(home, folder):
-            raise FolderOverlapsHome(folder, home)
-        target = folder.resolve()
-        with REGISTRY_WRITE:
-            manifest = self._registry.manifest(subject)
-            if manifest is None and (leftover := self._registry.leftover(subject)) is not None:
-                raise LeftoverSubjectData(leftover)
-            existing = self._registry.sources(subject) if manifest is not None else []
-            for source in existing:
-                if _same_folder(source.path, target):
-                    return LinkResult(source.name, created=False)
-            source_name = SourceName.parse(name) if name is not None else SourceName.derive(target)
-            check_link(existing, target, source_name, subject=subject)
-            if manifest is None:
-                now = datetime.now(UTC).isoformat()
-                self._registry.write_manifest(Manifest(subject, None, now))
-            self._registry.write_sources(subject, [*existing, Source(source_name, target)])
-        return LinkResult(source_name, created=True)
+def link_source(
+    registry: SubjectRegistry, subject: str, folder: Path, name: str | None
+) -> LinkResult:
+    """Link `folder` to the subject, creating the subject when it is new; a folder already
+    linked returns its source. Every refusal comes before anything is written, so a refused
+    link creates nothing. Blocking: call it off the event loop, under the subject's admission."""
+    subject = SubjectName.parse(subject)
+    if not folder.is_absolute():
+        raise FolderNotAbsolute(folder)
+    if folder.is_file():
+        raise NotAFolder(folder, subject)
+    if not folder.is_dir():
+        raise FolderNotFound(folder)
+    home = registry.home
+    if within(folder, home) or within(home, folder):
+        raise FolderOverlapsHome(folder, home)
+    target = folder.resolve()
+    with REGISTRY_WRITE:
+        manifest = registry.manifest(subject)
+        if manifest is None and (leftover := registry.leftover(subject)) is not None:
+            raise LeftoverSubjectData(leftover)
+        existing = registry.sources(subject) if manifest is not None else []
+        for source in existing:
+            if _same_folder(source.path, target):
+                return LinkResult(source.name, created=False)
+        source_name = SourceName.parse(name) if name is not None else SourceName.derive(target)
+        check_link(existing, target, source_name, subject=subject)
+        if manifest is None:
+            now = datetime.now(UTC).isoformat()
+            registry.write_manifest(Manifest(subject, None, now))
+        registry.write_sources(subject, [*existing, Source(source_name, target)])
+    return LinkResult(source_name, created=True)
 
 
 def _same_folder(a: Path, b: Path) -> bool:
@@ -202,16 +191,20 @@ class RemoveSubjectHandler:
         refused drop leaves the subject whole. Only Groundly's own folder is deleted; no source
         path is resolved or opened."""
         subject = SubjectName.parse(cmd.subject)
-        # ponytail: a job enqueued just after this check may pass its manifest check before the
-        # removal and reach the RAG service after it, leaving a stray representations/ folder;
-        # hold the job runner's lock across drop and remove if that ever matters.
-        if (active := self._jobs.active(subject)) is not None:
-            raise SubjectBusy(subject, *active)
-        if not await asyncio.to_thread(self._exists, subject):
-            raise SubjectNotFound(subject)
-        await self._rag.drop(subject)
-        await asyncio.to_thread(self._registry.remove, subject)
+        # Under the subject's admission no job can be queued, linked or retried for it, so
+        # none can reach the RAG service between this check and the removal.
+        async with self._jobs.admission(subject):
+            if (active := self._jobs.active(subject)) is not None:
+                raise SubjectBusy(subject, *active)
+            if not await asyncio.to_thread(self._exists, subject):
+                raise SubjectNotFound(subject)
+            await self._rag.drop(subject)
+            await asyncio.to_thread(self._remove, subject)
         return Removed(subject=subject)
+
+    def _remove(self, subject: str) -> None:
+        with REGISTRY_WRITE:
+            self._registry.remove(subject)
 
 
 @query

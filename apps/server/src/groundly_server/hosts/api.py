@@ -43,7 +43,6 @@ from groundly_server.modules.subjects import (
     InvalidSourceName,
     InvalidSubjectName,
     LeftoverSubjectData,
-    LinkSource,
     ListSubjects,
     NotAFolder,
     Outline,
@@ -90,13 +89,10 @@ def _job_info(job: Job, linked: str | None = None) -> JobInfo:
 async def index(subject: str, body: IndexBody, mediator: FromDishka[Mediator]) -> JobInfo:
     """Queue indexing; the work runs in the job, never in the request. With a path: link the
     folder if it is new, then index that source only. Without: re-index every source."""
-    if body.path is None:
-        if body.name is not None:
-            raise HTTPException(422, "a source name needs its folder — pass the folder to link")
-        return _job_info(await mediator.send(EnqueueIndex(subject)))
-    link = await mediator.send(LinkSource(subject, body.path, body.name))
-    job = await mediator.send(EnqueueIndex(subject, (link.source,)))
-    return _job_info(job, link.source if link.created else None)
+    if body.path is None and body.name is not None:
+        raise HTTPException(422, "a source name needs its folder — pass the folder to link")
+    queued = await mediator.send(EnqueueIndex(subject, folder=body.path, name=body.name))
+    return _job_info(queued.job, queued.linked)
 
 
 @router.get("/jobs")

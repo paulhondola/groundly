@@ -1,6 +1,7 @@
 from groundly_server.modules.jobs.application import (
     CancelJob,
     CancelJobHandler,
+    Enqueued,
     EnqueueIndex,
     EnqueueIndexHandler,
     GetJob,
@@ -35,6 +36,7 @@ __all__ = [
     "CoreStopping",
     "EnqueueIndex",
     "EnqueueIndexHandler",
+    "Enqueued",
     "GetJob",
     "GetJobHandler",
     "IndexExecutor",

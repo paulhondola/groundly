@@ -1,7 +1,5 @@
 from groundly_server.modules.subjects.application import (
     LinkResult,
-    LinkSource,
-    LinkSourceHandler,
     ListSubjects,
     ListSubjectsHandler,
     Outline,
@@ -10,6 +8,7 @@ from groundly_server.modules.subjects.application import (
     RemoveSubjectHandler,
     SetTitle,
     SetTitleHandler,
+    link_source,
     source_availability,
 )
 from groundly_server.modules.subjects.domain import (
@@ -52,8 +51,6 @@ __all__ = [
     "InvalidSubjectName",
     "LeftoverSubjectData",
     "LinkResult",
-    "LinkSource",
-    "LinkSourceHandler",
     "ListSubjects",
     "ListSubjectsHandler",
     "Manifest",
@@ -81,5 +78,6 @@ __all__ = [
     "TreeNode",
     "build_outline",
     "check_link",
+    "link_source",
     "source_availability",
 ]

@@ -1,3 +1,4 @@
+from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Protocol
 
@@ -64,4 +65,9 @@ class ActiveJobs(Protocol):
     def active(self, subject: str) -> tuple[int, str] | None:
         """The subject's queued, running or cancelling job as (id, state); None when it has
         none."""
+        ...
+
+    def admission(self, subject: str) -> AbstractAsyncContextManager[object]:
+        """Held while a job for the subject is admitted (linked, queued or retried) and while
+        the subject is removed, so the two never interleave."""
         ...
