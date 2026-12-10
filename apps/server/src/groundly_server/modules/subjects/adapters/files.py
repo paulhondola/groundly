@@ -70,8 +70,10 @@ class FileRegistry:
             return []
         try:
             entries = tomllib.loads(path.read_text(encoding="utf-8")).get("sources", [])
-        except tomllib.TOMLDecodeError as error:
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
             raise SourcesFileInvalid(path, "file", str(error)) from error
+        if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+            raise SourcesFileInvalid(path, "file", "sources must be an array of [[sources]] tables")
         sources: list[Source] = []
         for index, entry in enumerate(entries, 1):
             label = f"source {entry.get('name', f'#{index}')}"
@@ -79,6 +81,8 @@ class FileRegistry:
                 raise SourcesFileInvalid(path, label, f"unknown key {unknown[0]!r}")
             if missing := sorted(_KEYS - set(entry)):
                 raise SourcesFileInvalid(path, label, f"missing key {missing[0]!r}")
+            if bad := next((k for k in sorted(_KEYS) if not isinstance(entry[k], str)), None):
+                raise SourcesFileInvalid(path, label, f"{bad} must be a string")
             try:
                 name = SourceName.parse(entry["name"])
             except InvalidSourceName as error:
@@ -111,4 +115,8 @@ class FileRegistry:
         return folder.is_dir() and not (folder / "manifest.json").is_file()
 
     def remove(self, subject: str) -> None:
-        shutil.rmtree(self._folder(subject), ignore_errors=True)
+        folder = self._folder(subject)
+        if folder.is_symlink():
+            folder.unlink()  # drop the link itself, never what it points to
+        elif folder.exists():
+            shutil.rmtree(folder)

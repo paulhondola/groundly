@@ -99,3 +99,41 @@ def test_remove_deletes_only_the_subject_folder(tmp_path):
     reg.remove("os")
     assert reg.manifest("os") is None and reg.manifest("db") is not None
     assert [m.name for m in reg.manifests()] == ["db"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        'sources = "x"\n',
+        "[[sources]]\nname = 5\nmode = 'linked'\npath = '/x'\n",
+        "[[sources]]\nname = 'a'\nmode = 'linked'\npath = 5\n",
+        "[[sources\n",
+    ],
+)
+def test_wrong_typed_or_broken_toml_is_sources_file_invalid(tmp_path, body):
+    with pytest.raises(SourcesFileInvalid):
+        _bad(tmp_path, body).sources("os")
+
+
+def test_remove_never_follows_a_symlinked_subject_folder(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("x")
+    (tmp_path / "subjects").mkdir()
+    (tmp_path / "subjects" / "os").symlink_to(outside, target_is_directory=True)
+    reg = FileRegistry(tmp_path)
+    reg.remove("os")
+    assert (outside / "keep.txt").exists() and not (tmp_path / "subjects" / "os").exists()
+    reg.remove("os")  # already missing is fine
+
+
+def test_remove_reports_a_failed_delete(tmp_path):
+    reg = FileRegistry(tmp_path)
+    reg.write_manifest(Manifest("os", None, "t"))
+    folder = tmp_path / "subjects" / "os"
+    folder.chmod(0o500)
+    try:
+        with pytest.raises(OSError):
+            reg.remove("os")
+    finally:
+        folder.chmod(0o700)
