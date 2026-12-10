@@ -47,6 +47,9 @@ class Client:
             raise NotRunning()
         try:
             r = self._http.request(method, path, json=json, params=params, timeout=timeout)
+        except httpx.TimeoutException as exc:
+            # Running but slow (a model loading, say): never "isn't running".
+            raise GroundlyError(f"Groundly did not answer within {timeout} s") from exc
         except httpx.TransportError as exc:
             raise NotRunning() from exc
         if r.status_code != 200:

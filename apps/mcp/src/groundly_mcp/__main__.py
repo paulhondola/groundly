@@ -8,7 +8,7 @@ from groundly_mcp import build_relay
 
 def _target() -> StreamableHttpTransport | None:
     info = read_start()
-    return StreamableHttpTransport(f"{info.url}/mcp/") if info is not None else None
+    return StreamableHttpTransport(f"{info.url}/mcp") if info is not None else None
 
 
 def main() -> None:

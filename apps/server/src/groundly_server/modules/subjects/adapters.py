@@ -17,9 +17,9 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session, registry
 
 from groundly_server.infra.db import run_unit_of_work, sqlite_engine
-from groundly_server.modules.subjects.domain import Material
+from groundly_server.modules.subjects.domain import Material, StoreTooNew
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 metadata = MetaData()
 subject_table = Table(
@@ -39,6 +39,7 @@ materials_table = Table(
     Column("chunks", Integer, nullable=False),
     Column("error", Text),
     Column("indexed_at", Text, nullable=False),
+    Column("source_path", Text),
     CheckConstraint("status IN ('indexed','failed','skipped')", name="material_status"),
 )
 registry().map_imperatively(Material, materials_table)
@@ -64,10 +65,7 @@ class SqlSubjectStore:
         with engine.begin() as conn:
             version = conn.execute(text("PRAGMA user_version")).scalar() or 0
             if version > SCHEMA_VERSION:
-                raise RuntimeError(
-                    f"{path.name} was written by a newer Groundly (schema {version}) — "
-                    "upgrade Groundly"
-                )
+                raise StoreTooNew(path.name, version)
             if version == 0:
                 metadata.create_all(conn)
                 conn.execute(
@@ -75,9 +73,26 @@ class SqlSubjectStore:
                         name=subject, created_at=datetime.now(UTC).isoformat()
                     )
                 )
+            elif version == 1:
+                conn.execute(text("ALTER TABLE materials ADD COLUMN source_path TEXT"))
+            if version < SCHEMA_VERSION:
                 conn.execute(text(f"PRAGMA user_version = {SCHEMA_VERSION}"))
         self._engines[subject] = engine
         return engine
+
+    async def sources(self, subject: str) -> dict[str, str | None]:
+        if not self.exists(subject):
+            return {}
+        engine = self._engine(subject)
+
+        def work(_check) -> dict[str, str | None]:
+            with engine.connect() as conn:
+                rows = conn.execute(
+                    select(materials_table.c.relative_path, materials_table.c.source_path)
+                )
+                return {rel: source for rel, source in rows}
+
+        return await run_unit_of_work(work)
 
     async def save_materials(self, subject: str, materials: list[Material]) -> None:
         engine = self._engine(subject)
@@ -91,7 +106,15 @@ class SqlSubjectStore:
                     if row is None:
                         session.add(m)
                         continue
-                    for field in ("sha256", "status", "pages", "chunks", "error", "indexed_at"):
+                    for field in (
+                        "sha256",
+                        "status",
+                        "pages",
+                        "chunks",
+                        "error",
+                        "indexed_at",
+                        "source_path",
+                    ):
                         setattr(row, field, getattr(m, field))
                 check()
                 session.commit()

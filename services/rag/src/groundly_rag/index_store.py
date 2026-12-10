@@ -3,7 +3,9 @@ service; Core never opens it."""
 
 import json
 import sqlite3
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import sqlite_vec
 from groundly_contracts.rag import RagHit
@@ -12,6 +14,11 @@ from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
 
 SCHEMA_VERSION = 1
+
+
+class IndexTooNew(RuntimeError):
+    """index.db was written by a newer Groundly."""
+
 
 _DDL = (
     """CREATE TABLE IF NOT EXISTS chunks(
@@ -40,7 +47,7 @@ class IndexStore:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         if version > SCHEMA_VERSION:
             conn.close()
-            raise RuntimeError(
+            raise IndexTooNew(
                 f"{path.name} was written by a newer Groundly (schema {version}) — upgrade Groundly"
             )
         if version == 0:
@@ -66,9 +73,9 @@ class IndexStore:
             )
 
     def replace_file(
-        self, relative_path: str, chunks: list[ChunkData], vectors: list[list[float]]
+        self, relative_path: str, chunks: list[ChunkData], vectors: Sequence[Any]
     ) -> None:
-        """Swap one file's chunks and vectors in a single transaction."""
+        """Swap one file's chunks and vectors in a single transaction; no chunks removes the file."""
         if len(chunks) != len(vectors):
             raise ValueError("one vector per chunk")
         with self._conn:

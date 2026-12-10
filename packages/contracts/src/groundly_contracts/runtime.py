@@ -2,8 +2,10 @@
 every client (CLI, relay) finds it through that file. It is trusted only as a small regular file
 of this account's that no one else can write, opened without following symlinks, naming a live
 pid, and a server at its port that answers /api/status with this exact version (a pid alone may
-have been reused after a crash or reboot) — GROUNDLY_HOME may sit in a directory another account can write into.
-Private local state: no course text, never exported. Windows neither writes nor trusts it."""
+have been reused after a crash or reboot) — GROUNDLY_HOME may sit in a directory another account
+can write into. On Windows, which has neither POSIX owners nor a harmless signal 0 (os.kill
+terminates there), the version probe alone decides. Private local state: no course text, never
+exported."""
 
 import json
 import os
@@ -51,8 +53,6 @@ def _pid_alive(pid: int) -> bool:
 
 
 def write_start(port: int) -> None:
-    if _WINDOWS:
-        return
     target = start_path()
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".start-")  # mode 0600
@@ -73,7 +73,9 @@ def _text() -> str | None:
         return None
     with os.fdopen(fd, "rb") as f:
         st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o022:
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        if not _WINDOWS and (st.st_uid != os.getuid() or st.st_mode & 0o022):
             return None
         raw = f.read(_MAX_BYTES + 1)
     return raw.decode("utf-8", "replace") if len(raw) <= _MAX_BYTES else None
@@ -112,10 +114,10 @@ def _answers_as_this_version(info: StartInfo) -> bool:
 
 def read_start() -> StartInfo | None:
     """The live Core of this version the file names, or None."""
-    if _WINDOWS:
-        return None
     info = _load()
-    if info is None or info.version != VERSION or not _pid_alive(info.pid):
+    if info is None or info.version != VERSION:
+        return None
+    if not _WINDOWS and not _pid_alive(info.pid):
         return None
     return info if _answers_as_this_version(info) else None
 

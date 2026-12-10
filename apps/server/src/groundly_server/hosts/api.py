@@ -1,14 +1,16 @@
 """Core's HTTP API. Every route dispatches one message through the mediator."""
 
+from typing import Annotated
+
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter, FastAPI, Request
+from fastapi import APIRouter, FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 from groundly_contracts.api import IndexBody, IndexResult, SearchResult, Status
 from mediary import Mediator
 
 from groundly_server.modules.indexing import IndexMaterials
-from groundly_server.modules.retrieval import GetStatus, RagUnavailable, Search
-from groundly_server.modules.subjects import InvalidSubjectName, SubjectNotFound
+from groundly_server.modules.retrieval import GetStatus, RagFailed, RagUnavailable, Search
+from groundly_server.modules.subjects import InvalidSubjectName, StoreTooNew, SubjectNotFound
 
 router = APIRouter(prefix="/api", route_class=DishkaRoute)
 
@@ -19,7 +21,12 @@ async def index(subject: str, body: IndexBody, mediator: FromDishka[Mediator]) -
 
 
 @router.get("/subjects/{subject}/search")
-async def search(subject: str, q: str, mediator: FromDishka[Mediator], k: int = 8) -> SearchResult:
+async def search(
+    subject: str,
+    q: str,
+    mediator: FromDishka[Mediator],
+    k: Annotated[int, Query(ge=1, le=50)] = 8,
+) -> SearchResult:
     return await mediator.send(Search(subject, q, k))
 
 
@@ -44,6 +51,8 @@ _STATUS: dict[type[Exception], int] = {
     SubjectNotFound: 404,
     FileNotFoundError: 404,
     RagUnavailable: 503,
+    RagFailed: 502,
+    StoreTooNew: 409,
 }
 
 

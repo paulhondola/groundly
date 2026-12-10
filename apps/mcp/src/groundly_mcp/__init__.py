@@ -2,6 +2,7 @@
 It loads no model and holds no data; with no server, every tool names the missing server."""
 
 from collections.abc import Callable
+from typing import Annotated
 
 import httpx
 from fastmcp import FastMCP
@@ -9,7 +10,9 @@ from fastmcp.client.transports import ClientTransport, FastMCPTransport
 from fastmcp.exceptions import NotFoundError, ToolError
 from fastmcp.server.middleware import Middleware
 from fastmcp.server.providers.proxy import FastMCPProxy, ProxyClient
+from groundly_contracts.mcp import SERVER_INSTRUCTIONS
 from groundly_contracts.runtime import NOT_RUNNING
+from pydantic import Field
 
 __all__ = ["build_relay"]
 
@@ -20,6 +23,8 @@ def _unreachable(exc: BaseException) -> bool:
     """True when `exc`, or anything it was raised from, says the server cannot be reached."""
     seen: BaseException | None = exc
     while seen is not None:
+        if isinstance(seen, httpx.TimeoutException):
+            return False  # running but slow
         if isinstance(seen, _UNREACHABLE):
             return True
         if isinstance(seen, BaseExceptionGroup):
@@ -29,10 +34,12 @@ def _unreachable(exc: BaseException) -> bool:
 
 
 def _offline() -> FastMCP:
-    mcp = FastMCP("groundly")
+    mcp = FastMCP("groundly", instructions=SERVER_INSTRUCTIONS)
 
     @mcp.tool
-    async def search(subject: str, query: str, k: int = 8) -> list[dict]:
+    async def search(
+        subject: str, query: str, k: Annotated[int, Field(ge=1, le=50)] = 8
+    ) -> list[dict]:
         """Search this course's own materials. Groundly isn't running, so this names how to
         start it."""
         raise ToolError(NOT_RUNNING)
@@ -80,6 +87,13 @@ def build_relay(resolve: Callable[[], ClientTransport | None]) -> FastMCP:
         target = resolve()
         return ProxyClient(target if target is not None else FastMCPTransport(offline))
 
-    relay = FastMCPProxy(client_factory=client, provider_error_strategy="raise", name="groundly")
+    # Its own instructions: a host that spawned the relay before Core started still gets the
+    # retrieval norm, which is sent only once, at initialize.
+    relay = FastMCPProxy(
+        client_factory=client,
+        provider_error_strategy="raise",
+        name="groundly",
+        instructions=SERVER_INSTRUCTIONS,
+    )
     relay.add_middleware(_NotRunning())
     return relay

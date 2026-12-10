@@ -97,3 +97,20 @@ async def test_any_error_in_one_file_fails_only_that_file(tmp_path):
         out = (await c.post("/index", json={"subject": "s", "files": files})).json()["files"]
     assert out[0]["status"] == "failed" and "out of memory" in out[0]["error"]
     assert out[1]["status"] == "indexed"
+
+
+async def test_a_file_that_now_fails_stops_being_citable(tmp_path):
+    note = tmp_path / "note.txt"
+    note.write_text("round robin quantum")
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), extractor_argv=STUB)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    ) as c:
+        body = {"subject": "s", "files": [{"path": str(note), "relative_path": "note.txt"}]}
+        assert (await c.post("/index", json=body)).json()["files"][0]["status"] == "indexed"
+        note.write_bytes(b"\x00\x01binary")  # now skipped as binary content
+        assert (await c.post("/index", json=body)).json()["files"][0]["status"] == "skipped"
+        hits = (await c.post("/search", json={"subject": "s", "query": "quantum"})).json()
+    assert hits["hits"] == []

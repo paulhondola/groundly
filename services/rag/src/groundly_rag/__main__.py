@@ -50,6 +50,7 @@ def main() -> None:
             host="127.0.0.1",
             port=port,
             log_level="warning",
+            timeout_graceful_shutdown=5,
         )
     finally:
         shutdown_tracing()
