@@ -1,7 +1,7 @@
 """The RAG service over HTTP. Core validates every reply against the contract models before
 anything uses it."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 
 import httpx
 from groundly_contracts.rag import (
@@ -48,7 +48,9 @@ class HttpRag:
             return RagFailed(detail)
         return RagFailed(f"the RAG service failed with HTTP {response.status_code}")
 
-    async def index(self, request: RagIndexRequest) -> AsyncIterator[RagFileOutcome | RagIndexDone]:
+    async def index(
+        self, request: RagIndexRequest
+    ) -> AsyncGenerator[RagFileOutcome | RagIndexDone, None]:
         """Each line validated as it arrives. Closing this iterator early closes the connection,
         which stops the run after its current file. The done line is yielded only once the stream
         has ended, when the service has released the subject."""

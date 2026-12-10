@@ -1,3 +1,5 @@
+import asyncio
+import hashlib
 import os
 import re
 import shutil
@@ -30,25 +32,33 @@ class FakeRag:
 
     def __init__(self, fail=(), events=None):
         self.requests = []
+        self.cancelled = []
+        self.closed = False
         self.fail = set(fail)
         self.events = events
 
     async def index(self, request):
         self.requests.append(request)
-        if self.events is not None:
-            for event in self.events:
-                yield event
-            return
-        for f in request.files:
-            yield RagFileOutcome(
-                source=f.source,
-                relative_path=f.relative_path,
-                status="failed" if f.relative_path in self.fail else "indexed",
-                pages=3,
-                chunks=4,
-                error="broken" if f.relative_path in self.fail else None,
-            )
-        yield RagIndexDone(done=True, cancelled=False)
+        try:
+            if self.events is not None:
+                for event in self.events:
+                    yield event
+                return
+            for f in request.files:
+                yield RagFileOutcome(
+                    source=f.source,
+                    relative_path=f.relative_path,
+                    status="failed" if f.relative_path in self.fail else "indexed",
+                    pages=3,
+                    chunks=4,
+                    error="broken" if f.relative_path in self.fail else None,
+                )
+            yield RagIndexDone(done=True, cancelled=False)
+        finally:
+            self.closed = True
+
+    async def cancel(self, operation):
+        self.cancelled.append(operation)
 
     async def health(self):
         return True
@@ -127,6 +137,145 @@ async def test_a_cancelled_run_reports_only_the_files_it_processed(tmp_path):
     rag = FakeRag(events=[_indexed("a.md"), RagIndexDone(done=True, cancelled=True)])
     result = await World(tmp_path, rag).link_and_index("os", _two_files(tmp_path))
     assert _statuses(result) == {"a.md": "indexed"}
+
+
+class StopAfterFirstRag(FakeRag):
+    """Commits the first file, then holds the stream until it is cancelled, as the RAG service
+    stops after its current file."""
+
+    def __init__(self, cancel_error=None):
+        super().__init__()
+        self.cancel_error = cancel_error
+        self.stopped = asyncio.Event()
+
+    async def index(self, request):
+        self.requests.append(request)
+        f = request.files[0]
+        yield _indexed(f.relative_path)
+        await self.stopped.wait()
+        yield RagIndexDone(done=True, cancelled=True)
+
+    async def cancel(self, operation):
+        self.cancelled.append(operation)
+        self.stopped.set()
+        if self.cancel_error:
+            raise self.cancel_error
+
+
+class FailingOnceStore(InMemorySubjectStore):
+    """Loses Core's record of a file the RAG service committed, as a crash between the two
+    commits would."""
+
+    def __init__(self):
+        super().__init__()
+        self.armed = True
+
+    async def save(self, subject, materials):
+        if self.armed and any(m.status == "indexed" for m in materials):
+            self.armed = False
+            raise OSError("disk full")
+        await super().save(subject, materials)
+
+
+async def _run(w, subject, on_outcome=None, cancel=None):
+    return await SourceIndexer(w.registry, w.store, w.rag).run(subject, None, on_outcome, cancel)
+
+
+async def test_each_outcome_is_saved_before_it_is_reported(tmp_path):
+    corpus = _two_files(tmp_path)
+    (corpus / "c.md").write_text("c")
+    w = World(tmp_path)
+    await w.link_and_index("os", corpus)
+    (corpus / "b.md").write_text("b, edited")
+    (corpus / "c.md").unlink()
+    (corpus / "d.md").write_text("d")
+    reported = []
+
+    async def on_outcome(o):
+        row = w.store.rows["os"][(o.source, o.relative_path)]
+        if o.status in ("indexed", "unchanged"):
+            assert (row.status, row.available) == ("indexed", True)
+        if o.status == "missing":
+            assert row.available is False
+        if o.relative_path in ("b.md", "d.md"):
+            assert row.sha256 == hashlib.sha256((corpus / o.relative_path).read_bytes()).hexdigest()
+        reported.append(o)
+
+    run = await _run(w, "os", on_outcome)
+    assert run.stopped_on_cancel is False
+    assert sorted(reported, key=lambda o: o.relative_path) == run.result.files
+    assert _statuses(run.result) == {
+        "a.md": "unchanged",
+        "b.md": "indexed",
+        "c.md": "missing",
+        "d.md": "indexed",
+    }
+    assert len({r.operation for r in w.rag.requests}) == 2
+
+
+async def test_cancel_is_forwarded_once_and_committed_files_are_kept(tmp_path):
+    w = World(tmp_path, StopAfterFirstRag())
+    await w.link("os", _two_files(tmp_path))
+    cancel = asyncio.Event()
+
+    async def on_outcome(o):
+        cancel.set()
+
+    run = await _run(w, "os", on_outcome, cancel)
+    assert run.stopped_on_cancel is True
+    assert _statuses(run.result) == {"a.md": "indexed"}
+    assert set(w.store.rows["os"]) == {("corpus", "a.md")}
+    assert w.rag.cancelled == [w.rag.requests[0].operation]
+
+
+async def test_a_failed_cancel_still_reads_the_stream_to_its_end(tmp_path, caplog):
+    w = World(tmp_path, StopAfterFirstRag(cancel_error=RagFailed("the RAG service is gone")))
+    await w.link("os", _two_files(tmp_path))
+    cancel = asyncio.Event()
+    cancel.set()
+    run = await _run(w, "os", None, cancel)
+    assert run.stopped_on_cancel is True
+    assert set(w.store.rows["os"]) == {("corpus", "a.md")}
+    assert "the RAG service is gone" in caplog.text
+
+
+async def test_a_cancel_with_nothing_to_send_never_reaches_the_rag_service(tmp_path):
+    w = World(tmp_path)
+    await w.link_and_index("os", _two_files(tmp_path))
+    cancel = asyncio.Event()
+    cancel.set()
+    run = await _run(w, "os", None, cancel)
+    assert run.stopped_on_cancel is False
+    assert (len(w.rag.requests), w.rag.cancelled) == (1, [])
+
+
+async def test_the_cancel_watcher_ends_with_the_run(tmp_path):
+    w = World(tmp_path)
+    await w.link("os", _two_files(tmp_path))
+    before = asyncio.all_tasks()
+    run = await _run(w, "os", None, asyncio.Event())
+    assert run.stopped_on_cancel is False
+    assert asyncio.all_tasks() == before
+    assert w.rag.cancelled == []
+
+
+async def test_a_committed_but_unrecorded_file_is_reprocessed_next_time(tmp_path):
+    w = World(tmp_path, store=FailingOnceStore())
+    await w.link("os", _two_files(tmp_path))
+    with pytest.raises(OSError, match="disk full"):
+        await _run(w, "os")
+    assert w.rag.closed is True  # the stream is closed, not left for the garbage collector
+    assert ("corpus", "a.md") not in w.store.rows.get("os", {})
+    run = await _run(w, "os")
+    assert [f.relative_path for f in w.rag.requests[1].files] == ["a.md", "b.md"]
+    assert _statuses(run.result) == {"a.md": "indexed", "b.md": "indexed"}
+
+
+async def test_a_duplicate_outcome_is_refused_by_name(tmp_path):
+    rag = FakeRag(events=[_indexed("a.md"), _indexed("a.md")])
+    with pytest.raises(RagFailed, match="twice.*corpus/a.md|corpus/a.md.*twice"):
+        await World(tmp_path, rag).link_and_index("os", _two_files(tmp_path))
+    assert rag.closed is True
 
 
 async def test_reindex_sends_only_new_modified_and_failed_files(tmp_path):

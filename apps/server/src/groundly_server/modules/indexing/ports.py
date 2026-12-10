@@ -1,11 +1,13 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from typing import Protocol
 
 from groundly_contracts.rag import RagFileOutcome, RagIndexDone, RagIndexRequest
 
 
 class RagIndexer(Protocol):
-    def index(self, request: RagIndexRequest) -> AsyncIterator[RagFileOutcome | RagIndexDone]:
+    def index(
+        self, request: RagIndexRequest
+    ) -> AsyncGenerator[RagFileOutcome | RagIndexDone, None]:
         """One outcome per processed file as it commits, then exactly one done line."""
         ...
 

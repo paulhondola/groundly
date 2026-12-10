@@ -3,7 +3,10 @@ RAG service in one streamed run, and record every outcome."""
 
 import asyncio
 import hashlib
+import logging
 import os
+from collections.abc import Awaitable, Callable
+from contextlib import aclosing
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -33,6 +36,8 @@ from groundly_server.modules.subjects import (
     SubjectRegistry,
     SubjectStore,
 )
+
+log = logging.getLogger(__name__)
 
 
 @command
@@ -175,13 +180,34 @@ def _material(f: PlannedFile, o: RagFileOutcome, now: str) -> Material:
     )
 
 
+@dataclass(frozen=True)
+class IndexRun:
+    """What a run recorded, and whether the RAG service stopped it early on a cancel."""
+
+    result: IndexResult
+    stopped_on_cancel: bool
+
+
+OnOutcome = Callable[[FileOutcome], Awaitable[None]]
+
+
 class SourceIndexer:
     def __init__(self, registry: SubjectRegistry, store: SubjectStore, rag: RagIndexer) -> None:
         self._registry = registry
         self._store = store
         self._rag = rag
 
-    async def run(self, subject: str, sources: list[str] | None) -> IndexResult:
+    async def run(
+        self,
+        subject: str,
+        sources: list[str] | None,
+        on_outcome: OnOutcome | None = None,
+        cancel: asyncio.Event | None = None,
+    ) -> IndexRun:
+        """Every outcome is recorded in subject.db before it is reported to `on_outcome`; each
+        file the RAG service commits is its own unit of work, so a run that stops keeps every
+        file recorded so far. Setting `cancel` asks the RAG service to stop after its current
+        file; the stream is still read to its end."""
         subject = SubjectName.parse(subject)
         if self._registry.manifest(subject) is None:
             raise SubjectNotFound(subject)
@@ -198,77 +224,118 @@ class SourceIndexer:
                 m.sha256, m.size, m.mtime_ns, m.status, m.available
             )
         # Walking and hashing a course folder can take minutes: never on the event loop.
-        plans, outcomes = await asyncio.to_thread(_scan, chosen, recorded)
+        plans, early = await asyncio.to_thread(_scan, chosen, recorded)
         planned = [f for plan in plans for f in plan.files]
         sent: dict[tuple[str, str], PlannedFile] = {
             (f.source, f.relative_path): f for plan in plans for f in plan.to_index()
         }
         now = datetime.now(UTC).isoformat()
-        saved: list[Material] = []
-        if sent:
-            events = self._rag.index(
-                RagIndexRequest(
-                    subject=subject,
-                    operation=uuid4().hex,
-                    files=[
-                        RagFile(source=f.source, relative_path=f.relative_path, path=str(f.path))
-                        for f in sent.values()
-                    ],
-                )
-            )
-            done: RagIndexDone | None = None
-            unanswered = dict(sent)
-            async for event in events:
-                if isinstance(event, RagIndexDone):
-                    done = event
-                    continue
-                f = sent.get((event.source, event.relative_path))
-                if f is None:
-                    raise RagFailed(
-                        "the RAG service returned an outcome for "
-                        f"{event.source}/{event.relative_path}, which was not sent"
-                    )
-                unanswered.pop((f.source, f.relative_path), None)
-                saved.append(_material(f, event, now))
-                outcomes.append(FileOutcome(**event.model_dump()))
-            if not (done and done.cancelled):
-                # A finished run answers for every file sent; a cancelled one leaves the rest
-                # unprocessed, with no outcome.
-                for f in unanswered.values():
-                    o = RagFileOutcome(
-                        source=f.source,
-                        relative_path=f.relative_path,
-                        status="failed",
-                        pages=None,
-                        chunks=0,
-                        error="the RAG service returned no outcome for this file",
-                    )
-                    saved.append(_material(f, o, now))
-                    outcomes.append(FileOutcome(**o.model_dump()))
+        outcomes: list[FileOutcome] = []
+
+        async def report(o: FileOutcome) -> None:
+            outcomes.append(o)
+            if on_outcome is not None:
+                await on_outcome(o)
+
+        # What the scan alone decides is recorded and reported before the RAG call.
+        kept: list[Material] = []
         missing: list[tuple[str, str]] = []
         for f in planned:
             key = (f.source, f.relative_path)
             if f.cls is FileClass.UNREADABLE:
-                outcomes.append(_outcome(f.source, f.relative_path, "failed", error=f.error))
+                early.append(_outcome(f.source, f.relative_path, "failed", error=f.error))
             elif f.cls is FileClass.MISSING:
                 missing.append(key)
                 row = rows[key]
-                outcomes.append(_outcome(*key, "missing", row.pages, row.chunks, row.error))
+                early.append(_outcome(*key, "missing", row.pages, row.chunks, row.error))
             elif f.cls in (FileClass.UNCHANGED, FileClass.RETURNED):
                 row = rows[key]
                 if (row.size, row.mtime_ns, row.available) != (f.size, f.mtime_ns, True):
-                    saved.append(replace(row, size=f.size, mtime_ns=f.mtime_ns, available=True))
+                    kept.append(replace(row, size=f.size, mtime_ns=f.mtime_ns, available=True))
                 status: Status = "unchanged" if f.cls is FileClass.UNCHANGED else "returned"
-                outcomes.append(_outcome(*key, status, row.pages, row.chunks, row.error))
-        if saved:
-            await self._store.save(subject, saved)
+                early.append(_outcome(*key, status, row.pages, row.chunks, row.error))
+        if kept:
+            await self._store.save(subject, kept)
         await self._store.set_available(subject, missing, False)
-        return IndexResult(
+        for o in early:
+            await report(o)
+
+        async def commit(f: PlannedFile, o: RagFileOutcome) -> None:
+            await self._store.save(subject, [_material(f, o, now)])
+            await report(FileOutcome(**o.model_dump()))
+
+        stopped = await self._index(subject, sent, commit, cancel) if sent else False
+        result = IndexResult(
             subject=subject,
             linked=None,
             files=sorted(outcomes, key=lambda o: (o.source, o.relative_path)),
             unavailable_sources=[p.source for p in plans if not p.available],
         )
+        return IndexRun(result, stopped)
+
+    async def _index(
+        self,
+        subject: str,
+        sent: dict[tuple[str, str], PlannedFile],
+        commit: Callable[[PlannedFile, RagFileOutcome], Awaitable[None]],
+        cancel: asyncio.Event | None,
+    ) -> bool:
+        """One streamed RAG run over the sent files; True when it stopped on a cancel."""
+        operation = uuid4().hex
+        request = RagIndexRequest(
+            subject=subject,
+            operation=operation,
+            files=[
+                RagFile(source=f.source, relative_path=f.relative_path, path=str(f.path))
+                for f in sent.values()
+            ],
+        )
+        watcher = None if cancel is None else asyncio.create_task(self._forward(cancel, operation))
+        done: RagIndexDone | None = None
+        unanswered = dict(sent)
+        try:
+            # aclosing: a failure mid-stream closes the connection at once, which stops the run
+            # after the service's current file.
+            async with aclosing(self._rag.index(request)) as events:
+                async for event in events:
+                    if isinstance(event, RagIndexDone):
+                        done = event
+                        continue
+                    key = (event.source, event.relative_path)
+                    named = f"{event.source}/{event.relative_path}"
+                    if key not in sent:
+                        raise RagFailed(
+                            f"the RAG service returned an outcome for {named}, which was not sent"
+                        )
+                    if key not in unanswered:
+                        raise RagFailed(f"the RAG service returned {named} twice")
+                    await commit(unanswered.pop(key), event)
+        finally:
+            if watcher is not None:
+                watcher.cancel()
+                await asyncio.wait([watcher])
+        if done is not None and done.cancelled:
+            # A cancelled run leaves the rest unprocessed, with no outcome.
+            return True
+        for f in unanswered.values():
+            # A finished run answers for every file sent.
+            o = RagFileOutcome(
+                source=f.source,
+                relative_path=f.relative_path,
+                status="failed",
+                pages=None,
+                chunks=0,
+                error="the RAG service returned no outcome for this file",
+            )
+            await commit(f, o)
+        return False
+
+    async def _forward(self, cancel: asyncio.Event, operation: str) -> None:
+        await cancel.wait()
+        try:
+            await self._rag.cancel(operation)
+        except Exception as exc:  # noqa: BLE001 - the run reads its stream to the end either way
+            log.warning("could not ask the RAG service to stop operation %s: %s", operation, exc)
 
 
 class IndexSourcesHandler:
@@ -277,4 +344,4 @@ class IndexSourcesHandler:
 
     async def handle(self, cmd: IndexSources) -> IndexResult:
         sources = None if cmd.sources is None else list(cmd.sources)
-        return await self._indexer.run(cmd.subject, sources)
+        return (await self._indexer.run(cmd.subject, sources)).result
