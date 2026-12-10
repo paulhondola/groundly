@@ -60,6 +60,7 @@ class Walk:
     files: dict[str, DiskFile]
     symlinks: list[str]
     outside: list[str]
+    unlisted: list[str]
 
 
 def walk_source(root: Path) -> Walk | None:
@@ -72,7 +73,13 @@ def walk_source(root: Path) -> Walk | None:
     files: dict[str, DiskFile] = {}
     symlinks: list[str] = []
     outside: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+    unlisted: list[str] = []
+
+    def on_error(exc: OSError) -> None:
+        # A folder that cannot be listed says nothing about the files under it.
+        unlisted.append(Path(str(exc.filename)).relative_to(root).as_posix())
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=on_error, followlinks=False):
         here = Path(dirpath)
         kept = []
         for d in sorted(dirnames):
@@ -98,7 +105,7 @@ def walk_source(root: Path) -> Walk | None:
                 continue
             st = path.stat()
             files[rel] = DiskFile(rel, path, st.st_size, st.st_mtime_ns)
-    return Walk(dict(sorted(files.items())), symlinks, outside)
+    return Walk(dict(sorted(files.items())), symlinks, outside, sorted(unlisted))
 
 
 def digest(f: DiskFile) -> str:

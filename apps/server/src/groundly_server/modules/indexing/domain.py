@@ -1,7 +1,7 @@
 """The scan planner: classifies a source folder's files against what is recorded, using size and
 mtime as the fast path and sha256 only when they differ. Pure: the caller supplies the digest."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -68,8 +68,10 @@ def plan_source(
     disk: Mapping[str, DiskFile] | None,
     recorded: Mapping[str, Recorded],
     digest: Callable[[DiskFile], str],
+    unlisted: Sequence[str] = (),
 ) -> SourcePlan:
-    """`disk` is None when the source folder is unreachable: nothing is then marked missing."""
+    """`disk` is None when the source folder is unreachable: nothing is then marked missing.
+    Recorded files under an `unlisted` folder (one that could not be listed) are left out too."""
     if disk is None:
         return SourcePlan(source, available=False, files=[])
     planned: list[PlannedFile] = []
@@ -97,7 +99,8 @@ def plan_source(
         else:
             planned.append(_planned(source, f, FileClass.UNCHANGED, sha))
     for rel, r in recorded.items():
-        if rel not in disk and r.available:
+        under_unlisted = any(rel.startswith(u + "/") for u in unlisted)
+        if rel not in disk and r.available and not under_unlisted:
             planned.append(
                 PlannedFile(source, rel, FileClass.MISSING, None, r.sha256, r.size, r.mtime_ns)
             )

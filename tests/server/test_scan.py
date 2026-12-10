@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -113,3 +114,24 @@ def test_digest_is_sha256_and_raises_on_unreadable(tmp_path: Path):
     assert digest(f).startswith("ba7816bf")
     with pytest.raises(OSError):
         digest(DiskFile("b", tmp_path / "b", 0, 0))
+
+
+def test_a_recorded_file_under_an_unlisted_folder_is_not_missing():
+    recorded = {"sub/a": _rec("x"), "gone": _rec("y")}
+    plan = plan_source("s", {}, recorded, _no_read, unlisted=["sub"])
+    assert [(f.relative_path, f.cls) for f in plan.files] == [("gone", FileClass.MISSING)]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can list any folder")
+def test_the_walk_reports_a_folder_it_cannot_list(tmp_path: Path):
+    (tmp_path / "ok").mkdir()
+    (tmp_path / "ok" / "a.pdf").write_text("a")
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0)
+    try:
+        walk = walk_source(tmp_path)
+    finally:
+        locked.chmod(0o700)
+    assert walk is not None
+    assert walk.unlisted == ["locked"] and list(walk.files) == ["ok/a.pdf"]
