@@ -1,6 +1,5 @@
 """Search a subject's evidence, and report service status."""
 
-import asyncio
 from dataclasses import dataclass
 
 from groundly_contracts.api import SearchHit, SearchResult, Status
@@ -15,6 +14,7 @@ from groundly_server.modules.subjects import (
     SubjectNotFound,
     SubjectRegistry,
     SubjectStore,
+    source_availability,
 )
 
 
@@ -51,12 +51,7 @@ class SearchHandler:
         if self._registry.manifest(subject) is None:
             raise SubjectNotFound(subject)
         response = await self._rag.search(RagSearchRequest(subject=subject, query=q.query, k=q.k))
-        sources = {s.name: s.path for s in self._registry.sources(subject)}
-        present = {
-            name: await asyncio.to_thread(path.is_dir)
-            for name, path in sources.items()
-            if any(h.source == name for h in response.hits)
-        }
+        present = await source_availability(self._registry, subject)
         rows = {(m.source, m.relative_path): m for m in await self._store.materials(subject)}
 
         def available(source: str, relative_path: str) -> bool:

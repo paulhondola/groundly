@@ -44,6 +44,17 @@ def _offline() -> FastMCP:
         start it."""
         raise ToolError(NOT_RUNNING)
 
+    @mcp.tool
+    async def list_subjects() -> dict:
+        """List the subjects. Groundly isn't running, so this names how to start it."""
+        raise ToolError(NOT_RUNNING)
+
+    @mcp.tool
+    async def outline(subject: str) -> dict:
+        """Show a subject's folders and files. Groundly isn't running, so this names how to
+        start it."""
+        raise ToolError(NOT_RUNNING)
+
     return mcp
 
 

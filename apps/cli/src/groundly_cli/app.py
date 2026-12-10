@@ -140,6 +140,51 @@ def search(subject: str, query: str, k: Annotated[int, typer.Option("-k", "--k")
 
 
 @app.command()
+def subjects() -> None:
+    """List subjects with their titles, materials and unavailable sources."""
+    try:
+        result = Client().subjects()
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    for s in result.subjects:
+        parts = [s.name, *([s.title] if s.title else []), f"{s.materials} materials"]
+        if unavailable := [src.name for src in s.sources if not src.available]:
+            parts.append(f"unavailable: {', '.join(unavailable)}")
+        typer.echo("  ".join(parts))
+    for b in result.broken:
+        typer.echo(f"{b.name}: {b.error}", err=True)
+
+
+@app.command()
+def title(subject: str, title: str) -> None:
+    """Set SUBJECT's TITLE, a label shown beside its name."""
+    try:
+        info = Client().title(subject, title)
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(f"{info.name}: {info.title}")
+
+
+@app.command()
+def remove(
+    subject: str,
+    yes: Annotated[bool, typer.Option("-y", "--yes", help="Do not ask first")] = False,
+) -> None:
+    """Remove SUBJECT: its index, questions and progress. Linked folders are not touched."""
+    if not yes:
+        typer.confirm(
+            f"Remove {subject}? Its index, questions and progress are deleted; "
+            "linked folders are not touched.",
+            abort=True,
+        )
+    try:
+        result = Client().remove(subject)
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(f"removed {result.subject}")
+
+
+@app.command()
 def mcp() -> None:
     """Serve Groundly's MCP tools on stdio, relayed to the running server."""
     os.execv(sys.executable, [sys.executable, "-m", "groundly_mcp"])

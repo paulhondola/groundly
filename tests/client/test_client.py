@@ -38,3 +38,31 @@ def test_index_sends_the_resolved_folder_and_name(tmp_path):
         {"path": str((tmp_path / "corpus").resolve()), "name": "labs"},
         {"path": None, "name": None},
     ]
+
+
+def test_subject_calls_use_their_routes():
+    sent = []
+    info = {"name": "os", "title": "OS", "materials": 0, "sources": []}
+    replies = {
+        "/api/subjects": {"subjects": [info], "broken": []},
+        "/api/subjects/os/title": info,
+        "/api/subjects/os/remove": {"subject": "os"},
+        "/api/subjects/os/outline": {"subject": "os", "title": "OS", "sources": []},
+    }
+
+    def answer(request):
+        body = json.loads(request.content) if request.content else None
+        sent.append((request.method, request.url.path, body))
+        return httpx.Response(200, json=replies[request.url.path])
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
+    assert client.subjects().subjects[0].title == "OS"
+    assert client.title("os", "OS").name == "os"
+    assert client.remove("os").subject == "os"
+    assert client.outline("os").subject == "os"
+    assert sent == [
+        ("GET", "/api/subjects", None),
+        ("POST", "/api/subjects/os/title", {"title": "OS"}),
+        ("POST", "/api/subjects/os/remove", {}),
+        ("GET", "/api/subjects/os/outline", None),
+    ]

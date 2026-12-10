@@ -22,6 +22,15 @@ from groundly_server.modules.retrieval import (
 from groundly_server.modules.subjects import (
     LinkSource,
     LinkSourceHandler,
+    ListSubjects,
+    ListSubjectsHandler,
+    Outline,
+    OutlineHandler,
+    RagAdmin,
+    RemoveSubject,
+    RemoveSubjectHandler,
+    SetTitle,
+    SetTitleHandler,
     SubjectRegistry,
     SubjectStore,
 )
@@ -49,13 +58,17 @@ class CoreProvider(Provider):
 
     source_indexer = provide(SourceIndexer)
 
-    @provide(provides=AnyOf[HttpRag, RagIndexer, RagSearcher])
+    @provide(provides=AnyOf[HttpRag, RagIndexer, RagSearcher, RagAdmin])
     def rag(self) -> HttpRag:
         return self._rag
 
 
 def _register(m: Mediator) -> None:
     m.register(LinkSource, LinkSourceHandler)
+    m.register(ListSubjects, ListSubjectsHandler)
+    m.register(SetTitle, SetTitleHandler)
+    m.register(RemoveSubject, RemoveSubjectHandler)
+    m.register(Outline, OutlineHandler)
     m.register(IndexSources, IndexSourcesHandler)
     m.register(Search, SearchHandler)
     m.register(GetStatus, GetStatusHandler)

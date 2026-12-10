@@ -5,6 +5,8 @@ from pathlib import Path
 import httpx
 from fastmcp import Client
 from groundly_server.app import build_app
+from groundly_server.modules.subjects import Manifest, Material, Source
+from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.settings import Settings
 
 PDF = Path(__file__).parents[1] / "fixtures/corpus/Lectures/01-processes.pdf"
@@ -134,3 +136,94 @@ async def test_a_subject_db_from_a_newer_groundly_is_named(core, tmp_path):
         assert r.status_code == 404  # linking first: nothing opened
         r = await c2.post("/api/subjects/demo/index", json={})
     assert r.status_code == 409 and "upgrade Groundly" in r.json()["detail"]
+
+
+def _material(source: str, path: str, pages: int | None) -> Material:
+    return Material(source, path, "x", 1, 1, "indexed", True, pages, 1, None, "t")
+
+
+async def test_one_broken_subject_does_not_hide_the_others(core, tmp_path):
+    _app, client = core
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    await client.post("/api/subjects/demo/index", json={"path": str(tmp_path / "a")})
+    await client.post("/api/subjects/other/index", json={"path": str(tmp_path / "b")})
+    (tmp_path / "subjects/other/sources.toml").write_text("[[sources]]\nname = 1\n")
+    r = await client.get("/api/subjects")
+    body = r.json()
+    assert r.status_code == 200
+    assert [s["name"] for s in body["subjects"]] == ["demo"]
+    assert [b["name"] for b in body["broken"]] == ["other"]
+    assert "sources.toml" in body["broken"][0]["error"]
+
+
+async def test_outline_keeps_the_folder_tree(core, tmp_path):
+    app, client = core
+    folder = tmp_path / "corpus"
+    folder.mkdir()
+    FileRegistry(tmp_path).write_manifest(Manifest("demo", "OS", "t"))
+    FileRegistry(tmp_path).write_sources("demo", [Source("corpus", folder)])
+    await SqlSubjectStore(tmp_path).save(
+        "demo",
+        [
+            _material("corpus", "Lectures/02-memory.pdf", 2),
+            _material("corpus", "Labs/scan-clock.png", 1),
+            _material("corpus", "Lectures/01-processes.pdf", 3),
+            _material("corpus", "Labs/README.md", None),
+        ],
+    )
+    r = await client.get("/api/subjects/demo/outline")
+    body = r.json()
+    assert r.status_code == 200 and (body["subject"], body["title"]) == ("demo", "OS")
+    (source,) = body["sources"]
+    assert (source["name"], source["kind"], source["available"]) == ("corpus", "source", True)
+    tree = {
+        f["name"]: [(c["name"], c["kind"], c["pages"], c["status"]) for c in f["children"]]
+        for f in source["children"]
+    }
+    assert list(tree) == ["Labs", "Lectures"]
+    assert tree == {
+        "Labs": [("README.md", "file", None, "indexed"), ("scan-clock.png", "file", 1, "indexed")],
+        "Lectures": [
+            ("01-processes.pdf", "file", 3, "indexed"),
+            ("02-memory.pdf", "file", 2, "indexed"),
+        ],
+    }
+    async with Client(app.state.mcp) as mcp:
+        result = await mcp.call_tool("outline", {"subject": "demo"})
+    assert result.structured_content == body
+
+
+async def test_title_is_a_label_never_an_id(core, tmp_path):
+    app, client = core
+    (tmp_path / "a").mkdir()
+    await client.post("/api/subjects/demo/index", json={"path": str(tmp_path / "a")})
+    r = await client.post("/api/subjects/demo/title", json={"title": "  OS101  "})
+    assert r.status_code == 200 and (r.json()["name"], r.json()["title"]) == ("demo", "OS101")
+    r = await client.get("/api/subjects/OS101/search", params={"q": "x"})
+    assert r.status_code == 404 and "no subject named OS101" in r.json()["detail"]
+    await client.post("/api/subjects/demo/title", json={"title": "Operating Systems"})
+    r = await client.get("/api/subjects/Operating Systems/search", params={"q": "x"})
+    assert r.status_code == 422 and "use letters, digits" in r.json()["detail"]
+    for bad in ("", "   ", "x" * 201):
+        r = await client.post("/api/subjects/demo/title", json={"title": bad})
+        assert r.status_code == 422, bad
+    listed = (await client.get("/api/subjects")).json()["subjects"]
+    assert [(s["name"], s["title"]) for s in listed] == [("demo", "Operating Systems")]
+    async with Client(app.state.mcp) as mcp:
+        result = await mcp.call_tool("list_subjects", {})
+    assert result.structured_content == (await client.get("/api/subjects")).json()
+
+
+async def test_a_removed_subject_can_be_indexed_again(core, tmp_path):
+    _app, client = core
+    await client.post("/api/subjects/demo/index", json={"path": str(corpus(tmp_path))})
+    r = await client.post("/api/subjects/demo/remove", json={})
+    assert r.status_code == 200 and r.json() == {"subject": "demo"}
+    assert not (tmp_path / "subjects/demo").exists()
+    r = await client.get("/api/subjects/demo/outline")
+    assert r.status_code == 404
+    r = await client.post("/api/subjects/demo/index", json={"path": str(tmp_path / "corpus")})
+    assert r.status_code == 200 and r.json()["files"][0]["status"] == "indexed"
+    hits = (await client.get("/api/subjects/demo/search", params={"q": QUERY})).json()["hits"]
+    assert hits[0]["uri"] == "groundly://demo/corpus/Lectures/01-processes.pdf#page=3"

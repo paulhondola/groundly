@@ -3,6 +3,7 @@ anything uses it."""
 
 import httpx
 from groundly_contracts.rag import (
+    RagDropResponse,
     RagIndexRequest,
     RagIndexResponse,
     RagSearchRequest,
@@ -12,18 +13,20 @@ from groundly_telemetry import inject_headers
 from pydantic import BaseModel
 
 from groundly_server.modules.retrieval import RagFailed, RagUnavailable
-from groundly_server.modules.subjects import SubjectNotFound
+from groundly_server.modules.subjects import SubjectBeingIndexed, SubjectNotFound
 
 
 class HttpRag:
     def __init__(self, client: httpx.AsyncClient) -> None:
         self._client = client
 
-    async def _post(self, path: str, body: BaseModel, timeout: float | None) -> httpx.Response:
+    async def _post(
+        self, path: str, body: BaseModel | None, timeout: float | None
+    ) -> httpx.Response:
         try:
             return await self._client.post(
                 path,
-                content=body.model_dump_json(),
+                content=body.model_dump_json() if body is not None else "{}",
                 headers=inject_headers({"Content-Type": "application/json"}),
                 timeout=timeout,
             )
@@ -53,6 +56,14 @@ class HttpRag:
         if response.status_code != 200:
             raise self._fail(response)
         return RagSearchResponse.model_validate_json(response.content)
+
+    async def drop(self, subject: str) -> None:
+        response = await self._post(f"/subjects/{subject}/drop", None, timeout=60)
+        if response.status_code == 409:
+            raise SubjectBeingIndexed(subject)
+        if response.status_code != 200:
+            raise self._fail(response)
+        RagDropResponse.model_validate_json(response.content)
 
     async def health(self) -> bool:
         try:

@@ -1,11 +1,20 @@
-"""LinkSource: make a folder one of a subject's named sources, creating the subject on first use."""
+"""Subjects and their sources: link a folder, list, title, remove and outline subjects."""
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from mediary.cqrs import Command, command
+from groundly_contracts.api import (
+    BrokenSubject,
+    OutlineNode,
+    Removed,
+    SourceInfo,
+    SubjectInfo,
+    SubjectList,
+    SubjectOutline,
+)
+from mediary.cqrs import Command, Query, command, query
 
 from groundly_server.modules.subjects.domain import (
     LeftoverSubjectData,
@@ -13,10 +22,37 @@ from groundly_server.modules.subjects.domain import (
     NotAFolder,
     Source,
     SourceName,
+    SourcesFileInvalid,
+    StoreTooNew,
     SubjectName,
+    SubjectNotFound,
+    build_outline,
     check_link,
 )
-from groundly_server.modules.subjects.ports import SubjectRegistry
+from groundly_server.modules.subjects.ports import RagAdmin, SubjectRegistry, SubjectStore
+
+
+async def source_availability(registry: SubjectRegistry, subject: str) -> dict[str, bool]:
+    """Each listed source by name: available when its folder is a directory right now. The check
+    runs off the event loop, since an unplugged network drive can hang it."""
+    return {s.name: await asyncio.to_thread(s.path.is_dir) for s in registry.sources(subject)}
+
+
+def _manifest(registry: SubjectRegistry, subject: str) -> Manifest:
+    manifest = registry.manifest(SubjectName.parse(subject))
+    if manifest is None:
+        raise SubjectNotFound(subject)
+    return manifest
+
+
+async def _info(registry: SubjectRegistry, store: SubjectStore, manifest: Manifest) -> SubjectInfo:
+    availability = await source_availability(registry, manifest.name)
+    return SubjectInfo(
+        name=manifest.name,
+        title=manifest.title,
+        materials=len(await store.materials(manifest.name)),
+        sources=[SourceInfo(name=n, available=a) for n, a in availability.items()],
+    )
 
 
 @dataclass(frozen=True)
@@ -61,3 +97,97 @@ class LinkSourceHandler:
             self._registry.write_manifest(Manifest(subject, None, datetime.now(UTC).isoformat()))
         self._registry.write_sources(subject, [*existing, Source(source_name, target)])
         return LinkResult(source_name, created=True)
+
+
+@query
+@dataclass(frozen=True)
+class ListSubjects(Query[SubjectList]):
+    pass
+
+
+class ListSubjectsHandler:
+    def __init__(self, registry: SubjectRegistry, store: SubjectStore) -> None:
+        self._registry = registry
+        self._store = store
+
+    async def handle(self, _query: ListSubjects) -> SubjectList:
+        """A subject that cannot be read is named in `broken`; it never hides the others."""
+        subjects, broken = [], []
+        for entry in await asyncio.to_thread(self._registry.manifests):
+            if isinstance(entry, SourcesFileInvalid):
+                broken.append(BrokenSubject(name=entry.path.parent.name, error=str(entry)))
+                continue
+            try:
+                subjects.append(await _info(self._registry, self._store, entry))
+            except (ValueError, StoreTooNew) as error:  # a bad name or sources.toml, a newer db
+                broken.append(BrokenSubject(name=entry.name, error=str(error)))
+        return SubjectList(subjects=subjects, broken=broken)
+
+
+@command
+@dataclass(frozen=True)
+class SetTitle(Command[SubjectInfo]):
+    subject: str
+    title: str
+
+
+class SetTitleHandler:
+    def __init__(self, registry: SubjectRegistry, store: SubjectStore) -> None:
+        self._registry = registry
+        self._store = store
+
+    async def handle(self, cmd: SetTitle) -> SubjectInfo:
+        manifest = replace(_manifest(self._registry, cmd.subject), title=cmd.title)
+        await asyncio.to_thread(self._registry.write_manifest, manifest)
+        return await _info(self._registry, self._store, manifest)
+
+
+@command
+@dataclass(frozen=True)
+class RemoveSubject(Command[Removed]):
+    subject: str
+
+
+class RemoveSubjectHandler:
+    def __init__(self, registry: SubjectRegistry, rag: RagAdmin) -> None:
+        self._registry = registry
+        self._rag = rag
+
+    def _exists(self, subject: str) -> bool:
+        try:
+            manifest = self._registry.manifest(subject)
+        except (ValueError, TypeError):  # an unreadable manifest is still a subject to remove
+            return True
+        return manifest is not None or self._registry.leftover(subject) is not None
+
+    async def handle(self, cmd: RemoveSubject) -> Removed:
+        """The index goes first, so a refused drop leaves the subject whole. Only Groundly's own
+        folder is deleted; no source path is resolved or opened."""
+        subject = SubjectName.parse(cmd.subject)
+        if not await asyncio.to_thread(self._exists, subject):
+            raise SubjectNotFound(subject)
+        await self._rag.drop(subject)
+        await asyncio.to_thread(self._registry.remove, subject)
+        return Removed(subject=subject)
+
+
+@query
+@dataclass(frozen=True)
+class Outline(Query[SubjectOutline]):
+    subject: str
+
+
+class OutlineHandler:
+    def __init__(self, registry: SubjectRegistry, store: SubjectStore) -> None:
+        self._registry = registry
+        self._store = store
+
+    async def handle(self, q: Outline) -> SubjectOutline:
+        manifest = _manifest(self._registry, q.subject)
+        availability = await source_availability(self._registry, manifest.name)
+        tree = build_outline(list(availability.items()), await self._store.materials(manifest.name))
+        return SubjectOutline(
+            subject=manifest.name,
+            title=manifest.title,
+            sources=[OutlineNode.model_validate(asdict(node)) for node in tree],
+        )

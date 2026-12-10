@@ -1,7 +1,7 @@
 """Subjects and their materials. A subject's name is its ID: strict, used in paths and URIs."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -25,6 +25,11 @@ class StoreTooNew(RuntimeError):
         super().__init__(
             f"{name} was written by a newer Groundly (schema {version}) — upgrade Groundly"
         )
+
+
+class SubjectBeingIndexed(RuntimeError):
+    def __init__(self, name: str) -> None:
+        super().__init__(f"subject {name} is being indexed")
 
 
 class SubjectName:
@@ -129,3 +134,39 @@ def check_link(
             raise SourceNested(folder, source, inside=False)
     if any(s.name == name for s in existing):
         raise SourceNameTaken(subject, name)
+
+
+@dataclass
+class TreeNode:
+    name: str
+    kind: Literal["source", "folder", "file"]
+    available: bool
+    pages: int | None = None
+    status: str | None = None
+    children: list["TreeNode"] = field(default_factory=list)
+
+
+def build_outline(sources: list[tuple[str, bool]], materials: list[Material]) -> list[TreeNode]:
+    """One tree per listed source, in the given order: folders before files, each by name. A
+    file is available only when its row and its source are; materials of unlisted sources are
+    left out."""
+    roots = []
+    for name, available in sources:
+        root = TreeNode(name, "source", available)
+        folders: dict[tuple[str, ...], TreeNode] = {(): root}
+        for m in materials:
+            if m.source != name:
+                continue
+            *parts, file = m.relative_path.split("/")
+            for depth in range(1, len(parts) + 1):
+                key = tuple(parts[:depth])
+                if key not in folders:
+                    folders[key] = TreeNode(key[-1], "folder", available)
+                    folders[key[:-1]].children.append(folders[key])
+            folders[tuple(parts)].children.append(
+                TreeNode(file, "file", available and m.available, m.pages, m.status)
+            )
+        for node in folders.values():
+            node.children.sort(key=lambda c: (c.kind != "folder", c.name))
+        roots.append(root)
+    return roots

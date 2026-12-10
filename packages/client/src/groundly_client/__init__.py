@@ -4,7 +4,18 @@ from pathlib import Path
 from typing import TypeVar
 
 import httpx
-from groundly_contracts.api import IndexBody, IndexResult, SearchResult, Status
+from groundly_contracts.api import (
+    Empty,
+    IndexBody,
+    IndexResult,
+    Removed,
+    SearchResult,
+    Status,
+    SubjectInfo,
+    SubjectList,
+    SubjectOutline,
+    TitleBody,
+)
 from groundly_contracts.runtime import NOT_RUNNING, read_start
 from pydantic import BaseModel
 
@@ -75,3 +86,17 @@ class Client:
 
     def status(self) -> Status:
         return self._call(Status, "GET", "/api/status")
+
+    def subjects(self) -> SubjectList:
+        return self._call(SubjectList, "GET", "/api/subjects")
+
+    def title(self, subject: str, title: str) -> SubjectInfo:
+        body = TitleBody(title=title).model_dump()
+        return self._call(SubjectInfo, "POST", f"/api/subjects/{subject}/title", json=body)
+
+    def remove(self, subject: str) -> Removed:
+        body = Empty().model_dump()
+        return self._call(Removed, "POST", f"/api/subjects/{subject}/remove", json=body)
+
+    def outline(self, subject: str) -> SubjectOutline:
+        return self._call(SubjectOutline, "GET", f"/api/subjects/{subject}/outline")

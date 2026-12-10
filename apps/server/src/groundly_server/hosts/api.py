@@ -5,7 +5,18 @@ from typing import Annotated
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, FastAPI, Query, Request
 from fastapi.responses import JSONResponse
-from groundly_contracts.api import IndexBody, IndexResult, SearchResult, Status
+from groundly_contracts.api import (
+    Empty,
+    IndexBody,
+    IndexResult,
+    Removed,
+    SearchResult,
+    Status,
+    SubjectInfo,
+    SubjectList,
+    SubjectOutline,
+    TitleBody,
+)
 from mediary import Mediator
 
 from groundly_server.modules.indexing import IndexSources, UnknownSource
@@ -15,15 +26,41 @@ from groundly_server.modules.subjects import (
     InvalidSubjectName,
     LeftoverSubjectData,
     LinkSource,
+    ListSubjects,
     NotAFolder,
+    Outline,
+    RemoveSubject,
+    SetTitle,
     SourceNameTaken,
     SourceNested,
     SourcesFileInvalid,
     StoreTooNew,
+    SubjectBeingIndexed,
     SubjectNotFound,
 )
 
 router = APIRouter(prefix="/api", route_class=DishkaRoute)
+
+
+@router.get("/subjects")
+async def subjects(mediator: FromDishka[Mediator]) -> SubjectList:
+    return await mediator.send(ListSubjects())
+
+
+@router.post("/subjects/{subject}/title")
+async def title(subject: str, body: TitleBody, mediator: FromDishka[Mediator]) -> SubjectInfo:
+    return await mediator.send(SetTitle(subject, body.title))
+
+
+@router.post("/subjects/{subject}/remove")
+async def remove(subject: str, _body: Empty, mediator: FromDishka[Mediator]) -> Removed:
+    """Delete the subject's index and Groundly's data for it; linked folders are not touched."""
+    return await mediator.send(RemoveSubject(subject))
+
+
+@router.get("/subjects/{subject}/outline")
+async def outline(subject: str, mediator: FromDishka[Mediator]) -> SubjectOutline:
+    return await mediator.send(Outline(subject))
 
 
 @router.post("/subjects/{subject}/index")
@@ -70,6 +107,7 @@ _STATUS: dict[type[Exception], int] = {
     SourceNested: 422,
     NotAFolder: 422,
     LeftoverSubjectData: 409,
+    SubjectBeingIndexed: 409,
     SourcesFileInvalid: 409,
     SubjectNotFound: 404,
     UnknownSource: 404,

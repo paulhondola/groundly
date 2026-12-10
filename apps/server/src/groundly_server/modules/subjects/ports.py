@@ -47,3 +47,9 @@ class SubjectRegistry(Protocol):
         ...
 
     def remove(self, subject: str) -> None: ...
+
+
+class RagAdmin(Protocol):
+    async def drop(self, subject: str) -> None:
+        """Delete the subject's representations; raises SubjectBeingIndexed while it indexes."""
+        ...

@@ -1,6 +1,33 @@
 {
   "components": {
     "schemas": {
+      "BrokenSubject": {
+        "additionalProperties": false,
+        "description": "A subject whose manifest.json or sources.toml cannot be read; `error` names the fault.",
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "error"
+        ],
+        "title": "BrokenSubject",
+        "type": "object"
+      },
+      "Empty": {
+        "additionalProperties": false,
+        "description": "The JSON body of a write route that takes no parameters.",
+        "properties": {},
+        "title": "Empty",
+        "type": "object"
+      },
       "FileOutcome": {
         "additionalProperties": false,
         "properties": {
@@ -147,6 +174,79 @@
         "title": "IndexResult",
         "type": "object"
       },
+      "OutlineNode": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "children": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/OutlineNode"
+            },
+            "title": "Children",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "source",
+              "folder",
+              "file"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pages"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "available"
+        ],
+        "title": "OutlineNode",
+        "type": "object"
+      },
+      "Removed": {
+        "additionalProperties": false,
+        "properties": {
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject"
+        ],
+        "title": "Removed",
+        "type": "object"
+      },
       "SearchHit": {
         "additionalProperties": false,
         "properties": {
@@ -237,6 +337,25 @@
         "title": "SearchResult",
         "type": "object"
       },
+      "SourceInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "available"
+        ],
+        "title": "SourceInfo",
+        "type": "object"
+      },
       "Status": {
         "additionalProperties": false,
         "properties": {
@@ -258,6 +377,121 @@
           "rag"
         ],
         "title": "Status",
+        "type": "object"
+      },
+      "SubjectInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "materials": {
+            "title": "Materials",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceInfo"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "materials",
+          "sources"
+        ],
+        "title": "SubjectInfo",
+        "type": "object"
+      },
+      "SubjectList": {
+        "additionalProperties": false,
+        "properties": {
+          "broken": {
+            "items": {
+              "$ref": "#/components/schemas/BrokenSubject"
+            },
+            "title": "Broken",
+            "type": "array"
+          },
+          "subjects": {
+            "items": {
+              "$ref": "#/components/schemas/SubjectInfo"
+            },
+            "title": "Subjects",
+            "type": "array"
+          }
+        },
+        "required": [
+          "subjects",
+          "broken"
+        ],
+        "title": "SubjectList",
+        "type": "object"
+      },
+      "SubjectOutline": {
+        "additionalProperties": false,
+        "properties": {
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/OutlineNode"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "subject",
+          "title",
+          "sources"
+        ],
+        "title": "SubjectOutline",
+        "type": "object"
+      },
+      "TitleBody": {
+        "additionalProperties": false,
+        "description": "A subject's title is a label shown beside its name, never accepted in its place.",
+        "properties": {
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "TitleBody",
         "type": "object"
       },
       "ValidationError": {
@@ -326,6 +560,24 @@
         "summary": "Status"
       }
     },
+    "/api/subjects": {
+      "get": {
+        "operationId": "subjects_api_subjects_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubjectList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Subjects"
+      }
+    },
     "/api/subjects/{subject}/index": {
       "post": {
         "description": "With a path: link the folder if it is new, then index that source only. Without: re-index\nevery source of the subject.",
@@ -374,6 +626,95 @@
           }
         },
         "summary": "Index"
+      }
+    },
+    "/api/subjects/{subject}/outline": {
+      "get": {
+        "operationId": "outline_api_subjects__subject__outline_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subject",
+            "required": true,
+            "schema": {
+              "title": "Subject",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubjectOutline"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Outline"
+      }
+    },
+    "/api/subjects/{subject}/remove": {
+      "post": {
+        "description": "Delete the subject's index and Groundly's data for it; linked folders are not touched.",
+        "operationId": "remove_api_subjects__subject__remove_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subject",
+            "required": true,
+            "schema": {
+              "title": "Subject",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Removed"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove"
       }
     },
     "/api/subjects/{subject}/search": {
@@ -434,6 +775,55 @@
           }
         },
         "summary": "Search"
+      }
+    },
+    "/api/subjects/{subject}/title": {
+      "post": {
+        "operationId": "title_api_subjects__subject__title_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subject",
+            "required": true,
+            "schema": {
+              "title": "Subject",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TitleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubjectInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Title"
       }
     }
   }

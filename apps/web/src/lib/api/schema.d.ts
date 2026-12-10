@@ -21,6 +21,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/subjects": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Subjects */
+    get: operations["subjects_api_subjects_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/subjects/{subject}/index": {
     parameters: {
       query?: never;
@@ -36,6 +53,43 @@ export interface paths {
      *     every source of the subject.
      */
     post: operations["index_api_subjects__subject__index_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/subjects/{subject}/outline": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Outline */
+    get: operations["outline_api_subjects__subject__outline_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/subjects/{subject}/remove": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Remove
+     * @description Delete the subject's index and Groundly's data for it; linked folders are not touched.
+     */
+    post: operations["remove_api_subjects__subject__remove_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -59,10 +113,42 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/subjects/{subject}/title": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Title */
+    post: operations["title_api_subjects__subject__title_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /**
+     * BrokenSubject
+     * @description A subject whose manifest.json or sources.toml cannot be read; `error` names the fault.
+     */
+    BrokenSubject: {
+      /** Error */
+      error: string;
+      /** Name */
+      name: string;
+    };
+    /**
+     * Empty
+     * @description The JSON body of a write route that takes no parameters.
+     */
+    Empty: Record<string, never>;
     /** FileOutcome */
     FileOutcome: {
       /** Chunks */
@@ -107,6 +193,32 @@ export interface components {
       /** Unavailable Sources */
       unavailable_sources: string[];
     };
+    /** OutlineNode */
+    OutlineNode: {
+      /** Available */
+      available: boolean;
+      /**
+       * Children
+       * @default []
+       */
+      children: components["schemas"]["OutlineNode"][];
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "source" | "folder" | "file";
+      /** Name */
+      name: string;
+      /** Pages */
+      pages?: number | null;
+      /** Status */
+      status?: string | null;
+    };
+    /** Removed */
+    Removed: {
+      /** Subject */
+      subject: string;
+    };
     /** SearchHit */
     SearchHit: {
       /** Available */
@@ -135,6 +247,13 @@ export interface components {
       /** Subject */
       subject: string;
     };
+    /** SourceInfo */
+    SourceInfo: {
+      /** Available */
+      available: boolean;
+      /** Name */
+      name: string;
+    };
     /** Status */
     Status: {
       /**
@@ -144,6 +263,41 @@ export interface components {
       rag: "ready" | "down";
       /** Version */
       version: string;
+    };
+    /** SubjectInfo */
+    SubjectInfo: {
+      /** Materials */
+      materials: number;
+      /** Name */
+      name: string;
+      /** Sources */
+      sources: components["schemas"]["SourceInfo"][];
+      /** Title */
+      title: string | null;
+    };
+    /** SubjectList */
+    SubjectList: {
+      /** Broken */
+      broken: components["schemas"]["BrokenSubject"][];
+      /** Subjects */
+      subjects: components["schemas"]["SubjectInfo"][];
+    };
+    /** SubjectOutline */
+    SubjectOutline: {
+      /** Sources */
+      sources: components["schemas"]["OutlineNode"][];
+      /** Subject */
+      subject: string;
+      /** Title */
+      title: string | null;
+    };
+    /**
+     * TitleBody
+     * @description A subject's title is a label shown beside its name, never accepted in its place.
+     */
+    TitleBody: {
+      /** Title */
+      title: string;
     };
     /** ValidationError */
     ValidationError: {
@@ -187,6 +341,26 @@ export interface operations {
       };
     };
   };
+  subjects_api_subjects_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SubjectList"];
+        };
+      };
+    };
+  };
   index_api_subjects__subject__index_post: {
     parameters: {
       query?: never;
@@ -222,6 +396,72 @@ export interface operations {
       };
     };
   };
+  outline_api_subjects__subject__outline_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subject: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SubjectOutline"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  remove_api_subjects__subject__remove_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subject: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["Empty"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Removed"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   search_api_subjects__subject__search_get: {
     parameters: {
       query: {
@@ -243,6 +483,41 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["SearchResult"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  title_api_subjects__subject__title_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subject: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["TitleBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SubjectInfo"];
         };
       };
       /** @description Validation Error */

@@ -72,10 +72,10 @@ class SqlSubjectStore:
         return self._home / "subjects" / subject / "subject.db"
 
     def _engine(self, subject: str) -> Engine:
-        engine = self._engines.get(subject)
-        if engine is not None:
-            return engine
         path = self._path(subject)
+        engine = self._engines.get(subject)
+        if engine is not None and path.is_file():  # a removed subject starts a fresh db
+            return engine
         engine = sqlite_engine(path)
         with engine.begin() as conn:
             version = conn.execute(text("PRAGMA user_version")).scalar() or 0
