@@ -12,6 +12,22 @@ from groundly_server.modules.indexing import (
     RagIndexer,
     SourceIndexer,
 )
+from groundly_server.modules.jobs import (
+    CancelJob,
+    CancelJobHandler,
+    EnqueueIndex,
+    EnqueueIndexHandler,
+    GetJob,
+    GetJobHandler,
+    IndexExecutor,
+    JobRunner,
+    JobStore,
+    ListJobs,
+    ListJobsHandler,
+    RetryJob,
+    RetryJobHandler,
+)
+from groundly_server.modules.jobs.adapters import SqlJobStore
 from groundly_server.modules.retrieval import (
     GetStatus,
     GetStatusHandler,
@@ -56,7 +72,16 @@ class CoreProvider(Provider):
     def subject_registry(self) -> SubjectRegistry:
         return FileRegistry(self._settings.home)
 
-    source_indexer = provide(SourceIndexer)
+    # APP scope: its dependencies are file and HTTP adapters holding no live connection.
+    source_indexer = provide(SourceIndexer, provides=AnyOf[SourceIndexer, IndexExecutor])
+
+    @provide
+    def job_store(self) -> JobStore:
+        return SqlJobStore(self._settings.home / "jobs.db")
+
+    @provide
+    def job_runner(self, store: JobStore, executor: IndexExecutor) -> JobRunner:
+        return JobRunner(store, executor)
 
     @provide(provides=AnyOf[HttpRag, RagIndexer, RagSearcher, RagAdmin])
     def rag(self) -> HttpRag:
@@ -70,6 +95,11 @@ def _register(m: Mediator) -> None:
     m.register(RemoveSubject, RemoveSubjectHandler)
     m.register(Outline, OutlineHandler)
     m.register(IndexSources, IndexSourcesHandler)
+    m.register(EnqueueIndex, EnqueueIndexHandler)
+    m.register(CancelJob, CancelJobHandler)
+    m.register(RetryJob, RetryJobHandler)
+    m.register(ListJobs, ListJobsHandler)
+    m.register(GetJob, GetJobHandler)
     m.register(Search, SearchHandler)
     m.register(GetStatus, GetStatusHandler)
 

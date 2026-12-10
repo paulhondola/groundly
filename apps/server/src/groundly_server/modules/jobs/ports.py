@@ -1,7 +1,10 @@
+import asyncio
+from collections.abc import Awaitable, Callable
 from typing import Protocol
 
 from groundly_contracts.api import FileOutcome
 
+from groundly_server.modules.indexing import IndexRun
 from groundly_server.modules.jobs.domain import Job
 
 
@@ -26,4 +29,17 @@ class JobStore(Protocol):
 
     async def items(self, job_id: int) -> list[FileOutcome]:
         """In the order recorded."""
+        ...
+
+
+class IndexExecutor(Protocol):
+    async def run(
+        self,
+        subject: str,
+        sources: list[str] | None,
+        on_outcome: Callable[[FileOutcome], Awaitable[None]] | None = None,
+        cancel: asyncio.Event | None = None,
+    ) -> IndexRun:
+        """Index the subject's sources (all when None), reporting each outcome as it is
+        recorded; setting `cancel` stops it after the current file."""
         ...

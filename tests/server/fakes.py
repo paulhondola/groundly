@@ -1,5 +1,9 @@
 """In-memory stand-ins for Core's outbound ports."""
 
+from dataclasses import replace
+
+from groundly_contracts.api import FileOutcome
+from groundly_server.modules.jobs import FINISHED, Job
 from groundly_server.modules.subjects import Material
 
 
@@ -23,3 +27,36 @@ class InMemorySubjectStore:
         for key in keys:
             if m := self.rows.get(subject, {}).get(key):
                 m.available = available
+
+
+class InMemoryJobStore:
+    """Hands out copies, as the SQL store does, so callers never share a Job by identity."""
+
+    def __init__(self) -> None:
+        self.jobs: dict[int, Job] = {}
+        self.outcomes: dict[int, list[FileOutcome]] = {}
+
+    async def add(self, job: Job) -> Job:
+        job.id = len(self.jobs) + 1
+        self.jobs[job.id] = replace(job)
+        return job
+
+    async def save(self, job: Job) -> None:
+        assert job.id in self.jobs
+        self.jobs[job.id] = replace(job)
+
+    async def get(self, job_id: int) -> Job | None:
+        job = self.jobs.get(job_id)
+        return None if job is None else replace(job)
+
+    async def recent(self, limit: int = 50) -> list[Job]:
+        return [replace(j) for j in sorted(self.jobs.values(), key=lambda j: -(j.id or 0))][:limit]
+
+    async def unfinished(self) -> list[Job]:
+        return [replace(j) for j in self.jobs.values() if j.state not in FINISHED]
+
+    async def add_item(self, job_id: int, outcome: FileOutcome, at: str) -> None:
+        self.outcomes.setdefault(job_id, []).append(outcome)
+
+    async def items(self, job_id: int) -> list[FileOutcome]:
+        return list(self.outcomes.get(job_id, []))

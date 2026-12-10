@@ -19,6 +19,7 @@ from groundly_server.hosts import api, web
 from groundly_server.hosts.mcp import build_mcp
 from groundly_server.hosts.perimeter import Perimeter
 from groundly_server.infra.rag import HttpRag
+from groundly_server.modules.jobs import JobRunner
 from groundly_server.settings import Settings
 
 
@@ -29,8 +30,13 @@ def build_app(settings: Settings, rag_client: httpx.AsyncClient) -> FastAPI:
     mcp_app = mcp.http_app(path="/mcp", allowed_hosts=["groundly.localhost"])
 
     @asynccontextmanager
-    async def close_container(_app: FastAPI) -> AsyncIterator[None]:
-        yield
+    async def core_lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        runner = await container.get(JobRunner)
+        await runner.start()
+        try:
+            yield
+        finally:
+            await runner.shutdown()
         await container.close()
 
     app = FastAPI(
@@ -40,7 +46,7 @@ def build_app(settings: Settings, rag_client: httpx.AsyncClient) -> FastAPI:
         redoc_url=None,
         openapi_url=None,
         telemetry=FASTAPI_TELEMETRY_OFF,
-        lifespan=combine_lifespans(close_container, mcp_app.lifespan),
+        lifespan=combine_lifespans(core_lifespan, mcp_app.lifespan),
     )
     app.state.mcp = mcp
     setup_dishka(container, app)
