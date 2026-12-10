@@ -117,7 +117,7 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
     └── representations/<id>/{manifest.json, index.db}
 ```
 
-- `subject.db` (Core): sources, materials, revisions, topics, questions, evidence snapshots, representation catalog. `index.db` (RAG service): extracted text, chunks, vectors, lexical index.
+- `subject.db` (Core): materials, revisions, topics, questions, evidence snapshots, representation catalog. A subject's sources live in `sources.toml`, never in `subject.db`. `index.db` (RAG service): extracted text, chunks, vectors, lexical index.
 - **Evidence snapshots replace chunk foreign keys.** An accepted citation stores source identity and revision, relative path, locator (page, heading, line range), the exact verified passage and retrieval provenance (representation, profile). Identical evidence is shared. Questions and topics reference snapshots through SQLite foreign keys inside `subject.db`, so "no dangling citation" stays a database guarantee. A changed source marks its evidence historical until revalidated; removing a representation never removes verified material.
 - **Persistence:** plain-dataclass domain entities; SQLAlchemy imperative mapping for writes; SQLAlchemy Core or SQL for read projections; dedicated adapters for vector and lexical indexes; explicit, module-specific units of work, never a transaction held across extraction, embedding or an agent run.
 - **Schema:** clean baseline (`v2` starts at version 1). v1 is retired, so v2 reads no v1 store, home layout or bundle; subjects come into v2 by indexing their sources or importing a v2 bundle.

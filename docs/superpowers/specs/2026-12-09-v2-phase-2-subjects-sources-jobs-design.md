@@ -49,7 +49,7 @@ Like Phase 1, it is an end-to-end path, not a feature for students yet: it prove
 - `groundly index <subject> <folder>` links the folder if it is new and indexes it; if the folder is already a source of that subject, it re-indexes that source only. `groundly index <subject>` re-indexes every source. A file path (not a folder) is refused with a message saying to link its folder.
 - The folder path is resolved once at link time (symlinks in the given path resolved) and stored absolute.
 - **Source name**: defaults to the folder's basename with every character outside `[A-Za-z0-9_-]` replaced by `-` (runs collapsed, leading/trailing `-` dropped; empty becomes `source`); printed at link time; `--name` overrides. A name already used in the subject is refused with a message suggesting `--name`. A source is never renamed: its name is part of every citation.
-- Within a subject, a folder inside an already-linked source, or containing one, is refused, so no file belongs to two sources. Other subjects are not consulted: the same folder may be a source of two subjects.
+- Within a subject, a folder inside an already-linked source, or containing one, is refused, so no file belongs to two sources. Other subjects are not consulted: the same folder may be a source of two subjects. Folders are compared by file identity (device and inode), so a case variant on a case-insensitive disk or a symlinked alias is the same folder. A folder that contains Groundly's home folder, or lies inside it, is refused.
 - `sources.toml` lists sources: name, mode (`linked` only in this phase), absolute path. It is the only record of which sources exist and where; `subject.db` has no sources table, and its materials carry their source's name. It is validated on load (strict names, unique, absolute paths, no nesting), and a malformed file refuses the subject's operations with the faulty entry named. Absolute paths are local only and never exported.
 - Editing a path in `sources.toml` by hand is not a supported command, but it is safe: the next scan compares content, so an unrelated folder shows up as missing and new or modified files, never as the old files. Materials whose source is no longer listed are reported as belonging to an unavailable source; their knowledge stays.
 
@@ -73,8 +73,8 @@ Like Phase 1, it is an end-to-end path, not a feature for students yet: it prove
 - The scan produces an indexing plan, computed separately from its execution, so a watcher or scheduler can produce plans later without touching the pipeline. The classification is plain domain logic.
 
 ### Storage
-- `subject.db` restarts at schema version 1 (clean baseline): `subject`, `sources` (name), `materials` (source name, relative path, sha256, size, modification time in nanoseconds, outcome status `indexed`/`failed`/`skipped`, `available` flag, pages, chunks, error, indexed time; unique on source + relative path). Phase 1's upgrade step is removed.
-- The RAG service keys chunks by source name + relative path; chunk metadata carries both, so the folder tree is available as retrieval metadata (filters in Phase 3).
+- `subject.db` restarts at schema version 1 (clean baseline): `subject`, `materials` (source name, relative path, sha256, size, modification time in nanoseconds, outcome status `indexed`/`failed`/`skipped`, `available` flag, pages, chunks, error, indexed time; unique on source + relative path). Phase 1's upgrade step is removed.
+- The RAG service keys chunks by source name + relative path; chunk metadata carries both, so the folder tree is available as retrieval metadata (filters in Phase 3). `index.db` moves to schema version 2 for this; a version 1 `index.db` is refused by name.
 
 ### Search
 - Hits carry the source in their URI and an `available` flag: true only when the material row is available and its source is listed in `sources.toml` with its folder present (checked at query time, one check per source). Unavailable hits stay searchable and are reported as unavailable; `list_subjects` and `outline` report availability by the same rule.
@@ -90,7 +90,7 @@ Like Phase 1, it is an end-to-end path, not a feature for students yet: it prove
 
 ### Jobs
 - Module `jobs` in Core; history in `~/.groundly/jobs.db` (SQLAlchemy, its own unit of work, WAL and `busy_timeout`).
-- Each job records id, kind (`index` in this phase), subject, the request (sources to index), state, created/started/finished times, per-file items (material, outcome, error, time), an outcome summary, an error for a failed job, the reason for an interrupted one, and for a retry the job it retries.
+- Each job records id, kind (`index` in this phase), subject, the request (sources to index), state, created/started/finished times, per-file items (material, outcome, error, time), an outcome summary derived from those items (never stored), an error for a failed job, the reason for an interrupted one, and for a retry the job it retries.
 - States: queued, running, succeeded, failed, interrupted, cancelling, cancelled.
   - **succeeded**: ran to the end, even if some files failed (they are listed in the summary).
   - **failed**: could not run or continue (RAG service unreachable or exited, store error); the error names the cause.
@@ -104,8 +104,8 @@ Like Phase 1, it is an end-to-end path, not a feature for students yet: it prove
 - `POST /api/subjects/{subject}/index` enqueues and returns the job id; the work runs in the job, never in the request.
 
 ### RAG streaming and cancellation
-- `POST /index` takes an operation id and a list of (source name, relative path, absolute path, revision), and streams one outcome per file as it commits.
-- Cancel a queued job: it becomes cancelled at once. Cancel a running job: it becomes cancelling; Core asks the RAG service to stop that operation; the service finishes and commits the current file, ends the stream, and Core records every outcome it received. A cancel that loses the race to the last file records succeeded. A closed connection (Core gone) stops the operation the same way.
+- `POST /index` takes an operation id and a list of (source name, relative path, absolute path), and streams one outcome per file as it commits. The revision stays in Core: the sha256 recorded in `subject.db`. A file edited between hashing and extraction is redone on the next scan, which sees its size or modification time change. Carrying the revision to the RAG service is deferred to Phase 6 evidence snapshots.
+- Cancel a queued job: it becomes cancelled at once. Cancel a running job: it becomes cancelling; Core asks the RAG service to stop that operation as soon as the service has accepted the run (its response headers), so a cancel during the first file stops before the second; the service finishes and commits the current file, ends the stream, and Core records every outcome it received. A cancel that loses the race to the last file records succeeded. A closed connection (Core gone) stops the operation the same way.
 - Core records each file's outcome in `subject.db` as it arrives (one unit of work per file outcome), so an interruption keeps every committed file.
 - If Core dies after the RAG service committed a file but before Core recorded it, the next scan sees a revision mismatch and reprocesses that file; replacing a file's chunks is idempotent.
 
