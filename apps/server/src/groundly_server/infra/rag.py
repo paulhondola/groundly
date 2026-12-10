@@ -1,6 +1,7 @@
 """The RAG service over HTTP. Core validates every reply against the contract models before
 anything uses it."""
 
+import asyncio
 import logging
 from collections.abc import AsyncGenerator
 
@@ -52,11 +53,12 @@ class HttpRag:
         return RagFailed(f"the RAG service failed with HTTP {response.status_code}")
 
     async def index(
-        self, request: RagIndexRequest
+        self, request: RagIndexRequest, accepted: asyncio.Event | None = None
     ) -> AsyncGenerator[RagFileOutcome | RagIndexDone, None]:
         """Each line validated as it arrives. Closing this iterator early closes the connection,
         which stops the run after its current file. The done line is yielded only once the stream
-        has ended, when the service has released the subject."""
+        has ended, when the service has released the subject. `accepted` is set when the 200
+        headers arrive: the service registers the operation before it sends them."""
         done: RagIndexDone | None = None
         try:
             async with self._client.stream(
@@ -69,6 +71,8 @@ class HttpRag:
                 if response.status_code != 200:
                     await response.aread()
                     raise self._fail(response)
+                if accepted is not None:
+                    accepted.set()
                 async for line in response.aiter_lines():
                     if not line:
                         continue

@@ -286,20 +286,20 @@ class SourceIndexer:
                 for f in sent.values()
             ],
         )
-        started = asyncio.Event()
+        accepted = asyncio.Event()
         watcher = (
             None
             if cancel is None
-            else asyncio.create_task(self._forward(cancel, started, operation))
+            else asyncio.create_task(self._forward(cancel, accepted, operation))
         )
         done: RagIndexDone | None = None
         unanswered = dict(sent)
         try:
             # aclosing: a failure mid-stream closes the connection at once, which stops the run
             # after the service's current file.
-            async with aclosing(self._rag.index(request)) as events:
+            async with aclosing(self._rag.index(request, accepted)) as events:
                 async for event in events:
-                    started.set()
+                    accepted.set()  # an event proves acceptance, whatever the adapter signals
                     if isinstance(event, RagIndexDone):
                         done = event
                         continue
@@ -332,11 +332,14 @@ class SourceIndexer:
             await commit(f, o)
         return False
 
-    async def _forward(self, cancel: asyncio.Event, started: asyncio.Event, operation: str) -> None:
+    async def _forward(
+        self, cancel: asyncio.Event, accepted: asyncio.Event, operation: str
+    ) -> None:
         await cancel.wait()
-        # The service knows an operation only once its stream has started, and it stops only
-        # between files: waiting for the first event never delays a stop, and never loses one.
-        await started.wait()
+        # The service knows an operation once it has accepted the request, and it checks for a
+        # stop before each file: forwarding at acceptance, not at the first outcome, stops a run
+        # cancelled during its first file before the second.
+        await accepted.wait()
         try:
             await self._rag.cancel(operation)
         except Exception as exc:  # noqa: BLE001 - the run reads its stream to the end either way

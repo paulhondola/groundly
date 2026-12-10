@@ -32,7 +32,7 @@ class FakeRag:
         self.fail = set(fail)
         self.events = events
 
-    async def index(self, request):
+    async def index(self, request, accepted=None):
         self.requests.append(request)
         try:
             if self.events is not None:
@@ -143,7 +143,7 @@ class StopAfterFirstRag(FakeRag):
         self.cancel_error = cancel_error
         self.stopped = asyncio.Event()
 
-    async def index(self, request):
+    async def index(self, request, accepted=None):
         self.requests.append(request)
         try:
             f = request.files[0]
@@ -166,31 +166,36 @@ async def _let_the_loop_run():
 
 
 class RegisteringRag(FakeRag):
-    """Knows an operation only once its stream has started, as the RAG service registers a run
-    when it accepts the request: a cancel before that is answered found=False and lost. Checks
-    for a stop between files."""
+    """Knows an operation only once it accepts the request, as the RAG service registers a run
+    before it sends the response headers: a cancel before that is answered found=False and lost.
+    Like the service's worker thread, it checks for a stop straight after emitting a file, before
+    Core has read that file's outcome. `on_file(i)` runs as file i starts."""
 
-    def __init__(self, on_post=None):
+    def __init__(self, on_post=None, on_file=None):
         super().__init__()
         self.on_post = on_post
+        self.on_file = on_file
         self.live = None
         self.stop = False
         self.missed = []
 
-    async def index(self, request):
+    async def index(self, request, accepted=None):
         self.requests.append(request)
         if self.on_post:
             self.on_post()
         await _let_the_loop_run()  # the request is in flight, not yet registered
         self.live = request.operation
+        if accepted is not None:
+            accepted.set()  # the headers: the operation is registered
         cancelled = False
         try:
             for i, f in enumerate(request.files):
-                if i:
-                    await _let_the_loop_run()  # the service moves on to the next file
                 if self.stop:
                     cancelled = True
                     break
+                if self.on_file:
+                    self.on_file(i)
+                await _let_the_loop_run()  # the file's extraction and embedding
                 yield _indexed(f.relative_path)
             yield RagIndexDone(done=True, cancelled=cancelled)
         finally:
@@ -309,6 +314,15 @@ async def test_a_cancel_right_after_the_request_still_reaches_the_service(tmp_pa
     run = await _run(w, "os", None, cancel)
     assert (run.stopped_on_cancel, w.rag.missed) == (True, [])
     assert w.rag.cancelled == [w.rag.requests[0].operation]
+    assert set(w.store.rows["os"]) == {("corpus", "a.md")}
+
+
+async def test_a_cancel_during_the_first_of_two_files_stops_before_the_second(tmp_path):
+    cancel = asyncio.Event()
+    w = World(tmp_path, RegisteringRag(on_file=lambda i: i == 0 and cancel.set()))
+    await w.link("os", _two_files(tmp_path))
+    run = await _run(w, "os", None, cancel)
+    assert (run.stopped_on_cancel, w.rag.missed) == (True, [])
     assert set(w.store.rows["os"]) == {("corpus", "a.md")}
 
 

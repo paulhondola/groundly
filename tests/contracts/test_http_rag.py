@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 
 import httpx
@@ -150,3 +151,25 @@ async def test_a_line_after_the_done_line_is_refused():
         async for event in rag.index(request):
             events.append(event)
     assert [type(e) for e in events] == [RagFileOutcome]  # done is yielded only at the end
+
+
+async def test_index_signals_acceptance_once_the_headers_arrive():
+    def handler(request):
+        if request.headers.get("x-busy"):
+            return httpx.Response(409, json={"detail": "operation op-00001 is already running"})
+        return httpx.Response(200, content=_OUTCOME + '{"done": true, "cancelled": false}\n')
+
+    transport = httpx.MockTransport(handler)
+    request = RagIndexRequest(subject="s", operation="op-00001", files=[])
+    accepted = asyncio.Event()
+    rag = HttpRag(httpx.AsyncClient(transport=transport, base_url="http://rag"))
+    async for _ in rag.index(request, accepted):
+        assert accepted.is_set()  # set before the first line is read
+        break
+    refused = asyncio.Event()
+    busy = HttpRag(
+        httpx.AsyncClient(transport=transport, base_url="http://rag", headers={"x-busy": "1"})
+    )
+    with pytest.raises(RagFailed):
+        [event async for event in busy.index(request, refused)]
+    assert not refused.is_set()
