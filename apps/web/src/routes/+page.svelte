@@ -3,6 +3,7 @@
   import { api } from "#lib/api/client.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
+  import JobsPanel from "#lib/jobs/JobsPanel.svelte";
   import SubjectList from "#lib/subjects/SubjectList.svelte";
 
   let subject = $state("");
@@ -41,6 +42,7 @@
   </form>
 
   <SubjectList onpick={(name) => (subject = name)} />
+  <JobsPanel />
 
   {#if results.isError}
     <p class="text-destructive" role="alert">{results.error.message}</p>
