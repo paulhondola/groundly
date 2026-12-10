@@ -49,6 +49,8 @@ _NAMED_FAILURES = (
 )
 # shutdown() waits this long for the worker to unwind; a file in flight never delays a stop.
 _UNWIND_SECONDS = 0.5
+# A job whose start could not be recorded is taken up again after this pause.
+_START_RETRY_SECONDS = 2.0
 
 
 def _utc_now() -> str:
@@ -175,6 +177,10 @@ class JobRunner:
             raise JobNotFound(job_id)
         return job
 
+    def _requeue(self, job_id: int) -> None:
+        if not self._stopped:
+            self._queue.put_nowait(job_id)
+
     async def _work(self) -> None:
         while not self._stopped:
             job_id = await self._queue.get()
@@ -192,13 +198,21 @@ class JobRunner:
             # as queued or running throughout, the save included.
             job.start(self._now())
             self._current, self._cancel = job, asyncio.Event()
-            if self._queued.get(job.subject) == job_id:
-                del self._queued[job.subject]
             try:
                 await self._store.save(job)
+            except Exception:
+                # jobs.db still says queued, so the job stays the subject's queued job and goes
+                # back on the queue after a pause: memory never disagrees with jobs.db, and a
+                # store that stays down keeps failing requests by name instead of hiding a job.
+                self._current = None
+                log.exception("job %s: could not record its start; it stays queued", job_id)
+                asyncio.get_running_loop().call_later(_START_RETRY_SECONDS, self._requeue, job_id)
+                return
             except BaseException:
                 self._current = None
                 raise
+            if self._queued.get(job.subject) == job_id:
+                del self._queued[job.subject]
 
         async def record(outcome: FileOutcome) -> None:
             await self._store.add_item(job_id, outcome, self._now())

@@ -404,3 +404,36 @@ async def test_core_runs_jobs_through_the_mediator(core, tmp_path):
         assert retry.retry_of == job.id
         with pytest.raises(JobNotFound):
             await mediator.send(GetJob(99))
+
+
+async def test_a_start_that_cannot_be_recorded_leaves_the_job_queued_and_runnable(monkeypatch):
+    from groundly_server.modules.jobs import application
+
+    monkeypatch.setattr(application, "_START_RETRY_SECONDS", 0.01)
+    failures = []
+
+    class Flaky(InMemoryJobStore):
+        async def save(self, job: Job) -> None:
+            if job.state == "running" and not failures:
+                failures.append(job.id)
+                raise OSError("disk I/O error")
+            await super().save(job)
+
+    store = Flaky()
+    gate = asyncio.Event()
+    runner, _, executor = await make(blocked(gate), done(), store=store)
+    first = await runner.enqueue_index("os", None)
+    for _ in range(100):
+        if failures:
+            break
+        await asyncio.sleep(0.01)
+    # jobs.db and the runner agree: still queued, so a request joins it and remove refuses.
+    assert (await store.get(first.id)).state == "queued"
+    assert runner.active("os") == (first.id, "queued")
+    assert (await runner.enqueue_index("os", ["a"])).id == first.id
+    second = await runner.enqueue_index("db", None)
+    await executor.next_call()
+    gate.set()
+    assert (await finished(store, first.id)).state == "succeeded"
+    assert (await finished(store, second.id)).state == "succeeded"
+    await runner.shutdown()
