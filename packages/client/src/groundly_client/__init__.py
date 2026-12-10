@@ -1,0 +1,72 @@
+"""Typed Python client for Core's HTTP API, found through start.json."""
+
+from pathlib import Path
+from typing import TypeVar
+
+import httpx
+from groundly_contracts.api import IndexBody, IndexResult, SearchResult, Status
+from groundly_contracts.runtime import NOT_RUNNING, read_start
+from pydantic import BaseModel
+
+__all__ = ["Client", "GroundlyError", "NotRunning"]
+
+M = TypeVar("M", bound=BaseModel)
+
+
+class GroundlyError(Exception):
+    """A failure the server named; the message is its `detail`."""
+
+
+class NotRunning(GroundlyError):
+    def __init__(self) -> None:
+        super().__init__(NOT_RUNNING)
+
+
+class Client:
+    def __init__(
+        self, base_url: str | None = None, transport: httpx.BaseTransport | None = None
+    ) -> None:
+        if base_url is None:
+            info = read_start()
+            base_url = info.url if info is not None else None
+        self._http = (
+            httpx.Client(base_url=base_url, transport=transport) if base_url is not None else None
+        )
+
+    def _call(
+        self,
+        model: type[M],
+        method: str,
+        path: str,
+        *,
+        json: dict | None = None,
+        params: dict | None = None,
+        timeout: float | None = 60,
+    ) -> M:
+        if self._http is None:
+            raise NotRunning()
+        try:
+            r = self._http.request(method, path, json=json, params=params, timeout=timeout)
+        except httpx.TransportError as exc:
+            raise NotRunning() from exc
+        if r.status_code != 200:
+            try:
+                detail = r.json()["detail"]
+            except (ValueError, KeyError, TypeError):
+                detail = f"Groundly answered HTTP {r.status_code}"
+            raise GroundlyError(str(detail))
+        return model.model_validate_json(r.content)
+
+    def index(self, subject: str, path: Path) -> IndexResult:
+        body = IndexBody(path=str(path.resolve())).model_dump()
+        return self._call(
+            IndexResult, "POST", f"/api/subjects/{subject}/index", json=body, timeout=None
+        )
+
+    def search(self, subject: str, query: str, k: int = 8) -> SearchResult:
+        return self._call(
+            SearchResult, "GET", f"/api/subjects/{subject}/search", params={"q": query, "k": k}
+        )
+
+    def status(self) -> Status:
+        return self._call(Status, "GET", "/api/status")

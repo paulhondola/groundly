@@ -1,15 +1,15 @@
 ---
 name: implement-uc
-description: Implement a Groundly use case (UC-XX) driven by its documented acceptance criteria. Use when starting work on any use case from docs/use-cases/, e.g. "/implement-uc UC-02" or "let's build the mock test generator".
+description: Implement a Groundly use case (UC-XX) driven by its documented acceptance criteria. Use when starting work on any use case from docs/v1/use-cases/, e.g. "/implement-uc UC-02" or "let's build the mock test generator".
 ---
 
 # Implement a use case
 
-Input: a UC id (UC-01…UC-30) or feature name. The acceptance criteria in `docs/use-cases/` define "done" — not vibes.
+Input: a UC id (UC-01…UC-30) or feature name. The acceptance criteria in `docs/v1/use-cases/` define "done" — not vibes.
 
 ## Steps
 
-1. **Load the contract.** Read the UC's section in `docs/use-cases/` (knowledge-base / student-modes / sharing). Extract: preconditions, main flow, alternate/error flows, acceptance criteria. Read the referenced architecture docs for the parts this UC touches (`overview.md` for module placement, `data-model.md` for storage + interchange, `retrieval.md`/`agents.md` if applicable).
+1. **Load the contract.** Read the UC's section in `docs/v1/use-cases/` (knowledge-base / student-modes / sharing). Extract: preconditions, main flow, alternate/error flows, acceptance criteria. Read the referenced architecture docs for the parts this UC touches (`overview.md` for module placement, `data-model.md` for storage + interchange, `retrieval.md`/`agents.md` if applicable).
 
 2. **Check phase order.** Spec §8 orders the sub-projects. If this UC depends on machinery from an earlier sub-project that doesn't exist yet (e.g., quiz mastery needs the topic tree, sub-project 2), say so and confirm scope before coding.
 

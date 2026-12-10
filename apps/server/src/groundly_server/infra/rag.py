@@ -1,0 +1,56 @@
+"""The RAG service over HTTP. Core validates every reply against the contract models before
+anything uses it."""
+
+import httpx
+from groundly_contracts.rag import (
+    RagIndexRequest,
+    RagIndexResponse,
+    RagSearchRequest,
+    RagSearchResponse,
+)
+from groundly_telemetry import inject_headers
+from pydantic import BaseModel
+
+from groundly_server.modules.retrieval import RagUnavailable
+from groundly_server.modules.subjects import SubjectNotFound
+
+
+class HttpRag:
+    def __init__(self, client: httpx.AsyncClient) -> None:
+        self._client = client
+
+    async def _post(self, path: str, body: BaseModel, timeout: float | None) -> httpx.Response:
+        try:
+            return await self._client.post(
+                path,
+                content=body.model_dump_json(),
+                headers=inject_headers({"Content-Type": "application/json"}),
+                timeout=timeout,
+            )
+        except httpx.TransportError as exc:
+            raise RagUnavailable() from exc
+
+    @staticmethod
+    def _fail(response: httpx.Response) -> RuntimeError:
+        return RuntimeError(f"the RAG service failed with HTTP {response.status_code}")
+
+    async def index(self, request: RagIndexRequest) -> RagIndexResponse:
+        response = await self._post("/index", request, timeout=None)
+        if response.status_code != 200:
+            raise self._fail(response)
+        return RagIndexResponse.model_validate_json(response.content)
+
+    async def search(self, request: RagSearchRequest) -> RagSearchResponse:
+        response = await self._post("/search", request, timeout=60)
+        if response.status_code == 404:
+            raise SubjectNotFound(request.subject)
+        if response.status_code != 200:
+            raise self._fail(response)
+        return RagSearchResponse.model_validate_json(response.content)
+
+    async def health(self) -> bool:
+        try:
+            response = await self._client.get("/health", headers=inject_headers({}), timeout=2)
+        except httpx.HTTPError:
+            return False
+        return response.status_code == 200

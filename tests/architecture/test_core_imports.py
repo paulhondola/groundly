@@ -1,0 +1,34 @@
+import subprocess
+import sys
+import textwrap
+
+
+def test_core_serves_index_and_search_without_loading_any_model_stack(tmp_path):
+    pdf = tmp_path / "a.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    code = textwrap.dedent(f"""
+        import asyncio, sys, httpx
+        from pathlib import Path
+        from groundly_server.app import build_app
+        from groundly_server.settings import Settings
+        def rag(request):
+            if request.url.path == "/index":
+                return httpx.Response(200, json={{"files": [{{"relative_path": "a.pdf",
+                    "status": "indexed", "pages": 1, "chunks": 1, "error": None}}]}})
+            return httpx.Response(200, json={{"hits": []}})
+        async def main():
+            client = httpx.AsyncClient(transport=httpx.MockTransport(rag), base_url="http://rag")
+            app = build_app(Settings(home=Path({str(tmp_path)!r}), port=8765), client)
+            async with app.router.lifespan_context(app):
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app),
+                                             base_url="http://127.0.0.1:8765") as c:
+                    r = await c.post("/api/subjects/demo/index", json={{"path": {str(pdf)!r}}})
+                    assert r.status_code == 200, r.text
+                    r = await c.get("/api/subjects/demo/search", params={{"q": "x"}})
+                    assert r.status_code == 200, r.text
+        asyncio.run(main())
+        print(sorted(m for m in ("torch", "docling", "FlagEmbedding", "transformers", "mlx",
+                                 "groundly_rag") if m in sys.modules))
+    """)
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip().splitlines()[-1] == "[]"

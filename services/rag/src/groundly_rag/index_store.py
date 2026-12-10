@@ -1,0 +1,109 @@
+"""index.db: one representation's chunks and dense vectors (sqlite-vec). Owned only by the RAG
+service; Core never opens it."""
+
+import json
+import sqlite3
+from pathlib import Path
+
+import sqlite_vec
+from groundly_contracts.rag import RagHit
+
+from groundly_rag.extraction.extract import ChunkData
+from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
+
+SCHEMA_VERSION = 1
+
+_DDL = (
+    """CREATE TABLE IF NOT EXISTS chunks(
+        id INTEGER PRIMARY KEY,
+        relative_path TEXT NOT NULL,
+        page INTEGER,
+        heading_path TEXT,
+        text TEXT NOT NULL,
+        token_count INTEGER NOT NULL)""",
+    "CREATE INDEX IF NOT EXISTS chunks_relative_path ON chunks(relative_path)",
+    f"""CREATE VIRTUAL TABLE IF NOT EXISTS vectors USING vec0(
+        chunk_id INTEGER PRIMARY KEY,
+        embedding float[{EMBEDDING_DIM}] distance_metric=cosine)""",
+)
+
+
+class IndexStore:
+    def __init__(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(path, check_same_thread=False)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=5000")
+        conn.enable_load_extension(True)
+        sqlite_vec.load(conn)
+        conn.enable_load_extension(False)
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version > SCHEMA_VERSION:
+            conn.close()
+            raise RuntimeError(
+                f"{path.name} was written by a newer Groundly (schema {version}) — upgrade Groundly"
+            )
+        if version == 0:
+            with conn:
+                for ddl in _DDL:
+                    conn.execute(ddl)
+                conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        self._conn = conn
+        manifest = path.parent / "manifest.json"
+        if not manifest.exists():
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "id": "default",
+                        "kind": "classic-rag",
+                        "embedding_model": EMBEDDING_MODEL,
+                        "hf_revision": HF_REVISION,
+                        "dim": EMBEDDING_DIM,
+                    },
+                    indent=2,
+                )
+                + "\n"
+            )
+
+    def replace_file(
+        self, relative_path: str, chunks: list[ChunkData], vectors: list[list[float]]
+    ) -> None:
+        """Swap one file's chunks and vectors in a single transaction."""
+        if len(chunks) != len(vectors):
+            raise ValueError("one vector per chunk")
+        with self._conn:
+            ids = [
+                r[0]
+                for r in self._conn.execute(
+                    "SELECT id FROM chunks WHERE relative_path = ?", (relative_path,)
+                )
+            ]
+            self._conn.executemany("DELETE FROM vectors WHERE chunk_id = ?", [(i,) for i in ids])
+            self._conn.execute("DELETE FROM chunks WHERE relative_path = ?", (relative_path,))
+            for chunk, vec in zip(chunks, vectors, strict=True):
+                cur = self._conn.execute(
+                    "INSERT INTO chunks(relative_path, page, heading_path, text, token_count) "
+                    "VALUES (?,?,?,?,?)",
+                    (relative_path, chunk.page, chunk.heading_path, chunk.text, chunk.token_count),
+                )
+                self._conn.execute(
+                    "INSERT INTO vectors(chunk_id, embedding) VALUES (?,?)",
+                    (cur.lastrowid, sqlite_vec.serialize_float32(vec)),
+                )
+
+    def search(self, vector: list[float], k: int) -> list[RagHit]:
+        rows = self._conn.execute(
+            """SELECT c.relative_path, c.page, c.heading_path, c.text, v.distance
+               FROM (SELECT chunk_id, distance FROM vectors
+                     WHERE embedding MATCH ? AND k = ?) v
+               JOIN chunks c ON c.id = v.chunk_id
+               ORDER BY v.distance""",
+            (sqlite_vec.serialize_float32(vector), k),
+        ).fetchall()
+        return [
+            RagHit(relative_path=p, page=pg, heading_path=h, text=t, score=1.0 - d)
+            for p, pg, h, t, d in rows
+        ]
+
+    def close(self) -> None:
+        self._conn.close()

@@ -1,0 +1,121 @@
+"""Local tracing for Core and the RAG service. Spans carry operation names, HTTP methods, route
+templates and status codes only: never course text, query text, paths or exception messages."""
+
+from pathlib import Path
+
+from opentelemetry import context, propagate, trace
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+from groundly_telemetry.sqlite import SQLiteSpanExporter
+
+__all__ = [
+    "FASTAPI_TELEMETRY_OFF",
+    "SQLiteSpanExporter",
+    "TracingMiddleware",
+    "inject_headers",
+    "setup_tracing",
+    "shutdown_tracing",
+]
+
+
+# FastAPI's native telemetry records url.path, url.query and exception messages; every Groundly
+# FastAPI app passes this as `FastAPI(telemetry=...)` so TracingMiddleware is the only HTTP span.
+FASTAPI_TELEMETRY_OFF = {
+    "tracing": False,
+    "metrics": False,
+    "logs": False,
+    "operation_spans": False,
+    "auto_configure": False,
+}
+
+
+class _Swappable(SpanProcessor):
+    """The global provider is set once per process; setup/shutdown swap the processor inside."""
+
+    def __init__(self) -> None:
+        self.inner: BatchSpanProcessor | None = None
+
+    def on_start(self, span, parent_context=None) -> None:
+        if self.inner:
+            self.inner.on_start(span, parent_context)
+
+    def on_end(self, span) -> None:
+        if self.inner:
+            self.inner.on_end(span)
+
+    def shutdown(self) -> None:
+        if self.inner:
+            self.inner.shutdown()
+
+    def force_flush(self, timeout_millis: int = 30000) -> bool:
+        return self.inner.force_flush(timeout_millis) if self.inner else True
+
+
+_processor = _Swappable()
+_provider: TracerProvider | None = None
+
+
+def setup_tracing(service: str, db_path: Path) -> TracerProvider:
+    global _provider
+    if _provider is None:
+        _provider = TracerProvider(resource=Resource({"service.name": service}))
+        _provider.add_span_processor(_processor)
+        trace.set_tracer_provider(_provider)
+    shutdown_tracing()
+    _processor.inner = BatchSpanProcessor(SQLiteSpanExporter(db_path))
+    return _provider
+
+
+def shutdown_tracing() -> None:
+    inner, _processor.inner = _processor.inner, None
+    if inner:
+        inner.force_flush()
+        inner.shutdown()
+
+
+def inject_headers(headers: dict[str, str]) -> dict[str, str]:
+    propagate.inject(headers)
+    return headers
+
+
+class TracingMiddleware:
+    """One SERVER span per HTTP request, named by method and matched route template."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        carrier = {k.decode("latin-1"): v.decode("latin-1") for k, v in scope["headers"]}
+        method = scope["method"]
+        tracer = trace.get_tracer("groundly")
+        token = context.attach(propagate.extract(carrier))
+        try:
+            with tracer.start_as_current_span(
+                f"{method} unmatched",
+                kind=trace.SpanKind.SERVER,
+                record_exception=False,
+                set_status_on_exception=False,
+            ) as span:
+                span.set_attribute("http.request.method", method)
+
+                async def traced_send(message) -> None:
+                    if message["type"] == "http.response.start":
+                        span.set_attribute("http.response.status_code", message["status"])
+                    await send(message)
+
+                try:
+                    await self.app(scope, receive, traced_send)
+                except Exception as exc:
+                    span.set_status(trace.StatusCode.ERROR, type(exc).__name__)
+                    raise
+                finally:
+                    route = scope.get("route")
+                    path = getattr(route, "path", None)
+                    span.update_name(f"{method} {path or 'unmatched'}")
+        finally:
+            context.detach(token)

@@ -1,0 +1,42 @@
+import json
+import sqlite3
+
+import pytest
+from groundly_rag.embedder import HashEmbedder
+from groundly_rag.extraction.extract import ChunkData
+from groundly_rag.index_store import IndexStore
+
+
+def _chunks(*texts, page=1):
+    return [ChunkData(text=t, heading_path="1 Processes", page=page, token_count=5) for t in texts]
+
+
+def test_search_ranks_the_matching_chunk_first_and_reindex_replaces_rows(tmp_path):
+    emb = HashEmbedder()
+    store = IndexStore(tmp_path / "index.db")
+    a = _chunks("round-robin gives a fixed time quantum", page=2)
+    b = _chunks("deadlock needs circular wait", page=3)
+    store.replace_file("L/01.pdf", a + b, emb.encode_dense([c.text for c in a + b]))
+    hits = store.search(emb.encode_dense(["circular wait"])[0], k=2)
+    assert (hits[0].relative_path, hits[0].page) == ("L/01.pdf", 3)
+    store.replace_file("L/01.pdf", a, emb.encode_dense([a[0].text]))
+    assert len(store.search(emb.encode_dense(["x"])[0], k=10)) == 1
+    store.close()
+
+
+def test_index_db_is_wal_versioned_and_names_its_model(tmp_path):
+    IndexStore(tmp_path / "index.db").close()
+    with sqlite3.connect(tmp_path / "index.db") as c:
+        assert c.execute("pragma journal_mode").fetchone()[0] == "wal"
+        assert c.execute("pragma user_version").fetchone()[0] == 1
+    assert json.loads((tmp_path / "manifest.json").read_text())["hf_revision"]
+
+
+def test_a_newer_index_db_is_refused_by_name(tmp_path):
+    IndexStore(tmp_path / "index.db").close()
+    with sqlite3.connect(tmp_path / "index.db") as c:
+        c.execute("pragma user_version = 2")
+    with pytest.raises(
+        RuntimeError, match=r"index\.db was written by a newer Groundly \(schema 2\)"
+    ):
+        IndexStore(tmp_path / "index.db")

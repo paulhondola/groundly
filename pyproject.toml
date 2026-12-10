@@ -1,108 +1,147 @@
 [project]
 name = "groundly"
-description = "Local-first course knowledge bases for AI agents: index your materials, study grounded, share the index."
-readme = "README.md"
+version = "2.0.0.dev0"
+description = "Groundly CLI, MCP adapter, application server and RAG service"
+license = "MIT"
 requires-python = ">=3.11,<3.15"
-license = { file = "LICENSE" }
-dynamic = ["version"]
-
-
-# Version pinning policy (docs/tech-stack/tech-stack.md): EXACT pins for the
-# interchange-relevant stack, last set 2026-10-31 (decision 39). These are recorded in
-# the thesis + every export manifest; upgrades are deliberate events, never tweaks.
 dependencies = [
-	"typer>=0.12",
-	"rich>=13",
-	"pydantic>=2.7",
-	"fastmcp>=2.0",
-	"starlette>=1.0",
-	"uvicorn>=0.30",
-	"sqlite-vec>=0.1",
-	"sentence-transformers==6.2.0",
-	"FlagEmbedding==1.4.2",         # bge-m3 dense + learned sparse, one forward pass
-	"transformers>=5",           # docling/FlagEmbedding dependency; 5.x verified (decision 39; extract_worker uses tokenizers directly since decision 61)
-	"docling==2.115.0",             # includes bundled RapidOCR — OCR enabled
-	"rapidocr==3.10.0",              # load-bearing: docling's OCR engine, local/offline
-	"onnxruntime>=1.31",            # RapidOCR's backend (extract_worker.py pins it)
-	"pypdfium2==5.14.0",            # docling's PDF backend renders through it; test PDF fixtures
-	"mlx==0.32.4; sys_platform == 'darwin' and platform_machine == 'arm64' and platform_release >= '23'",  # Apple Silicon engine (Metal)
-	"fastapi>=0.165.0",
-	"segno>=1.6",
-	"agent-client-protocol>=1.1",
-]
-
-[project.optional-dependencies]
-dev = [
-    "pytest>=8",
-    "pytest-asyncio>=0.23",
-    "ruff>=0.5",
-    "memray>=1.14",
-    "import-linter>=2.15",
-    "pyrefly==1.4.0",
-    "psutil>=7.2",
-]
-
-[project.scripts]
-groundly = "groundly.cli:app"
-
-[dependency-groups]
-# Benchmark-only (`uv sync --extra dev --group bench`): a group is never published, so a plain
-# install cannot pull MinerU. MinerU2.5 drafts and scores reference pages.
-bench = [
-    "duckdb==2.0.1",
-    "matplotlib==3.11.2",
-    "mineru-vl-utils[mlx]==2.0.9",
+    "groundly-cli==2.0.0.dev0",
+    "groundly-mcp==2.0.0.dev0",
+    "groundly-rag==2.0.0.dev0",
+    "groundly-server==2.0.0.dev0",
+    "groundly-telemetry==2.0.0.dev0",
 ]
 
 [build-system]
-requires = ["hatchling", "hatch-vcs"]
-build-backend = "hatchling.build"
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
 
-[tool.hatch.version]
-source = "vcs"
+[tool.uv]
+# docling pulls opencv-python; RapidOCR runs on onnxruntime, so the wheel is never needed.
+override-dependencies = ["opencv-python ; sys_platform == 'never'"]
 
-[tool.hatch.build.targets.wheel]
-packages = ["groundly"]
+[tool.uv.workspace]
+members = [
+    "apps/cli",
+    "apps/mcp",
+    "apps/server",
+    "packages/client",
+    "packages/contracts",
+    "packages/telemetry",
+    "services/rag",
+]
+
+[tool.uv.sources]
+groundly-cli = { workspace = true }
+groundly-client = { workspace = true }
+groundly-contracts = { workspace = true }
+groundly-mcp = { workspace = true }
+groundly-rag = { workspace = true }
+groundly-server = { workspace = true }
+groundly-telemetry = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "fastapi>=0.120",
+    "httpx>=0.28",
+    "import-linter>=2.15",
+    "pyrefly>=1.4.0",
+    "pytest>=8",
+    "pytest-asyncio>=0.23",
+    "ruff>=0.5",
+]
 
 [tool.ruff]
 line-length = 100
+extend-exclude = ["docs"]
 target-version = "py311"
 
 [tool.pyrefly]
-project-includes = ["groundly"]
-preset = "default"
+project-includes = ["src", "apps/*/src", "packages/*/src", "services/*/src"]
 python-version = "3.11"
-# mlx is installed on macOS 14+ arm64 only; ignore missing imports on Linux/Windows CI
-# while still type-checking against the real mlx package wherever it is installed.
+# mlx installs on macOS 14+ arm64 only; elsewhere its imports cannot resolve. Where it is
+# installed it is still type-checked against the real package.
 ignore-missing-imports = ["mlx.*"]
-
-[tool.importlinter]
-root_package = "groundly"
-
-# docs/architecture/overview.md: clients -> services -> foundations, one direction.
-# `cli : mcp : web` may import each other (`groundly mcp` starts the server, `serve` the
-# page); `|` siblings may not. Exhaustive: a new subpackage fails the check until it is
-# placed in a layer.
-[[tool.importlinter.contracts]]
-name = "clients -> services -> foundations"
-type = "layers"
-containers = ["groundly"]
-layers = [
-	"__main__",  # `python -m groundly`: the page's stdio run starts this installation's MCP
-	"cli : mcp : web",
-	"agents",
-	"retrieval | ingestion",
-	"llm",
-	"core",
-]
-exhaustive = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-testpaths = ["tests"]
-markers = ["slow: needs model downloads / real documents; excluded by default, run with -m slow"]
-addopts = "-m 'not slow'"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["slow: starts real processes or loads real models"]
+testpaths = ["tests", "apps", "packages", "services"]
 
-[tool.uv]
-# opencv-python would overwrite the cv2 that RapidOCR (opencv-python-headless) uses.
-override-dependencies = ["opencv-python ; sys_platform == 'never'"]
+[tool.importlinter]
+include_external_packages = true
+root_packages = [
+    "groundly_cli",
+    "groundly_client",
+    "groundly_contracts",
+    "groundly_mcp",
+    "groundly_rag",
+    "groundly_server",
+    "groundly_telemetry",
+]
+
+[[tool.importlinter.contracts]]
+name = "The client and contracts are independent of their consumers"
+type = "layers"
+layers = [
+    "groundly_cli | groundly_mcp | groundly_server | groundly_rag",
+    "groundly_client | groundly_telemetry",
+    "groundly_contracts",
+]
+
+[[tool.importlinter.contracts]]
+name = "The public HTTP client belongs on the consumer side"
+type = "forbidden"
+source_modules = ["groundly_server", "groundly_rag"]
+forbidden_modules = ["groundly_client"]
+
+[[tool.importlinter.contracts]]
+name = "Core module layers"
+type = "layers"
+containers = [
+    "groundly_server.modules.subjects",
+    "groundly_server.modules.indexing",
+    "groundly_server.modules.retrieval",
+]
+layers = ["(adapters)", "(application)", "(ports)", "(domain)"]
+exhaustive = false
+
+[[tool.importlinter.contracts]]
+name = "Adapters and infrastructure are wired only by the composition root"
+type = "forbidden"
+source_modules = ["groundly_server.modules", "groundly_server.hosts"]
+forbidden_modules = [
+    "groundly_server.modules.*.adapters",
+    "groundly_server.infra.rag",
+    "groundly_server.infra.rag_process",
+    "groundly_server.container",
+    "groundly_server.app",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Hosts reach only the mediator and contracts"
+type = "forbidden"
+source_modules = ["groundly_server.hosts"]
+forbidden_modules = [
+    "groundly_server.modules.*.ports",
+    "groundly_server.modules.*.adapters",
+    "groundly_server.modules.*.domain",
+    "groundly_server.infra.db",
+    "sqlalchemy",
+    "sqlite3",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Domain is framework-free"
+type = "forbidden"
+source_modules = ["groundly_server.modules.*.domain"]
+forbidden_modules = ["sqlalchemy", "fastapi", "fastmcp", "dishka", "mediary", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "Core loads no model"
+type = "forbidden"
+source_modules = ["groundly_server"]
+forbidden_modules = ["groundly_rag", "torch", "docling", "FlagEmbedding", "transformers", "mlx"]

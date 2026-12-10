@@ -37,8 +37,8 @@ The product name is Groundly. Use the existing study vocabulary consistently, in
 ## Evidence on Hand
 
 - [README](README.md) contains the public product description and an end-to-end quick start.
-- [Study modes](docs/use-cases/student-modes.md) records accepted workflows for topic maps, tests, grading, and browser runs. [Verification and trust](docs/architecture/agents.md) defines what Groundly checks.
-- Groundly is a bachelor thesis project at Universitatea Politehnica Timișoara. The [project specification](docs/groundly-spec.md) documents the research context and mixed Romanian and English course corpora.
+- [Study modes](docs/v1/use-cases/student-modes.md) records accepted workflows for topic maps, tests, grading, and browser runs. [Verification and trust](docs/v1/architecture/agents.md) defines what Groundly checks.
+- Groundly is a bachelor thesis project at Universitatea Politehnica Timișoara. The [project specification](docs/v1/groundly-spec.md) documents the research context and mixed Romanian and English course corpora.
 
 ## Product Principles
 

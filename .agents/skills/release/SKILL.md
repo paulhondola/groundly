@@ -17,7 +17,7 @@ Run the bundled script from the repo root. It is read-only (it fetches but never
 .claude/skills/release/scripts/collect.sh
 ```
 
-It prints the range (`vX.Y.Z..origin/main`), each merged PR's title, labels and body, direct commits on main, commit-type counts, breaking markers, decision headings touched in `docs/groundly-spec.md`, and any `STORE_USER_VERSION` change.
+It prints the range (`vX.Y.Z..origin/main`), each merged PR's title, labels and body, direct commits on main, commit-type counts, breaking markers, decision headings touched in `docs/v1/groundly-spec.md`, and any `STORE_USER_VERSION` change.
 
 If the range is empty, say there is nothing to release and stop.
 
@@ -59,7 +59,7 @@ Use this template, and drop any section that would be empty:
 - <Schema upgrades in place, anything to re-run, and that an older Groundly can't open the new store. A `USER_VERSION` bump also means an older Groundly can't import bundles this version exports.>
 
 ### Under the hood
-- Decisions <N, M>: <one line each> — see `docs/groundly-spec.md` §7.
+- Decisions <N, M>: <one line each> — see `docs/v1/groundly-spec.md` §7.
 
 **Full changelog:** https://github.com/paulhondola/groundly/compare/vPREV...vX.Y.Z
 ```

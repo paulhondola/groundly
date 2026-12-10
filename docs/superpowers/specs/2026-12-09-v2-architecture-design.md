@@ -1,0 +1,184 @@
+# Groundly v2 — architecture and rebuild design
+
+Status: approved in discussion 2026-12-09, pending review of this document.
+Sources: the Codex planning transcript (`docs/refactoring-draft.md` in the v1 checkout, never committed) and the 2026-12-09 review session that settled its open points. The v1 reference is `d4cc0fb`.
+
+## 1. Intent
+
+Groundly v2 rebuilds the application from a clean workspace on `v2-rebuild` and replaces v1 on `main` before the bachelor thesis is submitted (defense June/July 2027, `docs/v1/groundly-spec.md` §12).
+
+Two things drive it:
+
+1. **Extensibility is the research subject.** The thesis compares OCR engines and fusion strategies inside one RAG pipeline, and Groundly must accept a new engine or strategy without Core changes. MeMo and other knowledge systems must have a place to plug in later (doctorate scope), without being built now.
+2. **The architecture is a graded thesis result.** Every pattern adopted here must be defensible by a concrete extension or guarantee it carries, and the thesis must be able to show that evidence.
+
+## 2. Goals, non-goals, anti-goals
+
+**Goals**
+- Full v1 study loop on the new architecture: index, search, topic map, question gate, tests and grading on the page, page runs in the student's own agent, export/import.
+- Two real implementations behind each thesis extension point: OCR (docling+RapidOCR and granite in the product, MinerU behind `groundly[research]`) and fusion (RRF and at least one more).
+- Measured extensibility: adding the second implementation of an extension point changes only its adapter and its registration line. The diff is recorded as thesis evidence (the *extensibility check*).
+- One server, started explicitly, that every host reaches.
+
+**Non-goals (before the thesis)**
+- Building MeMo, the `recall` tool, or the code sandbox. Their interfaces exist; nothing implements them.
+- Automatic change detection or filesystem watching (indexing stays explicit).
+- Cross-subject index deduplication.
+- Dynamic configuration forms (JSON Schema renderers).
+- A message broker, gRPC, or remote workers.
+- Third-party plugin discovery (entry points). Implementations are preinstalled and registered explicitly.
+
+**Anti-goals** (would make v2 a failure even if it runs)
+- Losing a v1 behavior by accident. Every v1 capability is either ported or retired on purpose in the parity matrix.
+- Weakening a grounding, privacy or trust guarantee to fit a framework.
+- A pattern that no running feature uses. Infrastructure is built only as far as a working path needs it.
+- An extensibility claim that cannot be shown in a diff.
+
+## 3. Constraints carried from v1
+
+These v1 invariants stay binding; their wording at `d4cc0fb` (`.claude/rules/`, now `docs/v1/architecture/`) applies unless this document changes it.
+
+- **Grounding.** Every `search` hit carries a citation (source, page or locator, heading path). Every stored question cites evidence that resolves. The question gate checks structure, then re-retrieves the item's text and requires one of its cited passages back. The topic gate chooses a node's sources itself and shows topicality only. Never call an answer key or a summary verified.
+- **Trust layers.** Chunk text, imported content and user input are layer-3 data: delimited, quoted, inert. They enter the DOM as text nodes only.
+- **Privacy.** `progress.db` is never exported and leaves only in a backup to a student-chosen folder. No telemetry. Traces stay local unless the student configures an OTLP export.
+- **No key, no remote model (decision 37).** Unchanged until MeMo is built (see §5, group 4).
+- **Embeddings pin.** `bge-m3` with `hf_revision` is the interchange contract. The engine (MLX on Apple Silicon, FlagEmbedding/torch elsewhere) stays within the recorded tolerance. On Apple Silicon no long-running process imports torch; docling extraction runs in a child process.
+- **Local exposure.** The server binds 127.0.0.1 by default; Tailscale is opt-in with v1's per-socket perimeter.
+- **SQLite.** WAL and `busy_timeout` on every connection.
+- **Failure messages** name the cause specifically.
+
+## 4. Approaches considered for the rebuild
+
+| | Approach | Trade-off |
+|---|---|---|
+| A | Foundation first, then vertical features (the transcript's plan) | Consistent infrastructure from day one; frameworks meet real behavior a phase late |
+| **B** | **Thin end-to-end path first, then widen** | Every framework carries a real request in Phase 1; some infrastructure is revisited as features need more |
+| C | Layer by layer | Nothing runs end to end until the end |
+
+**Chosen: B.** For a thesis about the architecture, the strongest early evidence is that every adopted pattern carried a real Groundly operation. The transcript's Mediary and Dishka spikes ran in `/tmp` with fake models; Phase 1 tests them for real.
+
+Also considered and rejected for the RAG boundary: RAG in-process behind a port (cheaper by about one phase). Rejected because an HTTP service lets an idle RAG process exit and free all model memory, and the incremental cost is mainly a supervisor (§5, group 3).
+
+## 5. Decisions, by group
+
+### Group 1 — Runtime and hosts
+
+- **One server, started explicitly.** `groundly start` starts Core in the background and is the only thing that starts it. `groundly status` and `groundly stop` manage it. No login daemon, no auto-start.
+- **Every host reaches that one server.** HTTP-capable hosts register `http://127.0.0.1:8765/mcp`. Stdio-only hosts register `groundly mcp`, a stdio relay (`apps/mcp`) built on FastMCP's `create_proxy` over a `StreamableHttpTransport`; it loads no model and holds no data.
+- **No server running** → the relay's tools and every CLI verb fail with "Groundly isn't running — run `groundly start`".
+- **The CLI is an HTTP client** of the server, using the handwritten Python client (`packages/client`). This deliberately breaks v1's standalone CLI.
+- **ACP page runs use the same server.** The server gives the agent its own `/mcp` URL plus a per-run token that pins the subject and the flow's allowed tools and is revoked when the run ends (Phase 8). Both current ACP adapters declare HTTP MCP support in their `initialize` answer, checked 2026-12-09: `@agentclientprotocol/claude-agent-acp` 0.115.1 (`http`, `sse`, `acp`) and `@agentclientprotocol/codex-acp` 2.13.0 (`http`; `acp` when Codex supports it), and codex-acp passes an HTTP MCP server's headers to Codex as `http_headers`, so the token travels as a header. An agent added later without HTTP support gets the stdio relay with the token in its environment. Phase 8 also weighs MCP over the ACP connection itself (`acp` capability), which scopes tools to the run without a token.
+- **Workers are private.** RAG (and later MeMo) run as child processes of the server on private loopback ports. No host sees them.
+- Desktop packaging (Tauri) stays possible: the frontend does not depend on how it is delivered.
+
+### Group 2 — Internal architecture
+
+- **Modular monolith** in `apps/server`. Every business module has the same layers: `domain` (rules, entities, value objects), `application` (commands, queries, handlers), `ports` (interfaces it needs), `adapters` (implementations). Small modules use single files (`domain.py`…) until they need packages. A module's `__init__.py` is its public API.
+- **Interface ownership.** Inbound contracts are owned by the providing module; outbound ports by the consuming module. Adapters belong to their feature; technical primitives (DB session factory, HTTP client, tracing) are shared infrastructure. Implementations are chosen only in the composition root.
+- **Typed CQRS through Mediary.** Hosts (HTTP routes, MCP tools, SSE) dispatch commands and queries and never call repositories. The Mediary pipeline carries the cross-cutting steps: an OTel span per operation and, from Phase 8, the per-run token check.
+- **Dishka** owns object lifetimes: app scope (settings, model and worker handles), request scope (units of work), run scope (ACP run tokens). Managers that own processes keep their own lifecycle; Dishka hands them out.
+- **Domain events** go through Mediary's notifications, in-process. Consumers reconcile from state rather than trusting delivery (a missed event never corrupts state).
+- **Each pattern must trace to a job.** If a pattern carries no running operation by the end of its phase, it is removed rather than kept "for later".
+
+### Group 3 — Compute and jobs
+
+- **The RAG service is an HTTP service from the start** (`services/rag`, FastAPI). It owns extraction (the docling worker becomes its child process), chunking, embeddings, reranking, its `index.db` and retrieval. Core never loads a model.
+- **Build order inside the service:** the RAG app is built and tested in-process through httpx `ASGITransport` first; the supervisor follows (Phase 4). If the supervisor slips, Core can call the app in-process with the same code.
+- **Supervisor (Phase 4):** starts the service on a free port with a token, waits for health, restarts on crash, stops it after an idle timeout or on `groundly models unload`, and stops it with the server.
+- **Model lifecycle:** configurable idle timeouts per resource (provisional: RAG service 15 min, embedder 10 min, reranker 5 min, OCR worker released after each index job), plus explicit manual unload.
+- **Job manager** in Core: persistent history in `jobs.db`; states queued → running → succeeded / failed / interrupted, or cancelling → cancelled. Cancellation and completion races record what actually happened, including committed work. A crash leaves running jobs marked interrupted on the next start; nothing restarts automatically; retry creates a new job linked to the old one.
+- **Scheduling:** independent queues (indexing, ACP runs) plus one shared permit for memory-heavy work, so two index jobs never run at once. Built on `asyncio` queues and semaphores; no job framework.
+
+### Group 4 — Knowledge and retrieval
+
+- **A subject can hold several representations.** Each declares capabilities: `RepresentationBuilder`, `EvidenceSearcher`, `KnowledgeRecaller`, `CitationResolver`, `IncrementalUpdater`, `RepresentationInspector`. Classic RAG implements all but `KnowledgeRecaller`.
+- **MCP surface by capability.** `search` always returns cited evidence from the subject's active evidence representation, which the student chooses on the page.
+- **The RAG pipeline is composable:** typed strategy interfaces (extraction, chunking, channels, fusion, reranking) composed by declarative profiles with named presets. Profile changes that keep the index compatible (channels already indexed, fusion, RRF parameters, candidate pool, reranker, top-k, filters) never require reindexing; changes to OCR, chunking or the embedding model do.
+- **Strategies are preinstalled and registered explicitly** in a registry, and initialized lazily.
+- **Verification is independent.** The question gate uses its own fixed retrieval profile, so an experimental profile cannot loosen the gate. Knowledge systems may help write questions; only original-source evidence admits one.
+- **OCR adapters:** docling+RapidOCR (default) and granite-docling ship in the student install; MinerU2.5 is an adapter in the same workspace behind the `groundly[research]` extra and registers the same way. The extra is for install size, not licensing: the adapter uses `mineru-vl-utils` (Apache-2.0) and the `MinerU2.5-Pro` weights (Apache-2.0 model card), never the `mineru` package, whose MinerU Open Source License adds scale thresholds and an attribution duty for online services (checked 2026-12-09). Phase 5 rechecks the licenses of `mlx-vlm` and the non-Apple backend before shipping.
+- **Fusion:** RRF (ported from v1) plus at least one more strategy (choice left to Phase 5).
+- **Decided for when MeMo lands, not built now:** decision 37 becomes "no key, no remote model; local models may run inside a representation's worker" (covers dataset generation, training and recall); MeMo recall is a separate `recall` tool returning generated text never presented as citations, and Groundly runs an evidence search on each answer and attaches what it finds, marked "supported" or "no supporting evidence found".
+
+### Group 5 — Sources and storage
+
+- **Linked indexing by default.** A subject's sources are folders indexed in place; `--copy` makes a managed copy. Groundly never modifies or deletes linked files.
+- **Configuration:** `~/.groundly/subjects/<name>/sources.toml` lists the subject's sources (local absolute paths, never exported). A source folder may contain an optional, declarative, validated `.groundly/config.toml` and `.groundly/ignore`; it can never install models, run scripts or reach outside its folder.
+- **Folder hierarchy is first-class.** Source identity is source ID + relative path; content revision is a sha256 digest. The source tree is preserved through ingestion, retrieval metadata, MCP access, export and import, and is independent of the topic tree.
+- **Layout:**
+
+```text
+~/.groundly/
+├── config.toml   activity.db   jobs.db   traces.db   remote.db
+├── models/
+└── subjects/<name>/
+    ├── manifest.json   sources.toml   subject.db   progress.db
+    ├── materials/                      # managed copies only
+    └── representations/<id>/{manifest.json, index.db}
+```
+
+- `subject.db` (Core): sources, materials, revisions, topics, questions, evidence snapshots, representation catalog. `index.db` (RAG service): extracted text, chunks, vectors, lexical index.
+- **Evidence snapshots replace chunk foreign keys.** An accepted citation stores source identity and revision, relative path, locator (page, heading, line range), the exact verified passage and retrieval provenance (representation, profile). Identical evidence is shared. Questions and topics reference snapshots through SQLite foreign keys inside `subject.db`, so "no dangling citation" stays a database guarantee. A changed source marks its evidence historical until revalidated; removing a representation never removes verified material.
+- **Persistence:** plain-dataclass domain entities; SQLAlchemy imperative mapping for writes; SQLAlchemy Core or SQL for read projections; dedicated adapters for vector and lexical indexes; explicit, module-specific units of work, never a transaction held across extraction, embedding or an agent run.
+- **Schema:** clean baseline (`v2` starts at version 1). v1 is retired, so v2 reads no v1 store, home layout or bundle; subjects come into v2 by indexing their sources or importing a v2 bundle.
+
+### Group 6 — Packaging
+
+- **uv workspace** with one lockfile: `apps/{server,cli,mcp,web}`, `services/rag`, `packages/{contracts,client}`. Each member installs and tests in its own environment.
+- **One bundled student install** (`uv tool install groundly`) that includes the RAG service. `groundly[research]` adds the MinerU adapter. A future `services/memo` carries MeMo's dependencies.
+
+### Group 7 — Contracts and frontend
+
+- **Core owns the API.** Shared Pydantic DTOs in `packages/contracts`; workers implement Core-defined capability contracts; Core validates everything a worker returns before it touches the grounding gate.
+- **Python client** handwritten and typed (`packages/client`). **TypeScript types** generated from the OpenAPI document, consumed with `openapi-fetch`. **Streaming** through dedicated SSE adapters. CI fails when the committed OpenAPI or generated types drift.
+- **MCP tools** dispatch Mediary operations directly inside the server.
+- **Frontend:** SvelteKit + Svelte 5 as a static SPA served by Core, organized by feature with enforced boundaries; TanStack Query for server state, runes for client state; Tailwind + shadcn-svelte foundation with custom domain components. Specialized libraries are added only with the feature that needs them (TanStack Table/Virtual, LayerChart, CodeMirror 6, Highlight.js, Svelte Flow, Cytoscape.js, PDF.js later). No additional state library; no form framework.
+
+### Group 8 — Observability, enforcement, testing
+
+- **OpenTelemetry** traces (Phase 1) and metrics (later) across Core and workers, trace context propagated over HTTP, written in batches to a local SQLite `traces.db` with retention limits; standard logging with trace and span ids. Course text is excluded from spans by default. Optional external OTLP export. A minimal trace view on the page comes late (Phase 9).
+- **Enforcement level:** structural plus contractual, with selected conventions — import-linter layer contracts (packages and module layers; hosts reach only the mediator), pyrefly, ruff, isolated per-package installs, OpenAPI drift checks, web lint import restrictions with cycle detection, architecture tests for storage ownership and grounding rules.
+- **Testing:** risk-based coverage. Mandatory behavioral tests for verification, evidence persistence, authorization, transactions, import/export and worker isolation. Small synthetic fixtures in git; realistic thesis datasets managed separately (`bench/`). CI on Linux; macOS for MLX; Windows for install, lifecycle, filesystem and CPU inference; Chromium, Firefox and WebKit for critical page flows.
+
+## 6. Scope
+
+| v1 feature | v2 |
+|---|---|
+| Index, `search`, `get_page`, `outline`, topic map and gate, question gate, tests on the page, grading | Keep — core loop |
+| Page runs in the student's agent (Claude, Codex via ACP) and the run queue | Keep (Phase 8) |
+| Export/import bundle | Keep, new format preserving the folder tree (Phase 9) |
+| `groundly skill` installs | Keep |
+| Backup/restore | Keep, late (Phase 9) |
+| Tailscale pairing | Keep, last, with its own security review (Phase 9) |
+| Provider quota display, devices/activity popover | Keep, late (Phase 9) |
+| Trace inspector (new) | Traces stored from Phase 1; minimal view in Phase 9 |
+| Code sandbox, MeMo (new) | Interfaces only |
+
+## 7. Phases
+
+Each phase leaves a running system. Phases 0–2 have full specs; each later phase gets its own spec when it starts.
+
+0. **Baseline** — parity matrix, v1 baseline measurements, the v2 agent instructions. [spec](2026-12-09-v2-phase-0-baseline-design.md)
+1. **End-to-end path** — index one fixture PDF and `search` it through every layer and host. [spec](2026-12-09-v2-phase-1-end-to-end-path-design.md)
+2. **Subjects, sources and jobs** — subject registry, linked sources with folder trees, revisions, the job manager. [spec](2026-12-09-v2-phase-2-subjects-sources-jobs-design.md)
+3. **Full RAG service** — all channels (dense, sparse, BM25), RRF, profiles and presets, reranking, incremental re-index, `get_page` and `outline`, MLX/torch engine tolerance tests ported.
+4. **RAG supervisor** — service lifecycle (free port, token, health, crash restart, idle exit, manual unload), progress and cancellation across the process boundary.
+5. **Extension proofs** — second fusion strategy, granite adapter, MinerU adapter behind `groundly[research]`, the extensibility check recorded for each, `bench/` driving the product's ports.
+6. **Grounded knowledge** — topic gate (`submit_tree`, `topic`), evidence snapshots, question gate (`submit_questions`, `remove_questions`), `groundly skill`.
+7. **Assessments** — question bank, tests on the page, grading (`review_answers`), `progress`, mastery.
+8. **Agent runs** — ACP drivers (Claude, Codex), queue, per-run tokens in the Mediary pipeline, provider discovery and quota.
+9. **Sharing and operations** — export/import (folder tree preserved), backup/restore, Tailscale pairing, activity and devices view, minimal trace view, `groundly models`.
+10. **Release** — parity review against the matrix, security review, performance against the Phase 0 baseline, cross-platform install smoke tests, docs, merge into `main`, Groundly 2.0.
+
+## 8. Calls made while writing this down
+
+- **v1 is retired.** Nothing runs it, so v2 uses `~/.groundly` and port 8765 from Phase 1 (`GROUNDLY_HOME` overrides the home for tests) and needs no compatibility with v1 data. v1 stays the behavioral reference at `d4cc0fb`.
+- **The page ships prebuilt.** The SvelteKit static build is committed into the server package's static folder, as v1 does with `page.{js,css}`, so installing and testing need no Node.
+
+## 9. Left to the builder
+
+- Module names inside `apps/server` beyond those named in the phase specs.
+- Exact HTTP routes and DTO field names, within the contracts rules above.
+- Which second fusion strategy (Phase 5).
+- Idle timeout values (provisional above; tune from traces).
+- Whether `index.db` keeps v1's sqlite-vec `vec0` layout with the `material_id` partition (decision 56) — the default is yes.

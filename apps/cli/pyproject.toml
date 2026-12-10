@@ -1,0 +1,14 @@
+[project]
+name = "groundly-cli"
+version = "2.0.0.dev0"
+description = "Groundly launcher and command-line interface"
+license = "MIT"
+requires-python = ">=3.11,<3.15"
+dependencies = ["groundly-client==2.0.0.dev0", "typer>=0.26"]
+
+[project.scripts]
+groundly = "groundly_cli.app:main"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"

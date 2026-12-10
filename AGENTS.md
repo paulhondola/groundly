@@ -1,35 +1,55 @@
-# Groundly
+# Groundly v2
 
-Local-first course knowledge bases for AI agents — index course materials, serve them to MCP hosts (Codex/Codex/Desktop) as cited chunks, verify what they generate back, and share the result as one file. Bachelor thesis project. Pitch and status: [README.md](README.md).
+Groundly is a local-first study app: it indexes course materials, serves cited evidence to AI agents over MCP, verifies the questions they write back, and runs tests on a local page. It is a bachelor thesis project, and the architecture itself is one of the thesis results: every pattern must be justified by an extension or guarantee it carries.
 
 ## Where things are decided
 
-- **Master spec + document map:** [docs/groundly-spec.md](docs/groundly-spec.md) — §4 component decisions, §7 decision register, §8 roadmap.
-- **Use-case contracts (acceptance criteria = "done"):** [docs/use-cases/](docs/use-cases/knowledge-base.md)
-- **Architecture:** [overview](docs/architecture/overview.md) · [data-model + interchange](docs/architecture/data-model.md) · [retrieval](docs/architecture/retrieval.md) · [verification & trust](docs/architecture/agents.md)
-- **Stack + no-LLM rule:** [docs/tech-stack/tech-stack.md](docs/tech-stack/tech-stack.md)
-- **Distribution / security / costs:** [docs/infrastructure/](docs/infrastructure/distribution.md)
-- **Measurements:** protocols and results for the retired experiments are kept outside the repo; their code is at tag `thesis-experiments-2026-09`.
+- **Architecture and decisions:** [v2 architecture spec](docs/superpowers/specs/2026-12-09-v2-architecture-design.md) — the source of truth.
+- **Phase specs:** `docs/superpowers/specs/2026-12-09-v2-phase-*-design.md`; plans in `docs/superpowers/plans/`.
+- **v1 parity:** [docs/v2/parity.md](docs/v2/parity.md) — every v1 capability with its v2 phase.
+- **Performance baseline:** [docs/v2/baseline.md](docs/v2/baseline.md).
+- **v1 reference only:** [docs/v1/](docs/v1/README.md) and commit `d4cc0fb` (`git show d4cc0fb:<path>`). v1 is retired; nothing in v2 reads its data.
+
+## Binding rules
+
+Read these before changing code. Claude Code loads them automatically; other agents must open them.
+
+- [.claude/rules/architecture.md](.claude/rules/architecture.md) — runtime, module layers, services, jobs, packaging.
+- [.claude/rules/grounding-and-privacy.md](.claude/rules/grounding-and-privacy.md) — grounding, gates, evidence, trust layers, privacy, no key.
+- [.claude/rules/conventions.md](.claude/rules/conventions.md) — contracts, frontend, observability, enforcement, tests, style.
+
+## Workspace
+
+| Path | Responsibility |
+| --- | --- |
+| `apps/server` | Core: application, HTTP API, `/mcp`, job manager, worker lifecycle |
+| `apps/cli` | Terminal commands, an HTTP client of Core |
+| `apps/mcp` | Stdio relay to Core's `/mcp` |
+| `apps/web` | SvelteKit static SPA, built output committed into the server package |
+| `services/rag` | Extraction, indexing, embeddings, retrieval, reranking |
+| `packages/contracts` | Core-owned public and worker transport models |
+| `packages/client` | Handwritten Python HTTP client |
+| `tests` | Cross-package architecture, contract, integration and security tests |
+| `bench` | Benchmark inputs |
+| `tooling` | Development tooling (fixture generator) |
+
+Checks, from the repository root:
+
+```sh
+uv sync --locked
+uv run --locked pytest
+uv run --locked --all-packages lint-imports --no-cache
+uv run --locked --all-packages pyrefly check
+uv run --locked --all-packages ruff check src apps packages services tests
+```
 
 ## Working rules
 
-Binding invariants auto-load from `.Codex/rules/` (module boundaries, grounding guarantees, conventions). Docs are the source of truth — a decision change updates the docs in the same change set (use `/decision`). Implement use cases with `/implement-uc UC-XX`; review with the `spec-guardian` and `security-reviewer` agents. Commit finished, reviewed work on a feature branch — never commit to `main`.
+- Develop on `v2-rebuild`; commit finished, tested work.
+- A decision change updates the v2 architecture spec in the same commit.
+- Review finished work with the `security-reviewer` and `adversarial-reviewer` agents.
+- Never commit `docs/refactoring-draft.md`, `bench/results/`, `bench/reference/` or course material.
 
-## Agent skills
+## Issue tracker
 
-### Issue tracker
-
-Issues live in GitHub Issues (github.com/paulhondola/groundly), via the `gh` CLI. See `docs/agents/issue-tracker.md`.
-
-### Domain docs
-
-Single-context — decisions live in the existing docs, not a fresh CONTEXT.md. See `docs/agents/domain.md`.
-
-## graphify
-
-This project has a graphify knowledge graph at graphify-out/.
-
-Rules:
-- Before answering architecture or codebase questions, read graphify-out/GRAPH_REPORT.md for god nodes and community structure
-- If graphify-out/wiki/index.md exists, navigate it instead of reading raw files
-- After modifying code files in this session, run `graphify update .` to keep the graph current (AST-only, no API cost)
+Issues live in GitHub Issues (github.com/paulhondola/groundly), via the `gh` CLI. See [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md).

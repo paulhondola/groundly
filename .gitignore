@@ -11,8 +11,9 @@ dist/
 .env
 .env.*
 
-# Test data (never in the repo)
+# Test data (never in the repo), except the generated synthetic corpus
 fixtures/
+!tests/fixtures/
 
 # Local tooling state (agent harness, diagram/brainstorm scratch, per-machine MCP config)
 .archify/
@@ -38,3 +39,11 @@ logs/
 /data/
 /bench/results/
 /bench/reference/
+
+# Local v2 development environments and web output
+.venv-*/
+.svelte-kit/
+/apps/web/build/
+
+# Local planning transcript
+/docs/refactoring-draft.md

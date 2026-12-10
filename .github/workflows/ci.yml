@@ -1,80 +1,63 @@
-name: CI
+name: ci
 
 on:
   pull_request:
-    branches: [main]
+  push:
+    branches: [v2-rebuild]
 
 jobs:
-  server:
-    name: groundly
+  python:
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v4
-
-      - uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-
-      - name: Install dependencies
-        run: uv sync --extra dev
-
-      - name: Lint (ruff check)
-        run: uv run ruff check .
-
-      - name: Format check (ruff format)
-        run: uv run ruff format --check .
-
-      - name: Layering (import-linter)
-        run: uv run lint-imports
-
-      - name: Type check (pyrefly)
-        run: uv run pyrefly check
-
-      - name: Test (pytest)
-        run: uv run pytest
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - run: uv run --locked ruff check .
+      - run: uv run --locked ruff format --check .
+      - run: uv run --locked lint-imports
+      - run: uv run --locked pyrefly check
+      - run: uv run --locked pytest -m "not slow" -q
 
   web:
-    name: web
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: web
-
+        working-directory: apps/web
     steps:
       - uses: actions/checkout@v4
-
       - uses: pnpm/action-setup@v4
         with:
-          version: 12.23.0
-
+          version: 12.26.0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Lint (vp lint)
-        run: pnpm exec vp lint
-
-      - name: Format check (vp fmt)
-        run: pnpm exec vp fmt --check
-
-      - name: Generated API types check (up to date)
-        run: |
-          pnpm run gen:api
-          git diff --exit-code src/lib/api/schema.d.ts
-
-      - name: Type check (svelte-check)
-        run: pnpm exec svelte-check --tsconfig ./tsconfig.json
-
-      - name: Test (vp test)
-        run: pnpm exec vp test run
-
-      - name: Build check (committed bundle up to date)
+          cache-dependency-path: apps/web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vp lint
+      - run: pnpm exec vp fmt --check
+      - name: Generated API types match openapi.json
+        run: pnpm run gen:api && git diff --exit-code src/lib/api/schema.d.ts
+      - run: pnpm run check
+      - name: Committed page build matches the source
         run: |
           pnpm run build
-          git diff --exit-code ../groundly/web/static
+          git add -N ../server/src/groundly_server/static
+          git diff --exit-code ../server/src/groundly_server/static
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - name: Read the pinned model revision
+        id: pin
+        run: echo "rev=$(uv run --locked python -c 'from groundly_rag.pins import HF_REVISION; print(HF_REVISION)')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/huggingface
+            ~/.groundly/models
+          key: models-${{ runner.os }}-${{ steps.pin.outputs.rev }}
+      - run: uv run --locked pytest -m slow -q
