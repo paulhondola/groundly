@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastmcp.utilities.lifespan import combine_lifespans
 from groundly_contracts.runtime import VERSION
 from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
+from starlette.routing import Route
 
 from groundly_server.container import providers
 from groundly_server.hosts import api, web
@@ -24,7 +25,8 @@ from groundly_server.settings import Settings
 def build_app(settings: Settings, rag_client: httpx.AsyncClient) -> FastAPI:
     container = make_async_container(*providers(settings, HttpRag(rag_client)))
     mcp = build_mcp(container)
-    mcp_app = mcp.http_app(path="/", allowed_hosts=["groundly.localhost"])
+    # Served at exactly /mcp (the documented host URL); /mcp/ redirects there.
+    mcp_app = mcp.http_app(path="/mcp", allowed_hosts=["groundly.localhost"])
 
     @asynccontextmanager
     async def close_container(_app: FastAPI) -> AsyncIterator[None]:
@@ -44,7 +46,7 @@ def build_app(settings: Settings, rag_client: httpx.AsyncClient) -> FastAPI:
     setup_dishka(container, app)
     app.include_router(api.router)
     api.add_error_handlers(app)
-    app.mount("/mcp", mcp_app)
+    app.router.routes += [Route("/mcp", mcp_app), Route("/mcp/", mcp_app)]
     web.mount(app)
     app.add_middleware(Perimeter, port=settings.port)
     app.add_middleware(TracingMiddleware)

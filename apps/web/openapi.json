@@ -349,6 +349,8 @@
             "required": false,
             "schema": {
               "default": 8,
+              "maximum": 50,
+              "minimum": 1,
               "title": "K",
               "type": "integer"
             }

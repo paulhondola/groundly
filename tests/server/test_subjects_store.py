@@ -18,5 +18,5 @@ async def test_materials_upsert_by_relative_path_in_a_versioned_db(tmp_path):
         assert c.execute("select relative_path, status from materials").fetchall() == [
             ("a.pdf", "indexed")
         ]
-        assert c.execute("pragma user_version").fetchone()[0] == 1
+        assert c.execute("pragma user_version").fetchone()[0] == 2
     assert store.exists("demo")

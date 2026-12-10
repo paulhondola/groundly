@@ -74,11 +74,17 @@ def stop() -> None:
     if info is None:
         raise _fail(str(NotRunning()))
     os.kill(info.pid, signal.SIGTERM)
+
+    # On Windows SIGTERM terminates Core outright, so it never removes start.json itself.
+    def running() -> bool:
+        return read_start() is not None if os.name == "nt" else start_path().exists()
+
     deadline = time.monotonic() + 20
-    while start_path().exists() and time.monotonic() < deadline:
+    while running() and time.monotonic() < deadline:
         time.sleep(0.2)
-    if start_path().exists():
+    if running():
         raise _fail("Groundly did not stop within 20 s")
+    start_path().unlink(missing_ok=True)
     typer.echo("Groundly stopped")
 
 

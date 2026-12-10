@@ -45,7 +45,7 @@
     <p class="text-muted-foreground">Searching…</p>
   {:else if results.data}
     <ol class="flex flex-col gap-4">
-      {#each results.data.hits as hit (hit.uri)}
+      {#each results.data.hits as hit, i (i)}
         <li class="rounded-md border p-4">
           <div class="font-mono text-xs text-muted-foreground">{hit.uri}</div>
           {#if hit.heading_path}<div class="mt-1 text-sm font-medium">{hit.heading_path}</div>{/if}

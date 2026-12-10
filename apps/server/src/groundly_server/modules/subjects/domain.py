@@ -18,6 +18,13 @@ class SubjectNotFound(LookupError):
         )
 
 
+class StoreTooNew(RuntimeError):
+    def __init__(self, name: str, version: int) -> None:
+        super().__init__(
+            f"{name} was written by a newer Groundly (schema {version}) — upgrade Groundly"
+        )
+
+
 class SubjectName:
     @staticmethod
     def parse(raw: str) -> str:
@@ -35,4 +42,5 @@ class Material:
     chunks: int
     error: str | None
     indexed_at: str
+    source_path: str | None = None
     id: int | None = None

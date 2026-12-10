@@ -1,6 +1,7 @@
 """The RAG service's HTTP app: index files into a representation's index.db and search it.
 Reached only by Core, over loopback, with the bearer token Core generated at spawn."""
 
+import contextlib
 import hmac
 import re
 from pathlib import Path
@@ -20,7 +21,7 @@ from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
 from groundly_rag.embedder import BgeM3Dense, Embedder
 from groundly_rag.extraction import formats
 from groundly_rag.extraction.extract import ExtractionFailure, ModelUnavailable, SubprocessExtractor
-from groundly_rag.index_store import IndexStore
+from groundly_rag.index_store import IndexStore, IndexTooNew
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
@@ -49,6 +50,13 @@ def _index_path(home: Path, subject: str, representation: str) -> Path:
     return home / "subjects" / subject / "representations" / representation / "index.db"
 
 
+def _open(path: Path) -> IndexStore:
+    try:
+        return IndexStore(path)
+    except IndexTooNew as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 def create_app(
     *,
     token: str,
@@ -64,7 +72,7 @@ def create_app(
         return {"status": "ok"}
 
     def _index(req: RagIndexRequest) -> RagIndexResponse:
-        store = IndexStore(_index_path(home, req.subject, req.representation))
+        store = _open(_index_path(home, req.subject, req.representation))
         outcomes: list[RagFileOutcome] = []
         try:
             with SubprocessExtractor(argv=extractor_argv) as extractor:
@@ -78,6 +86,11 @@ def create_app(
         path: str, relative_path: str, extractor: SubprocessExtractor, store: IndexStore
     ) -> RagFileOutcome:
         def outcome(status, pages=None, chunks=0, error=None) -> RagFileOutcome:
+            if status != "indexed":
+                # The file's earlier chunks no longer match it: they stop being citable.
+                # best effort: the outcome still names the cause
+                with contextlib.suppress(Exception):
+                    store.replace_file(relative_path, [], [])
             return RagFileOutcome(
                 relative_path=relative_path, status=status, pages=pages, chunks=chunks, error=error
             )
@@ -91,7 +104,12 @@ def create_app(
             extraction = extractor.extract(Path(path))
             vectors = emb.encode_dense([c.text for c in extraction.chunks])
             store.replace_file(relative_path, extraction.chunks, vectors)
-        except (ExtractionFailure, ModelUnavailable) as exc:
+        except ModelUnavailable as exc:
+            # The environment, not the file: its earlier chunks stay until a retry succeeds.
+            return RagFileOutcome(
+                relative_path=relative_path, status="failed", pages=None, chunks=0, error=str(exc)
+            )
+        except ExtractionFailure as exc:
             return outcome("failed", error=str(exc))
         except Exception as exc:  # noqa: BLE001
             return outcome("failed", error=f"indexing failed — {exc}")
@@ -106,7 +124,7 @@ def create_app(
         if not path.is_file():
             raise HTTPException(404, f"subject {req.subject} has no index")
         vector = emb.encode_dense([req.query])[0]
-        store = IndexStore(path)
+        store = _open(path)
         try:
             return RagSearchResponse(hits=store.search(vector, req.k))
         finally:

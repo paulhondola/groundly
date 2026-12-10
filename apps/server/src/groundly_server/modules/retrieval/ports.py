@@ -10,6 +10,10 @@ class RagUnavailable(RuntimeError):
         )
 
 
+class RagFailed(RuntimeError):
+    """The RAG service refused or failed a request; the message is the cause it named."""
+
+
 class RagSearcher(Protocol):
     async def search(self, request: RagSearchRequest) -> RagSearchResponse: ...
 

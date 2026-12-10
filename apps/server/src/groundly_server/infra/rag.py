@@ -11,7 +11,7 @@ from groundly_contracts.rag import (
 from groundly_telemetry import inject_headers
 from pydantic import BaseModel
 
-from groundly_server.modules.retrieval import RagUnavailable
+from groundly_server.modules.retrieval import RagFailed, RagUnavailable
 from groundly_server.modules.subjects import SubjectNotFound
 
 
@@ -31,8 +31,14 @@ class HttpRag:
             raise RagUnavailable() from exc
 
     @staticmethod
-    def _fail(response: httpx.Response) -> RuntimeError:
-        return RuntimeError(f"the RAG service failed with HTTP {response.status_code}")
+    def _fail(response: httpx.Response) -> RagFailed:
+        try:
+            detail = response.json()["detail"]
+        except (ValueError, KeyError, TypeError):
+            detail = None
+        if isinstance(detail, str):
+            return RagFailed(detail)
+        return RagFailed(f"the RAG service failed with HTTP {response.status_code}")
 
     async def index(self, request: RagIndexRequest) -> RagIndexResponse:
         response = await self._post("/index", request, timeout=None)
@@ -50,7 +56,7 @@ class HttpRag:
 
     async def health(self) -> bool:
         try:
-            response = await self._client.get("/health", headers=inject_headers({}), timeout=2)
+            response = await self._client.get("/health", headers=inject_headers({}), timeout=0.5)
         except httpx.HTTPError:
             return False
         return response.status_code == 200

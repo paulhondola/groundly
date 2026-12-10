@@ -59,3 +59,8 @@ async def test_a_server_that_went_away_still_lists_the_tools():
     relay = build_relay(lambda: StreamableHttpTransport("http://127.0.0.1:9/mcp/"))
     async with Client(relay) as c:
         assert [t.name for t in await c.list_tools()] == ["search"]
+
+
+async def test_a_relay_started_before_the_server_still_states_the_norm():
+    async with Client(build_relay(lambda: None)) as relay:
+        assert "retrieve before you answer" in (relay.instructions or "")

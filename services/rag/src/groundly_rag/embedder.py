@@ -3,24 +3,27 @@
 import hashlib
 import math
 import re
-from typing import Protocol
+from typing import Any, Protocol
 
 from groundly_rag.pins import EMBEDDING_DIM
 
 
 class Embedder(Protocol):
-    def encode_dense(self, texts: list[str]) -> list[list[float]]: ...
+    def encode_dense(self, texts: list[str]) -> list[Any]:
+        """One dense row (a float sequence or a numpy array) per text."""
+        ...
 
 
 class BgeM3Dense:
     """Dense rows from the process-wide bge-m3 (MLX on Apple Silicon, FlagEmbedding elsewhere).
     The engine module is imported on the first call, so importing the app loads no model."""
 
-    def encode_dense(self, texts: list[str]) -> list[list[float]]:
+    def encode_dense(self, texts: list[str]) -> list[Any]:
         from groundly_rag.embedding.embeddings import shared_embedder
 
-        dense, _sparse = shared_embedder().encode(texts)
-        return dense
+        # Streamed in bounded batches as numpy fp32 rows: a whole textbook never sits in RAM
+        # as boxed Python floats.
+        return [row for row, _sparse in shared_embedder().encode_stream(texts)]
 
 
 _WORD = re.compile(r"\w+")

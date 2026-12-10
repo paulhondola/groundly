@@ -59,7 +59,9 @@ async def _serve(settings: Settings, sock: socket.socket) -> None:
     try:
         client = await rag.start()
         app = build_app(settings, client)
-        server = _server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+        server = _server = uvicorn.Server(
+            uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=5)
+        )
         serving = asyncio.create_task(server.serve(sockets=[sock]))
         while not server.started and not serving.done():
             await asyncio.sleep(0.05)

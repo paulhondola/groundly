@@ -1,27 +1,20 @@
 """The MCP host: tools dispatch the same messages the HTTP routes do."""
 
+from typing import Annotated
+
 import fastmcp
 from dishka import AsyncContainer
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from groundly_contracts.api import SearchHit
+from groundly_contracts.mcp import SERVER_INSTRUCTIONS
 from mediary import Mediator
+from pydantic import Field
 
-from groundly_server.modules.retrieval import RagUnavailable, Search
-from groundly_server.modules.subjects import InvalidSubjectName, SubjectNotFound
+from groundly_server.modules.retrieval import RagFailed, RagUnavailable, Search
+from groundly_server.modules.subjects import InvalidSubjectName, StoreTooNew, SubjectNotFound
 
-SERVER_INSTRUCTIONS = """Groundly serves local, indexed course knowledge bases. Each \
-`subject` is one university course: its slides, notes and past exams.
-
-When the student asks about a subject, retrieve before you answer. Do not answer from your \
-own knowledge of the topic — a course's definitions, notation and emphasis are what the \
-student is graded on, and general knowledge is not a substitute for them. Whichever groundly \
-tools you have been given are enough to do this. Cite what you use: every chunk carries a \
-`groundly://` uri that resolves to a document and page."""
-"""The retrieval norm, stated once for the whole server. Never rank one tool above another
-here: a host given a subset of tools falls back to answering from memory."""
-
-_DOMAIN_ERRORS = (InvalidSubjectName, SubjectNotFound, RagUnavailable)
+_DOMAIN_ERRORS = (InvalidSubjectName, SubjectNotFound, StoreTooNew, RagUnavailable, RagFailed)
 
 
 def build_mcp(container: AsyncContainer) -> FastMCP:
@@ -31,7 +24,9 @@ def build_mcp(container: AsyncContainer) -> FastMCP:
     mcp = FastMCP("groundly", instructions=SERVER_INSTRUCTIONS)
 
     @mcp.tool
-    async def search(subject: str, query: str, k: int = 8) -> list[SearchHit]:
+    async def search(
+        subject: str, query: str, k: Annotated[int, Field(ge=1, le=50)] = 8
+    ) -> list[SearchHit]:
         """Search this course's own materials — the slides, notes and past exams the student
         is examined on. Use it for ANY question about `subject`, including ones you already
         know the general answer to: a course's definitions, notation, emphasis and worked
