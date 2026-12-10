@@ -3,6 +3,7 @@
   import { api } from "#lib/api/client.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
+  import SubjectList from "#lib/subjects/SubjectList.svelte";
 
   let subject = $state("");
   let query = $state("");
@@ -39,6 +40,8 @@
     <Button type="submit">Search</Button>
   </form>
 
+  <SubjectList onpick={(name) => (subject = name)} />
+
   {#if results.isError}
     <p class="text-destructive" role="alert">{results.error.message}</p>
   {:else if results.isFetching}
@@ -47,7 +50,10 @@
     <ol class="flex flex-col gap-4">
       {#each results.data.hits as hit, i (i)}
         <li class="rounded-md border p-4">
-          <div class="font-mono text-xs text-muted-foreground">{hit.uri}</div>
+          <div class="font-mono text-xs text-muted-foreground">
+            {hit.uri}
+            {#if !hit.available}<span class="ml-2 rounded border border-destructive px-1 text-destructive">unavailable</span>{/if}
+          </div>
           {#if hit.heading_path}<div class="mt-1 text-sm font-medium">{hit.heading_path}</div>{/if}
           <p class="mt-2 text-sm whitespace-pre-wrap">{hit.text}</p>
         </li>

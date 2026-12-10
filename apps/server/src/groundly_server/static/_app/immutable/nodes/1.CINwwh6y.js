@@ -1,0 +1,1 @@
+import{D as e,I as t,J as n,O as r,Y as i,_ as a,k as o,x as s,y as c}from"../chunks/BIDfR_SG.js";import{t as l}from"../chunks/Bwt1UXLO.js";var u=s(`<h1> </h1> <p> </p>`,1);function d(s,d){i(d,!0);var f=u(),p=e(f),m=r(p,!0),h=o(p,2),g=r(h,!0);t(()=>{a(m,l.status),a(g,l.error?.message)}),c(s,f),n()}export{d as component};
