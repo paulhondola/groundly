@@ -59,6 +59,9 @@ target-version = "py311"
 [tool.pyrefly]
 project-includes = ["src", "apps/*/src", "packages/*/src", "services/*/src"]
 python-version = "3.11"
+# mlx installs on macOS 14+ arm64 only; elsewhere its imports cannot resolve. Where it is
+# installed it is still type-checked against the real package.
+ignore-missing-imports = ["mlx.*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
