@@ -1,3 +1,4 @@
+import hashlib
 import subprocess
 import sys
 import textwrap
@@ -6,6 +7,7 @@ import textwrap
 def test_core_serves_index_and_search_without_loading_any_model_stack(tmp_path):
     (tmp_path / "corpus").mkdir()
     (tmp_path / "corpus" / "a.pdf").write_bytes(b"%PDF-1.4")
+    sha = hashlib.sha256(b"%PDF-1.4").hexdigest()
     code = textwrap.dedent(f"""
         import asyncio, sys, httpx
         from pathlib import Path
@@ -14,8 +16,11 @@ def test_core_serves_index_and_search_without_loading_any_model_stack(tmp_path):
         def rag(request):
             if request.url.path == "/index":
                 return httpx.Response(200, content='{{"source": "corpus", "relative_path": "a.pdf", '
-                    '"status": "indexed", "pages": 1, "chunks": 1, "error": null}}\\n'
+                    '"status": "indexed", "pages": 1, "chunks": 1, "error": null, '
+                    '"sha256": "{sha}"}}\\n'
                     '{{"done": true, "cancelled": false}}\\n')
+            if request.url.path == "/indexed":
+                return httpx.Response(200, json={{"files": []}})
             return httpx.Response(200, json={{"hits": []}})
         async def main():
             client = httpx.AsyncClient(transport=httpx.MockTransport(rag), base_url="http://rag")

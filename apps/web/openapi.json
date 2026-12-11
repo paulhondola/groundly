@@ -534,6 +534,11 @@
             "title": "Source",
             "type": "string"
           },
+          "stale": {
+            "description": "The passage comes from an earlier revision of the file than the one on disk: the file changed and could not be indexed again yet.",
+            "title": "Stale",
+            "type": "boolean"
+          },
           "text": {
             "title": "Text",
             "type": "string"
@@ -551,7 +556,8 @@
           "heading_path",
           "text",
           "score",
-          "available"
+          "available",
+          "stale"
         ],
         "title": "SearchHit",
         "type": "object"

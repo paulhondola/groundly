@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import AsyncGenerator
 from typing import Protocol
 
-from groundly_contracts.rag import RagFileOutcome, RagIndexDone, RagIndexRequest
+from groundly_contracts.rag import RagFileOutcome, RagIndexDone, RagIndexedFile, RagIndexRequest
 
 
 class RagIndexer(Protocol):
@@ -14,3 +14,8 @@ class RagIndexer(Protocol):
         ...
 
     async def cancel(self, operation: str) -> None: ...
+
+    async def indexed(self, subject: str) -> list[RagIndexedFile]:
+        """Each file the subject's representation holds, with its revision; empty when it has
+        no usable index."""
+        ...

@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 
 class _Strict(BaseModel):
@@ -77,6 +77,10 @@ class SearchHit(_Strict):
     text: str
     score: float
     available: bool
+    stale: bool = Field(
+        description="The passage comes from an earlier revision of the file than the one on "
+        "disk: the file changed and could not be indexed again yet."
+    )
 
 
 class SearchResult(_Strict):

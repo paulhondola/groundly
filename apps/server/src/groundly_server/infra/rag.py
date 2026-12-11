@@ -12,6 +12,9 @@ from groundly_contracts.rag import (
     RagDropResponse,
     RagFileOutcome,
     RagIndexDone,
+    RagIndexedFile,
+    RagIndexedRequest,
+    RagIndexedResponse,
     RagIndexRequest,
     RagSearchRequest,
     RagSearchResponse,
@@ -19,8 +22,8 @@ from groundly_contracts.rag import (
 from groundly_telemetry import inject_headers
 from pydantic import BaseModel
 
-from groundly_server.modules.retrieval import RagFailed, RagUnavailable
-from groundly_server.modules.subjects import SubjectBeingIndexed, SubjectNotFound
+from groundly_server.modules.retrieval import IndexNotBuilt, RagFailed, RagUnavailable
+from groundly_server.modules.subjects import SubjectBeingIndexed
 
 log = logging.getLogger(__name__)
 
@@ -100,10 +103,17 @@ class HttpRag:
     async def search(self, request: RagSearchRequest) -> RagSearchResponse:
         response = await self._post("/search", request, timeout=60)
         if response.status_code == 404:
-            raise SubjectNotFound(request.subject)
+            # Core has already found the subject: only its index can be missing or outdated.
+            raise IndexNotBuilt(request.subject)
         if response.status_code != 200:
             raise self._fail(response)
         return RagSearchResponse.model_validate_json(response.content)
+
+    async def indexed(self, subject: str) -> list[RagIndexedFile]:
+        response = await self._post("/indexed", RagIndexedRequest(subject=subject), timeout=60)
+        if response.status_code != 200:
+            raise self._fail(response)
+        return RagIndexedResponse.model_validate_json(response.content).files
 
     async def drop(self, subject: str) -> None:
         response = await self._post(f"/subjects/{subject}/drop", None, timeout=60)

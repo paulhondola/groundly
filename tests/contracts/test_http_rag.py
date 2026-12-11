@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 from pathlib import Path
 
 import httpx
@@ -13,7 +14,7 @@ from groundly_contracts.rag import (
 from groundly_rag.app import create_app
 from groundly_rag.embedder import HashEmbedder
 from groundly_server.infra.rag import HttpRag
-from groundly_server.modules.retrieval import RagFailed, RagUnavailable
+from groundly_server.modules.retrieval import IndexNotBuilt, RagFailed, RagUnavailable
 from groundly_server.modules.subjects import SubjectBeingIndexed
 
 
@@ -45,13 +46,17 @@ async def test_the_adapter_round_trips_against_the_rag_app(tmp_path):
             headers={"Authorization": "Bearer t"},
         )
     )
+    sha = hashlib.sha256(pdf.read_bytes()).hexdigest()
     request = RagIndexRequest(
         subject="s",
         operation="op-00001",
-        files=[RagFile(source="src", path=str(pdf), relative_path="m.pdf")],
+        files=[RagFile(source="src", path=str(pdf), relative_path="m.pdf", sha256=sha)],
     )
+    assert await rag.indexed("s") == []
     outcome, done = [event async for event in rag.index(request)]
     assert isinstance(outcome, RagFileOutcome) and outcome.status == "indexed"
+    assert outcome.sha256 == sha
+    assert [(f.relative_path, f.sha256) for f in await rag.indexed("s")] == [("m.pdf", sha)]
     assert done == RagIndexDone(done=True, cancelled=False)
     await rag.cancel("op-00001")  # a finished operation is no longer known: not an error
     hits = (await rag.search(RagSearchRequest(subject="s", query="page fault not resident"))).hits
@@ -173,3 +178,14 @@ async def test_index_signals_acceptance_once_the_headers_arrive():
     with pytest.raises(RagFailed):
         [event async for event in busy.index(request, refused)]
     assert not refused.is_set()
+
+
+async def test_a_subject_with_no_index_is_named_so_not_as_missing(tmp_path):
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder())
+    client = httpx.AsyncClient(
+        transport=httpx.ASGITransport(app),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    )
+    with pytest.raises(IndexNotBuilt, match="no usable index yet — index it with"):
+        await HttpRag(client).search(RagSearchRequest(subject="s", query="q"))

@@ -5,7 +5,13 @@ import re
 import shutil
 
 import pytest
-from groundly_contracts.rag import RagFileOutcome, RagHit, RagIndexDone, RagSearchResponse
+from groundly_contracts.rag import (
+    RagFileOutcome,
+    RagHit,
+    RagIndexDone,
+    RagIndexedFile,
+    RagSearchResponse,
+)
 from groundly_server.modules.indexing import SourceIndexer, UnknownSource
 from groundly_server.modules.retrieval import RagFailed, Search, SearchHandler, citation_uri
 from groundly_server.modules.subjects import (
@@ -23,16 +29,21 @@ from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectSt
 
 from tests.server.fakes import InMemorySubjectStore
 
+# The revision of the one-byte file "x" that _indexed_demo indexes.
+X_SHA = hashlib.sha256(b"x").hexdigest()
+
 
 class FakeRag:
     """Streams one outcome per sent file, then the done line; `events` replaces that stream."""
 
-    def __init__(self, fail=(), events=None):
+    def __init__(self, fail=(), events=None, hit_sha=X_SHA):
+        self.hit_sha = hit_sha
         self.requests = []
         self.cancelled = []
         self.closed = False
         self.fail = set(fail)
         self.events = events
+        self.held = {}  # (source, relative_path) -> the revision the index holds
 
     async def index(self, request, accepted=None):
         self.requests.append(request)
@@ -42,13 +53,19 @@ class FakeRag:
                     yield event
                 return
             for f in request.files:
+                failed = f.relative_path in self.fail
+                if failed:
+                    self.held.pop((f.source, f.relative_path), None)
+                else:
+                    self.held[(f.source, f.relative_path)] = f.sha256
                 yield RagFileOutcome(
                     source=f.source,
                     relative_path=f.relative_path,
-                    status="failed" if f.relative_path in self.fail else "indexed",
+                    status="failed" if failed else "indexed",
                     pages=3,
                     chunks=4,
-                    error="broken" if f.relative_path in self.fail else None,
+                    error="broken" if failed else None,
+                    sha256=None if failed else f.sha256,
                 )
             yield RagIndexDone(done=True, cancelled=False)
         finally:
@@ -60,12 +77,19 @@ class FakeRag:
     async def health(self):
         return True
 
+    async def indexed(self, subject):
+        return [
+            RagIndexedFile(source=src, relative_path=rel, sha256=sha)
+            for (src, rel), sha in self.held.items()
+        ]
+
     async def search(self, request):
         return RagSearchResponse(
             hits=[
                 RagHit(
                     source="corpus",
                     relative_path="Lectures/01 processes.pdf",
+                    sha256=self.hit_sha,
                     page=3,
                     heading_path="1.2 Deadlock",
                     text="circular wait",
@@ -97,7 +121,8 @@ def _statuses(result):
     return {f.relative_path: f.status for f in result.files}
 
 
-def _indexed(relative_path):
+def _indexed(relative_path, sha256=None):
+    """By default the revision of a _two_files file, whose content is its own name."""
     return RagFileOutcome(
         source="corpus",
         relative_path=relative_path,
@@ -105,6 +130,7 @@ def _indexed(relative_path):
         pages=1,
         chunks=1,
         error=None,
+        sha256=sha256 or hashlib.sha256(relative_path.split("/")[-1].encode()).hexdigest(),
     )
 
 
@@ -149,7 +175,8 @@ class StopAfterFirstRag(FakeRag):
         self.requests.append(request)
         try:
             f = request.files[0]
-            yield _indexed(f.relative_path)
+            self.held[(f.source, f.relative_path)] = f.sha256
+            yield _indexed(f.relative_path, f.sha256)
             await self.stopped.wait()
             yield RagIndexDone(done=True, cancelled=True)
         finally:
@@ -198,7 +225,8 @@ class RegisteringRag(FakeRag):
                 if self.on_file:
                     self.on_file(i)
                 await _let_the_loop_run()  # the file's extraction and embedding
-                yield _indexed(f.relative_path)
+                self.held[(f.source, f.relative_path)] = f.sha256
+                yield _indexed(f.relative_path, f.sha256)
             yield RagIndexDone(done=True, cancelled=cancelled)
         finally:
             self.live = None
@@ -646,3 +674,48 @@ async def test_search_of_an_unknown_subject_names_how_to_create_it(tmp_path):
     w = World(tmp_path)
     with pytest.raises(SubjectNotFound, match="index it first: groundly index demo <folder>"):
         await SearchHandler(w.registry, w.store, FakeRag()).handle(Search("demo", "q"))
+
+
+async def test_a_lost_index_is_rebuilt_by_an_ordinary_reindex(tmp_path):
+    corpus = _two_files(tmp_path)
+    w = World(tmp_path)
+    await w.link_and_index("os", corpus)
+    assert _statuses(await w.index("os")) == {"a.md": "unchanged", "b.md": "unchanged"}
+    w.rag.held.clear()  # index.db deleted, or rebuilt for another embedding model
+    assert _statuses(await w.index("os")) == {"a.md": "indexed", "b.md": "indexed"}
+    assert [f.relative_path for f in w.rag.requests[-1].files] == ["a.md", "b.md"]
+
+
+async def test_only_the_files_the_index_lacks_are_sent_again(tmp_path):
+    corpus = _two_files(tmp_path)
+    w = World(tmp_path)
+    await w.link_and_index("os", corpus)
+    w.rag.held[("corpus", "b.md")] = "0" * 64  # the index holds another revision of b.md
+    assert _statuses(await w.index("os")) == {"a.md": "unchanged", "b.md": "indexed"}
+
+
+async def test_an_outcome_at_another_revision_than_sent_is_refused(tmp_path):
+    rag = FakeRag(events=[_indexed("a.md", "0" * 64), RagIndexDone(done=True, cancelled=False)])
+    with pytest.raises(RagFailed, match="corpus/a.md at another revision"):
+        await World(tmp_path, rag).link_and_index("os", _two_files(tmp_path))
+
+
+async def test_a_passage_from_an_earlier_revision_is_marked_stale(tmp_path):
+    w, _ = await _indexed_demo(tmp_path)
+    hit = (
+        await SearchHandler(w.registry, w.store, FakeRag(hit_sha="0" * 64)).handle(
+            Search("demo", "deadlock")
+        )
+    ).hits[0]
+    assert (hit.available, hit.stale) == (True, True)
+    assert (await _search(w)).hits[0].stale is False
+
+
+async def test_a_passage_of_a_file_core_does_not_know_is_never_returned(tmp_path, caplog):
+    w = World(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "Lectures").mkdir(parents=True)
+    (corpus / "Lectures" / "other.pdf").write_text("x")
+    await w.link_and_index("demo", corpus)
+    assert (await _search(w)).hits == []
+    assert "unknown file" in caplog.text

@@ -14,6 +14,15 @@ class RagFailed(RuntimeError):
     """The RAG service refused or failed a request; the message is the cause it named."""
 
 
+class IndexNotBuilt(LookupError):
+    """The subject exists but its representation has no usable index."""
+
+    def __init__(self, subject: str) -> None:
+        super().__init__(
+            f"{subject} has no usable index yet — index it with `groundly index {subject}`"
+        )
+
+
 class RagSearcher(Protocol):
     async def search(self, request: RagSearchRequest) -> RagSearchResponse: ...
 

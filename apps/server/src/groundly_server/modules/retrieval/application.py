@@ -1,5 +1,6 @@
 """Search a subject's evidence, and report service status."""
 
+import logging
 from dataclasses import dataclass
 
 from groundly_contracts.api import SearchHit, SearchResult, Status
@@ -16,6 +17,8 @@ from groundly_server.modules.subjects import (
     SubjectStore,
     source_availability,
 )
+
+log = logging.getLogger(__name__)
 
 
 @query
@@ -53,15 +56,15 @@ class SearchHandler:
         response = await self._rag.search(RagSearchRequest(subject=subject, query=q.query, k=q.k))
         present = await source_availability(self._registry, subject)
         rows = {(m.source, m.relative_path): m for m in await self._store.materials(subject)}
-
-        def available(source: str, relative_path: str) -> bool:
-            row = rows.get((source, relative_path))
-            return bool(row and row.available and present.get(source))
-
-        return SearchResult(
-            subject=subject,
-            query=q.query,
-            hits=[
+        hits: list[SearchHit] = []
+        for h in response.hits:
+            row = rows.get((h.source, h.relative_path))
+            if row is None:
+                # Every hit must be citable to a material Core knows; one it does not is the
+                # RAG service out of step with subject.db, never evidence.
+                log.warning("search in %s returned a passage of an unknown file", subject)
+                continue
+            hits.append(
                 SearchHit(
                     uri=citation_uri(subject, h.source, h.relative_path, h.page),
                     source=h.source,
@@ -70,8 +73,8 @@ class SearchHandler:
                     heading_path=h.heading_path,
                     text=h.text,
                     score=h.score,
-                    available=available(h.source, h.relative_path),
+                    available=bool(row.available and present.get(h.source)),
+                    stale=h.sha256 != row.sha256,
                 )
-                for h in response.hits
-            ],
-        )
+            )
+        return SearchResult(subject=subject, query=q.query, hits=hits)

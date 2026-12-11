@@ -8,6 +8,7 @@ def test_rag_dtos_refuse_unknown_fields_and_out_of_range_k():
         RagHit(
             source="s",
             relative_path="a.pdf",
+            sha256="a" * 64,
             page=1,
             heading_path=None,
             text="t",
@@ -16,3 +17,33 @@ def test_rag_dtos_refuse_unknown_fields_and_out_of_range_k():
         )
     with pytest.raises(ValidationError):
         RagSearchRequest(subject="s", query="q", k=0)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"source": ""},
+        {"relative_path": ""},
+        {"relative_path": "/etc/passwd"},
+        {"relative_path": "a/../../b.pdf"},
+        {"relative_path": "a\\b.pdf"},
+        {"sha256": "not-a-digest"},
+        {"page": 0},
+        {"text": ""},
+        {"score": float("nan")},
+        {"score": float("inf")},
+    ],
+)
+def test_a_hit_core_could_not_cite_is_refused(bad):
+    good = {
+        "source": "s",
+        "relative_path": "a/b.pdf",
+        "sha256": "a" * 64,
+        "page": 1,
+        "heading_path": None,
+        "text": "t",
+        "score": 0.5,
+    }
+    RagHit(**good)
+    with pytest.raises(ValidationError):
+        RagHit(**(good | bad))

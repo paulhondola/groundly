@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import shutil
 import sys
@@ -16,7 +17,14 @@ CORPUS = Path(__file__).parents[1] / "fixtures" / "corpus"
 STUB = [sys.executable, str(Path(__file__).parent / "stub_worker.py")]
 
 
+def _sha(path) -> str:
+    """The file's revision as Core scans it; any digest for a file that does not exist."""
+    p = Path(path)
+    return hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else "0" * 64
+
+
 def _body(subject, files, operation="op-00001"):
+    files = [{"sha256": _sha(f["path"]), **f} for f in files]
     return {"subject": subject, "operation": operation, "files": files}
 
 
@@ -72,6 +80,7 @@ async def test_index_then_search_returns_the_cited_page(rag):
         "pages": 3,
         "chunks": out["chunks"],
         "error": None,
+        "sha256": _sha(pdf),
     }
     hits = (
         await rag.post(
@@ -428,3 +437,42 @@ async def test_a_search_racing_a_drop_never_recreates_the_index(tmp_path):
         r = await c.post("/search", json={"subject": "os", "query": "x"})
     assert r.status_code == 404 and r.json()["detail"] == "subject os has no index"
     assert not (tmp_path / "subjects/os").exists()
+
+
+async def test_a_file_that_changed_after_the_scan_is_not_indexed_as_the_scanned_revision(
+    rag, tmp_path
+):
+    note = tmp_path / "note.md"
+    note.write_text("# Deadlock\n\ncircular wait")
+    body = _body("s", [{"source": "x", "path": str(note), "relative_path": "note.md"}])
+    note.write_text("# Deadlock\n\nedited after the scan")
+    [out] = _outcomes(await rag.post("/index", json=body))
+    assert (out["status"], out["sha256"]) == ("failed", None)
+    assert "changed after the scan" in out["error"]
+    assert (await rag.post("/indexed", json={"subject": "s"})).json() == {"files": []}
+
+
+async def test_indexed_lists_each_files_revision_and_nothing_for_a_missing_index(rag, tmp_path):
+    assert (await rag.post("/indexed", json={"subject": "s"})).json() == {"files": []}
+    assert not (tmp_path / "subjects").exists()  # asking never creates an index
+    note = tmp_path / "note.md"
+    note.write_text("# Deadlock\n\ncircular wait")
+    body = _body("s", [{"source": "x", "path": str(note), "relative_path": "note.md"}])
+    [out] = _outcomes(await rag.post("/index", json=body))
+    assert out["status"] == "indexed"
+    files = (await rag.post("/indexed", json={"subject": "s"})).json()["files"]
+    assert files == [{"source": "x", "relative_path": "note.md", "sha256": _sha(note)}]
+    [hit] = (await rag.post("/search", json={"subject": "s", "query": "wait", "k": 1})).json()[
+        "hits"
+    ]
+    assert hit["sha256"] == _sha(note)
+
+
+async def test_a_symlinked_file_is_never_read(rag, tmp_path):
+    secret = tmp_path / "secret.md"
+    secret.write_text("# private")
+    link = tmp_path / "link.md"
+    link.symlink_to(secret)
+    body = _body("s", [{"source": "x", "path": str(link), "relative_path": "link.md"}])
+    [out] = _outcomes(await rag.post("/index", json=body))
+    assert out["status"] == "failed" and "cannot read the file" in out["error"]

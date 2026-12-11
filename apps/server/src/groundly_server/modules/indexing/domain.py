@@ -75,9 +75,12 @@ def plan_source(
     recorded: Mapping[str, Recorded],
     digest: Callable[[DiskFile], str],
     unlisted: Sequence[str] = (),
+    indexed: Mapping[str, str] | None = None,
 ) -> SourcePlan:
     """`disk` is None when the source folder is unreachable: nothing is then marked missing.
-    Recorded files under an `unlisted` folder (one that could not be listed) are left out too."""
+    Recorded files under an `unlisted` folder (one that could not be listed) are left out too.
+    `indexed` is the revision the representation holds for each file; a file recorded indexed
+    whose revision it does not hold (its index was lost or rebuilt) is indexed again."""
     if disk is None:
         return SourcePlan(source, available=False, files=[])
     planned: list[PlannedFile] = []
@@ -98,7 +101,9 @@ def plan_source(
             planned.append(_planned(source, f, FileClass.NEW, sha))
         elif sha != r.sha256:
             planned.append(_planned(source, f, FileClass.MODIFIED, sha))
-        elif r.status == "failed":
+        elif r.status == "failed" or (
+            indexed is not None and r.status == "indexed" and indexed.get(rel) != sha
+        ):
             planned.append(_planned(source, f, FileClass.RETRY, sha))
         elif not r.available:
             planned.append(_planned(source, f, FileClass.RETURNED, sha))

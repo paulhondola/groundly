@@ -393,6 +393,11 @@ export interface components {
       score: number;
       /** Source */
       source: string;
+      /**
+       * Stale
+       * @description The passage comes from an earlier revision of the file than the one on disk: the file changed and could not be indexed again yet.
+       */
+      stale: boolean;
       /** Text */
       text: string;
       /** Uri */

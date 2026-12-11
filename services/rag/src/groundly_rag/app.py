@@ -3,7 +3,9 @@ Reached only by Core, over loopback, with the bearer token Core generated at spa
 
 import asyncio
 import contextlib
+import hashlib
 import hmac
+import os
 import re
 import shutil
 import threading
@@ -16,8 +18,11 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from groundly_contracts.rag import (
     RagCancelResponse,
     RagDropResponse,
+    RagFile,
     RagFileOutcome,
     RagIndexDone,
+    RagIndexedRequest,
+    RagIndexedResponse,
     RagIndexRequest,
     RagSearchRequest,
     RagSearchResponse,
@@ -27,7 +32,7 @@ from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
 from groundly_rag.embedder import BgeM3Dense, Embedder
 from groundly_rag.extraction import formats
 from groundly_rag.extraction.extract import ExtractionFailure, ModelUnavailable, SubprocessExtractor
-from groundly_rag.index_store import IndexMissing, IndexStore, IndexTooNew, IndexTooOld
+from groundly_rag.index_store import IndexMissing, IndexOutdated, IndexStore, IndexTooNew
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
@@ -74,8 +79,15 @@ def _index_path(home: Path, subject: str, representation: str) -> Path:
 def _open(path: Path, *, read_only: bool = False) -> IndexStore:
     try:
         return IndexStore(path, read_only=read_only)
-    except (IndexTooNew, IndexTooOld) as exc:
+    except IndexTooNew as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+def _sha256(path: Path) -> str:
+    """The digest of the file's bytes; a symlink is refused, never followed."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "rb") as fh:
+        return hashlib.file_digest(fh, "sha256").hexdigest()
 
 
 def create_app(
@@ -120,7 +132,7 @@ def create_app(
                     if stop.is_set():
                         cancelled = True
                         break
-                    emit(_index_one(f.source, f.path, f.relative_path, extractor, store))
+                    emit(_index_one(f, extractor, store))
             emit(RagIndexDone(done=True, cancelled=cancelled))
         finally:
             # The store is closed before the subject is released, so a drop never deletes an
@@ -131,42 +143,47 @@ def create_app(
                 _release(req)
                 emit(None)
 
-    def _index_one(
-        source: str,
-        path: str,
-        relative_path: str,
-        extractor: SubprocessExtractor,
-        store: IndexStore,
-    ) -> RagFileOutcome:
+    def _index_one(f: RagFile, extractor: SubprocessExtractor, store: IndexStore) -> RagFileOutcome:
+        """Indexed only when the bytes read, before extraction and after it, are the revision
+        Core scanned: the chunks stored are always those of `f.sha256`."""
+
         def outcome(status, pages=None, chunks=0, error=None) -> RagFileOutcome:
             if status != "indexed":
                 # The file's earlier chunks no longer match it: they stop being citable.
                 # best effort: the outcome still names the cause
                 with contextlib.suppress(Exception):
-                    store.replace_file(source, relative_path, [], [])
+                    store.replace_file(f.source, f.relative_path, None, [], [])
             return RagFileOutcome(
-                source=source,
-                relative_path=relative_path,
+                source=f.source,
+                relative_path=f.relative_path,
                 status=status,
                 pages=pages,
                 chunks=chunks,
                 error=error,
+                sha256=f.sha256 if status == "indexed" else None,
             )
 
-        reason = formats.skip_reason(Path(path))
+        path = Path(f.path)
+        reason = formats.skip_reason(path)
         if reason is not None:
             return outcome("skipped", error=reason)
+        changed = "the file changed after the scan — index the subject again"
         # Isolation is per file: any extraction, embedding, storage or file-system error fails
         # this file only, and the next one indexes.
         try:
-            extraction = extractor.extract(Path(path))
+            if _sha256(path) != f.sha256:
+                return outcome("failed", error=changed)
+            extraction = extractor.extract(path)
             vectors = emb.encode_dense([c.text for c in extraction.chunks])
-            store.replace_file(source, relative_path, extraction.chunks, vectors)
+            if _sha256(path) != f.sha256:
+                return outcome("failed", error=changed)
+            store.replace_file(f.source, f.relative_path, f.sha256, extraction.chunks, vectors)
         except ModelUnavailable as exc:
-            # The environment, not the file: its earlier chunks stay until a retry succeeds.
+            # The environment, not the file: its earlier chunks, with their own revision, stay
+            # until a retry succeeds.
             return RagFileOutcome(
-                source=source,
-                relative_path=relative_path,
+                source=f.source,
+                relative_path=f.relative_path,
                 status="failed",
                 pages=None,
                 chunks=0,
@@ -174,6 +191,8 @@ def create_app(
             )
         except ExtractionFailure as exc:
             return outcome("failed", error=str(exc))
+        except OSError as exc:
+            return outcome("failed", error=f"cannot read the file — {exc.strerror}")
         except Exception as exc:  # noqa: BLE001
             return outcome("failed", error=f"indexing failed — {exc}")
         return outcome("indexed", pages=extraction.pages, chunks=len(extraction.chunks))
@@ -221,18 +240,35 @@ def create_app(
 
     def _search(req: RagSearchRequest) -> RagSearchResponse:
         path = _index_path(home, req.subject, req.representation)
-        missing = HTTPException(404, f"subject {req.subject} has no index")
         if not path.is_file():
-            raise missing
+            raise HTTPException(404, f"subject {req.subject} has no index")
         vector = emb.encode_dense([req.query])[0]
         try:
             store = _open(path, read_only=True)
         except IndexMissing as exc:  # dropped since the check above
-            raise missing from exc
+            raise HTTPException(404, f"subject {req.subject} has no index") from exc
+        except IndexOutdated as exc:
+            raise HTTPException(404, f"subject {req.subject}'s index is outdated: {exc}") from exc
         try:
             return RagSearchResponse(hits=store.search(vector, req.k))
         finally:
             store.close()
+
+    def _indexed(req: RagIndexedRequest) -> RagIndexedResponse:
+        """A missing or outdated index holds nothing usable: every file must be indexed."""
+        path = _index_path(home, req.subject, req.representation)
+        try:
+            store = _open(path, read_only=True)
+        except (IndexMissing, IndexOutdated):
+            return RagIndexedResponse(files=[])
+        try:
+            return RagIndexedResponse(files=store.indexed())
+        finally:
+            store.close()
+
+    @app.post("/indexed")
+    async def indexed(req: RagIndexedRequest) -> RagIndexedResponse:
+        return await run_in_threadpool(_indexed, req)
 
     @app.post("/search")
     async def search(req: RagSearchRequest) -> RagSearchResponse:

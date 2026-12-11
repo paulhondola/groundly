@@ -35,7 +35,13 @@ from groundly_server.modules.jobs import (
     RetryJob,
     RetryRefused,
 )
-from groundly_server.modules.retrieval import GetStatus, RagFailed, RagUnavailable, Search
+from groundly_server.modules.retrieval import (
+    GetStatus,
+    IndexNotBuilt,
+    RagFailed,
+    RagUnavailable,
+    Search,
+)
 from groundly_server.modules.subjects import (
     FolderNotAbsolute,
     FolderNotFound,
@@ -155,6 +161,7 @@ _STATUS: dict[type[Exception], int] = {
     LeftoverSubjectData: 409,
     SubjectBeingIndexed: 409,
     SubjectBusy: 409,
+    IndexNotBuilt: 409,
     NotRetryable: 409,
     RetryRefused: 409,
     SourcesFileInvalid: 409,

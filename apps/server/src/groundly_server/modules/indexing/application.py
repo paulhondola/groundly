@@ -126,7 +126,9 @@ def _outcome(
 
 
 def _scan(
-    sources: list[Source], recorded: dict[str, dict[str, Recorded]]
+    sources: list[Source],
+    recorded: dict[str, dict[str, Recorded]],
+    indexed: dict[str, dict[str, str]],
 ) -> tuple[list[SourcePlan], list[FileOutcome]]:
     """A plan per source, and the paths the walk itself refused: symlinks, files resolving
     outside the source and folders that could not be listed."""
@@ -138,7 +140,16 @@ def _scan(
         if walk is None:
             plans.append(plan_source(source.name, None, known, digest))
             continue
-        plans.append(plan_source(source.name, walk.files, known, digest, unlisted=walk.unlisted))
+        plans.append(
+            plan_source(
+                source.name,
+                walk.files,
+                known,
+                digest,
+                unlisted=walk.unlisted,
+                indexed=indexed.get(source.name, {}),
+            )
+        )
         name = source.name
         refused += [
             _outcome(name, p, "skipped", error="symlink — not followed") for p in walk.symlinks
@@ -213,8 +224,13 @@ class SourceIndexer:
             recorded.setdefault(m.source, {})[m.relative_path] = Recorded(
                 m.sha256, m.size, m.mtime_ns, m.status, m.available
             )
+        # What the representation holds decides as much as subject.db: a file whose chunks were
+        # lost with the index is indexed again.
+        indexed: dict[str, dict[str, str]] = {}
+        for held in await self._rag.indexed(subject):
+            indexed.setdefault(held.source, {})[held.relative_path] = held.sha256
         # Walking and hashing a course folder can take minutes: never on the event loop.
-        plans, early = await asyncio.to_thread(_scan, chosen, recorded)
+        plans, early = await asyncio.to_thread(_scan, chosen, recorded, indexed)
         planned = [f for plan in plans for f in plan.files]
         sent: dict[tuple[str, str], PlannedFile] = {
             (f.source, f.relative_path): f for plan in plans for f in plan.to_index()
@@ -252,7 +268,7 @@ class SourceIndexer:
 
         async def commit(f: PlannedFile, o: RagFileOutcome) -> None:
             await self._store.save(subject, [_material(f, o, now)])
-            await report(FileOutcome(**o.model_dump()))
+            await report(FileOutcome(**o.model_dump(exclude={"sha256"})))
 
         stopped = False
         if sent:
@@ -282,7 +298,12 @@ class SourceIndexer:
             subject=subject,
             operation=operation,
             files=[
-                RagFile(source=f.source, relative_path=f.relative_path, path=str(f.path))
+                RagFile(
+                    source=f.source,
+                    relative_path=f.relative_path,
+                    path=str(f.path),
+                    sha256=str(f.sha256),
+                )
                 for f in sent.values()
             ],
         )
@@ -311,6 +332,10 @@ class SourceIndexer:
                         )
                     if key not in unanswered:
                         raise RagFailed(f"the RAG service returned {named} twice")
+                    if event.status == "indexed" and event.sha256 != sent[key].sha256:
+                        raise RagFailed(
+                            f"the RAG service indexed {named} at another revision than sent"
+                        )
                     await commit(unanswered.pop(key), event)
         finally:
             if watcher is not None:

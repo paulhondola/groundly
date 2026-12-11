@@ -11,7 +11,7 @@ from groundly_contracts.mcp import SERVER_INSTRUCTIONS
 from mediary import Mediator
 from pydantic import Field
 
-from groundly_server.modules.retrieval import RagFailed, RagUnavailable, Search
+from groundly_server.modules.retrieval import IndexNotBuilt, RagFailed, RagUnavailable, Search
 from groundly_server.modules.subjects import (
     InvalidSubjectName,
     ListSubjects,
@@ -24,6 +24,7 @@ from groundly_server.modules.subjects import (
 _DOMAIN_ERRORS = (
     InvalidSubjectName,
     SubjectNotFound,
+    IndexNotBuilt,
     SourcesFileInvalid,
     StoreTooNew,
     RagUnavailable,
