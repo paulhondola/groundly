@@ -135,8 +135,22 @@ def _scan(
     plans: list[SourcePlan] = []
     refused: list[FileOutcome] = []
     for source in sources:
-        walk = walk_source(source.path)
         known = recorded.get(source.name, {})
+        # A source is the folder that was linked: if the path now resolves elsewhere (the
+        # folder, or one above it, was replaced by a symlink) it is unreachable, never followed.
+        real = source.path.resolve()
+        if real != source.path and source.path.is_dir():
+            plans.append(plan_source(source.name, None, known, digest))
+            refused.append(
+                _outcome(
+                    source.name,
+                    ".",
+                    "failed",
+                    error=f"the folder now leads to {real} — link that folder itself instead",
+                )
+            )
+            continue
+        walk = walk_source(source.path)
         if walk is None:
             plans.append(plan_source(source.name, None, known, digest))
             continue

@@ -113,3 +113,30 @@ async def test_a_failed_rag_drop_is_named(tmp_path):
             await _rag(tmp_path).drop("os")
     finally:
         (reps / "default").chmod(0o700)
+
+
+async def test_a_linked_folder_replaced_by_a_symlink_is_not_followed(tmp_path):
+    from groundly_server.modules.indexing import SourceIndexer
+    from groundly_server.modules.subjects import link_source
+    from groundly_server.modules.subjects.adapters import FileRegistry
+
+    from tests.server.fakes import InMemorySubjectStore
+    from tests.server.test_handlers import FakeRag
+
+    corpus, private = tmp_path / "corpus", tmp_path / "private"
+    corpus.mkdir()
+    private.mkdir()
+    (corpus / "notes.md").write_text("# Notes")
+    (private / "private.md").write_text("# Not course material")
+    registry, rag = FileRegistry(tmp_path / "home"), FakeRag()
+    link_source(registry, "os", corpus, None)
+    indexer = SourceIndexer(registry, InMemorySubjectStore(), rag)
+    await indexer.run("os", None)
+    corpus.rename(tmp_path / "moved")
+    corpus.symlink_to(private)
+    run = await indexer.run("os", None)
+    sent = [f.relative_path for r in rag.requests for f in r.files]
+    assert sent == ["notes.md"]  # private.md never reached the RAG service
+    [refused] = run.result.files
+    assert refused.status == "failed" and "now leads to" in refused.error
+    assert run.result.unavailable_sources == ["corpus"]
