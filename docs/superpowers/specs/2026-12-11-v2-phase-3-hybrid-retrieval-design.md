@@ -83,7 +83,7 @@ A v2 harness under `bench/retrieval/` drives the product the way a student does:
 
 1. Increments 1–6 merged, each with its check passing.
 2. Bench B after increment 5 recorded against v1's baseline, with the cause of any gap. Phase 10 judges v2 against v1; Phase 3 only measures.
-3. Parity matrix: `get_page`, the `groundly://` resource, `/s/{subject}`, `/s/{subject}/materials/{id}` and `schema upgrades` carry their v2 tests; the high-risk rows for `get_page` and the stalled page list theirs.
+3. Parity matrix: `get_page`, the `groundly://` resource, `/s/{subject}`, `/s/{subject}/materials/{id}` and `schema upgrades` carry their v2 tests (the high-risk table names v1 tests only; v1's `get_page` round-trip intent is ported in increment 1, the stalled-page test already is).
 
 ## Moved out of this phase
 
