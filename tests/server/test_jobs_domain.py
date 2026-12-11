@@ -19,7 +19,7 @@ def test_the_lifecycle_records_what_happened():
     job = Job("index", "os", None)
     job.start("t1")
     assert job.request_cancel("t2") is True and job.state == "cancelling"
-    job.finish("t3", stopped_on_cancel=False)
+    job.finish("t3", stopped_on_cancel=False, unavailable_sources=[])
     assert job.state == "succeeded"  # cancel lost the race
 
 
@@ -27,7 +27,7 @@ def test_a_cancel_that_stopped_the_work_ends_cancelled():
     job = Job("index", "os", None)
     job.start("t1")
     job.request_cancel("t2")
-    job.finish("t3", stopped_on_cancel=True)
+    job.finish("t3", stopped_on_cancel=True, unavailable_sources=[])
     assert job.state == "cancelled" and job.finished_at == "t3"
 
 
@@ -53,7 +53,7 @@ def test_finished_jobs_never_change(state):
     assert job.request_cancel("t") is False and job.state == state
     for action in (
         lambda: job.start("t"),
-        lambda: job.finish("t", stopped_on_cancel=False),
+        lambda: job.finish("t", stopped_on_cancel=False, unavailable_sources=[]),
         lambda: job.fail("t", "e"),
         lambda: job.interrupt("t", "r"),
     ):

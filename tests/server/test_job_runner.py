@@ -224,7 +224,7 @@ async def test_unfinished_jobs_at_start_become_interrupted_and_do_not_run():
     await store.save(cancelling)
     succeeded = await store.add(Job("index", "os", None, created_at="t0"))
     succeeded.start("t1")
-    succeeded.finish("t2", stopped_on_cancel=False)
+    succeeded.finish("t2", stopped_on_cancel=False, unavailable_sources=[])
     await store.save(succeeded)
 
     runner, store, executor = await make(done(), store=store)

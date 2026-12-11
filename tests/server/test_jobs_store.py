@@ -44,3 +44,31 @@ async def test_a_newer_schema_is_refused(tmp_path):
         conn.execute("PRAGMA user_version = 99")
     with pytest.raises(StoreTooNew):
         await SqlJobStore(path).recent()
+
+
+async def test_a_job_keeps_the_sources_it_could_not_reach(tmp_path):
+    store = SqlJobStore(tmp_path / "jobs.db")
+    job = await store.add(Job("index", "os", None, created_at="t1"))
+    assert (await store.get(job.id)).unavailable_sources is None
+    job.start("t2")
+    job.finish("t3", stopped_on_cancel=False, unavailable_sources=["labs"])
+    await store.save(job)
+    assert (await store.get(job.id)).unavailable_sources == ["labs"]
+
+
+async def test_a_schema_1_jobs_db_is_upgraded_in_place(tmp_path):
+    with sqlite3.connect(tmp_path / "jobs.db") as c:
+        c.execute(
+            "CREATE TABLE jobs (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, subject TEXT NOT NULL,"
+            " sources JSON, state TEXT NOT NULL, created_at TEXT NOT NULL, started_at TEXT,"
+            " finished_at TEXT, retry_of INTEGER, error TEXT, reason TEXT)"
+        )
+        c.execute(
+            "INSERT INTO jobs (kind, subject, state, created_at) VALUES ('index', 'os', 'failed', 't')"
+        )
+        c.execute("PRAGMA user_version = 1")
+    store = SqlJobStore(tmp_path / "jobs.db")
+    old = await store.get(1)
+    assert (old.state, old.unavailable_sources) == ("failed", None)
+    with sqlite3.connect(tmp_path / "jobs.db") as c:
+        assert c.execute("PRAGMA user_version").fetchone()[0] == 2

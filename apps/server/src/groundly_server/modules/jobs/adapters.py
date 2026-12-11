@@ -22,7 +22,8 @@ from groundly_server.infra.db import run_unit_of_work, sqlite_engine
 from groundly_server.modules.jobs.domain import FINISHED, Job
 from groundly_server.modules.subjects import StoreTooNew
 
-SCHEMA_VERSION = 1
+# 2: jobs.unavailable_sources, added in place.
+SCHEMA_VERSION = 2
 
 metadata = MetaData()
 jobs_table = Table(
@@ -39,6 +40,7 @@ jobs_table = Table(
     Column("retry_of", Integer),
     Column("error", Text),
     Column("reason", Text),
+    Column("unavailable_sources", JSON(none_as_null=True)),
 )
 items_table = Table(
     "job_items",
@@ -71,6 +73,9 @@ class SqlJobStore:
                 raise StoreTooNew(self._path.name, version)
             if version == 0:
                 metadata.create_all(conn)
+            elif version == 1:
+                conn.execute(text("ALTER TABLE jobs ADD COLUMN unavailable_sources JSON"))
+            if version < SCHEMA_VERSION:
                 conn.execute(text(f"PRAGMA user_version = {SCHEMA_VERSION}"))
         self._engine_ = engine
         return engine

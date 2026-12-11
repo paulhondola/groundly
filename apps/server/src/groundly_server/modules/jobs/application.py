@@ -227,9 +227,11 @@ class JobRunner:
 
         error: str | None = None
         stopped = False
+        unavailable: list[str] = []
         try:
             run = await self._executor.run(job.subject, job.sources, record, self._cancel)
             stopped = run.stopped_on_cancel
+            unavailable = run.result.unavailable_sources
         except _NAMED_FAILURES as exc:
             error = str(exc)
         except Exception as exc:
@@ -241,7 +243,9 @@ class JobRunner:
                 if self._stopped:
                     return  # shutdown already recorded it interrupted
                 if error is None:
-                    job.finish(self._now(), stopped_on_cancel=stopped)
+                    job.finish(
+                        self._now(), stopped_on_cancel=stopped, unavailable_sources=unavailable
+                    )
                 else:
                     job.fail(self._now(), error)
                 await self._store.save(job)

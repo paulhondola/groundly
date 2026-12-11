@@ -252,6 +252,21 @@
           "subject": {
             "title": "Subject",
             "type": "string"
+          },
+          "unavailable_sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The sources whose folder the run could not reach, as it found them; None until the job finishes.",
+            "title": "Unavailable Sources"
           }
         },
         "required": [
@@ -384,6 +399,21 @@
           "subject": {
             "title": "Subject",
             "type": "string"
+          },
+          "unavailable_sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The sources whose folder the run could not reach, as it found them; None until the job finishes.",
+            "title": "Unavailable Sources"
           }
         },
         "required": [

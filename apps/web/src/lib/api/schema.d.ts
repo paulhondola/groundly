@@ -300,6 +300,11 @@ export interface components {
         | "cancelled";
       /** Subject */
       subject: string;
+      /**
+       * Unavailable Sources
+       * @description The sources whose folder the run could not reach, as it found them; None until the job finishes.
+       */
+      unavailable_sources?: string[] | null;
     };
     /**
      * JobInfo
@@ -344,6 +349,11 @@ export interface components {
         | "cancelled";
       /** Subject */
       subject: string;
+      /**
+       * Unavailable Sources
+       * @description The sources whose folder the run could not reach, as it found them; None until the job finishes.
+       */
+      unavailable_sources?: string[] | null;
     };
     /**
      * JobList

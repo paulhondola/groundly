@@ -52,6 +52,8 @@ class Job:
     retry_of: int | None = None
     error: str | None = None
     reason: str | None = None
+    # The sources whose folder the run could not reach; None until the job finishes.
+    unavailable_sources: list[str] | None = None
     id: int | None = None
 
     def _require(self, action: str, *allowed: str) -> None:
@@ -71,10 +73,11 @@ class Job:
             return True
         return False
 
-    def finish(self, now: str, *, stopped_on_cancel: bool) -> None:
+    def finish(self, now: str, *, stopped_on_cancel: bool, unavailable_sources: list[str]) -> None:
         self._require("finish", "running", "cancelling")
         self.state = "cancelled" if stopped_on_cancel else "succeeded"
         self.finished_at = now
+        self.unavailable_sources = unavailable_sources
 
     def fail(self, now: str, error: str) -> None:
         self._require("fail", "running", "cancelling")

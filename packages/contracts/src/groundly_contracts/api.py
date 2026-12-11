@@ -53,6 +53,11 @@ class JobInfo(_Strict):
     retry_of: int | None
     error: str | None
     reason: str | None
+    unavailable_sources: list[str] | None = Field(
+        default=None,
+        description="The sources whose folder the run could not reach, as it found them; "
+        "None until the job finishes.",
+    )
     linked: str | None = None
 
 
