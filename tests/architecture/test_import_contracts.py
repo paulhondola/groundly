@@ -28,3 +28,13 @@ def test_a_host_importing_a_repository_breaks_the_contract(tmp_path):
     r = _lint(tmp_path)
     assert r.returncode != 0
     assert "Hosts reach only the mediator and contracts" in r.stdout
+
+
+def test_a_host_importing_a_handler_breaks_the_contract(tmp_path):
+    shutil.copytree(ROOT / "apps/server/src/groundly_server", tmp_path / "groundly_server")
+    (tmp_path / "groundly_server/hosts/_probe.py").write_text(
+        "from groundly_server.modules.subjects.application import RemoveSubjectHandler\n"
+    )
+    r = _lint(tmp_path)
+    assert r.returncode != 0
+    assert "Hosts reach only the mediator and contracts" in r.stdout

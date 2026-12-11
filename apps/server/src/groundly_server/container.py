@@ -6,45 +6,36 @@ from mediary.ext.dishka import MediaryProvider
 
 from groundly_server.infra.mediation import build_mediator
 from groundly_server.infra.rag import HttpRag
-from groundly_server.modules.indexing import RagIndexer, SourceIndexer
-from groundly_server.modules.jobs import (
-    CancelJob,
+from groundly_server.modules.indexing.application import SourceIndexer
+from groundly_server.modules.indexing.ports import RagIndexer
+from groundly_server.modules.jobs import CancelJob, EnqueueIndex, GetJob, ListJobs, RetryJob
+from groundly_server.modules.jobs.adapters import SqlJobStore
+from groundly_server.modules.jobs.application import (
     CancelJobHandler,
-    EnqueueIndex,
     EnqueueIndexHandler,
-    GetJob,
     GetJobHandler,
-    IndexExecutor,
     JobRunner,
-    JobStore,
-    ListJobs,
     ListJobsHandler,
-    RetryJob,
     RetryJobHandler,
 )
-from groundly_server.modules.jobs.adapters import SqlJobStore
-from groundly_server.modules.retrieval import (
-    GetStatus,
-    GetStatusHandler,
-    RagSearcher,
-    Search,
-    SearchHandler,
-)
-from groundly_server.modules.subjects import (
-    ActiveJobs,
-    ListSubjects,
+from groundly_server.modules.jobs.ports import IndexExecutor, JobStore
+from groundly_server.modules.retrieval import GetStatus, Search
+from groundly_server.modules.retrieval.application import GetStatusHandler, SearchHandler
+from groundly_server.modules.retrieval.ports import RagSearcher
+from groundly_server.modules.subjects import ListSubjects, Outline, RemoveSubject, SetTitle
+from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
+from groundly_server.modules.subjects.application import (
     ListSubjectsHandler,
-    Outline,
     OutlineHandler,
-    RagAdmin,
-    RemoveSubject,
     RemoveSubjectHandler,
-    SetTitle,
     SetTitleHandler,
+)
+from groundly_server.modules.subjects.ports import (
+    ActiveJobs,
+    RagAdmin,
     SubjectRegistry,
     SubjectStore,
 )
-from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.settings import Settings
 
 

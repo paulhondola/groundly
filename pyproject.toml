@@ -126,6 +126,7 @@ name = "Hosts reach only the mediator and contracts"
 type = "forbidden"
 source_modules = ["groundly_server.hosts"]
 forbidden_modules = [
+    "groundly_server.modules.*.application",
     "groundly_server.modules.*.ports",
     "groundly_server.modules.*.adapters",
     "groundly_server.modules.*.domain",

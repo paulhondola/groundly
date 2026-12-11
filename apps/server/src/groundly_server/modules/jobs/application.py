@@ -32,9 +32,9 @@ from groundly_server.modules.subjects import (
     StoreTooNew,
     SubjectName,
     SubjectNotFound,
-    SubjectRegistry,
-    link_source,
 )
+from groundly_server.modules.subjects.application import link_source
+from groundly_server.modules.subjects.ports import SubjectRegistry
 
 log = logging.getLogger(__name__)
 

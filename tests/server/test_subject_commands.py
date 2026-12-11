@@ -5,15 +5,11 @@ from groundly_server.modules.retrieval import RagUnavailable
 from groundly_server.modules.subjects import (
     InvalidSubjectName,
     ListSubjects,
-    ListSubjectsHandler,
     Manifest,
     Material,
     Outline,
-    OutlineHandler,
     RemoveSubject,
-    RemoveSubjectHandler,
     SetTitle,
-    SetTitleHandler,
     Source,
     SubjectBeingIndexed,
     SubjectBusy,
@@ -21,6 +17,12 @@ from groundly_server.modules.subjects import (
     build_outline,
 )
 from groundly_server.modules.subjects.adapters import FileRegistry
+from groundly_server.modules.subjects.application import (
+    ListSubjectsHandler,
+    OutlineHandler,
+    RemoveSubjectHandler,
+    SetTitleHandler,
+)
 
 from tests.server.fakes import InMemorySubjectStore
 

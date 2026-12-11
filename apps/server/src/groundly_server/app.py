@@ -19,7 +19,7 @@ from groundly_server.hosts import api, web
 from groundly_server.hosts.mcp import build_mcp
 from groundly_server.hosts.perimeter import Perimeter
 from groundly_server.infra.rag import HttpRag
-from groundly_server.modules.jobs import JobRunner
+from groundly_server.modules.jobs.application import JobRunner
 from groundly_server.settings import Settings
 
 

@@ -116,9 +116,9 @@ async def test_a_failed_rag_drop_is_named(tmp_path):
 
 
 async def test_a_linked_folder_replaced_by_a_symlink_is_not_followed(tmp_path):
-    from groundly_server.modules.indexing import SourceIndexer
-    from groundly_server.modules.subjects import link_source
+    from groundly_server.modules.indexing.application import SourceIndexer
     from groundly_server.modules.subjects.adapters import FileRegistry
+    from groundly_server.modules.subjects.application import link_source
 
     from tests.server.fakes import InMemorySubjectStore
     from tests.server.test_handlers import FakeRag

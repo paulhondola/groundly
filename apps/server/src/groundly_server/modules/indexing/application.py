@@ -27,14 +27,8 @@ from groundly_server.modules.indexing.domain import (
 )
 from groundly_server.modules.indexing.ports import RagIndexer
 from groundly_server.modules.retrieval import RagFailed
-from groundly_server.modules.subjects import (
-    Material,
-    Source,
-    SubjectName,
-    SubjectNotFound,
-    SubjectRegistry,
-    SubjectStore,
-)
+from groundly_server.modules.subjects import Material, Source, SubjectName, SubjectNotFound
+from groundly_server.modules.subjects.ports import SubjectRegistry, SubjectStore
 
 log = logging.getLogger(__name__)
 

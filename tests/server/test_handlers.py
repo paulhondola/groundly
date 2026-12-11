@@ -12,8 +12,10 @@ from groundly_contracts.rag import (
     RagIndexedFile,
     RagSearchResponse,
 )
-from groundly_server.modules.indexing import SourceIndexer, UnknownSource
-from groundly_server.modules.retrieval import RagFailed, Search, SearchHandler, citation_uri
+from groundly_server.modules.indexing import UnknownSource
+from groundly_server.modules.indexing.application import SourceIndexer
+from groundly_server.modules.retrieval import RagFailed, Search, citation_uri
+from groundly_server.modules.retrieval.application import SearchHandler
 from groundly_server.modules.subjects import (
     FolderNotFound,
     FolderOverlapsHome,
@@ -23,9 +25,9 @@ from groundly_server.modules.subjects import (
     NotAFolder,
     SourceNested,
     SubjectNotFound,
-    link_source,
 )
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
+from groundly_server.modules.subjects.application import link_source
 
 from tests.server.fakes import InMemorySubjectStore
 

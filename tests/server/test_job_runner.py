@@ -15,12 +15,12 @@ from groundly_server.modules.jobs import (
     GetJob,
     Job,
     JobNotFound,
-    JobRunner,
     ListJobs,
     NotRetryable,
     RetryJob,
     RetryRefused,
 )
+from groundly_server.modules.jobs.application import JobRunner
 from groundly_server.modules.retrieval import RagUnavailable
 from groundly_server.modules.subjects import Manifest, SubjectNotFound
 from groundly_server.modules.subjects.adapters import FileRegistry
@@ -440,8 +440,9 @@ async def test_a_start_that_cannot_be_recorded_leaves_the_job_queued_and_runnabl
 
 
 async def test_a_job_cannot_be_admitted_while_its_subject_is_removed(tmp_path):
-    from groundly_server.modules.jobs import EnqueueIndexHandler
-    from groundly_server.modules.subjects import RemoveSubject, RemoveSubjectHandler
+    from groundly_server.modules.jobs.application import EnqueueIndexHandler
+    from groundly_server.modules.subjects import RemoveSubject
+    from groundly_server.modules.subjects.application import RemoveSubjectHandler
 
     registry = FileRegistry(tmp_path / "home")
     registry.write_manifest(Manifest("os", None, "t"))
@@ -469,7 +470,7 @@ async def test_a_job_cannot_be_admitted_while_its_subject_is_removed(tmp_path):
 
 
 async def test_retry_is_refused_once_the_subject_is_gone(tmp_path):
-    from groundly_server.modules.jobs import RetryJobHandler
+    from groundly_server.modules.jobs.application import RetryJobHandler
 
     registry = FileRegistry(tmp_path / "home")
     runner, store, _ = await make(raising(RagUnavailable()))

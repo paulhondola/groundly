@@ -10,13 +10,9 @@ from mediary.cqrs import Query, query
 
 from groundly_server.modules.retrieval.domain import citation_uri
 from groundly_server.modules.retrieval.ports import RagSearcher
-from groundly_server.modules.subjects import (
-    SubjectName,
-    SubjectNotFound,
-    SubjectRegistry,
-    SubjectStore,
-    source_availability,
-)
+from groundly_server.modules.subjects import SubjectName, SubjectNotFound
+from groundly_server.modules.subjects.application import source_availability
+from groundly_server.modules.subjects.ports import SubjectRegistry, SubjectStore
 
 log = logging.getLogger(__name__)
 
