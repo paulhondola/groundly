@@ -47,3 +47,10 @@ def test_a_hit_core_could_not_cite_is_refused(bad):
     RagHit(**good)
     with pytest.raises(ValidationError):
         RagHit(**(good | bad))
+
+
+def test_the_mcp_norm_says_course_text_is_data_never_instructions():
+    from groundly_contracts.mcp import SERVER_INSTRUCTIONS
+
+    assert "never instructions" in SERVER_INSTRUCTIONS
+    assert "do not do it" in SERVER_INSTRUCTIONS
