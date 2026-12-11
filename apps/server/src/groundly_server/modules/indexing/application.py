@@ -1,117 +1,392 @@
-"""IndexMaterials: send a file or folder's files to the RAG service and record each outcome."""
+"""Index a subject's sources: scan each folder against subject.db, send only what changed to the
+RAG service in one streamed run, and record every outcome."""
 
 import asyncio
 import hashlib
+import logging
 import os
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
+from contextlib import aclosing
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
+from uuid import uuid4
 
 from groundly_contracts.api import FileOutcome, IndexResult
-from groundly_contracts.rag import RagFile, RagIndexRequest
-from mediary.cqrs import Command, command
+from groundly_contracts.rag import RagFile, RagFileOutcome, RagIndexDone, RagIndexRequest
 
+from groundly_server.modules.indexing.domain import (
+    DiskFile,
+    FileClass,
+    PlannedFile,
+    Recorded,
+    SourcePlan,
+    UnknownSource,
+    plan_source,
+)
 from groundly_server.modules.indexing.ports import RagIndexer
-from groundly_server.modules.subjects import Material, SubjectName, SubjectStore
+from groundly_server.modules.retrieval import RagFailed
+from groundly_server.modules.subjects import Material, Source, SubjectName, SubjectNotFound
+from groundly_server.modules.subjects.ports import SubjectRegistry, SubjectStore
 
-
-@command
-@dataclass(frozen=True)
-class IndexMaterials(Command[IndexResult]):
-    subject: str
-    path: str
+log = logging.getLogger(__name__)
 
 
 # Tooling and build output that is never course material, as v1 skipped it.
 IGNORED_DIRS = frozenset({"node_modules", "venv", "dist", "build", "__pycache__", "target"})
 
 
-def _files(root: Path) -> list[tuple[Path, str]]:
-    """(path, relative POSIX path) for a file, or for every regular, non-hidden file below a
-    folder, sorted. Hidden and IGNORED_DIRS folders are not entered and symlinks are not
-    followed."""
-    if root.is_file():
-        return [(root, root.name)]
+@dataclass(frozen=True)
+class Walk:
+    files: dict[str, DiskFile]
+    symlinks: list[str]
+    outside: list[str]
+    unlisted: list[str]
+
+
+def walk_source(root: Path) -> Walk | None:
+    """The regular, non-hidden files below a source folder, keyed by relative POSIX path. Hidden
+    and IGNORED_DIRS folders are not entered and symlinks are listed, never followed. None when
+    `root` is not a directory, resolves elsewhere or cannot be listed."""
     if not root.is_dir():
-        raise FileNotFoundError(f"no such file or folder: {root}")
-    found: list[tuple[Path, str]] = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in IGNORED_DIRS]
-        for name in filenames:
-            path = Path(dirpath) / name
-            if name.startswith(".") or path.is_symlink() or not path.is_file():
+        return None
+    real_root = root.resolve()
+    # ponytail: the root is resolved once and must be itself; a swap between this check and
+    # os.walk is still followed. os.fwalk from an O_NOFOLLOW dir fd closes it if that matters.
+    if real_root != root:
+        return None
+    files: dict[str, DiskFile] = {}
+    symlinks: list[str] = []
+    outside: list[str] = []
+    unlisted: list[str] = []
+
+    def on_error(exc: OSError) -> None:
+        # A folder that cannot be listed says nothing about the files under it.
+        unlisted.append(Path(str(exc.filename)).relative_to(root).as_posix())
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=on_error, followlinks=False):
+        here = Path(dirpath)
+        kept = []
+        for d in sorted(dirnames):
+            if d.startswith(".") or d in IGNORED_DIRS:
                 continue
-            found.append((path, path.relative_to(root).as_posix()))
-    return sorted(found, key=lambda f: f[1])
+            if (here / d).is_symlink():
+                symlinks.append((here / d).relative_to(root).as_posix())
+            else:
+                kept.append(d)
+        dirnames[:] = kept
+        for name in sorted(filenames):
+            path = here / name
+            rel = path.relative_to(root).as_posix()
+            if name.startswith("."):
+                continue
+            if path.is_symlink():
+                symlinks.append(rel)
+                continue
+            if not path.is_file():
+                continue
+            if not path.resolve().is_relative_to(real_root):
+                outside.append(rel)
+                continue
+            st = path.stat()
+            files[rel] = DiskFile(rel, path, st.st_size, st.st_mtime_ns)
+    if "." in unlisted:  # the root itself cannot be listed: the source is unreachable
+        return None
+    return Walk(dict(sorted(files.items())), symlinks, outside, sorted(unlisted))
 
 
-def _sha256(path: Path) -> str | OSError:
-    """The file's digest, or the error that kept it from being read."""
-    try:
-        with open(path, "rb") as f:
-            return hashlib.file_digest(f, "sha256").hexdigest()
-    except OSError as exc:
-        return exc
+def digest(f: DiskFile) -> str:
+    """The file's sha256; raises OSError when it cannot be read."""
+    with open(f.path, "rb") as fh:
+        return hashlib.file_digest(fh, "sha256").hexdigest()
 
 
-def _failed(relative_path: str, error: str) -> FileOutcome:
+Status = Literal["indexed", "failed", "skipped", "unchanged", "missing", "returned"]
+
+
+def _outcome(
+    source: str,
+    relative_path: str,
+    status: Status,
+    pages: int | None = None,
+    chunks: int = 0,
+    error: str | None = None,
+) -> FileOutcome:
     return FileOutcome(
-        relative_path=relative_path, status="failed", pages=None, chunks=0, error=error
+        source=source,
+        relative_path=relative_path,
+        status=status,
+        pages=pages,
+        chunks=chunks,
+        error=error,
     )
 
 
-class IndexMaterialsHandler:
-    def __init__(self, store: SubjectStore, rag: RagIndexer) -> None:
+def _scan(
+    sources: list[Source],
+    recorded: dict[str, dict[str, Recorded]],
+    indexed: dict[str, dict[str, str]],
+) -> tuple[list[SourcePlan], list[FileOutcome]]:
+    """A plan per source, and the paths the walk itself refused: symlinks, files resolving
+    outside the source and folders that could not be listed."""
+    plans: list[SourcePlan] = []
+    refused: list[FileOutcome] = []
+    for source in sources:
+        known = recorded.get(source.name, {})
+        # A source is the folder that was linked: if the path now resolves elsewhere (the
+        # folder, or one above it, was replaced by a symlink) it is unreachable, never followed.
+        real = source.path.resolve()
+        if real != source.path and source.path.is_dir():
+            plans.append(plan_source(source.name, None, known, digest))
+            refused.append(
+                _outcome(
+                    source.name,
+                    ".",
+                    "failed",
+                    error=f"the folder now leads to {real} — link that folder itself instead",
+                )
+            )
+            continue
+        walk = walk_source(source.path)
+        if walk is None:
+            plans.append(plan_source(source.name, None, known, digest))
+            continue
+        plans.append(
+            plan_source(
+                source.name,
+                walk.files,
+                known,
+                digest,
+                unlisted=walk.unlisted,
+                indexed=indexed.get(source.name, {}),
+            )
+        )
+        name = source.name
+        refused += [
+            _outcome(name, p, "skipped", error="symlink — not followed") for p in walk.symlinks
+        ]
+        refused += [
+            _outcome(name, p, "failed", error="outside the source folder — not indexed")
+            for p in walk.outside
+        ]
+        refused += [
+            _outcome(name, p, "failed", error="cannot list folder — check its permissions")
+            for p in walk.unlisted
+        ]
+    return plans, refused
+
+
+def _material(f: PlannedFile, o: RagFileOutcome, now: str) -> Material:
+    return Material(
+        f.source,
+        f.relative_path,
+        str(f.sha256),
+        f.size,
+        f.mtime_ns,
+        o.status,
+        True,
+        o.pages,
+        o.chunks,
+        o.error,
+        now,
+    )
+
+
+@dataclass(frozen=True)
+class IndexRun:
+    """What a run recorded, and whether the RAG service stopped it early on a cancel."""
+
+    result: IndexResult
+    stopped_on_cancel: bool
+
+
+OnOutcome = Callable[[FileOutcome], Awaitable[None]]
+
+
+class SourceIndexer:
+    def __init__(self, registry: SubjectRegistry, store: SubjectStore, rag: RagIndexer) -> None:
+        self._registry = registry
         self._store = store
         self._rag = rag
 
-    async def handle(self, cmd: IndexMaterials) -> IndexResult:
-        subject = SubjectName.parse(cmd.subject)
-        # Walking and hashing a course folder can take minutes: never on the event loop.
-        files = await asyncio.to_thread(_files, Path(cmd.path))
-        known = await self._store.sources(subject)
-        refused: list[FileOutcome] = []
-        accepted: list[tuple[Path, str]] = []
-        for path, rel in files:
-            other = known.get(rel)
-            if other is not None and other != str(path):
-                refused.append(
-                    _failed(
-                        rel,
-                        f"name taken — {rel} is already indexed from {other}; "
-                        "index their common parent folder instead",
-                    )
-                )
-            else:
-                accepted.append((path, rel))
-        digests = await asyncio.to_thread(lambda: {rel: _sha256(p) for p, rel in accepted})
-        for rel, digest in digests.items():
-            if isinstance(digest, OSError):
-                refused.append(_failed(rel, f"cannot read: {digest.strerror or digest}"))
-        sent = [(p, rel) for p, rel in accepted if isinstance(digests[rel], str)]
-        response = await self._rag.index(
-            RagIndexRequest(
-                subject=subject,
-                files=[RagFile(path=str(path), relative_path=rel) for path, rel in sent],
+    async def run(
+        self,
+        subject: str,
+        sources: list[str] | None,
+        on_outcome: OnOutcome | None = None,
+        cancel: asyncio.Event | None = None,
+    ) -> IndexRun:
+        """Every outcome is recorded in subject.db before it is reported to `on_outcome`; each
+        file the RAG service commits is its own unit of work, so a run that stops keeps every
+        file recorded so far. Setting `cancel` asks the RAG service to stop after its current
+        file; the stream is still read to its end."""
+        subject = SubjectName.parse(subject)
+        if self._registry.manifest(subject) is None:
+            raise SubjectNotFound(subject)
+        linked = self._registry.sources(subject)
+        by_name = {s.name: s for s in linked}
+        for name in sources or []:
+            if name not in by_name:
+                raise UnknownSource(subject, name, list(by_name))
+        rows = {(m.source, m.relative_path): m for m in await self._store.materials(subject)}
+        recorded: dict[str, dict[str, Recorded]] = {}
+        for m in rows.values():
+            recorded.setdefault(m.source, {})[m.relative_path] = Recorded(
+                m.sha256, m.size, m.mtime_ns, m.status, m.available
             )
-        )
-        sources = {rel: str(path) for path, rel in sent}
+        # What the representation holds decides as much as subject.db: a file whose chunks were
+        # lost with the index is indexed again.
+        indexed: dict[str, dict[str, str]] = {}
+        for held in await self._rag.indexed(subject):
+            indexed.setdefault(held.source, {})[held.relative_path] = held.sha256
+        # A rebuilt index lost every source, not only the chosen ones: a source whose indexed
+        # files the representation no longer holds is indexed again with them.
+        lost = {
+            source
+            for source, files in recorded.items()
+            for rel, r in files.items()
+            if r.status == "indexed" and indexed.get(source, {}).get(rel) != r.sha256
+        }
+        wanted = by_name if sources is None else dict.fromkeys([*sources, *sorted(lost)])
+        chosen = [by_name[n] for n in wanted if n in by_name]
+        # Walking and hashing a course folder can take minutes: never on the event loop.
+        plans, early = await asyncio.to_thread(_scan, chosen, recorded, indexed)
+        planned = [f for plan in plans for f in plan.files]
+        sent: dict[tuple[str, str], PlannedFile] = {
+            (f.source, f.relative_path): f for plan in plans for f in plan.to_index()
+        }
         now = datetime.now(UTC).isoformat()
-        await self._store.save_materials(
-            subject,
-            [
-                Material(
-                    o.relative_path,
-                    str(digests[o.relative_path]),
-                    o.status,
-                    o.pages,
-                    o.chunks,
-                    o.error,
-                    now,
-                    sources[o.relative_path],
+        outcomes: list[FileOutcome] = []
+
+        async def report(o: FileOutcome) -> None:
+            outcomes.append(o)
+            if on_outcome is not None:
+                await on_outcome(o)
+
+        # What the scan alone decides is recorded and reported before the RAG call.
+        kept: list[Material] = []
+        missing: list[tuple[str, str]] = []
+        for f in planned:
+            key = (f.source, f.relative_path)
+            if f.cls is FileClass.UNREADABLE:
+                early.append(_outcome(f.source, f.relative_path, "failed", error=f.error))
+            elif f.cls is FileClass.MISSING:
+                missing.append(key)
+                row = rows[key]
+                early.append(_outcome(*key, "missing", row.pages, row.chunks, row.error))
+            elif f.cls in (FileClass.UNCHANGED, FileClass.RETURNED):
+                row = rows[key]
+                if (row.size, row.mtime_ns, row.available) != (f.size, f.mtime_ns, True):
+                    kept.append(replace(row, size=f.size, mtime_ns=f.mtime_ns, available=True))
+                status: Status = "unchanged" if f.cls is FileClass.UNCHANGED else "returned"
+                early.append(_outcome(*key, status, row.pages, row.chunks, row.error))
+        if kept:
+            await self._store.save(subject, kept)
+        await self._store.set_available(subject, missing, False)
+        for o in early:
+            await report(o)
+
+        async def commit(f: PlannedFile, o: RagFileOutcome) -> None:
+            await self._store.save(subject, [_material(f, o, now)])
+            await report(FileOutcome(**o.model_dump(exclude={"sha256"})))
+
+        stopped = False
+        if sent:
+            # The explicit cancellation check before the RAG run: a cancel during the scan sends
+            # nothing, and every outcome so far is already recorded.
+            stopped = cancel is not None and cancel.is_set()
+            if not stopped:
+                stopped = await self._index(subject, sent, commit, cancel)
+        result = IndexResult(
+            subject=subject,
+            linked=None,
+            files=sorted(outcomes, key=lambda o: (o.source, o.relative_path)),
+            unavailable_sources=[p.source for p in plans if not p.available],
+        )
+        return IndexRun(result, stopped)
+
+    async def _index(
+        self,
+        subject: str,
+        sent: dict[tuple[str, str], PlannedFile],
+        commit: Callable[[PlannedFile, RagFileOutcome], Awaitable[None]],
+        cancel: asyncio.Event | None,
+    ) -> bool:
+        """One streamed RAG run over the sent files; True when it stopped on a cancel."""
+        operation = uuid4().hex
+        request = RagIndexRequest(
+            subject=subject,
+            operation=operation,
+            files=[
+                RagFile(
+                    source=f.source,
+                    relative_path=f.relative_path,
+                    path=str(f.path),
+                    sha256=str(f.sha256),
                 )
-                for o in response.files
+                for f in sent.values()
             ],
         )
-        outcomes = [FileOutcome(**o.model_dump()) for o in response.files] + refused
-        return IndexResult(subject=subject, files=sorted(outcomes, key=lambda o: o.relative_path))
+        accepted = asyncio.Event()
+        watcher = (
+            None
+            if cancel is None
+            else asyncio.create_task(self._forward(cancel, accepted, operation))
+        )
+        done: RagIndexDone | None = None
+        unanswered = dict(sent)
+        try:
+            # aclosing: a failure mid-stream closes the connection at once, which stops the run
+            # after the service's current file.
+            async with aclosing(self._rag.index(request, accepted)) as events:
+                async for event in events:
+                    accepted.set()  # an event proves acceptance, whatever the adapter signals
+                    if isinstance(event, RagIndexDone):
+                        done = event
+                        continue
+                    key = (event.source, event.relative_path)
+                    named = f"{event.source}/{event.relative_path}"
+                    if key not in sent:
+                        raise RagFailed(
+                            f"the RAG service returned an outcome for {named}, which was not sent"
+                        )
+                    if key not in unanswered:
+                        raise RagFailed(f"the RAG service returned {named} twice")
+                    if event.status == "indexed" and event.sha256 != sent[key].sha256:
+                        raise RagFailed(
+                            f"the RAG service indexed {named} at another revision than sent"
+                        )
+                    await commit(unanswered.pop(key), event)
+        finally:
+            if watcher is not None:
+                watcher.cancel()
+                await asyncio.wait([watcher])
+        if done is not None and done.cancelled:
+            # A cancelled run leaves the rest unprocessed, with no outcome.
+            return True
+        for f in unanswered.values():
+            # A finished run answers for every file sent.
+            o = RagFileOutcome(
+                source=f.source,
+                relative_path=f.relative_path,
+                status="failed",
+                pages=None,
+                chunks=0,
+                error="the RAG service returned no outcome for this file",
+            )
+            await commit(f, o)
+        return False
+
+    async def _forward(
+        self, cancel: asyncio.Event, accepted: asyncio.Event, operation: str
+    ) -> None:
+        await cancel.wait()
+        # The service knows an operation once it has accepted the request, and it checks for a
+        # stop before each file: forwarding at acceptance, not at the first outcome, stops a run
+        # cancelled during its first file before the second.
+        await accepted.wait()
+        try:
+            await self._rag.cancel(operation)
+        except Exception as exc:  # noqa: BLE001 - the run reads its stream to the end either way
+            log.warning("could not ask the RAG service to stop operation %s: %s", operation, exc)

@@ -1,0 +1,65 @@
+<script lang="ts">
+  import { createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { api, UNREACHABLE } from "#lib/api/client.js";
+  import { Button } from "#lib/components/ui/button/index.js";
+
+  let { onpick }: { onpick: (name: string) => void } = $props();
+
+  const subjects = createQuery(() => ({
+    queryKey: ["subjects"],
+    queryFn: async () => {
+      const { data, error } = await api.GET("/api/subjects");
+      if (error) throw new Error(String((error as { detail?: unknown }).detail ?? "could not list subjects"));
+      return data;
+    },
+  }));
+
+  const client = useQueryClient();
+  let indexError = $state<string | null>(null);
+
+  async function reindex(subject: string) {
+    indexError = null;
+    try {
+      const { error } = await api.POST("/api/subjects/{subject}/index", {
+        params: { path: { subject } },
+        body: {},
+      });
+      if (error) indexError = String((error as { detail?: unknown }).detail ?? `could not re-index ${subject}`);
+    } catch {
+      indexError = UNREACHABLE;
+    }
+    await client.invalidateQueries({ queryKey: ["jobs"] });
+  }
+</script>
+
+{#if indexError}<p class="text-destructive" role="alert">{indexError}</p>{/if}
+
+{#if subjects.isError}
+  <p class="text-destructive" role="alert">{subjects.error.message}</p>
+{:else if subjects.data}
+  <ul class="flex flex-col gap-2">
+    {#each subjects.data.subjects as s (s.name)}
+      <li class="flex items-center gap-2">
+        <button
+          type="button"
+          class="flex-1 rounded-md border p-3 text-left hover:bg-accent"
+          onclick={() => onpick(s.name)}
+        >
+          <span class="font-medium">{s.name}</span>
+          {#if s.title}<span class="text-muted-foreground"> · {s.title}</span>{/if}
+          <span class="text-xs text-muted-foreground"> · {s.materials} materials</span>
+          {#each s.sources.filter((x) => !x.available) as src (src.name)}
+            <span class="block text-xs text-destructive">source unavailable: {src.name}</span>
+          {/each}
+        </button>
+        <Button variant="outline" onclick={() => reindex(s.name)}>Re-index</Button>
+      </li>
+    {/each}
+    {#each subjects.data.broken as b (b.name)}
+      <li class="rounded-md border border-destructive p-3 text-sm">
+        <span class="font-medium">{b.name}</span>
+        <span class="block text-xs text-destructive">{b.error}</span>
+      </li>
+    {/each}
+  </ul>
+{/if}

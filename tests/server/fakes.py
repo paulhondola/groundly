@@ -1,19 +1,62 @@
 """In-memory stand-ins for Core's outbound ports."""
 
+from dataclasses import replace
+
+from groundly_contracts.api import FileOutcome
+from groundly_server.modules.jobs import FINISHED, Job
 from groundly_server.modules.subjects import Material
 
 
 class InMemorySubjectStore:
     def __init__(self) -> None:
-        self.materials: dict[str, list[Material]] = {}
+        self.rows: dict[str, dict[tuple[str, str], Material]] = {}
 
-    def exists(self, subject: str) -> bool:
-        return subject in self.materials
+    async def materials(self, subject: str) -> list[Material]:
+        return sorted(
+            self.rows.get(subject, {}).values(), key=lambda m: (m.source, m.relative_path)
+        )
 
-    async def sources(self, subject: str) -> dict[str, str | None]:
-        return {m.relative_path: m.source_path for m in self.materials.get(subject, [])}
+    async def save(self, subject: str, materials: list[Material]) -> None:
+        rows = self.rows.setdefault(subject, {})
+        for m in materials:
+            rows[(m.source, m.relative_path)] = m
 
-    async def save_materials(self, subject: str, materials: list[Material]) -> None:
-        rows = {m.relative_path: m for m in self.materials.get(subject, [])}
-        rows.update({m.relative_path: m for m in materials})
-        self.materials[subject] = sorted(rows.values(), key=lambda m: m.relative_path)
+    async def set_available(
+        self, subject: str, keys: list[tuple[str, str]], available: bool
+    ) -> None:
+        for key in keys:
+            if m := self.rows.get(subject, {}).get(key):
+                m.available = available
+
+
+class InMemoryJobStore:
+    """Hands out copies, as the SQL store does, so callers never share a Job by identity."""
+
+    def __init__(self) -> None:
+        self.jobs: dict[int, Job] = {}
+        self.outcomes: dict[int, list[FileOutcome]] = {}
+
+    async def add(self, job: Job) -> Job:
+        job.id = len(self.jobs) + 1
+        self.jobs[job.id] = replace(job)
+        return job
+
+    async def save(self, job: Job) -> None:
+        assert job.id in self.jobs
+        self.jobs[job.id] = replace(job)
+
+    async def get(self, job_id: int) -> Job | None:
+        job = self.jobs.get(job_id)
+        return None if job is None else replace(job)
+
+    async def recent(self, limit: int = 50) -> list[Job]:
+        return [replace(j) for j in sorted(self.jobs.values(), key=lambda j: -(j.id or 0))][:limit]
+
+    async def unfinished(self) -> list[Job]:
+        return [replace(j) for j in self.jobs.values() if j.state not in FINISHED]
+
+    async def add_item(self, job_id: int, outcome: FileOutcome, at: str) -> None:
+        self.outcomes.setdefault(job_id, []).append(outcome)
+
+    async def items(self, job_id: int) -> list[FileOutcome]:
+        return list(self.outcomes.get(job_id, []))

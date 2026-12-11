@@ -1,35 +1,97 @@
+import asyncio
+import hashlib
+import os
+import re
+import shutil
+
 import pytest
-from groundly_contracts.rag import RagFileOutcome, RagHit, RagIndexResponse, RagSearchResponse
-from groundly_server.modules.indexing import IndexMaterials, IndexMaterialsHandler
-from groundly_server.modules.retrieval import Search, SearchHandler, citation_uri
-from groundly_server.modules.subjects import InvalidSubjectName, SubjectNotFound
+from groundly_contracts.rag import (
+    RagFileOutcome,
+    RagHit,
+    RagIndexDone,
+    RagIndexedFile,
+    RagSearchResponse,
+)
+from groundly_server.modules.indexing import UnknownSource
+from groundly_server.modules.indexing.application import SourceIndexer
+from groundly_server.modules.retrieval import RagFailed, Search, citation_uri
+from groundly_server.modules.retrieval.application import SearchHandler
+from groundly_server.modules.subjects import (
+    FolderNotFound,
+    FolderOverlapsHome,
+    InvalidSubjectName,
+    LeftoverSubjectData,
+    LinkResult,
+    NotAFolder,
+    SourceNested,
+    SubjectNotFound,
+)
+from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
+from groundly_server.modules.subjects.application import link_source
 
 from tests.server.fakes import InMemorySubjectStore
 
+# The revision of the one-byte file "x" that _indexed_demo indexes.
+X_SHA = hashlib.sha256(b"x").hexdigest()
+
 
 class FakeRag:
-    def __init__(self):
-        self.requests = []
+    """Streams one outcome per sent file, then the done line; `events` replaces that stream."""
 
-    async def index(self, request):
+    def __init__(self, fail=(), events=None, hit_sha=X_SHA):
+        self.hit_sha = hit_sha
+        self.requests = []
+        self.cancelled = []
+        self.closed = False
+        self.fail = set(fail)
+        self.events = events
+        self.held = {}  # (source, relative_path) -> the revision the index holds
+
+    async def index(self, request, accepted=None):
         self.requests.append(request)
-        return RagIndexResponse(
-            files=[
-                RagFileOutcome(
-                    relative_path=f.relative_path, status="indexed", pages=3, chunks=4, error=None
+        try:
+            if self.events is not None:
+                for event in self.events:
+                    yield event
+                return
+            for f in request.files:
+                failed = f.relative_path in self.fail
+                if failed:
+                    self.held.pop((f.source, f.relative_path), None)
+                else:
+                    self.held[(f.source, f.relative_path)] = f.sha256
+                yield RagFileOutcome(
+                    source=f.source,
+                    relative_path=f.relative_path,
+                    status="failed" if failed else "indexed",
+                    pages=3,
+                    chunks=4,
+                    error="broken" if failed else None,
+                    sha256=None if failed else f.sha256,
                 )
-                for f in request.files
-            ]
-        )
+            yield RagIndexDone(done=True, cancelled=False)
+        finally:
+            self.closed = True
+
+    async def cancel(self, operation):
+        self.cancelled.append(operation)
 
     async def health(self):
         return True
+
+    async def indexed(self, subject):
+        return [
+            RagIndexedFile(source=src, relative_path=rel, sha256=sha)
+            for (src, rel), sha in self.held.items()
+        ]
 
     async def search(self, request):
         return RagSearchResponse(
             hits=[
                 RagHit(
+                    source="corpus",
                     relative_path="Lectures/01 processes.pdf",
+                    sha256=self.hit_sha,
                     page=3,
                     heading_path="1.2 Deadlock",
                     text="circular wait",
@@ -39,37 +101,635 @@ class FakeRag:
         )
 
 
-async def test_index_sends_sorted_relative_paths_and_skips_hidden_files(tmp_path):
-    (tmp_path / "b").mkdir()
-    (tmp_path / "b" / "2.pdf").write_bytes(b"x")
-    (tmp_path / "1.md").write_text("x")
-    (tmp_path / ".hidden").write_text("x")
-    (tmp_path / ".git").mkdir()
-    (tmp_path / ".git" / "c").write_text("x")
-    rag, store = FakeRag(), InMemorySubjectStore()
-    result = await IndexMaterialsHandler(store, rag).handle(IndexMaterials("demo", str(tmp_path)))
-    assert [f.relative_path for f in rag.requests[0].files] == ["1.md", "b/2.pdf"]
-    assert [m.relative_path for m in store.materials["demo"]] == ["1.md", "b/2.pdf"]
-    assert result.files[0].status == "indexed"
+class World:
+    def __init__(self, tmp_path, rag=None, store=None):
+        self.registry = FileRegistry(tmp_path / "home")
+        self.store = store or InMemorySubjectStore()
+        self.rag = rag or FakeRag()
+
+    async def link(self, subject, folder, name=None) -> LinkResult:
+        return await asyncio.to_thread(link_source, self.registry, subject, folder, name)
+
+    async def index(self, subject, sources=None):
+        indexer = SourceIndexer(self.registry, self.store, self.rag)
+        return (await indexer.run(subject, None if sources is None else list(sources))).result
+
+    async def link_and_index(self, subject, folder, name=None):
+        link = await self.link(subject, folder, name)
+        return await self.index(subject, (link.source,))
 
 
-async def test_search_builds_the_citation_from_the_relative_path():
-    store = InMemorySubjectStore()
-    store.materials["demo"] = []
-    result = await SearchHandler(store, FakeRag()).handle(Search("demo", "deadlock"))
-    assert result.hits[0].uri == "groundly://demo/Lectures/01%20processes.pdf#page=3"
+def _statuses(result):
+    return {f.relative_path: f.status for f in result.files}
+
+
+def _indexed(relative_path, sha256=None):
+    """By default the revision of a _two_files file, whose content is its own name."""
+    return RagFileOutcome(
+        source="corpus",
+        relative_path=relative_path,
+        status="indexed",
+        pages=1,
+        chunks=1,
+        error=None,
+        sha256=sha256 or hashlib.sha256(relative_path.split("/")[-1].encode()).hexdigest(),
+    )
+
+
+def _two_files(tmp_path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    for name in ("a.md", "b.md"):
+        (corpus / name).write_text(name)
+    return corpus
+
+
+async def test_an_outcome_for_a_file_that_was_not_sent_is_refused_by_name(tmp_path):
+    rag = FakeRag(events=[_indexed("ghost.md"), RagIndexDone(done=True, cancelled=False)])
+    with pytest.raises(RagFailed, match="corpus/ghost.md"):
+        await World(tmp_path, rag).link_and_index("os", _two_files(tmp_path))
+
+
+async def test_a_sent_file_with_no_outcome_fails_when_the_run_finished(tmp_path):
+    rag = FakeRag(events=[_indexed("a.md"), RagIndexDone(done=True, cancelled=False)])
+    result = await World(tmp_path, rag).link_and_index("os", _two_files(tmp_path))
+    b = next(f for f in result.files if f.relative_path == "b.md")
+    assert _statuses(result) == {"a.md": "indexed", "b.md": "failed"}
+    assert b.error == "the RAG service returned no outcome for this file"
+
+
+async def test_a_cancelled_run_reports_only_the_files_it_processed(tmp_path):
+    rag = FakeRag(events=[_indexed("a.md"), RagIndexDone(done=True, cancelled=True)])
+    result = await World(tmp_path, rag).link_and_index("os", _two_files(tmp_path))
+    assert _statuses(result) == {"a.md": "indexed"}
+
+
+class StopAfterFirstRag(FakeRag):
+    """Commits the first file, then holds the stream until it is cancelled, as the RAG service
+    stops after its current file."""
+
+    def __init__(self, cancel_error=None):
+        super().__init__()
+        self.cancel_error = cancel_error
+        self.stopped = asyncio.Event()
+
+    async def index(self, request, accepted=None):
+        self.requests.append(request)
+        try:
+            f = request.files[0]
+            self.held[(f.source, f.relative_path)] = f.sha256
+            yield _indexed(f.relative_path, f.sha256)
+            await self.stopped.wait()
+            yield RagIndexDone(done=True, cancelled=True)
+        finally:
+            self.closed = True
+
+    async def cancel(self, operation):
+        self.cancelled.append(operation)
+        self.stopped.set()
+        if self.cancel_error:
+            raise self.cancel_error
+
+
+async def _let_the_loop_run():
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+
+class RegisteringRag(FakeRag):
+    """Knows an operation only once it accepts the request, as the RAG service registers a run
+    before it sends the response headers: a cancel before that is answered found=False and lost.
+    Like the service's worker thread, it checks for a stop straight after emitting a file, before
+    Core has read that file's outcome. `on_file(i)` runs as file i starts."""
+
+    def __init__(self, on_post=None, on_file=None):
+        super().__init__()
+        self.on_post = on_post
+        self.on_file = on_file
+        self.live = None
+        self.stop = False
+        self.missed = []
+
+    async def index(self, request, accepted=None):
+        self.requests.append(request)
+        if self.on_post:
+            self.on_post()
+        await _let_the_loop_run()  # the request is in flight, not yet registered
+        self.live = request.operation
+        if accepted is not None:
+            accepted.set()  # the headers: the operation is registered
+        cancelled = False
+        try:
+            for i, f in enumerate(request.files):
+                if self.stop:
+                    cancelled = True
+                    break
+                if self.on_file:
+                    self.on_file(i)
+                await _let_the_loop_run()  # the file's extraction and embedding
+                self.held[(f.source, f.relative_path)] = f.sha256
+                yield _indexed(f.relative_path, f.sha256)
+            yield RagIndexDone(done=True, cancelled=cancelled)
+        finally:
+            self.live = None
+            self.closed = True
+
+    async def cancel(self, operation):
+        self.cancelled.append(operation)
+        if operation == self.live:
+            self.stop = True
+        else:
+            self.missed.append(operation)
+
+
+class FailingOnceStore(InMemorySubjectStore):
+    """Loses Core's record of a file the RAG service committed, as a crash between the two
+    commits would."""
+
+    def __init__(self):
+        super().__init__()
+        self.armed = True
+
+    async def save(self, subject, materials):
+        if self.armed and any(m.status == "indexed" for m in materials):
+            self.armed = False
+            raise OSError("disk full")
+        await super().save(subject, materials)
+
+
+async def _run(w, subject, on_outcome=None, cancel=None):
+    return await SourceIndexer(w.registry, w.store, w.rag).run(subject, None, on_outcome, cancel)
+
+
+async def test_each_outcome_is_saved_before_it_is_reported(tmp_path):
+    corpus = _two_files(tmp_path)
+    (corpus / "c.md").write_text("c")
+    w = World(tmp_path)
+    await w.link_and_index("os", corpus)
+    (corpus / "b.md").write_text("b, edited")
+    (corpus / "c.md").unlink()
+    (corpus / "d.md").write_text("d")
+    reported = []
+
+    async def on_outcome(o):
+        row = w.store.rows["os"][(o.source, o.relative_path)]
+        if o.status in ("indexed", "unchanged"):
+            assert (row.status, row.available) == ("indexed", True)
+        if o.status == "missing":
+            assert row.available is False
+        if o.relative_path in ("b.md", "d.md"):
+            assert row.sha256 == hashlib.sha256((corpus / o.relative_path).read_bytes()).hexdigest()
+        reported.append(o)
+
+    run = await _run(w, "os", on_outcome)
+    assert run.stopped_on_cancel is False
+    assert sorted(reported, key=lambda o: o.relative_path) == run.result.files
+    assert _statuses(run.result) == {
+        "a.md": "unchanged",
+        "b.md": "indexed",
+        "c.md": "missing",
+        "d.md": "indexed",
+    }
+    assert len({r.operation for r in w.rag.requests}) == 2
+
+
+async def test_cancel_is_forwarded_once_and_committed_files_are_kept(tmp_path):
+    w = World(tmp_path, StopAfterFirstRag())
+    await w.link("os", _two_files(tmp_path))
+    cancel = asyncio.Event()
+
+    async def on_outcome(o):
+        cancel.set()
+
+    run = await _run(w, "os", on_outcome, cancel)
+    assert run.stopped_on_cancel is True
+    assert _statuses(run.result) == {"a.md": "indexed"}
+    assert set(w.store.rows["os"]) == {("corpus", "a.md")}
+    assert w.rag.cancelled == [w.rag.requests[0].operation]
+
+
+async def test_a_failed_cancel_still_reads_the_stream_to_its_end(tmp_path, caplog):
+    w = World(tmp_path, StopAfterFirstRag(cancel_error=RagFailed("the RAG service is gone")))
+    await w.link("os", _two_files(tmp_path))
+    cancel = asyncio.Event()
+
+    async def on_outcome(o):
+        cancel.set()
+
+    run = await _run(w, "os", on_outcome, cancel)
+    assert run.stopped_on_cancel is True
+    assert set(w.store.rows["os"]) == {("corpus", "a.md")}
+    assert "the RAG service is gone" in caplog.text
+
+
+async def test_a_cancel_during_the_scan_stops_before_the_rag_run(tmp_path):
+    corpus = _two_files(tmp_path)
+    w = World(tmp_path, RegisteringRag())
+    await w.link_and_index("os", corpus)
+    (corpus / "c.md").write_text("c")
+    cancel = asyncio.Event()
+
+    async def on_outcome(o):
+        cancel.set()  # reported before the RAG run: the scan's own outcomes
+
+    run = await _run(w, "os", on_outcome, cancel)
+    assert run.stopped_on_cancel is True
+    assert _statuses(run.result) == {"a.md": "unchanged", "b.md": "unchanged"}
+    assert (len(w.rag.requests), w.rag.cancelled) == (1, [])
+    assert ("corpus", "c.md") not in w.store.rows["os"]
+
+
+async def test_a_cancel_right_after_the_request_still_reaches_the_service(tmp_path):
+    cancel = asyncio.Event()
+    w = World(tmp_path, RegisteringRag(on_post=cancel.set))
+    await w.link("os", _two_files(tmp_path))
+    run = await _run(w, "os", None, cancel)
+    assert (run.stopped_on_cancel, w.rag.missed) == (True, [])
+    assert w.rag.cancelled == [w.rag.requests[0].operation]
+    assert set(w.store.rows["os"]) == {("corpus", "a.md")}
+
+
+async def test_a_cancel_during_the_first_of_two_files_stops_before_the_second(tmp_path):
+    cancel = asyncio.Event()
+    w = World(tmp_path, RegisteringRag(on_file=lambda i: i == 0 and cancel.set()))
+    await w.link("os", _two_files(tmp_path))
+    run = await _run(w, "os", None, cancel)
+    assert (run.stopped_on_cancel, w.rag.missed) == (True, [])
+    assert set(w.store.rows["os"]) == {("corpus", "a.md")}
+
+
+async def test_the_cancel_watcher_ends_when_the_stream_fails(tmp_path):
+    rag = FakeRag(events=[_indexed("ghost.md")])
+    w = World(tmp_path, rag)
+    await w.link("os", _two_files(tmp_path))
+    before = asyncio.all_tasks()
+    with pytest.raises(RagFailed, match="corpus/ghost.md"):
+        await _run(w, "os", None, asyncio.Event())
+    assert asyncio.all_tasks() == before
+    assert (rag.closed, rag.cancelled) == (True, [])
+
+
+async def test_the_cancel_watcher_ends_when_the_run_is_cancelled(tmp_path):
+    w = World(tmp_path, StopAfterFirstRag())
+    await w.link("os", _two_files(tmp_path))
+    committed = asyncio.Event()
+
+    async def on_outcome(o):
+        committed.set()
+
+    before = asyncio.all_tasks()
+    task = asyncio.create_task(_run(w, "os", on_outcome, asyncio.Event()))
+    await committed.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert asyncio.all_tasks() == before
+    assert (w.rag.closed, w.rag.cancelled) == (True, [])
+    assert set(w.store.rows["os"]) == {("corpus", "a.md")}
+
+
+async def test_a_cancel_with_nothing_to_send_never_reaches_the_rag_service(tmp_path):
+    w = World(tmp_path)
+    await w.link_and_index("os", _two_files(tmp_path))
+    cancel = asyncio.Event()
+    cancel.set()
+    run = await _run(w, "os", None, cancel)
+    assert run.stopped_on_cancel is False
+    assert (len(w.rag.requests), w.rag.cancelled) == (1, [])
+
+
+async def test_the_cancel_watcher_ends_with_the_run(tmp_path):
+    w = World(tmp_path)
+    await w.link("os", _two_files(tmp_path))
+    before = asyncio.all_tasks()
+    run = await _run(w, "os", None, asyncio.Event())
+    assert run.stopped_on_cancel is False
+    assert asyncio.all_tasks() == before
+    assert w.rag.cancelled == []
+
+
+async def test_a_committed_but_unrecorded_file_is_reprocessed_next_time(tmp_path):
+    w = World(tmp_path, store=FailingOnceStore())
+    await w.link("os", _two_files(tmp_path))
+    with pytest.raises(OSError, match="disk full"):
+        await _run(w, "os")
+    assert w.rag.closed is True  # the stream is closed, not left for the garbage collector
+    assert ("corpus", "a.md") not in w.store.rows.get("os", {})
+    run = await _run(w, "os")
+    assert [f.relative_path for f in w.rag.requests[1].files] == ["a.md", "b.md"]
+    assert _statuses(run.result) == {"a.md": "indexed", "b.md": "indexed"}
+
+
+async def test_a_duplicate_outcome_is_refused_by_name(tmp_path):
+    rag = FakeRag(events=[_indexed("a.md"), _indexed("a.md")])
+    with pytest.raises(RagFailed, match="twice.*corpus/a.md|corpus/a.md.*twice"):
+        await World(tmp_path, rag).link_and_index("os", _two_files(tmp_path))
+    assert rag.closed is True
+
+
+async def test_reindex_sends_only_new_modified_and_failed_files(tmp_path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    for name in ("a.md", "b.md", "c.md"):
+        (corpus / name).write_text(name)
+    w = World(tmp_path, FakeRag(fail={"c.md"}))
+    first = await w.link_and_index("os", corpus)
+    assert _statuses(first) == {"a.md": "indexed", "b.md": "indexed", "c.md": "failed"}
+    w.rag.fail.clear()
+    (corpus / "b.md").write_text("b, edited")
+    os.utime(corpus / "b.md", ns=(1, 1))
+    result = await w.index("os")
+    assert [f.relative_path for f in w.rag.requests[1].files] == ["b.md", "c.md"]
+    assert _statuses(result) == {"a.md": "unchanged", "b.md": "indexed", "c.md": "indexed"}
+    assert {f.source for f in result.files} == {"corpus"}
+    assert w.store.rows["os"][("corpus", "b.md")].mtime_ns == 1
+
+
+@pytest.mark.parametrize("sql", [False, True], ids=["memory", "sql"])
+async def test_a_deleted_file_is_missing_and_kept_then_returns(tmp_path, sql):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "a.md").write_text("a")
+    (corpus / "b.md").write_text("b")
+    w = World(tmp_path, store=SqlSubjectStore(tmp_path / "home") if sql else None)
+
+    async def b_available():
+        rows = {m.relative_path: m for m in await w.store.materials("os")}
+        return rows["b.md"].available
+
+    await w.link_and_index("os", corpus)
+    (corpus / "b.md").unlink()
+    result = await w.index("os")
+    assert _statuses(result) == {"a.md": "unchanged", "b.md": "missing"}
+    assert await b_available() is False
+    assert len(w.rag.requests) == 1  # nothing new to send
+    (corpus / "b.md").write_text("b")
+    result = await w.index("os")
+    assert _statuses(result)["b.md"] == "returned"
+    assert await b_available() is True
+    assert len(w.rag.requests) == 1
+    assert _statuses(await w.index("os", ("corpus", "corpus")))["b.md"] == "unchanged"
+
+
+async def test_a_file_path_is_refused_with_its_folder_named(tmp_path):
+    (tmp_path / "x.md").write_text("x")
+    w = World(tmp_path)
+    with pytest.raises(NotAFolder, match=re.escape(f"groundly index os {tmp_path}")):
+        await w.link("os", tmp_path / "x.md")
+    assert not (tmp_path / "home" / "subjects" / "os").exists()
+
+
+async def test_linking_the_same_folder_through_a_symlink_reuses_the_source(tmp_path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (tmp_path / "alias").symlink_to(corpus)
+    w = World(tmp_path)
+    assert await w.link("os", corpus) == LinkResult("corpus", created=True)
+    assert await w.link("os", tmp_path / "alias", name="other") == LinkResult(
+        "corpus", created=False
+    )
+    assert [s.name for s in w.registry.sources("os")] == ["corpus"]
+
+
+async def test_concurrent_links_to_one_subject_all_land(tmp_path):
+    folders = []
+    for i in range(12):
+        (tmp_path / f"f{i}").mkdir()
+        folders.append(tmp_path / f"f{i}")
+    for trial in range(5):
+        w = World(tmp_path / f"t{trial}")
+        results = await asyncio.gather(*(w.link("os", f) for f in folders))
+        assert all(r.created for r in results)
+        assert sorted(s.name for s in w.registry.sources("os")) == sorted(f.name for f in folders)
+
+
+async def test_a_case_variant_of_a_linked_folder_is_the_same_source(tmp_path):
+    course = tmp_path / "Course"
+    (course / "Labs").mkdir(parents=True)
+    if not os.path.exists(tmp_path / "COURSE"):
+        pytest.skip("the file system is case-sensitive")
+    w = World(tmp_path)
+    assert await w.link("os", course) == LinkResult("Course", created=True)
+    assert await w.link("os", tmp_path / "course") == LinkResult("Course", created=False)
+    with pytest.raises(SourceNested, match="inside source Course"):
+        await w.link("os", tmp_path / "COURSE" / "Labs")
+    assert [s.name for s in w.registry.sources("os")] == ["Course"]
+
+
+async def test_a_symlink_alias_cannot_nest_with_a_linked_folder(tmp_path):
+    course = tmp_path / "Course"
+    (course / "Labs").mkdir(parents=True)
+    (tmp_path / "alias").symlink_to(course)
+    w = World(tmp_path)
+    await w.link("os", course / "Labs")
+    with pytest.raises(SourceNested, match="contains source Labs"):
+        await w.link("os", tmp_path / "alias")
+
+
+async def test_the_groundly_home_never_overlaps_a_linked_folder(tmp_path):
+    w = World(tmp_path)
+    inside = tmp_path / "home" / "notes"
+    inside.mkdir(parents=True)
+    for folder in (tmp_path, tmp_path / "home", inside):
+        with pytest.raises(FolderOverlapsHome, match="Groundly's own folder"):
+            await w.link("os", folder)
+    assert w.registry.manifest("os") is None
+
+
+async def test_a_missing_folder_is_named(tmp_path):
+    with pytest.raises(FolderNotFound, match=re.escape(f"no folder at {tmp_path / 'none'}")):
+        await World(tmp_path).link("os", tmp_path / "none")
+
+
+async def test_two_sources_with_a_readme_each_are_both_indexed(tmp_path):
+    w = World(tmp_path)
+    for lab in ("lab1", "lab2"):
+        (tmp_path / lab).mkdir()
+        (tmp_path / lab / "README.md").write_text(lab)
+        await w.link("os", tmp_path / lab)
+    result = await w.index("os")
+    assert [(f.source, f.relative_path, f.status) for f in result.files] == [
+        ("lab1", "README.md", "indexed"),
+        ("lab2", "README.md", "indexed"),
+    ]
+    assert set(w.store.rows["os"]) == {("lab1", "README.md"), ("lab2", "README.md")}
+
+
+async def test_leftover_phase_1_data_is_refused(tmp_path):
+    (tmp_path / "home" / "subjects" / "os").mkdir(parents=True)
+    (tmp_path / "home" / "subjects" / "os" / "subject.db").write_bytes(b"")
+    (tmp_path / "corpus").mkdir()
+    with pytest.raises(LeftoverSubjectData, match=re.escape(str(tmp_path / "home"))):
+        await World(tmp_path).link("os", tmp_path / "corpus")
+
+
+async def test_an_unknown_source_names_the_subjects_sources(tmp_path):
+    (tmp_path / "corpus").mkdir()
+    w = World(tmp_path)
+    await w.link("os", tmp_path / "corpus")
+    with pytest.raises(UnknownSource, match="no source named labs in os — its sources: corpus"):
+        await w.index("os", ("labs",))
+
+
+async def test_indexing_a_subject_without_a_manifest_names_how_to_create_it(tmp_path):
+    with pytest.raises(SubjectNotFound, match="groundly index os <folder>"):
+        await World(tmp_path).index("os")
+
+
+async def test_an_unplugged_source_is_unavailable_and_nothing_goes_missing(tmp_path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "a.md").write_text("a")
+    w = World(tmp_path)
+    await w.link_and_index("os", corpus)
+    corpus.rename(tmp_path / "unplugged")
+    result = await w.index("os")
+    assert result.unavailable_sources == ["corpus"] and result.files == []
+    assert w.store.rows["os"][("corpus", "a.md")].available is True
+
+
+async def test_symlinks_unreadable_files_and_unlisted_folders_are_reported(tmp_path):
+    corpus = tmp_path / "corpus"
+    (corpus / "locked").mkdir(parents=True)
+    (corpus / "ok.md").write_text("ok")
+    (corpus / "secret.md").write_text("s")
+    (corpus / "link.md").symlink_to(corpus / "ok.md")
+    w = World(tmp_path)
+    (corpus / "secret.md").chmod(0)
+    (corpus / "locked").chmod(0)
+    try:
+        result = await w.link_and_index("os", corpus)
+    finally:
+        (corpus / "secret.md").chmod(0o600)
+        (corpus / "locked").chmod(0o700)
+    by_path = {f.relative_path: f for f in result.files}
+    assert (by_path["link.md"].status, by_path["link.md"].error) == (
+        "skipped",
+        "symlink — not followed",
+    )
+    assert (by_path["locked"].status, by_path["locked"].error) == (
+        "failed",
+        "cannot list folder — check its permissions",
+    )
+    assert by_path["secret.md"].status == "failed"
+    assert by_path["secret.md"].error.startswith("cannot read:")
+    assert [f.relative_path for f in w.rag.requests[0].files] == ["ok.md"]
+
+
+async def _indexed_demo(tmp_path):
+    corpus = tmp_path / "corpus"
+    (corpus / "Lectures").mkdir(parents=True)
+    (corpus / "Lectures" / "01 processes.pdf").write_text("x")
+    w = World(tmp_path)
+    await w.link_and_index("demo", corpus)
+    return w, corpus
+
+
+async def _search(w):
+    return await SearchHandler(w.registry, w.store, FakeRag()).handle(Search("demo", "deadlock"))
+
+
+async def test_search_builds_the_citation_from_source_and_path(tmp_path):
+    w, _ = await _indexed_demo(tmp_path)
+    hit = (await _search(w)).hits[0]
+    assert hit.uri == "groundly://demo/corpus/Lectures/01%20processes.pdf#page=3"
+    assert (hit.source, hit.available) == ("corpus", True)
 
 
 def test_citation_omits_the_fragment_without_a_page():
-    assert citation_uri("demo", "Labs/README.md", None) == "groundly://demo/Labs/README.md"
+    assert (
+        citation_uri("demo", "corpus", "Labs/README.md", None)
+        == "groundly://demo/corpus/Labs/README.md"
+    )
+
+
+async def test_hits_from_a_missing_file_are_unavailable(tmp_path):
+    w, corpus = await _indexed_demo(tmp_path)
+    (corpus / "Lectures" / "01 processes.pdf").unlink()
+    await w.index("demo")
+    assert (await _search(w)).hits[0].available is False
+
+
+async def test_hits_from_an_unplugged_source_are_unavailable(tmp_path):
+    w, corpus = await _indexed_demo(tmp_path)
+    shutil.rmtree(corpus)
+    assert (await _search(w)).hits[0].available is False
+
+
+async def test_hits_from_an_unlisted_source_are_unavailable(tmp_path):
+    w, _ = await _indexed_demo(tmp_path)
+    (tmp_path / "home" / "subjects" / "demo" / "sources.toml").write_text("")
+    assert (await _search(w)).hits[0].available is False
 
 
 @pytest.mark.parametrize("name", ["../x", "a/b", "", "-x", "x\n"])
-async def test_bad_subject_names_are_refused_before_any_io(name):
+async def test_bad_subject_names_are_refused_before_any_io(name, tmp_path):
+    w = World(tmp_path)
     with pytest.raises(InvalidSubjectName):
-        await SearchHandler(InMemorySubjectStore(), FakeRag()).handle(Search(name, "q"))
+        await SearchHandler(w.registry, w.store, FakeRag()).handle(Search(name, "q"))
+    with pytest.raises(InvalidSubjectName):
+        await w.link(name, tmp_path)
+    assert not (tmp_path / "home").exists()
 
 
-async def test_search_of_an_unknown_subject_names_how_to_create_it():
+async def test_search_of_an_unknown_subject_names_how_to_create_it(tmp_path):
+    w = World(tmp_path)
     with pytest.raises(SubjectNotFound, match="index it first: groundly index demo <folder>"):
-        await SearchHandler(InMemorySubjectStore(), FakeRag()).handle(Search("demo", "q"))
+        await SearchHandler(w.registry, w.store, FakeRag()).handle(Search("demo", "q"))
+
+
+async def test_a_lost_index_is_rebuilt_by_an_ordinary_reindex(tmp_path):
+    corpus = _two_files(tmp_path)
+    w = World(tmp_path)
+    await w.link_and_index("os", corpus)
+    assert _statuses(await w.index("os")) == {"a.md": "unchanged", "b.md": "unchanged"}
+    w.rag.held.clear()  # index.db deleted, or rebuilt for another embedding model
+    assert _statuses(await w.index("os")) == {"a.md": "indexed", "b.md": "indexed"}
+    assert [f.relative_path for f in w.rag.requests[-1].files] == ["a.md", "b.md"]
+
+
+async def test_only_the_files_the_index_lacks_are_sent_again(tmp_path):
+    corpus = _two_files(tmp_path)
+    w = World(tmp_path)
+    await w.link_and_index("os", corpus)
+    w.rag.held[("corpus", "b.md")] = "0" * 64  # the index holds another revision of b.md
+    assert _statuses(await w.index("os")) == {"a.md": "unchanged", "b.md": "indexed"}
+
+
+async def test_an_outcome_at_another_revision_than_sent_is_refused(tmp_path):
+    rag = FakeRag(events=[_indexed("a.md", "0" * 64), RagIndexDone(done=True, cancelled=False)])
+    with pytest.raises(RagFailed, match="corpus/a.md at another revision"):
+        await World(tmp_path, rag).link_and_index("os", _two_files(tmp_path))
+
+
+async def test_a_passage_from_an_earlier_revision_is_marked_stale(tmp_path):
+    w, _ = await _indexed_demo(tmp_path)
+    hit = (
+        await SearchHandler(w.registry, w.store, FakeRag(hit_sha="0" * 64)).handle(
+            Search("demo", "deadlock")
+        )
+    ).hits[0]
+    assert (hit.available, hit.stale) == (True, True)
+    assert (await _search(w)).hits[0].stale is False
+
+
+async def test_a_passage_of_a_file_core_does_not_know_is_never_returned(tmp_path, caplog):
+    w = World(tmp_path)
+    corpus = tmp_path / "corpus"
+    (corpus / "Lectures").mkdir(parents=True)
+    (corpus / "Lectures" / "other.pdf").write_text("x")
+    await w.link_and_index("demo", corpus)
+    assert (await _search(w)).hits == []
+    assert "unknown file" in caplog.text
+
+
+async def test_a_rebuilt_index_brings_back_the_sources_that_were_not_chosen(tmp_path):
+    w = World(tmp_path)
+    await w.link_and_index("os", _two_files(tmp_path))
+    labs = tmp_path / "labs"
+    labs.mkdir()
+    (labs / "l.md").write_text("lab")
+    w.rag.held.clear()  # the index was rebuilt: every source's chunks are gone
+    await w.link_and_index("os", labs)
+    sent = {(f.source, f.relative_path) for f in w.rag.requests[-1].files}
+    assert sent == {("labs", "l.md"), ("corpus", "a.md"), ("corpus", "b.md")}

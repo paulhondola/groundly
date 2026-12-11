@@ -1,23 +1,127 @@
 """Core's HTTP API. Every route dispatches one message through the mediator."""
 
+from dataclasses import asdict
 from typing import Annotated
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter, FastAPI, Query, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from groundly_contracts.api import IndexBody, IndexResult, SearchResult, Status
+from groundly_contracts.api import (
+    Empty,
+    IndexBody,
+    JobDetail,
+    JobInfo,
+    JobList,
+    Removed,
+    SearchResult,
+    Status,
+    SubjectInfo,
+    SubjectList,
+    SubjectOutline,
+    TitleBody,
+)
 from mediary import Mediator
 
-from groundly_server.modules.indexing import IndexMaterials
-from groundly_server.modules.retrieval import GetStatus, RagFailed, RagUnavailable, Search
-from groundly_server.modules.subjects import InvalidSubjectName, StoreTooNew, SubjectNotFound
+from groundly_server.modules.indexing import UnknownSource
+from groundly_server.modules.jobs import (
+    CancelJob,
+    CoreStopping,
+    EnqueueIndex,
+    GetJob,
+    Job,
+    JobNotFound,
+    ListJobs,
+    NotRetryable,
+    RetryJob,
+    RetryRefused,
+)
+from groundly_server.modules.retrieval import (
+    GetStatus,
+    IndexNotBuilt,
+    RagFailed,
+    RagUnavailable,
+    Search,
+)
+from groundly_server.modules.subjects import (
+    FolderNotAbsolute,
+    FolderNotFound,
+    FolderOverlapsHome,
+    InvalidSourceName,
+    InvalidSubjectName,
+    LeftoverSubjectData,
+    ListSubjects,
+    NotAFolder,
+    Outline,
+    RemoveSubject,
+    SetTitle,
+    SourceNameTaken,
+    SourceNested,
+    SourcesFileInvalid,
+    StoreTooNew,
+    SubjectBeingIndexed,
+    SubjectBusy,
+    SubjectNotFound,
+)
 
 router = APIRouter(prefix="/api", route_class=DishkaRoute)
 
 
-@router.post("/subjects/{subject}/index")
-async def index(subject: str, body: IndexBody, mediator: FromDishka[Mediator]) -> IndexResult:
-    return await mediator.send(IndexMaterials(subject, body.path))
+@router.get("/subjects")
+async def subjects(mediator: FromDishka[Mediator]) -> SubjectList:
+    return await mediator.send(ListSubjects())
+
+
+@router.post("/subjects/{subject}/title")
+async def title(subject: str, body: TitleBody, mediator: FromDishka[Mediator]) -> SubjectInfo:
+    return await mediator.send(SetTitle(subject, body.title))
+
+
+@router.post("/subjects/{subject}/remove")
+async def remove(subject: str, _body: Empty, mediator: FromDishka[Mediator]) -> Removed:
+    """Delete the subject's index and Groundly's data for it; linked folders are not touched."""
+    return await mediator.send(RemoveSubject(subject))
+
+
+@router.get("/subjects/{subject}/outline")
+async def outline(subject: str, mediator: FromDishka[Mediator]) -> SubjectOutline:
+    return await mediator.send(Outline(subject))
+
+
+def _job_info(job: Job, linked: str | None = None) -> JobInfo:
+    return JobInfo.model_validate({**asdict(job), "linked": linked})
+
+
+@router.post("/subjects/{subject}/index", status_code=202)
+async def index(subject: str, body: IndexBody, mediator: FromDishka[Mediator]) -> JobInfo:
+    """Queue indexing; the work runs in the job, never in the request. With a path: link the
+    folder if it is new, then index that source only. Without: re-index every source."""
+    if body.path is None and body.name is not None:
+        raise HTTPException(422, "a source name needs its folder — pass the folder to link")
+    queued = await mediator.send(EnqueueIndex(subject, folder=body.path, name=body.name))
+    return _job_info(queued.job, queued.linked)
+
+
+@router.get("/jobs")
+async def jobs(mediator: FromDishka[Mediator]) -> JobList:
+    return JobList(jobs=[_job_info(j) for j in await mediator.send(ListJobs())])
+
+
+@router.get("/jobs/{job_id}")
+async def job(job_id: int, mediator: FromDishka[Mediator]) -> JobDetail:
+    found, items = await mediator.send(GetJob(job_id))
+    return JobDetail.model_validate({**asdict(found), "items": items})
+
+
+@router.post("/jobs/{job_id}/cancel")
+async def cancel(job_id: int, _body: Empty, mediator: FromDishka[Mediator]) -> JobInfo:
+    """A queued job is cancelled at once; a running one stops after its current file."""
+    return _job_info(await mediator.send(CancelJob(job_id)))
+
+
+@router.post("/jobs/{job_id}/retry")
+async def retry(job_id: int, _body: Empty, mediator: FromDishka[Mediator]) -> JobInfo:
+    """A new job, linked to this failed, interrupted or cancelled one, that scans again."""
+    return _job_info(await mediator.send(RetryJob(job_id)))
 
 
 @router.get("/subjects/{subject}/search")
@@ -48,9 +152,25 @@ async def no_such_route(rest: str) -> JSONResponse:
 
 _STATUS: dict[type[Exception], int] = {
     InvalidSubjectName: 422,
+    InvalidSourceName: 422,
+    SourceNameTaken: 422,
+    SourceNested: 422,
+    NotAFolder: 422,
+    FolderNotAbsolute: 422,
+    FolderOverlapsHome: 422,
+    LeftoverSubjectData: 409,
+    SubjectBeingIndexed: 409,
+    SubjectBusy: 409,
+    IndexNotBuilt: 409,
+    NotRetryable: 409,
+    RetryRefused: 409,
+    SourcesFileInvalid: 409,
     SubjectNotFound: 404,
-    FileNotFoundError: 404,
+    UnknownSource: 404,
+    JobNotFound: 404,
+    FolderNotFound: 404,
     RagUnavailable: 503,
+    CoreStopping: 503,
     RagFailed: 502,
     StoreTooNew: 409,
 }

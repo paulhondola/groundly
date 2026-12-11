@@ -1,6 +1,33 @@
 {
   "components": {
     "schemas": {
+      "BrokenSubject": {
+        "additionalProperties": false,
+        "description": "A subject whose manifest.json or sources.toml cannot be read; `error` names the fault.",
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "error"
+        ],
+        "title": "BrokenSubject",
+        "type": "object"
+      },
+      "Empty": {
+        "additionalProperties": false,
+        "description": "The JSON body of a write route that takes no parameters.",
+        "properties": {},
+        "title": "Empty",
+        "type": "object"
+      },
       "FileOutcome": {
         "additionalProperties": false,
         "properties": {
@@ -34,17 +61,25 @@
             "title": "Relative Path",
             "type": "string"
           },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
           "status": {
             "enum": [
               "indexed",
               "failed",
-              "skipped"
+              "skipped",
+              "unchanged",
+              "missing",
+              "returned"
             ],
             "title": "Status",
             "type": "string"
           }
         },
         "required": [
+          "source",
           "relative_path",
           "status",
           "pages",
@@ -69,43 +104,432 @@
       },
       "IndexBody": {
         "additionalProperties": false,
+        "description": "With a path, link that folder (if new) and index it; without, re-index every source.",
         "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
           "path": {
-            "title": "Path",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
           }
         },
-        "required": [
-          "path"
-        ],
         "title": "IndexBody",
         "type": "object"
       },
-      "IndexResult": {
+      "JobDetail": {
         "additionalProperties": false,
+        "description": "The job with its per-file outcomes in the order recorded.",
         "properties": {
-          "files": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "items": {
             "items": {
               "$ref": "#/components/schemas/FileOutcome"
             },
-            "title": "Files",
+            "title": "Items",
             "type": "array"
           },
+          "kind": {
+            "const": "index",
+            "title": "Kind",
+            "type": "string"
+          },
+          "linked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "retry_of": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry Of"
+          },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sources"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "interrupted",
+              "cancelling",
+              "cancelled"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "unavailable_sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The sources whose folder the run could not reach, as it found them; None until the job finishes.",
+            "title": "Unavailable Sources"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "subject",
+          "sources",
+          "state",
+          "created_at",
+          "started_at",
+          "finished_at",
+          "retry_of",
+          "error",
+          "reason",
+          "items"
+        ],
+        "title": "JobDetail",
+        "type": "object"
+      },
+      "JobInfo": {
+        "additionalProperties": false,
+        "description": "`sources` None means every source of the subject. `linked` names the source the index\nrequest created, on that request's answer only.",
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "index",
+            "title": "Kind",
+            "type": "string"
+          },
+          "linked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "retry_of": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry Of"
+          },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sources"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "interrupted",
+              "cancelling",
+              "cancelled"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "unavailable_sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The sources whose folder the run could not reach, as it found them; None until the job finishes.",
+            "title": "Unavailable Sources"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "subject",
+          "sources",
+          "state",
+          "created_at",
+          "started_at",
+          "finished_at",
+          "retry_of",
+          "error",
+          "reason"
+        ],
+        "title": "JobInfo",
+        "type": "object"
+      },
+      "JobList": {
+        "additionalProperties": false,
+        "description": "Newest first.",
+        "properties": {
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/JobInfo"
+            },
+            "title": "Jobs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "jobs"
+        ],
+        "title": "JobList",
+        "type": "object"
+      },
+      "OutlineNode": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "children": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/OutlineNode"
+            },
+            "title": "Children",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "source",
+              "folder",
+              "file"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pages"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "available"
+        ],
+        "title": "OutlineNode",
+        "type": "object"
+      },
+      "Removed": {
+        "additionalProperties": false,
+        "properties": {
           "subject": {
             "title": "Subject",
             "type": "string"
           }
         },
         "required": [
-          "subject",
-          "files"
+          "subject"
         ],
-        "title": "IndexResult",
+        "title": "Removed",
         "type": "object"
       },
       "SearchHit": {
         "additionalProperties": false,
         "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
           "heading_path": {
             "anyOf": [
               {
@@ -136,6 +560,15 @@
             "title": "Score",
             "type": "number"
           },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "stale": {
+            "description": "The passage comes from an earlier revision of the file than the one on disk: the file changed and could not be indexed again yet.",
+            "title": "Stale",
+            "type": "boolean"
+          },
           "text": {
             "title": "Text",
             "type": "string"
@@ -147,11 +580,14 @@
         },
         "required": [
           "uri",
+          "source",
           "relative_path",
           "page",
           "heading_path",
           "text",
-          "score"
+          "score",
+          "available",
+          "stale"
         ],
         "title": "SearchHit",
         "type": "object"
@@ -183,6 +619,25 @@
         "title": "SearchResult",
         "type": "object"
       },
+      "SourceInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "available"
+        ],
+        "title": "SourceInfo",
+        "type": "object"
+      },
       "Status": {
         "additionalProperties": false,
         "properties": {
@@ -204,6 +659,121 @@
           "rag"
         ],
         "title": "Status",
+        "type": "object"
+      },
+      "SubjectInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "materials": {
+            "title": "Materials",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceInfo"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "materials",
+          "sources"
+        ],
+        "title": "SubjectInfo",
+        "type": "object"
+      },
+      "SubjectList": {
+        "additionalProperties": false,
+        "properties": {
+          "broken": {
+            "items": {
+              "$ref": "#/components/schemas/BrokenSubject"
+            },
+            "title": "Broken",
+            "type": "array"
+          },
+          "subjects": {
+            "items": {
+              "$ref": "#/components/schemas/SubjectInfo"
+            },
+            "title": "Subjects",
+            "type": "array"
+          }
+        },
+        "required": [
+          "subjects",
+          "broken"
+        ],
+        "title": "SubjectList",
+        "type": "object"
+      },
+      "SubjectOutline": {
+        "additionalProperties": false,
+        "properties": {
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/OutlineNode"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "subject",
+          "title",
+          "sources"
+        ],
+        "title": "SubjectOutline",
+        "type": "object"
+      },
+      "TitleBody": {
+        "additionalProperties": false,
+        "description": "A subject's title is a label shown beside its name, never accepted in its place.",
+        "properties": {
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "TitleBody",
         "type": "object"
       },
       "ValidationError": {
@@ -254,6 +824,163 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/jobs": {
+      "get": {
+        "operationId": "jobs_api_jobs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Jobs"
+      }
+    },
+    "/api/jobs/{job_id}": {
+      "get": {
+        "operationId": "job_api_jobs__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Job"
+      }
+    },
+    "/api/jobs/{job_id}/cancel": {
+      "post": {
+        "description": "A queued job is cancelled at once; a running one stops after its current file.",
+        "operationId": "cancel_api_jobs__job_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel"
+      }
+    },
+    "/api/jobs/{job_id}/retry": {
+      "post": {
+        "description": "A new job, linked to this failed, interrupted or cancelled one, that scans again.",
+        "operationId": "retry_api_jobs__job_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry"
+      }
+    },
     "/api/status": {
       "get": {
         "operationId": "status_api_status_get",
@@ -272,8 +999,27 @@
         "summary": "Status"
       }
     },
+    "/api/subjects": {
+      "get": {
+        "operationId": "subjects_api_subjects_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubjectList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Subjects"
+      }
+    },
     "/api/subjects/{subject}/index": {
       "post": {
+        "description": "Queue indexing; the work runs in the job, never in the request. With a path: link the\nfolder if it is new, then index that source only. Without: re-index every source.",
         "operationId": "index_api_subjects__subject__index_post",
         "parameters": [
           {
@@ -297,11 +1043,11 @@
           "required": true
         },
         "responses": {
-          "200": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/IndexResult"
+                  "$ref": "#/components/schemas/JobInfo"
                 }
               }
             },
@@ -319,6 +1065,95 @@
           }
         },
         "summary": "Index"
+      }
+    },
+    "/api/subjects/{subject}/outline": {
+      "get": {
+        "operationId": "outline_api_subjects__subject__outline_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subject",
+            "required": true,
+            "schema": {
+              "title": "Subject",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubjectOutline"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Outline"
+      }
+    },
+    "/api/subjects/{subject}/remove": {
+      "post": {
+        "description": "Delete the subject's index and Groundly's data for it; linked folders are not touched.",
+        "operationId": "remove_api_subjects__subject__remove_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subject",
+            "required": true,
+            "schema": {
+              "title": "Subject",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Removed"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove"
       }
     },
     "/api/subjects/{subject}/search": {
@@ -379,6 +1214,55 @@
           }
         },
         "summary": "Search"
+      }
+    },
+    "/api/subjects/{subject}/title": {
+      "post": {
+        "operationId": "title_api_subjects__subject__title_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subject",
+            "required": true,
+            "schema": {
+              "title": "Subject",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TitleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubjectInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Title"
       }
     }
   }

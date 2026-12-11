@@ -1,16 +1,73 @@
+from contextlib import AbstractAsyncContextManager
+from pathlib import Path
 from typing import Protocol
 
-from groundly_server.modules.subjects.domain import Material
+from groundly_server.modules.subjects.domain import (
+    Manifest,
+    Material,
+    Source,
+    SourcesFileInvalid,
+)
 
 
 class SubjectStore(Protocol):
-    def exists(self, subject: str) -> bool: ...
-
-    async def sources(self, subject: str) -> dict[str, str | None]:
-        """Each recorded material's source path by relative path; empty for a new subject."""
+    async def materials(self, subject: str) -> list[Material]:
+        """Every recorded material; empty for a subject with no subject.db."""
         ...
 
-    async def save_materials(self, subject: str, materials: list[Material]) -> None:
-        """Create the subject on first use; upsert materials by relative path, in one unit of
-        work."""
+    async def save(self, subject: str, materials: list[Material]) -> None:
+        """Create the db on first use; upsert on (source, relative_path), in one unit of work."""
+        ...
+
+    async def set_available(
+        self, subject: str, keys: list[tuple[str, str]], available: bool
+    ) -> None:
+        """Flip availability of (source, relative_path) rows; outcomes stay untouched."""
+        ...
+
+
+class SubjectRegistry(Protocol):
+    """Which subjects exist and which folders they link; files under the Groundly home."""
+
+    home: Path
+
+    def manifest(self, subject: str) -> Manifest | None:
+        """None when the subject does not exist; raises SourcesFileInvalid when its
+        manifest.json cannot be read."""
+        ...
+
+    def write_manifest(self, manifest: Manifest) -> None: ...
+
+    def manifests(self) -> list[Manifest | SourcesFileInvalid]:
+        """Sorted by name; a subject whose files are broken comes back as its error."""
+        ...
+
+    def sources(self, subject: str) -> list[Source]:
+        """Raises SourcesFileInvalid naming the bad entry."""
+        ...
+
+    def write_sources(self, subject: str, sources: list[Source]) -> None: ...
+
+    def leftover(self, subject: str) -> Path | None:
+        """The subject's folder when it exists but holds no manifest."""
+        ...
+
+    def remove(self, subject: str) -> None: ...
+
+
+class RagAdmin(Protocol):
+    async def drop(self, subject: str) -> None:
+        """Delete the subject's representations; raises SubjectBeingIndexed while it indexes."""
+        ...
+
+
+class ActiveJobs(Protocol):
+    def active(self, subject: str) -> tuple[int, str] | None:
+        """The subject's queued, running or cancelling job as (id, state); None when it has
+        none."""
+        ...
+
+    def admission(self, subject: str) -> AbstractAsyncContextManager[object]:
+        """Held while a job for the subject is admitted (linked, queued or retried) and while
+        the subject is removed, so the two never interleave."""
         ...

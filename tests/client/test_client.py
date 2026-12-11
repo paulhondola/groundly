@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import pytest
 from groundly_client import Client, GroundlyError, NotRunning
@@ -18,3 +20,101 @@ def test_a_slow_server_is_named_slow_not_missing():
     with pytest.raises(GroundlyError, match="did not answer within 60 s") as info:
         client.status()
     assert not isinstance(info.value, NotRunning)
+
+
+JOB = {
+    "id": 3,
+    "kind": "index",
+    "subject": "os",
+    "sources": ["labs"],
+    "state": "queued",
+    "created_at": "t",
+    "started_at": None,
+    "finished_at": None,
+    "retry_of": None,
+    "error": None,
+    "reason": None,
+}
+
+
+def test_index_sends_the_resolved_folder_and_name_and_takes_202_as_success(tmp_path):
+    sent = []
+
+    def answer(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(202, json={**JOB, "linked": "labs"})
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
+    (tmp_path / "corpus").mkdir()
+    job = client.index("os", tmp_path / "corpus" / ".." / "corpus", name="labs")
+    assert (job.id, job.state, job.linked) == (3, "queued", "labs")
+    client.index("os")
+    assert sent == [
+        {"path": str((tmp_path / "corpus").resolve()), "name": "labs"},
+        {"path": None, "name": None},
+    ]
+
+
+def test_job_calls_use_their_routes():
+    sent = []
+    replies = {
+        "/api/jobs": {"jobs": [JOB]},
+        "/api/jobs/3": {**JOB, "items": []},
+        "/api/jobs/3/cancel": {**JOB, "state": "cancelled"},
+        "/api/jobs/3/retry": {**JOB, "id": 4, "retry_of": 3},
+    }
+
+    def answer(request):
+        body = json.loads(request.content) if request.content else None
+        sent.append((request.method, request.url.path, body))
+        return httpx.Response(200, json=replies[request.url.path])
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
+    assert [j.id for j in client.jobs().jobs] == [3]
+    assert client.job(3).items == []
+    assert client.cancel_job(3).state == "cancelled"
+    assert client.retry_job(3).retry_of == 3
+    assert sent == [
+        ("GET", "/api/jobs", None),
+        ("GET", "/api/jobs/3", None),
+        ("POST", "/api/jobs/3/cancel", {}),
+        ("POST", "/api/jobs/3/retry", {}),
+    ]
+
+
+def test_subject_calls_use_their_routes():
+    sent = []
+    info = {"name": "os", "title": "OS", "materials": 0, "sources": []}
+    replies = {
+        "/api/subjects": {"subjects": [info], "broken": []},
+        "/api/subjects/os/title": info,
+        "/api/subjects/os/remove": {"subject": "os"},
+        "/api/subjects/os/outline": {"subject": "os", "title": "OS", "sources": []},
+    }
+
+    def answer(request):
+        body = json.loads(request.content) if request.content else None
+        sent.append((request.method, request.url.path, body))
+        return httpx.Response(200, json=replies[request.url.path])
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
+    assert client.subjects().subjects[0].title == "OS"
+    assert client.title("os", "OS").name == "os"
+    assert client.remove("os").subject == "os"
+    assert client.outline("os").subject == "os"
+    assert sent == [
+        ("GET", "/api/subjects", None),
+        ("POST", "/api/subjects/os/title", {"title": "OS"}),
+        ("POST", "/api/subjects/os/remove", {}),
+        ("GET", "/api/subjects/os/outline", None),
+    ]
+
+
+@pytest.mark.parametrize(("title", "cause"), [("  ", "empty"), ("x" * 201, "over 200")])
+def test_a_title_the_server_would_refuse_is_named_before_sending(title, cause):
+    def answer(request):
+        raise AssertionError("nothing is sent")
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
+    with pytest.raises(GroundlyError, match=f"the title is {cause}"):
+        client.title("os", title)

@@ -1,4 +1,9 @@
-from groundly_server.modules.indexing.application import IndexMaterials, IndexMaterialsHandler
-from groundly_server.modules.indexing.ports import RagIndexer
+from groundly_server.modules.indexing.application import (
+    IndexRun,
+)
+from groundly_server.modules.indexing.domain import UnknownSource
 
-__all__ = ["IndexMaterials", "IndexMaterialsHandler", "RagIndexer"]
+__all__ = [
+    "IndexRun",
+    "UnknownSource",
+]

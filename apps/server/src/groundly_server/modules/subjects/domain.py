@@ -1,7 +1,9 @@
 """Subjects and their materials. A subject's name is its ID: strict, used in paths and URIs."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
 
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
@@ -25,6 +27,18 @@ class StoreTooNew(RuntimeError):
         )
 
 
+class SubjectBeingIndexed(RuntimeError):
+    def __init__(self, name: str) -> None:
+        super().__init__(f"subject {name} is being indexed")
+
+
+class SubjectBusy(RuntimeError):
+    def __init__(self, subject: str, job_id: int, state: str) -> None:
+        super().__init__(
+            f"{subject} has job {job_id} {state} — wait for it or run `groundly jobs cancel {job_id}`"
+        )
+
+
 class SubjectName:
     @staticmethod
     def parse(raw: str) -> str:
@@ -35,12 +49,166 @@ class SubjectName:
 
 @dataclass
 class Material:
+    source: str
     relative_path: str
     sha256: str
-    status: str
+    size: int
+    mtime_ns: int
+    status: Literal["indexed", "failed", "skipped"]
+    available: bool
     pages: int | None
     chunks: int
     error: str | None
     indexed_at: str
-    source_path: str | None = None
     id: int | None = None
+
+
+class InvalidSourceName(ValueError):
+    def __init__(self, name: str) -> None:
+        super().__init__(f"invalid source name {name!r}: use letters, digits, - and _")
+
+
+class SourceNameTaken(ValueError):
+    def __init__(self, subject: str, name: str) -> None:
+        super().__init__(f"source name {name} is taken in {subject} — pass --name <other>")
+
+
+class SourceNested(ValueError):
+    def __init__(self, folder: Path, other: "Source", *, inside: bool) -> None:
+        relation = "inside" if inside else "contains"
+        super().__init__(f"{folder} {relation} source {other.name} ({other.path})")
+
+
+class FolderNotAbsolute(ValueError):
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"{path} is not an absolute path — pass the folder's full path")
+
+
+class FolderNotFound(LookupError):
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"no folder at {path} — check the path")
+
+
+class FolderOverlapsHome(ValueError):
+    def __init__(self, path: Path, home: Path) -> None:
+        super().__init__(
+            f"{path} overlaps Groundly's own folder {home} — link a course folder outside it"
+        )
+
+
+class NotAFolder(ValueError):
+    def __init__(self, path: Path, subject: str) -> None:
+        super().__init__(
+            f"{path} is a file — link its folder: groundly index {subject} {path.parent}"
+        )
+
+
+class LeftoverSubjectData(RuntimeError):
+    def __init__(self, folder: Path) -> None:
+        super().__init__(
+            f"{folder} holds data from an earlier development build of Groundly — "
+            "remove that folder first"
+        )
+
+
+class SourcesFileInvalid(ValueError):
+    def __init__(self, path: Path, entry: str, fault: str) -> None:
+        super().__init__(f"{path}: {entry}: {fault}")
+        self.path, self.entry, self.fault = path, entry, fault
+
+
+class SourceName:
+    @staticmethod
+    def parse(raw: str) -> str:
+        if not _NAME.fullmatch(raw):
+            raise InvalidSourceName(raw)
+        return raw
+
+    @staticmethod
+    def derive(folder: Path) -> str:
+        name = re.sub(r"-{2,}", "-", re.sub(r"[^A-Za-z0-9_-]", "-", folder.name))
+        return name.strip("-_") or "source"
+
+
+@dataclass(frozen=True)
+class Source:
+    name: str
+    path: Path
+    mode: Literal["linked"] = "linked"
+
+
+@dataclass
+class Manifest:
+    name: str
+    title: str | None
+    created_at: str
+    format: int = 1
+
+
+def _identity(folder: Path) -> tuple[int, int] | None:
+    """The folder's (device, inode); None when it does not exist or cannot be read."""
+    try:
+        st = folder.stat()
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino
+
+
+def within(folder: Path, ancestor: Path) -> bool:
+    """`folder` is `ancestor` or below it, compared by file identity, so a case variant on a
+    case-insensitive disk or a symlinked alias is still caught. False when either is gone."""
+    wanted = _identity(ancestor)
+    if wanted is None:
+        return False
+    resolved = folder.resolve()
+    return any(_identity(p) == wanted for p in (resolved, *resolved.parents))
+
+
+def check_link(
+    existing: list[Source], folder: Path, name: str, subject: str = "this subject"
+) -> None:
+    """Refuse a name already used or a folder that nests with a linked one. Sources whose
+    folder no longer exists are left out of the comparison."""
+    for source in existing:
+        if within(folder, source.path):
+            raise SourceNested(folder, source, inside=True)
+        if within(source.path, folder):
+            raise SourceNested(folder, source, inside=False)
+    if any(s.name == name for s in existing):
+        raise SourceNameTaken(subject, name)
+
+
+@dataclass
+class TreeNode:
+    name: str
+    kind: Literal["source", "folder", "file"]
+    available: bool
+    pages: int | None = None
+    status: str | None = None
+    children: list["TreeNode"] = field(default_factory=list)
+
+
+def build_outline(sources: list[tuple[str, bool]], materials: list[Material]) -> list[TreeNode]:
+    """One tree per listed source, in the given order: folders before files, each by name. A
+    file is available only when its row and its source are; materials of unlisted sources are
+    left out."""
+    roots = []
+    for name, available in sources:
+        root = TreeNode(name, "source", available)
+        folders: dict[tuple[str, ...], TreeNode] = {(): root}
+        for m in materials:
+            if m.source != name:
+                continue
+            *parts, file = m.relative_path.split("/")
+            for depth in range(1, len(parts) + 1):
+                key = tuple(parts[:depth])
+                if key not in folders:
+                    folders[key] = TreeNode(key[-1], "folder", available)
+                    folders[key[:-1]].children.append(folders[key])
+            folders[tuple(parts)].children.append(
+                TreeNode(file, "file", available and m.available, m.pages, m.status)
+            )
+        for node in folders.values():
+            node.children.sort(key=lambda c: (c.kind != "folder", c.name))
+        roots.append(root)
+    return roots

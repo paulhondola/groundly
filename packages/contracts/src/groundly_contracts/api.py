@@ -1,8 +1,8 @@
 """Core's public HTTP DTOs: what the CLI, the page and the relay exchange with Core."""
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 
 class _Strict(BaseModel):
@@ -10,12 +10,16 @@ class _Strict(BaseModel):
 
 
 class IndexBody(_Strict):
-    path: str
+    """With a path, link that folder (if new) and index it; without, re-index every source."""
+
+    path: str | None = None
+    name: str | None = None
 
 
 class FileOutcome(_Strict):
+    source: str
     relative_path: str
-    status: Literal["indexed", "failed", "skipped"]
+    status: Literal["indexed", "failed", "skipped", "unchanged", "missing", "returned"]
     pages: int | None
     chunks: int
     error: str | None
@@ -23,16 +27,65 @@ class FileOutcome(_Strict):
 
 class IndexResult(_Strict):
     subject: str
+    linked: str | None
     files: list[FileOutcome]
+    unavailable_sources: list[str]
+
+
+# Mirrors Core's job states; contracts never import Core.
+JobState = Literal[
+    "queued", "running", "succeeded", "failed", "interrupted", "cancelling", "cancelled"
+]
+
+
+class JobInfo(_Strict):
+    """`sources` None means every source of the subject. `linked` names the source the index
+    request created, on that request's answer only."""
+
+    id: int
+    kind: Literal["index"]
+    subject: str
+    sources: list[str] | None
+    state: JobState
+    created_at: str
+    started_at: str | None
+    finished_at: str | None
+    retry_of: int | None
+    error: str | None
+    reason: str | None
+    unavailable_sources: list[str] | None = Field(
+        default=None,
+        description="The sources whose folder the run could not reach, as it found them; "
+        "None until the job finishes.",
+    )
+    linked: str | None = None
+
+
+class JobDetail(JobInfo):
+    """The job with its per-file outcomes in the order recorded."""
+
+    items: list[FileOutcome]
+
+
+class JobList(_Strict):
+    """Newest first."""
+
+    jobs: list[JobInfo]
 
 
 class SearchHit(_Strict):
     uri: str
+    source: str
     relative_path: str
     page: int | None
     heading_path: str | None
     text: str
     score: float
+    available: bool
+    stale: bool = Field(
+        description="The passage comes from an earlier revision of the file than the one on "
+        "disk: the file changed and could not be indexed again yet."
+    )
 
 
 class SearchResult(_Strict):
@@ -44,3 +97,56 @@ class SearchResult(_Strict):
 class Status(_Strict):
     version: str
     rag: Literal["ready", "down"]
+
+
+class SourceInfo(_Strict):
+    name: str
+    available: bool
+
+
+class SubjectInfo(_Strict):
+    name: str
+    title: str | None
+    materials: int
+    sources: list[SourceInfo]
+
+
+class BrokenSubject(_Strict):
+    """A subject whose manifest.json or sources.toml cannot be read; `error` names the fault."""
+
+    name: str
+    error: str
+
+
+class SubjectList(_Strict):
+    subjects: list[SubjectInfo]
+    broken: list[BrokenSubject]
+
+
+class TitleBody(_Strict):
+    """A subject's title is a label shown beside its name, never accepted in its place."""
+
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class Empty(_Strict):
+    """The JSON body of a write route that takes no parameters."""
+
+
+class Removed(_Strict):
+    subject: str
+
+
+class OutlineNode(_Strict):
+    name: str
+    kind: Literal["source", "folder", "file"]
+    available: bool
+    pages: int | None = None
+    status: str | None = None
+    children: list["OutlineNode"] = []
+
+
+class SubjectOutline(_Strict):
+    subject: str
+    title: str | None
+    sources: list[OutlineNode]

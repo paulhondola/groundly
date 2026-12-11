@@ -1,14 +1,37 @@
 """`python -m groundly_mcp`: the stdio relay, pointed at whichever server start.json names at each request."""
 
+import httpx2
 from fastmcp.client.transports import StreamableHttpTransport
 from groundly_contracts.runtime import read_start
 
 from groundly_mcp import build_relay
 
+# MCP's own defaults: a response stream may stay open for minutes.
+_TIMEOUT = httpx2.Timeout(30, read=300)
+
+
+def loopback_client(
+    headers: dict[str, str] | None = None,
+    timeout: httpx2.Timeout | None = None,
+    auth: httpx2.Auth | None = None,
+    follow_redirects: bool = True,
+) -> httpx2.AsyncClient:
+    """MCP's default client, except that a proxy from the environment never sees the traffic
+    to Core on loopback."""
+    return httpx2.AsyncClient(
+        headers=headers,
+        timeout=timeout or _TIMEOUT,
+        auth=auth,
+        follow_redirects=follow_redirects,
+        trust_env=False,
+    )
+
 
 def _target() -> StreamableHttpTransport | None:
     info = read_start()
-    return StreamableHttpTransport(f"{info.url}/mcp") if info is not None else None
+    if info is None:
+        return None
+    return StreamableHttpTransport(f"{info.url}/mcp", httpx_client_factory=loopback_client)
 
 
 def main() -> None:

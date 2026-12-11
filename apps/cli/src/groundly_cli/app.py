@@ -5,11 +5,13 @@ import signal
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Annotated
 
 import typer
 from groundly_client import Client, GroundlyError, NotRunning
+from groundly_contracts.api import FileOutcome, JobInfo
 from groundly_contracts.runtime import home, read_start, start_path
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
@@ -88,20 +90,129 @@ def stop() -> None:
     typer.echo("Groundly stopped")
 
 
-@app.command()
-def index(subject: str, path: Path) -> None:
-    """Index a file or folder into SUBJECT."""
+POLL_SECONDS = 0.5
+_FINISHED = ("succeeded", "failed", "interrupted", "cancelled")
+
+
+def _print_outcome(f: FileOutcome, verbose: bool) -> None:
+    path = f"{f.source}/{f.relative_path}"
+    if f.status == "unchanged" and not verbose:
+        return
+    if f.status == "indexed":
+        pages = f"{f.pages} pages, " if f.pages is not None else ""
+        typer.echo(f"indexed  {path}  ({pages}{f.chunks} chunks)")
+    else:
+        typer.echo(f"{f.status:<8} {path}" + (f"  — {f.error}" if f.error else ""))
+
+
+def _summary(items: list[FileOutcome]) -> str:
+    count = Counter(f.status for f in items)
+    return (
+        f"{count['indexed']} indexed, {count['unchanged']} unchanged, "
+        f"{count['missing']} missing, {count['failed']} failed"
+    )
+
+
+def _cause(job: JobInfo) -> list[str]:
+    """Why a job failed or was interrupted, ready to append after a dash."""
+    cause = job.error or job.reason
+    return [f"— {cause}"] if cause else []
+
+
+def _print_unavailable(job: JobInfo) -> None:
+    for source in job.unavailable_sources or []:
+        typer.echo(
+            f"source {source} is unavailable — its folder is missing or now leads elsewhere; its files are kept"
+        )
+
+
+def _follow(client: Client, job_id: int, verbose: bool) -> None:
+    """Print each file as the job records it, then its summary and final state. Exits 0 only
+    for a job that succeeded with no failed file; Ctrl-C leaves the job running."""
+    seen = 0
     try:
-        result = Client().index(subject, path)
+        while True:
+            job = client.job(job_id)
+            for f in job.items[seen:]:
+                _print_outcome(f, verbose)
+            seen = len(job.items)
+            if job.state in _FINISHED:
+                break
+            time.sleep(POLL_SECONDS)
+    except KeyboardInterrupt:
+        typer.echo(f"still running — groundly jobs cancel {job_id}")
+        raise typer.Exit(130) from None
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
-    for f in result.files:
-        if f.status == "indexed":
-            typer.echo(f"indexed  {f.relative_path}  ({f.pages} pages, {f.chunks} chunks)")
-        else:
-            typer.echo(f"{f.status:<8} {f.relative_path}  — {f.error}")
-    if any(f.status == "failed" for f in result.files):
+    _print_unavailable(job)
+    typer.echo(_summary(job.items))
+    typer.echo(" ".join(["job", str(job_id), job.state, *_cause(job)]))
+    if job.state != "succeeded" or any(f.status == "failed" for f in job.items):
         raise typer.Exit(1)
+
+
+@app.command()
+def index(
+    subject: str,
+    folder: Annotated[Path | None, typer.Argument()] = None,
+    name: Annotated[str | None, typer.Option("--name", help="Source name for a new folder")] = None,
+    verbose: Annotated[bool, typer.Option("-v", "--verbose", help="Also list unchanged")] = False,
+) -> None:
+    """Link FOLDER to SUBJECT (if new) and index it; without FOLDER, re-index every source."""
+    client = Client()
+    try:
+        job = client.index(subject, folder, name)
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(f"job {job.id} queued")
+    if job.linked is not None and folder is not None:
+        typer.echo(f"linked {job.linked} → {folder.resolve()}")
+    _follow(client, job.id, verbose)
+
+
+jobs_app = typer.Typer(help="List, cancel and retry indexing jobs.")
+app.add_typer(jobs_app, name="jobs")
+
+
+@jobs_app.callback(invoke_without_command=True)
+def jobs(ctx: typer.Context) -> None:
+    """List the newest 20 jobs."""
+    if ctx.invoked_subcommand is not None:
+        return
+    client = Client()
+    try:
+        # ponytail: one request per listed job for its counts; add counts to JobInfo if slow.
+        for job in client.jobs().jobs[:20]:
+            items = client.job(job.id).items
+            parts = [str(job.id), job.subject, job.state, _summary(items), *_cause(job)]
+            typer.echo("  ".join(parts))
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+
+
+@jobs_app.command("cancel")
+def cancel_job(job_id: int) -> None:
+    """Cancel job JOB_ID: a queued job at once, a running one after its current file."""
+    try:
+        job = Client().cancel_job(job_id)
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(f"job {job.id} {job.state}")
+
+
+@jobs_app.command("retry")
+def retry_job(
+    job_id: int,
+    verbose: Annotated[bool, typer.Option("-v", "--verbose", help="Also list unchanged")] = False,
+) -> None:
+    """Retry a failed, interrupted or cancelled job, and follow the new one."""
+    client = Client()
+    try:
+        job = client.retry_job(job_id)
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(f"job {job.id} queued (retry of {job_id})")
+    _follow(client, job.id, verbose)
 
 
 @app.command()
@@ -112,10 +223,56 @@ def search(subject: str, query: str, k: Annotated[int, typer.Option("-k", "--k")
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
     for n, hit in enumerate(result.hits, 1):
-        typer.echo(f"{n}. {hit.uri}  ({hit.score:.3f})")
+        mark = ("" if hit.available else "  [unavailable]") + ("  [stale]" if hit.stale else "")
+        typer.echo(f"{n}. {hit.uri}  ({hit.score:.3f}){mark}")
         if hit.heading_path:
             typer.echo(f"   {hit.heading_path}")
         typer.echo(f"   {hit.text[:300]}")
+
+
+@app.command()
+def subjects() -> None:
+    """List subjects with their titles, materials and unavailable sources."""
+    try:
+        result = Client().subjects()
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    for s in result.subjects:
+        parts = [s.name, *([s.title] if s.title else []), f"{s.materials} materials"]
+        if unavailable := [src.name for src in s.sources if not src.available]:
+            parts.append(f"unavailable: {', '.join(unavailable)}")
+        typer.echo("  ".join(parts))
+    for b in result.broken:
+        typer.echo(f"{b.name}: {b.error}", err=True)
+
+
+@app.command()
+def title(subject: str, title: str) -> None:
+    """Set SUBJECT's TITLE, a label shown beside its name."""
+    try:
+        info = Client().title(subject, title)
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(f"{info.name}: {info.title}")
+
+
+@app.command()
+def remove(
+    subject: str,
+    yes: Annotated[bool, typer.Option("-y", "--yes", help="Do not ask first")] = False,
+) -> None:
+    """Remove SUBJECT: its index, questions and progress. Linked folders are not touched."""
+    if not yes:
+        typer.confirm(
+            f"Remove {subject}? Its index, questions and progress are deleted; "
+            "linked folders are not touched.",
+            abort=True,
+        )
+    try:
+        result = Client().remove(subject)
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(f"removed {result.subject}")
 
 
 @app.command()

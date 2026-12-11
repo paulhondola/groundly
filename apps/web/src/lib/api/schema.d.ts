@@ -4,6 +4,80 @@
  */
 
 export interface paths {
+  "/api/jobs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Jobs */
+    get: operations["jobs_api_jobs_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/jobs/{job_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Job */
+    get: operations["job_api_jobs__job_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/jobs/{job_id}/cancel": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Cancel
+     * @description A queued job is cancelled at once; a running one stops after its current file.
+     */
+    post: operations["cancel_api_jobs__job_id__cancel_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/jobs/{job_id}/retry": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Retry
+     * @description A new job, linked to this failed, interrupted or cancelled one, that scans again.
+     */
+    post: operations["retry_api_jobs__job_id__retry_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/status": {
     parameters: {
       query?: never;
@@ -21,6 +95,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/subjects": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Subjects */
+    get: operations["subjects_api_subjects_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/subjects/{subject}/index": {
     parameters: {
       query?: never;
@@ -30,8 +121,49 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Index */
+    /**
+     * Index
+     * @description Queue indexing; the work runs in the job, never in the request. With a path: link the
+     *     folder if it is new, then index that source only. Without: re-index every source.
+     */
     post: operations["index_api_subjects__subject__index_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/subjects/{subject}/outline": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Outline */
+    get: operations["outline_api_subjects__subject__outline_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/subjects/{subject}/remove": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Remove
+     * @description Delete the subject's index and Groundly's data for it; linked folders are not touched.
+     */
+    post: operations["remove_api_subjects__subject__remove_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -55,10 +187,42 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/subjects/{subject}/title": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Title */
+    post: operations["title_api_subjects__subject__title_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /**
+     * BrokenSubject
+     * @description A subject whose manifest.json or sources.toml cannot be read; `error` names the fault.
+     */
+    BrokenSubject: {
+      /** Error */
+      error: string;
+      /** Name */
+      name: string;
+    };
+    /**
+     * Empty
+     * @description The JSON body of a write route that takes no parameters.
+     */
+    Empty: Record<string, never>;
     /** FileOutcome */
     FileOutcome: {
       /** Chunks */
@@ -69,31 +233,166 @@ export interface components {
       pages: number | null;
       /** Relative Path */
       relative_path: string;
+      /** Source */
+      source: string;
       /**
        * Status
        * @enum {string}
        */
-      status: "indexed" | "failed" | "skipped";
+      status: "indexed" | "failed" | "skipped" | "unchanged" | "missing" | "returned";
     };
     /** HTTPValidationError */
     HTTPValidationError: {
       /** Detail */
       detail?: components["schemas"]["ValidationError"][];
     };
-    /** IndexBody */
+    /**
+     * IndexBody
+     * @description With a path, link that folder (if new) and index it; without, re-index every source.
+     */
     IndexBody: {
+      /** Name */
+      name?: string | null;
       /** Path */
-      path: string;
+      path?: string | null;
     };
-    /** IndexResult */
-    IndexResult: {
-      /** Files */
-      files: components["schemas"]["FileOutcome"][];
+    /**
+     * JobDetail
+     * @description The job with its per-file outcomes in the order recorded.
+     */
+    JobDetail: {
+      /** Created At */
+      created_at: string;
+      /** Error */
+      error: string | null;
+      /** Finished At */
+      finished_at: string | null;
+      /** Id */
+      id: number;
+      /** Items */
+      items: components["schemas"]["FileOutcome"][];
+      /**
+       * Kind
+       * @constant
+       */
+      kind: "index";
+      /** Linked */
+      linked?: string | null;
+      /** Reason */
+      reason: string | null;
+      /** Retry Of */
+      retry_of: number | null;
+      /** Sources */
+      sources: string[] | null;
+      /** Started At */
+      started_at: string | null;
+      /**
+       * State
+       * @enum {string}
+       */
+      state:
+        | "queued"
+        | "running"
+        | "succeeded"
+        | "failed"
+        | "interrupted"
+        | "cancelling"
+        | "cancelled";
+      /** Subject */
+      subject: string;
+      /**
+       * Unavailable Sources
+       * @description The sources whose folder the run could not reach, as it found them; None until the job finishes.
+       */
+      unavailable_sources?: string[] | null;
+    };
+    /**
+     * JobInfo
+     * @description `sources` None means every source of the subject. `linked` names the source the index
+     *     request created, on that request's answer only.
+     */
+    JobInfo: {
+      /** Created At */
+      created_at: string;
+      /** Error */
+      error: string | null;
+      /** Finished At */
+      finished_at: string | null;
+      /** Id */
+      id: number;
+      /**
+       * Kind
+       * @constant
+       */
+      kind: "index";
+      /** Linked */
+      linked?: string | null;
+      /** Reason */
+      reason: string | null;
+      /** Retry Of */
+      retry_of: number | null;
+      /** Sources */
+      sources: string[] | null;
+      /** Started At */
+      started_at: string | null;
+      /**
+       * State
+       * @enum {string}
+       */
+      state:
+        | "queued"
+        | "running"
+        | "succeeded"
+        | "failed"
+        | "interrupted"
+        | "cancelling"
+        | "cancelled";
+      /** Subject */
+      subject: string;
+      /**
+       * Unavailable Sources
+       * @description The sources whose folder the run could not reach, as it found them; None until the job finishes.
+       */
+      unavailable_sources?: string[] | null;
+    };
+    /**
+     * JobList
+     * @description Newest first.
+     */
+    JobList: {
+      /** Jobs */
+      jobs: components["schemas"]["JobInfo"][];
+    };
+    /** OutlineNode */
+    OutlineNode: {
+      /** Available */
+      available: boolean;
+      /**
+       * Children
+       * @default []
+       */
+      children: components["schemas"]["OutlineNode"][];
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "source" | "folder" | "file";
+      /** Name */
+      name: string;
+      /** Pages */
+      pages?: number | null;
+      /** Status */
+      status?: string | null;
+    };
+    /** Removed */
+    Removed: {
       /** Subject */
       subject: string;
     };
     /** SearchHit */
     SearchHit: {
+      /** Available */
+      available: boolean;
       /** Heading Path */
       heading_path: string | null;
       /** Page */
@@ -102,6 +401,13 @@ export interface components {
       relative_path: string;
       /** Score */
       score: number;
+      /** Source */
+      source: string;
+      /**
+       * Stale
+       * @description The passage comes from an earlier revision of the file than the one on disk: the file changed and could not be indexed again yet.
+       */
+      stale: boolean;
       /** Text */
       text: string;
       /** Uri */
@@ -116,6 +422,13 @@ export interface components {
       /** Subject */
       subject: string;
     };
+    /** SourceInfo */
+    SourceInfo: {
+      /** Available */
+      available: boolean;
+      /** Name */
+      name: string;
+    };
     /** Status */
     Status: {
       /**
@@ -125,6 +438,41 @@ export interface components {
       rag: "ready" | "down";
       /** Version */
       version: string;
+    };
+    /** SubjectInfo */
+    SubjectInfo: {
+      /** Materials */
+      materials: number;
+      /** Name */
+      name: string;
+      /** Sources */
+      sources: components["schemas"]["SourceInfo"][];
+      /** Title */
+      title: string | null;
+    };
+    /** SubjectList */
+    SubjectList: {
+      /** Broken */
+      broken: components["schemas"]["BrokenSubject"][];
+      /** Subjects */
+      subjects: components["schemas"]["SubjectInfo"][];
+    };
+    /** SubjectOutline */
+    SubjectOutline: {
+      /** Sources */
+      sources: components["schemas"]["OutlineNode"][];
+      /** Subject */
+      subject: string;
+      /** Title */
+      title: string | null;
+    };
+    /**
+     * TitleBody
+     * @description A subject's title is a label shown beside its name, never accepted in its place.
+     */
+    TitleBody: {
+      /** Title */
+      title: string;
     };
     /** ValidationError */
     ValidationError: {
@@ -148,6 +496,127 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+  jobs_api_jobs_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["JobList"];
+        };
+      };
+    };
+  };
+  job_api_jobs__job_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["JobDetail"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  cancel_api_jobs__job_id__cancel_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["Empty"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["JobInfo"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  retry_api_jobs__job_id__retry_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["Empty"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["JobInfo"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   status_api_status_get: {
     parameters: {
       query?: never;
@@ -168,6 +637,26 @@ export interface operations {
       };
     };
   };
+  subjects_api_subjects_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SubjectList"];
+        };
+      };
+    };
+  };
   index_api_subjects__subject__index_post: {
     parameters: {
       query?: never;
@@ -184,12 +673,78 @@ export interface operations {
     };
     responses: {
       /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["JobInfo"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  outline_api_subjects__subject__outline_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subject: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["IndexResult"];
+          "application/json": components["schemas"]["SubjectOutline"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  remove_api_subjects__subject__remove_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subject: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["Empty"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Removed"];
         };
       };
       /** @description Validation Error */
@@ -224,6 +779,41 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["SearchResult"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  title_api_subjects__subject__title_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subject: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["TitleBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SubjectInfo"];
         };
       };
       /** @description Validation Error */

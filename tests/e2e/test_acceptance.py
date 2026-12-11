@@ -1,15 +1,47 @@
+import hashlib
 import json
 import os
+import re
+import shutil
+import signal
 import sqlite3
 import subprocess
+import time
 
+import httpx
 import pytest
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
+from groundly_client import Client as GroundlyClient
+from groundly_contracts import runtime
 
 pytestmark = pytest.mark.slow
-PDF = "tests/fixtures/corpus/Lectures/01-processes.pdf"
+CORPUS = "tests/fixtures/corpus"
 QUERY = "circular wait deadlock conditions"
+FINISHED = ("succeeded", "failed", "interrupted", "cancelled")
+
+
+@pytest.fixture(scope="module")
+def corpus(tmp_path_factory):
+    return shutil.copytree(CORPUS, tmp_path_factory.mktemp("copy") / "corpus")
+
+
+def snapshot(*folders):
+    """Every file's relative path and content hash: equal snapshots mean byte-identical folders."""
+    return {
+        str(p): hashlib.sha256(p.read_bytes()).hexdigest()
+        for f in folders
+        for p in sorted(f.rglob("*"))
+        if p.is_file()
+    }
+
+
+@pytest.fixture(scope="module")
+def notes(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("notes") / "notes"
+    folder.mkdir()
+    (folder / "README.md").write_text("# Notes\n\nPomegranate orchard irrigation schedule.\n")
+    return folder
 
 
 @pytest.fixture(scope="module")
@@ -29,25 +61,138 @@ def started(tmp_path_factory):
     groundly("stop")
 
 
-def test_1_cli_index_then_search_cites_page_3(started):
-    _home, _env, groundly = started
-    indexed = groundly("index", "demo", PDF)
-    assert indexed.returncode == 0, indexed.stdout + indexed.stderr
-    out = groundly("search", "demo", QUERY).stdout
-    assert out.splitlines()[0].startswith("1. groundly://demo/01-processes.pdf#page=3")
-
-
-async def test_2_the_relay_returns_the_same_first_hit(started):
-    _home, env, _groundly = started
+async def relay_outline(env):
     transport = StdioTransport(command="groundly", args=["mcp"], env=env)
     async with Client(transport) as relay:
-        result = await relay.call_tool("search", {"subject": "demo", "query": QUERY})
-    assert (
-        result.structured_content["result"][0]["uri"] == "groundly://demo/01-processes.pdf#page=3"
+        return (await relay.call_tool("outline", {"subject": "demo"})).structured_content
+
+
+async def test_1_index_links_the_tree_and_cites_the_source(started, corpus):
+    _home, env, groundly = started
+    indexed = groundly("index", "demo", str(corpus))
+    assert indexed.returncode == 0, indexed.stdout + indexed.stderr
+    assert "linked corpus" in indexed.stdout
+    out = groundly("search", "demo", QUERY).stdout
+    assert out.splitlines()[0].startswith(
+        "1. groundly://demo/corpus/Lectures/01-processes.pdf#page=3"
     )
+    outline = await relay_outline(env)
+    assert {
+        s["name"]: sorted(c["name"] for c in s["children"] if c["kind"] == "folder")
+        for s in outline["sources"]
+    } == {"corpus": ["Labs", "Lectures"]}
 
 
-def test_4_one_trace_spans_core_and_rag(started):
+def test_2_a_second_readme_gets_its_own_uri(started, notes):
+    _home, _env, groundly = started
+    assert groundly("index", "demo", str(notes)).returncode == 0
+    first = groundly("search", "demo", "Write a minimal shell that forks a child").stdout
+    second = groundly("search", "demo", "Pomegranate orchard irrigation schedule").stdout
+    assert "groundly://demo/corpus/Labs/README.md" in first
+    assert second.splitlines()[0].startswith("1. groundly://demo/notes/README.md")
+
+
+def test_3_editing_one_file_reprocesses_only_it(started, corpus):
+    _home, _env, groundly = started
+    with (corpus / "Labs/README.md").open("a") as f:
+        f.write("\nAlso handle the exit status of the child.\n")
+    out = groundly("index", "demo").stdout
+    indexed = [line for line in out.splitlines() if line.startswith("indexed")]
+    assert len(indexed) == 1
+    assert indexed[0].startswith("indexed  corpus/Labs/README.md")
+    unchanged = re.search(r"(\d+) unchanged", out)
+    assert unchanged and int(unchanged[1]) > 0, out
+
+
+def test_4_a_deleted_file_is_unavailable_but_searchable(started, corpus):
+    _home, _env, groundly = started
+    (corpus / "Lectures/01-processes.pdf").unlink()
+    out = groundly("index", "demo").stdout
+    assert "missing  corpus/Lectures/01-processes.pdf" in out
+    hit = groundly("search", "demo", QUERY).stdout.splitlines()[0]
+    assert "groundly://demo/corpus/Lectures/01-processes.pdf#page=3" in hit
+    assert hit.endswith("[unavailable]")
+
+
+# Enough notes that a cancel or a kill lands while the real model is still working, with
+# margin for a slow CLI start before the cancel.
+MANY = 300
+
+
+def _until(check, what: str, timeout: float = 600):
+    """Poll `check` until it returns something truthy; fail naming `what` after `timeout`."""
+    deadline = time.monotonic() + timeout
+    while not (value := check()):
+        assert time.monotonic() < deadline, f"timed out after {timeout} s waiting for {what}"
+        time.sleep(0.1)
+    return value
+
+
+def test_5_a_job_survives_refresh_cancel_and_kill_9(started, tmp_path, monkeypatch):
+    home, _env, groundly = started
+    monkeypatch.setenv("GROUNDLY_HOME", str(home))
+    many = tmp_path / "many"
+    many.mkdir()
+    for n in range(MANY):
+        (many / f"note-{n:03}.md").write_text(f"# Note {n}\n\nLecture note number {n}.\n")
+
+    def url() -> str:
+        info = runtime.read_start()
+        assert info is not None, "Core is not running"
+        return info.url
+
+    def job(job_id: int) -> dict:
+        """What the page reads on every poll, from a fresh connection as after a refresh."""
+        r = httpx.get(f"{url()}/api/jobs/{job_id}")
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def has_indexed(job_id: int) -> dict | None:
+        j = job(job_id)
+        return j if any(f["status"] == "indexed" for f in j["items"]) else None
+
+    first_id = GroundlyClient(url()).index("crash", many).id
+    seen = _until(lambda: has_indexed(first_id), f"job {first_id} to commit a file")
+    refreshed = job(first_id)
+    assert refreshed["state"] == "running" and len(refreshed["items"]) >= len(seen["items"])
+
+    running = job(first_id)
+    assert running["state"] == "running" and len(running["items"]) < MANY, "no margin to cancel"
+    cancelled = groundly("jobs", "cancel", str(first_id))
+    assert cancelled.stdout.strip() == f"job {first_id} cancelling", cancelled.stderr
+    done = _until(lambda: (j := job(first_id))["state"] in FINISHED and j, "the cancel")
+    assert done["state"] == "cancelled" and len(done["items"]) < MANY
+
+    second_id = GroundlyClient(url()).index("crash").id
+    _until(lambda: has_indexed(second_id), f"job {second_id} to commit a file")
+    core = runtime.read_start()
+    assert core is not None
+    os.kill(core.pid, signal.SIGKILL)
+    _until(lambda: runtime.read_start() is None, "the killed Core to stop answering")
+
+    restarted = groundly("start")
+    assert restarted.returncode == 0, restarted.stderr
+    killed = job(second_id)
+    assert (killed["state"], killed["reason"]) == ("interrupted", "Core exited unexpectedly")
+    retried = groundly("jobs", "retry", str(second_id))
+    assert retried.returncode == 0, retried.stdout + retried.stderr
+    assert retried.stdout.splitlines()[-1].endswith("succeeded")
+    files = httpx.get(f"{url()}/api/subjects/crash/outline").json()["sources"][0]["children"]
+    assert len(files) == MANY
+
+
+def test_6_remove_leaves_the_folders_identical(started, corpus, notes):
+    _home, _env, groundly = started
+    folders = (corpus, notes)
+    before = snapshot(*folders)
+    removed = groundly("remove", "demo", "-y")
+    assert removed.returncode == 0, removed.stdout + removed.stderr
+    assert snapshot(*folders) == before
+    listed = groundly("subjects").stdout.splitlines()
+    assert not any(line.split()[0] == "demo" for line in listed if line.strip()), listed
+
+
+def test_7_one_trace_spans_core_and_rag(started):
     home, _env, groundly = started
     groundly("stop")
     groundly("start")  # stopping flushes both processes' span batches

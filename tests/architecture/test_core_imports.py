@@ -1,11 +1,13 @@
+import hashlib
 import subprocess
 import sys
 import textwrap
 
 
 def test_core_serves_index_and_search_without_loading_any_model_stack(tmp_path):
-    pdf = tmp_path / "a.pdf"
-    pdf.write_bytes(b"%PDF-1.4")
+    (tmp_path / "corpus").mkdir()
+    (tmp_path / "corpus" / "a.pdf").write_bytes(b"%PDF-1.4")
+    sha = hashlib.sha256(b"%PDF-1.4").hexdigest()
     code = textwrap.dedent(f"""
         import asyncio, sys, httpx
         from pathlib import Path
@@ -13,17 +15,25 @@ def test_core_serves_index_and_search_without_loading_any_model_stack(tmp_path):
         from groundly_server.settings import Settings
         def rag(request):
             if request.url.path == "/index":
-                return httpx.Response(200, json={{"files": [{{"relative_path": "a.pdf",
-                    "status": "indexed", "pages": 1, "chunks": 1, "error": None}}]}})
+                return httpx.Response(200, content='{{"source": "corpus", "relative_path": "a.pdf", '
+                    '"status": "indexed", "pages": 1, "chunks": 1, "error": null, '
+                    '"sha256": "{sha}"}}\\n'
+                    '{{"done": true, "cancelled": false}}\\n')
+            if request.url.path == "/indexed":
+                return httpx.Response(200, json={{"files": []}})
             return httpx.Response(200, json={{"hits": []}})
         async def main():
             client = httpx.AsyncClient(transport=httpx.MockTransport(rag), base_url="http://rag")
-            app = build_app(Settings(home=Path({str(tmp_path)!r}), port=8765), client)
+            app = build_app(Settings(home=Path({str(tmp_path / "home")!r}), port=8765), client)
             async with app.router.lifespan_context(app):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app),
                                              base_url="http://127.0.0.1:8765") as c:
-                    r = await c.post("/api/subjects/demo/index", json={{"path": {str(pdf)!r}}})
-                    assert r.status_code == 200, r.text
+                    r = await c.post("/api/subjects/demo/index", json={{"path": {str(tmp_path / "corpus")!r}}})
+                    assert r.status_code == 202, r.text
+                    while r.json()["state"] not in ("succeeded", "failed", "interrupted"):
+                        await asyncio.sleep(0.01)
+                        r = await c.get(f"/api/jobs/{{r.json()['id']}}")
+                    assert r.json()["state"] == "succeeded", r.text
                     r = await c.get("/api/subjects/demo/search", params={{"q": "x"}})
                     assert r.status_code == 200, r.text
         asyncio.run(main())

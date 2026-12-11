@@ -1222,12 +1222,14 @@ source = { editable = "apps/mcp" }
 dependencies = [
     { name = "fastmcp" },
     { name = "groundly-client" },
+    { name = "httpx2" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "fastmcp", specifier = ">=4.1.6,<5" },
     { name = "groundly-client", editable = "packages/client" },
+    { name = "httpx2", specifier = ">=2.18.1,<3" },
 ]
 
 [[package]]

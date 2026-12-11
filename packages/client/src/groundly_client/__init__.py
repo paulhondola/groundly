@@ -4,9 +4,22 @@ from pathlib import Path
 from typing import TypeVar
 
 import httpx
-from groundly_contracts.api import IndexBody, IndexResult, SearchResult, Status
+from groundly_contracts.api import (
+    Empty,
+    IndexBody,
+    JobDetail,
+    JobInfo,
+    JobList,
+    Removed,
+    SearchResult,
+    Status,
+    SubjectInfo,
+    SubjectList,
+    SubjectOutline,
+    TitleBody,
+)
 from groundly_contracts.runtime import NOT_RUNNING, read_start
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 __all__ = ["Client", "GroundlyError", "NotRunning"]
 
@@ -29,8 +42,11 @@ class Client:
         if base_url is None:
             info = read_start()
             base_url = info.url if info is not None else None
+        # Core is on loopback: a proxy from the environment must never see its traffic.
         self._http = (
-            httpx.Client(base_url=base_url, transport=transport) if base_url is not None else None
+            httpx.Client(base_url=base_url, transport=transport, trust_env=False)
+            if base_url is not None
+            else None
         )
 
     def _call(
@@ -52,7 +68,7 @@ class Client:
             raise GroundlyError(f"Groundly did not answer within {timeout} s") from exc
         except httpx.TransportError as exc:
             raise NotRunning() from exc
-        if r.status_code != 200:
+        if r.status_code not in (200, 202):
             try:
                 detail = r.json()["detail"]
             except (ValueError, KeyError, TypeError):
@@ -60,11 +76,23 @@ class Client:
             raise GroundlyError(str(detail))
         return model.model_validate_json(r.content)
 
-    def index(self, subject: str, path: Path) -> IndexResult:
-        body = IndexBody(path=str(path.resolve())).model_dump()
-        return self._call(
-            IndexResult, "POST", f"/api/subjects/{subject}/index", json=body, timeout=None
-        )
+    def index(self, subject: str, path: Path | None = None, name: str | None = None) -> JobInfo:
+        """Queue indexing of `path` (linked first if new), or of every source when it is None."""
+        folder = str(path.resolve()) if path is not None else None
+        body = IndexBody(path=folder, name=name).model_dump()
+        return self._call(JobInfo, "POST", f"/api/subjects/{subject}/index", json=body)
+
+    def jobs(self) -> JobList:
+        return self._call(JobList, "GET", "/api/jobs")
+
+    def job(self, job_id: int) -> JobDetail:
+        return self._call(JobDetail, "GET", f"/api/jobs/{job_id}")
+
+    def cancel_job(self, job_id: int) -> JobInfo:
+        return self._call(JobInfo, "POST", f"/api/jobs/{job_id}/cancel", json=Empty().model_dump())
+
+    def retry_job(self, job_id: int) -> JobInfo:
+        return self._call(JobInfo, "POST", f"/api/jobs/{job_id}/retry", json=Empty().model_dump())
 
     def search(self, subject: str, query: str, k: int = 8) -> SearchResult:
         return self._call(
@@ -73,3 +101,21 @@ class Client:
 
     def status(self) -> Status:
         return self._call(Status, "GET", "/api/status")
+
+    def subjects(self) -> SubjectList:
+        return self._call(SubjectList, "GET", "/api/subjects")
+
+    def title(self, subject: str, title: str) -> SubjectInfo:
+        try:
+            body = TitleBody(title=title).model_dump()
+        except ValidationError as exc:
+            cause = "empty" if not title.strip() else "over 200 characters"
+            raise GroundlyError(f"the title is {cause} — give 1 to 200 characters") from exc
+        return self._call(SubjectInfo, "POST", f"/api/subjects/{subject}/title", json=body)
+
+    def remove(self, subject: str) -> Removed:
+        body = Empty().model_dump()
+        return self._call(Removed, "POST", f"/api/subjects/{subject}/remove", json=body)
+
+    def outline(self, subject: str) -> SubjectOutline:
+        return self._call(SubjectOutline, "GET", f"/api/subjects/{subject}/outline")

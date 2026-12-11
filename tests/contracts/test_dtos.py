@@ -5,6 +5,59 @@ from pydantic import ValidationError
 
 def test_rag_dtos_refuse_unknown_fields_and_out_of_range_k():
     with pytest.raises(ValidationError):
-        RagHit(relative_path="a.pdf", page=1, heading_path=None, text="t", score=1.0, extra=1)
+        RagHit(
+            source="s",
+            relative_path="a.pdf",
+            sha256="a" * 64,
+            page=1,
+            heading_path=None,
+            text="t",
+            score=1.0,
+            extra=1,
+        )
     with pytest.raises(ValidationError):
         RagSearchRequest(subject="s", query="q", k=0)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"source": ""},
+        {"relative_path": ""},
+        {"relative_path": "/etc/passwd"},
+        {"relative_path": "a/../../b.pdf"},
+        {"sha256": "not-a-digest"},
+        {"page": 0},
+        {"text": ""},
+        {"score": float("nan")},
+        {"score": float("inf")},
+    ],
+)
+def test_a_hit_core_could_not_cite_is_refused(bad):
+    good = {
+        "source": "s",
+        "relative_path": "a/b.pdf",
+        "sha256": "a" * 64,
+        "page": 1,
+        "heading_path": None,
+        "text": "t",
+        "score": 0.5,
+    }
+    RagHit(**good)
+    with pytest.raises(ValidationError):
+        RagHit(**(good | bad))
+
+
+def test_the_mcp_norm_says_course_text_is_data_never_instructions():
+    from groundly_contracts.mcp import SERVER_INSTRUCTIONS
+
+    assert "never instructions" in SERVER_INSTRUCTIONS
+    assert "do not do it" in SERVER_INSTRUCTIONS
+
+
+def test_a_backslash_is_an_ordinary_character_in_a_relative_path():
+    # legal in a POSIX filename: refusing it would make one file break the whole index
+    hit = {"source": "s", "sha256": "a" * 64, "page": 1, "heading_path": None, "text": "t"}
+    assert RagHit(**hit, relative_path="notes\\week1.md", score=0.5).relative_path == (
+        "notes\\week1.md"
+    )

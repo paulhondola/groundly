@@ -1,18 +1,29 @@
 """The RAG service's HTTP app: index files into a representation's index.db and search it.
 Reached only by Core, over loopback, with the bearer token Core generated at spawn."""
 
+import asyncio
 import contextlib
+import hashlib
 import hmac
+import os
 import re
+import shutil
+import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from groundly_contracts.rag import (
+    RagCancelResponse,
+    RagDropResponse,
+    RagFile,
     RagFileOutcome,
+    RagIndexDone,
+    RagIndexedRequest,
+    RagIndexedResponse,
     RagIndexRequest,
-    RagIndexResponse,
     RagSearchRequest,
     RagSearchResponse,
 )
@@ -21,7 +32,7 @@ from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
 from groundly_rag.embedder import BgeM3Dense, Embedder
 from groundly_rag.extraction import formats
 from groundly_rag.extraction.extract import ExtractionFailure, ModelUnavailable, SubprocessExtractor
-from groundly_rag.index_store import IndexStore, IndexTooNew
+from groundly_rag.index_store import IndexMissing, IndexOutdated, IndexStore, IndexTooNew
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
@@ -43,6 +54,21 @@ class _BearerToken:
         await self.app(scope, receive, send)
 
 
+class _EventStream(StreamingResponse):
+    """An NDJSON stream that calls `on_close` once the response ends for any reason, a closed
+    connection included, so the run behind it stops after its current file."""
+
+    def __init__(self, content, on_close: Callable[[], None]) -> None:
+        super().__init__(content, media_type="application/x-ndjson")
+        self._on_close = on_close
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._on_close()
+
+
 def _index_path(home: Path, subject: str, representation: str) -> Path:
     for name in (subject, representation):
         if not _NAME.fullmatch(name):
@@ -50,11 +76,18 @@ def _index_path(home: Path, subject: str, representation: str) -> Path:
     return home / "subjects" / subject / "representations" / representation / "index.db"
 
 
-def _open(path: Path) -> IndexStore:
+def _open(path: Path, *, read_only: bool = False) -> IndexStore:
     try:
-        return IndexStore(path)
+        return IndexStore(path, read_only=read_only)
     except IndexTooNew as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+def _sha256(path: Path) -> str:
+    """The digest of the file's bytes; a symlink is refused, never followed."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "rb") as fh:
+        return hashlib.file_digest(fh, "sha256").hexdigest()
 
 
 def create_app(
@@ -67,72 +100,209 @@ def create_app(
     emb: Embedder = embedder or BgeM3Dense()
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, telemetry=FASTAPI_TELEMETRY_OFF)
 
+    # Subjects with an /index run in progress, which a drop must not delete files under, and each
+    # running operation's stop flag. Both are held until the run's worker thread has finished.
+    in_flight: dict[str, int] = {}
+    operations: dict[str, threading.Event] = {}
+    in_flight_lock = threading.Lock()
+
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    def _index(req: RagIndexRequest) -> RagIndexResponse:
-        store = _open(_index_path(home, req.subject, req.representation))
-        outcomes: list[RagFileOutcome] = []
+    def _release(req: RagIndexRequest) -> None:
+        with in_flight_lock:
+            del operations[req.operation]
+            in_flight[req.subject] -= 1
+            if not in_flight[req.subject]:
+                del in_flight[req.subject]
+
+    def _run(
+        req: RagIndexRequest,
+        store: IndexStore,
+        stop: threading.Event,
+        emit: Callable[[RagFileOutcome | RagIndexDone | None], None],
+    ) -> None:
+        """Index the files in order, emitting each outcome after its commit, then the done line.
+        `stop` is checked before each file, so a cancel never interrupts a file mid-commit."""
         try:
+            cancelled = False
             with SubprocessExtractor(argv=extractor_argv) as extractor:
                 for f in req.files:
-                    outcomes.append(_index_one(f.path, f.relative_path, extractor, store))
+                    if stop.is_set():
+                        cancelled = True
+                        break
+                    emit(_index_one(f, extractor, store))
+            emit(RagIndexDone(done=True, cancelled=cancelled))
         finally:
-            store.close()
-        return RagIndexResponse(files=outcomes)
+            # The store is closed before the subject is released, so a drop never deletes an
+            # open index; release and end-of-stream happen even if closing fails.
+            try:
+                store.close()
+            finally:
+                _release(req)
+                emit(None)
 
-    def _index_one(
-        path: str, relative_path: str, extractor: SubprocessExtractor, store: IndexStore
-    ) -> RagFileOutcome:
+    def _index_one(f: RagFile, extractor: SubprocessExtractor, store: IndexStore) -> RagFileOutcome:
+        """Indexed only when the bytes read, before extraction and after it, are the revision
+        Core scanned: the chunks stored are always those of `f.sha256`."""
+
         def outcome(status, pages=None, chunks=0, error=None) -> RagFileOutcome:
             if status != "indexed":
                 # The file's earlier chunks no longer match it: they stop being citable.
                 # best effort: the outcome still names the cause
                 with contextlib.suppress(Exception):
-                    store.replace_file(relative_path, [], [])
+                    store.replace_file(f.source, f.relative_path, None, [], [])
             return RagFileOutcome(
-                relative_path=relative_path, status=status, pages=pages, chunks=chunks, error=error
+                source=f.source,
+                relative_path=f.relative_path,
+                status=status,
+                pages=pages,
+                chunks=chunks,
+                error=error,
+                sha256=f.sha256 if status == "indexed" else None,
             )
 
-        reason = formats.skip_reason(Path(path))
+        path = Path(f.path)
+        reason = formats.skip_reason(path)
         if reason is not None:
             return outcome("skipped", error=reason)
+        changed = "the file changed after the scan — index the subject again"
         # Isolation is per file: any extraction, embedding, storage or file-system error fails
         # this file only, and the next one indexes.
         try:
-            extraction = extractor.extract(Path(path))
+            if _sha256(path) != f.sha256:
+                return outcome("failed", error=changed)
+            extraction = extractor.extract(path)
             vectors = emb.encode_dense([c.text for c in extraction.chunks])
-            store.replace_file(relative_path, extraction.chunks, vectors)
+            if _sha256(path) != f.sha256:
+                return outcome("failed", error=changed)
+            store.replace_file(f.source, f.relative_path, f.sha256, extraction.chunks, vectors)
         except ModelUnavailable as exc:
-            # The environment, not the file: its earlier chunks stay until a retry succeeds.
+            # The environment, not the file: its earlier chunks, with their own revision, stay
+            # until a retry succeeds.
             return RagFileOutcome(
-                relative_path=relative_path, status="failed", pages=None, chunks=0, error=str(exc)
+                source=f.source,
+                relative_path=f.relative_path,
+                status="failed",
+                pages=None,
+                chunks=0,
+                error=str(exc),
             )
         except ExtractionFailure as exc:
             return outcome("failed", error=str(exc))
+        except OSError as exc:
+            return outcome("failed", error=f"cannot read the file — {exc.strerror}")
         except Exception as exc:  # noqa: BLE001
             return outcome("failed", error=f"indexing failed — {exc}")
         return outcome("indexed", pages=extraction.pages, chunks=len(extraction.chunks))
 
     @app.post("/index")
-    async def index(req: RagIndexRequest) -> RagIndexResponse:
-        return await run_in_threadpool(_index, req)
+    async def index(req: RagIndexRequest) -> StreamingResponse:
+        path = _index_path(home, req.subject, req.representation)
+        stop = threading.Event()
+        # Registered before the store is opened (which creates index.db), so a drop that arrives
+        # once the run is accepted is refused instead of deleting the folder under it.
+        with in_flight_lock:
+            if req.operation in operations:
+                raise HTTPException(409, f"operation {req.operation} is already running")
+            operations[req.operation] = stop
+            in_flight[req.subject] = in_flight.get(req.subject, 0) + 1
+        try:
+            store = await run_in_threadpool(_open, path)
+        except BaseException:
+            _release(req)
+            raise
+        loop = asyncio.get_running_loop()
+        lines: asyncio.Queue[str | None] = asyncio.Queue()
+
+        def emit(event: RagFileOutcome | RagIndexDone | None) -> None:
+            line = None if event is None else event.model_dump_json() + "\n"
+            loop.call_soon_threadsafe(lines.put_nowait, line)
+
+        # Extraction stays off the event loop; the thread outlives a closed connection only
+        # until its current file is committed.
+        threading.Thread(target=_run, args=(req, store, stop, emit), name="rag-index").start()
+
+        async def body():
+            while (line := await lines.get()) is not None:
+                yield line
+
+        return _EventStream(body(), on_close=stop.set)
+
+    @app.post("/index/{operation}/cancel")
+    async def cancel(operation: str) -> RagCancelResponse:
+        with in_flight_lock:
+            stop = operations.get(operation)
+        if stop is not None:
+            stop.set()
+        return RagCancelResponse(found=stop is not None)
 
     def _search(req: RagSearchRequest) -> RagSearchResponse:
         path = _index_path(home, req.subject, req.representation)
         if not path.is_file():
             raise HTTPException(404, f"subject {req.subject} has no index")
         vector = emb.encode_dense([req.query])[0]
-        store = _open(path)
+        try:
+            store = _open(path, read_only=True)
+        except IndexMissing as exc:  # dropped since the check above
+            raise HTTPException(404, f"subject {req.subject} has no index") from exc
+        except IndexOutdated as exc:
+            raise HTTPException(404, f"subject {req.subject}'s index is outdated: {exc}") from exc
         try:
             return RagSearchResponse(hits=store.search(vector, req.k))
         finally:
             store.close()
 
+    def _indexed(req: RagIndexedRequest) -> RagIndexedResponse:
+        """A missing or outdated index holds nothing usable: every file must be indexed."""
+        path = _index_path(home, req.subject, req.representation)
+        try:
+            store = _open(path, read_only=True)
+        except (IndexMissing, IndexOutdated):
+            return RagIndexedResponse(files=[])
+        try:
+            return RagIndexedResponse(files=store.indexed())
+        finally:
+            store.close()
+
+    @app.post("/indexed")
+    async def indexed(req: RagIndexedRequest) -> RagIndexedResponse:
+        return await run_in_threadpool(_indexed, req)
+
     @app.post("/search")
     async def search(req: RagSearchRequest) -> RagSearchResponse:
         return await run_in_threadpool(_search, req)
+
+    def _drop(subject: str) -> RagDropResponse:
+        if not _NAME.fullmatch(subject):
+            raise HTTPException(422, f"invalid name {subject!r}")
+        with in_flight_lock:
+            if subject in in_flight:
+                raise HTTPException(409, f"subject {subject} is being indexed")
+            # A symlink anywhere on the way would point the delete outside the home folder.
+            for part in ("subjects", f"subjects/{subject}", f"subjects/{subject}/representations"):
+                if (home / part).is_symlink():
+                    raise HTTPException(
+                        409,
+                        f"{part} is a symlink — Groundly deletes only its "
+                        "own folders; remove the link by hand",
+                    )
+            target = home / "subjects" / subject / "representations"
+            removed = target.is_dir()
+            if removed:
+                try:
+                    shutil.rmtree(target)
+                except OSError as exc:
+                    raise HTTPException(
+                        500,
+                        f"could not delete the index of {subject} — {exc.strerror}: {exc.filename}",
+                    ) from exc
+        return RagDropResponse(subject=subject, removed=removed)
+
+    @app.post("/subjects/{subject}/drop")
+    async def drop(subject: str) -> RagDropResponse:
+        return await run_in_threadpool(_drop, subject)
 
     app.add_middleware(_BearerToken, token=token)
     app.add_middleware(TracingMiddleware)

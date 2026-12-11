@@ -101,6 +101,7 @@ name = "Core module layers"
 type = "layers"
 containers = [
     "groundly_server.modules.subjects",
+    "groundly_server.modules.jobs",
     "groundly_server.modules.indexing",
     "groundly_server.modules.retrieval",
 ]
@@ -125,6 +126,7 @@ name = "Hosts reach only the mediator and contracts"
 type = "forbidden"
 source_modules = ["groundly_server.hosts"]
 forbidden_modules = [
+    "groundly_server.modules.*.application",
     "groundly_server.modules.*.ports",
     "groundly_server.modules.*.adapters",
     "groundly_server.modules.*.domain",

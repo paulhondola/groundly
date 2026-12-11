@@ -7,9 +7,9 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | Capability | Kind | v1 reference | v2 phase | Status | Decision | v2 tests |
 |---|---|---|---|---|---|---|
 | `search` | mcp | groundly/mcp/server.py | 1 | ported | | `tests/integration/test_core_paths.py::test_mcp_search_returns_the_same_hits_as_http` |
-| `list_subjects` | mcp | groundly/mcp/server.py | 2 | pending | | |
+| `list_subjects` | mcp | groundly/mcp/server.py | 2 | ported |  | `tests/integration/test_core_paths.py::test_one_broken_subject_does_not_hide_the_others` |
 | `get_page` | mcp | groundly/mcp/server.py | 3 | pending | | |
-| `groundly://{subject}/{filename}` | mcp | groundly/mcp/server.py | 3 | pending | group 5: citations carry the relative path inside the source tree | |
+| `groundly://{subject}/{filename}` | mcp | groundly/mcp/server.py | 3 | pending | group 5: citations name the source, `groundly://<subject>/<source>/<relative-path>` | |
 | `outline` | mcp | groundly/mcp/server.py | 6 | pending | group 5: source tree in Phase 2, topic tree added in Phase 6 | |
 | `submit_tree` | mcp | groundly/mcp/server.py, groundly/agents/topics.py | 6 | pending | | |
 | `topic` | mcp | groundly/mcp/server.py | 6 | pending | | |
@@ -17,15 +17,15 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `remove_questions` | mcp | groundly/mcp/server.py | 6 | pending | | |
 | `progress` | mcp | groundly/mcp/server.py, groundly/core/progress.py | 7 | pending | | |
 | `review_answers` | mcp | groundly/mcp/server.py, groundly/agents/quiz.py | 7 | pending | | |
-| `groundly index` | cli | groundly/cli/subjects.py | 1 | redesigned | group 5: links folders in place by default, `--copy` for managed copies; runs as a job from Phase 2 | `tests/e2e/test_acceptance.py::test_1_cli_index_then_search_cites_page_3` |
-| `groundly search` | cli | groundly/cli/search.py | 1 | redesigned | group 1: HTTP client of the running server | `tests/e2e/test_acceptance.py::test_1_cli_index_then_search_cites_page_3` |
+| `groundly index` | cli | groundly/cli/subjects.py | 1 | redesigned | group 5: links folders in place by default, `--copy` for managed copies from Phase 9; runs as a job from Phase 2 | `tests/e2e/test_acceptance.py::test_1_index_links_the_tree_and_cites_the_source`, `tests/e2e/test_acceptance.py::test_5_a_job_survives_refresh_cancel_and_kill_9` |
+| `groundly search` | cli | groundly/cli/search.py | 1 | redesigned | group 1: HTTP client of the running server | `tests/e2e/test_acceptance.py::test_1_index_links_the_tree_and_cites_the_source` |
 | `groundly start` | cli | groundly/cli/serve.py | 1 | redesigned | group 1: the only way to start Groundly; runs in the background with `status` and `stop` | `tests/cli/test_cli.py::test_every_verb_names_the_missing_server` |
 | `groundly mcp` | cli | groundly/cli/mcp.py | 1 | redesigned | group 1: stdio relay to the one server | `tests/relay/test_relay.py::test_no_server_means_every_call_names_it` |
 | `groundly serve` | cli | groundly/cli/serve.py | 1 | retired | group 1: one server, started by `groundly start` | |
-| `groundly list` | cli | groundly/cli/subjects.py | 2 | pending | phase 2 spec: `groundly subjects`; materials through `outline` and the page | |
-| `groundly title` | cli | groundly/cli/subjects.py | 2 | pending | | |
-| `groundly remove` | cli | groundly/cli/subjects.py | 2 | pending | group 5: `groundly remove <subject>` deletes Groundly-owned data; linked files are never touched | |
-| `groundly drop` | cli | groundly/cli/subjects.py | 2 | pending | group 5: merged into `groundly remove <subject>` | |
+| `groundly list` | cli | groundly/cli/subjects.py | 2 | redesigned | phase 2 spec: `groundly subjects`; materials through `outline` and the page | `tests/cli/test_cli.py::test_subjects_lists_titles_and_unavailable_sources` |
+| `groundly title` | cli | groundly/cli/subjects.py | 2 | ported |  | `tests/integration/test_core_paths.py::test_title_is_a_label_never_an_id` |
+| `groundly remove` | cli | groundly/cli/subjects.py | 2 | redesigned | group 5: `groundly remove <subject>` deletes Groundly-owned data; linked files are never touched | `tests/security/test_linked_folders.py::test_remove_leaves_the_linked_folder_byte_identical` |
+| `groundly drop` | cli | groundly/cli/subjects.py | 2 | redesigned | group 5: merged into `groundly remove <subject>` | `tests/security/test_linked_folders.py::test_remove_leaves_the_linked_folder_byte_identical` |
 | `groundly models install` | cli | groundly/cli/models.py | 4 | pending | | |
 | `groundly models uninstall` | cli | groundly/cli/models.py | 4 | pending | | |
 | `groundly skill install` | cli | groundly/cli/skill.py | 6 | pending | | |
@@ -36,7 +36,7 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `groundly restore` | cli | groundly/cli/backup.py, groundly/core/restore.py | 9 | pending | | |
 | `groundly config` | cli | groundly/cli/models.py | 9 | pending | | |
 | `groundly config set` | cli | groundly/cli/models.py | 9 | pending | | |
-| `GET /api/subjects` | api | groundly/web/app.py | 2 | pending | | |
+| `GET /api/subjects` | api | groundly/web/app.py | 2 | ported |  | `tests/integration/test_core_paths.py::test_one_broken_subject_does_not_hide_the_others` |
 | `GET /api/subjects/{subject}/tree` | api | groundly/web/app.py | 6 | pending | | |
 | `GET /api/subjects/{subject}/test` | api | groundly/web/app.py | 7 | pending | | |
 | `GET /api/subjects/{subject}/attempts` | api | groundly/web/app.py | 7 | pending | | |
@@ -64,7 +64,7 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `POST /api/remote/devices/{id}/revoke` | api | groundly/web/app.py, groundly/web/remote.py | 9 | pending | | |
 | `POST /api/remote/revoke-all` | api | groundly/web/app.py, groundly/web/remote.py | 9 | pending | | |
 | `/` | page | groundly/web/app.py, web/src | 1 | redesigned | phase 1 spec: search view | `tests/integration/test_page.py::test_the_page_and_its_deep_links_serve_the_spa` |
-| `/s/{subject}` | page | groundly/web/app.py, web/src | 2 | pending | | |
+| `/s/{subject}` | page | groundly/web/app.py, web/src | 3 | pending | phase 2 spec: subject list in Phase 2, source-tree view with the material view | |
 | `/s/{subject}/materials/{id}` | page | groundly/web/app.py, web/src | 3 | pending | | |
 | `/s/{subject}/test` | page | groundly/web/app.py, web/src | 7 | pending | | |
 | `/s/{subject}/attempts/{id}` | page | groundly/web/app.py, web/src | 7 | pending | | |

@@ -33,13 +33,13 @@ async def running(app):
 @pytest.fixture
 async def core(tmp_path):
     """In-process Core with the RAG app on ASGITransport and a stub embedder."""
-    rag_app = create_rag(token="t", home=tmp_path, embedder=HashEmbedder())
+    rag_app = create_rag(token="t", home=tmp_path / "home", embedder=HashEmbedder())
     rag_client = httpx.AsyncClient(
         transport=httpx.ASGITransport(rag_app),
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    app = build_app(Settings(home=tmp_path, port=8765), rag_client)
+    app = build_app(Settings(home=tmp_path / "home", port=8765), rag_client)
     async with (
         running(app),
         httpx.AsyncClient(
@@ -47,3 +47,29 @@ async def core(tmp_path):
         ) as client,
     ):
         yield app, client
+
+
+FINISHED = ("succeeded", "failed", "interrupted", "cancelled")
+
+
+async def wait_job(client: httpx.AsyncClient, job_id: int, timeout: float = 600) -> dict:
+    """Poll the job until it is finished and return its detail. The cap is above the RAG
+    service's 300 s per-page extraction limit: a cold docling start under a loaded test run can
+    take over a minute, which is slow, not stuck."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while True:
+        r = await client.get(f"/api/jobs/{job_id}")
+        assert r.status_code == 200, r.text
+        job = r.json()
+        if job["state"] in FINISHED:
+            return job
+        assert loop.time() < deadline, f"job {job_id} did not finish: {job}"
+        await asyncio.sleep(0.02)
+
+
+async def indexed(client: httpx.AsyncClient, subject: str, **body) -> dict:
+    """POST the index route and wait for its job; returns the finished job with `linked`."""
+    r = await client.post(f"/api/subjects/{subject}/index", json=body)
+    assert r.status_code == 202, r.text
+    return {**await wait_job(client, r.json()["id"]), "linked": r.json()["linked"]}

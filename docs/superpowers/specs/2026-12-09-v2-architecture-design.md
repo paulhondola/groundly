@@ -86,12 +86,13 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 - **Build order inside the service:** the RAG app is built and tested in-process through httpx `ASGITransport` first; the supervisor follows (Phase 4). If the supervisor slips, Core can call the app in-process with the same code.
 - **Supervisor (Phase 4):** starts the service on a free port with a token, waits for health, restarts on crash, stops it after an idle timeout or on `groundly models unload`, and stops it with the server.
 - **Model lifecycle:** configurable idle timeouts per resource (provisional: RAG service 15 min, embedder 10 min, reranker 5 min, OCR worker released after each index job), plus explicit manual unload.
-- **Job manager** in Core: persistent history in `jobs.db`; states queued → running → succeeded / failed / interrupted, or cancelling → cancelled. Cancellation and completion races record what actually happened, including committed work. A crash leaves running jobs marked interrupted on the next start; nothing restarts automatically; retry creates a new job linked to the old one.
-- **Scheduling:** independent queues (indexing, ACP runs) plus one shared permit for memory-heavy work, so two index jobs never run at once. Built on `asyncio` queues and semaphores; no job framework.
+- **Job manager** in Core: persistent history in `jobs.db`; states queued → running → succeeded / failed / interrupted, or cancelling → cancelled. Cancellation and completion races record what actually happened, including committed work. A crash leaves running jobs marked interrupted on the next start; nothing restarts automatically; retry creates a new job linked to the old one. Admission is per subject: linking a folder and queueing it (one operation), retrying a job and removing the subject each hold the subject's admission, so a removal never interleaves with a job being admitted. A finished job keeps the sources it could not reach, as it found them. A job whose start cannot be recorded stays queued in `jobs.db` and in memory and is taken up again.
+- **Scheduling:** independent queues (indexing, ACP runs) plus one shared permit for memory-heavy work, so two index jobs never run at once. Built on `asyncio` queues and semaphores; no job framework. The indexing queue runs one job at a time from Phase 2; the shared permit arrives with the second memory-heavy queue (Phase 5).
 
 ### Group 4 — Knowledge and retrieval
 
 - **A subject can hold several representations.** Each declares capabilities: `RepresentationBuilder`, `EvidenceSearcher`, `KnowledgeRecaller`, `CitationResolver`, `IncrementalUpdater`, `RepresentationInspector`. Classic RAG implements all but `KnowledgeRecaller`.
+- **Revisions cross the worker boundary.** Core sends each file with the sha256 it scanned; the RAG service indexes it only while its bytes still have that digest, stores that revision with its chunks and returns it on every outcome and hit. Before planning a run Core asks which revision the representation holds for each file (classic RAG's `RepresentationInspector`) and indexes again any file it lacks, so a lost index is rebuilt by an ordinary run. A writable open of an index from an earlier schema or another embedding model or `hf_revision` starts it again from empty; searching one is refused by name. A hit from an earlier revision than the file on disk is returned marked `stale`; a hit for a file Core does not know is never returned. The worker contract rejects hits with no source, an escaping path, a page below 1, empty text or a non-finite score. A run that finds a source's indexed files missing from the representation (an index rebuilt for a new schema or model) indexes that source too, whichever sources were chosen.
 - **MCP surface by capability.** `search` always returns cited evidence from the subject's active evidence representation, which the student chooses on the page.
 - **The RAG pipeline is composable:** typed strategy interfaces (extraction, chunking, channels, fusion, reranking) composed by declarative profiles with named presets. Profile changes that keep the index compatible (channels already indexed, fusion, RRF parameters, candidate pool, reranker, top-k, filters) never require reindexing; changes to OCR, chunking or the embedding model do.
 - **Strategies are preinstalled and registered explicitly** in a registry, and initialized lazily.
@@ -102,9 +103,9 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 
 ### Group 5 — Sources and storage
 
-- **Linked indexing by default.** A subject's sources are folders indexed in place; `--copy` makes a managed copy. Groundly never modifies or deletes linked files.
+- **Linked indexing by default.** A subject's sources are folders indexed in place; `--copy` makes a managed copy (Phase 9, with import). Groundly never modifies or deletes linked files.
 - **Configuration:** `~/.groundly/subjects/<name>/sources.toml` lists the subject's sources (local absolute paths, never exported). A source folder may contain an optional, declarative, validated `.groundly/config.toml` and `.groundly/ignore`; it can never install models, run scripts or reach outside its folder.
-- **Folder hierarchy is first-class.** Source identity is source ID + relative path; content revision is a sha256 digest. The source tree is preserved through ingestion, retrieval metadata, MCP access, export and import, and is independent of the topic tree.
+- **Folder hierarchy is first-class.** Source identity is the source's name + relative path; a source's name is strict (the subject-name charset), unique in its subject and never renamed, and citations carry it: `groundly://<subject>/<source>/<relative-path>#page=N`; content revision is a sha256 digest. The source tree is preserved through ingestion, retrieval metadata, MCP access, export and import, and is independent of the topic tree.
 - **Layout:**
 
 ```text
@@ -117,7 +118,7 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
     └── representations/<id>/{manifest.json, index.db}
 ```
 
-- `subject.db` (Core): sources, materials, revisions, topics, questions, evidence snapshots, representation catalog. `index.db` (RAG service): extracted text, chunks, vectors, lexical index.
+- `subject.db` (Core): materials, revisions, topics, questions, evidence snapshots, representation catalog. A subject's sources live in `sources.toml`, never in `subject.db`. `index.db` (RAG service): extracted text, chunks, vectors, lexical index.
 - **Evidence snapshots replace chunk foreign keys.** An accepted citation stores source identity and revision, relative path, locator (page, heading, line range), the exact verified passage and retrieval provenance (representation, profile). Identical evidence is shared. Questions and topics reference snapshots through SQLite foreign keys inside `subject.db`, so "no dangling citation" stays a database guarantee. A changed source marks its evidence historical until revalidated; removing a representation never removes verified material.
 - **Persistence:** plain-dataclass domain entities; SQLAlchemy imperative mapping for writes; SQLAlchemy Core or SQL for read projections; dedicated adapters for vector and lexical indexes; explicit, module-specific units of work, never a transaction held across extraction, embedding or an agent run.
 - **Schema:** clean baseline (`v2` starts at version 1). v1 is retired, so v2 reads no v1 store, home layout or bundle; subjects come into v2 by indexing their sources or importing a v2 bundle.
@@ -137,7 +138,7 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 ### Group 8 — Observability, enforcement, testing
 
 - **OpenTelemetry** traces (Phase 1) and metrics (later) across Core and workers, trace context propagated over HTTP, written in batches to a local SQLite `traces.db` with retention limits; standard logging with trace and span ids. Course text is excluded from spans by default. Optional external OTLP export. A minimal trace view on the page comes late (Phase 9).
-- **Enforcement level:** structural plus contractual, with selected conventions — import-linter layer contracts (packages and module layers; hosts reach only the mediator), pyrefly, ruff, isolated per-package installs, OpenAPI drift checks, web lint import restrictions with cycle detection, architecture tests for storage ownership and grounding rules.
+- **Enforcement level:** structural plus contractual, with selected conventions — import-linter layer contracts (packages and module layers; hosts reach only the mediator: they may not import a module's `application`, `ports`, `domain` or `adapters`, and a module's package exports only messages, their results, errors and domain values, which an architecture test checks), pyrefly, ruff, isolated per-package installs, OpenAPI drift checks, web lint import restrictions with cycle detection, architecture tests for storage ownership and grounding rules.
 - **Testing:** risk-based coverage. Mandatory behavioral tests for verification, evidence persistence, authorization, transactions, import/export and worker isolation. Small synthetic fixtures in git; realistic thesis datasets managed separately (`bench/`). CI on Linux; macOS for MLX; Windows for install, lifecycle, filesystem and CPU inference; Chromium, Firefox and WebKit for critical page flows.
 
 ## 6. Scope
@@ -161,13 +162,13 @@ Each phase leaves a running system. Phases 0–2 have full specs; each later pha
 0. **Baseline** — parity matrix, v1 baseline measurements, the v2 agent instructions. [spec](2026-12-09-v2-phase-0-baseline-design.md)
 1. **End-to-end path** — index one fixture PDF and `search` it through every layer and host. [spec](2026-12-09-v2-phase-1-end-to-end-path-design.md)
 2. **Subjects, sources and jobs** — subject registry, linked sources with folder trees, revisions, the job manager. [spec](2026-12-09-v2-phase-2-subjects-sources-jobs-design.md)
-3. **Full RAG service** — all channels (dense, sparse, BM25), RRF, profiles and presets, reranking, incremental re-index, `get_page` and `outline`, MLX/torch engine tolerance tests ported.
-4. **RAG supervisor** — service lifecycle (free port, token, health, crash restart, idle exit, manual unload), progress and cancellation across the process boundary.
-5. **Extension proofs** — second fusion strategy, granite adapter, MinerU adapter behind `groundly[research]`, the extensibility check recorded for each, `bench/` driving the product's ports.
+3. **Full RAG service** — all channels (dense, sparse, BM25), RRF, profiles and presets, reranking, reuse of the index across compatible profile changes, `get_page` and the page's source-tree and material views, `<folder>/.groundly/` configuration, MLX/torch engine tolerance tests ported.
+4. **RAG supervisor** — service lifecycle (free port, token, health, crash restart, idle exit, manual unload). Per-file progress and cancellation across the process boundary arrive in Phase 2.
+5. **Extension proofs** — the shared memory-heavy permit, second fusion strategy, granite adapter, MinerU adapter behind `groundly[research]`, the extensibility check recorded for each, `bench/` driving the product's ports.
 6. **Grounded knowledge** — topic gate (`submit_tree`, `topic`), evidence snapshots, question gate (`submit_questions`, `remove_questions`), `groundly skill`.
 7. **Assessments** — question bank, tests on the page, grading (`review_answers`), `progress`, mastery.
 8. **Agent runs** — ACP drivers (Claude, Codex), queue, per-run tokens in the Mediary pipeline, provider discovery and quota.
-9. **Sharing and operations** — export/import (folder tree preserved), backup/restore, Tailscale pairing, activity and devices view, minimal trace view, `groundly models`.
+9. **Sharing and operations** — export/import (folder tree preserved), managed copies (`--copy`), backup/restore, Tailscale pairing, activity and devices view, minimal trace view, `groundly models`.
 10. **Release** — parity review against the matrix, security review, performance against the Phase 0 baseline, cross-platform install smoke tests, docs, merge into `main`, Groundly 2.0.
 
 ## 8. Calls made while writing this down
