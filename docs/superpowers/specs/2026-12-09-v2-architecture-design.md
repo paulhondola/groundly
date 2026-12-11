@@ -157,14 +157,14 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 
 ## 7. Phases
 
-Each phase leaves a running system. Phases 0–2 have full specs; each later phase gets its own spec when it starts.
+Each phase leaves a running system, built as small increments that are each checked end to end against v1's behavior where v1 had it; a piece with no v1 counterpart moves to the phase whose feature needs it. Phases 0–3 have full specs; each later phase gets its own spec when it starts.
 
 0. **Baseline** — parity matrix, v1 baseline measurements, the v2 agent instructions. [spec](2026-12-09-v2-phase-0-baseline-design.md)
 1. **End-to-end path** — index one fixture PDF and `search` it through every layer and host. [spec](2026-12-09-v2-phase-1-end-to-end-path-design.md)
 2. **Subjects, sources and jobs** — subject registry, linked sources with folder trees, revisions, the job manager. [spec](2026-12-09-v2-phase-2-subjects-sources-jobs-design.md)
-3. **Full RAG service** — all channels (dense, sparse, BM25), RRF, profiles and presets, reranking, reuse of the index across compatible profile changes, `get_page` and the page's source-tree and material views, `<folder>/.groundly/` configuration, MLX/torch engine tolerance tests ported.
+3. **Hybrid retrieval and reading** — v1's search ported in increments, each checked against v1: channel interface, dense, sparse and BM25 channels, RRF, reranking, `groundly search --explain`, `get_page` and the `groundly://` resource, the page's source-tree and material views, MLX/torch engine tolerance tests ported, the apd bench recorded against v1. [spec](2026-12-11-v2-phase-3-hybrid-retrieval-design.md)
 4. **RAG supervisor** — service lifecycle (free port, token, health, crash restart, idle exit, manual unload). Per-file progress and cancellation across the process boundary arrive in Phase 2.
-5. **Extension proofs** — the shared memory-heavy permit, second fusion strategy, granite adapter, MinerU adapter behind `groundly[research]`, the extensibility check recorded for each, `bench/` driving the product's ports.
+5. **Extension proofs** — the shared memory-heavy permit, the extraction/chunking split, named profiles and presets with index reuse across compatible profile changes, `<folder>/.groundly/` configuration, second fusion strategy, granite adapter, MinerU adapter behind `groundly[research]`, the extensibility check recorded for each, `bench/` driving the product's ports.
 6. **Grounded knowledge** — topic gate (`submit_tree`, `topic`), evidence snapshots, question gate (`submit_questions`, `remove_questions`), `groundly skill`.
 7. **Assessments** — question bank, tests on the page, grading (`review_answers`), `progress`, mastery.
 8. **Agent runs** — ACP drivers (Claude, Codex), queue, per-run tokens in the Mediary pipeline, provider discovery and quota.
