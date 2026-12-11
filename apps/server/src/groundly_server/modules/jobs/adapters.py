@@ -58,6 +58,10 @@ items_table = Table(
 registry().map_imperatively(Job, jobs_table)
 
 
+def _columns(conn) -> set[str]:
+    return {row[1] for row in conn.execute(text("PRAGMA table_info(jobs)"))}
+
+
 class SqlJobStore:
     def __init__(self, path: Path) -> None:
         self._path = path
@@ -73,7 +77,8 @@ class SqlJobStore:
                 raise StoreTooNew(self._path.name, version)
             if version == 0:
                 metadata.create_all(conn)
-            elif version == 1:
+            elif version == 1 and "unavailable_sources" not in _columns(conn):
+                # DDL commits on its own: a crash before user_version leaves the column added
                 conn.execute(text("ALTER TABLE jobs ADD COLUMN unavailable_sources JSON"))
             if version < SCHEMA_VERSION:
                 conn.execute(text(f"PRAGMA user_version = {SCHEMA_VERSION}"))

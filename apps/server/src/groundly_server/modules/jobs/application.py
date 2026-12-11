@@ -199,7 +199,12 @@ class JobRunner:
 
     async def _run(self, job_id: int) -> None:
         async with self._lock:
-            job = await self._store.get(job_id)
+            try:
+                job = await self._store.get(job_id)
+            except Exception:
+                log.exception("job %s: could not read it; it stays queued", job_id)
+                asyncio.get_running_loop().call_later(_START_RETRY_SECONDS, self._requeue, job_id)
+                return
             if self._stopped or job is None or job.state != "queued":
                 return  # cancelled while it waited
             # The job becomes the current one before it leaves the queue, so active() sees it

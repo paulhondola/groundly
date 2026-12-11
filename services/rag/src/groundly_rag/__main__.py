@@ -36,7 +36,7 @@ def _exit_with_parent() -> None:
 
 def main() -> None:
     port = int(os.environ["GROUNDLY_RAG_PORT"])
-    token = os.environ["GROUNDLY_RAG_TOKEN"]
+    token = os.environ.pop("GROUNDLY_RAG_TOKEN")  # children (the extractor) never inherit it
     root: Path = home()
     # GROUNDLY_RAG_EMBEDDER=hash is for tests only: no model, deterministic vectors.
     embedder: Embedder | None = (

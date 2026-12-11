@@ -56,7 +56,9 @@ def build_mcp(container: AsyncContainer) -> FastMCP:
         examples are what the student is graded on, and they differ from the textbook
         treatment. Returns ranked verbatim chunks, each with its path, page and a
         `groundly://` uri you can cite. No LLM call, no provider needed — you compose the
-        answer from what comes back, so cite the chunks you used."""
+        answer from what comes back, so cite the chunks you used. A hit marked `stale` was
+        read from an older revision of its file: it may no longer be in the source, so do not
+        cite it as the course's text."""
         return (await send(Search(subject, query, k))).hits
 
     @mcp.tool

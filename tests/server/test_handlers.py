@@ -721,3 +721,15 @@ async def test_a_passage_of_a_file_core_does_not_know_is_never_returned(tmp_path
     await w.link_and_index("demo", corpus)
     assert (await _search(w)).hits == []
     assert "unknown file" in caplog.text
+
+
+async def test_a_rebuilt_index_brings_back_the_sources_that_were_not_chosen(tmp_path):
+    w = World(tmp_path)
+    await w.link_and_index("os", _two_files(tmp_path))
+    labs = tmp_path / "labs"
+    labs.mkdir()
+    (labs / "l.md").write_text("lab")
+    w.rag.held.clear()  # the index was rebuilt: every source's chunks are gone
+    await w.link_and_index("os", labs)
+    sent = {(f.source, f.relative_path) for f in w.rag.requests[-1].files}
+    assert sent == {("labs", "l.md"), ("corpus", "a.md"), ("corpus", "b.md")}

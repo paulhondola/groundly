@@ -146,3 +146,11 @@ def test_a_root_that_cannot_be_listed_is_unreachable(tmp_path: Path):
         assert walk_source(root) is None
     finally:
         root.chmod(0o700)
+
+
+def test_a_root_that_resolves_elsewhere_is_not_walked(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "a.md").write_text("a")
+    (tmp_path / "link").symlink_to(real)
+    assert walk_source(tmp_path / "link") is None

@@ -47,5 +47,8 @@ def test_the_cli_client_reaches_core_directly(server):
 
 
 async def test_the_relay_reaches_core_directly(server):
-    async with loopback_client() as client:
+    # called exactly as fastmcp's StreamableHttpTransport calls its client factory
+    async with loopback_client(
+        headers={}, auth=None, follow_redirects=True, timeout=None
+    ) as client:
         assert (await client.get(f"http://127.0.0.1:{server}/")).status_code == 200

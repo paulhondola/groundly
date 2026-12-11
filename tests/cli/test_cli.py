@@ -270,7 +270,10 @@ def test_a_source_whose_folder_is_gone_is_reported(inprocess):
     r = CliRunner().invoke(app, ["index", "demo"])
     assert r.exit_code == 0, r.output
     lines = r.output.splitlines()
-    assert "source labs is unavailable — its folder is missing; its files are kept" in lines
+    assert (
+        "source labs is unavailable — its folder is missing or now leads elsewhere; its files are kept"
+        in lines
+    )
     assert lines[-2:] == ["0 indexed, 1 unchanged, 0 missing, 0 failed", "job 3 succeeded"]
     assert not any("source notes" in line for line in lines)
 

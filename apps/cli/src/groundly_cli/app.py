@@ -121,7 +121,9 @@ def _cause(job: JobInfo) -> list[str]:
 
 def _print_unavailable(job: JobInfo) -> None:
     for source in job.unavailable_sources or []:
-        typer.echo(f"source {source} is unavailable — its folder is missing; its files are kept")
+        typer.echo(
+            f"source {source} is unavailable — its folder is missing or now leads elsewhere; its files are kept"
+        )
 
 
 def _follow(client: Client, job_id: int, verbose: bool) -> None:

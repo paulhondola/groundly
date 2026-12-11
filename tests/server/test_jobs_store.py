@@ -72,3 +72,17 @@ async def test_a_schema_1_jobs_db_is_upgraded_in_place(tmp_path):
     assert (old.state, old.unavailable_sources) == ("failed", None)
     with sqlite3.connect(tmp_path / "jobs.db") as c:
         assert c.execute("PRAGMA user_version").fetchone()[0] == 2
+
+
+async def test_an_upgrade_interrupted_after_its_column_was_added_completes(tmp_path):
+    with sqlite3.connect(tmp_path / "jobs.db") as c:
+        c.execute(
+            "CREATE TABLE jobs (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, subject TEXT NOT NULL,"
+            " sources JSON, state TEXT NOT NULL, created_at TEXT NOT NULL, started_at TEXT,"
+            " finished_at TEXT, retry_of INTEGER, error TEXT, reason TEXT,"
+            " unavailable_sources JSON)"
+        )
+        c.execute("PRAGMA user_version = 1")  # the crash came before the version was written
+    await SqlJobStore(tmp_path / "jobs.db").get(1)
+    with sqlite3.connect(tmp_path / "jobs.db") as c:
+        assert c.execute("PRAGMA user_version").fetchone()[0] == 2

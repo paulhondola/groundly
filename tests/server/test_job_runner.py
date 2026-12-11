@@ -1,4 +1,5 @@
 import asyncio
+import sys
 import time
 from dataclasses import dataclass
 
@@ -479,4 +480,26 @@ async def test_retry_is_refused_once_the_subject_is_gone(tmp_path):
     with pytest.raises(SubjectNotFound):
         await RetryJobHandler(runner, store, registry).handle(RetryJob(failed.id))
     assert [j.id for j in await store.recent()] == [failed.id]
+    await runner.shutdown()
+
+
+async def test_a_job_that_cannot_be_read_at_start_stays_queued_and_runs_later(monkeypatch):
+    from groundly_server.modules.jobs import application
+
+    monkeypatch.setattr(application, "_START_RETRY_SECONDS", 0.01)
+    failures = []
+
+    class Flaky(InMemoryJobStore):
+        async def get(self, job_id: int) -> Job | None:
+            # only the worker's read at start fails, never enqueue's own
+            if not failures and sys._getframe(1).f_code.co_name == "_run":
+                failures.append(job_id)
+                raise OSError("database is locked")
+            return await super().get(job_id)
+
+    store = Flaky()
+    runner, _, _ = await make(done(), store=store)
+    first = await runner.enqueue_index("os", None)
+    assert (await finished(store, first.id)).state == "succeeded"
+    assert failures == [first.id]
     await runner.shutdown()

@@ -48,10 +48,14 @@ class Walk:
 def walk_source(root: Path) -> Walk | None:
     """The regular, non-hidden files below a source folder, keyed by relative POSIX path. Hidden
     and IGNORED_DIRS folders are not entered and symlinks are listed, never followed. None when
-    `root` is not a directory or cannot be listed."""
+    `root` is not a directory, resolves elsewhere or cannot be listed."""
     if not root.is_dir():
         return None
     real_root = root.resolve()
+    # ponytail: the root is resolved once and must be itself; a swap between this check and
+    # os.walk is still followed. os.fwalk from an O_NOFOLLOW dir fd closes it if that matters.
+    if real_root != root:
+        return None
     files: dict[str, DiskFile] = {}
     symlinks: list[str] = []
     outside: list[str] = []
@@ -225,7 +229,6 @@ class SourceIndexer:
         for name in sources or []:
             if name not in by_name:
                 raise UnknownSource(subject, name, list(by_name))
-        chosen = linked if sources is None else [by_name[n] for n in dict.fromkeys(sources)]
         rows = {(m.source, m.relative_path): m for m in await self._store.materials(subject)}
         recorded: dict[str, dict[str, Recorded]] = {}
         for m in rows.values():
@@ -237,6 +240,16 @@ class SourceIndexer:
         indexed: dict[str, dict[str, str]] = {}
         for held in await self._rag.indexed(subject):
             indexed.setdefault(held.source, {})[held.relative_path] = held.sha256
+        # A rebuilt index lost every source, not only the chosen ones: a source whose indexed
+        # files the representation no longer holds is indexed again with them.
+        lost = {
+            source
+            for source, files in recorded.items()
+            for rel, r in files.items()
+            if r.status == "indexed" and indexed.get(source, {}).get(rel) != r.sha256
+        }
+        wanted = by_name if sources is None else dict.fromkeys([*sources, *sorted(lost)])
+        chosen = [by_name[n] for n in wanted if n in by_name]
         # Walking and hashing a course folder can take minutes: never on the event loop.
         plans, early = await asyncio.to_thread(_scan, chosen, recorded, indexed)
         planned = [f for plan in plans for f in plan.files]

@@ -14,6 +14,7 @@ def loopback_client(
     headers: dict[str, str] | None = None,
     timeout: httpx2.Timeout | None = None,
     auth: httpx2.Auth | None = None,
+    follow_redirects: bool = True,
 ) -> httpx2.AsyncClient:
     """MCP's default client, except that a proxy from the environment never sees the traffic
     to Core on loopback."""
@@ -21,6 +22,7 @@ def loopback_client(
         headers=headers,
         timeout=timeout or _TIMEOUT,
         auth=auth,
+        follow_redirects=follow_redirects,
         trust_env=False,
     )
 
