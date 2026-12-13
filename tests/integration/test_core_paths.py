@@ -370,7 +370,7 @@ async def test_http_search_explain_stays_off_mcp_search(core, tmp_path):
         await client.get("/api/subjects/demo/search", params={"q": QUERY, "explain": "true"})
     ).json()
     assert len(explained["explain"]) == len(explained["hits"]) > 0
-    assert explained["explain"][0]["channels"] == {"dense": 1, "sparse": 1}
+    assert explained["explain"][0]["channels"] == {"dense": 1, "sparse": 1, "bm25": 1}
     assert explained["explain"][0]["fused_rank"] == 1
 
     async with Client(app.state.mcp) as mcp:

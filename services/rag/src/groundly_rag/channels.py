@@ -120,4 +120,45 @@ class SparseChannel:
         return [r[0] for r in rows]
 
 
-CHANNELS: tuple[Channel, ...] = (DenseChannel(), SparseChannel())
+class Bm25Channel:
+    """FTS5 BM25 lexical channel synced to `chunks` by SQLite triggers."""
+
+    name: str = "bm25"
+    ddl: tuple[str, ...] = (
+        (
+            "CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts "
+            "USING fts5(text, content='chunks', content_rowid='id')"
+        ),
+        """CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN
+            INSERT INTO chunks_fts(rowid, text) VALUES (new.id, new.text);
+        END""",
+        """CREATE TRIGGER IF NOT EXISTS chunks_ad AFTER DELETE ON chunks BEGIN
+            INSERT INTO chunks_fts(chunks_fts, rowid, text) VALUES ('delete', old.id, old.text);
+        END""",
+        """CREATE TRIGGER IF NOT EXISTS chunks_au AFTER UPDATE ON chunks BEGIN
+            INSERT INTO chunks_fts(chunks_fts, rowid, text) VALUES ('delete', old.id, old.text);
+            INSERT INTO chunks_fts(rowid, text) VALUES (new.id, new.text);
+        END""",
+    )
+
+    def write(self, conn: sqlite3.Connection, chunk_id: int, text: str, encoded: Encoded) -> None:
+        pass
+
+    def delete(self, conn: sqlite3.Connection, chunk_ids: list[int]) -> None:
+        pass
+
+    def search(self, conn: sqlite3.Connection, query: EncodedQuery, k: int) -> list[int]:
+        # Each term is individually double-quoted before joining with OR so stray FTS5
+        # operators, quotes, or wildcards are matched as literals and never raise syntax errors.
+        terms = query.text.split()
+        if k <= 0 or not terms:
+            return []
+        match_expr = " OR ".join('"' + t.replace('"', '""') + '"' for t in terms)
+        rows = conn.execute(
+            "SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts) LIMIT ?",
+            (match_expr, k),
+        ).fetchall()
+        return [r[0] for r in rows]
+
+
+CHANNELS: tuple[Channel, ...] = (DenseChannel(), SparseChannel(), Bm25Channel())

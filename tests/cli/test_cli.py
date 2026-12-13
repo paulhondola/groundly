@@ -295,7 +295,7 @@ def test_search_explain_prints_channel_ranks_and_fused_score(inprocess):
     explained = CliRunner().invoke(app, ["search", "demo", "page fault", "--explain"])
     assert explained.exit_code == 0, explained.output
     assert any(
-        re.search(r"dense #\d+\s+sparse #\d+\s+rrf \d\.\d{4} \(#1\)", line)
+        re.search(r"dense #\d+\s+sparse #\d+\s+bm25 #\d+\s+rrf \d\.\d{4} \(#1\)", line)
         for line in explained.output.splitlines()
     ), explained.output
 

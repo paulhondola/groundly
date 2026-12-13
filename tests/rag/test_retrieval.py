@@ -1,6 +1,12 @@
 import pytest
 import sqlite_vec
-from groundly_rag.channels import CHANNELS, DenseChannel, EncodedQuery, SparseChannel
+from groundly_rag.channels import (
+    CHANNELS,
+    Bm25Channel,
+    DenseChannel,
+    EncodedQuery,
+    SparseChannel,
+)
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.index_store import IndexStore
@@ -231,8 +237,6 @@ def test_sparse_values_and_json_paths_rank_identically(tmp_path):
 
 
 def test_two_way_rrf_fuses_dense_and_sparse_channels(tmp_path):
-    assert [ch.name for ch in CHANNELS] == ["dense", "sparse"]
-
     def basis(idx: int) -> list[float]:
         v = [0.0] * EMBEDDING_DIM
         v[idx] = 1.0
@@ -250,7 +254,7 @@ def test_two_way_rrf_fuses_dense_and_sparse_channels(tmp_path):
             return [mapping[t] for t in texts]
 
     emb = _StubEmbedder()
-    store = IndexStore(tmp_path / "index.db")
+    store = IndexStore(tmp_path / "index.db", channels=(DenseChannel(), SparseChannel()))
     chunks = _chunks("dense-top", "both-mid", "sparse-top", page=1)
     store.replace_file("lec", "L/01.pdf", A, chunks, emb.encode([c.text for c in chunks]))
 
@@ -268,4 +272,130 @@ def test_two_way_rrf_fuses_dense_and_sparse_channels(tmp_path):
     assert by_text["dense-top"].score == pytest.approx(1 / 61 + 1 / 63)
     assert by_text["both-mid"].score == pytest.approx(2 / 62)
     assert [h.text for h in hits] == ["dense-top", "sparse-top", "both-mid"]
+    store.close()
+
+
+def test_bm25_finds_an_exact_term_the_vectors_miss(tmp_path):
+    flat_dense = [1.0] + [0.0] * (EMBEDDING_DIM - 1)
+
+    class _BlindEmbedder:
+        def encode(self, texts: list[str]):
+            return [(flat_dense, {}) for _ in texts]
+
+    emb = _BlindEmbedder()
+    store = IndexStore(tmp_path / "index.db")
+    chunks = _chunks("general overview of scheduling", "exact token pthread_mutex_timedlock semantics")
+    store.replace_file("lec", "L/01.pdf", A, chunks, emb.encode([c.text for c in chunks]))
+
+    eq = EncodedQuery(text="pthread_mutex_timedlock", dense=flat_dense, sparse={})
+    assert Bm25Channel().search(store.conn, eq, k=10) == [2]
+    assert Bm25Channel().search(store.conn, eq, k=0) == []
+
+    hits = search(store, emb, "pthread_mutex_timedlock", k=2, explain=True)
+    assert hits[0].text == "exact token pthread_mutex_timedlock semantics"
+    assert hits[0].explain is not None
+    assert hits[0].explain.channels["bm25"] == 1
+    store.close()
+
+
+@pytest.mark.parametrize(
+    "q", ['"', 'a"b', "x*", "NEAR(a b)", "-deadlock", "AND OR NOT", "!!!", "   "]
+)
+def test_bm25_treats_query_syntax_as_literal_text(tmp_path, q):
+    store = IndexStore(tmp_path / "index.db", channels=(Bm25Channel(),))
+    zero_dense = [0.0] * EMBEDDING_DIM
+    chunks = _chunks("deadlock circular wait", "xenon gas")
+    store.replace_file("lec", "L/01.pdf", A, chunks, [(zero_dense, {}), (zero_dense, {})])
+
+    hits = Bm25Channel().search(
+        store.conn, EncodedQuery(text=q, dense=zero_dense, sparse={}), k=10
+    )
+    assert isinstance(hits, list)
+    if q in ("   ", "!!!", "x*"):
+        assert hits == []
+    if q == "-deadlock":
+        assert hits == [1]
+    store.close()
+
+
+def test_replacing_a_file_removes_its_old_text_from_bm25(tmp_path):
+    emb = HashEmbedder()
+    store = IndexStore(tmp_path / "index.db")
+    zero_dense = [0.0] * EMBEDDING_DIM
+    old_chunks = _chunks("old unique_alpha_term")
+    store.replace_file("lec", "L/01.pdf", A, old_chunks, emb.encode([c.text for c in old_chunks]))
+
+    assert Bm25Channel().search(
+        store.conn, EncodedQuery(text="unique_alpha_term", dense=zero_dense, sparse={}), k=10
+    ) == [1]
+
+    new_chunks = _chunks("new unique_beta_term")
+    store.replace_file("lec", "L/01.pdf", B, new_chunks, emb.encode([c.text for c in new_chunks]))
+
+    assert (
+        Bm25Channel().search(
+            store.conn, EncodedQuery(text="unique_alpha_term", dense=zero_dense, sparse={}), k=10
+        )
+        == []
+    )
+    assert Bm25Channel().search(
+        store.conn, EncodedQuery(text="unique_beta_term", dense=zero_dense, sparse={}), k=10
+    ) == [1]
+
+    store.replace_file("lec", "L/01.pdf", None, [], [])
+    assert (
+        Bm25Channel().search(
+            store.conn, EncodedQuery(text="unique_beta_term", dense=zero_dense, sparse={}), k=10
+        )
+        == []
+    )
+    store.close()
+
+
+def test_three_channels_fuse_with_v1_tie_break(tmp_path):
+    assert [ch.name for ch in CHANNELS] == ["dense", "sparse", "bm25"]
+
+    def basis(idx: int) -> list[float]:
+        v = [0.0] * EMBEDDING_DIM
+        v[idx] = 1.0
+        return v
+
+    c1_text = "zephyr pad1 pad2"
+    c2_text = "zephyr zephyr"
+    c3_text = "zephyr pad3 pad4 pad5 pad6"
+    c4_text = "unrelated chunk"
+    mapping = {
+        c1_text: (basis(2), {10: 1.0}),  # dense=3, sparse=1, bm25=2 -> {1, 2, 3}
+        c2_text: (basis(1), {10: 0.1}),  # dense=2, sparse=3, bm25=1 -> {1, 2, 3}
+        c3_text: (basis(0), {10: 0.5}),  # dense=1, sparse=2, bm25=3 -> {1, 2, 3}
+        c4_text: (basis(3), {10: 0.05}),  # dense=4, sparse=4, bm25=None
+        "zephyr": ([0.9, 0.4, 0.2, 0.05] + [0.0] * (EMBEDDING_DIM - 4), {10: 1.0}),
+    }
+
+    class _StubEmbedder:
+        def encode(self, texts: list[str]):
+            return [mapping[t] for t in texts]
+
+    emb = _StubEmbedder()
+    store = IndexStore(tmp_path / "index.db")
+    chunks = _chunks(c1_text, c2_text, c3_text, c4_text, page=1)
+    store.replace_file("lec", "L/01.pdf", A, chunks, emb.encode([c.text for c in chunks]))
+
+    hits = search(store, emb, "zephyr", k=4, explain=True)
+    by_text = {h.text: h for h in hits}
+    assert by_text[c1_text].explain is not None
+    assert by_text[c1_text].explain.channels == {"dense": 3, "sparse": 1, "bm25": 2}
+    assert by_text[c2_text].explain is not None
+    assert by_text[c2_text].explain.channels == {"dense": 2, "sparse": 3, "bm25": 1}
+    assert by_text[c3_text].explain is not None
+    assert by_text[c3_text].explain.channels == {"dense": 1, "sparse": 2, "bm25": 3}
+    assert by_text[c4_text].explain is not None
+    assert by_text[c4_text].explain.channels == {"dense": 4, "sparse": 4, "bm25": None}
+
+    tied_score = 1 / 61 + 1 / 62 + 1 / 63
+    assert by_text[c1_text].score == pytest.approx(tied_score)
+    assert by_text[c2_text].score == pytest.approx(tied_score)
+    assert by_text[c3_text].score == pytest.approx(tied_score)
+    # Tied RRF scores & vote counts (3 each) break by lowest chunk id, not dense-channel order.
+    assert [h.text for h in hits] == [c1_text, c2_text, c3_text, c4_text]
     store.close()
