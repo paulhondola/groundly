@@ -230,3 +230,103 @@ def test_default_store_respects_models_dir_and_fetcher_env(tmp_path, monkeypatch
         "--engine",
         "torch",
     ]
+
+
+def test_uninstall_deletes_everything_under_models_and_nothing_else(tmp_path):
+    from groundly_rag.models.fetch import staging_dir
+
+    models_root = tmp_path / "models"
+    store = _store(models_root, "m1", "m2")
+    store.ensure(["m1", "m2"])
+
+    staging = staging_dir(models_root, store.specs["m1"]) / "source"
+    staging.mkdir(parents=True, exist_ok=True)
+    (staging / "partial.bin").write_bytes(b"12345")
+    unknown = models_root / "unknown"
+    unknown.mkdir(parents=True, exist_ok=True)
+    (unknown / "junk.bin").write_bytes(b"67890")
+
+    subject_db = tmp_path / "subjects" / "os" / "subject.db"
+    subject_db.parent.mkdir(parents=True)
+    subject_db.write_text("keep-subject", encoding="utf-8")
+
+    hf_cache = tmp_path / "huggingface" / "hub" / "weights.bin"
+    hf_cache.parent.mkdir(parents=True)
+    hf_cache.write_text("keep-hf", encoding="utf-8")
+
+    before = store.listing()
+    assert before.disk > 0
+    assert [m.state for m in before.models] == ["installed", "installed"]
+
+    freed = store.uninstall()
+    assert freed == before.disk
+    assert list(models_root.iterdir()) == []
+    after = store.listing()
+    assert after.disk == 0
+    assert [m.state for m in after.models] == ["missing", "missing"]
+    assert subject_db.read_text(encoding="utf-8") == "keep-subject"
+    assert hf_cache.read_text(encoding="utf-8") == "keep-hf"
+
+
+def test_uninstall_refuses_a_symlinked_models_folder(tmp_path):
+    target = tmp_path / "outside"
+    target.mkdir()
+    (target / "keep.txt").write_text("keep", encoding="utf-8")
+    models_link = tmp_path / "models"
+    models_link.symlink_to(target)
+
+    store = _store(models_link, "m1")
+    with pytest.raises(OSError, match="models"):
+        store.uninstall()
+    assert (target / "keep.txt").read_text(encoding="utf-8") == "keep"
+
+
+def test_a_download_in_progress_shows_its_bytes(tmp_path):
+    from groundly_rag.models.fetch import staging_dir
+
+    spec = ModelSpec(
+        name="slow-part",
+        files=(
+            ModelFile(
+                repo="test/repo",
+                revision=REVISION,
+                path="file.bin",
+                size=1000,
+                sha256="0" * 64,
+                dest="file.bin",
+            ),
+        ),
+        finish=lambda _src, _out: None,
+    )
+    store = ModelStore(tmp_path, {"slow-part": spec}, STUB_FETCHER)
+    (tmp_path / "slow-part.hold").touch()
+    errors: list[BaseException] = []
+
+    def run_fetch() -> None:
+        try:
+            store.ensure(["slow-part"])
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    thread = threading.Thread(target=run_fetch, daemon=True)
+    thread.start()
+    try:
+        _wait_for_file(tmp_path / "slow-part.started")
+        staged = staging_dir(tmp_path, spec) / "source" / "file.bin"
+        staged.parent.mkdir(parents=True, exist_ok=True)
+        staged.write_bytes(b"x" * 400)
+
+        listing = store.listing()
+        [info] = listing.models
+        assert info.name == "slow-part"
+        assert info.state == "downloading"
+        assert info.downloaded == 400
+        assert info.total == 1000
+        assert 0 < info.downloaded < info.total
+    finally:
+        (tmp_path / "slow-part.hold").unlink(missing_ok=True)
+        thread.join(timeout=10)
+
+    assert not errors
+    [installed] = store.listing().models
+    assert installed.state == "installed"

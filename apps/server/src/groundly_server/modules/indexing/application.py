@@ -296,6 +296,8 @@ class SourceIndexer:
             # nothing, and every outcome so far is already recorded.
             stopped = cancel is not None and cancel.is_set()
             if not stopped:
+                stopped = await self._prepare(cancel)
+            if not stopped:
                 stopped = await self._index(subject, sent, commit, cancel)
         result = IndexResult(
             subject=subject,
@@ -304,6 +306,25 @@ class SourceIndexer:
             unavailable_sources=[p.source for p in plans if not p.available],
         )
         return IndexRun(result, stopped)
+
+    async def _prepare(self, cancel: asyncio.Event | None) -> bool:
+        """Fetch missing indexing models before sending files; True when cancel wins the wait."""
+        if cancel is None:
+            await self._rag.prepare()
+            return False
+        prepare_task = asyncio.create_task(self._rag.prepare())
+        cancel_task = asyncio.create_task(cancel.wait())
+        done, _ = await asyncio.wait(
+            {prepare_task, cancel_task}, return_when=asyncio.FIRST_COMPLETED
+        )
+        if prepare_task in done:
+            cancel_task.cancel()
+            await asyncio.wait([cancel_task])
+            prepare_task.result()
+            return cancel.is_set()
+        prepare_task.cancel()
+        await asyncio.wait([prepare_task])
+        return True
 
     async def _index(
         self,

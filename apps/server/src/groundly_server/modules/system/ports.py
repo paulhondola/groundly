@@ -2,9 +2,18 @@
 
 from typing import Protocol
 
+from groundly_contracts.api import ModelList
 from groundly_contracts.rag import WorkerHealth
 
 from groundly_server.modules.system.domain import WorkerState
+
+
+class ModelAdmin(Protocol):
+    async def models(self) -> ModelList: ...
+
+    async def install(self) -> ModelList: ...
+
+    async def uninstall(self) -> int: ...
 
 
 class WorkerControl(Protocol):

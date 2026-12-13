@@ -209,3 +209,31 @@ def test_unload_models_calls_its_route():
     client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
     assert client.unload_models().stopped is True
     assert sent == [("POST", "/api/models/unload", {})]
+
+
+def test_model_admin_calls_use_their_routes_and_install_has_no_timeout():
+    sent = []
+    sample = {"models": [], "disk": 0}
+    replies = {
+        "/api/models": sample,
+        "/api/models/install": sample,
+        "/api/models/uninstall": {"freed": 123},
+    }
+
+    def answer(request):
+        body = json.loads(request.content) if request.content else None
+        sent.append((request.method, request.url.path, body, request.extensions["timeout"]))
+        return httpx.Response(200, json=replies[request.url.path])
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
+    assert client.models().disk == 0
+    assert client.install_models().disk == 0
+    assert client.uninstall_models().freed == 123
+    assert sent[0][:3] == ("GET", "/api/models", None)
+    assert sent[1] == (
+        "POST",
+        "/api/models/install",
+        {},
+        {"connect": None, "pool": None, "read": None, "write": None},
+    )
+    assert sent[2][:3] == ("POST", "/api/models/uninstall", {})

@@ -22,6 +22,10 @@ class SourceCatalog(Protocol):
 
 
 class RagIndexer(Protocol):
+    async def prepare(self) -> None:
+        """Ensure indexing models are installed before sending files."""
+        ...
+
     def index(
         self, request: RagIndexRequest, accepted: asyncio.Event | None = None
     ) -> AsyncGenerator[RagFileOutcome | RagIndexDone, None]:

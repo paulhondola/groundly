@@ -7,6 +7,7 @@ import sys
 import time
 from pathlib import Path
 
+from groundly_rag.embedding.mlx_xlmr import mlx_available
 from groundly_rag.lifeline import exit_at_eof
 from groundly_rag.models.catalog import catalog
 
@@ -19,7 +20,7 @@ def _target_folder(root: Path, name: str) -> str:
         mapping = json.loads(folders_file.read_text(encoding="utf-8"))
         if name in mapping:
             return mapping[name]
-    specs = catalog(mlx=False)
+    specs = catalog(mlx=mlx_available())
     if name in specs:
         return specs[name].folder
     return DEFAULT_REVISION
@@ -98,6 +99,12 @@ def main() -> int:
 
     if (root / f"{name}.hold").exists():
         _wait_if_held(root, name)
+
+    fail = root / f"{name}.fail"
+    if fail.exists():
+        reason = fail.read_text(encoding="utf-8").strip() or "boom"
+        print(reason, file=sys.stderr)
+        return 1
 
     _install(root, name)
     return 0

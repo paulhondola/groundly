@@ -50,6 +50,9 @@ def test_every_verb_names_the_missing_server(tmp_path, monkeypatch):
         ["jobs"],
         ["jobs", "cancel", "1"],
         ["jobs", "retry", "1"],
+        ["models"],
+        ["models", "install"],
+        ["models", "uninstall", "-y"],
         ["models", "unload"],
     ):
         r = CliRunner().invoke(app, argv)
@@ -495,3 +498,213 @@ def test_models_unload_prints_what_happened_or_the_refusal(fake):
     r3 = CliRunner().invoke(app, ["models", "unload"])
     assert r3.exit_code == 1
     assert "RAG is working (job 7 is indexing os)" in r3.output
+
+
+def test_models_prints_one_line_per_model(fake):
+    from groundly_contracts.api import ModelInfo, ModelList
+
+    listing = ModelList(
+        models=[
+            ModelInfo(
+                name="bge-m3",
+                revision="5617a9f61b02762f332c7712b83e1f6e20420000",
+                state="installed",
+                size=1_200_000_000,
+                downloaded=2_300_000_000,
+                total=2_300_000_000,
+            ),
+            ModelInfo(
+                name="bge-reranker-v2-m3",
+                revision="953dc6f6f85a1234567890abcdef",
+                state="downloading",
+                size=0,
+                downloaded=943_000_000,
+                total=2_300_000_000,
+            ),
+            ModelInfo(
+                name="docling",
+                revision="8f39ad3c0b4c-fc0f2d45e221-5617a9f61b02",
+                state="missing",
+                size=0,
+                downloaded=0,
+                total=384_428_176,
+            ),
+        ],
+        disk=1_200_000_000,
+    )
+    fake.models = lambda self: listing  # type: ignore[attr-defined]
+    r = CliRunner().invoke(app, ["models"])
+    assert r.exit_code == 0, r.output
+    assert r.output.splitlines() == [
+        "bge-m3              5617a9f61b02  installed    1.2 GB",
+        "bge-reranker-v2-m3  953dc6f6f85a  downloading  41% of 2.3 GB",
+        "docling             8f39ad3c0b4c  missing",
+    ]
+
+
+def test_uninstall_asks_and_minus_y_does_not(fake):
+    from groundly_contracts.api import ModelInfo, ModelList, Uninstalled
+
+    installed = ModelList(
+        models=[
+            ModelInfo(
+                name="bge-m3",
+                revision="5617a9f61b02",
+                state="installed",
+                size=1_200_000_000,
+                downloaded=2_300_000_000,
+                total=2_300_000_000,
+            ),
+            ModelInfo(
+                name="bge-reranker-v2-m3",
+                revision="953dc6f6f85a",
+                state="installed",
+                size=1_200_000_000,
+                downloaded=2_300_000_000,
+                total=2_300_000_000,
+            ),
+            ModelInfo(
+                name="docling",
+                revision="8f39ad3c0b4c",
+                state="installed",
+                size=400_000_000,
+                downloaded=400_000_000,
+                total=400_000_000,
+            ),
+        ],
+        disk=2_800_000_000,
+    )
+    fake.models = lambda self: installed  # type: ignore[attr-defined]
+
+    def _uninstall(self):
+        self.calls.append(("uninstall_models",))
+        return Uninstalled(freed=2_800_000_000)
+
+    fake.uninstall_models = _uninstall  # type: ignore[attr-defined]
+
+    declined = CliRunner().invoke(app, ["models", "uninstall"], input="n\n")
+    assert declined.exit_code == 1
+    assert "2.8 GB" in declined.output
+    assert "[y/N]" in declined.output
+    assert fake.calls == []
+
+    accepted = CliRunner().invoke(app, ["models", "uninstall"], input="y\n")
+    assert accepted.exit_code == 0, accepted.output
+    assert fake.calls == [("uninstall_models",)]
+    assert accepted.output.splitlines()[-1] == (
+        "deleted 2.8 GB — the next index or search downloads the models again"
+    )
+
+    fake.calls.clear()
+    forced = CliRunner().invoke(app, ["models", "uninstall", "-y"])
+    assert forced.exit_code == 0, forced.output
+    assert "[y/N]" not in forced.output
+    assert fake.calls == [("uninstall_models",)]
+    assert forced.output.splitlines()[-1] == (
+        "deleted 2.8 GB — the next index or search downloads the models again"
+    )
+
+    empty = ModelList(
+        models=[
+            ModelInfo(
+                name="bge-m3",
+                revision="5617a9f61b02",
+                state="missing",
+                size=0,
+                downloaded=0,
+                total=2_300_000_000,
+            )
+        ],
+        disk=0,
+    )
+    fake.models = lambda self: empty  # type: ignore[attr-defined]
+    fake.calls.clear()
+    nothing = CliRunner().invoke(app, ["models", "uninstall"])
+    assert nothing.exit_code == 0, nothing.output
+    assert nothing.output.splitlines() == ["no models are installed"]
+    assert fake.calls == []
+
+
+def test_models_install_prints_progress_handles_noop_ctrl_c_and_errors(fake):
+    from groundly_contracts.api import ModelInfo, ModelList
+
+    def _m(state, downloaded=0, size=0):
+        return ModelList(
+            models=[
+                ModelInfo(
+                    name="bge-m3",
+                    revision="5617a9f61b02",
+                    state=state,
+                    size=size,
+                    downloaded=downloaded,
+                    total=1_000_000_000,
+                )
+            ],
+            disk=size,
+        )
+
+    # 1. Nothing missing -> exits 0 without calling install_models
+    fake.models = lambda self: _m("installed", downloaded=1_000_000_000, size=1_200_000_000)  # type: ignore[attr-defined]
+    fake.install_models = lambda self: (_ for _ in ()).throw(AssertionError("should not install"))  # type: ignore[attr-defined]
+    noop = CliRunner().invoke(app, ["models", "install"])
+    assert noop.exit_code == 0 and noop.output.splitlines() == ["all models are installed"]
+
+    # 2. Polls progress every 10% and state changes
+    steps = [
+        _m("missing"),
+        _m("downloading", downloaded=50_000_000),  # 5% -> prints 5%
+        _m("downloading", downloaded=80_000_000),  # 8% -> same 0..9% bucket, suppressed
+        _m("downloading", downloaded=150_000_000),  # 15% -> new 10% bucket, prints
+        _m("installed", downloaded=1_000_000_000, size=1_200_000_000),
+    ]
+    release = threading.Event()
+    fake.models = lambda self: steps.pop(0) if len(steps) > 1 else steps[0]  # type: ignore[attr-defined]
+
+    def _slow_install(self):
+        release.wait(2)
+        return steps[-1]
+
+    fake.install_models = _slow_install  # type: ignore[attr-defined]
+    # Drive release once all intermediate steps are consumed
+    orig_models = fake.models  # type: ignore[attr-defined]
+
+    def _models_and_release(self):
+        val = orig_models(self)
+        if len(steps) == 1:
+            release.set()
+        return val
+
+    fake.models = _models_and_release  # type: ignore[attr-defined]
+    prog = CliRunner().invoke(app, ["models", "install"])
+    assert prog.exit_code == 0, prog.output
+    assert prog.output.splitlines() == [
+        "bge-m3  5617a9f61b02  downloading  5% of 1.0 GB",
+        "bge-m3  5617a9f61b02  downloading  15% of 1.0 GB",
+        "bge-m3  5617a9f61b02  installed    1.2 GB",
+    ]
+
+    # 3. Ctrl-C during polling -> exit 130
+    ctrl_steps = [_m("missing"), KeyboardInterrupt()]
+
+    def _ctrl_models(self):
+        item = ctrl_steps.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+    hold_ctrl = threading.Event()
+    fake.models = _ctrl_models  # type: ignore[attr-defined]
+    fake.install_models = lambda self: hold_ctrl.wait(1)  # type: ignore[attr-defined]
+    interrupted = CliRunner().invoke(app, ["models", "install"])
+    hold_ctrl.set()
+    assert interrupted.exit_code == 130
+    assert interrupted.output.splitlines() == ["still downloading — see `groundly models`"]
+
+    # 4. Install failure -> prints error and exits 1
+    fake.models = lambda self: _m("missing")  # type: ignore[attr-defined]
+    fake.install_models = lambda self: (_ for _ in ()).throw(  # type: ignore[attr-defined]
+        cli.GroundlyError("could not install bge-m3: no network")
+    )
+    failed = CliRunner().invoke(app, ["models", "install"])
+    assert failed.exit_code == 1
+    assert "could not install bge-m3: no network" in failed.output

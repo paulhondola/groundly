@@ -15,6 +15,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
+from groundly_contracts.api import ModelList
 from groundly_contracts.rag import (
     RagCancelResponse,
     RagDropResponse,
@@ -24,10 +25,12 @@ from groundly_contracts.rag import (
     RagIndexedRequest,
     RagIndexedResponse,
     RagIndexRequest,
+    RagInstallRequest,
     RagPageRequest,
     RagPageResponse,
     RagSearchRequest,
     RagSearchResponse,
+    RagUninstallResponse,
     WorkerHealth,
 )
 from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
@@ -150,20 +153,25 @@ def create_app(
     in_flight: dict[str, int] = {}
     operations: dict[str, threading.Event] = {}
     active_searches = 0
+    active_installs = 0
     in_flight_lock = threading.Lock()
+
+    def _working_locked() -> list[str]:
+        work = [
+            *(f"indexing {subject}" for subject, count in in_flight.items() for _ in range(count)),
+            *(["a search"] * active_searches),
+        ]
+        downloading = [f"downloading {name}" for name in model_store.fetching()]
+        if downloading:
+            work.extend(downloading)
+        elif active_installs:
+            work.append("installing models")
+        return work
 
     @app.get("/health")
     async def health() -> WorkerHealth:
         with in_flight_lock:
-            working = [
-                *(
-                    f"indexing {subject}"
-                    for subject, count in in_flight.items()
-                    for _ in range(count)
-                ),
-                *(["a search"] * active_searches),
-            ]
-        working.extend(f"downloading {name}" for name in model_store.fetching())
+            working = _working_locked()
         loaded = [
             name
             for name, model in (("bge-m3", emb), ("bge-reranker-v2-m3", rer))
@@ -411,6 +419,54 @@ def create_app(
     @app.post("/subjects/{subject}/drop")
     async def drop(subject: str) -> RagDropResponse:
         return await run_in_threadpool(_drop, subject)
+
+    @app.get("/models")
+    async def models_list() -> ModelList:
+        return await run_in_threadpool(model_store.listing)
+
+    def _install(req: RagInstallRequest) -> ModelList:
+        nonlocal active_installs
+        if req.purpose == "all":
+            needed = list(model_store.specs)
+        else:
+            needed = []
+            if own_embedder:
+                needed.append("bge-m3")
+            if own_extractor:
+                needed.append("docling")
+        if needed:
+            with in_flight_lock:
+                active_installs += 1
+            try:
+                model_store.ensure(needed)
+            except (ModelFetchError, ModelMissing) as exc:
+                raise HTTPException(502, str(exc)) from exc
+            finally:
+                with in_flight_lock:
+                    active_installs -= 1
+        return model_store.listing()
+
+    @app.post("/models/install")
+    async def install_models(req: RagInstallRequest) -> ModelList:
+        return await run_in_threadpool(_install, req)
+
+    def _uninstall() -> RagUninstallResponse:
+        with in_flight_lock:
+            working = _working_locked()
+            if working:
+                return RagUninstallResponse(freed=0, working=working)
+            for model in (emb, rer):
+                if callable(unload := getattr(model, "unload", None)):
+                    unload()
+            try:
+                freed = model_store.uninstall()
+            except OSError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            return RagUninstallResponse(freed=freed, working=[])
+
+    @app.post("/models/uninstall")
+    async def uninstall_models() -> RagUninstallResponse:
+        return await run_in_threadpool(_uninstall)
 
     app.add_middleware(_BearerToken, token=token)
     app.add_middleware(TracingMiddleware)

@@ -2,7 +2,9 @@
 
 import contextlib
 import os
+import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -10,8 +12,11 @@ from collections.abc import Iterable
 from concurrent.futures import FIRST_EXCEPTION, Future, wait
 from pathlib import Path
 
+from groundly_contracts.api import ModelInfo, ModelList
+
 from groundly_rag.embedding.mlx_xlmr import mlx_available
 from groundly_rag.models.catalog import ModelSpec, catalog
+from groundly_rag.models.fetch import staging_dir
 
 _FETCH_ENV_KEYS: tuple[str, ...] = (
     "PATH",
@@ -58,6 +63,40 @@ def _fetch_env() -> dict[str, str]:
     return {k: v for k in _FETCH_ENV_KEYS if (v := os.environ.get(k)) is not None}
 
 
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+
+
+def _tree_bytes(root: Path) -> int:
+    if not root.is_dir() or _is_link(root):
+        return 0
+    total = 0
+    for dirpath, _dirnames, filenames in os.walk(root, followlinks=False):
+        here = Path(dirpath)
+        for name in filenames:
+            with contextlib.suppress(OSError):
+                st = (here / name).lstat()
+                if stat.S_ISREG(st.st_mode):
+                    total += st.st_size
+    return total
+
+
+def _staged_bytes(root: Path, spec: ModelSpec) -> int:
+    staging = staging_dir(root, spec)
+    source = staging / "source"
+    out = staging / "out"
+    seen = 0
+    for f in spec.files:
+        for base in (source, out):
+            p = base / f.dest
+            with contextlib.suppress(OSError):
+                st = p.lstat()
+                if stat.S_ISREG(st.st_mode):
+                    seen += st.st_size
+                    break
+    return min(seen, spec.total)
+
+
 class ModelStore:
     """Owns Groundly's private model folder and coordinates concurrent per-model fetches."""
 
@@ -97,6 +136,68 @@ class ModelStore:
         """Return model names currently being fetched."""
         with self._lock:
             return list(self._in_flight)
+
+    def listing(self) -> ModelList:
+        """Return each catalog model's state and byte counts, plus total disk usage under root."""
+        with self._lock:
+            fetching = set(self._in_flight)
+        models: list[ModelInfo] = []
+        for spec in self._specs.values():
+            final = self._folder(spec.name)
+            if final.is_dir():
+                models.append(
+                    ModelInfo(
+                        name=spec.name,
+                        revision=spec.revision,
+                        state="installed",
+                        size=_tree_bytes(final),
+                        downloaded=spec.total,
+                        total=spec.total,
+                    )
+                )
+            elif spec.name in fetching:
+                models.append(
+                    ModelInfo(
+                        name=spec.name,
+                        revision=spec.revision,
+                        state="downloading",
+                        size=0,
+                        downloaded=_staged_bytes(self._root, spec),
+                        total=spec.total,
+                    )
+                )
+            else:
+                models.append(
+                    ModelInfo(
+                        name=spec.name,
+                        revision=spec.revision,
+                        state="missing",
+                        size=0,
+                        downloaded=0,
+                        total=spec.total,
+                    )
+                )
+        return ModelList(models=models, disk=_tree_bytes(self._root))
+
+    def uninstall(self) -> int:
+        """Delete everything under `models/` and return bytes freed; refuses a symlinked root."""
+        if _is_link(self._root):
+            raise OSError(
+                f"{self._root} is a symlink — Groundly deletes only its own folders; "
+                "remove the link by hand"
+            )
+        with self._lock:
+            if not self._root.exists():
+                return 0
+            if not self._root.is_dir():
+                raise OSError(f"{self._root} is not a directory")
+            freed = _tree_bytes(self._root)
+            for entry in list(self._root.iterdir()):
+                if entry.is_dir() and not _is_link(entry):
+                    shutil.rmtree(entry)
+                else:
+                    entry.unlink()
+            return freed
 
     def ensure(self, names: Iterable[str]) -> None:
         """Block until every model in `names` is installed; fetch missing ones concurrently."""

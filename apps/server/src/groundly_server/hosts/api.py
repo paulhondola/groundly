@@ -12,6 +12,7 @@ from groundly_contracts.api import (
     JobDetail,
     JobInfo,
     JobList,
+    ModelList,
     PageResult,
     Removed,
     SearchResult,
@@ -20,6 +21,7 @@ from groundly_contracts.api import (
     SubjectList,
     SubjectOutline,
     TitleBody,
+    Uninstalled,
     Unloaded,
 )
 from mediary import Mediator
@@ -64,7 +66,13 @@ from groundly_server.modules.subjects import (
     SubjectBusy,
     SubjectNotFound,
 )
-from groundly_server.modules.system import GetStatus, UnloadModels
+from groundly_server.modules.system import (
+    GetStatus,
+    InstallModels,
+    ListModels,
+    UninstallModels,
+    UnloadModels,
+)
 
 router = APIRouter(prefix="/api", route_class=DishkaRoute)
 
@@ -147,6 +155,21 @@ async def page(uri: str, mediator: FromDishka[Mediator]) -> PageResult:
 @router.get("/status")
 async def status(mediator: FromDishka[Mediator]) -> Status:
     return await mediator.send(GetStatus())
+
+
+@router.get("/models")
+async def models(mediator: FromDishka[Mediator]) -> ModelList:
+    return await mediator.send(ListModels())
+
+
+@router.post("/models/install")
+async def install_models(_body: Empty, mediator: FromDishka[Mediator]) -> ModelList:
+    return await mediator.send(InstallModels())
+
+
+@router.post("/models/uninstall")
+async def uninstall_models(_body: Empty, mediator: FromDishka[Mediator]) -> Uninstalled:
+    return Uninstalled(freed=await mediator.send(UninstallModels()))
 
 
 @router.post("/models/unload")

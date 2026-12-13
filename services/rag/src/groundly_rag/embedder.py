@@ -51,6 +51,11 @@ class BgeM3:
         # as boxed Python floats.
         return [(row, sparse) for row, sparse in self._get().encode_stream(texts)]
 
+    def unload(self) -> None:
+        impl = self._impl
+        if impl is not None:
+            impl.unload()
+
 
 _WORD = re.compile(r"\w+")
 

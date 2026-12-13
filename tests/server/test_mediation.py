@@ -78,6 +78,8 @@ async def test_cancelling_the_worker_cancels_the_dispatch_on_shutdown(tmp_path):
     async def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/indexed":
             return httpx.Response(200, json={"files": []})
+        if request.url.path == "/models/install":
+            return httpx.Response(200, json={"models": [], "disk": 0})
         if request.url.path == "/index":
             entered.set()
             try:

@@ -394,7 +394,13 @@ async def test_search_uses_search_timeout_and_reports_timeout_as_rag_failed():
         raise httpx.ReadTimeout("slow", request=request)
 
     rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
-    with pytest.raises(RagFailed, match=f"did not answer within {SEARCH_TIMEOUT:g} s") as info:
+    with pytest.raises(
+        RagFailed,
+        match=(
+            f"did not answer within {SEARCH_TIMEOUT:g} s — "
+            "a model may still be downloading, see `groundly models`"
+        ),
+    ) as info:
         await rag.search(RagSearchRequest(subject="s", query="q"))
     assert not isinstance(info.value, RagUnavailable)
     assert seen_timeouts == [
@@ -494,3 +500,44 @@ async def test_http_rag_labels_each_use_and_holds_index_until_stream_ends():
         ("health", ""),
     ]
     assert seen_during_stream == [3, 4]
+
+
+async def test_http_rag_model_routes_and_busy_uninstall():
+    from groundly_server.infra.workers import WorkerBusy
+
+    sent: list[tuple[str, str, bytes]] = []
+    uninstall_working: list[str] = ["a search"]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append((request.method, request.url.path, request.content))
+        if request.url.path == "/models":
+            return httpx.Response(200, json={"models": [], "disk": 0})
+        if request.url.path == "/models/install":
+            return httpx.Response(200, json={"models": [], "disk": 0})
+        if request.url.path == "/models/uninstall":
+            return httpx.Response(
+                200, json={"freed": 0 if uninstall_working else 42, "working": uninstall_working}
+            )
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://rag"
+    ) as client:
+        rag = _rag(client)
+        assert (await rag.models()).disk == 0
+        await rag.prepare()
+        assert (await rag.install()).disk == 0
+        with pytest.raises(WorkerBusy, match="a search"):
+            await rag.uninstall()
+        uninstall_working.clear()
+        assert await rag.uninstall() == 42
+
+    assert [(m, p) for m, p, _ in sent] == [
+        ("GET", "/models"),
+        ("POST", "/models/install"),
+        ("POST", "/models/install"),
+        ("POST", "/models/uninstall"),
+        ("POST", "/models/uninstall"),
+    ]
+    assert sent[1][2] == b'{"purpose":"index"}'
+    assert sent[2][2] == b'{"purpose":"all"}'

@@ -207,3 +207,89 @@ async def test_unload_route_returns_200_when_idle_and_409_when_busy(tmp_path: Pa
         busy = await client.post("/api/models/unload", json={})
         assert busy.status_code == 409
         assert "a search" in busy.json()["detail"]
+
+
+async def test_model_admin_handlers_and_job_busy_refusal() -> None:
+    from groundly_contracts.api import ModelInfo, ModelList
+    from groundly_server.modules.system import InstallModels, ListModels, UninstallModels
+    from groundly_server.modules.system.application import (
+        InstallModelsHandler,
+        ListModelsHandler,
+        UninstallModelsHandler,
+    )
+
+    sample = ModelList(
+        models=[
+            ModelInfo(
+                name="bge-m3",
+                revision="5617a9f61b02",
+                state="installed",
+                size=100,
+                downloaded=100,
+                total=100,
+            )
+        ],
+        disk=100,
+    )
+
+    class _FakeModelAdmin:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        async def models(self) -> ModelList:
+            self.calls.append("models")
+            return sample
+
+        async def install(self) -> ModelList:
+            self.calls.append("install")
+            return sample
+
+        async def uninstall(self) -> int:
+            self.calls.append("uninstall")
+            return 100
+
+    admin = _FakeModelAdmin()
+    assert await ListModelsHandler(admin).handle(ListModels()) == sample
+    assert await InstallModelsHandler(admin).handle(InstallModels()) == sample
+
+    busy_jobs = _FakeJobs(running_job=(7, "os"))
+    with pytest.raises(WorkerBusy, match="job 7 is indexing os"):
+        await UninstallModelsHandler(admin, busy_jobs).handle(UninstallModels())
+    assert "uninstall" not in admin.calls
+
+    idle_jobs = _FakeJobs(running_job=None)
+    assert await UninstallModelsHandler(admin, idle_jobs).handle(UninstallModels()) == 100
+    assert admin.calls == ["models", "install", "uninstall"]
+
+
+async def test_model_routes_delegate_and_return_409_when_busy(tmp_path: Path) -> None:
+    app = build_app(
+        Settings(home=tmp_path / "home", port=8765),
+        FixedWorker(
+            httpx.AsyncClient(
+                transport=httpx.MockTransport(
+                    lambda req: httpx.Response(
+                        200,
+                        json={"freed": 0, "working": ["a search"]}
+                        if req.url.path == "/models/uninstall"
+                        else {"models": [], "disk": 0},
+                    )
+                ),
+                base_url="http://rag",
+            )
+        ),
+    )
+    async with (
+        running(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://127.0.0.1:8765"
+        ) as client,
+    ):
+        listed = await client.get("/api/models")
+        assert listed.status_code == 200 and listed.json() == {"models": [], "disk": 0}
+
+        installed = await client.post("/api/models/install", json={})
+        assert installed.status_code == 200 and installed.json() == {"models": [], "disk": 0}
+
+        busy = await client.post("/api/models/uninstall", json={})
+        assert busy.status_code == 409 and "a search" in busy.json()["detail"]

@@ -60,14 +60,23 @@ from groundly_server.modules.subjects.ports import (
     SubjectRegistry,
     SubjectStore,
 )
-from groundly_server.modules.system import GetStatus, UnloadModels
+from groundly_server.modules.system import (
+    GetStatus,
+    InstallModels,
+    ListModels,
+    UninstallModels,
+    UnloadModels,
+)
 from groundly_server.modules.system.application import (
     GetStatusHandler,
+    InstallModelsHandler,
+    ListModelsHandler,
     StopIdleWorker,
     StopIdleWorkerHandler,
+    UninstallModelsHandler,
     UnloadModelsHandler,
 )
-from groundly_server.modules.system.ports import JobActivity, WorkerControl
+from groundly_server.modules.system.ports import JobActivity, ModelAdmin, WorkerControl
 from groundly_server.settings import Settings
 
 
@@ -137,7 +146,7 @@ class CoreProvider(Provider):
     def worker(self) -> ManagedWorker:
         return self._worker
 
-    @provide(provides=AnyOf[HttpRag, RagIndexer, RagSearcher, RagAdmin])
+    @provide(provides=AnyOf[HttpRag, RagIndexer, RagSearcher, RagAdmin, ModelAdmin])
     def rag(self) -> HttpRag:
         return self._rag
 
@@ -157,6 +166,9 @@ def _register(m: Mediator) -> None:
     m.register(Search, SearchHandler)
     m.register(GetPage, GetPageHandler)
     m.register(GetStatus, GetStatusHandler)
+    m.register(ListModels, ListModelsHandler)
+    m.register(InstallModels, InstallModelsHandler)
+    m.register(UninstallModels, UninstallModelsHandler)
     m.register(UnloadModels, UnloadModelsHandler)
     m.register(StopIdleWorker, StopIdleWorkerHandler)
 

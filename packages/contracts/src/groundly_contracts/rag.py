@@ -153,3 +153,12 @@ class WorkerHealth(_Strict):
 
     working: list[str]
     loaded: list[str]
+
+
+class RagInstallRequest(_Strict):
+    purpose: Literal["all", "index"]
+
+
+class RagUninstallResponse(_Strict):
+    freed: int
+    working: list[str]

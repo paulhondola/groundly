@@ -10,6 +10,7 @@ from groundly_contracts.api import (
     JobDetail,
     JobInfo,
     JobList,
+    ModelList,
     PageResult,
     Removed,
     SearchResult,
@@ -18,6 +19,7 @@ from groundly_contracts.api import (
     SubjectList,
     SubjectOutline,
     TitleBody,
+    Uninstalled,
     Unloaded,
 )
 from groundly_contracts.runtime import NOT_RUNNING, read_start
@@ -126,6 +128,17 @@ class Client:
 
     def status(self) -> Status:
         return self._call(Status, "GET", "/api/status")
+
+    def models(self) -> ModelList:
+        return self._call(ModelList, "GET", "/api/models")
+
+    def install_models(self) -> ModelList:
+        return self._call(
+            ModelList, "POST", "/api/models/install", json=Empty().model_dump(), timeout=None
+        )
+
+    def uninstall_models(self) -> Uninstalled:
+        return self._call(Uninstalled, "POST", "/api/models/uninstall", json=Empty().model_dump())
 
     def unload_models(self) -> Unloaded:
         return self._call(Unloaded, "POST", "/api/models/unload", json=Empty().model_dump())

@@ -65,6 +65,9 @@ async def test_every_route_needs_the_token(tmp_path):
             ("POST", "/search"),
             ("POST", "/page"),
             ("POST", "/subjects/os/drop"),
+            ("GET", "/models"),
+            ("POST", "/models/install"),
+            ("POST", "/models/uninstall"),
         ]:
             for headers in ({}, {"Authorization": "Bearer wrong"}):
                 r = await c.request(method, path, headers=headers)
@@ -960,3 +963,141 @@ async def test_search_surfaces_model_store_errors_as_502(tmp_path, exc):
         r = await c.post("/search", json={"subject": "s", "query": "quantum"})
     assert r.status_code == 502
     assert r.json() == {"detail": str(exc)}
+
+
+async def test_uninstall_is_refused_by_name_while_rag_works(tmp_path):
+    import time
+
+    from groundly_rag.embedding.mlx_xlmr import mlx_available
+
+    fetcher = [sys.executable, str(Path(__file__).parent / "stub_fetcher.py")]
+    models_root = tmp_path / "models"
+    models_root.mkdir()
+    specs = catalog(mlx=mlx_available())
+    (models_root / "folders.json").write_text(
+        json.dumps({name: spec.folder for name, spec in specs.items()})
+    )
+    store = ModelStore(models_root, specs, fetcher)
+    store.ensure(["bge-m3", "docling"])
+
+    emb = _ControllableEmbedder()
+    rer = _TrackingReranker()
+    app = create_app(
+        token="t",
+        home=tmp_path,
+        embedder=emb,
+        reranker=rer,
+        extractor_argv=STUB,
+        models=store,
+    )
+    async with _client(app) as c:
+        # 1. Index in progress refuses uninstall
+        emb.arm()
+        index_task = asyncio.create_task(
+            c.post("/index", json=_body("demo", _notes(tmp_path, "a.txt")))
+        )
+        try:
+            await asyncio.to_thread(emb.entered.wait, 5)
+            r_idx = await c.post("/models/uninstall")
+            assert r_idx.status_code == 200
+            assert r_idx.json() == {"freed": 0, "working": ["indexing demo"]}
+            assert store.path("bge-m3").is_dir()
+        finally:
+            emb.release.set()
+        assert _outcomes(await index_task)[0]["status"] == "indexed"
+
+        # 2. Search in progress refuses uninstall
+        emb.arm()
+        search_task = asyncio.create_task(
+            c.post("/search", json={"subject": "demo", "query": "notes"})
+        )
+        try:
+            await asyncio.to_thread(emb.entered.wait, 5)
+            r_search = await c.post("/models/uninstall")
+            assert r_search.status_code == 200
+            assert r_search.json() == {"freed": 0, "working": ["a search"]}
+            assert store.path("bge-m3").is_dir()
+        finally:
+            emb.release.set()
+        assert (await search_task).status_code == 200
+
+        # 3. Download in progress refuses uninstall
+        (models_root / "bge-reranker-v2-m3.hold").touch()
+        install_task = asyncio.create_task(c.post("/models/install", json={"purpose": "all"}))
+        started = models_root / "bge-reranker-v2-m3.started"
+        deadline = time.monotonic() + 10.0
+        while not started.exists():
+            assert time.monotonic() < deadline, "download never started"
+            await asyncio.sleep(0.01)
+        try:
+            r_dl = await c.post("/models/uninstall")
+            assert r_dl.status_code == 200
+            assert r_dl.json() == {"freed": 0, "working": ["downloading bge-reranker-v2-m3"]}
+            assert store.path("bge-m3").is_dir()
+        finally:
+            (models_root / "bge-reranker-v2-m3.hold").unlink(missing_ok=True)
+        assert (await install_task).status_code == 200
+
+
+async def test_a_search_without_reranking_does_not_fetch_the_reranker(tmp_path):
+    fetcher = [sys.executable, str(Path(__file__).parent / "stub_fetcher.py")]
+    models_root = tmp_path / "models"
+    store = ModelStore(models_root, catalog(mlx=False), fetcher)
+    app = create_app(
+        token="t",
+        home=tmp_path,
+        embedder=HashEmbedder(),
+        reranker=None,
+        extractor_argv=STUB,
+        models=store,
+    )
+    async with _client(app) as c:
+        await _index_note(c, "s", tmp_path)
+        r = await c.post("/search", json={"subject": "s", "query": "quantum", "rerank": False})
+        assert r.status_code == 200
+        listing = (await c.get("/models")).json()
+    by_name = {m["name"]: m for m in listing["models"]}
+    assert by_name["bge-reranker-v2-m3"]["state"] == "missing"
+    assert not (models_root / "calls").exists()
+
+
+async def test_uninstall_returns_409_when_models_folder_is_a_symlink(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+    link = tmp_path / "models"
+    link.symlink_to(outside)
+    store = ModelStore(link, catalog(mlx=False), [])
+    app = create_app(
+        token="t",
+        home=tmp_path,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=STUB,
+        models=store,
+    )
+    async with _client(app) as c:
+        r = await c.post("/models/uninstall")
+    assert r.status_code == 409
+    assert "models" in r.json()["detail"]
+    assert (outside / "keep.txt").read_text() == "keep"
+
+
+async def test_install_returns_502_naming_the_model_and_reason_on_failure(tmp_path):
+    fetcher = [sys.executable, str(Path(__file__).parent / "stub_fetcher.py")]
+    models_root = tmp_path / "models"
+    models_root.mkdir()
+    (models_root / "bge-m3.fail").write_text("no network", encoding="utf-8")
+    store = ModelStore(models_root, catalog(mlx=False), fetcher)
+    app = create_app(
+        token="t",
+        home=tmp_path,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=STUB,
+        models=store,
+    )
+    async with _client(app) as c:
+        r = await c.post("/models/install", json={"purpose": "all"})
+    assert r.status_code == 502
+    assert r.json() == {"detail": "could not install bge-m3: no network"}
