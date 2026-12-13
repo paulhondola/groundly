@@ -1,6 +1,7 @@
 """Local model store: serves verified model folders by path and deduplicates fetches."""
 
 import contextlib
+import contextvars
 import os
 import shutil
 import signal
@@ -13,6 +14,7 @@ from concurrent.futures import FIRST_EXCEPTION, Future, wait
 from pathlib import Path
 
 from groundly_contracts.api import ModelInfo, ModelList
+from groundly_telemetry import traced
 
 from groundly_rag.embedding.mlx_xlmr import mlx_available
 from groundly_rag.models.catalog import ModelSpec, catalog
@@ -218,8 +220,8 @@ class ModelStore:
                 self._in_flight[name] = fut
                 futures.append(fut)
                 threading.Thread(
-                    target=self._run_fetch,
-                    args=(name, fut),
+                    target=contextvars.copy_context().run,
+                    args=(self._run_fetch, name, fut),
                     name=f"fetch-{name}",
                     daemon=True,
                 ).start()
@@ -232,7 +234,8 @@ class ModelStore:
 
     def _run_fetch(self, name: str, fut: Future[Path]) -> None:
         try:
-            path = self._fetch_one(name)
+            with traced("model fetch", model=name):
+                path = self._fetch_one(name)
         except BaseException as exc:  # noqa: BLE001 - propagate every failure to waiting callers
             # Remove from _in_flight before waking waiters so retries never reuse a failed future.
             with self._lock:

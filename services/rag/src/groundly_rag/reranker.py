@@ -79,12 +79,17 @@ def validate_scores(
 class BgeReranker(LazyModel):
     """Lazily loaded BAAI/bge-reranker-v2-m3 (MLX on Apple Silicon, FlagEmbedding elsewhere)."""
 
+    model_name = "bge-reranker-v2-m3"
+
     def __init__(self, models: "ModelStore", idle_seconds: float = 300) -> None:
         super().__init__(idle_seconds)
         self._models = models
         # FlagReranker mutates its tokenizer's truncation settings per batch, so its own lock
         # serializes scoring calls; MLX forward passes also synchronize on _FORWARD_LOCK.
         self._scoring = threading.Lock()
+
+    def _engine_name(self) -> str:
+        return "mlx" if mlx_available() else "torch"
 
     def _build(self):
         local = self._models.path("bge-reranker-v2-m3")

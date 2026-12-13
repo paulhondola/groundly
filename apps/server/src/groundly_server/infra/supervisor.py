@@ -14,7 +14,7 @@ from pathlib import Path
 import httpx
 import psutil
 from groundly_contracts.rag import WorkerHealth
-from groundly_telemetry import inject_headers
+from groundly_telemetry import inject_headers, traced
 from pydantic import ValidationError
 
 from groundly_server.infra.workers import (
@@ -451,13 +451,14 @@ class Supervisor:
         self._cause = cause
         await self._retire_client_locked()
         if proc is not None:
-            try:
-                await _terminate_tree(proc, _STOP_TIMEOUT)
-            finally:
-                if close_stdout:
-                    _close_pipes(proc)
-                else:
-                    _close_stdin(proc)
+            with traced("rag stop"):
+                try:
+                    await _terminate_tree(proc, _STOP_TIMEOUT)
+                finally:
+                    if close_stdout:
+                        _close_pipes(proc)
+                    else:
+                        _close_stdin(proc)
 
     async def _translate_transport_error(self, proc: subprocess.Popen[bytes]) -> RagUnavailable:
         rc = proc.poll()
@@ -479,6 +480,10 @@ class Supervisor:
         return RagCrashed(cause)
 
     async def _start_process(self) -> _StartResult:
+        with traced("rag start"):
+            return await self._start_process_traced()
+
+    async def _start_process_traced(self) -> _StartResult:
         current_task = asyncio.current_task()
         token = secrets.token_urlsafe(32)
         spawn_env = {**os.environ, **self._env, "GROUNDLY_RAG_TOKEN": token}

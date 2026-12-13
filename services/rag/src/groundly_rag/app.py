@@ -3,6 +3,7 @@ Reached only by Core, over loopback, with the bearer token Core generated at spa
 
 import asyncio
 import contextlib
+import contextvars
 import hashlib
 import hmac
 import os
@@ -33,7 +34,7 @@ from groundly_contracts.rag import (
     RagUninstallResponse,
     WorkerHealth,
 )
-from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
+from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware, traced
 
 from groundly_rag import retrieval
 from groundly_rag.embedder import BgeM3, Embedder
@@ -198,11 +199,11 @@ def create_app(
         try:
             cancelled = False
             with SubprocessExtractor(argv=extractor_argv, docling=docling) as extractor:
-                for f in req.files:
+                for ordinal, f in enumerate(req.files, 1):
                     if stop.is_set():
                         cancelled = True
                         break
-                    emit(_index_one(f, extractor, store))
+                    emit(_index_one(f, extractor, store, ordinal))
             emit(RagIndexDone(done=True, cancelled=cancelled))
         finally:
             # The store is closed before the subject is released, so a drop never deletes an
@@ -213,7 +214,9 @@ def create_app(
                 _release(req)
                 emit(None)
 
-    def _index_one(f: RagFile, extractor: SubprocessExtractor, store: IndexStore) -> RagFileOutcome:
+    def _index_one(
+        f: RagFile, extractor: SubprocessExtractor, store: IndexStore, ordinal: int = 1
+    ) -> RagFileOutcome:
         """Indexed only when the bytes read, before extraction and after it, are the revision
         Core scanned: the chunks stored are always those of `f.sha256`."""
 
@@ -233,39 +236,57 @@ def create_app(
                 sha256=f.sha256 if status == "indexed" else None,
             )
 
-        path = Path(f.path)
-        reason = formats.skip_reason(path)
-        if reason is not None:
-            return outcome("skipped", error=reason)
-        changed = "the file changed after the scan — index the subject again"
-        # Isolation is per file: any extraction, embedding, storage or file-system error fails
-        # this file only, and the next one indexes.
-        try:
-            if _sha256(path) != f.sha256:
-                return outcome("failed", error=changed)
-            extraction = extractor.extract(path)
-            encoded = emb.encode([c.text for c in extraction.chunks])
-            if _sha256(path) != f.sha256:
-                return outcome("failed", error=changed)
-            store.replace_file(f.source, f.relative_path, f.sha256, extraction.chunks, encoded)
-        except (ModelUnavailable, ModelMissing) as exc:
-            # The environment, not the file: its earlier chunks, with their own revision, stay
-            # until a retry succeeds.
-            return RagFileOutcome(
-                source=f.source,
-                relative_path=f.relative_path,
-                status="failed",
-                pages=None,
-                chunks=0,
-                error=str(exc),
-            )
-        except ExtractionFailure as exc:
-            return outcome("failed", error=str(exc))
-        except OSError as exc:
-            return outcome("failed", error=f"cannot read the file — {exc.strerror}")
-        except Exception as exc:  # noqa: BLE001
-            return outcome("failed", error=f"indexing failed — {exc}")
-        return outcome("indexed", pages=extraction.pages, chunks=len(extraction.chunks))
+        def run_one() -> RagFileOutcome:
+            path = Path(f.path)
+            reason = formats.skip_reason(path)
+            if reason is not None:
+                return outcome("skipped", error=reason)
+            changed = "the file changed after the scan — index the subject again"
+            # Isolation is per file: any extraction, embedding, storage or file-system error fails
+            # this file only, and the next one indexes.
+            try:
+                if _sha256(path) != f.sha256:
+                    return outcome("failed", error=changed)
+                with traced("extract") as extract_span:
+                    extraction = extractor.extract(path)
+                    if extraction.pages is not None:
+                        extract_span.set_attribute("groundly.pages", extraction.pages)
+                    extract_span.set_attribute("groundly.chunks", len(extraction.chunks))
+                with traced("embed", chunks=len(extraction.chunks)):
+                    encoded = emb.encode([c.text for c in extraction.chunks])
+                if _sha256(path) != f.sha256:
+                    return outcome("failed", error=changed)
+                with traced("store", chunks=len(extraction.chunks)):
+                    store.replace_file(
+                        f.source, f.relative_path, f.sha256, extraction.chunks, encoded
+                    )
+            except (ModelUnavailable, ModelMissing) as exc:
+                # The environment, not the file: its earlier chunks, with their own revision, stay
+                # until a retry succeeds.
+                return RagFileOutcome(
+                    source=f.source,
+                    relative_path=f.relative_path,
+                    status="failed",
+                    pages=None,
+                    chunks=0,
+                    error=str(exc),
+                )
+            except ExtractionFailure as exc:
+                return outcome("failed", error=str(exc))
+            except OSError as exc:
+                return outcome("failed", error=f"cannot read the file — {exc.strerror}")
+            except Exception as exc:  # noqa: BLE001
+                return outcome("failed", error=f"indexing failed — {exc}")
+            return outcome("indexed", pages=extraction.pages, chunks=len(extraction.chunks))
+
+        with traced("file", file=ordinal) as span:
+            res = run_one()
+            span.set_attribute("groundly.outcome", res.status)
+            if res.pages is not None:
+                span.set_attribute("groundly.pages", res.pages)
+            if res.status == "indexed":
+                span.set_attribute("groundly.chunks", res.chunks)
+            return res
 
     @app.post("/index")
     async def index(req: RagIndexRequest) -> StreamingResponse:
@@ -299,7 +320,9 @@ def create_app(
         # Extraction stays off the event loop; the thread outlives a closed connection only
         # until its current file is committed.
         threading.Thread(
-            target=_run, args=(req, store, stop, emit, docling), name="rag-index"
+            target=contextvars.copy_context().run,
+            args=(_run, req, store, stop, emit, docling),
+            name="rag-index",
         ).start()
 
         async def body():

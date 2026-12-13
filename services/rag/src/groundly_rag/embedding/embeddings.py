@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Literal, overload
 
 import numpy as np
+from groundly_telemetry import traced
 
 from groundly_rag.embedding.mlx_xlmr import MlxBgeM3, mlx_available
 from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL
@@ -214,12 +215,18 @@ class LazyModel:
     GBs of weights between study sessions. Subclasses implement `_build()` and reach the
     model only through `with self._use() as model:`."""
 
+    model_name: str | None = None
+
     def __init__(self, idle_seconds: float = 600) -> None:
         self.idle_seconds = idle_seconds
         self._model = None
+        self._engine: str | None = None
         self._users = 0
         self._last_end = 0.0
         self._timer: threading.Timer | None = None
+
+    def _engine_name(self) -> str | None:
+        return None
 
     @property
     def loaded(self) -> bool:
@@ -243,7 +250,10 @@ class LazyModel:
         global _active
         with _lock:
             if self._model is None:
-                self._model = self._build()
+                engine = self._engine_name()
+                with traced("model load", model=self.model_name, engine=engine):
+                    self._model = self._build()
+                self._engine = engine
             self._users += 1
             _active += 1
             model = self._model
@@ -280,21 +290,23 @@ class LazyModel:
         with _lock:
             if self._model is None or self._users:
                 return  # in use: the end of that use re-arms the timer
-            self._model = None
-            if _active:
-                return  # another model is mid-use; its own unload empties the cache
-            gc.collect()
-            torch = sys.modules.get("torch")  # imported only when a model runs on torch
-            if torch is not None:
-                # the caching allocators keep freed blocks until asked; this is what
-                # actually shrinks the process
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
-                if torch.backends.mps.is_available():
-                    torch.mps.empty_cache()
-            mlx_core = sys.modules.get("mlx.core")
-            if mlx_core is not None:
-                mlx_core.clear_cache()
+            with traced("model unload", model=self.model_name, engine=self._engine):
+                self._model = None
+                self._engine = None
+                if _active:
+                    return  # another model is mid-use; its own unload empties the cache
+                gc.collect()
+                torch = sys.modules.get("torch")  # imported only when a model runs on torch
+                if torch is not None:
+                    # the caching allocators keep freed blocks until asked; this is what
+                    # actually shrinks the process
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()
+                    if torch.backends.mps.is_available():
+                        torch.mps.empty_cache()
+                mlx_core = sys.modules.get("mlx.core")
+                if mlx_core is not None:
+                    mlx_core.clear_cache()
 
 
 # Inputs per forward pass: texts when embedding, query-passage pairs when reranking. A batch is
@@ -306,9 +318,14 @@ FORWARD_BATCH = 1
 
 
 class BgeM3Embedder(LazyModel):
+    model_name = "bge-m3"
+
     def __init__(self, models: "ModelStore", idle_seconds: float = 600) -> None:
         super().__init__(idle_seconds)
         self._models = models
+
+    def _engine_name(self) -> str:
+        return "mlx" if mlx_available() else "torch"
 
     def _build(self):
         local = self._models.path("bge-m3")
