@@ -303,6 +303,11 @@ export interface components {
       /** Name */
       name: string;
     };
+    /** CoreStatus */
+    CoreStatus: {
+      /** Memory Mb */
+      memory_mb: number | null;
+    };
     /**
      * Empty
      * @description The JSON body of a write route that takes no parameters.
@@ -356,6 +361,13 @@ export interface components {
       name?: string | null;
       /** Path */
       path?: string | null;
+    };
+    /** JobCounts */
+    JobCounts: {
+      /** Queued */
+      queued: number;
+      /** Running */
+      running: number;
     };
     /**
      * JobDetail
@@ -532,6 +544,22 @@ export interface components {
       /** Uri */
       uri: string;
     };
+    /** RagStatus */
+    RagStatus: {
+      /** Cause */
+      cause: string | null;
+      /** Children Mb */
+      children_mb: number | null;
+      /** Memory Mb */
+      memory_mb: number | null;
+      /** Models */
+      models: string[];
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "stopped" | "starting" | "running" | "not_answering";
+    };
     /** Removed */
     Removed: {
       /** Subject */
@@ -581,11 +609,9 @@ export interface components {
     };
     /** Status */
     Status: {
-      /**
-       * Rag
-       * @enum {string}
-       */
-      rag: "ready" | "down";
+      core: components["schemas"]["CoreStatus"];
+      jobs: components["schemas"]["JobCounts"];
+      rag: components["schemas"]["RagStatus"];
       /** Version */
       version: string;
     };

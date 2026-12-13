@@ -7,6 +7,7 @@ from mediary import Mediator
 from mediary.ext.dishka import MediaryProvider
 
 from groundly_server.infra.mediation import build_mediator
+from groundly_server.infra.memory import SystemProcessMemory
 from groundly_server.infra.rag import HttpRag, ManagedWorker
 from groundly_server.modules.indexing.application import (
     IndexRun,
@@ -76,7 +77,12 @@ from groundly_server.modules.system.application import (
     UninstallModelsHandler,
     UnloadModelsHandler,
 )
-from groundly_server.modules.system.ports import JobActivity, ModelAdmin, WorkerControl
+from groundly_server.modules.system.ports import (
+    JobActivity,
+    ModelAdmin,
+    ProcessMemory,
+    WorkerControl,
+)
 from groundly_server.settings import Settings
 
 
@@ -149,6 +155,8 @@ class CoreProvider(Provider):
     @provide(provides=AnyOf[HttpRag, RagIndexer, RagSearcher, RagAdmin, ModelAdmin])
     def rag(self) -> HttpRag:
         return self._rag
+
+    process_memory = provide(SystemProcessMemory, provides=ProcessMemory)
 
 
 def _register(m: Mediator) -> None:

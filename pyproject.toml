@@ -177,6 +177,7 @@ forbidden_modules = [
     "groundly_server.modules.*.adapters",
     "groundly_server.infra.rag",
     "groundly_server.infra.supervisor",
+    "groundly_server.infra.memory",
     "groundly_server.container",
     "groundly_server.app",
 ]

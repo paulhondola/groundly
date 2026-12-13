@@ -21,6 +21,27 @@
         "title": "BrokenSubject",
         "type": "object"
       },
+      "CoreStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Mb"
+          }
+        },
+        "required": [
+          "memory_mb"
+        ],
+        "title": "CoreStatus",
+        "type": "object"
+      },
       "Empty": {
         "additionalProperties": false,
         "description": "The JSON body of a write route that takes no parameters.",
@@ -177,6 +198,25 @@
           }
         },
         "title": "IndexBody",
+        "type": "object"
+      },
+      "JobCounts": {
+        "additionalProperties": false,
+        "properties": {
+          "queued": {
+            "title": "Queued",
+            "type": "integer"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "running",
+          "queued"
+        ],
+        "title": "JobCounts",
         "type": "object"
       },
       "JobDetail": {
@@ -697,6 +737,71 @@
         "title": "PageResult",
         "type": "object"
       },
+      "RagStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "cause": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause"
+          },
+          "children_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Children Mb"
+          },
+          "memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Mb"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "stopped",
+              "starting",
+              "running",
+              "not_answering"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "cause",
+          "memory_mb",
+          "children_mb",
+          "models"
+        ],
+        "title": "RagStatus",
+        "type": "object"
+      },
       "Removed": {
         "additionalProperties": false,
         "properties": {
@@ -843,13 +948,14 @@
       "Status": {
         "additionalProperties": false,
         "properties": {
+          "core": {
+            "$ref": "#/components/schemas/CoreStatus"
+          },
+          "jobs": {
+            "$ref": "#/components/schemas/JobCounts"
+          },
           "rag": {
-            "enum": [
-              "ready",
-              "down"
-            ],
-            "title": "Rag",
-            "type": "string"
+            "$ref": "#/components/schemas/RagStatus"
           },
           "version": {
             "title": "Version",
@@ -858,7 +964,9 @@
         },
         "required": [
           "version",
-          "rag"
+          "core",
+          "rag",
+          "jobs"
         ],
         "title": "Status",
         "type": "object"

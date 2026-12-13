@@ -237,3 +237,30 @@ def test_model_admin_calls_use_their_routes_and_install_has_no_timeout():
         {"connect": None, "pool": None, "read": None, "write": None},
     )
     assert sent[2][:3] == ("POST", "/api/models/uninstall", {})
+
+
+def test_status_parses_full_shape():
+    payload = {
+        "version": "2.0.0",
+        "core": {"memory_mb": 124},
+        "rag": {
+            "state": "running",
+            "cause": None,
+            "memory_mb": 1180,
+            "children_mb": 812,
+            "models": ["bge-m3"],
+        },
+        "jobs": {"running": 1, "queued": 2},
+    }
+    client = Client(
+        "http://127.0.0.1:1",
+        transport=httpx.MockTransport(lambda _req: httpx.Response(200, json=payload)),
+    )
+    status = client.status()
+    assert status.version == "2.0.0"
+    assert status.core.memory_mb == 124
+    assert status.rag.state == "running"
+    assert status.rag.memory_mb == 1180
+    assert status.rag.children_mb == 812
+    assert status.rag.models == ["bge-m3"]
+    assert (status.jobs.running, status.jobs.queued) == (1, 2)

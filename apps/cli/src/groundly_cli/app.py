@@ -12,7 +12,14 @@ from typing import Annotated
 
 import typer
 from groundly_client import Client, GroundlyError, NotRunning
-from groundly_contracts.api import FileOutcome, HitExplain, JobInfo, ModelInfo, ModelList
+from groundly_contracts.api import (
+    FileOutcome,
+    HitExplain,
+    JobInfo,
+    ModelInfo,
+    ModelList,
+    RagStatus,
+)
 from groundly_contracts.runtime import home, read_start, start_path
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
@@ -58,6 +65,28 @@ def start() -> None:
     raise _fail(f"Groundly did not start within 60 s — see {log_path}")
 
 
+def _format_rag_status(rag: RagStatus) -> str:
+    if rag.state == "stopped":
+        return f"RAG    stopped   {rag.cause}" if rag.cause else "RAG    stopped"
+    if rag.state == "not_answering":
+        return "RAG    not answering — run `groundly stop`, then `groundly start`"
+    if rag.state == "starting":
+        return (
+            f"RAG    starting  {rag.memory_mb} MB"
+            if rag.memory_mb is not None
+            else "RAG    starting"
+        )
+    parts: list[str] = []
+    if rag.memory_mb is not None:
+        parts.append(f"{rag.memory_mb} MB")
+    if rag.children_mb is not None:
+        parts.append(f"worker processes {rag.children_mb} MB")
+    if rag.models:
+        parts.append(f"{', '.join(rag.models)} loaded")
+    detail = ", ".join(parts)
+    return f"RAG    running   {detail}" if detail else "RAG    running"
+
+
 @app.command()
 def status() -> None:
     """Show whether Groundly and its RAG service are running."""
@@ -67,7 +96,11 @@ def status() -> None:
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
     assert info is not None
-    typer.echo(f"Groundly {s.version} at {info.url} — RAG {s.rag}")
+    typer.echo(f"Groundly {s.version} at {info.url}")
+    core_mem = f"   {s.core.memory_mb} MB" if s.core.memory_mb is not None else ""
+    typer.echo(f"Core   running{core_mem}")
+    typer.echo(_format_rag_status(s.rag))
+    typer.echo(f"Jobs   {s.jobs.running} running, {s.jobs.queued} queued")
 
 
 @app.command()

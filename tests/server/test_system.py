@@ -63,20 +63,29 @@ class _FakeWorker:
         self,
         *,
         health: WorkerHealth | None = None,
+        worker_state: WorkerState | None = None,
         unload_result: bool | Exception = True,
         stop_result: bool = True,
     ) -> None:
         self._health = health
+        self._state = worker_state or WorkerState(
+            "running" if health is not None else "stopped",
+            222 if health is not None else None,
+            None,
+        )
         self._unload_result = unload_result
         self._stop_result = stop_result
         self.unload_calls = 0
         self.stop_calls = 0
+        self.health_calls = 0
+        self.use_calls = 0
 
     @property
     def state(self) -> WorkerState:
-        return WorkerState("running" if self._health is not None else "stopped", None, None)
+        return self._state
 
     async def health(self) -> WorkerHealth | None:
+        self.health_calls += 1
         return self._health
 
     async def stop_if_idle(self) -> bool:
@@ -100,6 +109,20 @@ class _FakeJobs:
 
     def queued(self) -> int:
         return self._queued
+
+
+class _FakeMemory:
+    def __init__(
+        self, by_pid: dict[int, int] | None = None, children: dict[int, int] | None = None
+    ) -> None:
+        self._by_pid = by_pid or {}
+        self._children = children or {}
+
+    def memory_mb(self, pid: int) -> int | None:
+        return self._by_pid.get(pid)
+
+    def children_mb(self, pid: int) -> int | None:
+        return self._children.get(pid)
 
 
 async def test_unload_during_a_job_names_the_job_even_between_rag_calls() -> None:
@@ -127,17 +150,105 @@ async def test_unload_passes_the_supervisors_answer_through() -> None:
         )
 
 
-async def test_status_and_stop_idle_delegate_to_worker_control() -> None:
-    ready_worker = _FakeWorker(health=WorkerHealth(working=[], loaded=["bge-m3"]))
-    down_worker = _FakeWorker(health=None)
+@pytest.mark.parametrize("state", ["stopped", "starting", "running", "not_answering"])
+async def test_status_reports_each_rag_state_without_a_use(
+    state: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("os.getpid", lambda: 111)
+    memory = _FakeMemory(by_pid={111: 124, 222: 1180}, children={222: 812})
+    jobs = _FakeJobs(running_job=(7, "os") if state == "running" else None, queued_count=2)
 
-    ready = await GetStatusHandler(ready_worker).handle(GetStatus())
-    down = await GetStatusHandler(down_worker).handle(GetStatus())
-    assert (ready.version, ready.rag) == (VERSION, "ready")
-    assert (down.version, down.rag) == (VERSION, "down")
+    if state == "stopped":
+        worker = _FakeWorker(worker_state=WorkerState("stopped", None, "idle for 15 minutes"))
+        expected_health_calls = 0
+    elif state == "starting":
+        worker = _FakeWorker(worker_state=WorkerState("starting", 222, "SIGKILL"))
+        expected_health_calls = 0
+    elif state == "running":
+        worker = _FakeWorker(
+            worker_state=WorkerState("running", 222, None),
+            health=WorkerHealth(working=["indexing os"], loaded=["bge-m3"]),
+        )
+        expected_health_calls = 1
+    else:
+        worker = _FakeWorker(worker_state=WorkerState("running", 222, None), health=None)
+        expected_health_calls = 1
 
-    await StopIdleWorkerHandler(ready_worker).handle(None)  # type: ignore[arg-type]
-    assert ready_worker.stop_calls == 1
+    status = await GetStatusHandler(worker, jobs, memory).handle(GetStatus())
+
+    assert worker.use_calls == 0
+    assert worker.health_calls == expected_health_calls
+    assert status.version == VERSION
+    assert status.core.memory_mb == 124
+    assert status.rag.state == state
+    assert status.jobs.running == (1 if state == "running" else 0)
+    assert status.jobs.queued == 2
+
+    if state == "stopped":
+        assert status.rag.cause == "idle for 15 minutes"
+        assert (status.rag.memory_mb, status.rag.children_mb, status.rag.models) == (None, None, [])
+    elif state == "starting":
+        assert status.rag.cause is None
+        assert (status.rag.memory_mb, status.rag.children_mb, status.rag.models) == (1180, 812, [])
+    elif state == "running":
+        assert status.rag.cause is None
+        assert status.rag.memory_mb == 1180
+        assert status.rag.children_mb == 812
+        assert status.rag.models == ["bge-m3"]
+    else:
+        assert status.rag.cause is None
+        assert status.rag.memory_mb == 1180
+        assert status.rag.children_mb == 812
+        assert status.rag.models == []
+
+
+async def test_status_handles_mid_probe_crash_and_caps_long_cause(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("os.getpid", lambda: 111)
+    memory = _FakeMemory(by_pid={111: 64, 222: 500})
+
+    class _CrashingMidProbeWorker(_FakeWorker):
+        async def health(self) -> WorkerHealth | None:
+            self.health_calls += 1
+            self._state = WorkerState("stopped", None, "x" * 260)
+            return None
+
+    worker = _CrashingMidProbeWorker(worker_state=WorkerState("running", 222, None))
+    status = await GetStatusHandler(worker, _FakeJobs(), memory).handle(GetStatus())
+    assert status.rag.state == "stopped"
+    assert status.rag.cause is not None and len(status.rag.cause) == 200
+    assert status.rag.memory_mb is None
+    assert status.rag.children_mb is None
+    assert status.rag.models == []
+
+
+async def test_status_fits_every_clients_probe() -> None:
+    from groundly_contracts.api import CoreStatus, JobCounts, RagStatus, Status
+    from pydantic import ValidationError
+
+    worst = Status(
+        version=VERSION,
+        core=CoreStatus(memory_mb=999_999),
+        rag=RagStatus(
+            state="not_answering",
+            cause="x" * 200,
+            memory_mb=999_999,
+            children_mb=999_999,
+            models=["bge-m3", "bge-reranker-v2-m3"],
+        ),
+        jobs=JobCounts(running=999_999, queued=999_999),
+    )
+    assert len(worst.model_dump_json().encode("utf-8")) < 4096
+
+    with pytest.raises(ValidationError):
+        RagStatus(state="stopped", cause="x" * 201, memory_mb=None, children_mb=None, models=[])
+
+
+async def test_stop_idle_delegates_to_worker_control() -> None:
+    worker = _FakeWorker()
+    await StopIdleWorkerHandler(worker).handle(None)  # type: ignore[arg-type]
+    assert worker.stop_calls == 1
 
 
 async def test_the_idle_timer_stops_rag_through_the_mediator(tmp_path: Path) -> None:

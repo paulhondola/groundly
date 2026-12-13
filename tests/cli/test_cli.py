@@ -708,3 +708,112 @@ def test_models_install_prints_progress_handles_noop_ctrl_c_and_errors(fake):
     failed = CliRunner().invoke(app, ["models", "install"])
     assert failed.exit_code == 1
     assert "could not install bge-m3: no network" in failed.output
+
+
+def test_status_formats_every_rag_state_and_job_counts(fake, monkeypatch):
+    from groundly_contracts.api import CoreStatus, JobCounts, RagStatus, Status
+    from groundly_contracts.runtime import StartInfo
+
+    monkeypatch.setattr(cli, "read_start", lambda: StartInfo(1, 8765, "2.0.0"))
+    fake.status = lambda self: self.script.pop(0)  # type: ignore[attr-defined]
+    fake.script += [
+        Status(
+            version="2.0.0",
+            core=CoreStatus(memory_mb=124),
+            rag=RagStatus(state="stopped", cause=None, memory_mb=None, children_mb=None, models=[]),
+            jobs=JobCounts(running=0, queued=0),
+        ),
+        Status(
+            version="2.0.0",
+            core=CoreStatus(memory_mb=124),
+            rag=RagStatus(
+                state="stopped",
+                cause="idle for 15 minutes",
+                memory_mb=None,
+                children_mb=None,
+                models=[],
+            ),
+            jobs=JobCounts(running=0, queued=0),
+        ),
+        Status(
+            version="2.0.0",
+            core=CoreStatus(memory_mb=124),
+            rag=RagStatus(
+                state="running",
+                cause=None,
+                memory_mb=1180,
+                children_mb=812,
+                models=["bge-m3"],
+            ),
+            jobs=JobCounts(running=1, queued=2),
+        ),
+        Status(
+            version="2.0.0",
+            core=CoreStatus(memory_mb=124),
+            rag=RagStatus(
+                state="not_answering",
+                cause=None,
+                memory_mb=1180,
+                children_mb=None,
+                models=[],
+            ),
+            jobs=JobCounts(running=0, queued=0),
+        ),
+        Status(
+            version="2.0.0",
+            core=CoreStatus(memory_mb=None),
+            rag=RagStatus(
+                state="starting",
+                cause=None,
+                memory_mb=None,
+                children_mb=None,
+                models=[],
+            ),
+            jobs=JobCounts(running=0, queued=1),
+        ),
+    ]
+
+    r1 = CliRunner().invoke(app, ["status"])
+    assert r1.exit_code == 0, r1.output
+    assert r1.output.splitlines() == [
+        "Groundly 2.0.0 at http://127.0.0.1:8765",
+        "Core   running   124 MB",
+        "RAG    stopped",
+        "Jobs   0 running, 0 queued",
+    ]
+
+    r2 = CliRunner().invoke(app, ["status"])
+    assert r2.exit_code == 0, r2.output
+    assert r2.output.splitlines() == [
+        "Groundly 2.0.0 at http://127.0.0.1:8765",
+        "Core   running   124 MB",
+        "RAG    stopped   idle for 15 minutes",
+        "Jobs   0 running, 0 queued",
+    ]
+
+    r3 = CliRunner().invoke(app, ["status"])
+    assert r3.exit_code == 0, r3.output
+    assert r3.output.splitlines() == [
+        "Groundly 2.0.0 at http://127.0.0.1:8765",
+        "Core   running   124 MB",
+        "RAG    running   1180 MB, worker processes 812 MB, bge-m3 loaded",
+        "Jobs   1 running, 2 queued",
+    ]
+
+    r4 = CliRunner().invoke(app, ["status"])
+    assert r4.exit_code == 0, r4.output
+    assert r4.output.splitlines() == [
+        "Groundly 2.0.0 at http://127.0.0.1:8765",
+        "Core   running   124 MB",
+        "RAG    not answering — run `groundly stop`, then `groundly start`",
+        "Jobs   0 running, 0 queued",
+    ]
+
+    r5 = CliRunner().invoke(app, ["status"])
+    assert r5.exit_code == 0, r5.output
+    assert r5.output.splitlines() == [
+        "Groundly 2.0.0 at http://127.0.0.1:8765",
+        "Core   running",
+        "RAG    starting",
+        "Jobs   0 running, 1 queued",
+    ]
