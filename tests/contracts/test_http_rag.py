@@ -14,6 +14,7 @@ from groundly_contracts.rag import (
 )
 from groundly_rag.app import create_app
 from groundly_rag.embedder import HashEmbedder
+from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
 from groundly_rag.reranker import OverlapReranker
 from groundly_server.infra.rag import HttpRag
 from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
@@ -225,3 +226,68 @@ async def test_page_validates_against_the_contract_and_round_trips(tmp_path):
     [event async for event in rag.index(request)]
     res = await rag.page(RagPageRequest(subject="s", source="src", relative_path="m.pdf", page=1))
     assert res.chunks and all(c.page == 1 and c.sha256 == sha for c in res.chunks)
+
+
+@pytest.mark.parametrize(
+    ("stage", "exc", "expected_message"),
+    [
+        (
+            "encode",
+            ModelDownloadError("failed to download BAAI/bge-m3: offline"),
+            "failed to download BAAI/bge-m3: offline",
+        ),
+        (
+            "rerank",
+            ModelOutputError("reranker returned non-finite score"),
+            "reranker returned non-finite score",
+        ),
+    ],
+)
+async def test_http_rag_search_surfaces_model_errors_with_exact_cause(
+    tmp_path, stage, exc, expected_message
+):
+    class _SwitchEmbedder(HashEmbedder):
+        def __init__(self) -> None:
+            super().__init__()
+            self.exc: Exception | None = None
+
+        def encode(self, texts):
+            if self.exc is not None:
+                raise self.exc
+            return super().encode(texts)
+
+    class _SwitchReranker(OverlapReranker):
+        def __init__(self) -> None:
+            self.exc: Exception | None = None
+
+        def compute_score(self, pairs):
+            if self.exc is not None:
+                raise self.exc
+            return super().compute_score(pairs)
+
+    note = tmp_path / "note.md"
+    note.write_text("# Deadlock\n\ncircular wait")
+    sha = hashlib.sha256(note.read_bytes()).hexdigest()
+    emb = _SwitchEmbedder()
+    rer = _SwitchReranker()
+    app = create_app(token="t", home=tmp_path, embedder=emb, reranker=rer)
+    rag = HttpRag(
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app, raise_app_exceptions=False),
+            base_url="http://rag",
+            headers={"Authorization": "Bearer t"},
+        )
+    )
+    request = RagIndexRequest(
+        subject="s",
+        operation="op-00003",
+        files=[RagFile(source="src", path=str(note), relative_path="note.md", sha256=sha)],
+    )
+    [event async for event in rag.index(request)]
+    if stage == "encode":
+        emb.exc = exc
+    else:
+        rer.exc = exc
+    with pytest.raises(RagFailed) as exc_info:
+        await rag.search(RagSearchRequest(subject="s", query="circular wait"))
+    assert str(exc_info.value) == expected_message

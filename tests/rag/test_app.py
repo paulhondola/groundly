@@ -11,6 +11,7 @@ import httpx
 import pytest
 from groundly_rag.app import create_app
 from groundly_rag.embedder import HashEmbedder
+from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
 from groundly_rag.index_store import IndexStore, IndexTooNew
 from groundly_rag.reranker import OverlapReranker
 
@@ -623,3 +624,70 @@ async def test_search_returns_explain_only_when_requested(rag):
         "fused_rank": 1,
         "rerank_score": None,
     }
+
+
+@pytest.mark.parametrize(
+    ("stage", "outcome", "expected_detail"),
+    [
+        (
+            "encode",
+            ModelDownloadError("failed to download BAAI/bge-m3: network unreachable"),
+            "failed to download BAAI/bge-m3: network unreachable",
+        ),
+        (
+            "encode",
+            ModelOutputError("dense row dimension 512 != expected 1024"),
+            "dense row dimension 512 != expected 1024",
+        ),
+        (
+            "rerank",
+            ModelDownloadError("failed to load BAAI/bge-reranker-v2-m3: offline"),
+            "failed to load BAAI/bge-reranker-v2-m3: offline",
+        ),
+        (
+            "rerank",
+            ModelOutputError("reranker returned misaligned scores"),
+            "reranker returned misaligned scores",
+        ),
+        (
+            "rerank",
+            [float("nan")],
+            "reranker returned non-finite score",
+        ),
+    ],
+)
+async def test_search_surfaces_model_errors_as_502(tmp_path, stage, outcome, expected_detail):
+    class _SwitchEmbedder(HashEmbedder):
+        def __init__(self) -> None:
+            super().__init__()
+            self.exc: Exception | None = None
+
+        def encode(self, texts):
+            if self.exc is not None:
+                raise self.exc
+            return super().encode(texts)
+
+    class _SwitchReranker(OverlapReranker):
+        def __init__(self) -> None:
+            self.outcome: Exception | list[float] | None = None
+
+        def compute_score(self, pairs):
+            if isinstance(self.outcome, Exception):
+                raise self.outcome
+            if self.outcome is not None:
+                return self.outcome
+            return super().compute_score(pairs)
+
+    emb = _SwitchEmbedder()
+    rer = _SwitchReranker()
+    app = create_app(token="t", home=tmp_path, embedder=emb, reranker=rer, extractor_argv=STUB)
+    async with _client(app) as c:
+        await _index_note(c, "s", tmp_path)
+        if stage == "encode":
+            assert isinstance(outcome, Exception)
+            emb.exc = outcome
+        else:
+            rer.outcome = outcome
+        r = await c.post("/search", json={"subject": "s", "query": "quantum"})
+    assert r.status_code == 502
+    assert r.json() == {"detail": expected_detail}

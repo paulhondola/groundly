@@ -33,6 +33,7 @@ from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
 
 from groundly_rag import retrieval
 from groundly_rag.embedder import BgeM3, Embedder
+from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
 from groundly_rag.extraction import formats
 from groundly_rag.extraction.extract import ExtractionFailure, ModelUnavailable, SubprocessExtractor
 from groundly_rag.index_store import IndexMissing, IndexOutdated, IndexStore, IndexTooNew
@@ -266,11 +267,14 @@ def create_app(
 
     def _search(req: RagSearchRequest) -> RagSearchResponse:
         path = _index_path(home, req.subject, req.representation)
+        # Skip query embedding when no index exists; _open_readonly below still guards the
+        # drop-while-embedding race so a concurrent drop returns 404 without recreating index.db.
         if not path.is_file():
             raise HTTPException(404, f"subject {req.subject} has no index")
-        encoded = retrieval.encode_query(emb, req.query)
-        store = _open_readonly(path, req.subject)
+        store: IndexStore | None = None
         try:
+            encoded = retrieval.encode_query(emb, req.query)
+            store = _open_readonly(path, req.subject)
             return RagSearchResponse(
                 hits=retrieval.search(
                     store,
@@ -283,8 +287,11 @@ def create_app(
                     encoded=encoded,
                 )
             )
+        except (ModelDownloadError, ModelOutputError) as exc:
+            raise HTTPException(502, str(exc)) from exc
         finally:
-            store.close()
+            if store is not None:
+                store.close()
 
     def _page(req: RagPageRequest) -> RagPageResponse:
         path = _index_path(home, req.subject, req.representation)
