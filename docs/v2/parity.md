@@ -26,8 +26,9 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `groundly title` | cli | groundly/cli/subjects.py | 2 | ported |  | `tests/integration/test_core_paths.py::test_title_is_a_label_never_an_id` |
 | `groundly remove` | cli | groundly/cli/subjects.py | 2 | redesigned | group 5: `groundly remove <subject>` deletes Groundly-owned data; linked files are never touched | `tests/security/test_linked_folders.py::test_remove_leaves_the_linked_folder_byte_identical` |
 | `groundly drop` | cli | groundly/cli/subjects.py | 2 | redesigned | group 5: merged into `groundly remove <subject>` | `tests/security/test_linked_folders.py::test_remove_leaves_the_linked_folder_byte_identical` |
-| `groundly models install` | cli | groundly/cli/models.py | 4 | pending | | |
-| `groundly models uninstall` | cli | groundly/cli/models.py | 4 | pending | | |
+| `groundly models` | cli | groundly/cli/models.py | 4 | pending | [Phase 4](../superpowers/specs/2026-12-13-v2-phase-4-services-on-demand-design.md) inspects the catalog and last confirmed installation state without waking RAG | |
+| `groundly models install` | cli | groundly/cli/models.py | 4 | pending | Phase 4 adds durable jobs, individual targets, pinned forced replacement and complete offline preparation | |
+| `groundly models uninstall` | cli | groundly/cli/models.py | 4 | pending | Phase 4 removes Groundly-owned artifacts only, preserves shared requirements and refuses busy targets | |
 | `groundly skill install` | cli | groundly/cli/skill.py | 6 | pending | | |
 | `groundly skill uninstall` | cli | groundly/cli/skill.py | 6 | pending | | |
 | `groundly export` | cli | groundly/cli/sharing.py, groundly/core/bundle.py | 9 | pending | group 5: bundle keeps the folder tree; knowledge-only or self-contained | |
@@ -78,7 +79,7 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `start.json forwarding` | background | groundly/core/startfile.py, groundly/mcp/forward.py | 1 | redesigned | group 1: no local fallback; the relay forwards everything | `tests/contracts/test_runtime.py::test_untrusted_or_stale_file_reads_as_not_running` |
 | `extraction isolation per file` | background | groundly/ingestion/extract.py, groundly/ingestion/extract_worker.py | 1 | ported | | `tests/rag/test_extract_session.py::test_a_crash_fails_only_that_file_and_a_fresh_worker_takes_the_next` |
 | `schema upgrades` | background | groundly/core/store.py | 3 | redesigned | group 5 / phase 3 spec: rebuild from empty on a schema change | `tests/rag/test_index_store.py::test_an_older_schema_index_is_refused_for_search_and_rebuilt_by_the_next_index`, `tests/rag/test_index_store.py::test_an_index_from_an_earlier_schema_is_outdated_and_rebuilt_on_write` |
-| `idle model unload` | background | groundly/llm/embeddings.py | 4 | pending | group 3: the RAG service exits when idle; manual unload added | |
+| `idle model unload` | background | groundly/llm/embeddings.py | 4 | pending | Phase 4 adds configurable model and service timers, targeted eviction and whole-service drain | |
 | `activity logging` | background | groundly/core/activity.py, groundly/mcp/activity.py | 9 | pending | | |
 
 ## High-risk behavior tests
