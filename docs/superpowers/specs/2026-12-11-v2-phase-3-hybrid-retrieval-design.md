@@ -123,3 +123,17 @@ A v2 harness under `bench/retrieval/` drives the product the way a student does:
 | 5 (rerank-off) | 0.920 | 0.960 | 0.707 | 28.2 | 31.8 | 239.8 | 3910 |
 
 No gap remains between increment 5 (`rerank`) and v1's baseline (`hit_exact@8` 0.940, `hit_within1@8` 0.980, `mrr_within1@8` 0.835).
+
+## Acceptance note
+
+Phase 3 is accepted (2026-12-13):
+
+- **Increments 1–6 verified:** All six increments (`get_page` and `groundly://` citation resource, channel seam and `--explain`, learned sparse channel + RRF, BM25 FTS5 channel, `bge-reranker-v2-m3` cross-encoder rerank + `--no-rerank`, and `/s/{subject}` source tree + inline PDF material route) are implemented and verified by unit, integration, security, CLI, relay, and slow end-to-end acceptance tests (`tests/e2e/test_acceptance.py` tests 1–10).
+- **Final bench vs v1 baseline (`d4cc0fb`):**
+  - Increment 5 (`rerank`): `hit_exact@8` **0.940** (v1 0.940), `hit_within1@8` **0.980** (v1 0.980), `mrr_within1@8` **0.835** (v1 0.835) — **zero quality gap** against v1's baseline.
+  - Query latency and indexing wall time improved vs v1: search p50 **623.6 ms** / p95 **875.5 ms** (vs v1 920 ms / 1304 ms) and indexing wall time **234.9 s** (vs v1 259.5 s). Peak RSS was **4272 MB** (vs v1 3649 MB; both `bge-m3` and `bge-reranker-v2-m3` stay resident until Phase 4 adds idle model unload).
+- **Intermediate gaps recorded in the progression:**
+  - Increment 2 (`dense-only`): `hit_exact@8` 0.980, `hit_within1@8` 0.980, `mrr_within1@8` 0.771 (−0.064 MRR without lexical channels and reranking).
+  - Increment 3 (`dense + sparse`): `hit_exact@8` 0.920, `hit_within1@8` 0.940, `mrr_within1@8` 0.690 (−0.020 exact, −0.040 within-1, −0.145 MRR prior to BM25, reranking, and the increment 4 sparse query optimization).
+  - Increment 4 (`dense + sparse + bm25`) and Increment 5 (`rerank-off`): `hit_exact@8` 0.920, `hit_within1@8` 0.960, `mrr_within1@8` 0.707 (−0.020 exact, −0.020 within-1, −0.128 MRR without cross-encoder reranking; enabling `bge-reranker-v2-m3` over the top-12 RRF pool closes every retrieval metric to v1 parity).
+- **Parity matrix:** All Phase 3 rows in `docs/v2/parity.md` (`get_page` → `ported`, `groundly://{subject}/{filename}` → `redesigned`, `/s/{subject}` → `redesigned`, `/s/{subject}/materials/{id}` → `redesigned`, `schema upgrades` → `redesigned`) carry their decisions and v2 test references, verified by `tests/architecture/test_parity_matrix.py`.

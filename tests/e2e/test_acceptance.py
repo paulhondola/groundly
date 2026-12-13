@@ -211,3 +211,74 @@ def test_7_one_trace_spans_core_and_rag(started):
     }
     assert any(wanted <= spans for spans in by_trace.values())
     assert "circular wait" not in json.dumps(rows)
+
+
+MEMORY_QUERY = "page fault not resident"
+
+
+async def test_8_get_page_opens_the_cited_page_through_the_relay(started, corpus):
+    _home, env, groundly = started
+    indexed = groundly("index", "demo", str(corpus))
+    assert indexed.returncode == 0, indexed.stdout + indexed.stderr
+    transport = StdioTransport(command="groundly", args=["mcp"], env=env)
+    async with Client(transport) as relay:
+        hits = (
+            await relay.call_tool("search", {"subject": "demo", "query": MEMORY_QUERY})
+        ).structured_content["result"]
+        assert hits
+        hit = hits[0]
+        assert hit["uri"] == "groundly://demo/corpus/Lectures/02-memory.pdf#page=1"
+        page = (await relay.call_tool("get_page", {"uri": hit["uri"]})).structured_content[
+            "result"
+        ]
+        assert hit["text"] in [c["text"] for c in page]
+        assert all(c["page"] == hit["page"] for c in page)
+        past_end = (
+            await relay.call_tool(
+                "get_page",
+                {"uri": "groundly://demo/corpus/Lectures/02-memory.pdf#page=99"},
+            )
+        ).structured_content["result"]
+        assert past_end == []
+
+
+def test_9_search_explain_shows_three_channels_and_the_rerank(started, corpus):
+    _home, _env, groundly = started
+    explained = groundly("search", "demo", MEMORY_QUERY, "--explain")
+    assert explained.returncode == 0, explained.stdout + explained.stderr
+    assert any(
+        re.search(
+            r"dense #\d+\s+sparse #\d+\s+bm25 #\d+\s+rrf \d\.\d{4} \(#\d+\)\s+rerank -?\d+\.\d{2}",
+            line,
+        )
+        for line in explained.stdout.splitlines()
+    ), explained.stdout
+
+    unreranked = groundly("search", "demo", MEMORY_QUERY, "--no-rerank", "--explain")
+    assert unreranked.returncode == 0, unreranked.stdout + unreranked.stderr
+    assert any(
+        re.search(r"dense #\d+\s+sparse #\d+\s+bm25 #\d+\s+rrf \d\.\d{4} \(#\d+\)", line)
+        for line in unreranked.stdout.splitlines()
+    ), unreranked.stdout
+    assert "rerank" not in unreranked.stdout
+
+
+def test_10_the_material_route_serves_the_cited_pdf(started, corpus):
+    home, _env, _groundly = started
+    port = json.loads((home / "start.json").read_text())["port"]
+    url = f"http://127.0.0.1:{port}"
+    search = httpx.get(f"{url}/api/subjects/demo/search", params={"q": MEMORY_QUERY})
+    assert search.status_code == 200, search.text
+    hit = search.json()["hits"][0]
+    assert (hit["source"], hit["relative_path"], hit["page"]) == (
+        "corpus",
+        "Lectures/02-memory.pdf",
+        1,
+    )
+    material = httpx.get(f"{url}/s/demo/materials/{hit['source']}/{hit['relative_path']}")
+    assert material.status_code == 200
+    assert material.headers["content-type"] == "application/pdf"
+    assert material.headers["content-disposition"] == "inline"
+    assert material.headers["x-content-type-options"] == "nosniff"
+    assert material.content == (corpus / hit["relative_path"]).read_bytes()
+    assert httpx.get(f"{url}/s/demo/materials/corpus/Lectures/missing.pdf").status_code == 404
