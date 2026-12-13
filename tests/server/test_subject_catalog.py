@@ -13,6 +13,7 @@ from groundly_server.modules.subjects.application import SubjectCatalog
 from groundly_server.settings import Settings
 
 from tests.server.fakes import InMemorySubjectStore
+from tests.worker import FixedWorker
 
 
 def _material(source: str, path: str) -> Material:
@@ -73,7 +74,7 @@ async def test_subject_catalog_delegates_sources_and_materials(tmp_path: Path) -
 async def test_container_provides_same_app_scoped_catalog_for_all_three_ports(
     tmp_path: Path,
 ) -> None:
-    rag = HttpRag(httpx.AsyncClient())
+    rag = HttpRag(FixedWorker(httpx.AsyncClient()))
     container = make_async_container(*providers(Settings(home=tmp_path / "home"), rag))
     try:
         material_catalog = await container.get(MaterialCatalog)

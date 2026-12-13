@@ -28,6 +28,7 @@ from groundly_contracts.rag import (
     RagPageResponse,
     RagSearchRequest,
     RagSearchResponse,
+    WorkerHealth,
 )
 from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
 
@@ -145,8 +146,8 @@ def create_app(
     in_flight_lock = threading.Lock()
 
     @app.get("/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
+    async def health() -> WorkerHealth:
+        return WorkerHealth(working=[], loaded=[])
 
     def _release(req: RagIndexRequest) -> None:
         with in_flight_lock:

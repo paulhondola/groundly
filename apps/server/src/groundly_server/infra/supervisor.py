@@ -6,6 +6,7 @@ import os
 import secrets
 import signal
 import subprocess
+import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -23,6 +24,7 @@ from groundly_server.infra.workers import (
     WorkerBusy,
 )
 from groundly_server.modules.system import WorkerState
+from groundly_server.settings import Settings
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +46,15 @@ def worker_client(port: int, token: str) -> httpx.AsyncClient:
         base_url=f"http://127.0.0.1:{port}",
         headers={"Authorization": f"Bearer {token}"},
         trust_env=False,
+    )
+
+
+def rag_supervisor(settings: Settings) -> "Supervisor":
+    """Supervisor configured to run the RAG child process for `settings`."""
+    return Supervisor(
+        argv=[sys.executable, "-m", "groundly_rag"],
+        env={"GROUNDLY_HOME": str(settings.home)},
+        log_path=settings.home / "logs" / "rag.log",
     )
 
 

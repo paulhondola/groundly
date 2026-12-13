@@ -33,6 +33,7 @@ from typer.testing import CliRunner
 
 from tests.cli.conftest import free_port
 from tests.conftest import running
+from tests.worker import FixedWorker
 
 
 def test_every_verb_names_the_missing_server(tmp_path, monkeypatch):
@@ -225,7 +226,7 @@ def inprocess(tmp_path, monkeypatch):
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    core = build_app(Settings(home=tmp_path / "home", port=8765), rag_client)
+    core = build_app(Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client))
     lifespan = running(core)
     asyncio.run_coroutine_threadsafe(lifespan.__aenter__(), loop).result()
     transport = LoopTransport(core, loop)

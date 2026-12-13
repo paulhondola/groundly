@@ -1,5 +1,5 @@
-"""`python -m groundly_server`: Core. Started by `groundly start`; spawns the RAG service,
-serves 127.0.0.1:<port>, and announces itself in start.json once it listens."""
+"""`python -m groundly_server`: Core. Started by `groundly start`; supervises the RAG service
+on demand, serves 127.0.0.1:<port>, and announces itself in start.json once it listens."""
 
 import asyncio
 import signal
@@ -11,7 +11,7 @@ from groundly_contracts.runtime import read_start, remove_start, write_start
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
 from groundly_server.app import build_app
-from groundly_server.infra.rag_process import RagProcess
+from groundly_server.infra.supervisor import rag_supervisor
 from groundly_server.settings import Settings
 
 
@@ -54,11 +54,9 @@ def _on_signal(_signum, _frame) -> None:
 
 async def _serve(settings: Settings, sock: socket.socket) -> None:
     global _server
-    rag = RagProcess(settings.home)
-    client = None
+    worker = rag_supervisor(settings)
     try:
-        client = await rag.start()
-        app = build_app(settings, client)
+        app = build_app(settings, worker)
         server = _server = uvicorn.Server(
             uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=5)
         )
@@ -70,9 +68,7 @@ async def _serve(settings: Settings, sock: socket.socket) -> None:
         await serving
     finally:
         remove_start()
-        if client is not None:
-            await client.aclose()
-        await rag.stop()
+        await worker.shutdown()
 
 
 def main() -> None:

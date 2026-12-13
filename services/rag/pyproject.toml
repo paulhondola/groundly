@@ -9,6 +9,7 @@ dependencies = [
     "groundly-telemetry==2.0.0.dev0",
     "fastapi>=0.165",
     "uvicorn>=0.54",
+    "psutil>=7",
     "numpy",
     "sqlite-vec>=0.1",
     "FlagEmbedding==1.4.2",

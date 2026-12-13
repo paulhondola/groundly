@@ -163,7 +163,7 @@ source_modules = ["groundly_server.modules", "groundly_server.hosts"]
 forbidden_modules = [
     "groundly_server.modules.*.adapters",
     "groundly_server.infra.rag",
-    "groundly_server.infra.rag_process",
+    "groundly_server.infra.supervisor",
     "groundly_server.container",
     "groundly_server.app",
 ]

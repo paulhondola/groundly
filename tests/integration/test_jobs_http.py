@@ -11,6 +11,7 @@ from groundly_server.app import build_app
 from groundly_server.settings import Settings
 
 from tests.conftest import running, wait_job
+from tests.worker import FixedWorker
 
 PAGE = {"Origin": "http://127.0.0.1:8765"}
 
@@ -47,7 +48,7 @@ async def gated(tmp_path):
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    app = build_app(Settings(home=tmp_path / "home", port=8765), rag_client)
+    app = build_app(Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client))
     async with (
         running(app),
         httpx.AsyncClient(

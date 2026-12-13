@@ -15,6 +15,7 @@ from groundly_server.settings import Settings
 from mcp.shared.exceptions import MCPError
 
 from tests.conftest import indexed, running
+from tests.worker import FixedWorker
 
 PDF = Path(__file__).parents[1] / "fixtures/corpus/Lectures/01-processes.pdf"
 QUERY = "circular wait deadlock conditions"
@@ -138,7 +139,7 @@ async def test_a_subject_db_from_a_newer_groundly_is_named(core, tmp_path):
     await indexed(client, "demo", path=str(corpus(tmp_path)))
     with sqlite3.connect(tmp_path / "home/subjects" / "demo" / "subject.db") as c:
         c.execute("pragma user_version = 99")
-    app2 = build_app(Settings(home=tmp_path / "home", port=8765), httpx.AsyncClient())
+    app2 = build_app(Settings(home=tmp_path / "home", port=8765), FixedWorker(httpx.AsyncClient()))
     async with (
         running(app2),
         httpx.AsyncClient(

@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 from groundly_client import Client
 from groundly_mcp.__main__ import loopback_client
-from groundly_server.infra.rag_process import worker_client
+from groundly_server.infra.supervisor import worker_client
 
 STATUS = b'{"version": "test", "rag": "ready"}'
 

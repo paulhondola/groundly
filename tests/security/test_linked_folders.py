@@ -13,6 +13,7 @@ from groundly_server.infra.rag import HttpRag
 from groundly_server.infra.workers import RagFailed
 
 from tests.conftest import indexed
+from tests.worker import FixedWorker
 
 
 def _tree_digest(root: Path) -> str:
@@ -77,10 +78,12 @@ async def test_remove_is_a_json_post(core):
 def _rag(home: Path) -> HttpRag:
     app = create_rag(token="t", home=home, embedder=HashEmbedder(), reranker=OverlapReranker())
     return HttpRag(
-        httpx.AsyncClient(
-            transport=httpx.ASGITransport(app),
-            base_url="http://rag",
-            headers={"Authorization": "Bearer t"},
+        FixedWorker(
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app),
+                base_url="http://rag",
+                headers={"Authorization": "Bearer t"},
+            )
         )
     )
 
