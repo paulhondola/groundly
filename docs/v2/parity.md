@@ -43,7 +43,7 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `POST /api/subjects/{subject}/attempts` | api | groundly/web/app.py | 7 | pending | | |
 | `GET /api/subjects/{subject}/attempts/{id}` | api | groundly/web/app.py | 7 | pending | | |
 | `POST /api/subjects/{subject}/questions/{id}/check` | api | groundly/web/app.py | 7 | pending | | |
-| `POST /api/subjects/{subject}/runs` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | | |
+| `POST /api/subjects/{subject}/runs` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | group 3: a run is a job in the run lane; unavailable on Windows until a Windows sandbox exists (group 3, Sandbox service) | |
 | `GET /api/runs` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | | |
 | `POST /api/runs/queue/remove` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | | |
 | `POST /api/runs/refresh` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | | |
@@ -71,7 +71,7 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `/pair` | page | groundly/web/app.py, web/src | 9 | pending | | |
 | `/connections` | page | groundly/web/app.py, web/src | 9 | pending | | |
 | Agent switcher | page | web/src | 8 | pending | | |
-| Run queue | page | web/src | 8 | pending | | |
+| Run queue | page | web/src | 8 | pending | group 3: run lane, 5 running and 10 waiting, one running job per subject | |
 | Share dialog | page | web/src | 9 | pending | | |
 | Header status pill and devices popover | page | web/src | 9 | pending | | |
 | Backup settings | page | web/src | 9 | pending | | |

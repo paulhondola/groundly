@@ -37,7 +37,7 @@ From `docs/architecture/retrieval.md` and `groundly/retrieval/vector.py` at `d4c
 - Dense: bge-m3 1024-d, exact KNN (sqlite-vec). Sparse: bge-m3's lexical weights from the same forward pass, stored as an inverted table; query with a `VALUES` CTE, falling back to `json_each` above 450 terms. BM25: SQLite FTS5 over chunk text, each query term double-quoted and joined with `OR`. Per-channel depth `CHANNEL_K` as in v1.
 - Rerank on by default; off with `--no-rerank`. When off, hits are in RRF order.
 - Engines: MLX on Apple Silicon, FlagEmbedding/torch elsewhere, within the tolerance in `docs/v1/tech-stack/tech-stack.md` (dense cosine ≥ 0.9997; sparse top-10 identical up to f16 near-ties; rerank top-5 identical as a set; reranker scores within 0.026 on search pools).
-- `get_page(uri)` returns every chunk on that page in order; a URI without `#page` returns the whole material; past the end returns an empty list; a malformed URI is an error naming it. The resource returns the material's chunks grouped by page.
+- `get_page(uri)` returns every chunk on that page in order; a URI without `#page` returns the whole material; past the end returns an empty list; a malformed URI is an error naming it. The resource returns the material's chunks grouped by page (`str(chunk.page)` for paginated files, `"unpaginated"` when `page` is `None`).
 - `/s/{subject}/materials/{id}` served the stored PDF inline (`Content-Disposition: inline`, `nosniff`).
 
 ## Increments
@@ -47,8 +47,9 @@ Each one leaves a running system with its check passing.
 ### 1. `get_page` and the citation resource
 - The RAG service gains a page read: chunks of one file, one page or all pages, in order, each with its revision.
 - Core parses `groundly://<subject>/<source>/<relative-path>[#page=N]` (strict: known subject, valid source name, relative path by the existing rules, positive page), checks the material in `subject.db`, asks the RAG service, and marks chunks `stale` and `available` by the same rules as search hits.
-- MCP: `get_page(uri)` and the resource template `groundly://{subject}/{source}/{path*}`. HTTP: a read route the CLI and page can use.
-- **Check:** v1's `test_get_page_round_trips_a_search_uri` intent: search, open the hit's URI, its text is on that page; neighbour page; past the end; a malformed URI names the fault.
+- MCP: `get_page(uri)` and the resource template `groundly://{subject}/{source}/{path*}` (grouped by `str(chunk.page)`, or `"unpaginated"` when `page` is `None`; raises `ResourceError` on domain errors). HTTP: a read route the CLI and page can use.
+- Core's modules reach each other only through their package API. `retrieval`, `indexing` and `jobs` each declare the narrow port they need from `subjects` (`MaterialCatalog`, `SourceCatalog`, `SubjectGate`), which one `subjects` class (`SubjectCatalog`) implements; one import-linter contract per module enforces it; `RagUnavailable`, `RagFailed` and `IndexNotBuilt` move to `infra/workers.py` as their single home (dropped from `retrieval/__init__.py`, test imports updated). `get_page` reads the catalog through `MaterialCatalog`.
+- **Check:** v1's `test_get_page_round_trips_a_search_uri` intent: search, open the hit's URI, its text is on that page; neighbour page; past the end; a malformed URI names the fault; the existing suite passes (with the 5 test files' worker-error imports updated to `infra.workers`) and each new import contract fails on a deliberate cross-module import.
 
 ### 2. Channel seam and `--explain`, dense only
 - Search moves out of `app.py` into a retrieval module. A `Channel` takes an encoded query (text, dense vector, sparse weights) and a depth and returns chunk ids in rank order. Dense is the first implementation. Fusion is a plain function; reranking sits behind a protocol like `Embedder`.
@@ -72,7 +73,7 @@ Each one leaves a running system with its check passing.
 
 ### 6. Subject page and material view
 - `/s/{subject}`: the source tree (sources → folders → files with pages, outcome, availability), from the same query as MCP `outline`.
-- The material route serves a linked PDF inline: only a file that is a material of that subject, resolved inside its source root without following symlinks at any component, PDF only, `nosniff`. Search hits and tree entries link to it with `#page=N`.
+- The material route serves a linked PDF inline: any known material row of that subject (regardless of index status or stored availability) whose file resolves inside its source root without following symlinks at any component and starts with `%PDF-`, streaming with `Content-Length` from `fstat` and `nosniff` (HTTP `Range` / `206` deferred to Phase 9 / Tailscale). Search hits and tree entries link to it with `#page=N`.
 - **Check:** the page opens the cited page; a symlink, an escaping path, an unknown material or a non-PDF is a 404 naming nothing outside the subject.
 
 ## Bench B
@@ -101,7 +102,7 @@ A v2 harness under `bench/retrieval/` drives the product the way a student does:
 
 - Exact routes, DTO field names and the `explain` record's shape, within the contracts rules.
 - How bench B maps v1's flat `file` names to v2's source + relative path.
-- Table layouts for the sparse and FTS5 indexes, and whether increments 3 and 4 share one schema bump (v2 is unreleased, so two bumps cost no student a re-index).
+- Table layouts for the sparse and FTS5 indexes (increments 3 and 4 use schema 4 and schema 5, with the schema-upgrade parity test written against `SCHEMA_VERSION - 1`).
 
 ## Calls made while writing this down
 

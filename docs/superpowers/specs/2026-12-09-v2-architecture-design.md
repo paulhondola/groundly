@@ -2,6 +2,7 @@
 
 Status: approved in discussion 2026-12-09, pending review of this document.
 Sources: the Codex planning transcript (`docs/refactoring-draft.md` in the v1 checkout, never committed) and the 2026-12-09 review session that settled its open points. The v1 reference is `d4cc0fb`.
+Map: [architecture-map.md](../../v2/architecture-map.md) draws these decisions with each part's phase.
 
 ## 1. Intent
 
@@ -21,7 +22,7 @@ Two things drive it:
 - One server, started explicitly, that every host reaches.
 
 **Non-goals (before the thesis)**
-- Building MeMo, the `recall` tool, or the code sandbox. Their interfaces exist; nothing implements them.
+- Building MeMo or the `recall` tool, or running code questions. Their interfaces exist; nothing implements them. (The Sandbox service is built in Phase 8 for agent runs; code runs may reuse it later.)
 - Automatic change detection or filesystem watching (indexing stays explicit).
 - Cross-subject index deduplication.
 - Dynamic configuration forms (JSON Schema renderers).
@@ -67,15 +68,15 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 - **Every host reaches that one server.** HTTP-capable hosts register `http://127.0.0.1:8765/mcp`. Stdio-only hosts register `groundly mcp`, a stdio relay (`apps/mcp`) built on FastMCP's `create_proxy` over a `StreamableHttpTransport`; it loads no model and holds no data.
 - **No server running** → the relay's tools and every CLI verb fail with "Groundly isn't running — run `groundly start`".
 - **The CLI is an HTTP client** of the server, using the handwritten Python client (`packages/client`). This deliberately breaks v1's standalone CLI.
-- **ACP page runs use the same server.** The server gives the agent its own `/mcp` URL plus a per-run token that pins the subject and the flow's allowed tools and is revoked when the run ends (Phase 8). Both current ACP adapters declare HTTP MCP support in their `initialize` answer, checked 2026-12-09: `@agentclientprotocol/claude-agent-acp` 0.115.1 (`http`, `sse`, `acp`) and `@agentclientprotocol/codex-acp` 2.13.0 (`http`; `acp` when Codex supports it), and codex-acp passes an HTTP MCP server's headers to Codex as `http_headers`, so the token travels as a header. An agent added later without HTTP support gets the stdio relay with the token in its environment. Phase 8 also weighs MCP over the ACP connection itself (`acp` capability), which scopes tools to the run without a token.
-- **Workers are private.** RAG (and later MeMo) run as child processes of the server on private loopback ports. No host sees them.
+- **ACP page runs use the same server, through two services (Phase 8).** The ACP bridge service launches the agent through the Sandbox service and holds the per-run token, which pins the subject and the flow's allowed tools and is revoked when the run ends. The agent never holds the token: it reaches Groundly through a `groundly mcp` stdio relay over a per-run socket, and the bridge forwards to `/mcp` adding the token.
+- **Core is the router; services are isolated.** Core holds the business state and rules and routes every operation through Mediary. Everything that computes, loads a model or runs an untrusted process is a service: the RAG service, the ACP bridge and the Sandbox service (Phase 8), later MeMo and an AST service. Each is a child process of Core on a private loopback port with its own token, started on demand. No host sees them.
 - Desktop packaging (Tauri) stays possible: the frontend does not depend on how it is delivered.
 
 ### Group 2 — Internal architecture
 
 - **Modular monolith** in `apps/server`. Every business module has the same layers: `domain` (rules, entities, value objects), `application` (commands, queries, handlers), `ports` (interfaces it needs), `adapters` (implementations). Small modules use single files (`domain.py`…) until they need packages. A module's `__init__.py` is its public API.
-- **Interface ownership.** Inbound contracts are owned by the providing module; outbound ports by the consuming module. Adapters belong to their feature; technical primitives (DB session factory, HTTP client, tracing) are shared infrastructure. Implementations are chosen only in the composition root.
-- **Typed CQRS through Mediary.** Hosts (HTTP routes, MCP tools, SSE) dispatch commands and queries and never call repositories. The Mediary pipeline carries the cross-cutting steps: an OTel span per operation and, from Phase 8, the per-run token check.
+- **Interface ownership.** Inbound contracts are owned by the providing module; outbound ports by the consuming module. Adapters belong to their feature; technical primitives (DB session factory, HTTP client, tracing) are shared infrastructure. Implementations are chosen only in the composition root. A module reaches another only through its package API (messages, results, errors, domain values); what it needs from another module it declares as its own narrow port, which the provider implements structurally and the composition root wires (from Phase 3).
+- **Typed CQRS through Mediary.** Hosts (HTTP routes, MCP tools, SSE) dispatch commands and queries and never call repositories. The Mediary pipeline carries the cross-cutting steps: an OTel span per operation and, from Phase 8, the per-run token check. Core contacts a service only from a handler Mediary dispatched. An endpoint starts a dispatch; Core's own triggers (the job runner, the idle timer) send internal commands (`RunIndexJob`, `StartRun`, `StopIdleWorker`) that no host can send because no package exports them. Only Core's own process lifetime is outside Mediary; services die with Core.
 - **Dishka** owns object lifetimes: app scope (settings, model and worker handles), request scope (units of work), run scope (ACP run tokens). Managers that own processes keep their own lifecycle; Dishka hands them out.
 - **Domain events** go through Mediary's notifications, in-process. Consumers reconcile from state rather than trusting delivery (a missed event never corrupts state).
 - **Each pattern must trace to a job.** If a pattern carries no running operation by the end of its phase, it is removed rather than kept "for later".
@@ -84,10 +85,11 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 
 - **The RAG service is an HTTP service from the start** (`services/rag`, FastAPI). It owns extraction (the docling worker becomes its child process), chunking, embeddings, reranking, its `index.db` and retrieval. Core never loads a model.
 - **Build order inside the service:** the RAG app is built and tested in-process through httpx `ASGITransport` first; the supervisor follows (Phase 4). If the supervisor slips, Core can call the app in-process with the same code.
-- **Supervisor (Phase 4):** starts the service on a free port with a token, waits for health, restarts on crash, stops it after an idle timeout or on `groundly models unload`, and stops it with the server.
+- **Supervisor (Phase 4):** a handler that needs a service calls `ensure()`, which starts it on a free port with a token and waits for health; a crashed service starts again on its next use; it stops after an idle timeout or on `groundly models unload`, and with the server. `groundly status` shows a tree of every component (state, cause, resident memory, loaded models); a probe never starts anything.
 - **Model lifecycle:** configurable idle timeouts per resource (provisional: RAG service 15 min, embedder 10 min, reranker 5 min, OCR worker released after each index job), plus explicit manual unload.
+- **ACP bridge and Sandbox services (Phase 8).** The bridge owns agent profiles, binary checks, model catalogs, quota probes, the permission seam and a neutral event stream (`GET /providers`, `GET /providers/{id}/usage`, `POST /runs`, `GET /runs/{id}/events`, `POST /runs/{id}/stop`); Core imports no ACP SDK. The Sandbox service confines each agent (Seatbelt on macOS, bubblewrap on Linux with an egress proxy): no access to `~/.groundly`, linked folders or loopback. v1's permission seam stays inside the sandbox. Without a sandbox for the platform (Windows), page runs are unavailable and status names the cause.
 - **Job manager** in Core: persistent history in `jobs.db`; states queued → running → succeeded / failed / interrupted, or cancelling → cancelled. Cancellation and completion races record what actually happened, including committed work. A crash leaves running jobs marked interrupted on the next start; nothing restarts automatically; retry creates a new job linked to the old one. Admission is per subject: linking a folder and queueing it (one operation), retrying a job and removing the subject each hold the subject's admission, so a removal never interleaves with a job being admitted. A finished job keeps the sources it could not reach, as it found them. A job whose start cannot be recorded stays queued in `jobs.db` and in memory and is taken up again.
-- **Scheduling:** independent queues (indexing, ACP runs) plus one shared permit for memory-heavy work, so two index jobs never run at once. Built on `asyncio` queues and semaphores; no job framework. The indexing queue runs one job at a time from Phase 2; the shared permit arrives with the second memory-heavy queue (Phase 5).
+- **Scheduling:** an ACP run is a job of kind `run`. The index lane runs one job at a time; the run lane runs up to 5 at once with 10 waiting, skips a head whose subject is busy, checks quota before each start and stops a run at 20 minutes. A subject has one running job across both lanes, and its queued index job goes first. Built on `asyncio` queues; no job framework. A shared permit for memory-heavy work arrives with a second memory-heavy job kind. A run records its outcome, gate writes and isolation result; streamed text goes to the page only.
 
 ### Group 4 — Knowledge and retrieval
 
@@ -96,6 +98,7 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 - **MCP surface by capability.** `search` always returns cited evidence from the subject's active evidence representation, which the student chooses on the page.
 - **The RAG pipeline is composable:** typed strategy interfaces (extraction, chunking, channels, fusion, reranking) composed by declarative profiles with named presets. Profile changes that keep the index compatible (channels already indexed, fusion, RRF parameters, candidate pool, reranker, top-k, filters) never require reindexing; changes to OCR, chunking or the embedding model do.
 - **Strategies are preinstalled and registered explicitly** in a registry, and initialized lazily.
+- **The RAG service is a lean pipeline:** no Mediary and no layers; its extension points are protocols (embedder, channel, reranker; later extractor, chunker, fusion).
 - **Verification is independent.** The question gate uses its own fixed retrieval profile, so an experimental profile cannot loosen the gate. Knowledge systems may help write questions; only original-source evidence admits one.
 - **OCR adapters:** docling+RapidOCR (default) and granite-docling ship in the student install; MinerU2.5 is an adapter in the same workspace behind the `groundly[research]` extra and registers the same way. The extra is for install size, not licensing: the adapter uses `mineru-vl-utils` (Apache-2.0) and the `MinerU2.5-Pro` weights (Apache-2.0 model card), never the `mineru` package, whose MinerU Open Source License adds scale thresholds and an attribution duty for online services (checked 2026-12-09). Phase 5 rechecks the licenses of `mlx-vlm` and the non-Apple backend before shipping.
 - **Fusion:** RRF (ported from v1) plus at least one more strategy (choice left to Phase 5).
@@ -119,7 +122,9 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 ```
 
 - `subject.db` (Core): materials, revisions, topics, questions, evidence snapshots, representation catalog. A subject's sources live in `sources.toml`, never in `subject.db`. `index.db` (RAG service): extracted text, chunks, vectors, lexical index.
-- **Evidence snapshots replace chunk foreign keys.** An accepted citation stores source identity and revision, relative path, locator (page, heading, line range), the exact verified passage and retrieval provenance (representation, profile). Identical evidence is shared. Questions and topics reference snapshots through SQLite foreign keys inside `subject.db`, so "no dangling citation" stays a database guarantee. A changed source marks its evidence historical until revalidated; removing a representation never removes verified material.
+- **The index stays in the home,** never in a linked folder: an unplugged source stays searchable, SQLite never runs on a synced or network filesystem, and Groundly never writes into the student's folders.
+- **Evidence snapshots replace chunk foreign keys.** An accepted citation stores source identity and revision, relative path, locator (page, heading, line range), the exact verified passage and retrieval provenance (representation, profile). Identical evidence is shared. Questions and topics reference snapshots through SQLite foreign keys inside `subject.db`, so "no dangling citation" stays a database guarantee. A changed source marks its evidence historical until revalidated; removing a representation never removes verified material. From Phase 6 every search hit carries a passage handle, a digest of source, relative path, revision and chunk, which agents cite and the question gate matches; a handle from an earlier revision never comes back from re-retrieval.
+- **No `vec0` partition column until filters arrive.** `vectors` keeps `(chunk_id, embedding)` without a `material_id` partition; `index.db` is derived data and rebuilds cleanly on a schema bump when filtered search lands.
 - **Persistence:** plain-dataclass domain entities; SQLAlchemy imperative mapping for writes; SQLAlchemy Core or SQL for read projections; dedicated adapters for vector and lexical indexes; explicit, module-specific units of work, never a transaction held across extraction, embedding or an agent run.
 - **Schema:** clean baseline (`v2` starts at version 1). v1 is retired, so v2 reads no v1 store, home layout or bundle; subjects come into v2 by indexing their sources or importing a v2 bundle.
 
@@ -131,13 +136,13 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 ### Group 7 — Contracts and frontend
 
 - **Core owns the API.** Shared Pydantic DTOs in `packages/contracts`; workers implement Core-defined capability contracts; Core validates everything a worker returns before it touches the grounding gate.
-- **Python client** handwritten and typed (`packages/client`). **TypeScript types** generated from the OpenAPI document, consumed with `openapi-fetch`. **Streaming** through dedicated SSE adapters. CI fails when the committed OpenAPI or generated types drift.
+- **Python client** handwritten and typed (`packages/client`). **TypeScript types** generated from the OpenAPI document, consumed with `openapi-fetch`. **Live progress** is one multiplexed `GET /api/events` SSE stream (Phase 8) fed by Mediary notifications, tagged by job; clients read state first, then follow. One stream, because a browser opens at most 6 HTTP/1.1 connections per origin and HTTP/2 would need TLS on loopback. CI fails when the committed OpenAPI or generated types drift.
 - **MCP tools** dispatch Mediary operations directly inside the server.
 - **Frontend:** SvelteKit + Svelte 5 as a static SPA served by Core, organized by feature with enforced boundaries; TanStack Query for server state, runes for client state; Tailwind + shadcn-svelte foundation with custom domain components. Specialized libraries are added only with the feature that needs them (TanStack Table/Virtual, LayerChart, CodeMirror 6, Highlight.js, Svelte Flow, Cytoscape.js, PDF.js later). No additional state library; no form framework.
 
 ### Group 8 — Observability, enforcement, testing
 
-- **OpenTelemetry** traces (Phase 1) and metrics (later) across Core and workers, trace context propagated over HTTP, written in batches to a local SQLite `traces.db` with retention limits; standard logging with trace and span ids. Course text is excluded from spans by default. Optional external OTLP export. A minimal trace view on the page comes late (Phase 9).
+- **OpenTelemetry** traces (Phase 1) and metrics (later) across Core and workers, trace context propagated over HTTP, written in batches to a local SQLite `traces.db`, which Core prunes to 7 days at startup and hourly (Phase 4); standard logging with trace and span ids. Spans carry bounded attributes (job id, subject, file ordinal, pages, chunks, outcome, engine, timings) and never course text, file names or paths. Traces serve debugging; every process writes its own spans, with no collector. Optional external OTLP export. A minimal trace view on the page comes late (Phase 9).
 - **Enforcement level:** structural plus contractual, with selected conventions — import-linter layer contracts (packages and module layers; hosts reach only the mediator: they may not import a module's `application`, `ports`, `domain` or `adapters`, and a module's package exports only messages, their results, errors and domain values, which an architecture test checks), pyrefly, ruff, isolated per-package installs, OpenAPI drift checks, web lint import restrictions with cycle detection, architecture tests for storage ownership and grounding rules.
 - **Testing:** risk-based coverage. Mandatory behavioral tests for verification, evidence persistence, authorization, transactions, import/export and worker isolation. Small synthetic fixtures in git; realistic thesis datasets managed separately (`bench/`). CI on Linux; macOS for MLX; Windows for install, lifecycle, filesystem and CPU inference; Chromium, Firefox and WebKit for critical page flows.
 
@@ -153,7 +158,8 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 | Tailscale pairing | Keep, last, with its own security review (Phase 9) |
 | Provider quota display, devices/activity popover | Keep, late (Phase 9) |
 | Trace inspector (new) | Traces stored from Phase 1; minimal view in Phase 9 |
-| Code sandbox, MeMo (new) | Interfaces only |
+| Agent sandbox (new) | Phase 8, the Sandbox service; page runs unavailable on Windows until a Windows sandbox exists |
+| Code runs, MeMo (new) | Interfaces only |
 
 ## 7. Phases
 
@@ -162,12 +168,12 @@ Each phase leaves a running system, built as small increments that are each chec
 0. **Baseline** — parity matrix, v1 baseline measurements, the v2 agent instructions. [spec](2026-12-09-v2-phase-0-baseline-design.md)
 1. **End-to-end path** — index one fixture PDF and `search` it through every layer and host. [spec](2026-12-09-v2-phase-1-end-to-end-path-design.md)
 2. **Subjects, sources and jobs** — subject registry, linked sources with folder trees, revisions, the job manager. [spec](2026-12-09-v2-phase-2-subjects-sources-jobs-design.md)
-3. **Hybrid retrieval and reading** — v1's search ported in increments, each checked against v1: channel interface, dense, sparse and BM25 channels, RRF, reranking, `groundly search --explain`, `get_page` and the `groundly://` resource, the page's source-tree and material views, MLX/torch engine tolerance tests ported, the apd bench recorded against v1. [spec](2026-12-11-v2-phase-3-hybrid-retrieval-design.md)
-4. **RAG supervisor** — service lifecycle (free port, token, health, crash restart, idle exit, manual unload). Per-file progress and cancellation across the process boundary arrive in Phase 2.
-5. **Extension proofs** — the shared memory-heavy permit, the extraction/chunking split, named profiles and presets with index reuse across compatible profile changes, `<folder>/.groundly/` configuration, second fusion strategy, granite adapter, MinerU adapter behind `groundly[research]`, the extensibility check recorded for each, `bench/` driving the product's ports.
+3. **Hybrid retrieval and reading** — v1's search ported in increments, each checked against v1: channel interface, dense, sparse and BM25 channels, RRF, reranking, `groundly search --explain`, `get_page` and the `groundly://` resource, the page's source-tree and material views, MLX/torch engine tolerance tests ported, the apd bench recorded against v1. [spec](2026-12-11-v2-phase-3-hybrid-retrieval-design.md) Narrow module ports land with `get_page`.
+4. **Services on demand** — the supervisor (on-demand start, idle stop, restart on next use, unload), `RunIndexJob` with linked job spans, the status tree with memory, trace retention and attributes. Per-file progress and cancellation across the process boundary arrive in Phase 2.
+5. **Extension proofs** — the extraction/chunking split, named profiles and presets with index reuse across compatible profile changes, `<folder>/.groundly/` configuration, second fusion strategy, granite adapter, MinerU adapter behind `groundly[research]`, the extensibility check recorded for each, `bench/` driving the product's ports.
 6. **Grounded knowledge** — topic gate (`submit_tree`, `topic`), evidence snapshots, question gate (`submit_questions`, `remove_questions`), `groundly skill`.
 7. **Assessments** — question bank, tests on the page, grading (`review_answers`), `progress`, mastery.
-8. **Agent runs** — ACP drivers (Claude, Codex), queue, per-run tokens in the Mediary pipeline, provider discovery and quota.
+8. **Agent runs** — the ACP bridge and Sandbox services, runs as jobs in the run lane, per-run tokens held by the bridge, `/api/events`, provider discovery and quota.
 9. **Sharing and operations** — export/import (folder tree preserved), managed copies (`--copy`), backup/restore, Tailscale pairing, activity and devices view, minimal trace view, `groundly models`.
 10. **Release** — parity review against the matrix, security review, performance against the Phase 0 baseline, cross-platform install smoke tests, docs, merge into `main`, Groundly 2.0.
 
@@ -182,4 +188,3 @@ Each phase leaves a running system, built as small increments that are each chec
 - Exact HTTP routes and DTO field names, within the contracts rules above.
 - Which second fusion strategy (Phase 5).
 - Idle timeout values (provisional above; tune from traces).
-- Whether `index.db` keeps v1's sqlite-vec `vec0` layout with the `material_id` partition (decision 56) — the default is yes.

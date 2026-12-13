@@ -68,7 +68,39 @@ async def test_page_of_a_subject_without_index_is_404(rag): ...
 - [ ] **Step 2: Run them, expect FAIL** — `uv run --locked pytest tests/rag/test_index_store.py tests/rag/test_app.py -k page -v` (AttributeError / 404 route missing).
 - [ ] **Step 3: Implement** the three contracts, `IndexStore.page_chunks` (join `chunks` with `files` for the revision, `ORDER BY page, id`), and the `/page` route (thread pool, read-only open, same error mapping as `_search`).
 - [ ] **Step 4: Run them, expect PASS.**
-- [ ] **Step 5: Commit** — `feat(rag): read one page or a whole file of an index`.
+- **Step 5: Commit** — `feat(rag): read one page or a whole file of an index`.
+
+### Task 1b: Narrow module ports
+
+**Files:**
+- Create: `apps/server/src/groundly_server/infra/workers.py`, `tests/server/test_subject_catalog.py`
+- Modify: `apps/server/src/groundly_server/modules/{retrieval,indexing,jobs}/{ports,application}.py`, `apps/server/src/groundly_server/modules/retrieval/__init__.py`, `apps/server/src/groundly_server/modules/subjects/application.py`, `apps/server/src/groundly_server/container.py`, `apps/server/src/groundly_server/hosts/{api,mcp}.py`, `apps/server/src/groundly_server/infra/rag.py`, `pyproject.toml`
+- Test (update worker-error imports to `groundly_server.infra.workers`): `tests/server/test_subject_catalog.py`, `tests/server/test_subject_commands.py`, `tests/security/test_linked_folders.py`, `tests/server/test_job_runner.py`, `tests/server/test_handlers.py`, `tests/contracts/test_http_rag.py`
+
+**Interfaces:**
+- Produces (`retrieval/ports.py`): `MaterialCatalog(Protocol)` with `def exists(self, subject: str) -> bool`, `async def materials(self, subject: str) -> list[Material]`, `async def source_availability(self, subject: str) -> dict[str, bool]`.
+- Produces (`indexing/ports.py`): `SourceCatalog(Protocol)` with `def exists(self, subject: str) -> bool`, `def sources(self, subject: str) -> list[Source]`, `async def materials(self, subject: str) -> list[Material]`, `async def save(self, subject: str, materials: list[Material]) -> None`, `async def set_available(self, subject: str, keys: list[tuple[str, str]], available: bool) -> None`.
+- Produces (`jobs/ports.py`): `SubjectGate(Protocol)` with `def exists(self, subject: str) -> bool`, `def link(self, subject: str, folder: Path, name: str | None) -> LinkResult`.
+- Produces (`subjects/application.py`): `SubjectCatalog(registry: SubjectRegistry, store: SubjectStore)` implementing all three (`exists` is `registry.manifest(subject) is not None`; `link` calls `link_source`).
+- Produces (`infra/workers.py`): `RagUnavailable`, `RagFailed`, `IndexNotBuilt`, moved unchanged (names and messages kept) as their single canonical home; removed from `modules/retrieval/ports.py` and `modules/retrieval/__init__.py`; imported from `groundly_server.infra.workers` by `infra/rag.py`, `hosts/{api,mcp}.py`, `modules/{indexing,jobs}/application.py`, and the 5 test files.
+- Container: `provide(SubjectCatalog, provides=AnyOf[MaterialCatalog, SourceCatalog, SubjectGate])` at APP scope; handlers take the narrow port instead of `SubjectRegistry`/`SubjectStore`.
+- import-linter (`pyproject.toml`): one `forbidden` contract per module in `subjects`, `retrieval`, `indexing`, `jobs`, forbidding the other three modules' `application`, `ports`, `domain` and `adapters`, with `allow_indirect_imports = true` (so package-root `__init__` imports like `UnknownSource` from `modules.indexing` or `SubjectName` from `modules.subjects` stay allowed, while direct submodule imports fail). `infra.workers` remains allowed to modules and hosts.
+
+- [ ] **Step 1: Write the failing test**
+
+```python
+# tests/server/test_subject_catalog.py
+async def test_subject_catalog_reports_existence_and_availability(tmp_path): ...
+    # SubjectCatalog over a temp home with one linked folder "course":
+    # exists("demo") is True, exists("nope") is False
+    # source_availability("demo") == {"course": True}, then {"course": False} after renaming the folder
+```
+
+- [ ] **Step 2: Run it, expect FAIL.**
+- [ ] **Step 3: Implement** the narrow ports, `SubjectCatalog`, `infra/workers.py` moves (dropping from `retrieval/__init__.py` and updating the 5 test files), container wiring, and the 4 import-linter contracts.
+- [ ] **Step 4: Run the full non-slow suite, `lint-imports`, `pyrefly check` and `ruff check`, expect PASS.**
+- [ ] **Step 5: Verify enforcement** — temporarily add `from groundly_server.modules.subjects.ports import SubjectStore` to `modules/retrieval/application.py`, run `uv run --locked --all-packages lint-imports --no-cache`, expect the retrieval contract to fail, remove the line, expect PASS.
+- [ ] **Step 6: Commit** — `refactor(server): narrow cross-module ports and per-module import contracts`.
 
 ### Task 2: Core `GetPage`, citation parsing, MCP `get_page` and the resource
 
@@ -81,12 +113,12 @@ async def test_page_of_a_subject_without_index_is_404(rag): ...
 - Test: `tests/server/test_citation.py` (create), `tests/integration/test_core_paths.py`, `tests/relay/test_relay.py`
 
 **Interfaces:**
-- Consumes: Task 1's `RagPageRequest`, `RagPageResponse`.
+- Consumes: Task 1's `RagPageRequest`, `RagPageResponse`; Task 1b's `MaterialCatalog`.
 - Produces (domain): `Citation` frozen dataclass `(subject: str, source: str, relative_path: str, page: int | None)`; `parse_citation_uri(uri: str) -> Citation`, the inverse of `citation_uri` (percent-decodes the path); `InvalidCitation(ValueError)` with message `f"not a groundly citation uri: {uri!r} — pass the `uri` field of a search result"`. It accepts only `groundly://`, a valid subject name, a valid source name, a relative path by `RelativePath`'s rule after decoding, and an optional `#page=N` with N an ASCII positive integer.
 - Produces (ports): `RagSearcher.page(request: RagPageRequest) -> RagPageResponse`; `UnknownMaterial(LookupError)` with message `f"{subject} has no material {source}/{relative_path}"`.
 - Produces (contracts): `PageChunk(_Strict)`: `uri: str`, `page: int | None`, `heading_path: str | None`, `text: str`, `available: bool`, `stale: bool`. `PageResult(_Strict)`: `uri: str`, `chunks: list[PageChunk]`.
-- Produces (application): `GetPage(Query[PageResult])` with `uri: str`. Each chunk's `uri` is `citation_uri(subject, source, path, chunk.page)`; `available` and `stale` follow `SearchHandler`'s rules exactly (reuse `source_availability` and the material row).
-- Produces (hosts): `GET /api/page?uri=` → `PageResult`; MCP tool `get_page(uri: str) -> list[PageChunk]`; MCP resource `groundly://{subject}/{source}/{path*}` → `dict[str, list[PageChunk]]` keyed by `str(chunk.page)`, as v1; `Client.page(uri: str) -> PageResult`. `InvalidCitation` and `UnknownMaterial` join `_DOMAIN_ERRORS` in `hosts/mcp.py` and map to 422 and 404 in the HTTP host, following the existing error mapping.
+- Produces (application): `GetPage(Query[PageResult])` with `uri: str`. Each chunk's `uri` is `citation_uri(subject, source, path, chunk.page)`; `available` and `stale` follow `SearchHandler`'s rules exactly (through `MaterialCatalog.source_availability` and `MaterialCatalog.materials`). Export `GetPage`, `InvalidCitation`, and `UnknownMaterial` from `modules/retrieval/__init__.py` (verified by `tests/architecture/test_module_api.py`).
+- Produces (hosts): `GET /api/page?uri=` → `PageResult`; MCP tool `get_page(uri: str) -> list[PageChunk]`; MCP resource `groundly://{subject}/{source}/{path*}` → `dict[str, list[PageChunk]]` keyed by `"unpaginated"` when `chunk.page is None` else `str(chunk.page)`, raising `ResourceError` (not `ToolError`) on `_DOMAIN_ERRORS` and avoiding double percent-decoding of `{path*}`; `Client.page(uri: str) -> PageResult`. `InvalidCitation` and `UnknownMaterial` join `_DOMAIN_ERRORS` in `hosts/mcp.py` and map to 422 and 404 in the HTTP host, following the existing error mapping.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -113,9 +145,11 @@ async def test_get_page_round_trips_a_search_uri(core, tmp_path): ...
     # v1 intent: index corpus, search, open hits[0].uri with MCP get_page:
     # hits[0].text is among the page's chunk texts; every chunk.page == hits[0].page;
     # page+1 opens (non-empty or empty, never an error); page 9999 -> [];
-    # the resource for the same file returns pages keyed "1".."N"
+    # the resource for the same file returns pages keyed "1".."N";
+    # an unpaginated material (e.g. notes.md) returns key "unpaginated"
 async def test_get_page_names_an_unknown_material_and_a_malformed_uri(core, tmp_path): ...
-    # ToolError matches "has no material corpus/nope.pdf"; "not a groundly citation uri"
+    # ToolError matches "has no material corpus/nope.pdf"; "not a groundly citation uri";
+    # MCP resource for an unknown material raises ResourceError matching "has no material"
 ```
 
 Update `tests/relay/test_relay.py`: `TOOLS = ["search", "list_subjects", "outline", "get_page"]`, and add `test_get_page_works_through_the_relay` (search through the relay, `get_page` on the hit's uri returns its page).
@@ -186,8 +220,8 @@ def test_explain_is_absent_unless_asked(tmp_path): ...
 ```
 
 - [ ] **Step 2: Run them, expect FAIL.**
-- [ ] **Step 3: Implement** in this order: embedder `encode`; `channels.py`; store changes (`replace_file`'s `vectors` argument becomes `encoded`, the app's `_index_one` passes `emb.encode(...)`); `retrieval.py`; `/search` calls `retrieval.search`; contracts; Core `SearchHandler` builds `hits` and `explain` in the same loop; HTTP, client, CLI. Regenerate OpenAPI and TS types.
-- [ ] **Step 4: Run the full non-slow suite, expect PASS** (existing search tests keep passing unchanged: order is the same, scores are now fused scores — update only assertions on score values).
+- [ ] **Step 3: Implement** in this order: embedder `encode`; `channels.py`; store changes (`replace_file`'s `vectors` argument becomes `encoded`, the app's `_index_one` passes `emb.encode(...)`); `retrieval.py`; `/search` calls `retrieval.search`; contracts; Core `SearchHandler` builds `hits` and `explain` in the same loop; HTTP, client, CLI. Update existing `tests/rag/test_index_store.py` callers of `replace_file` (`vectors` → `encoded`) and migrate `store.search` tests to `retrieval.search`. Regenerate OpenAPI and TS types.
+- [ ] **Step 4: Run the full non-slow suite, expect PASS** (existing search tests keep passing unchanged in hit order; dense-only `RagHit.score` is now the RRF score `1 / (60 + rank)` instead of cosine `1 - distance`, so update score-value assertions accordingly).
 - [ ] **Step 5: Commit** — `refactor(rag): search runs through a channel seam; groundly search --explain`.
 
 ### Task 4: bge-m3 engine tests ported
@@ -250,9 +284,9 @@ def test_sparse_channel_ranks_by_weighted_overlap(tmp_path): ...
 def test_sparse_values_and_json_paths_rank_identically(tmp_path): ...
     # a 451-term query (json_each path) and a 3-term query (VALUES path) each rank exactly
     # as a plain-Python sum of weight products over the stored maps ranks them
-def test_a_schema_3_index_is_refused_for_search_and_rebuilt_by_the_next_index(tmp_path): ...
-    # (extends the existing outdated-index test to 3 -> 4; through the app: /search -> 404 naming
-    # the outdated index, /index then /search -> 200) — this is the `schema upgrades` parity test
+def test_an_older_schema_index_is_refused_for_search_and_rebuilt_by_the_next_index(tmp_path): ...
+    # write PRAGMA user_version = {SCHEMA_VERSION - 1} dynamically so Task 7's bump to 5 does not break it;
+    # through the app: /search -> 404 naming the outdated index, /index then /search -> 200 — this is the `schema upgrades` parity test
 ```
 
 Port to `test_engine.py`: `test_mlx_bge_m3_encode_sparse_mask_drops_special_ids_and_nonpositive_weights` if Task 4 deferred it.
@@ -295,7 +329,7 @@ def test_three_channels_fuse_with_v1_tie_break(tmp_path): ...
 - Test: `tests/rag/test_retrieval.py`, `tests/rag/test_reranker.py` (create), `tests/rag/test_engine.py`, `tests/cli/test_cli.py`
 
 **Interfaces:**
-- Produces (reranker.py): `class Reranker(Protocol): def compute_score(self, pairs: list[tuple[str, str]]) -> list[float]: ...`; `validate_scores(scores: object, expected_count: int, *, allow_scalar: bool = False) -> list[float]` (v1's, from `d4cc0fb:groundly/llm/rerank.py`); `BgeReranker(LazyModel)` (v1's, MLX via `MlxReranker` and `ensure_reranker_converted`, else `FlagReranker(use_fp16=False)`, serialized by its own lock); `shared_reranker() -> BgeReranker`; `OverlapReranker` (test stub: score = fraction of the query's lowercase words present in the passage).
+- Produces (reranker.py): `class Reranker(Protocol): def compute_score(self, pairs: list[tuple[str, str]]) -> list[float]: ...`; `validate_scores(scores: object, expected_count: int, *, allow_scalar: bool = False) -> list[float]` (v1's, from `d4cc0fb:groundly/llm/rerank.py`); `BgeReranker(LazyModel)` (v1's, MLX via `MlxReranker` and `ensure_reranker_converted`, else `FlagReranker(use_fp16=False)`; its own lock serializes lazy initialization and FlagEmbedding scoring, while MLX forward passes continue sharing `_MLX_LOCK` inside `services/rag/src/groundly_rag/embedding/mlx_xlmr.py`); `shared_reranker() -> BgeReranker`; `OverlapReranker` (test stub: score = fraction of the query's lowercase words present in the passage).
 - Produces (convert.py): `reranker_converted_dir(revision: str | None = None) -> Path`, `ensure_reranker_converted(snapshot: Path, revision: str | None = None) -> Path`, `main_reranker(snapshot: Path, out: Path) -> None` — v1's, ported.
 - Produces (retrieval.py): `RERANK_POOL = 12`; `search(store, embedder, reranker: Reranker, query, k, *, explain: bool, rerank: bool) -> list[RagHit]`. Pool = `max(RERANK_POOL, k)` if `rerank` else `k`; reranked order breaks score ties by fused order; an empty pool never calls the reranker; hit score = rerank score when reranked; `explain.rerank_score` set when reranked.
 - Produces (app): `create_app(..., reranker: Reranker | None = None)`, default `shared_reranker()` resolved on first use; `__main__`: `GROUNDLY_RAG_EMBEDDER=hash` also selects `OverlapReranker()`.
@@ -320,25 +354,26 @@ and a CLI test: `search demo q --no-rerank --explain` prints no `rerank` field; 
 
 **Files:**
 - Modify: `apps/server/src/groundly_server/modules/subjects/{application,ports,__init__}.py`, `modules/subjects/adapters/` (a new file `material_files.py`), `container.py`
-- Modify: `apps/server/src/groundly_server/hosts/web.py`, `apps/server/src/groundly_server/app.py` (route registered before the SPA mount)
+- Modify: `apps/server/src/groundly_server/hosts/web.py`, `apps/server/src/groundly_server/app.py` (router registered before the SPA mount)
 - Test: `tests/security/test_material_route.py` (create)
 
 **Interfaces:**
-- Produces (port): `MaterialFiles.open_pdf(root: Path, relative_path: str) -> BinaryIO`, raising `MaterialUnreadable(LookupError)`.
-- Produces (adapter): opens `root` with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW`, then each path component with `os.open(name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW, dir_fd=parent)` and the file with `O_RDONLY | O_NOFOLLOW`; refuses a component that is `""`, `.` or `..`; `fstat` must be a regular file; the first five bytes must be `b"%PDF-"` (then seek back to 0); closes every directory fd.
-- Produces (application): `OpenMaterial(Query[BinaryIO])` with `subject: str, source: str, relative_path: str`; it requires a known subject, a source listed in `sources.toml`, and a material row for `(source, relative_path)`; every refusal raises `MaterialUnreadable("unknown material")`.
-- Produces (host): `GET /s/{subject}/materials/{source}/{relative_path:path}` streams the file with `media_type="application/pdf"`, `Content-Disposition: inline`, `X-Content-Type-Options: nosniff`; `MaterialUnreadable` and `SubjectNotFound` → plain 404 `unknown material`. Not in the OpenAPI schema (`include_in_schema=False`).
+- Produces (port): `MaterialFiles.open_pdf(root: Path, relative_path: str) -> tuple[BinaryIO, int]`, raising `MaterialUnreadable(LookupError)`.
+- Produces (adapter): opens `root` with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW`, then each path component with `os.open(name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW, dir_fd=parent)` and the file with `O_RDONLY | O_NOFOLLOW`; refuses a component that is `""`, `.` or `..`; `fstat` must be a regular file (returns `st.st_size` alongside the open file object); the first five bytes must be `b"%PDF-"` (then seek back to 0); closes every directory fd.
+- Produces (application): `OpenMaterial(Query[tuple[BinaryIO, int]])` with `subject: str, source: str, relative_path: str`; it serves any known material row for `(source, relative_path)` in `subject.db` (regardless of index `status` or stored `available` flag) whose source is listed in `sources.toml` and whose confined file on disk passes `open_pdf`; every refusal raises `MaterialUnreadable("unknown material")`. Export `OpenMaterial` and `MaterialUnreadable` from `modules/subjects/__init__.py`.
+- Produces (host): `APIRouter(route_class=DishkaRoute)` in `hosts/web.py` registered before `web.mount(app)`; `GET /s/{subject}/materials/{source}/{relative_path:path}` dispatches `OpenMaterial` via `FromDishka[Mediator]` and streams via `StreamingResponse` wrapping a generator with `try: ... finally: fh.close()`, setting `media_type="application/pdf"`, `Content-Length: str(size)`, `Content-Disposition: inline`, `X-Content-Type-Options: nosniff` (HTTP `Range` / `206` deferred to Phase 9 / Tailscale); `MaterialUnreadable` and `SubjectNotFound` → plain 404 `unknown material`. Not in the OpenAPI schema (`include_in_schema=False`). In `_Spa.get_response`, never fall back to `index.html` for paths matching `/s/<subject>/materials` (or `/materials/` under `/s/`), returning plain 404 `"unknown material"` instead.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```python
-async def test_a_linked_pdf_is_served_inline(core, corpus): ...   # 200, bytes equal, headers
+async def test_a_linked_pdf_is_served_inline(core, corpus): ...   # 200, bytes equal, Content-Length & headers
 @pytest.mark.parametrize("make", [
     "symlinked_file", "symlinked_folder", "encoded_dotdot", "unknown_file",
     "not_a_pdf_named_pdf", "markdown_material", "unknown_subject", "file_swapped_for_symlink",
+    "malformed_materials_prefix",
 ])
 async def test_the_material_route_refuses(core, corpus, make): ...
-    # 404, body == "unknown material", and (for the symlink cases) the target outside
+    # 404, body == "unknown material" (never index.html), and (for the symlink cases) the target outside
     # the source was never opened: its contents are not in the body
 async def test_the_material_route_checks_the_host(core, corpus): ...  # foreign Host -> refused
 ```
@@ -360,7 +395,7 @@ async def test_the_material_route_checks_the_host(core, corpus): ...  # foreign 
 - The subject page shows the title (or name), then each source as a collapsible tree (folders before files, names sorted), each file with page count, outcome and an "unavailable" mark; a PDF file links to `materialHref(..., null)`. Material links open in a new tab with `data-sveltekit-reload` so the SPA router never handles them. Subject names in `SubjectList` link to `/s/{name}`. A search hit for a PDF links its uri text to `materialHref(..., hit.page)`. All course text and names render as text nodes (no `{@html}`).
 
 - [ ] **Step 1: Write the failing test** — `tests/integration/test_page.py::test_the_subject_page_deep_link_serves_the_spa` (`GET /s/demo` → the SPA's `index.html`), and the `material.ts` unit test (`materialHref("demo","corpus","Lectures/01 intro.pdf",3) == "/s/demo/materials/corpus/Lectures/01%20intro.pdf#page=3"`).
-- [ ] **Step 2–4: FAIL, implement, build (`pnpm -C apps/web build`), `pnpm -C apps/web check`, PASS.**
+- [ ] **Step 2–4: FAIL, implement, build (`pnpm -C apps/web build`), `pnpm -C apps/web check`, `pnpm -C apps/web lint`, PASS.**
 - [ ] **Step 5: Verify in the browser** — `groundly start` with the fixture corpus indexed; open `/s/demo`, expand `corpus/Lectures`, open a PDF; search, follow a hit: the PDF opens at the cited page.
 - [ ] **Step 6: Commit** — `feat(web): subject page with the source tree; hits and files open the PDF at the cited page`.
 
