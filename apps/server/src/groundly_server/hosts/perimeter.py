@@ -22,6 +22,12 @@ class Perimeter:
             refusal = (400, "unknown host")
         elif b"origin" in headers and headers[b"origin"].lower() not in self._origins:
             refusal = (403, "foreign origin")
+        elif (
+            scope["path"].startswith("/api/")
+            and b"sec-fetch-site" in headers
+            and headers[b"sec-fetch-site"].strip().lower() not in ("same-origin", "none")
+        ):
+            refusal = (403, "cross-site request")
         elif scope.get("method") == "POST" and scope["path"].startswith("/api/"):
             ctype = headers.get(b"content-type", "").split(";")[0].strip().lower()
             if ctype != "application/json":
