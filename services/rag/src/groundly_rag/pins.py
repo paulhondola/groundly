@@ -12,6 +12,8 @@ __all__ = [
     "EMBEDDING_DIM",
     "EMBEDDING_MODEL",
     "HF_REVISION",
+    "RERANKER_HF_REVISION",
+    "RERANKER_MODEL",
     "IngestionSettings",
     "home",
     "validate_ocr_lang",
@@ -22,6 +24,8 @@ EMBEDDING_MODEL = "BAAI/bge-m3"
 HF_REVISION = "5617a9f61b028005a4858fdac845db406aefb181"
 EMBEDDING_DIM = 1024
 CHUNK_MAX_TOKENS = 512
+RERANKER_MODEL = "BAAI/bge-reranker-v2-m3"
+RERANKER_HF_REVISION = "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"
 
 _OCR_LANG = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
 

@@ -1374,6 +1374,16 @@
               "title": "Explain",
               "type": "boolean"
             }
+          },
+          {
+            "in": "query",
+            "name": "rerank",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Rerank",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {

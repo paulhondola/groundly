@@ -10,7 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from groundly_rag.pins import HF_REVISION, home
+from groundly_rag.pins import HF_REVISION, RERANKER_HF_REVISION, home
 
 _FILES = (
     ("pytorch_model.bin", "model.safetensors"),
@@ -20,6 +20,12 @@ _FILES = (
 
 def converted_dir(revision: str = HF_REVISION) -> Path:
     return home() / "models" / f"bge-m3-{revision}"
+
+
+def reranker_converted_dir(revision: str | None = None) -> Path:
+    if revision is None:
+        revision = RERANKER_HF_REVISION
+    return home() / "models" / f"bge-reranker-v2-m3-{revision}"
 
 
 def _run_convert(final: Path, model_label: str, args: list[str]) -> Path:
@@ -57,6 +63,17 @@ def ensure_converted(snapshot: Path, revision: str = HF_REVISION) -> Path:
     return _run_convert(converted_dir(revision), "bge-m3", [str(snapshot)])
 
 
+def ensure_reranker_converted(snapshot: Path, revision: str | None = None) -> Path:
+    """The directory of converted f16 reranker safetensors, converting without torch."""
+    if revision is None:
+        revision = RERANKER_HF_REVISION
+    return _run_convert(
+        reranker_converted_dir(revision),
+        "bge-reranker-v2-m3",
+        ["--reranker", str(snapshot)],
+    )
+
+
 def main(snapshot: Path, out: Path) -> None:
     import torch
     from safetensors.torch import save_file
@@ -66,5 +83,22 @@ def main(snapshot: Path, out: Path) -> None:
         save_file({k: v.to(torch.float16).contiguous() for k, v in state.items()}, out / dst)
 
 
+def main_reranker(snapshot: Path, out: Path) -> None:
+    import numpy as np
+    from safetensors import safe_open
+    from safetensors.numpy import save_file
+
+    tensors: dict[str, np.ndarray] = {}
+    with safe_open(snapshot / "model.safetensors", framework="np") as f:
+        for key in list(f.keys()):
+            if key.endswith("position_ids"):
+                continue
+            tensors[key] = np.ascontiguousarray(f.get_tensor(key), dtype=np.float16)
+    save_file(tensors, out / "model.safetensors")
+
+
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]))
+    if len(sys.argv) >= 2 and sys.argv[1] == "--reranker":
+        main_reranker(Path(sys.argv[2]), Path(sys.argv[3]))
+    else:
+        main(Path(sys.argv[1]), Path(sys.argv[2]))

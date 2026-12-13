@@ -48,6 +48,7 @@ class Search(Query[SearchResult]):
     query: str
     k: int = 8
     explain: bool = False
+    rerank: bool = True
 
 
 class SearchHandler:
@@ -60,7 +61,9 @@ class SearchHandler:
         if not self._catalog.exists(subject):
             raise SubjectNotFound(subject)
         response = await self._rag.search(
-            RagSearchRequest(subject=subject, query=q.query, k=q.k, explain=q.explain)
+            RagSearchRequest(
+                subject=subject, query=q.query, k=q.k, explain=q.explain, rerank=q.rerank
+            )
         )
         present = await self._catalog.source_availability(subject)
         rows = {(m.source, m.relative_path): m for m in await self._catalog.materials(subject)}

@@ -27,6 +27,7 @@ from groundly_contracts.api import (
 from groundly_contracts.runtime import NOT_RUNNING, start_path
 from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
+from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
 from groundly_server.settings import Settings
 from typer.testing import CliRunner
@@ -219,7 +220,9 @@ def inprocess(tmp_path, monkeypatch):
     loop = asyncio.new_event_loop()
     thread = threading.Thread(target=loop.run_forever, daemon=True)
     thread.start()
-    rag_app = create_rag(token="t", home=tmp_path / "home", embedder=HashEmbedder())
+    rag_app = create_rag(
+        token="t", home=tmp_path / "home", embedder=HashEmbedder(), reranker=OverlapReranker()
+    )
     rag_client = httpx.AsyncClient(
         transport=httpx.ASGITransport(rag_app),
         base_url="http://rag",
@@ -295,17 +298,30 @@ def test_search_explain_prints_channel_ranks_and_fused_score(inprocess):
     explained = CliRunner().invoke(app, ["search", "demo", "page fault", "--explain"])
     assert explained.exit_code == 0, explained.output
     assert any(
-        re.search(r"dense #\d+\s+sparse #\d+\s+bm25 #\d+\s+rrf \d\.\d{4} \(#1\)", line)
+        re.search(
+            r"dense #\d+\s+sparse #\d+\s+bm25 #\d+\s+rrf \d\.\d{4} \(#1\)\s+rerank \d+\.\d{2}",
+            line,
+        )
         for line in explained.output.splitlines()
     ), explained.output
+
+    unreranked = CliRunner().invoke(
+        app, ["search", "demo", "page fault", "--no-rerank", "--explain"]
+    )
+    assert unreranked.exit_code == 0, unreranked.output
+    assert any(
+        re.search(r"dense #\d+\s+sparse #\d+\s+bm25 #\d+\s+rrf \d\.\d{4} \(#1\)", line)
+        for line in unreranked.output.splitlines()
+    ), unreranked.output
+    assert "rerank" not in unreranked.output
 
 
 def test_search_explain_formats_absent_channels_and_optional_rerank(monkeypatch):
     calls = []
 
     class FakeSearchClient:
-        def search(self, subject, query, k=8, *, explain=False):
-            calls.append((subject, query, k, explain))
+        def search(self, subject, query, k=8, *, explain=False, rerank=True):
+            calls.append((subject, query, k, explain, rerank))
             return SearchResult(
                 subject=subject,
                 query=query,
@@ -338,7 +354,7 @@ def test_search_explain_formats_absent_channels_and_optional_rerank(monkeypatch)
                         channels={"dense": 3, "sparse": 1, "bm25": None},
                         fused_score=0.0489,
                         fused_rank=1,
-                        rerank_score=0.91,
+                        rerank_score=0.91 if rerank else None,
                     ),
                     HitExplain(
                         channels={"dense": 1},
@@ -352,11 +368,17 @@ def test_search_explain_formats_absent_channels_and_optional_rerank(monkeypatch)
     monkeypatch.setattr(cli, "Client", FakeSearchClient)
     r = CliRunner().invoke(app, ["search", "demo", "q", "--explain"])
     assert r.exit_code == 0, r.output
-    assert calls == [("demo", "q", 8, True)]
+    assert calls == [("demo", "q", 8, True, True)]
     lines = r.output.splitlines()
     assert "   dense #3   sparse #1   bm25 \u2014   rrf 0.0489 (#1)   rerank 0.91" in lines
     assert "   dense #1   rrf 0.0164 (#2)" in lines
     assert not any("rerank" in line for line in lines if "dense #1" in line)
+
+    calls.clear()
+    r_no = CliRunner().invoke(app, ["search", "demo", "q", "--no-rerank", "--explain"])
+    assert r_no.exit_code == 0, r_no.output
+    assert calls == [("demo", "q", 8, True, False)]
+    assert "rerank" not in r_no.output
 
 
 class FakeSubjects:

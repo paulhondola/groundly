@@ -36,6 +36,7 @@ from groundly_rag.embedder import BgeM3, Embedder
 from groundly_rag.extraction import formats
 from groundly_rag.extraction.extract import ExtractionFailure, ModelUnavailable, SubprocessExtractor
 from groundly_rag.index_store import IndexMissing, IndexOutdated, IndexStore, IndexTooNew
+from groundly_rag.reranker import Reranker
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
@@ -104,14 +105,25 @@ def _sha256(path: Path) -> str:
         return hashlib.file_digest(fh, "sha256").hexdigest()
 
 
+class _DefaultReranker:
+    """Resolves `shared_reranker()` on first use so `create_app()` touches no model."""
+
+    def compute_score(self, pairs: list[tuple[str, str]]) -> list[float]:
+        from groundly_rag.reranker import shared_reranker
+
+        return shared_reranker().compute_score(pairs)
+
+
 def create_app(
     *,
     token: str,
     home: Path,
     embedder: Embedder | None = None,
+    reranker: Reranker | None = None,
     extractor_argv: list[str] | None = None,
 ) -> FastAPI:
     emb: Embedder = embedder or BgeM3()
+    rer: Reranker = reranker if reranker is not None else _DefaultReranker()
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, telemetry=FASTAPI_TELEMETRY_OFF)
 
     # Subjects with an /index run in progress, which a drop must not delete files under, and each
@@ -261,7 +273,14 @@ def create_app(
         try:
             return RagSearchResponse(
                 hits=retrieval.search(
-                    store, emb, req.query, req.k, explain=req.explain, encoded=encoded
+                    store,
+                    emb,
+                    rer,
+                    req.query,
+                    req.k,
+                    explain=req.explain,
+                    rerank=req.rerank,
+                    encoded=encoded,
                 )
             )
         finally:

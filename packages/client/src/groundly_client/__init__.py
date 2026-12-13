@@ -96,11 +96,19 @@ class Client:
         return self._call(JobInfo, "POST", f"/api/jobs/{job_id}/retry", json=Empty().model_dump())
 
     def search(
-        self, subject: str, query: str, k: int = 8, *, explain: bool = False
+        self,
+        subject: str,
+        query: str,
+        k: int = 8,
+        *,
+        explain: bool = False,
+        rerank: bool = True,
     ) -> SearchResult:
         params: dict[str, object] = {"q": query, "k": k}
         if explain:
             params["explain"] = "true"
+        if not rerank:
+            params["rerank"] = "false"
         return self._call(SearchResult, "GET", f"/api/subjects/{subject}/search", params=params)
 
     def page(self, uri: str) -> PageResult:

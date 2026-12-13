@@ -372,8 +372,19 @@ async def test_http_search_explain_stays_off_mcp_search(core, tmp_path):
     assert len(explained["explain"]) == len(explained["hits"]) > 0
     assert explained["explain"][0]["channels"] == {"dense": 1, "sparse": 1, "bm25": 1}
     assert explained["explain"][0]["fused_rank"] == 1
+    assert explained["explain"][0]["rerank_score"] is not None
+
+    unreranked = (
+        await client.get(
+            "/api/subjects/demo/search",
+            params={"q": QUERY, "explain": "true", "rerank": "false"},
+        )
+    ).json()
+    assert unreranked["explain"][0]["rerank_score"] is None
 
     async with Client(app.state.mcp) as mcp:
+        tools = {t.name: t.input_schema for t in await mcp.list_tools()}
+        assert "rerank" not in tools["search"]["properties"]
         mcp_hits = (
             await mcp.call_tool("search", {"subject": "demo", "query": QUERY})
         ).structured_content["result"]

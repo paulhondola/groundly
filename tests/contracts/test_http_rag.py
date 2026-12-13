@@ -14,6 +14,7 @@ from groundly_contracts.rag import (
 )
 from groundly_rag.app import create_app
 from groundly_rag.embedder import HashEmbedder
+from groundly_rag.reranker import OverlapReranker
 from groundly_server.infra.rag import HttpRag
 from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
 from groundly_server.modules.subjects import SubjectBeingIndexed
@@ -39,7 +40,7 @@ async def test_a_cancel_the_service_does_not_know_is_logged(caplog):
 
 async def test_the_adapter_round_trips_against_the_rag_app(tmp_path):
     pdf = Path(__file__).parents[1] / "fixtures/corpus/Lectures/02-memory.pdf"
-    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder())
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), reranker=OverlapReranker())
     rag = HttpRag(
         httpx.AsyncClient(
             transport=httpx.ASGITransport(app),
@@ -93,7 +94,7 @@ async def test_drop_names_a_subject_being_indexed_and_validates_the_reply():
 
 
 async def test_drop_removes_the_representations_in_the_rag_app(tmp_path):
-    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder())
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), reranker=OverlapReranker())
     client = httpx.AsyncClient(
         transport=httpx.ASGITransport(app),
         base_url="http://rag",
@@ -182,7 +183,7 @@ async def test_index_signals_acceptance_once_the_headers_arrive():
 
 
 async def test_a_subject_with_no_index_is_named_so_not_as_missing(tmp_path):
-    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder())
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), reranker=OverlapReranker())
     client = httpx.AsyncClient(
         transport=httpx.ASGITransport(app),
         base_url="http://rag",
@@ -207,7 +208,7 @@ async def test_page_validates_against_the_contract_and_round_trips(tmp_path):
         await bad.page(RagPageRequest(subject="s", source="src", relative_path="a.pdf", page=1))
 
     pdf = Path(__file__).parents[1] / "fixtures/corpus/Lectures/02-memory.pdf"
-    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder())
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), reranker=OverlapReranker())
     rag = HttpRag(
         httpx.AsyncClient(
             transport=httpx.ASGITransport(app),

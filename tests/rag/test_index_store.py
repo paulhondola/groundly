@@ -10,6 +10,7 @@ from groundly_rag.app import create_app
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.index_store import SCHEMA_VERSION, IndexMissing, IndexOutdated, IndexStore
+from groundly_rag.reranker import OverlapReranker
 from groundly_rag.retrieval import search
 
 A, B = "a" * 64, "b" * 64
@@ -126,7 +127,7 @@ def test_two_sources_with_the_same_path_keep_separate_chunks(tmp_path):
     for source, text in (("a", "alpha"), ("b", "beta")):
         store.replace_file(source, "README.md", A, _chunks(text), emb.encode([text]))
     store.replace_file("a", "README.md", None, [], [])
-    assert {h.source for h in search(store, emb, "beta", 8)} == {"b"}
+    assert {h.source for h in search(store, emb, OverlapReranker(), "beta", 8)} == {"b"}
     store.close()
 
 
@@ -160,13 +161,17 @@ async def test_an_older_schema_index_is_refused_for_search_and_rebuilt_by_the_ne
     note.write_text("round robin quantum scheduling")
     sha = hashlib.sha256(note.read_bytes()).hexdigest()
     stub = [sys.executable, str(Path(__file__).parent / "stub_worker.py")]
-    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), extractor_argv=stub)
+    app = create_app(
+        token="t",
+        home=tmp_path,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=stub,
+    )
     body = {
         "subject": "os",
         "operation": "op-schema1",
-        "files": [
-            {"source": "lec", "path": str(note), "relative_path": "note.txt", "sha256": sha}
-        ],
+        "files": [{"source": "lec", "path": str(note), "relative_path": "note.txt", "sha256": sha}],
     }
     index_db = tmp_path / "subjects" / "os" / "representations" / "default" / "index.db"
 
@@ -177,7 +182,9 @@ async def test_an_older_schema_index_is_refused_for_search_and_rebuilt_by_the_ne
     ) as client:
         r_idx = await client.post("/index", json=body)
         assert r_idx.status_code == 200
-        assert (await client.post("/search", json={"subject": "os", "query": "quantum"})).status_code == 200
+        assert (
+            await client.post("/search", json={"subject": "os", "query": "quantum"})
+        ).status_code == 200
 
         with sqlite3.connect(index_db) as c:
             c.execute(f"PRAGMA user_version = {SCHEMA_VERSION - 1}")

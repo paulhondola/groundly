@@ -15,7 +15,7 @@ import groundly_rag.embedding.embeddings as embeddings_mod
 import numpy as np
 import pytest
 from groundly_rag.embedding import mlx_xlmr
-from groundly_rag.embedding.convert import ensure_converted
+from groundly_rag.embedding.convert import ensure_converted, ensure_reranker_converted
 from groundly_rag.embedding.embeddings import (
     BgeM3Embedder,
     LazyModel,
@@ -29,6 +29,7 @@ from groundly_rag.embedding.embeddings import (
 from groundly_rag.embedding.mlx_xlmr import (
     CACHE_LIMIT_BYTES,
     MlxBgeM3,
+    MlxReranker,
     _load,
     forward,
     forward_padded,
@@ -36,7 +37,7 @@ from groundly_rag.embedding.mlx_xlmr import (
     pack_groups,
 )
 from groundly_rag.extraction.extract import SubprocessExtractor
-from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL
+from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, RERANKER_HF_REVISION, RERANKER_MODEL
 
 CORPUS = Path(__file__).parents[1] / "fixtures" / "corpus"
 
@@ -223,9 +224,7 @@ def test_build_uses_mlx_when_available(monkeypatch):
     monkeypatch.setattr(embeddings_mod, "mlx_available", lambda: True)
     monkeypatch.setattr(embeddings_mod, "ensure_converted", lambda *a, **k: Path("/conv"))
     built = []
-    monkeypatch.setattr(
-        embeddings_mod, "MlxBgeM3", lambda *a, **k: built.append(a) or "mlx-model"
-    )
+    monkeypatch.setattr(embeddings_mod, "MlxBgeM3", lambda *a, **k: built.append(a) or "mlx-model")
     with BgeM3Embedder()._use() as model:
         assert model == "mlx-model"
     assert built == [(Path("/conv"), Path("/fake/tokenizer.json"))]
@@ -576,9 +575,7 @@ def _same_top10(a: dict[int, float], b: dict[int, float], tie: float = 1.1e-3) -
 def test_mlx_and_torch_agree_within_tolerance_on_the_fixture_corpus():
     from FlagEmbedding import BGEM3FlagModel
 
-    corpus_files = sorted(
-        p for p in CORPUS.rglob("*") if p.is_file() and p.name != "expected.json"
-    )
+    corpus_files = sorted(p for p in CORPUS.rglob("*") if p.is_file() and p.name != "expected.json")
     texts: list[str] = []
     with SubprocessExtractor() as extractor:
         for path in corpus_files:
@@ -600,3 +597,103 @@ def test_mlx_and_torch_agree_within_tolerance_on_the_fixture_corpus():
 
     for m_sp, t_sp in zip(mlx_out["lexical_weights"], torch_out["lexical_weights"], strict=True):
         assert _same_top10(m_sp, {int(k): float(v) for k, v in t_sp.items()})
+
+
+@needs_mlx
+def test_mlx_reranker_compute_score_batches_over_32_pairs_dedups_queries_and_preserves_order(
+    monkeypatch,
+):
+    import mlx.core as mx
+
+    rng = np.random.default_rng(1)
+    w = _tiny_weights(layers=2, hidden=32, vocab=50)
+    w["classifier.dense.weight"] = mx.array(
+        (rng.standard_normal((32, 32)) * 0.1).astype(np.float16)
+    )
+    w["classifier.dense.bias"] = mx.zeros((32,), mx.float16)
+    w["classifier.out_proj.weight"] = mx.array(
+        (rng.standard_normal((1, 32)) * 0.1).astype(np.float16)
+    )
+    w["classifier.out_proj.bias"] = mx.zeros((1,), mx.float16)
+
+    raw_tok = _tiny_tok()
+    encode_batch_lengths = []
+
+    class _SpyTokenizer:
+        def encode_batch(self, texts, add_special_tokens=False):
+            encode_batch_lengths.append(len(texts))
+            return raw_tok.encode_batch(texts, add_special_tokens=add_special_tokens)
+
+    reranker = object.__new__(MlxReranker)
+    reranker._w = w
+    reranker._tok = _SpyTokenizer()
+
+    assert reranker.compute_score([]) == []
+
+    batch_sizes = []
+    real_forward_padded = mlx_xlmr.forward_padded
+
+    def spy_forward_padded(weights, ids_batch, heads=2):
+        batch_sizes.append(len(ids_batch))
+        return real_forward_padded(weights, ids_batch, heads=2)
+
+    monkeypatch.setattr(mlx_xlmr, "forward_padded", spy_forward_padded)
+
+    pairs = [
+        (
+            "w4 w5" if i % 2 == 0 else "w6 w7",
+            " ".join(f"w{4 + (j % 20)}" for j in range(1 + (i % 9))),
+        )
+        for i in range(35)
+    ]
+    scores = reranker.compute_score(pairs)
+    assert encode_batch_lengths[:2] == [2, 35]
+    assert batch_sizes == [8, 8, 8, 8, 3]
+    single_scores = [reranker.compute_score([pair])[0] for pair in pairs]
+    assert np.allclose(scores, single_scores, atol=1e-2)
+
+
+@pytest.mark.slow
+@needs_mlx
+def test_mlx_and_torch_rerankers_agree_within_tolerance():
+    from FlagEmbedding import FlagReranker
+
+    corpus_files = sorted(p for p in CORPUS.rglob("*") if p.is_file() and p.name != "expected.json")
+    texts: list[str] = []
+    with SubprocessExtractor() as extractor:
+        for path in corpus_files:
+            texts.extend(chunk.text for chunk in extractor.extract(path).chunks)
+    extras = [
+        "Semaphores use atomic wait and signal operations to coordinate threads.",
+        "A mutex lock grants exclusive ownership to the thread that acquires it.",
+        "Banker's algorithm checks whether granting a resource request leaves a safe state.",
+        "The translation lookaside buffer caches recent virtual-to-physical translations.",
+        "Copy-on-write defers duplicating memory pages until one process writes to them.",
+        "An inode stores file metadata, permissions, and pointers to disk data blocks.",
+    ]
+    passages = (texts + extras)[:12]
+    assert len(passages) == 12
+
+    query = "circular wait deadlock conditions"
+    pairs = [(query, p) for p in passages]
+
+    snapshot = ensure_downloaded(RERANKER_MODEL, RERANKER_HF_REVISION)
+    mlx_model = MlxReranker(
+        ensure_reranker_converted(snapshot, RERANKER_HF_REVISION),
+        snapshot / "tokenizer.json",
+    )
+    torch_model = FlagReranker(str(snapshot), use_fp16=False)
+
+    mlx_scores = mlx_model.compute_score(pairs)
+    torch_scores = torch_model.compute_score(pairs, batch_size=1)
+
+    diffs = [abs(float(m) - float(t)) for m, t in zip(mlx_scores, torch_scores, strict=True)]
+    assert max(diffs) <= 0.026
+
+    mlx_top5 = {
+        idx for idx, _ in sorted(enumerate(mlx_scores), key=lambda kv: kv[1], reverse=True)[:5]
+    }
+    torch_top5 = {
+        idx for idx, _ in sorted(enumerate(torch_scores), key=lambda kv: kv[1], reverse=True)[:5]
+    }
+    assert mlx_top5 == torch_top5

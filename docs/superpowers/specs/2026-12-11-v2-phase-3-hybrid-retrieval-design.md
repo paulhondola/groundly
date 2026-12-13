@@ -119,3 +119,7 @@ A v2 harness under `bench/retrieval/` drives the product the way a student does:
 | 2 (dense-only) | 0.980 | 0.980 | 0.771 | 37.7 | 42.4 | 425.7 | 2967 |
 | 3 (dense + sparse) | 0.920 | 0.940 | 0.690 | 83.9 | 119.1 | 2154.9 | 2484 |
 | 4 (dense + sparse + bm25) | 0.920 | 0.960 | 0.707 | 28.3 | 33.9 | 253.4 | 3526 |
+| 5 (rerank) | 0.940 | 0.980 | 0.835 | 623.6 | 875.5 | 234.9 | 4272 |
+| 5 (rerank-off) | 0.920 | 0.960 | 0.707 | 28.2 | 31.8 | 239.8 | 3910 |
+
+No gap remains between increment 5 (`rerank`) and v1's baseline (`hit_exact@8` 0.940, `hit_within1@8` 0.980, `mrr_within1@8` 0.835).

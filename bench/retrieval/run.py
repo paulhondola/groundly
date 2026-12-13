@@ -3,7 +3,6 @@
 import argparse
 import contextlib
 import hashlib
-import inspect
 import json
 import os
 import re
@@ -16,7 +15,6 @@ import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 from groundly_client import Client
 from groundly_contracts.runtime import read_start
@@ -284,25 +282,17 @@ def run_bench(
                 raise SystemExit(f"groundly index failed with exit code {indexed.returncode}")
 
             client = Client()
-            search_kwargs: dict[str, Any] = {}
-            if no_rerank:
-                if "rerank" in inspect.signature(client.search).parameters:
-                    search_kwargs["rerank"] = False
-                else:
-                    print(
-                        "note: --no-rerank ignored (Client.search has no rerank parameter yet)",
-                        file=sys.stderr,
-                    )
+            rerank = not no_rerank
 
             t_load = time.perf_counter()
-            client.search(SUBJECT, labelled[0]["query"], k=K, **search_kwargs)
+            client.search(SUBJECT, labelled[0]["query"], k=K, rerank=rerank)
             load_s = time.perf_counter() - t_load
 
             hits: list[list[tuple[str, int | None, float]]] = []
             latencies_ms: list[float] = []
             for item in labelled:
                 t_q = time.perf_counter()
-                result = client.search(SUBJECT, item["query"], k=K, **search_kwargs)
+                result = client.search(SUBJECT, item["query"], k=K, rerank=rerank)
                 latencies_ms.append((time.perf_counter() - t_q) * 1000.0)
                 hits.append([(h.relative_path, h.page, h.score) for h in result.hits])
 
@@ -355,7 +345,7 @@ def run_bench(
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="python -m bench.retrieval.run")
     ap.add_argument("--label", required=True, help="Label for this bench run")
-    ap.add_argument("--no-rerank", action="store_true", help="Disable reranking when supported")
+    ap.add_argument("--no-rerank", action="store_true", help="Disable cross-encoder reranking")
     ap.add_argument("--queries", type=Path, default=DEFAULT_QUERIES)
     ap.add_argument("--corpus", type=Path, default=DEFAULT_CORPUS)
     args = ap.parse_args(argv)

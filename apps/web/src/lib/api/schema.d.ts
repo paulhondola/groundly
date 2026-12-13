@@ -852,6 +852,7 @@ export interface operations {
         q: string;
         k?: number;
         explain?: boolean;
+        rerank?: boolean;
       };
       header?: never;
       path: {

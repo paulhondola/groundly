@@ -12,6 +12,7 @@ import pytest
 from groundly_rag.app import create_app
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.index_store import IndexStore, IndexTooNew
+from groundly_rag.reranker import OverlapReranker
 
 CORPUS = Path(__file__).parents[1] / "fixtures" / "corpus"
 STUB = [sys.executable, str(Path(__file__).parent / "stub_worker.py")]
@@ -42,7 +43,7 @@ def _outcomes(response):
 
 @pytest.fixture
 def rag(tmp_path):
-    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder())
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), reranker=OverlapReranker())
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app),
         base_url="http://rag",
@@ -98,7 +99,13 @@ async def test_index_then_search_returns_the_cited_page(rag):
 async def test_a_failed_file_does_not_stop_the_next(tmp_path):
     (tmp_path / "crash.pdf").write_text("x")
     (tmp_path / "ok.txt").write_text("x")
-    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), extractor_argv=STUB)
+    app = create_app(
+        token="t",
+        home=tmp_path,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=STUB,
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app),
         base_url="http://rag",
@@ -151,7 +158,13 @@ async def test_any_error_in_one_file_fails_only_that_file(tmp_path):
 async def test_a_file_that_now_fails_stops_being_citable(tmp_path):
     note = tmp_path / "note.txt"
     note.write_text("round robin quantum")
-    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), extractor_argv=STUB)
+    app = create_app(
+        token="t",
+        home=tmp_path,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=STUB,
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app),
         base_url="http://rag",
@@ -173,7 +186,13 @@ async def _index_note(client, subject, home):
 
 
 async def test_drop_removes_only_that_subjects_representations(tmp_path):
-    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), extractor_argv=STUB)
+    app = create_app(
+        token="t",
+        home=tmp_path,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=STUB,
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app),
         base_url="http://rag",
@@ -227,7 +246,13 @@ def _notes(home, *names):
 
 
 async def test_outcomes_stream_one_per_file_then_done(tmp_path):
-    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), extractor_argv=STUB)
+    app = create_app(
+        token="t",
+        home=tmp_path,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=STUB,
+    )
     async with _client(app) as c:
         r = await c.post("/index", json=_body("s", _notes(tmp_path, "a.txt", "b.txt", "c.txt")))
     assert r.status_code == 200
@@ -242,7 +267,9 @@ async def test_outcomes_stream_one_per_file_then_done(tmp_path):
 
 async def test_cancel_after_a_commit_keeps_that_file(tmp_path):
     emb = _Blocks()
-    app = create_app(token="t", home=tmp_path, embedder=emb, extractor_argv=STUB)
+    app = create_app(
+        token="t", home=tmp_path, embedder=emb, reranker=OverlapReranker(), extractor_argv=STUB
+    )
     async with _client(app) as c:
         body = _body("s", _notes(tmp_path, "a.txt", "b.txt"), operation="op-cancel1")
         task = asyncio.create_task(c.post("/index", json=body))
@@ -261,7 +288,9 @@ async def test_cancel_after_a_commit_keeps_that_file(tmp_path):
 
 async def test_a_cancel_after_the_last_file_reports_not_cancelled(tmp_path):
     emb = _Blocks()
-    app = create_app(token="t", home=tmp_path, embedder=emb, extractor_argv=STUB)
+    app = create_app(
+        token="t", home=tmp_path, embedder=emb, reranker=OverlapReranker(), extractor_argv=STUB
+    )
     async with _client(app) as c:
         body = _body("s", _notes(tmp_path, "a.txt"), operation="op-cancel2")
         task = asyncio.create_task(c.post("/index", json=body))
@@ -279,7 +308,9 @@ async def test_cancel_of_an_unknown_operation_is_not_found(rag):
 
 async def test_a_running_operation_id_cannot_start_twice(tmp_path):
     emb = _Blocks()
-    app = create_app(token="t", home=tmp_path, embedder=emb, extractor_argv=STUB)
+    app = create_app(
+        token="t", home=tmp_path, embedder=emb, reranker=OverlapReranker(), extractor_argv=STUB
+    )
     async with _client(app) as c:
         body = _body("s", _notes(tmp_path, "a.txt"), operation="op-twice1")
         task = asyncio.create_task(c.post("/index", json=body))
@@ -302,7 +333,9 @@ async def test_an_operation_id_outside_the_pattern_is_refused(rag):
 
 async def test_drop_during_a_streaming_index_of_that_subject_is_a_409(tmp_path):
     emb = _Blocks(on=2)  # the first file is committed and streamed; the second is in progress
-    app = create_app(token="t", home=tmp_path, embedder=emb, extractor_argv=STUB)
+    app = create_app(
+        token="t", home=tmp_path, embedder=emb, reranker=OverlapReranker(), extractor_argv=STUB
+    )
     async with _client(app) as c:
         task = asyncio.create_task(
             c.post("/index", json=_body("os", _notes(tmp_path, "a.txt", "b.txt")))
@@ -317,7 +350,9 @@ async def test_drop_during_a_streaming_index_of_that_subject_is_a_409(tmp_path):
 
 async def test_a_closed_connection_stops_after_the_current_file(tmp_path):
     emb = _Blocks()
-    app = create_app(token="t", home=tmp_path, embedder=emb, extractor_argv=STUB)
+    app = create_app(
+        token="t", home=tmp_path, embedder=emb, reranker=OverlapReranker(), extractor_argv=STUB
+    )
     body = json.dumps(_body("s", _notes(tmp_path, "a.txt", "b.txt"), operation="op-gone01"))
     gone = asyncio.Event()
     requested = False
@@ -375,7 +410,13 @@ async def test_drop_cannot_remove_the_folder_once_an_index_is_accepted(tmp_path,
             super().__init__(path, **kwargs)
 
     monkeypatch.setattr(rag_app, "IndexStore", _SlowOpen)
-    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), extractor_argv=STUB)
+    app = create_app(
+        token="t",
+        home=tmp_path,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=STUB,
+    )
     async with _client(app) as c:
         task = asyncio.create_task(c.post("/index", json=_body("os", _notes(tmp_path, "a.txt"))))
         await asyncio.to_thread(opening.wait, 5)
@@ -392,7 +433,13 @@ async def test_an_index_that_cannot_open_releases_the_subject(tmp_path, monkeypa
         raise IndexTooNew("index.db was written by a newer Groundly")
 
     monkeypatch.setattr(rag_app, "IndexStore", too_new)
-    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), extractor_argv=STUB)
+    app = create_app(
+        token="t",
+        home=tmp_path,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=STUB,
+    )
     async with _client(app) as c:
         r = await c.post("/index", json=_body("os", [], operation="op-toonew1"))
         assert (r.status_code, r.json()["detail"]) == (
@@ -411,7 +458,13 @@ async def test_a_store_that_fails_to_close_still_ends_the_stream(tmp_path, monke
             raise RuntimeError("close failed")
 
     monkeypatch.setattr(rag_app, "IndexStore", _BadClose)
-    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), extractor_argv=STUB)
+    app = create_app(
+        token="t",
+        home=tmp_path,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=STUB,
+    )
     async with _client(app) as c:
         body = _body("os", _notes(tmp_path, "a.txt"), operation="op-close01")
         r = await asyncio.wait_for(c.post("/index", json=body), 10)
@@ -429,7 +482,9 @@ async def test_a_search_racing_a_drop_never_recreates_the_index(tmp_path):
             shutil.rmtree(tmp_path / "subjects/os")
             return super().encode(texts)
 
-    app = create_app(token="t", home=tmp_path, embedder=RemovedWhileEmbedding())
+    app = create_app(
+        token="t", home=tmp_path, embedder=RemovedWhileEmbedding(), reranker=OverlapReranker()
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app),
         base_url="http://rag",
@@ -545,7 +600,24 @@ async def test_search_returns_explain_only_when_requested(rag):
             "/search", json={"subject": "demo", "query": "circular wait deadlock", "explain": True}
         )
     ).json()["hits"]
-    assert explained[0]["explain"] == {
+    assert explained[0]["explain"]["channels"] == {"dense": 1, "sparse": 1, "bm25": 1}
+    assert explained[0]["explain"]["fused_score"] == pytest.approx(3 / 61)
+    assert explained[0]["explain"]["fused_rank"] == 1
+    assert explained[0]["explain"]["rerank_score"] == pytest.approx(1.0)
+    assert explained[0]["score"] == pytest.approx(explained[0]["explain"]["rerank_score"])
+
+    unreranked = (
+        await rag.post(
+            "/search",
+            json={
+                "subject": "demo",
+                "query": "circular wait deadlock",
+                "explain": True,
+                "rerank": False,
+            },
+        )
+    ).json()["hits"]
+    assert unreranked[0]["explain"] == {
         "channels": {"dense": 1, "sparse": 1, "bm25": 1},
         "fused_score": pytest.approx(3 / 61),
         "fused_rank": 1,

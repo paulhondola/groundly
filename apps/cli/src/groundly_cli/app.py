@@ -234,10 +234,13 @@ def search(
     explain: Annotated[
         bool, typer.Option("--explain", help="Show per-channel ranks and fused score")
     ] = False,
+    no_rerank: Annotated[
+        bool, typer.Option("--no-rerank", help="Return RRF order without cross-encoder reranking")
+    ] = False,
 ) -> None:
     """Search SUBJECT's materials."""
     try:
-        result = Client().search(subject, query, k, explain=explain)
+        result = Client().search(subject, query, k, explain=explain, rerank=not no_rerank)
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
     explains = result.explain or []

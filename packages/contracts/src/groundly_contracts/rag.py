@@ -76,6 +76,7 @@ class RagSearchRequest(_Strict):
     query: str
     k: int = Field(8, ge=1, le=50)
     explain: bool = False
+    rerank: bool = True
 
 
 class RagHitExplain(_Strict):

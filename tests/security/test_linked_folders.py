@@ -8,6 +8,7 @@ import httpx
 import pytest
 from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
+from groundly_rag.reranker import OverlapReranker
 from groundly_server.infra.rag import HttpRag
 from groundly_server.infra.workers import RagFailed
 
@@ -74,7 +75,7 @@ async def test_remove_is_a_json_post(core):
 
 
 def _rag(home: Path) -> HttpRag:
-    app = create_rag(token="t", home=home, embedder=HashEmbedder())
+    app = create_rag(token="t", home=home, embedder=HashEmbedder(), reranker=OverlapReranker())
     return HttpRag(
         httpx.AsyncClient(
             transport=httpx.ASGITransport(app),
