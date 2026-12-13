@@ -47,3 +47,9 @@ def test_the_check_refuses_handlers_runners_and_ports():
 
     for obj in (RemoveSubjectHandler, JobRunner, SubjectStore):
         assert not _allowed("subjects", obj), obj
+
+
+def test_internal_commands_are_not_offered_to_hosts():
+    from groundly_server.modules import indexing
+
+    assert not hasattr(indexing, "RunIndexJob")

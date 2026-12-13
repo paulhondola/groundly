@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from groundly_contracts.api import FileOutcome, IndexResult
 from groundly_contracts.rag import RagFile, RagFileOutcome, RagIndexDone, RagIndexRequest
+from mediary.cqrs import Command, command
 
 from groundly_server.infra.workers import RagFailed
 from groundly_server.modules.indexing.domain import (
@@ -388,3 +389,23 @@ class SourceIndexer:
             await self._rag.cancel(operation)
         except Exception as exc:  # noqa: BLE001 - the run reads its stream to the end either way
             log.warning("could not ask the RAG service to stop operation %s: %s", operation, exc)
+
+
+@command
+@dataclass(frozen=True)
+class RunIndexJob(Command[IndexRun]):
+    """Internal command dispatched by the job runner so indexing executes inside Mediary."""
+
+    subject: str
+    sources: tuple[str, ...] | None
+    on_outcome: OnOutcome | None = None
+    cancel: asyncio.Event | None = None
+
+
+class RunIndexJobHandler:
+    def __init__(self, indexer: SourceIndexer) -> None:
+        self._indexer = indexer
+
+    async def handle(self, cmd: RunIndexJob) -> IndexRun:
+        sources = None if cmd.sources is None else list(cmd.sources)
+        return await self._indexer.run(cmd.subject, sources, cmd.on_outcome, cmd.cancel)
