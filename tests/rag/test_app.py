@@ -57,6 +57,7 @@ async def test_every_route_needs_the_token(tmp_path):
             ("GET", "/health"),
             ("POST", "/index"),
             ("POST", "/search"),
+            ("POST", "/page"),
             ("POST", "/subjects/os/drop"),
         ]:
             r = await c.request(method, path, headers={"Authorization": "Bearer wrong"})
@@ -476,3 +477,47 @@ async def test_a_symlinked_file_is_never_read(rag, tmp_path):
     body = _body("s", [{"source": "x", "path": str(link), "relative_path": "link.md"}])
     [out] = _outcomes(await rag.post("/index", json=body))
     assert out["status"] == "failed" and "cannot read the file" in out["error"]
+
+
+async def test_page_reads_what_index_stored(rag):
+    pdf = CORPUS / "Lectures/01-processes.pdf"
+    [out] = _outcomes(
+        await rag.post(
+            "/index",
+            json=_body(
+                "demo",
+                [{"source": "lec", "path": str(pdf), "relative_path": "Lectures/01-processes.pdf"}],
+            ),
+        )
+    )
+    assert out["status"] == "indexed"
+    r = await rag.post(
+        "/page",
+        json={
+            "subject": "demo",
+            "source": "lec",
+            "relative_path": "Lectures/01-processes.pdf",
+            "page": 1,
+        },
+    )
+    assert r.status_code == 200
+    chunks = r.json()["chunks"]
+    assert chunks
+    assert all(c["page"] == 1 and c["sha256"] == _sha(pdf) for c in chunks)
+
+    whole = await rag.post(
+        "/page",
+        json={"subject": "demo", "source": "lec", "relative_path": "Lectures/01-processes.pdf"},
+    )
+    assert whole.status_code == 200
+    all_chunks = whole.json()["chunks"]
+    assert {c["page"] for c in all_chunks} == {1, 2, 3}
+    assert [c["page"] for c in all_chunks] == sorted(c["page"] for c in all_chunks)
+
+
+async def test_page_of_a_subject_without_index_is_404(rag):
+    r = await rag.post(
+        "/page",
+        json={"subject": "nope", "source": "lec", "relative_path": "a.pdf", "page": 1},
+    )
+    assert r.status_code == 404 and r.json()["detail"] == "subject nope has no index"

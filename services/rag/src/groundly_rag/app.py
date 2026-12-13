@@ -24,6 +24,8 @@ from groundly_contracts.rag import (
     RagIndexedRequest,
     RagIndexedResponse,
     RagIndexRequest,
+    RagPageRequest,
+    RagPageResponse,
     RagSearchRequest,
     RagSearchResponse,
 )
@@ -81,6 +83,17 @@ def _open(path: Path, *, read_only: bool = False) -> IndexStore:
         return IndexStore(path, read_only=read_only)
     except IndexTooNew as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+def _open_readonly(path: Path, subject: str) -> IndexStore:
+    if not path.is_file():
+        raise HTTPException(404, f"subject {subject} has no index")
+    try:
+        return _open(path, read_only=True)
+    except IndexMissing as exc:  # dropped since the check above
+        raise HTTPException(404, f"subject {subject} has no index") from exc
+    except IndexOutdated as exc:
+        raise HTTPException(404, f"subject {subject}'s index is outdated: {exc}") from exc
 
 
 def _sha256(path: Path) -> str:
@@ -243,14 +256,17 @@ def create_app(
         if not path.is_file():
             raise HTTPException(404, f"subject {req.subject} has no index")
         vector = emb.encode_dense([req.query])[0]
-        try:
-            store = _open(path, read_only=True)
-        except IndexMissing as exc:  # dropped since the check above
-            raise HTTPException(404, f"subject {req.subject} has no index") from exc
-        except IndexOutdated as exc:
-            raise HTTPException(404, f"subject {req.subject}'s index is outdated: {exc}") from exc
+        store = _open_readonly(path, req.subject)
         try:
             return RagSearchResponse(hits=store.search(vector, req.k))
+        finally:
+            store.close()
+
+    def _page(req: RagPageRequest) -> RagPageResponse:
+        path = _index_path(home, req.subject, req.representation)
+        store = _open_readonly(path, req.subject)
+        try:
+            return RagPageResponse(chunks=store.page_chunks(req.source, req.relative_path, req.page))
         finally:
             store.close()
 
@@ -273,6 +289,10 @@ def create_app(
     @app.post("/search")
     async def search(req: RagSearchRequest) -> RagSearchResponse:
         return await run_in_threadpool(_search, req)
+
+    @app.post("/page")
+    async def page(req: RagPageRequest) -> RagPageResponse:
+        return await run_in_threadpool(_page, req)
 
     def _drop(subject: str) -> RagDropResponse:
         if not _NAME.fullmatch(subject):

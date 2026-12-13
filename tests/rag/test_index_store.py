@@ -90,3 +90,26 @@ def test_two_sources_with_the_same_path_keep_separate_chunks(tmp_path):
     store.replace_file("a", "README.md", None, [], [])
     assert {h.source for h in store.search(emb.encode_dense(["beta"])[0], 8)} == {"b"}
     store.close()
+
+
+def test_page_chunks_returns_one_page_in_order_or_the_whole_file(tmp_path):
+    emb = HashEmbedder()
+    store = IndexStore(tmp_path / "index.db")
+    a_chunks = _chunks("p1a", "p1b", page=1) + _chunks("p2", page=2)
+    b_chunks = _chunks("other", page=1)
+    store.replace_file("s", "a.pdf", A, a_chunks, emb.encode_dense([c.text for c in a_chunks]))
+    store.replace_file("s", "b.pdf", B, b_chunks, emb.encode_dense([c.text for c in b_chunks]))
+
+    p1 = store.page_chunks("s", "a.pdf", 1)
+    assert [c.text for c in p1] == ["p1a", "p1b"]
+    assert all(c.page == 1 and c.sha256 == A for c in p1)
+
+    whole = store.page_chunks("s", "a.pdf", None)
+    assert [c.text for c in whole] == ["p1a", "p1b", "p2"]
+    assert [c.page for c in whole] == [1, 1, 2]
+    assert all(c.sha256 == A for c in whole)
+
+    assert store.page_chunks("s", "a.pdf", 3) == []
+    assert store.page_chunks("s", "zz.pdf", 1) == []
+    assert store.page_chunks("other", "a.pdf", 1) == []
+    store.close()

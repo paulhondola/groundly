@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import sqlite_vec
-from groundly_contracts.rag import RagHit, RagIndexedFile
+from groundly_contracts.rag import RagChunk, RagHit, RagIndexedFile
 
 from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
@@ -193,6 +193,21 @@ class IndexStore:
             )
             for s, p, h, pg, hp, t, d in rows
         ]
+
+    def page_chunks(self, source: str, relative_path: str, page: int | None) -> list[RagChunk]:
+        """Return chunks for one page (or the whole file when `page` is None), ordered by page
+        then chunk id."""
+        sql = """SELECT c.page, c.heading_path, c.text, f.sha256
+                 FROM chunks c
+                 JOIN files f ON f.source = c.source AND f.relative_path = c.relative_path
+                 WHERE c.source = ? AND c.relative_path = ?"""
+        params: tuple[Any, ...] = (source, relative_path)
+        if page is not None:
+            sql += " AND c.page = ?"
+            params = (source, relative_path, page)
+        sql += " ORDER BY c.page, c.id"
+        rows = self._conn.execute(sql, params).fetchall()
+        return [RagChunk(page=pg, heading_path=hp, text=t, sha256=h) for pg, hp, t, h in rows]
 
     def close(self) -> None:
         self._conn.close()

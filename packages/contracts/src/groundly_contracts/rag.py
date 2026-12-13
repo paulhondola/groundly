@@ -93,6 +93,27 @@ class RagSearchResponse(_Strict):
     hits: list[RagHit]
 
 
+class RagPageRequest(_Strict):
+    subject: str
+    representation: str = "default"
+    source: SourceName
+    relative_path: RelativePath
+    page: int | None = Field(None, ge=1)
+
+
+class RagChunk(_Strict):
+    """A chunk of indexed text and the revision of the file it was extracted from."""
+
+    page: int | None = Field(ge=1)
+    heading_path: str | None
+    text: str = Field(min_length=1)
+    sha256: Sha256
+
+
+class RagPageResponse(_Strict):
+    chunks: list[RagChunk]
+
+
 class RagIndexedRequest(_Strict):
     subject: str
     representation: str = "default"
