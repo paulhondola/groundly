@@ -53,8 +53,13 @@ def rag_supervisor(settings: Settings) -> "Supervisor":
     """Supervisor configured to run the RAG child process for `settings`."""
     return Supervisor(
         argv=[sys.executable, "-m", "groundly_rag"],
-        env={"GROUNDLY_HOME": str(settings.home)},
+        env={
+            "GROUNDLY_HOME": str(settings.home),
+            "GROUNDLY_RAG_EMBEDDER_IDLE": str(settings.embedder_idle_seconds),
+            "GROUNDLY_RAG_RERANKER_IDLE": str(settings.reranker_idle_seconds),
+        },
         log_path=settings.home / "logs" / "rag.log",
+        idle_seconds=settings.rag_idle_seconds,
     )
 
 

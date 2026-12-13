@@ -10,10 +10,10 @@ import groundly_rag.app as rag_app
 import httpx
 import pytest
 from groundly_rag.app import create_app
-from groundly_rag.embedder import HashEmbedder
+from groundly_rag.embedder import BgeM3, HashEmbedder
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
 from groundly_rag.index_store import IndexStore, IndexTooNew
-from groundly_rag.reranker import OverlapReranker
+from groundly_rag.reranker import BgeReranker, OverlapReranker
 
 CORPUS = Path(__file__).parents[1] / "fixtures" / "corpus"
 STUB = [sys.executable, str(Path(__file__).parent / "stub_worker.py")]
@@ -694,3 +694,13 @@ async def test_search_surfaces_model_errors_as_502(tmp_path, stage, outcome, exp
         r = await c.post("/search", json={"subject": "s", "query": "quantum"})
     assert r.status_code == 502
     assert r.json() == {"detail": expected_detail}
+
+
+def test_each_model_gets_its_own_window(tmp_path):
+    app = create_app(token="t", home=tmp_path, embedder_idle=1, reranker_idle=2)
+    assert isinstance(app.state.embedder, BgeM3)
+    assert isinstance(app.state.reranker, BgeReranker)
+    assert app.state.embedder.idle_seconds == 1
+    assert app.state.reranker.idle_seconds == 2
+    assert app.state.embedder.loaded is False
+    assert app.state.reranker.loaded is False

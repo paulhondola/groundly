@@ -247,8 +247,6 @@ def remove_cached(model: str = EMBEDDING_MODEL) -> None:
             shutil.rmtree(repo.repo_path, ignore_errors=True)
 
 
-IDLE_UNLOAD_SECONDS = 600  # an unused model gives its memory back after this long
-
 # One lock for every LazyModel, so device cleanup never overlaps a load or the start of a
 # use of any model. Reentrant: a finalized `encode_stream` generator ends its use under it.
 _lock = threading.RLock()
@@ -269,13 +267,17 @@ class LazyModel:
     GBs of weights between study sessions. Subclasses implement `_build()` and reach the
     model only through `with self._use() as model:`."""
 
-    idle_seconds: float = IDLE_UNLOAD_SECONDS
-
-    def __init__(self) -> None:
+    def __init__(self, idle_seconds: float = 600) -> None:
+        self.idle_seconds = idle_seconds
         self._model = None
         self._users = 0
         self._last_end = 0.0
         self._timer: threading.Timer | None = None
+
+    @property
+    def loaded(self) -> bool:
+        """Whether weights are currently resident, read without locking."""
+        return self._model is not None
 
     def _build(self):
         raise NotImplementedError
@@ -305,7 +307,8 @@ class LazyModel:
                 self._users -= 1
                 _active -= 1
                 self._last_end = time.monotonic()
-                if self._timer is None:  # one timer per model, not one thread per use
+                if self.idle_seconds > 0 and self._timer is None:
+                    # One timer per model, not one thread per use; 0 never arms a timer.
                     self._arm(self.idle_seconds)
 
     def _expire(self) -> None:
@@ -314,7 +317,7 @@ class LazyModel:
             if self._timer is not threading.current_thread():
                 return  # a stale timer: the current one decides
             self._timer = None
-            if self._model is None:
+            if self._model is None or self.idle_seconds <= 0:
                 return
             if self._users:
                 self._arm(self.idle_seconds)
@@ -356,6 +359,9 @@ FORWARD_BATCH = 1
 
 
 class BgeM3Embedder(LazyModel):
+    def __init__(self, idle_seconds: float = 600) -> None:
+        super().__init__(idle_seconds)
+
     def _build(self):
         local = ensure_downloaded()
         try:
@@ -404,18 +410,3 @@ class BgeM3Embedder(LazyModel):
                         validate_dense_row(vec, expected_dim=EMBEDDING_DIM, as_numpy=True),
                         validate_sparse_map(weights, allow_str_keys=True),
                     )
-
-
-_shared: BgeM3Embedder | None = None
-_shared_lock = threading.Lock()
-
-
-def shared_embedder() -> BgeM3Embedder:
-    """Process-wide singleton, so one resident bge-m3 serves every production call site
-    (retrieval, re-embedding) instead of each loading a GB-scale copy. Tests
-    inject stubs via `embedder=`."""
-    global _shared
-    with _shared_lock:
-        if _shared is None:
-            _shared = BgeM3Embedder()
-        return _shared

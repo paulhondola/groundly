@@ -4,9 +4,13 @@ never at import."""
 import hashlib
 import math
 import re
-from typing import Any, Protocol
+import threading
+from typing import TYPE_CHECKING, Any, Protocol
 
 from groundly_rag.pins import EMBEDDING_DIM
+
+if TYPE_CHECKING:
+    from groundly_rag.embedding.embeddings import BgeM3Embedder
 
 Encoded = tuple[Any, dict[int, float]]
 
@@ -18,16 +22,32 @@ class Embedder(Protocol):
 
 
 class BgeM3:
-    """Dense and sparse rows from the process-wide bge-m3 (MLX on Apple Silicon, FlagEmbedding
+    """Dense and sparse rows from a per-instance bge-m3 (MLX on Apple Silicon, FlagEmbedding
     elsewhere). The engine module is imported on the first call, so importing the app loads no
     model."""
 
-    def encode(self, texts: list[str]) -> list[Encoded]:
-        from groundly_rag.embedding.embeddings import shared_embedder
+    def __init__(self, idle_seconds: float = 600) -> None:
+        self.idle_seconds = idle_seconds
+        self._lock = threading.Lock()
+        self._impl: BgeM3Embedder | None = None
 
+    @property
+    def loaded(self) -> bool:
+        impl = self._impl
+        return False if impl is None else impl.loaded
+
+    def _get(self) -> "BgeM3Embedder":
+        with self._lock:
+            if self._impl is None:
+                from groundly_rag.embedding.embeddings import BgeM3Embedder
+
+                self._impl = BgeM3Embedder(self.idle_seconds)
+            return self._impl
+
+    def encode(self, texts: list[str]) -> list[Encoded]:
         # Streamed in bounded batches as numpy fp32 rows: a whole textbook never sits in RAM
         # as boxed Python floats.
-        return [(row, sparse) for row, sparse in shared_embedder().encode_stream(texts)]
+        return [(row, sparse) for row, sparse in self._get().encode_stream(texts)]
 
 
 _WORD = re.compile(r"\w+")

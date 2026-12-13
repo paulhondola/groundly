@@ -49,6 +49,8 @@ def main() -> None:
         # GROUNDLY_RAG_EXTRACTOR=<script> replaces the extraction worker; for tests only.
         stub = os.environ.get("GROUNDLY_RAG_EXTRACTOR")
         extractor_argv = [sys.executable, stub] if stub else None
+        embedder_idle = int(os.environ.get("GROUNDLY_RAG_EMBEDDER_IDLE") or 600)
+        reranker_idle = int(os.environ.get("GROUNDLY_RAG_RERANKER_IDLE") or 300)
 
         setup_tracing("groundly-rag", root / "traces.db")
         try:
@@ -61,6 +63,8 @@ def main() -> None:
                     embedder=embedder,
                     reranker=reranker,
                     extractor_argv=extractor_argv,
+                    embedder_idle=embedder_idle,
+                    reranker_idle=reranker_idle,
                 ),
                 log_level="warning",
                 timeout_graceful_shutdown=5,

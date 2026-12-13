@@ -12,7 +12,7 @@ from groundly_telemetry import setup_tracing, shutdown_tracing
 
 from groundly_server.app import build_app
 from groundly_server.infra.supervisor import rag_supervisor
-from groundly_server.settings import Settings
+from groundly_server.settings import ConfigError, Settings
 
 
 def _answers(host: str, port: int) -> bool:
@@ -72,7 +72,10 @@ async def _serve(settings: Settings, sock: socket.socket) -> None:
 
 
 def main() -> None:
-    settings = Settings.from_env()
+    try:
+        settings = Settings.from_env()
+    except ConfigError as exc:
+        sys.exit(str(exc))
     running = read_start()
     if running is not None:
         sys.exit(f"Groundly is already running at {running.url}")

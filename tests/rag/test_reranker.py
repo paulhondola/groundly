@@ -10,21 +10,16 @@ from pathlib import Path
 
 import groundly_rag.embedding.convert as convert_mod
 import groundly_rag.reranker as reranker_mod
-import httpx
 import numpy as np
 import pytest
-from groundly_rag.app import create_app
-from groundly_rag.embedder import HashEmbedder
 from groundly_rag.embedding.convert import (
     ensure_reranker_converted,
     main_reranker,
     reranker_converted_dir,
 )
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
-from groundly_rag.extraction.extract import ChunkData
-from groundly_rag.index_store import IndexStore
 from groundly_rag.pins import RERANKER_HF_REVISION, RERANKER_MODEL
-from groundly_rag.reranker import BgeReranker, OverlapReranker, shared_reranker, validate_scores
+from groundly_rag.reranker import BgeReranker, OverlapReranker, validate_scores
 from safetensors import safe_open
 from safetensors.numpy import save_file
 
@@ -104,62 +99,11 @@ def test_build_wraps_reranker_conversion_failure_in_model_download_error(monkeyp
         pass
 
 
-async def test_shared_reranker_is_a_process_singleton_used_by_app_default(tmp_path, monkeypatch):
-    """One resident cross-encoder for every reranked search, resolved lazily on first use."""
-    monkeypatch.setattr(reranker_mod, "_shared", None)
-    builds = 0
-
-    class _StubShared:
-        def __init__(self) -> None:
-            nonlocal builds
-            builds += 1
-            self.calls = 0
-
-        def compute_score(self, pairs):
-            self.calls += 1
-            return [1.0 for _ in pairs]
-
-    monkeypatch.setattr(reranker_mod, "BgeReranker", _StubShared)
-
-    assert shared_reranker() is shared_reranker()
-    assert builds == 1
-
-    monkeypatch.setattr(reranker_mod, "_shared", None)
-    builds = 0
-    emb = HashEmbedder()
-    store = IndexStore(tmp_path / "subjects/demo/representations/default/index.db")
-    store.replace_file(
-        "lec",
-        "L/01.pdf",
-        "a" * 64,
-        [ChunkData(text="deadlock circular wait", heading_path="1", page=1, token_count=3)],
-        emb.encode(["deadlock circular wait"]),
-    )
-    store.close()
-
-    app = create_app(token="t", home=tmp_path, embedder=emb)
-    assert builds == 0  # app creation does not resolve shared_reranker()
-
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app),
-        base_url="http://rag",
-        headers={"Authorization": "Bearer t"},
-    ) as client:
-        no_rerank = await client.post(
-            "/search", json={"subject": "demo", "query": "deadlock", "rerank": False}
-        )
-        assert no_rerank.status_code == 200
-        assert builds == 0  # rerank=False never resolves shared_reranker()
-
-        reranked = await client.post("/search", json={"subject": "demo", "query": "deadlock"})
-        assert reranked.status_code == 200
-        assert builds == 1
-        assert reranker_mod._shared.calls == 1
-
-        again = await client.post("/search", json={"subject": "demo", "query": "deadlock"})
-        assert again.status_code == 200
-        assert builds == 1
-        assert reranker_mod._shared.calls == 2
+def test_bge_reranker_respects_idle_seconds_and_reports_loaded():
+    rer = BgeReranker(idle_seconds=12)
+    assert rer.idle_seconds == 12
+    assert rer.loaded is False
+    assert BgeReranker().idle_seconds == 300
 
 
 class _FakeScorer:
@@ -249,33 +193,6 @@ def test_compute_score_serializes_concurrent_calls_and_isolates_outputs():
     assert results == [[float(i), float(i + 1)] for i in range(1, 5)]
 
 
-async def test_explicit_reranker_injection_does_not_populate_shared_singleton(
-    tmp_path, monkeypatch
-):
-    monkeypatch.setattr(reranker_mod, "_shared", None)
-    custom = _reranker_with_backend(lambda pairs: [1.0] * len(pairs))
-    emb = HashEmbedder()
-    store = IndexStore(tmp_path / "subjects/demo/representations/default/index.db")
-    store.replace_file(
-        "lec",
-        "L/01.pdf",
-        "a" * 64,
-        [ChunkData(text="deadlock circular wait", heading_path="1", page=1, token_count=3)],
-        emb.encode(["deadlock circular wait"]),
-    )
-    store.close()
-
-    app = create_app(token="t", home=tmp_path, embedder=emb, reranker=custom)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app),
-        base_url="http://rag",
-        headers={"Authorization": "Bearer t"},
-    ) as client:
-        r = await client.post("/search", json={"subject": "demo", "query": "deadlock"})
-        assert r.status_code == 200
-    assert reranker_mod._shared is None
-
-
 def test_validate_scores_and_compute_score_reject_complex_values():
     for scalar in (1 + 2j, np.complex64(1 + 2j), np.array(1 + 2j, dtype=np.complex64)):
         with pytest.raises(ModelOutputError):
@@ -298,30 +215,6 @@ def test_validate_scores_and_compute_score_reject_complex_values():
 
     with pytest.raises(ModelOutputError):
         validate_scores(np.zeros((0,), dtype=np.complex64), 0)
-
-
-def test_shared_reranker_synchronizes_concurrent_cold_start(monkeypatch):
-    monkeypatch.setattr(reranker_mod, "_shared", None)
-    builds = 0
-
-    def slow_build():
-        nonlocal builds
-        time.sleep(0.02)
-        builds += 1
-        return object()
-
-    monkeypatch.setattr(reranker_mod, "BgeReranker", slow_build)
-    barrier = threading.Barrier(4)
-
-    def get_shared():
-        barrier.wait(timeout=2.0)
-        return shared_reranker()
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(lambda _: get_shared(), range(4)))
-
-    assert builds == 1
-    assert len({id(obj) for obj in results}) == 1
 
 
 def test_overlap_reranker_scores_lowercase_word_fraction():

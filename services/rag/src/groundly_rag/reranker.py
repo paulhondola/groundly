@@ -30,7 +30,6 @@ __all__ = [
     "BgeReranker",
     "OverlapReranker",
     "Reranker",
-    "shared_reranker",
     "validate_scores",
 ]
 
@@ -79,8 +78,8 @@ def validate_scores(
 class BgeReranker(LazyModel):
     """Lazily loaded BAAI/bge-reranker-v2-m3 (MLX on Apple Silicon, FlagEmbedding elsewhere)."""
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, idle_seconds: float = 300) -> None:
+        super().__init__(idle_seconds)
         # FlagReranker mutates its tokenizer's truncation settings per batch, so its own lock
         # serializes scoring calls; MLX forward passes also synchronize on _FORWARD_LOCK.
         self._scoring = threading.Lock()
@@ -105,19 +104,6 @@ class BgeReranker(LazyModel):
         with self._use() as model, self._scoring:
             scores = model.compute_score(pairs, batch_size=FORWARD_BATCH)
         return validate_scores(scores, len(pairs), allow_scalar=True)
-
-
-_shared: BgeReranker | None = None
-_shared_lock = threading.Lock()
-
-
-def shared_reranker() -> BgeReranker:
-    """Process-wide singleton so every reranked search shares one resident cross-encoder."""
-    global _shared
-    with _shared_lock:
-        if _shared is None:
-            _shared = BgeReranker()
-        return _shared
 
 
 _WORD = re.compile(r"\w+")

@@ -44,7 +44,7 @@ from groundly_rag.index_store import (
     IndexTooNew,
     RepresentationMismatch,
 )
-from groundly_rag.reranker import Reranker
+from groundly_rag.reranker import BgeReranker, Reranker
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
@@ -118,15 +118,6 @@ def _sha256(path: Path) -> str:
         return hashlib.file_digest(fh, "sha256").hexdigest()
 
 
-class _DefaultReranker:
-    """Resolves `shared_reranker()` on first use so `create_app()` touches no model."""
-
-    def compute_score(self, pairs: list[tuple[str, str]]) -> list[float]:
-        from groundly_rag.reranker import shared_reranker
-
-        return shared_reranker().compute_score(pairs)
-
-
 def create_app(
     *,
     token: str,
@@ -134,10 +125,14 @@ def create_app(
     embedder: Embedder | None = None,
     reranker: Reranker | None = None,
     extractor_argv: list[str] | None = None,
+    embedder_idle: int = 600,
+    reranker_idle: int = 300,
 ) -> FastAPI:
-    emb: Embedder = embedder or BgeM3()
-    rer: Reranker = reranker if reranker is not None else _DefaultReranker()
+    emb: Embedder = embedder if embedder is not None else BgeM3(idle_seconds=embedder_idle)
+    rer: Reranker = reranker if reranker is not None else BgeReranker(idle_seconds=reranker_idle)
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, telemetry=FASTAPI_TELEMETRY_OFF)
+    app.state.embedder = emb
+    app.state.reranker = rer
 
     # Subjects with an /index run in progress, which a drop must not delete files under, and each
     # running operation's stop flag. Both are held until the run's worker thread has finished.

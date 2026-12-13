@@ -4,10 +4,8 @@ and MLX-vs-torch numerical tolerance on the fixture corpus."""
 import builtins
 import subprocess
 import sys
-import threading
 import time
 import weakref
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 
@@ -22,7 +20,6 @@ from groundly_rag.embedding.embeddings import (
     ModelDownloadError,
     ModelOutputError,
     ensure_downloaded,
-    shared_embedder,
     validate_dense_row,
     validate_sparse_map,
 )
@@ -249,8 +246,8 @@ class _Weights:
 class _CountingModel(LazyModel):
     """A LazyModel with stand-in weights, counting how often it builds."""
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, idle_seconds: float = 600) -> None:
+        super().__init__(idle_seconds)
         self.builds = 0
 
     def _build(self):
@@ -528,28 +525,15 @@ def test_validate_dense_row_and_sparse_map_reject_complex_values():
         list(emb_complex_sparse.encode_stream(["alpha"]))
 
 
-def test_shared_embedder_synchronizes_concurrent_cold_start(monkeypatch):
-    monkeypatch.setattr(embeddings_mod, "_shared", None)
-    builds = 0
-
-    def slow_build():
-        nonlocal builds
-        time.sleep(0.02)
-        builds += 1
-        return object()
-
-    monkeypatch.setattr(embeddings_mod, "BgeM3Embedder", slow_build)
-    barrier = threading.Barrier(4)
-
-    def get_shared():
-        barrier.wait(timeout=2.0)
-        return shared_embedder()
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(lambda _: get_shared(), range(4)))
-
-    assert builds == 1
-    assert len({id(obj) for obj in results}) == 1
+def test_a_zero_window_never_unloads():
+    model = _CountingModel(idle_seconds=0)
+    assert model.loaded is False
+    with model._use():
+        assert model.loaded is True
+    assert model._timer is None
+    assert model.loaded is True
+    model.unload()
+    assert model.loaded is False
 
 
 def _top10(weights: dict[int, float]) -> list[int]:
