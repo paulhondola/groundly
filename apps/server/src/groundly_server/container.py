@@ -26,10 +26,21 @@ from groundly_server.modules.retrieval.application import (
     SearchHandler,
 )
 from groundly_server.modules.retrieval.ports import MaterialCatalog, RagSearcher
-from groundly_server.modules.subjects import ListSubjects, Outline, RemoveSubject, SetTitle
-from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
+from groundly_server.modules.subjects import (
+    ListSubjects,
+    OpenMaterial,
+    Outline,
+    RemoveSubject,
+    SetTitle,
+)
+from groundly_server.modules.subjects.adapters import (
+    FileRegistry,
+    LocalMaterialFiles,
+    SqlSubjectStore,
+)
 from groundly_server.modules.subjects.application import (
     ListSubjectsHandler,
+    OpenMaterialHandler,
     OutlineHandler,
     RemoveSubjectHandler,
     SetTitleHandler,
@@ -37,6 +48,7 @@ from groundly_server.modules.subjects.application import (
 )
 from groundly_server.modules.subjects.ports import (
     ActiveJobs,
+    MaterialFiles,
     RagAdmin,
     SubjectRegistry,
     SubjectStore,
@@ -61,6 +73,8 @@ class CoreProvider(Provider):
     @provide
     def subject_registry(self) -> SubjectRegistry:
         return FileRegistry(self._settings.home)
+
+    material_files = provide(LocalMaterialFiles, provides=MaterialFiles)
 
     subject_catalog = provide(
         SubjectCatalog, provides=AnyOf[MaterialCatalog, SourceCatalog, SubjectGate]
@@ -87,6 +101,7 @@ def _register(m: Mediator) -> None:
     m.register(SetTitle, SetTitleHandler)
     m.register(RemoveSubject, RemoveSubjectHandler)
     m.register(Outline, OutlineHandler)
+    m.register(OpenMaterial, OpenMaterialHandler)
     m.register(EnqueueIndex, EnqueueIndexHandler)
     m.register(CancelJob, CancelJobHandler)
     m.register(RetryJob, RetryJobHandler)

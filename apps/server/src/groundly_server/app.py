@@ -52,6 +52,7 @@ def build_app(settings: Settings, rag_client: httpx.AsyncClient) -> FastAPI:
     setup_dishka(container, app)
     app.include_router(api.router)
     api.add_error_handlers(app)
+    app.include_router(web.router)
     app.router.routes += [Route("/mcp", mcp_app), Route("/mcp/", mcp_app)]
     web.mount(app)
     app.add_middleware(Perimeter, port=settings.port)
