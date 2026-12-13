@@ -18,6 +18,7 @@ from groundly_contracts.api import (
     SubjectList,
     SubjectOutline,
     TitleBody,
+    Unloaded,
 )
 from groundly_contracts.runtime import NOT_RUNNING, read_start
 from pydantic import BaseModel, ValidationError
@@ -125,6 +126,9 @@ class Client:
 
     def status(self) -> Status:
         return self._call(Status, "GET", "/api/status")
+
+    def unload_models(self) -> Unloaded:
+        return self._call(Unloaded, "POST", "/api/models/unload", json=Empty().model_dump())
 
     def subjects(self) -> SubjectList:
         return self._call(SubjectList, "GET", "/api/subjects")

@@ -1,6 +1,5 @@
 from groundly_server.modules.retrieval.application import (
     GetPage,
-    GetStatus,
     Search,
 )
 from groundly_server.modules.retrieval.domain import (
@@ -14,7 +13,6 @@ from groundly_server.modules.retrieval.ports import UnknownMaterial
 __all__ = [
     "Citation",
     "GetPage",
-    "GetStatus",
     "InvalidCitation",
     "Search",
     "UnknownMaterial",

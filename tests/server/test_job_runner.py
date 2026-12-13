@@ -506,3 +506,22 @@ async def test_a_job_that_cannot_be_read_at_start_stays_queued_and_runs_later(mo
     assert (await finished(store, first.id)).state == "succeeded"
     assert failures == [first.id]
     await runner.shutdown()
+
+
+async def test_running_and_queued_reflect_queue_activity():
+    gate = asyncio.Event()
+    runner, store, executor = await make(blocked(gate), done())
+    assert runner.running() is None
+    assert runner.queued() == 0
+
+    first = await runner.enqueue_index("os", None)
+    await executor.next_call()
+    second = await runner.enqueue_index("db", None)
+    assert runner.running() == (first.id, "os")
+    assert runner.queued() == 1
+
+    gate.set()
+    assert (await finished(store, second.id)).state == "succeeded"
+    assert runner.running() is None
+    assert runner.queued() == 0
+    await runner.shutdown()

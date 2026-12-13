@@ -22,6 +22,7 @@ from groundly_contracts.api import (
     SourceInfo,
     SubjectInfo,
     SubjectList,
+    Unloaded,
 )
 from groundly_contracts.runtime import NOT_RUNNING, start_path
 from groundly_rag.app import create_app as create_rag
@@ -49,6 +50,7 @@ def test_every_verb_names_the_missing_server(tmp_path, monkeypatch):
         ["jobs"],
         ["jobs", "cancel", "1"],
         ["jobs", "retry", "1"],
+        ["models", "unload"],
     ):
         r = CliRunner().invoke(app, argv)
         assert r.exit_code == 1 and NOT_RUNNING in r.output, argv
@@ -116,6 +118,13 @@ class FakeClient:
     def retry_job(self, job_id):
         self.calls.append(("retry", job_id))
         return _job(9, retry_of=job_id)
+
+    def unload_models(self):
+        self.calls.append(("unload_models",))
+        step = self.script.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        return step
 
 
 @pytest.fixture
@@ -469,3 +478,20 @@ def test_start_twice_reports_the_running_server(tmp_path, monkeypatch):
         r = CliRunner().invoke(app, ["stop"])
     assert r.exit_code == 0, r.output
     assert not start_path().exists()
+
+
+def test_models_unload_prints_what_happened_or_the_refusal(fake):
+    fake.script += [
+        Unloaded(stopped=True),
+        Unloaded(stopped=False),
+        cli.GroundlyError("RAG is working (job 7 is indexing os) — try again when it has finished"),
+    ]
+    r1 = CliRunner().invoke(app, ["models", "unload"])
+    assert r1.exit_code == 0 and r1.output.splitlines() == ["RAG stopped — its memory is free"]
+
+    r2 = CliRunner().invoke(app, ["models", "unload"])
+    assert r2.exit_code == 0 and r2.output.splitlines() == ["RAG is not running"]
+
+    r3 = CliRunner().invoke(app, ["models", "unload"])
+    assert r3.exit_code == 1
+    assert "RAG is working (job 7 is indexing os)" in r3.output

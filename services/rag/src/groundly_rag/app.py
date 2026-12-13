@@ -138,11 +138,26 @@ def create_app(
     # running operation's stop flag. Both are held until the run's worker thread has finished.
     in_flight: dict[str, int] = {}
     operations: dict[str, threading.Event] = {}
+    active_searches = 0
     in_flight_lock = threading.Lock()
 
     @app.get("/health")
     async def health() -> WorkerHealth:
-        return WorkerHealth(working=[], loaded=[])
+        with in_flight_lock:
+            working = [
+                *(
+                    f"indexing {subject}"
+                    for subject, count in in_flight.items()
+                    for _ in range(count)
+                ),
+                *(["a search"] * active_searches),
+            ]
+        loaded = [
+            name
+            for name, model in (("bge-m3", emb), ("bge-reranker-v2-m3", rer))
+            if getattr(model, "loaded", False)
+        ]
+        return WorkerHealth(working=working, loaded=loaded)
 
     def _release(req: RagIndexRequest) -> None:
         with in_flight_lock:
@@ -273,13 +288,16 @@ def create_app(
         return RagCancelResponse(found=stop is not None)
 
     def _search(req: RagSearchRequest) -> RagSearchResponse:
-        path = _index_path(home, req.subject, req.representation)
-        # Skip query embedding when no index exists; _open_readonly below still guards the
-        # drop-while-embedding race so a concurrent drop returns 404 without recreating index.db.
-        if not path.is_file():
-            raise HTTPException(404, f"subject {req.subject} has no index")
+        nonlocal active_searches
+        with in_flight_lock:
+            active_searches += 1
         store: IndexStore | None = None
         try:
+            path = _index_path(home, req.subject, req.representation)
+            # Skip query embedding when no index exists; _open_readonly below still guards the
+            # drop-while-embedding race so a concurrent drop returns 404 without recreating index.db.
+            if not path.is_file():
+                raise HTTPException(404, f"subject {req.subject} has no index")
             encoded = retrieval.encode_query(emb, req.query)
             store = _open_readonly(path, req.subject)
             return RagSearchResponse(
@@ -299,6 +317,8 @@ def create_app(
         finally:
             if store is not None:
                 store.close()
+            with in_flight_lock:
+                active_searches -= 1
 
     def _page(req: RagPageRequest) -> RagPageResponse:
         path = _index_path(home, req.subject, req.representation)

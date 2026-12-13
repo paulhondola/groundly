@@ -160,6 +160,21 @@ class JobRunner:
         queued_id = self._queued.get(subject)
         return None if queued_id is None else (queued_id, "queued")
 
+    def running(self) -> tuple[int, str] | None:
+        """The running or cancelling job as (id, subject), or None."""
+        current = self._current
+        if (
+            current is not None
+            and current.id is not None
+            and current.state in ("running", "cancelling")
+        ):
+            return current.id, current.subject
+        return None
+
+    def queued(self) -> int:
+        """Number of queued jobs waiting to run."""
+        return len(self._queued)
+
     async def shutdown(self, reason: str = SERVER_STOPPED) -> None:
         """Records every unfinished job interrupted, then stops the worker without waiting for
         the file in flight; files committed so far stay."""

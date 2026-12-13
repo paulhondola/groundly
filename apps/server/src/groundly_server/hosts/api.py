@@ -20,10 +20,11 @@ from groundly_contracts.api import (
     SubjectList,
     SubjectOutline,
     TitleBody,
+    Unloaded,
 )
 from mediary import Mediator
 
-from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
+from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable, WorkerBusy
 from groundly_server.modules.indexing import UnknownSource
 from groundly_server.modules.jobs import (
     CancelJob,
@@ -39,7 +40,6 @@ from groundly_server.modules.jobs import (
 )
 from groundly_server.modules.retrieval import (
     GetPage,
-    GetStatus,
     InvalidCitation,
     Search,
     UnknownMaterial,
@@ -64,6 +64,7 @@ from groundly_server.modules.subjects import (
     SubjectBusy,
     SubjectNotFound,
 )
+from groundly_server.modules.system import GetStatus, UnloadModels
 
 router = APIRouter(prefix="/api", route_class=DishkaRoute)
 
@@ -148,6 +149,11 @@ async def status(mediator: FromDishka[Mediator]) -> Status:
     return await mediator.send(GetStatus())
 
 
+@router.post("/models/unload")
+async def unload_models(_body: Empty, mediator: FromDishka[Mediator]) -> Unloaded:
+    return Unloaded(stopped=await mediator.send(UnloadModels()))
+
+
 @router.api_route(
     "/{rest:path}",
     methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
@@ -184,6 +190,7 @@ _STATUS: dict[type[Exception], int] = {
     CoreStopping: 503,
     RagFailed: 502,
     StoreTooNew: 409,
+    WorkerBusy: 409,
 }
 
 

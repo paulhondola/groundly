@@ -196,3 +196,16 @@ def test_search_sends_explain_only_when_requested():
         ("GET", "/api/subjects/demo/search", {"q": "q", "k": "3", "explain": "true"}),
         ("GET", "/api/subjects/demo/search", {"q": "q", "k": "4", "rerank": "false"}),
     ]
+
+
+def test_unload_models_calls_its_route():
+    sent = []
+
+    def answer(request):
+        body = json.loads(request.content) if request.content else None
+        sent.append((request.method, request.url.path, body))
+        return httpx.Response(200, json={"stopped": True})
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
+    assert client.unload_models().stopped is True
+    assert sent == [("POST", "/api/models/unload", {})]

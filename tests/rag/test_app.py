@@ -704,3 +704,114 @@ def test_each_model_gets_its_own_window(tmp_path):
     assert app.state.reranker.idle_seconds == 2
     assert app.state.embedder.loaded is False
     assert app.state.reranker.loaded is False
+
+
+class _ControllableEmbedder(HashEmbedder):
+    def __init__(self) -> None:
+        super().__init__()
+        self.loaded = False
+        self.armed = False
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.exc: Exception | None = None
+
+    def arm(self) -> None:
+        self.entered.clear()
+        self.release.clear()
+        self.armed = True
+
+    def encode(self, texts):
+        self.loaded = True
+        if self.exc is not None:
+            raise self.exc
+        if self.armed:
+            self.armed = False
+            self.entered.set()
+            self.release.wait(5)
+        return super().encode(texts)
+
+
+class _TrackingReranker(OverlapReranker):
+    def __init__(self) -> None:
+        self.loaded = False
+
+    def compute_score(self, pairs):
+        self.loaded = True
+        return super().compute_score(pairs)
+
+
+async def test_health_names_the_work_in_progress_and_the_loaded_models(tmp_path):
+    emb = _ControllableEmbedder()
+    rer = _TrackingReranker()
+    app = create_app(token="t", home=tmp_path, embedder=emb, reranker=rer, extractor_argv=STUB)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app, raise_app_exceptions=False),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    ) as c:
+        assert (await c.get("/health")).json() == {"working": [], "loaded": []}
+
+        emb.arm()
+        index_task = asyncio.create_task(
+            c.post("/index", json=_body("demo", _notes(tmp_path, "a.txt")))
+        )
+        await asyncio.to_thread(emb.entered.wait, 5)
+        assert (await c.get("/health")).json() == {
+            "working": ["indexing demo"],
+            "loaded": ["bge-m3"],
+        }
+        emb.release.set()
+        assert _outcomes(await index_task)[0]["status"] == "indexed"
+        assert (await c.get("/health")).json() == {"working": [], "loaded": ["bge-m3"]}
+
+        emb.arm()
+        search_task = asyncio.create_task(
+            c.post("/search", json={"subject": "demo", "query": "notes"})
+        )
+        await asyncio.to_thread(emb.entered.wait, 5)
+        assert (await c.get("/health")).json() == {"working": ["a search"], "loaded": ["bge-m3"]}
+        emb.release.set()
+        assert (await search_task).status_code == 200
+        assert (await c.get("/health")).json() == {
+            "working": [],
+            "loaded": ["bge-m3", "bge-reranker-v2-m3"],
+        }
+
+        emb.exc = RuntimeError("embedder exploded")
+        failed = await c.post("/search", json={"subject": "demo", "query": "notes"})
+        assert failed.status_code == 500
+        assert (await c.get("/health")).json() == {
+            "working": [],
+            "loaded": ["bge-m3", "bge-reranker-v2-m3"],
+        }
+
+
+async def test_a_search_its_caller_gave_up_on_still_counts_as_work(tmp_path):
+    emb = _ControllableEmbedder()
+    app = create_app(
+        token="t", home=tmp_path, embedder=emb, reranker=OverlapReranker(), extractor_argv=STUB
+    )
+    async with _client(app) as c:
+        assert (
+            _outcomes(await c.post("/index", json=_body("demo", _notes(tmp_path, "a.txt"))))[0][
+                "status"
+            ]
+            == "indexed"
+        )
+        emb.arm()
+        task = asyncio.create_task(c.post("/search", json={"subject": "demo", "query": "notes"}))
+        await asyncio.to_thread(emb.entered.wait, 5)
+        assert (await c.get("/health")).json()["working"] == ["a search"]
+
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert (await c.get("/health")).json()["working"] == ["a search"]
+        emb.release.set()
+        for _ in range(100):
+            if (await c.get("/health")).json()["working"] == []:
+                break
+            await asyncio.sleep(0.01)
+        else:
+            raise AssertionError("search never finished after release")

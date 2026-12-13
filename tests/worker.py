@@ -1,6 +1,6 @@
 """Test worker wrapping a pre-built httpx.AsyncClient in the Supervisor interface."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 import httpx
@@ -16,6 +16,7 @@ class FixedWorker:
 
     def __init__(self, client: httpx.AsyncClient) -> None:
         self._client = client
+        self.on_idle: Callable[[], Awaitable[None]] | None = None
 
     @property
     def state(self) -> WorkerState:

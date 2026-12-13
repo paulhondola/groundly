@@ -10,7 +10,7 @@ from typing import get_origin
 import pytest
 from mediary.cqrs import Command, Query
 
-MODULES = ["subjects", "jobs", "indexing", "retrieval"]
+MODULES = ["subjects", "jobs", "indexing", "retrieval", "system"]
 
 
 def _allowed(module: str, obj: object) -> bool:
@@ -50,6 +50,7 @@ def test_the_check_refuses_handlers_runners_and_ports():
 
 
 def test_internal_commands_are_not_offered_to_hosts():
-    from groundly_server.modules import indexing
+    from groundly_server.modules import indexing, system
 
     assert not hasattr(indexing, "RunIndexJob")
+    assert not hasattr(system, "StopIdleWorker")

@@ -305,5 +305,19 @@ def mcp() -> None:
     os.execv(sys.executable, [sys.executable, "-m", "groundly_mcp"])
 
 
+models_app = typer.Typer(no_args_is_help=True, help="Inspect and manage local models.")
+app.add_typer(models_app, name="models")
+
+
+@models_app.command("unload")
+def unload_models() -> None:
+    """Stop the RAG service and free its model memory when idle."""
+    try:
+        result = Client().unload_models()
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo("RAG stopped — its memory is free" if result.stopped else "RAG is not running")
+
+
 def main() -> None:
     app()

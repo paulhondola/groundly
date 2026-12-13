@@ -3,7 +3,7 @@ anything uses it."""
 
 import asyncio
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from typing import Protocol, TypeVar
 
@@ -29,6 +29,7 @@ from pydantic import BaseModel, ValidationError
 
 from groundly_server.infra.workers import IndexNotBuilt, RagFailed
 from groundly_server.modules.subjects import SubjectBeingIndexed
+from groundly_server.modules.system import WorkerState
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +46,19 @@ class RagWorker(Protocol):
     def use(self, work: str) -> AbstractAsyncContextManager[httpx.AsyncClient]: ...
 
     async def health(self) -> WorkerHealth | None: ...
+
+
+class ManagedWorker(RagWorker, Protocol):
+    """Full worker handle wired by Core's composition root."""
+
+    on_idle: Callable[[], Awaitable[None]] | None
+
+    @property
+    def state(self) -> WorkerState: ...
+
+    async def stop_if_idle(self) -> bool: ...
+
+    async def unload(self) -> bool: ...
 
 
 def _reply(model: type[_Reply], response: httpx.Response) -> _Reply:

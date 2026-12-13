@@ -11,30 +11,39 @@ from fastapi import FastAPI
 from fastmcp.utilities.lifespan import combine_lifespans
 from groundly_contracts.runtime import VERSION
 from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
+from mediary import Mediator
 from starlette.routing import Route
 
 from groundly_server.container import providers
 from groundly_server.hosts import api, web
 from groundly_server.hosts.mcp import build_mcp
 from groundly_server.hosts.perimeter import Perimeter
-from groundly_server.infra.rag import HttpRag, RagWorker
+from groundly_server.infra.rag import ManagedWorker
 from groundly_server.modules.jobs.application import JobRunner
+from groundly_server.modules.system.application import StopIdleWorker
 from groundly_server.settings import Settings
 
 
-def build_app(settings: Settings, worker: RagWorker) -> FastAPI:
-    container = make_async_container(*providers(settings, HttpRag(worker)))
+def build_app(settings: Settings, worker: ManagedWorker) -> FastAPI:
+    container = make_async_container(*providers(settings, worker))
     mcp = build_mcp(container)
     # Served at exactly /mcp (the documented host URL); /mcp/ redirects there.
     mcp_app = mcp.http_app(path="/mcp", allowed_hosts=["groundly.localhost"])
 
     @asynccontextmanager
     async def core_lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        async def _stop_idle() -> None:
+            async with container() as scope:
+                mediator = await scope.get(Mediator)
+                await mediator.send(StopIdleWorker())
+
+        worker.on_idle = _stop_idle
         runner = await container.get(JobRunner)
         await runner.start()
         try:
             yield
         finally:
+            worker.on_idle = None
             await runner.shutdown()
         await container.close()
 

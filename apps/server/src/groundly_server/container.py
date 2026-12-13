@@ -7,7 +7,7 @@ from mediary import Mediator
 from mediary.ext.dishka import MediaryProvider
 
 from groundly_server.infra.mediation import build_mediator
-from groundly_server.infra.rag import HttpRag
+from groundly_server.infra.rag import HttpRag, ManagedWorker
 from groundly_server.modules.indexing.application import (
     IndexRun,
     OnOutcome,
@@ -27,10 +27,9 @@ from groundly_server.modules.jobs.application import (
     RetryJobHandler,
 )
 from groundly_server.modules.jobs.ports import IndexExecutor, JobStore, SubjectGate
-from groundly_server.modules.retrieval import GetPage, GetStatus, Search
+from groundly_server.modules.retrieval import GetPage, Search
 from groundly_server.modules.retrieval.application import (
     GetPageHandler,
-    GetStatusHandler,
     SearchHandler,
 )
 from groundly_server.modules.retrieval.ports import MaterialCatalog, RagSearcher
@@ -61,6 +60,14 @@ from groundly_server.modules.subjects.ports import (
     SubjectRegistry,
     SubjectStore,
 )
+from groundly_server.modules.system import GetStatus, UnloadModels
+from groundly_server.modules.system.application import (
+    GetStatusHandler,
+    StopIdleWorker,
+    StopIdleWorkerHandler,
+    UnloadModelsHandler,
+)
+from groundly_server.modules.system.ports import JobActivity, WorkerControl
 from groundly_server.settings import Settings
 
 
@@ -90,10 +97,11 @@ class DispatchingExecutor:
 
 
 class CoreProvider(Provider):
-    def __init__(self, settings: Settings, rag: HttpRag) -> None:
+    def __init__(self, settings: Settings, worker: ManagedWorker) -> None:
         super().__init__(scope=Scope.APP)
         self._settings = settings
-        self._rag = rag
+        self._worker = worker
+        self._rag = HttpRag(worker)
 
     @provide
     def settings(self) -> Settings:
@@ -121,9 +129,13 @@ class CoreProvider(Provider):
     def job_store(self) -> JobStore:
         return SqlJobStore(self._settings.home / "jobs.db")
 
-    @provide(provides=AnyOf[JobRunner, ActiveJobs])
+    @provide(provides=AnyOf[JobRunner, ActiveJobs, JobActivity])
     def job_runner(self, store: JobStore, executor: IndexExecutor) -> JobRunner:
         return JobRunner(store, executor)
+
+    @provide(provides=WorkerControl)
+    def worker(self) -> ManagedWorker:
+        return self._worker
 
     @provide(provides=AnyOf[HttpRag, RagIndexer, RagSearcher, RagAdmin])
     def rag(self) -> HttpRag:
@@ -145,7 +157,9 @@ def _register(m: Mediator) -> None:
     m.register(Search, SearchHandler)
     m.register(GetPage, GetPageHandler)
     m.register(GetStatus, GetStatusHandler)
+    m.register(UnloadModels, UnloadModelsHandler)
+    m.register(StopIdleWorker, StopIdleWorkerHandler)
 
 
-def providers(settings: Settings, rag: HttpRag) -> list[Provider]:
-    return [CoreProvider(settings, rag), MediaryProvider(build_mediator(_register))]
+def providers(settings: Settings, worker: ManagedWorker) -> list[Provider]:
+    return [CoreProvider(settings, worker), MediaryProvider(build_mediator(_register))]

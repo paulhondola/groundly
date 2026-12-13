@@ -123,6 +123,10 @@ class Status(_Strict):
     rag: Literal["ready", "down"]
 
 
+class Unloaded(_Strict):
+    stopped: bool
+
+
 class SourceInfo(_Strict):
     name: str
     available: bool

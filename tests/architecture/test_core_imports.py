@@ -17,11 +17,20 @@ def test_core_serves_index_search_and_page_without_loading_any_model_stack(tmp_p
         class _Worker:
             def __init__(self, client):
                 self._client = client
+                self.on_idle = None
+            @property
+            def state(self):
+                from groundly_server.modules.system import WorkerState
+                return WorkerState("running", None, None)
             @asynccontextmanager
             async def use(self, _work):
                 yield self._client
             async def health(self):
                 return None
+            async def stop_if_idle(self):
+                return False
+            async def unload(self):
+                return False
         def rag(request):
             if request.url.path == "/index":
                 return httpx.Response(200, content='{{"source": "corpus", "relative_path": "a.pdf", '
