@@ -74,7 +74,7 @@ Like Phase 1, it is an end-to-end path, not a feature for students yet: it prove
 
 ### Storage
 - `subject.db` restarts at schema version 1 (clean baseline): `subject`, `materials` (source name, relative path, sha256, size, modification time in nanoseconds, outcome status `indexed`/`failed`/`skipped`, `available` flag, pages, chunks, error, indexed time; unique on source + relative path). Phase 1's upgrade step is removed.
-- The RAG service keys chunks by source name + relative path; chunk metadata carries both, so the folder tree is available as retrieval metadata (filters in Phase 3). `index.db` moves to schema version 2 for this; a version 1 `index.db` is refused by name.
+- The RAG service keys chunks by source name + relative path; chunk metadata carries both, so the folder tree is available as retrieval metadata (filters later; see the Phase 3 spec). `index.db` moves to schema version 2 for this; a version 1 `index.db` is refused by name.
 
 ### Search
 - Hits carry the source in their URI and an `available` flag: true only when the material row is available and its source is listed in `sources.toml` with its folder present (checked at query time, one check per source). Unavailable hits stay searchable and are reported as unavailable; `list_subjects` and `outline` report availability by the same rule.
@@ -146,7 +146,7 @@ Like Phase 1, it is an end-to-end path, not a feature for students yet: it prove
 | Piece | To | Why |
 |---|---|---|
 | `--copy` managed copies under `materials/` | 9 | Only import bundles need managed storage |
-| `<folder>/.groundly/config.toml` and `.groundly/ignore` | 3 | A trust boundary needing its own tests; no feature needs it yet; fits with retrieval profiles |
+| `<folder>/.groundly/config.toml` and `.groundly/ignore` | 5 | A trust boundary needing its own tests; no feature needs it yet; lands with the OCR adapters (moved from 3 by the Phase 3 spec) |
 | Shared memory-heavy permit | 5 | With one queue there is nothing to share |
 | SSE progress and job notifications | 8 | Per-file progress changes every few seconds; run streams first need a stream |
 | Page source-tree explorer (`/s/{subject}`) | 3 | Lands with the material view and `get_page` |

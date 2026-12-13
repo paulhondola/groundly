@@ -6,9 +6,9 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 
 - One Core server, started only by `groundly start` (background; `status`, `stop`). No daemon, no auto-start; nothing else starts a server.
 - Every host reaches that server: HTTP hosts at `http://127.0.0.1:8765/mcp`, stdio hosts through `groundly mcp` (a relay that loads no model and holds no data). With no server, the CLI and the relay fail with "Groundly isn't running — run `groundly start`".
-- The CLI is an HTTP client of Core through `packages/client`. ACP page runs get Core's `/mcp` with a per-run token scoped to subject and flow.
+- The CLI is an HTTP client of Core through `packages/client`. ACP page runs reach Core's `/mcp` through the ACP bridge, which holds the per-run token scoped to subject and flow; the agent never holds it.
 - Local exposure: the server binds 127.0.0.1 only by default, never `0.0.0.0` or `::`. Every route checks its socket's Host allowlist; write routes also require the page's own Origin and a JSON body. Tailscale is opt-in, keeping v1's per-socket perimeter (cookie-gated routes, `/mcp`, backup and restore `404` on the Tailscale socket).
-- Workers (the RAG service, later MeMo) are private child processes of Core on loopback ports with a token. No host talks to them.
+- Services (RAG; ACP bridge and Sandbox from Phase 8; later MeMo, AST) are private child processes of Core on loopback ports with a token, started on demand. No host talks to them. Core contacts a service only from a handler Mediary dispatched; Core's own triggers send internal commands no host can send.
 
 ## Modules
 
@@ -16,6 +16,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 - `domain` imports nothing from the other layers or any framework. Adapters are imported only by the composition root.
 - Hosts (HTTP routes, MCP tools, SSE) dispatch Mediary commands and queries only; they never touch repositories or adapters.
 - Inbound contracts belong to the provider, outbound ports to the consumer. Dishka stays out of domain code; inject repositories and factories, never live connections.
+- A module reaches another only through its package API; what it needs from another module is its own narrow port, implemented by the provider and wired in the composition root. Shared worker exception types live in `infra/workers.py` (pure exceptions, not adapters) and are reachable by modules and hosts.
 - Mediary: Groundly's own tracing behavior (no automatic exception capture), failure-isolated notifications, explicit cancellation checks before a commit, no automatic retries of state-changing operations.
 
 ## Compute and storage
@@ -24,9 +25,10 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 - `bge-m3` with its `hf_revision` is pinned; the engine stays within the recorded tolerance.
 - Models load lazily and unload after idle timeouts or on `groundly models unload`.
 - Long work runs as jobs (`jobs.db`): queued, running, succeeded, failed, interrupted, cancelling, cancelled. Record what actually happened; a crash leaves jobs interrupted; nothing restarts automatically.
-- One memory-heavy job at a time (shared permit).
+- The index lane runs one job at a time; runs are jobs in their own lane (5 running, 10 waiting); a subject has one running job across lanes, index first. A shared memory permit arrives with a second memory-heavy job kind.
 - SQLite everywhere with WAL and `busy_timeout`. Units of work are explicit and never span extraction, embedding or an agent run.
 - Linked source files are never modified or deleted by Groundly.
+- Agents run inside the Sandbox service (no `~/.groundly`, no linked folders, no loopback); without a sandbox for the platform, page runs are unavailable.
 
 ## Packaging
 

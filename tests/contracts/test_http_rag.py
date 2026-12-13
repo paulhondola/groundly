@@ -9,12 +9,15 @@ from groundly_contracts.rag import (
     RagFileOutcome,
     RagIndexDone,
     RagIndexRequest,
+    RagPageRequest,
     RagSearchRequest,
 )
 from groundly_rag.app import create_app
 from groundly_rag.embedder import HashEmbedder
-from groundly_server.infra.rag import HttpRag
-from groundly_server.modules.retrieval import IndexNotBuilt, RagFailed, RagUnavailable
+from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
+from groundly_rag.reranker import OverlapReranker
+from groundly_server.infra.rag import SEARCH_TIMEOUT, HttpRag
+from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
 from groundly_server.modules.subjects import SubjectBeingIndexed
 
 
@@ -23,7 +26,7 @@ async def test_a_reply_that_breaks_the_contract_is_refused():
         return httpx.Response(200, json={"hits": [{"relative_path": "a", "page": "x"}]})
 
     rag = HttpRag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
-    with pytest.raises(Exception, match="validation"):
+    with pytest.raises(RagFailed, match="validation"):
         await rag.search(RagSearchRequest(subject="s", query="q"))
 
 
@@ -38,7 +41,7 @@ async def test_a_cancel_the_service_does_not_know_is_logged(caplog):
 
 async def test_the_adapter_round_trips_against_the_rag_app(tmp_path):
     pdf = Path(__file__).parents[1] / "fixtures/corpus/Lectures/02-memory.pdf"
-    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder())
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), reranker=OverlapReranker())
     rag = HttpRag(
         httpx.AsyncClient(
             transport=httpx.ASGITransport(app),
@@ -87,12 +90,12 @@ async def test_drop_names_a_subject_being_indexed_and_validates_the_reply():
     with pytest.raises(SubjectBeingIndexed, match="subject demo is being indexed"):
         await busy.drop("demo")
     rag = HttpRag(httpx.AsyncClient(transport=transport, base_url="http://rag"))
-    with pytest.raises(Exception, match="validation"):
+    with pytest.raises(RagFailed, match="validation"):
         await rag.drop("demo")
 
 
 async def test_drop_removes_the_representations_in_the_rag_app(tmp_path):
-    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder())
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), reranker=OverlapReranker())
     client = httpx.AsyncClient(
         transport=httpx.ASGITransport(app),
         base_url="http://rag",
@@ -130,7 +133,7 @@ async def test_a_stream_line_that_breaks_the_contract_is_refused():
 
     rag = HttpRag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
     request = RagIndexRequest(subject="s", operation="op-00001", files=[])
-    with pytest.raises(Exception, match="validation"):
+    with pytest.raises(RagFailed, match="validation"):
         [event async for event in rag.index(request)]
 
 
@@ -181,7 +184,7 @@ async def test_index_signals_acceptance_once_the_headers_arrive():
 
 
 async def test_a_subject_with_no_index_is_named_so_not_as_missing(tmp_path):
-    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder())
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), reranker=OverlapReranker())
     client = httpx.AsyncClient(
         transport=httpx.ASGITransport(app),
         base_url="http://rag",
@@ -189,3 +192,231 @@ async def test_a_subject_with_no_index_is_named_so_not_as_missing(tmp_path):
     )
     with pytest.raises(IndexNotBuilt, match="no usable index yet — index it with"):
         await HttpRag(client).search(RagSearchRequest(subject="s", query="q"))
+    with pytest.raises(IndexNotBuilt, match="no usable index yet — index it with"):
+        await HttpRag(client).page(
+            RagPageRequest(subject="s", source="src", relative_path="a.pdf", page=1)
+        )
+
+
+async def test_page_validates_against_the_contract_and_round_trips(tmp_path):
+    def bad_reply(request):
+        return httpx.Response(200, json={"chunks": [{"page": "one"}]})
+
+    bad = HttpRag(
+        httpx.AsyncClient(transport=httpx.MockTransport(bad_reply), base_url="http://rag")
+    )
+    with pytest.raises(RagFailed, match="validation"):
+        await bad.page(RagPageRequest(subject="s", source="src", relative_path="a.pdf", page=1))
+
+    pdf = Path(__file__).parents[1] / "fixtures/corpus/Lectures/02-memory.pdf"
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), reranker=OverlapReranker())
+    rag = HttpRag(
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app),
+            base_url="http://rag",
+            headers={"Authorization": "Bearer t"},
+        )
+    )
+    sha = hashlib.sha256(pdf.read_bytes()).hexdigest()
+    request = RagIndexRequest(
+        subject="s",
+        operation="op-00002",
+        files=[RagFile(source="src", path=str(pdf), relative_path="m.pdf", sha256=sha)],
+    )
+    [event async for event in rag.index(request)]
+    res = await rag.page(RagPageRequest(subject="s", source="src", relative_path="m.pdf", page=1))
+    assert res.chunks and all(c.page == 1 and c.sha256 == sha for c in res.chunks)
+
+
+@pytest.mark.parametrize(
+    ("stage", "exc", "expected_message"),
+    [
+        (
+            "encode",
+            ModelDownloadError("failed to download BAAI/bge-m3: offline"),
+            "failed to download BAAI/bge-m3: offline",
+        ),
+        (
+            "rerank",
+            ModelOutputError("reranker returned non-finite score"),
+            "reranker returned non-finite score",
+        ),
+    ],
+)
+async def test_http_rag_search_surfaces_model_errors_with_exact_cause(
+    tmp_path, stage, exc, expected_message
+):
+    class _SwitchEmbedder(HashEmbedder):
+        def __init__(self) -> None:
+            super().__init__()
+            self.exc: Exception | None = None
+
+        def encode(self, texts):
+            if self.exc is not None:
+                raise self.exc
+            return super().encode(texts)
+
+    class _SwitchReranker(OverlapReranker):
+        def __init__(self) -> None:
+            self.exc: Exception | None = None
+
+        def compute_score(self, pairs):
+            if self.exc is not None:
+                raise self.exc
+            return super().compute_score(pairs)
+
+    note = tmp_path / "note.md"
+    note.write_text("# Deadlock\n\ncircular wait")
+    sha = hashlib.sha256(note.read_bytes()).hexdigest()
+    emb = _SwitchEmbedder()
+    rer = _SwitchReranker()
+    app = create_app(token="t", home=tmp_path, embedder=emb, reranker=rer)
+    rag = HttpRag(
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app, raise_app_exceptions=False),
+            base_url="http://rag",
+            headers={"Authorization": "Bearer t"},
+        )
+    )
+    request = RagIndexRequest(
+        subject="s",
+        operation="op-00003",
+        files=[RagFile(source="src", path=str(note), relative_path="note.md", sha256=sha)],
+    )
+    [event async for event in rag.index(request)]
+    if stage == "encode":
+        emb.exc = exc
+    else:
+        rer.exc = exc
+    with pytest.raises(RagFailed) as exc_info:
+        await rag.search(RagSearchRequest(subject="s", query="circular wait"))
+    assert str(exc_info.value) == expected_message
+
+
+@pytest.mark.parametrize(
+    ("page", "chunks"),
+    [
+        (2, [(3, "a")]),
+        (2, [(None, "a")]),
+        (None, [(2, "a"), (1, "a")]),
+        (None, [(1, "a"), (2, "b")]),
+    ],
+)
+async def test_core_refuses_inconsistent_page_replies(page, chunks):
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "chunks": [
+                    {
+                        "page": number,
+                        "sha256": revision * 64,
+                        "heading_path": None,
+                        "text": "passage",
+                    }
+                    for number, revision in chunks
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://rag"
+    ) as client:
+        with pytest.raises(RagFailed, match="page|revision"):
+            await HttpRag(client).page(
+                RagPageRequest(subject="s", source="src", relative_path="a.pdf", page=page)
+            )
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        ({"sha256": "b" * 64}, "mixed revisions"),
+        ({"score": 0.8}, "inconsistent search score"),
+        ({"explain": None}, "omitted explain"),
+        ({"explain": {"channels": {"dense": 1}, "fused_score": 0.1, "fused_rank": 1}}, "reranking"),
+        (
+            {"explain": {"channels": {"dense": 0}, "fused_score": 0.1, "fused_rank": 1}},
+            "validation",
+        ),
+    ],
+)
+async def test_search_rejects_bad_evidence_without_echoing_text(change, error):
+    hit = {
+        "source": "src",
+        "relative_path": "a.pdf",
+        "page": 1,
+        "heading_path": None,
+        "text": "private course passage",
+        "sha256": "a" * 64,
+        "score": 0.9,
+        "explain": {
+            "channels": {"dense": 1},
+            "fused_score": 0.1,
+            "fused_rank": 1,
+            "rerank_score": 0.9,
+        },
+    }
+
+    def handler(request):
+        return httpx.Response(200, json={"hits": [hit, hit | change]})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://rag"
+    ) as client:
+        with pytest.raises(RagFailed, match=error) as exc:
+            await HttpRag(client).search(RagSearchRequest(subject="s", query="q", explain=True))
+        assert hit["text"] not in str(exc.value)
+        with pytest.raises(RagFailed, match="more hits|validation"):
+            await HttpRag(client).search(RagSearchRequest(subject="s", query="q", k=1))
+
+
+async def test_drop_must_confirm_the_requested_subject():
+    def handler(request):
+        return httpx.Response(200, json={"subject": "other", "removed": True})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://rag"
+    ) as client:
+        with pytest.raises(RagFailed, match="different subject"):
+            await HttpRag(client).drop("demo")
+
+
+async def test_search_uses_search_timeout_and_reports_timeout_as_rag_failed():
+    seen_timeouts: list[dict] = []
+
+    def handler(request):
+        seen_timeouts.append(request.extensions["timeout"])
+        raise httpx.ReadTimeout("slow", request=request)
+
+    rag = HttpRag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
+    with pytest.raises(RagFailed, match=f"did not answer within {SEARCH_TIMEOUT:g} s") as info:
+        await rag.search(RagSearchRequest(subject="s", query="q"))
+    assert not isinstance(info.value, RagUnavailable)
+    assert seen_timeouts == [
+        {
+            "connect": SEARCH_TIMEOUT,
+            "pool": SEARCH_TIMEOUT,
+            "read": SEARCH_TIMEOUT,
+            "write": SEARCH_TIMEOUT,
+        }
+    ]
+
+
+async def test_inspection_cannot_return_two_revisions_of_the_same_file():
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "files": [
+                    {"source": "src", "relative_path": "a.pdf", "sha256": digit * 64}
+                    for digit in "ab"
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://rag"
+    ) as client:
+        with pytest.raises(RagFailed, match="duplicate"):
+            await HttpRag(client).indexed("demo")

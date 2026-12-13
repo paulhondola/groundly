@@ -1,11 +1,13 @@
 import asyncio
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Protocol
 
 from groundly_contracts.api import FileOutcome
 
 from groundly_server.modules.indexing import IndexRun
 from groundly_server.modules.jobs.domain import Job
+from groundly_server.modules.subjects import LinkResult
 
 
 class JobStore(Protocol):
@@ -43,3 +45,9 @@ class IndexExecutor(Protocol):
         """Index the subject's sources (all when None), reporting each outcome as it is
         recorded; setting `cancel` stops it after the current file."""
         ...
+
+
+class SubjectGate(Protocol):
+    def exists(self, subject: str) -> bool: ...
+
+    def link(self, subject: str, folder: Path, name: str | None) -> LinkResult: ...

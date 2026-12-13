@@ -24,3 +24,29 @@ def test_the_committed_build_uses_the_jobs_routes():
 
     static = Path(groundly_server.__file__).parent / "static" / "_app"
     assert any("/api/jobs" in p.read_text() for p in static.rglob("*.js"))
+
+
+async def test_the_subject_page_deep_link_serves_the_spa(core):
+    from pathlib import Path
+
+    import groundly_server
+
+    _app, client = core
+    index = (Path(groundly_server.__file__).parent / "static" / "index.html").read_text()
+    r = await client.get("/s/demo")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/html")
+    assert r.text == index
+
+
+def test_the_committed_build_uses_the_subject_outline_and_material_routes():
+    from pathlib import Path
+
+    import groundly_server
+
+    static = Path(groundly_server.__file__).parent / "static" / "_app"
+    bundle = "\n".join(p.read_text() for p in static.rglob("*.js"))
+    assert "/api/subjects/{subject}/outline" in bundle
+    assert "/materials/" in bundle
+    assert "#page=" in bundle
+    assert "data-sveltekit-reload" in bundle

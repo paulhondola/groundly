@@ -1,29 +1,31 @@
 from typing import Protocol
 
-from groundly_contracts.rag import RagSearchRequest, RagSearchResponse
+from groundly_contracts.rag import (
+    RagPageRequest,
+    RagPageResponse,
+    RagSearchRequest,
+    RagSearchResponse,
+)
+
+from groundly_server.modules.subjects import Material
 
 
-class RagUnavailable(RuntimeError):
-    def __init__(self) -> None:
-        super().__init__(
-            "the RAG service isn't answering — run `groundly stop`, then `groundly start`"
-        )
+class UnknownMaterial(LookupError):
+    def __init__(self, subject: str, source: str, relative_path: str) -> None:
+        super().__init__(f"{subject} has no material {source}/{relative_path}")
 
 
-class RagFailed(RuntimeError):
-    """The RAG service refused or failed a request; the message is the cause it named."""
+class MaterialCatalog(Protocol):
+    def exists(self, subject: str) -> bool: ...
 
+    async def materials(self, subject: str) -> list[Material]: ...
 
-class IndexNotBuilt(LookupError):
-    """The subject exists but its representation has no usable index."""
-
-    def __init__(self, subject: str) -> None:
-        super().__init__(
-            f"{subject} has no usable index yet — index it with `groundly index {subject}`"
-        )
+    async def source_availability(self, subject: str) -> dict[str, bool]: ...
 
 
 class RagSearcher(Protocol):
     async def search(self, request: RagSearchRequest) -> RagSearchResponse: ...
+
+    async def page(self, request: RagPageRequest) -> RagPageResponse: ...
 
     async def health(self) -> bool: ...

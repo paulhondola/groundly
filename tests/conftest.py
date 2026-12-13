@@ -1,12 +1,25 @@
 import asyncio
+import shutil
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import httpx
 import pytest
 from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
+from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
 from groundly_server.settings import Settings
+
+
+@pytest.fixture(scope="module")
+def corpus(tmp_path_factory) -> Path:
+    """Only course files are searchable. The probe list contains the exact test queries."""
+    return shutil.copytree(
+        Path(__file__).parent / "fixtures/corpus",
+        tmp_path_factory.mktemp("copy") / "corpus",
+        ignore=shutil.ignore_patterns("expected.json"),
+    )
 
 
 @asynccontextmanager
@@ -33,7 +46,9 @@ async def running(app):
 @pytest.fixture
 async def core(tmp_path):
     """In-process Core with the RAG app on ASGITransport and a stub embedder."""
-    rag_app = create_rag(token="t", home=tmp_path / "home", embedder=HashEmbedder())
+    rag_app = create_rag(
+        token="t", home=tmp_path / "home", embedder=HashEmbedder(), reranker=OverlapReranker()
+    )
     rag_client = httpx.AsyncClient(
         transport=httpx.ASGITransport(rag_app),
         base_url="http://rag",

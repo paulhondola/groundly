@@ -8,8 +8,9 @@ import httpx
 import pytest
 from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
+from groundly_rag.reranker import OverlapReranker
 from groundly_server.infra.rag import HttpRag
-from groundly_server.modules.retrieval import RagFailed
+from groundly_server.infra.workers import RagFailed
 
 from tests.conftest import indexed
 
@@ -74,7 +75,7 @@ async def test_remove_is_a_json_post(core):
 
 
 def _rag(home: Path) -> HttpRag:
-    app = create_rag(token="t", home=home, embedder=HashEmbedder())
+    app = create_rag(token="t", home=home, embedder=HashEmbedder(), reranker=OverlapReranker())
     return HttpRag(
         httpx.AsyncClient(
             transport=httpx.ASGITransport(app),
@@ -118,7 +119,7 @@ async def test_a_failed_rag_drop_is_named(tmp_path):
 async def test_a_linked_folder_replaced_by_a_symlink_is_not_followed(tmp_path):
     from groundly_server.modules.indexing.application import SourceIndexer
     from groundly_server.modules.subjects.adapters import FileRegistry
-    from groundly_server.modules.subjects.application import link_source
+    from groundly_server.modules.subjects.application import SubjectCatalog, link_source
 
     from tests.server.fakes import InMemorySubjectStore
     from tests.server.test_handlers import FakeRag
@@ -130,7 +131,7 @@ async def test_a_linked_folder_replaced_by_a_symlink_is_not_followed(tmp_path):
     (private / "private.md").write_text("# Not course material")
     registry, rag = FileRegistry(tmp_path / "home"), FakeRag()
     link_source(registry, "os", corpus, None)
-    indexer = SourceIndexer(registry, InMemorySubjectStore(), rag)
+    indexer = SourceIndexer(SubjectCatalog(registry, InMemorySubjectStore()), rag)
     await indexer.run("os", None)
     corpus.rename(tmp_path / "moved")
     corpus.symlink_to(private)
@@ -140,3 +141,28 @@ async def test_a_linked_folder_replaced_by_a_symlink_is_not_followed(tmp_path):
     [refused] = run.result.files
     assert refused.status == "failed" and "now leads to" in refused.error
     assert run.result.unavailable_sources == ["corpus"]
+
+
+@pytest.mark.parametrize("linked_part", ["subjects", "demo", "representations", "default"])
+async def test_index_never_opens_a_redirected_representation(tmp_path, linked_part):
+    from groundly_contracts.rag import RagIndexRequest
+
+    home = tmp_path / "home"
+    parts = ["subjects", "demo", "representations", "default"]
+    split = parts.index(linked_part) + 1
+    link = home.joinpath(*parts[:split])
+    link.parent.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    target = outside.joinpath(*parts[split:])
+    target.mkdir(parents=True)
+    manifest = target / "manifest.json"
+    manifest.write_text("[]")
+    link.symlink_to(outside, target_is_directory=True)
+    rag = _rag(home)
+    with pytest.raises(RagFailed, match="symlink"):
+        await rag.indexed("demo")
+    request = RagIndexRequest(subject="demo", operation="op-00001", files=[])
+    with pytest.raises(RagFailed, match="symlink"):
+        [event async for event in rag.index(request)]
+    assert manifest.read_text() == "[]"
+    assert not (target / "index.db").exists()

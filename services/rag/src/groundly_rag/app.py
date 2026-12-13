@@ -24,15 +24,26 @@ from groundly_contracts.rag import (
     RagIndexedRequest,
     RagIndexedResponse,
     RagIndexRequest,
+    RagPageRequest,
+    RagPageResponse,
     RagSearchRequest,
     RagSearchResponse,
 )
 from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
 
-from groundly_rag.embedder import BgeM3Dense, Embedder
+from groundly_rag import retrieval
+from groundly_rag.embedder import BgeM3, Embedder
+from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
 from groundly_rag.extraction import formats
 from groundly_rag.extraction.extract import ExtractionFailure, ModelUnavailable, SubprocessExtractor
-from groundly_rag.index_store import IndexMissing, IndexOutdated, IndexStore, IndexTooNew
+from groundly_rag.index_store import (
+    IndexMissing,
+    IndexOutdated,
+    IndexStore,
+    IndexTooNew,
+    RepresentationMismatch,
+)
+from groundly_rag.reranker import Reranker
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
@@ -73,14 +84,30 @@ def _index_path(home: Path, subject: str, representation: str) -> Path:
     for name in (subject, representation):
         if not _NAME.fullmatch(name):
             raise HTTPException(422, f"invalid name {name!r}")
-    return home / "subjects" / subject / "representations" / representation / "index.db"
+    folder = home
+    for part in ("subjects", subject, "representations", representation):
+        folder /= part
+        if folder.is_symlink() or (hasattr(folder, "is_junction") and folder.is_junction()):
+            raise HTTPException(409, "the representation path contains a symlink or junction")
+    return folder / "index.db"
 
 
 def _open(path: Path, *, read_only: bool = False) -> IndexStore:
     try:
         return IndexStore(path, read_only=read_only)
-    except IndexTooNew as exc:
+    except (IndexTooNew, RepresentationMismatch) as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+def _open_readonly(path: Path, subject: str) -> IndexStore:
+    if not path.is_file():
+        raise HTTPException(404, f"subject {subject} has no index")
+    try:
+        return _open(path, read_only=True)
+    except IndexMissing as exc:  # dropped since the check above
+        raise HTTPException(404, f"subject {subject} has no index") from exc
+    except IndexOutdated as exc:
+        raise HTTPException(404, f"subject {subject}'s index is outdated: {exc}") from exc
 
 
 def _sha256(path: Path) -> str:
@@ -90,14 +117,25 @@ def _sha256(path: Path) -> str:
         return hashlib.file_digest(fh, "sha256").hexdigest()
 
 
+class _DefaultReranker:
+    """Resolves `shared_reranker()` on first use so `create_app()` touches no model."""
+
+    def compute_score(self, pairs: list[tuple[str, str]]) -> list[float]:
+        from groundly_rag.reranker import shared_reranker
+
+        return shared_reranker().compute_score(pairs)
+
+
 def create_app(
     *,
     token: str,
     home: Path,
     embedder: Embedder | None = None,
+    reranker: Reranker | None = None,
     extractor_argv: list[str] | None = None,
 ) -> FastAPI:
-    emb: Embedder = embedder or BgeM3Dense()
+    emb: Embedder = embedder or BgeM3()
+    rer: Reranker = reranker if reranker is not None else _DefaultReranker()
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, telemetry=FASTAPI_TELEMETRY_OFF)
 
     # Subjects with an /index run in progress, which a drop must not delete files under, and each
@@ -174,10 +212,10 @@ def create_app(
             if _sha256(path) != f.sha256:
                 return outcome("failed", error=changed)
             extraction = extractor.extract(path)
-            vectors = emb.encode_dense([c.text for c in extraction.chunks])
+            encoded = emb.encode([c.text for c in extraction.chunks])
             if _sha256(path) != f.sha256:
                 return outcome("failed", error=changed)
-            store.replace_file(f.source, f.relative_path, f.sha256, extraction.chunks, vectors)
+            store.replace_file(f.source, f.relative_path, f.sha256, extraction.chunks, encoded)
         except ModelUnavailable as exc:
             # The environment, not the file: its earlier chunks, with their own revision, stay
             # until a retry succeeds.
@@ -240,17 +278,39 @@ def create_app(
 
     def _search(req: RagSearchRequest) -> RagSearchResponse:
         path = _index_path(home, req.subject, req.representation)
+        # Skip query embedding when no index exists; _open_readonly below still guards the
+        # drop-while-embedding race so a concurrent drop returns 404 without recreating index.db.
         if not path.is_file():
             raise HTTPException(404, f"subject {req.subject} has no index")
-        vector = emb.encode_dense([req.query])[0]
+        store: IndexStore | None = None
         try:
-            store = _open(path, read_only=True)
-        except IndexMissing as exc:  # dropped since the check above
-            raise HTTPException(404, f"subject {req.subject} has no index") from exc
-        except IndexOutdated as exc:
-            raise HTTPException(404, f"subject {req.subject}'s index is outdated: {exc}") from exc
+            encoded = retrieval.encode_query(emb, req.query)
+            store = _open_readonly(path, req.subject)
+            return RagSearchResponse(
+                hits=retrieval.search(
+                    store,
+                    emb,
+                    rer,
+                    req.query,
+                    req.k,
+                    explain=req.explain,
+                    rerank=req.rerank,
+                    encoded=encoded,
+                )
+            )
+        except (ModelDownloadError, ModelOutputError) as exc:
+            raise HTTPException(502, str(exc)) from exc
+        finally:
+            if store is not None:
+                store.close()
+
+    def _page(req: RagPageRequest) -> RagPageResponse:
+        path = _index_path(home, req.subject, req.representation)
+        store = _open_readonly(path, req.subject)
         try:
-            return RagSearchResponse(hits=store.search(vector, req.k))
+            return RagPageResponse(
+                chunks=store.page_chunks(req.source, req.relative_path, req.page)
+            )
         finally:
             store.close()
 
@@ -273,6 +333,10 @@ def create_app(
     @app.post("/search")
     async def search(req: RagSearchRequest) -> RagSearchResponse:
         return await run_in_threadpool(_search, req)
+
+    @app.post("/page")
+    async def page(req: RagPageRequest) -> RagPageResponse:
+        return await run_in_threadpool(_page, req)
 
     def _drop(subject: str) -> RagDropResponse:
         if not _NAME.fullmatch(subject):

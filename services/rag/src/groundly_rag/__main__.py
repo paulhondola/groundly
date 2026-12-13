@@ -13,6 +13,7 @@ from groundly_telemetry import setup_tracing, shutdown_tracing
 from groundly_rag.app import create_app
 from groundly_rag.embedder import Embedder, HashEmbedder
 from groundly_rag.pins import home
+from groundly_rag.reranker import OverlapReranker, Reranker
 
 
 def _on_signal(_signum, _frame) -> None:
@@ -38,10 +39,10 @@ def main() -> None:
     port = int(os.environ["GROUNDLY_RAG_PORT"])
     token = os.environ.pop("GROUNDLY_RAG_TOKEN")  # children (the extractor) never inherit it
     root: Path = home()
-    # GROUNDLY_RAG_EMBEDDER=hash is for tests only: no model, deterministic vectors.
-    embedder: Embedder | None = (
-        HashEmbedder() if os.environ.get("GROUNDLY_RAG_EMBEDDER") == "hash" else None
-    )
+    # GROUNDLY_RAG_EMBEDDER=hash is for tests only: no models, deterministic stub scorers.
+    use_hash = os.environ.get("GROUNDLY_RAG_EMBEDDER") == "hash"
+    embedder: Embedder | None = HashEmbedder() if use_hash else None
+    reranker: Reranker | None = OverlapReranker() if use_hash else None
     # GROUNDLY_RAG_EXTRACTOR=<script> replaces the extraction worker; for tests only.
     stub = os.environ.get("GROUNDLY_RAG_EXTRACTOR")
     extractor_argv = [sys.executable, stub] if stub else None
@@ -50,7 +51,13 @@ def main() -> None:
     _exit_with_parent()
     try:
         uvicorn.run(
-            create_app(token=token, home=root, embedder=embedder, extractor_argv=extractor_argv),
+            create_app(
+                token=token,
+                home=root,
+                embedder=embedder,
+                reranker=reranker,
+                extractor_argv=extractor_argv,
+            ),
             host="127.0.0.1",
             port=port,
             log_level="warning",

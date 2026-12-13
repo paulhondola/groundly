@@ -1,10 +1,23 @@
+import hashlib
 import json
 import sqlite3
+import sys
+from pathlib import Path
 
+import httpx
 import pytest
+from groundly_rag.app import create_app
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.extraction.extract import ChunkData
-from groundly_rag.index_store import IndexMissing, IndexOutdated, IndexStore
+from groundly_rag.index_store import (
+    SCHEMA_VERSION,
+    IndexMissing,
+    IndexOutdated,
+    IndexStore,
+    RepresentationMismatch,
+)
+from groundly_rag.reranker import OverlapReranker
+from groundly_rag.retrieval import search
 
 A, B = "a" * 64, "b" * 64
 
@@ -13,18 +26,49 @@ def _chunks(*texts, page=1):
     return [ChunkData(text=t, heading_path="1 Processes", page=page, token_count=5) for t in texts]
 
 
-def test_search_ranks_the_matching_chunk_first_and_reindex_replaces_rows(tmp_path):
+def test_replace_file_stores_and_replaces_chunks_and_channels(tmp_path):
+    events = []
+
+    class RecordingChannel:
+        name = "rec"
+        ddl = ("CREATE TABLE IF NOT EXISTS rec_marks(chunk_id INTEGER PRIMARY KEY)",)
+
+        def write(self, conn, chunk_id, text, encoded) -> None:
+            events.append(("write", chunk_id, text))
+            conn.execute("INSERT INTO rec_marks(chunk_id) VALUES (?)", (chunk_id,))
+
+        def delete(self, conn, chunk_ids) -> None:
+            events.append(("delete", list(chunk_ids)))
+            conn.executemany("DELETE FROM rec_marks WHERE chunk_id = ?", [(i,) for i in chunk_ids])
+
+        def search(self, conn, query, k) -> list[int]:
+            return []
+
     emb = HashEmbedder()
-    store = IndexStore(tmp_path / "index.db")
+    store = IndexStore(tmp_path / "index.db", channels=(RecordingChannel(),))
     a = _chunks("round-robin gives a fixed time quantum", page=2)
     b = _chunks("deadlock needs circular wait", page=3)
-    store.replace_file("lec", "L/01.pdf", A, a + b, emb.encode_dense([c.text for c in a + b]))
-    hits = store.search(emb.encode_dense(["circular wait"])[0], k=2)
-    assert (hits[0].source, hits[0].relative_path, hits[0].page) == ("lec", "L/01.pdf", 3)
-    store.replace_file("lec", "L/01.pdf", B, a, emb.encode_dense([a[0].text]))
-    [hit] = store.search(emb.encode_dense(["x"])[0], k=10)
-    assert hit.sha256 == B
+    store.replace_file("lec", "L/01.pdf", A, a + b, emb.encode([c.text for c in a + b]))
+    assert events == [
+        ("delete", []),
+        ("write", 1, "round-robin gives a fixed time quantum"),
+        ("write", 2, "deadlock needs circular wait"),
+    ]
+    assert store.chunks([]) == {}
+    resolved = store.chunks([1, 2, 1])
+    assert resolved[2][0] == "lec"
+    assert resolved[2][1] == "L/01.pdf"
+    assert (resolved[2][2].page, resolved[2][2].sha256) == (3, A)
+    assert store.conn.execute("SELECT COUNT(*) FROM rec_marks").fetchone()[0] == 2
+
+    events.clear()
+    store.replace_file("lec", "L/01.pdf", B, a, emb.encode([a[0].text]))
+    assert events == [
+        ("delete", [1, 2]),
+        ("write", 1, "round-robin gives a fixed time quantum"),
+    ]
     assert [(f.relative_path, f.sha256) for f in store.indexed()] == [("L/01.pdf", B)]
+    assert store.conn.execute("SELECT COUNT(*) FROM rec_marks").fetchone()[0] == 1
     store.close()
 
 
@@ -32,16 +76,17 @@ def test_index_db_is_wal_versioned_and_names_its_model(tmp_path):
     IndexStore(tmp_path / "index.db").close()
     with sqlite3.connect(tmp_path / "index.db") as c:
         assert c.execute("pragma journal_mode").fetchone()[0] == "wal"
-        assert c.execute("pragma user_version").fetchone()[0] == 3
+        assert c.execute("pragma user_version").fetchone()[0] == SCHEMA_VERSION
     assert json.loads((tmp_path / "manifest.json").read_text())["hf_revision"]
 
 
 def test_a_newer_index_db_is_refused_by_name(tmp_path):
     IndexStore(tmp_path / "index.db").close()
+    newer = SCHEMA_VERSION + 1
     with sqlite3.connect(tmp_path / "index.db") as c:
-        c.execute("pragma user_version = 4")
+        c.execute(f"pragma user_version = {newer}")
     with pytest.raises(
-        RuntimeError, match=r"index\.db was written by a newer Groundly \(schema 4\)"
+        RuntimeError, match=rf"index\.db was written by a newer Groundly \(schema {newer}\)"
     ):
         IndexStore(tmp_path / "index.db")
 
@@ -49,10 +94,10 @@ def test_a_newer_index_db_is_refused_by_name(tmp_path):
 def test_an_index_from_an_earlier_schema_is_outdated_and_rebuilt_on_write(tmp_path):
     emb = HashEmbedder()
     store = IndexStore(tmp_path / "index.db")
-    store.replace_file("a", "x.md", A, _chunks("alpha"), emb.encode_dense(["alpha"]))
+    store.replace_file("a", "x.md", A, _chunks("alpha"), emb.encode(["alpha"]))
     store.close()
     with sqlite3.connect(tmp_path / "index.db") as c:
-        c.execute("pragma user_version = 2")
+        c.execute(f"pragma user_version = {SCHEMA_VERSION - 1}")
     with pytest.raises(IndexOutdated):
         IndexStore(tmp_path / "index.db", read_only=True)
     store = IndexStore(tmp_path / "index.db")
@@ -64,7 +109,7 @@ def test_an_index_from_an_earlier_schema_is_outdated_and_rebuilt_on_write(tmp_pa
 def test_an_index_built_by_another_embedding_model_is_outdated(tmp_path):
     emb = HashEmbedder()
     store = IndexStore(tmp_path / "index.db")
-    store.replace_file("a", "x.md", A, _chunks("alpha"), emb.encode_dense(["alpha"]))
+    store.replace_file("a", "x.md", A, _chunks("alpha"), emb.encode(["alpha"]))
     store.close()
     manifest = tmp_path / "manifest.json"
     manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "hf_revision": "other"}))
@@ -86,7 +131,144 @@ def test_two_sources_with_the_same_path_keep_separate_chunks(tmp_path):
     emb = HashEmbedder()
     store = IndexStore(tmp_path / "index.db")
     for source, text in (("a", "alpha"), ("b", "beta")):
-        store.replace_file(source, "README.md", A, _chunks(text), emb.encode_dense([text]))
+        store.replace_file(source, "README.md", A, _chunks(text), emb.encode([text]))
     store.replace_file("a", "README.md", None, [], [])
-    assert {h.source for h in store.search(emb.encode_dense(["beta"])[0], 8)} == {"b"}
+    assert {h.source for h in search(store, emb, OverlapReranker(), "beta", 8)} == {"b"}
+    store.close()
+
+
+def test_page_chunks_returns_one_page_in_order_or_the_whole_file(tmp_path):
+    emb = HashEmbedder()
+    store = IndexStore(tmp_path / "index.db")
+    a_chunks = _chunks("p1a", "p1b", page=1) + _chunks("p2", page=2)
+    b_chunks = _chunks("other", page=1)
+    store.replace_file("s", "a.pdf", A, a_chunks, emb.encode([c.text for c in a_chunks]))
+    store.replace_file("s", "b.pdf", B, b_chunks, emb.encode([c.text for c in b_chunks]))
+
+    p1 = store.page_chunks("s", "a.pdf", 1)
+    assert [c.text for c in p1] == ["p1a", "p1b"]
+    assert all(c.page == 1 and c.sha256 == A for c in p1)
+
+    whole = store.page_chunks("s", "a.pdf", None)
+    assert [c.text for c in whole] == ["p1a", "p1b", "p2"]
+    assert [c.page for c in whole] == [1, 1, 2]
+    assert all(c.sha256 == A for c in whole)
+
+    assert store.page_chunks("s", "a.pdf", 3) == []
+    assert store.page_chunks("s", "a.pdf", 2**63) == []
+    assert store.page_chunks("s", "zz.pdf", 1) == []
+    assert store.page_chunks("other", "a.pdf", 1) == []
+    store.close()
+
+
+async def test_an_older_schema_index_is_refused_for_search_and_rebuilt_by_the_next_index(
+    tmp_path,
+):
+    note = tmp_path / "note.txt"
+    note.write_text("round robin quantum scheduling")
+    sha = hashlib.sha256(note.read_bytes()).hexdigest()
+    stub = [sys.executable, str(Path(__file__).parent / "stub_worker.py")]
+    app = create_app(
+        token="t",
+        home=tmp_path,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=stub,
+    )
+    body = {
+        "subject": "os",
+        "operation": "op-schema1",
+        "files": [{"source": "lec", "path": str(note), "relative_path": "note.txt", "sha256": sha}],
+    }
+    index_db = tmp_path / "subjects" / "os" / "representations" / "default" / "index.db"
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    ) as client:
+        r_idx = await client.post("/index", json=body)
+        assert r_idx.status_code == 200
+        assert (
+            await client.post("/search", json={"subject": "os", "query": "quantum"})
+        ).status_code == 200
+
+        with sqlite3.connect(index_db) as c:
+            c.execute(f"PRAGMA user_version = {SCHEMA_VERSION - 1}")
+
+        r_stale = await client.post("/search", json={"subject": "os", "query": "quantum"})
+        assert r_stale.status_code == 404
+        assert "outdated" in r_stale.json()["detail"]
+
+        r_rebuild = await client.post("/index", json={**body, "operation": "op-schema2"})
+        assert r_rebuild.status_code == 200
+        r_after = await client.post("/search", json={"subject": "os", "query": "quantum"})
+        assert r_after.status_code == 200
+        assert len(r_after.json()["hits"]) == 1
+
+    with sqlite3.connect(index_db) as c:
+        assert c.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+
+
+@pytest.mark.parametrize("key", ["kind", "id"])
+def test_a_different_representation_is_not_queried(tmp_path, key):
+    path = tmp_path / "index.db"
+    store = IndexStore(path)
+    store.replace_file("s", "a.md", A, _chunks("apple"), HashEmbedder().encode(["apple"]))
+    store.close()
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({**json.loads(manifest.read_text()), key: "other"}))
+    for read_only in (True, False):
+        with pytest.raises(RepresentationMismatch):
+            IndexStore(path, read_only=read_only)
+    assert json.loads(manifest.read_text())[key] == "other"
+
+
+def test_a_symlinked_manifest_is_never_used_or_overwritten(tmp_path):
+    other = tmp_path / "other.json"
+    other.write_text("unrelated")
+    (tmp_path / "manifest.json").symlink_to(other)
+    with pytest.raises(RepresentationMismatch, match="symlink"):
+        IndexStore(tmp_path / "index.db")
+    assert other.read_text() == "unrelated"
+    assert not (tmp_path / "index.db").exists()
+
+
+@pytest.mark.parametrize(
+    "filename", ["index.db", "index.db-wal", "index.db-shm", "index.db-journal"]
+)
+def test_a_symlinked_sqlite_file_is_refused(tmp_path, filename):
+    other = tmp_path / "other"
+    other.write_bytes(b"untouched")
+    (tmp_path / filename).symlink_to(other)
+    for read_only in (True, False):
+        with pytest.raises(RepresentationMismatch, match="symlink"):
+            IndexStore(tmp_path / "index.db", read_only=read_only)
+    assert other.read_bytes() == b"untouched"
+
+
+def test_an_unrecognized_manifest_is_not_replaced(tmp_path):
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("[]")
+    with pytest.raises(RepresentationMismatch):
+        IndexStore(tmp_path / "index.db")
+    assert manifest.read_text() == "[]"
+    assert not (tmp_path / "index.db").exists()
+
+
+def test_unreadable_manifest_cannot_trigger_rebuild(tmp_path, monkeypatch):
+    path = tmp_path / "index.db"
+    store = IndexStore(path)
+    store.replace_file("s", "a.md", A, _chunks("apple"), HashEmbedder().encode(["apple"]))
+    store.close()
+    with monkeypatch.context() as patch:
+
+        def unreadable(*args, **kwargs):
+            raise PermissionError
+
+        patch.setattr(Path, "read_text", unreadable)
+        with pytest.raises(RepresentationMismatch, match="cannot read"):
+            IndexStore(path)
+    store = IndexStore(path, read_only=True)
+    assert store.indexed()[0].sha256 == A
     store.close()

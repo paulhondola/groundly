@@ -1,17 +1,25 @@
 """The MCP host: tools dispatch the same messages the HTTP routes do."""
 
 from typing import Annotated, Any
+from urllib.parse import quote
 
 import fastmcp
 from dishka import AsyncContainer
 from fastmcp import FastMCP
-from fastmcp.exceptions import ToolError
-from groundly_contracts.api import SearchHit, SubjectList, SubjectOutline
+from fastmcp.exceptions import ResourceError, ToolError
+from groundly_contracts.api import PageChunk, PageResult, SearchHit, SubjectList, SubjectOutline
 from groundly_contracts.mcp import SERVER_INSTRUCTIONS
 from mediary import Mediator
 from pydantic import Field
 
-from groundly_server.modules.retrieval import IndexNotBuilt, RagFailed, RagUnavailable, Search
+from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
+from groundly_server.modules.retrieval import (
+    GetPage,
+    InvalidCitation,
+    Search,
+    UnknownMaterial,
+    citation_uri,
+)
 from groundly_server.modules.subjects import (
     InvalidSubjectName,
     ListSubjects,
@@ -24,6 +32,8 @@ from groundly_server.modules.subjects import (
 _DOMAIN_ERRORS = (
     InvalidSubjectName,
     SubjectNotFound,
+    InvalidCitation,
+    UnknownMaterial,
     IndexNotBuilt,
     SourcesFileInvalid,
     StoreTooNew,
@@ -38,13 +48,13 @@ def build_mcp(container: AsyncContainer) -> FastMCP:
     fastmcp.settings.telemetry_mode = "off"
     mcp = FastMCP("groundly", instructions=SERVER_INSTRUCTIONS)
 
-    async def send(message: object) -> Any:
+    async def send(message: object, error: type[Exception] = ToolError) -> Any:
         async with container() as request:
             mediator = await request.get(Mediator)
             try:
                 return await mediator.send(message)
             except _DOMAIN_ERRORS as exc:
-                raise ToolError(str(exc)) from exc
+                raise error(str(exc)) from exc
 
     @mcp.tool
     async def search(
@@ -75,5 +85,31 @@ def build_mcp(container: AsyncContainer) -> FastMCP:
         folders: the subject's sources as a tree of folders and files, each file with its page
         count, indexing outcome and availability."""
         return await send(Outline(subject))
+
+    @mcp.tool
+    async def get_page(uri: str) -> list[PageChunk]:
+        """Open what a search citation points to: pass a hit's `uri` verbatim to read every
+        chunk on that page, in order — use it when a hit needs its surrounding context. A uri
+        without `#page` returns the whole material; change N to read a neighbouring page; an
+        empty list means you are past the end. Verbatim indexed text only."""
+        result: PageResult = await send(GetPage(uri))
+        return result.chunks
+
+    @mcp.resource("groundly://{subject}/{source}/{path*}", mime_type="application/json")
+    async def document(subject: str, source: str, path: str) -> dict[str, list[dict[str, Any]]]:
+        """A material's verbatim chunks grouped by page — never raw file bytes, never
+        summaries. FastMCP drops a citation's `#page=N` before matching (a fragment is not
+        part of a resource's identity), so this is always the whole document; `get_page`
+        is the tool that opens one page."""
+        # FastMCP already percent-decodes template segments once; re-encode before parsing so
+        # literal `%` or `#` in filenames is never decoded twice or split as a fragment, and
+        # quote `/` in subject/source so an encoded slash cannot shift segments.
+        uri = citation_uri(quote(subject, safe=""), quote(source, safe=""), path, None)
+        result: PageResult = await send(GetPage(uri), error=ResourceError)
+        pages: dict[str, list[dict[str, Any]]] = {}
+        for chunk in result.chunks:
+            key = "unpaginated" if chunk.page is None else str(chunk.page)
+            pages.setdefault(key, []).append(chunk.model_dump())
+        return pages
 
     return mcp

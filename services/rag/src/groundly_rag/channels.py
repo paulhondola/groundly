@@ -1,0 +1,165 @@
+"""Retrieval channels: each channel owns its SQLite tables and searches them for one query."""
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+import sqlite_vec
+
+from groundly_rag.embedder import Encoded
+from groundly_rag.pins import EMBEDDING_DIM
+
+
+@dataclass(frozen=True)
+class EncodedQuery:
+    text: str
+    dense: Any
+    sparse: dict[int, float]
+
+
+class Channel(Protocol):
+    name: str
+    ddl: tuple[str, ...]
+
+    def write(
+        self, conn: sqlite3.Connection, chunk_id: int, text: str, encoded: Encoded
+    ) -> None: ...
+
+    def delete(self, conn: sqlite3.Connection, chunk_ids: list[int]) -> None: ...
+
+    def search(self, conn: sqlite3.Connection, query: EncodedQuery, k: int) -> list[int]: ...
+
+
+class DenseChannel:
+    """Exact KNN over bge-m3 dense vectors in sqlite-vec."""
+
+    name: str = "dense"
+    ddl: tuple[str, ...] = (
+        f"""CREATE VIRTUAL TABLE IF NOT EXISTS vectors USING vec0(
+            chunk_id INTEGER PRIMARY KEY,
+            embedding float[{EMBEDDING_DIM}] distance_metric=cosine)""",
+    )
+
+    def write(self, conn: sqlite3.Connection, chunk_id: int, text: str, encoded: Encoded) -> None:
+        dense, _sparse = encoded
+        conn.execute(
+            "INSERT INTO vectors(chunk_id, embedding) VALUES (?,?)",
+            (chunk_id, sqlite_vec.serialize_float32(dense)),
+        )
+
+    def delete(self, conn: sqlite3.Connection, chunk_ids: list[int]) -> None:
+        if not chunk_ids:
+            return
+        conn.executemany("DELETE FROM vectors WHERE chunk_id = ?", [(i,) for i in chunk_ids])
+
+    def search(self, conn: sqlite3.Connection, query: EncodedQuery, k: int) -> list[int]:
+        if k <= 0:
+            return []
+        rows = conn.execute(
+            "SELECT chunk_id FROM vectors WHERE embedding MATCH ? AND k = ? ORDER BY distance",
+            (sqlite_vec.serialize_float32(query.dense), k),
+        ).fetchall()
+        return [r[0] for r in rows]
+
+
+_SPARSE_VALUES_LIMIT = 450
+
+
+class SparseChannel:
+    """Learned-sparse inverted table over bge-m3 lexical weights."""
+
+    name: str = "sparse"
+    ddl: tuple[str, ...] = (
+        """CREATE TABLE IF NOT EXISTS sparse_terms (
+            token_id INTEGER NOT NULL,
+            chunk_id INTEGER NOT NULL,
+            weight REAL NOT NULL,
+            PRIMARY KEY (token_id, chunk_id)
+        ) WITHOUT ROWID""",
+        "CREATE INDEX IF NOT EXISTS idx_sparse_chunk ON sparse_terms(chunk_id)",
+    )
+
+    def write(self, conn: sqlite3.Connection, chunk_id: int, text: str, encoded: Encoded) -> None:
+        _dense, weights = encoded
+        if not weights:
+            return
+        conn.executemany(
+            "INSERT INTO sparse_terms (token_id, chunk_id, weight) VALUES (?, ?, ?)",
+            [(token_id, chunk_id, weight) for token_id, weight in weights.items()],
+        )
+
+    def delete(self, conn: sqlite3.Connection, chunk_ids: list[int]) -> None:
+        if not chunk_ids:
+            return
+        conn.executemany("DELETE FROM sparse_terms WHERE chunk_id = ?", [(i,) for i in chunk_ids])
+
+    def search(self, conn: sqlite3.Connection, query: EncodedQuery, k: int) -> list[int]:
+        weights = query.sparse
+        if k <= 0 or not weights:
+            return []
+        if len(weights) <= _SPARSE_VALUES_LIMIT:
+            values_sql = ",".join("(?,?)" for _ in weights)
+            params: list[object] = [item for pair in weights.items() for item in pair]
+            rows = conn.execute(
+                f"WITH qw(token_id, val) AS (VALUES {values_sql}) "
+                "SELECT st.chunk_id AS chunk_id, SUM(st.weight * qw.val) AS score "
+                "FROM sparse_terms st JOIN qw ON qw.token_id = st.token_id "
+                "GROUP BY st.chunk_id ORDER BY score DESC LIMIT ?",
+                (*params, k),
+            ).fetchall()
+        else:
+            query_json = json.dumps({str(token_id): w for token_id, w in weights.items()})
+            rows = conn.execute(
+                "SELECT st.chunk_id AS chunk_id, SUM(st.weight * qw.value) AS score "
+                "FROM sparse_terms st "
+                "JOIN json_each(?) AS qw ON CAST(qw.key AS INTEGER) = st.token_id "
+                "GROUP BY st.chunk_id ORDER BY score DESC LIMIT ?",
+                (query_json, k),
+            ).fetchall()
+        return [r[0] for r in rows]
+
+
+class Bm25Channel:
+    """FTS5 BM25 lexical channel synced to `chunks` by SQLite triggers."""
+
+    name: str = "bm25"
+    ddl: tuple[str, ...] = (
+        (
+            "CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts "
+            "USING fts5(text, content='chunks', content_rowid='id')"
+        ),
+        """CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN
+            INSERT INTO chunks_fts(rowid, text) VALUES (new.id, new.text);
+        END""",
+        """CREATE TRIGGER IF NOT EXISTS chunks_ad AFTER DELETE ON chunks BEGIN
+            INSERT INTO chunks_fts(chunks_fts, rowid, text) VALUES ('delete', old.id, old.text);
+        END""",
+        """CREATE TRIGGER IF NOT EXISTS chunks_au AFTER UPDATE ON chunks BEGIN
+            INSERT INTO chunks_fts(chunks_fts, rowid, text) VALUES ('delete', old.id, old.text);
+            INSERT INTO chunks_fts(rowid, text) VALUES (new.id, new.text);
+        END""",
+    )
+
+    def write(self, conn: sqlite3.Connection, chunk_id: int, text: str, encoded: Encoded) -> None:
+        pass
+
+    def delete(self, conn: sqlite3.Connection, chunk_ids: list[int]) -> None:
+        pass
+
+    def search(self, conn: sqlite3.Connection, query: EncodedQuery, k: int) -> list[int]:
+        # Each term is individually double-quoted before joining with OR so stray FTS5
+        # operators, quotes, or wildcards are matched as literals and never raise syntax errors.
+        # FTS5 treats a NUL as the end of the expression, even inside a quoted term.
+        terms = query.text.replace("\x00", " ").split()
+        if k <= 0 or not terms:
+            return []
+        match_expr = " OR ".join('"' + t.replace('"', '""') + '"' for t in terms)
+        rows = conn.execute(
+            "SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts) LIMIT ?",
+            (match_expr, k),
+        ).fetchall()
+        return [r[0] for r in rows]
+
+
+CHANNELS: tuple[Channel, ...] = (DenseChannel(), SparseChannel(), Bm25Channel())

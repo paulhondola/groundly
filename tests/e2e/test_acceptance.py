@@ -2,7 +2,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import signal
 import sqlite3
 import subprocess
@@ -16,14 +15,8 @@ from groundly_client import Client as GroundlyClient
 from groundly_contracts import runtime
 
 pytestmark = pytest.mark.slow
-CORPUS = "tests/fixtures/corpus"
 QUERY = "circular wait deadlock conditions"
 FINISHED = ("succeeded", "failed", "interrupted", "cancelled")
-
-
-@pytest.fixture(scope="module")
-def corpus(tmp_path_factory):
-    return shutil.copytree(CORPUS, tmp_path_factory.mktemp("copy") / "corpus")
 
 
 def snapshot(*folders):
@@ -72,8 +65,9 @@ async def test_1_index_links_the_tree_and_cites_the_source(started, corpus):
     indexed = groundly("index", "demo", str(corpus))
     assert indexed.returncode == 0, indexed.stdout + indexed.stderr
     assert "linked corpus" in indexed.stdout
-    out = groundly("search", "demo", QUERY).stdout
-    assert out.splitlines()[0].startswith(
+    searched = groundly("search", "demo", QUERY)
+    assert searched.returncode == 0, searched.stdout + searched.stderr
+    assert searched.stdout.splitlines()[0].startswith(
         "1. groundly://demo/corpus/Lectures/01-processes.pdf#page=3"
     )
     outline = await relay_outline(env)
@@ -85,18 +79,23 @@ async def test_1_index_links_the_tree_and_cites_the_source(started, corpus):
 
 def test_2_a_second_readme_gets_its_own_uri(started, notes):
     _home, _env, groundly = started
-    assert groundly("index", "demo", str(notes)).returncode == 0
-    first = groundly("search", "demo", "Write a minimal shell that forks a child").stdout
-    second = groundly("search", "demo", "Pomegranate orchard irrigation schedule").stdout
-    assert "groundly://demo/corpus/Labs/README.md" in first
-    assert second.splitlines()[0].startswith("1. groundly://demo/notes/README.md")
+    indexed = groundly("index", "demo", str(notes))
+    assert indexed.returncode == 0, indexed.stdout + indexed.stderr
+    first = groundly("search", "demo", "Write a minimal shell that forks a child")
+    assert first.returncode == 0, first.stdout + first.stderr
+    second = groundly("search", "demo", "Pomegranate orchard irrigation schedule")
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert "groundly://demo/corpus/Labs/README.md" in first.stdout
+    assert second.stdout.splitlines()[0].startswith("1. groundly://demo/notes/README.md")
 
 
 def test_3_editing_one_file_reprocesses_only_it(started, corpus):
     _home, _env, groundly = started
     with (corpus / "Labs/README.md").open("a") as f:
         f.write("\nAlso handle the exit status of the child.\n")
-    out = groundly("index", "demo").stdout
+    reindexed = groundly("index", "demo")
+    assert reindexed.returncode == 0, reindexed.stdout + reindexed.stderr
+    out = reindexed.stdout
     indexed = [line for line in out.splitlines() if line.startswith("indexed")]
     assert len(indexed) == 1
     assert indexed[0].startswith("indexed  corpus/Labs/README.md")
@@ -107,9 +106,12 @@ def test_3_editing_one_file_reprocesses_only_it(started, corpus):
 def test_4_a_deleted_file_is_unavailable_but_searchable(started, corpus):
     _home, _env, groundly = started
     (corpus / "Lectures/01-processes.pdf").unlink()
-    out = groundly("index", "demo").stdout
-    assert "missing  corpus/Lectures/01-processes.pdf" in out
-    hit = groundly("search", "demo", QUERY).stdout.splitlines()[0]
+    reindexed = groundly("index", "demo")
+    assert reindexed.returncode == 0, reindexed.stdout + reindexed.stderr
+    assert "missing  corpus/Lectures/01-processes.pdf" in reindexed.stdout
+    searched = groundly("search", "demo", QUERY)
+    assert searched.returncode == 0, searched.stdout + searched.stderr
+    hit = searched.stdout.splitlines()[0]
     assert "groundly://demo/corpus/Lectures/01-processes.pdf#page=3" in hit
     assert hit.endswith("[unavailable]")
 
@@ -188,14 +190,18 @@ def test_6_remove_leaves_the_folders_identical(started, corpus, notes):
     removed = groundly("remove", "demo", "-y")
     assert removed.returncode == 0, removed.stdout + removed.stderr
     assert snapshot(*folders) == before
-    listed = groundly("subjects").stdout.splitlines()
+    subjects = groundly("subjects")
+    assert subjects.returncode == 0, subjects.stdout + subjects.stderr
+    listed = subjects.stdout.splitlines()
     assert not any(line.split()[0] == "demo" for line in listed if line.strip()), listed
 
 
 def test_7_one_trace_spans_core_and_rag(started):
     home, _env, groundly = started
-    groundly("stop")
-    groundly("start")  # stopping flushes both processes' span batches
+    stopped = groundly("stop")
+    assert stopped.returncode == 0, stopped.stdout + stopped.stderr
+    restarted = groundly("start")  # stopping flushes both processes' span batches
+    assert restarted.returncode == 0, restarted.stdout + restarted.stderr
     rows = (
         sqlite3.connect(home / "traces.db")
         .execute("select trace_id, service, name from spans")
@@ -211,3 +217,72 @@ def test_7_one_trace_spans_core_and_rag(started):
     }
     assert any(wanted <= spans for spans in by_trace.values())
     assert "circular wait" not in json.dumps(rows)
+
+
+MEMORY_QUERY = "page fault not resident"
+
+
+async def test_8_get_page_opens_the_cited_page_through_the_relay(started, corpus):
+    _home, env, groundly = started
+    indexed = groundly("index", "demo", str(corpus))
+    assert indexed.returncode == 0, indexed.stdout + indexed.stderr
+    transport = StdioTransport(command="groundly", args=["mcp"], env=env)
+    async with Client(transport) as relay:
+        hits = (
+            await relay.call_tool("search", {"subject": "demo", "query": MEMORY_QUERY})
+        ).structured_content["result"]
+        assert hits
+        hit = hits[0]
+        assert hit["uri"] == "groundly://demo/corpus/Lectures/02-memory.pdf#page=1"
+        page = (await relay.call_tool("get_page", {"uri": hit["uri"]})).structured_content["result"]
+        assert hit["text"] in [c["text"] for c in page]
+        assert all(c["page"] == hit["page"] for c in page)
+        past_end = (
+            await relay.call_tool(
+                "get_page",
+                {"uri": "groundly://demo/corpus/Lectures/02-memory.pdf#page=99"},
+            )
+        ).structured_content["result"]
+        assert past_end == []
+
+
+def test_9_search_explain_shows_three_channels_and_the_rerank(started, corpus):
+    _home, _env, groundly = started
+    explained = groundly("search", "demo", MEMORY_QUERY, "--explain")
+    assert explained.returncode == 0, explained.stdout + explained.stderr
+    assert any(
+        re.search(
+            r"dense #\d+\s+sparse #\d+\s+bm25 #\d+\s+rrf \d\.\d{4} \(#\d+\)\s+rerank -?\d+\.\d{2}",
+            line,
+        )
+        for line in explained.stdout.splitlines()
+    ), explained.stdout
+
+    unreranked = groundly("search", "demo", MEMORY_QUERY, "--no-rerank", "--explain")
+    assert unreranked.returncode == 0, unreranked.stdout + unreranked.stderr
+    assert any(
+        re.search(r"dense #\d+\s+sparse #\d+\s+bm25 #\d+\s+rrf \d\.\d{4} \(#\d+\)", line)
+        for line in unreranked.stdout.splitlines()
+    ), unreranked.stdout
+    assert "rerank" not in unreranked.stdout
+
+
+def test_10_the_material_route_serves_the_cited_pdf(started, corpus):
+    home, _env, _groundly = started
+    port = json.loads((home / "start.json").read_text())["port"]
+    url = f"http://127.0.0.1:{port}"
+    search = httpx.get(f"{url}/api/subjects/demo/search", params={"q": MEMORY_QUERY})
+    assert search.status_code == 200, search.text
+    hit = search.json()["hits"][0]
+    assert (hit["source"], hit["relative_path"], hit["page"]) == (
+        "corpus",
+        "Lectures/02-memory.pdf",
+        1,
+    )
+    material = httpx.get(f"{url}/s/demo/materials/{hit['source']}/{hit['relative_path']}")
+    assert material.status_code == 200
+    assert material.headers["content-type"] == "application/pdf"
+    assert material.headers["content-disposition"] == "inline"
+    assert material.headers["x-content-type-options"] == "nosniff"
+    assert material.content == (corpus / hit["relative_path"]).read_bytes()
+    assert httpx.get(f"{url}/s/demo/materials/corpus/Lectures/missing.pdf").status_code == 404

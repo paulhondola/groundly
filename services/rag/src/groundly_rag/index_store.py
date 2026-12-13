@@ -1,20 +1,24 @@
-"""index.db: one representation's chunks and dense vectors (sqlite-vec), and the revision each
-file's chunks come from. Owned only by the RAG service; Core never opens it."""
+"""index.db: one representation's chunks, channel tables, and the revision each file's chunks
+come from. Owned only by the RAG service; Core never opens it."""
 
 import json
 import sqlite3
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import sqlite_vec
-from groundly_contracts.rag import RagHit, RagIndexedFile
+from groundly_contracts.rag import RagChunk, RagIndexedFile
 
+from groundly_rag.channels import CHANNELS, Channel
+from groundly_rag.embedder import Encoded
 from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
 
 # 2: chunks keyed by (source, relative_path). 3: files, each file's indexed revision.
-SCHEMA_VERSION = 3
+# 4: sparse_terms channel table. 5: chunks_fts FTS5 virtual table and triggers.
+SCHEMA_VERSION = 5
 
 # What a query needs to match: an index built with other values must be rebuilt.
 _IDENTITY = {"embedding_model": EMBEDDING_MODEL, "hf_revision": HF_REVISION, "dim": EMBEDDING_DIM}
@@ -22,6 +26,10 @@ _IDENTITY = {"embedding_model": EMBEDDING_MODEL, "hf_revision": HF_REVISION, "di
 
 class IndexTooNew(RuntimeError):
     """index.db was written by a newer Groundly."""
+
+
+class RepresentationMismatch(RuntimeError):
+    """The directory is owned by a different representation. Never rebuild over it."""
 
 
 class IndexMissing(LookupError):
@@ -48,27 +56,47 @@ _DDL = (
         text TEXT NOT NULL,
         token_count INTEGER NOT NULL)""",
     "CREATE INDEX IF NOT EXISTS chunks_source_path ON chunks(source, relative_path)",
-    f"""CREATE VIRTUAL TABLE IF NOT EXISTS vectors USING vec0(
-        chunk_id INTEGER PRIMARY KEY,
-        embedding float[{EMBEDDING_DIM}] distance_metric=cosine)""",
 )
 
 
 def _matches_identity(manifest: Path) -> bool:
     try:
         recorded = json.loads(manifest.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return False
-    return isinstance(recorded, dict) and all(recorded.get(k) == v for k, v in _IDENTITY.items())
+    except (OSError, ValueError) as exc:
+        raise RepresentationMismatch("cannot read the representation manifest") from exc
+    if (
+        not isinstance(recorded, dict)
+        or recorded.get("id") != manifest.parent.name
+        or recorded.get("kind") != "classic-rag"
+    ):
+        raise RepresentationMismatch(
+            f"the manifest does not identify the classic-rag representation {manifest.parent.name}"
+        )
+    return all(recorded.get(k) == v for k, v in _IDENTITY.items())
 
 
 class IndexStore:
-    def __init__(self, path: Path, *, read_only: bool = False) -> None:
+    def __init__(
+        self,
+        path: Path,
+        *,
+        read_only: bool = False,
+        channels: tuple[Channel, ...] = CHANNELS,
+    ) -> None:
         """`read_only` creates nothing, not even a folder: a missing or empty index.db raises
         IndexMissing, so a search racing a drop never brings the index back, and an outdated one
         raises IndexOutdated. A writable open rebuilds an outdated index from empty: it is
         derived data, and the run that opened it is the one that fills it again."""
+        self._channels = channels
         manifest = path.parent / "manifest.json"
+        # SQLite may open its own sibling files even for read-only access.
+        sidecars = [Path(f"{path}{suffix}") for suffix in ("-wal", "-shm", "-journal")]
+        for entry in (path.parent, manifest, path, *sidecars):
+            if entry.is_symlink():
+                raise RepresentationMismatch(f"the representation entry {entry.name} is a symlink")
+        compatible = _matches_identity(manifest)
         if read_only:
             try:
                 conn = sqlite3.connect(
@@ -80,7 +108,7 @@ class IndexStore:
             if version == 0:
                 conn.close()
                 raise IndexMissing(str(path))
-            if version < SCHEMA_VERSION or not _matches_identity(manifest):
+            if version < SCHEMA_VERSION or not compatible:
                 conn.close()
                 raise IndexOutdated(
                     f"{path.parent.name} was built by an earlier Groundly or another embedding "
@@ -91,9 +119,9 @@ class IndexStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         conn = self._connect(path)
         version = self._version(conn, path)
-        if version and (version < SCHEMA_VERSION or not _matches_identity(manifest)):
+        if version and (version < SCHEMA_VERSION or not compatible):
             conn.close()
-            for stale in (path, Path(f"{path}-wal"), Path(f"{path}-shm"), manifest):
+            for stale in (path, *sidecars, manifest):
                 stale.unlink(missing_ok=True)
             conn = self._connect(path)
             version = self._version(conn, path)
@@ -101,11 +129,29 @@ class IndexStore:
             with conn:
                 for ddl in _DDL:
                     conn.execute(ddl)
+                for channel in channels:
+                    for ddl in channel.ddl:
+                        conn.execute(ddl)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        self._conn = conn
-        if not manifest.exists():
             identity = {"id": path.parent.name, "kind": "classic-rag", **_IDENTITY}
-            manifest.write_text(json.dumps(identity, indent=2) + "\n")
+            # Publish the complete identity at once, including when rebuilding a lost database.
+            try:
+                with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+                    pending = Path(tmp) / manifest.name
+                    pending.write_text(json.dumps(identity, indent=2) + "\n", encoding="utf-8")
+                    pending.replace(manifest)
+            except BaseException:
+                conn.close()
+                raise
+        self._conn = conn
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        return self._conn
+
+    @property
+    def channels(self) -> tuple[Channel, ...]:
+        return self._channels
 
     @staticmethod
     def _connect(path: Path) -> sqlite3.Connection:
@@ -133,12 +179,12 @@ class IndexStore:
         relative_path: str,
         sha256: str | None,
         chunks: list[ChunkData],
-        vectors: Sequence[Any],
+        encoded: Sequence[Encoded],
     ) -> None:
-        """Swap one file's chunks and vectors for those of revision `sha256`, in a single
+        """Swap one file's chunks and channel entries for those of revision `sha256`, in a single
         transaction. `sha256` None removes the file: the index no longer holds any revision."""
-        if len(chunks) != len(vectors):
-            raise ValueError("one vector per chunk")
+        if len(chunks) != len(encoded):
+            raise ValueError("one encoded entry per chunk")
         if sha256 is None and chunks:
             raise ValueError("chunks need the revision they come from")
         key = (source, relative_path)
@@ -149,7 +195,8 @@ class IndexStore:
                     "SELECT id FROM chunks WHERE source = ? AND relative_path = ?", key
                 )
             ]
-            self._conn.executemany("DELETE FROM vectors WHERE chunk_id = ?", [(i,) for i in ids])
+            for channel in self._channels:
+                channel.delete(self._conn, ids)
             self._conn.execute("DELETE FROM chunks WHERE source = ? AND relative_path = ?", key)
             if sha256 is None:
                 self._conn.execute("DELETE FROM files WHERE source = ? AND relative_path = ?", key)
@@ -159,16 +206,15 @@ class IndexStore:
                 "ON CONFLICT(source, relative_path) DO UPDATE SET sha256 = excluded.sha256",
                 (*key, sha256),
             )
-            for chunk, vec in zip(chunks, vectors, strict=True):
+            for chunk, enc in zip(chunks, encoded, strict=True):
                 cur = self._conn.execute(
                     "INSERT INTO chunks(source, relative_path, page, heading_path, text, token_count) "
                     "VALUES (?,?,?,?,?,?)",
                     (*key, chunk.page, chunk.heading_path, chunk.text, chunk.token_count),
                 )
-                self._conn.execute(
-                    "INSERT INTO vectors(chunk_id, embedding) VALUES (?,?)",
-                    (cur.lastrowid, sqlite_vec.serialize_float32(vec)),
-                )
+                assert cur.lastrowid is not None
+                for channel in self._channels:
+                    channel.write(self._conn, cur.lastrowid, chunk.text, enc)
 
     def indexed(self) -> list[RagIndexedFile]:
         rows = self._conn.execute(
@@ -176,23 +222,40 @@ class IndexStore:
         ).fetchall()
         return [RagIndexedFile(source=s, relative_path=p, sha256=h) for s, p, h in rows]
 
-    def search(self, vector: list[float], k: int) -> list[RagHit]:
+    def chunks(self, ids: list[int]) -> dict[int, tuple[str, str, RagChunk]]:
+        """Resolve chunk ids to `(source, relative_path, RagChunk)`."""
+        unique_ids = list(dict.fromkeys(ids))
+        if not unique_ids:
+            return {}
+        placeholders = ",".join("?" for _ in unique_ids)
         rows = self._conn.execute(
-            """SELECT c.source, c.relative_path, f.sha256, c.page, c.heading_path, c.text,
-                      v.distance
-               FROM (SELECT chunk_id, distance FROM vectors
-                     WHERE embedding MATCH ? AND k = ?) v
-               JOIN chunks c ON c.id = v.chunk_id
-               JOIN files f ON f.source = c.source AND f.relative_path = c.relative_path
-               ORDER BY v.distance""",
-            (sqlite_vec.serialize_float32(vector), k),
+            f"""SELECT c.id, c.source, c.relative_path, c.page, c.heading_path, c.text, f.sha256
+                FROM chunks c
+                JOIN files f ON f.source = c.source AND f.relative_path = c.relative_path
+                WHERE c.id IN ({placeholders})""",
+            unique_ids,
         ).fetchall()
-        return [
-            RagHit(
-                source=s, relative_path=p, sha256=h, page=pg, heading_path=hp, text=t, score=1.0 - d
-            )
-            for s, p, h, pg, hp, t, d in rows
-        ]
+        return {
+            cid: (s, p, RagChunk(page=pg, heading_path=hp, text=t, sha256=h))
+            for cid, s, p, pg, hp, t, h in rows
+        }
+
+    def page_chunks(self, source: str, relative_path: str, page: int | None) -> list[RagChunk]:
+        """Return chunks for one page (or the whole file when `page` is None), ordered by page
+        then chunk id."""
+        if page is not None and page > 2**63 - 1:
+            return []  # Past every page SQLite can store or bind as an INTEGER.
+        sql = """SELECT c.page, c.heading_path, c.text, f.sha256
+                 FROM chunks c
+                 JOIN files f ON f.source = c.source AND f.relative_path = c.relative_path
+                 WHERE c.source = ? AND c.relative_path = ?"""
+        params: tuple[Any, ...] = (source, relative_path)
+        if page is not None:
+            sql += " AND c.page = ?"
+            params = (source, relative_path, page)
+        sql += " ORDER BY c.page, c.id"
+        rows = self._conn.execute(sql, params).fetchall()
+        return [RagChunk(page=pg, heading_path=hp, text=t, sha256=h) for pg, hp, t, h in rows]
 
     def close(self) -> None:
         self._conn.close()

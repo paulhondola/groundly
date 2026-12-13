@@ -1,5 +1,6 @@
 import pytest
-from groundly_contracts.rag import RagHit, RagSearchRequest
+from groundly_contracts.api import HitExplain, SearchHit, SearchResult
+from groundly_contracts.rag import RagHit, RagHitExplain, RagSearchRequest
 from pydantic import ValidationError
 
 
@@ -23,11 +24,17 @@ def test_rag_dtos_refuse_unknown_fields_and_out_of_range_k():
     "bad",
     [
         {"source": ""},
+        {"source": "not/a/source"},
+        {"relative_path": "dir//file"},
+        {"relative_path": "dir/./file"},
+        {"relative_path": "dir/\x00file"},
         {"relative_path": ""},
         {"relative_path": "/etc/passwd"},
         {"relative_path": "a/../../b.pdf"},
         {"sha256": "not-a-digest"},
         {"page": 0},
+        {"page": True},
+        {"page": "1"},
         {"text": ""},
         {"score": float("nan")},
         {"score": float("inf")},
@@ -61,3 +68,32 @@ def test_a_backslash_is_an_ordinary_character_in_a_relative_path():
     assert RagHit(**hit, relative_path="notes\\week1.md", score=0.5).relative_path == (
         "notes\\week1.md"
     )
+
+
+def test_explain_dtos_validate_bounds_and_extra_fields():
+    exp = RagHitExplain(channels={"dense": 1, "sparse": None}, fused_score=0.016, fused_rank=1)
+    assert exp.rerank_score is None
+    with pytest.raises(ValidationError):
+        RagHitExplain(channels={"dense": 1}, fused_score=0.016, fused_rank=0)
+    with pytest.raises(ValidationError):
+        RagHitExplain(channels={"dense": 1}, fused_score=float("nan"), fused_rank=1)
+    with pytest.raises(ValidationError):
+        RagHitExplain(channels={"dense": 1}, fused_score=0.016, fused_rank=1, extra=1)
+
+    pub = HitExplain(channels={"dense": 1}, fused_score=0.016, fused_rank=1, rerank_score=0.9)
+    hit = SearchHit(
+        uri="groundly://s/src/a.pdf#page=1",
+        source="src",
+        relative_path="a.pdf",
+        page=1,
+        heading_path=None,
+        text="t",
+        score=0.9,
+        available=True,
+        stale=False,
+    )
+    res = SearchResult(subject="s", query="q", hits=[hit], explain=[pub])
+    assert res.explain == [pub]
+    assert RagSearchRequest(subject="s", query="q").explain is False
+    assert RagSearchRequest(subject="s", query="q").rerank is True
+    assert RagSearchRequest(subject="s", query="q", rerank=False).rerank is False

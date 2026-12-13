@@ -40,19 +40,23 @@
   <ul class="flex flex-col gap-2">
     {#each subjects.data.subjects as s (s.name)}
       <li class="flex items-center gap-2">
-        <button
-          type="button"
-          class="flex-1 rounded-md border p-3 text-left hover:bg-accent"
-          onclick={() => onpick(s.name)}
-        >
-          <span class="font-medium">{s.name}</span>
+        <div class="min-w-0 flex-1 rounded-md border p-3">
+          <a
+            href={`/s/${encodeURIComponent(s.name)}`}
+            class="font-medium underline underline-offset-4 hover:opacity-75"
+          >{s.name}</a>
           {#if s.title}<span class="text-muted-foreground"> · {s.title}</span>{/if}
           <span class="text-xs text-muted-foreground"> · {s.materials} materials</span>
           {#each s.sources.filter((x) => !x.available) as src (src.name)}
             <span class="block text-xs text-destructive">source unavailable: {src.name}</span>
           {/each}
-        </button>
-        <Button variant="outline" onclick={() => reindex(s.name)}>Re-index</Button>
+        </div>
+        <Button variant="outline" onclick={() => onpick(s.name)} aria-label={`Select ${s.name}`}>
+          Select
+        </Button>
+        <Button variant="outline" onclick={() => reindex(s.name)} aria-label={`Re-index ${s.name}`}>
+          Re-index
+        </Button>
       </li>
     {/each}
     {#each subjects.data.broken as b (b.name)}

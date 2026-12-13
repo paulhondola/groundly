@@ -4,6 +4,22 @@ from typing import Protocol
 
 from groundly_contracts.rag import RagFileOutcome, RagIndexDone, RagIndexedFile, RagIndexRequest
 
+from groundly_server.modules.subjects import Material, Source
+
+
+class SourceCatalog(Protocol):
+    def exists(self, subject: str) -> bool: ...
+
+    def sources(self, subject: str) -> list[Source]: ...
+
+    async def materials(self, subject: str) -> list[Material]: ...
+
+    async def save(self, subject: str, materials: list[Material]) -> None: ...
+
+    async def set_available(
+        self, subject: str, keys: list[tuple[str, str]], available: bool
+    ) -> None: ...
+
 
 class RagIndexer(Protocol):
     def index(

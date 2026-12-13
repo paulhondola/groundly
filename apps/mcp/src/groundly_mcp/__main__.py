@@ -6,8 +6,8 @@ from groundly_contracts.runtime import read_start
 
 from groundly_mcp import build_relay
 
-# MCP's own defaults: a response stream may stay open for minutes.
-_TIMEOUT = httpx2.Timeout(30, read=300)
+# MCP's own defaults: a response stream or cold-model search may stay open for minutes.
+_TIMEOUT = httpx2.Timeout(30, read=600)
 
 
 def loopback_client(

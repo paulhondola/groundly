@@ -11,6 +11,7 @@ from pathlib import Path
 from groundly_contracts.api import FileOutcome
 from mediary.cqrs import Command, Query, command, query
 
+from groundly_server.infra.workers import RagFailed, RagUnavailable
 from groundly_server.modules.indexing import UnknownSource
 from groundly_server.modules.jobs.domain import (
     CORE_EXITED,
@@ -22,8 +23,7 @@ from groundly_server.modules.jobs.domain import (
     RetryRefused,
     merge_sources,
 )
-from groundly_server.modules.jobs.ports import IndexExecutor, JobStore
-from groundly_server.modules.retrieval import RagFailed, RagUnavailable
+from groundly_server.modules.jobs.ports import IndexExecutor, JobStore, SubjectGate
 from groundly_server.modules.subjects import (
     InvalidSourceName,
     InvalidSubjectName,
@@ -33,8 +33,6 @@ from groundly_server.modules.subjects import (
     SubjectName,
     SubjectNotFound,
 )
-from groundly_server.modules.subjects.application import link_source
-from groundly_server.modules.subjects.ports import SubjectRegistry
 
 log = logging.getLogger(__name__)
 
@@ -308,9 +306,9 @@ class GetJob(Query[tuple[Job, list[FileOutcome]]]):
 
 
 class EnqueueIndexHandler:
-    def __init__(self, runner: JobRunner, registry: SubjectRegistry) -> None:
+    def __init__(self, runner: JobRunner, subjects: SubjectGate) -> None:
         self._runner = runner
-        self._registry = registry
+        self._subjects = subjects
 
     async def handle(self, cmd: EnqueueIndex) -> Enqueued:
         """Link and queue under the subject's admission, so a removal never lands between them.
@@ -319,11 +317,11 @@ class EnqueueIndexHandler:
         async with self._runner.admission(subject):
             if cmd.folder is not None:
                 link = await asyncio.to_thread(
-                    link_source, self._registry, subject, Path(cmd.folder), cmd.name
+                    self._subjects.link, subject, Path(cmd.folder), cmd.name
                 )
                 job = await self._runner.enqueue_index(subject, [link.source])
                 return Enqueued(job, link.source if link.created else None)
-            if await asyncio.to_thread(self._registry.manifest, subject) is None:
+            if not await asyncio.to_thread(self._subjects.exists, subject):
                 raise SubjectNotFound(subject)
             sources = None if cmd.sources is None else list(cmd.sources)
             return Enqueued(await self._runner.enqueue_index(subject, sources), None)
@@ -338,10 +336,10 @@ class CancelJobHandler:
 
 
 class RetryJobHandler:
-    def __init__(self, runner: JobRunner, store: JobStore, registry: SubjectRegistry) -> None:
+    def __init__(self, runner: JobRunner, store: JobStore, subjects: SubjectGate) -> None:
         self._runner = runner
         self._store = store
-        self._registry = registry
+        self._subjects = subjects
 
     async def handle(self, cmd: RetryJob) -> Job:
         """Refused for a subject that was removed since; admitted like any new job."""
@@ -349,7 +347,7 @@ class RetryJobHandler:
         if job is None:
             raise JobNotFound(cmd.job_id)
         async with self._runner.admission(job.subject):
-            if await asyncio.to_thread(self._registry.manifest, job.subject) is None:
+            if not await asyncio.to_thread(self._subjects.exists, job.subject):
                 raise SubjectNotFound(job.subject)
             return await self._runner.retry(cmd.job_id)
 

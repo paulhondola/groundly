@@ -1,7 +1,7 @@
 import asyncio
 
 import pytest
-from groundly_server.modules.retrieval import RagUnavailable
+from groundly_server.infra.workers import RagUnavailable
 from groundly_server.modules.subjects import (
     InvalidSubjectName,
     ListSubjects,

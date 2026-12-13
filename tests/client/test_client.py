@@ -2,7 +2,7 @@ import json
 
 import httpx
 import pytest
-from groundly_client import Client, GroundlyError, NotRunning
+from groundly_client import SEARCH_TIMEOUT, Client, GroundlyError, NotRunning
 from groundly_contracts.runtime import NOT_RUNNING
 
 
@@ -20,6 +20,27 @@ def test_a_slow_server_is_named_slow_not_missing():
     with pytest.raises(GroundlyError, match="did not answer within 60 s") as info:
         client.status()
     assert not isinstance(info.value, NotRunning)
+
+
+def test_search_uses_search_timeout_and_reports_timeout_as_slow_not_missing():
+    seen_timeouts: list[dict] = []
+
+    def timeout(request):
+        seen_timeouts.append(request.extensions["timeout"])
+        raise httpx.ReadTimeout("slow", request=request)
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(timeout))
+    with pytest.raises(GroundlyError, match=f"did not answer within {SEARCH_TIMEOUT} s") as info:
+        client.search("demo", "q")
+    assert not isinstance(info.value, NotRunning)
+    assert seen_timeouts == [
+        {
+            "connect": SEARCH_TIMEOUT,
+            "pool": SEARCH_TIMEOUT,
+            "read": SEARCH_TIMEOUT,
+            "write": SEARCH_TIMEOUT,
+        }
+    ]
 
 
 JOB = {
@@ -118,3 +139,60 @@ def test_a_title_the_server_would_refuse_is_named_before_sending(title, cause):
     client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
     with pytest.raises(GroundlyError, match=f"the title is {cause}"):
         client.title("os", title)
+
+
+def test_page_calls_the_page_route_with_uri_query():
+    sent = []
+    uri = "groundly://demo/corpus/Lectures/01%20intro.pdf#page=2"
+    chunk = {
+        "uri": uri,
+        "page": 2,
+        "heading_path": "1.1",
+        "text": "round robin",
+        "available": True,
+        "stale": False,
+    }
+
+    def answer(request):
+        sent.append((request.method, request.url.path, dict(request.url.params)))
+        return httpx.Response(200, json={"uri": uri, "chunks": [chunk]})
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
+    res = client.page(uri)
+    assert res.uri == uri and len(res.chunks) == 1 and res.chunks[0].text == "round robin"
+    assert sent == [("GET", "/api/page", {"uri": uri})]
+
+
+def test_search_sends_explain_only_when_requested():
+    sent = []
+
+    def answer(request):
+        sent.append((request.method, request.url.path, dict(request.url.params)))
+        explain = (
+            [
+                {
+                    "channels": {"dense": 1},
+                    "fused_score": 0.016,
+                    "fused_rank": 1,
+                    "rerank_score": None,
+                }
+            ]
+            if request.url.params.get("explain") == "true"
+            else None
+        )
+        return httpx.Response(
+            200, json={"subject": "demo", "query": "q", "hits": [], "explain": explain}
+        )
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
+    plain = client.search("demo", "q")
+    assert plain.explain is None
+    explained = client.search("demo", "q", k=3, explain=True)
+    assert explained.explain is not None and explained.explain[0].fused_rank == 1
+    no_rerank = client.search("demo", "q", k=4, rerank=False)
+    assert no_rerank.explain is None
+    assert sent == [
+        ("GET", "/api/subjects/demo/search", {"q": "q", "k": "8"}),
+        ("GET", "/api/subjects/demo/search", {"q": "q", "k": "3", "explain": "true"}),
+        ("GET", "/api/subjects/demo/search", {"q": "q", "k": "4", "rerank": "false"}),
+    ]

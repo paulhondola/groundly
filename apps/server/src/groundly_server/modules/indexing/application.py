@@ -16,6 +16,7 @@ from uuid import uuid4
 from groundly_contracts.api import FileOutcome, IndexResult
 from groundly_contracts.rag import RagFile, RagFileOutcome, RagIndexDone, RagIndexRequest
 
+from groundly_server.infra.workers import RagFailed
 from groundly_server.modules.indexing.domain import (
     DiskFile,
     FileClass,
@@ -25,10 +26,8 @@ from groundly_server.modules.indexing.domain import (
     UnknownSource,
     plan_source,
 )
-from groundly_server.modules.indexing.ports import RagIndexer
-from groundly_server.modules.retrieval import RagFailed
+from groundly_server.modules.indexing.ports import RagIndexer, SourceCatalog
 from groundly_server.modules.subjects import Material, Source, SubjectName, SubjectNotFound
-from groundly_server.modules.subjects.ports import SubjectRegistry, SubjectStore
 
 log = logging.getLogger(__name__)
 
@@ -205,9 +204,8 @@ OnOutcome = Callable[[FileOutcome], Awaitable[None]]
 
 
 class SourceIndexer:
-    def __init__(self, registry: SubjectRegistry, store: SubjectStore, rag: RagIndexer) -> None:
-        self._registry = registry
-        self._store = store
+    def __init__(self, catalog: SourceCatalog, rag: RagIndexer) -> None:
+        self._catalog = catalog
         self._rag = rag
 
     async def run(
@@ -222,14 +220,14 @@ class SourceIndexer:
         file recorded so far. Setting `cancel` asks the RAG service to stop after its current
         file; the stream is still read to its end."""
         subject = SubjectName.parse(subject)
-        if self._registry.manifest(subject) is None:
+        if not self._catalog.exists(subject):
             raise SubjectNotFound(subject)
-        linked = self._registry.sources(subject)
+        linked = self._catalog.sources(subject)
         by_name = {s.name: s for s in linked}
         for name in sources or []:
             if name not in by_name:
                 raise UnknownSource(subject, name, list(by_name))
-        rows = {(m.source, m.relative_path): m for m in await self._store.materials(subject)}
+        rows = {(m.source, m.relative_path): m for m in await self._catalog.materials(subject)}
         recorded: dict[str, dict[str, Recorded]] = {}
         for m in rows.values():
             recorded.setdefault(m.source, {})[m.relative_path] = Recorded(
@@ -282,13 +280,13 @@ class SourceIndexer:
                 status: Status = "unchanged" if f.cls is FileClass.UNCHANGED else "returned"
                 early.append(_outcome(*key, status, row.pages, row.chunks, row.error))
         if kept:
-            await self._store.save(subject, kept)
-        await self._store.set_available(subject, missing, False)
+            await self._catalog.save(subject, kept)
+        await self._catalog.set_available(subject, missing, False)
         for o in early:
             await report(o)
 
         async def commit(f: PlannedFile, o: RagFileOutcome) -> None:
-            await self._store.save(subject, [_material(f, o, now)])
+            await self._catalog.save(subject, [_material(f, o, now)])
             await report(FileOutcome(**o.model_dump(exclude={"sha256"})))
 
         stopped = False

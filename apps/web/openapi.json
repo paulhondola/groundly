@@ -102,6 +102,53 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HitExplain": {
+        "additionalProperties": false,
+        "description": "Per-hit ranking breakdown: 1-based channel ranks, RRF score and rank, and rerank score.",
+        "properties": {
+          "channels": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Channels",
+            "type": "object"
+          },
+          "fused_rank": {
+            "minimum": 1.0,
+            "title": "Fused Rank",
+            "type": "integer"
+          },
+          "fused_score": {
+            "title": "Fused Score",
+            "type": "number"
+          },
+          "rerank_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank Score"
+          }
+        },
+        "required": [
+          "channels",
+          "fused_score",
+          "fused_rank"
+        ],
+        "title": "HitExplain",
+        "type": "object"
+      },
       "IndexBody": {
         "additionalProperties": false,
         "description": "With a path, link that folder (if new) and index it; without, re-index every source.",
@@ -509,6 +556,81 @@
         "title": "OutlineNode",
         "type": "object"
       },
+      "PageChunk": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "heading_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading Path"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "uri": {
+            "title": "Uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uri",
+          "page",
+          "heading_path",
+          "text",
+          "available",
+          "stale"
+        ],
+        "title": "PageChunk",
+        "type": "object"
+      },
+      "PageResult": {
+        "additionalProperties": false,
+        "properties": {
+          "chunks": {
+            "items": {
+              "$ref": "#/components/schemas/PageChunk"
+            },
+            "title": "Chunks",
+            "type": "array"
+          },
+          "uri": {
+            "title": "Uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uri",
+          "chunks"
+        ],
+        "title": "PageResult",
+        "type": "object"
+      },
       "Removed": {
         "additionalProperties": false,
         "properties": {
@@ -595,6 +717,20 @@
       "SearchResult": {
         "additionalProperties": false,
         "properties": {
+          "explain": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/HitExplain"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explain"
+          },
           "hits": {
             "items": {
               "$ref": "#/components/schemas/SearchHit"
@@ -981,6 +1117,45 @@
         "summary": "Retry"
       }
     },
+    "/api/page": {
+      "get": {
+        "operationId": "page_api_page_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "uri",
+            "required": true,
+            "schema": {
+              "title": "Uri",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Page"
+      }
+    },
     "/api/status": {
       "get": {
         "operationId": "status_api_status_get",
@@ -1188,6 +1363,26 @@
               "minimum": 1,
               "title": "K",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "explain",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Explain",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "rerank",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Rerank",
+              "type": "boolean"
             }
           }
         ],

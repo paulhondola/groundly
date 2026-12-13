@@ -78,6 +78,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/page": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Page */
+    get: operations["page_api_page_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/status": {
     parameters: {
       query?: never;
@@ -247,6 +264,22 @@ export interface components {
       detail?: components["schemas"]["ValidationError"][];
     };
     /**
+     * HitExplain
+     * @description Per-hit ranking breakdown: 1-based channel ranks, RRF score and rank, and rerank score.
+     */
+    HitExplain: {
+      /** Channels */
+      channels: {
+        [key: string]: number | null;
+      };
+      /** Fused Rank */
+      fused_rank: number;
+      /** Fused Score */
+      fused_score: number;
+      /** Rerank Score */
+      rerank_score?: number | null;
+    };
+    /**
      * IndexBody
      * @description With a path, link that folder (if new) and index it; without, re-index every source.
      */
@@ -384,6 +417,28 @@ export interface components {
       /** Status */
       status?: string | null;
     };
+    /** PageChunk */
+    PageChunk: {
+      /** Available */
+      available: boolean;
+      /** Heading Path */
+      heading_path: string | null;
+      /** Page */
+      page: number | null;
+      /** Stale */
+      stale: boolean;
+      /** Text */
+      text: string;
+      /** Uri */
+      uri: string;
+    };
+    /** PageResult */
+    PageResult: {
+      /** Chunks */
+      chunks: components["schemas"]["PageChunk"][];
+      /** Uri */
+      uri: string;
+    };
     /** Removed */
     Removed: {
       /** Subject */
@@ -415,6 +470,8 @@ export interface components {
     };
     /** SearchResult */
     SearchResult: {
+      /** Explain */
+      explain?: components["schemas"]["HitExplain"][] | null;
       /** Hits */
       hits: components["schemas"]["SearchHit"][];
       /** Query */
@@ -617,6 +674,37 @@ export interface operations {
       };
     };
   };
+  page_api_page_get: {
+    parameters: {
+      query: {
+        uri: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PageResult"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   status_api_status_get: {
     parameters: {
       query?: never;
@@ -763,6 +851,8 @@ export interface operations {
       query: {
         q: string;
         k?: number;
+        explain?: boolean;
+        rerank?: boolean;
       };
       header?: never;
       path: {

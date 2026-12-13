@@ -22,7 +22,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 
 ## Observability, enforcement, tests
 
-- OTel spans per Mediary operation, propagated to workers, written to `traces.db`; no course text in spans.
+- OTel spans per Mediary operation, propagated to services, written to `traces.db` and pruned to 7 days; bounded attributes only, never course text, file names or paths.
 - Enforcement: import-linter layer contracts, pyrefly, ruff, isolated per-package installs, OpenAPI drift checks, web import rules with cycle detection.
 - Risk-based tests: mandatory behavioral tests for verification, evidence, authorization, transactions, import/export and worker isolation. pytest with SQLite files and stub embedders; no service containers.
 

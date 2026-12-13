@@ -55,6 +55,12 @@ def _offline() -> FastMCP:
         start it."""
         raise ToolError(NOT_RUNNING)
 
+    @mcp.tool
+    async def get_page(uri: str) -> list[dict]:
+        """Open what a search citation points to. Groundly isn't running, so this names how to
+        start it."""
+        raise ToolError(NOT_RUNNING)
+
     return mcp
 
 

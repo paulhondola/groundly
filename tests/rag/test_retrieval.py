@@ -1,0 +1,603 @@
+import pytest
+import sqlite_vec
+from groundly_rag.channels import (
+    CHANNELS,
+    Bm25Channel,
+    DenseChannel,
+    EncodedQuery,
+    SparseChannel,
+)
+from groundly_rag.embedder import HashEmbedder
+from groundly_rag.embedding.embeddings import ModelOutputError
+from groundly_rag.extraction.extract import ChunkData
+from groundly_rag.index_store import IndexStore
+from groundly_rag.pins import EMBEDDING_DIM
+from groundly_rag.reranker import OverlapReranker
+from groundly_rag.retrieval import CHANNEL_K, RERANK_POOL, RRF_K, rrf, search
+
+A, B = "a" * 64, "b" * 64
+
+
+def _chunks(*texts, page=1):
+    return [ChunkData(text=t, heading_path="1 Processes", page=page, token_count=5) for t in texts]
+
+
+def test_constants_match_v1():
+    assert (CHANNEL_K, RRF_K, RERANK_POOL) == (50, 60, 12)
+
+
+def test_rrf_fuses_multiple_rankings_by_reciprocal_rank():
+    fused = rrf([[1, 2, 3], [2, 1, 3]], k=60)
+    ids = [doc_id for doc_id, _ in fused]
+    assert ids[0] in (1, 2)  # 1 and 2 both appear at rank 0/1 across lists — tied for top
+    assert set(ids) == {1, 2, 3}
+    # exact score check for id 1: rank 0 in list A (1/61) + rank 1 in list B (1/62)
+    scores = dict(fused)
+    assert scores[1] == pytest.approx(1 / 61 + 1 / 62)
+    assert scores[3] == pytest.approx(1 / 63 + 1 / 63)
+
+
+def test_rrf_empty_rankings_returns_empty():
+    assert rrf([]) == []
+    assert rrf([[], []]) == []
+
+
+def test_rrf_single_ranking_preserves_order():
+    fused = rrf([[5, 1, 9]])
+    assert [doc_id for doc_id, _ in fused] == [5, 1, 9]
+
+
+def test_rrf_breaks_ties_by_cross_ranking_agreement():
+    """Equal RRF scores must not be resolved by argument order. Both list A's rank-0 and
+    list B's rank-0 score 1/61, and a stable `sorted` would hand rank 1 to whichever list
+    came first. Id 7 is found by both channels and must win."""
+    fused = rrf([[1, 7], [7, 2]], k=60)
+    ids = [doc_id for doc_id, _ in fused]
+    assert ids[0] == 7  # 1/61 + 1/62, strictly higher than either singleton
+    # 1 and 2 are exactly tied at 1/61 each; order must be deterministic, not positional
+    assert set(ids[1:]) == {1, 2}
+    assert rrf([[1, 7], [7, 2]], k=60) == rrf([[1, 7], [7, 2]], k=60)
+
+
+def test_rrf_tie_break_is_independent_of_argument_order():
+    """The same two rankings swapped must produce the same fused order — that is the
+    whole point of not letting `sorted`'s stability decide."""
+    a = rrf([[3], [4]], k=60)
+    b = rrf([[4], [3]], k=60)
+    assert a == b
+    assert a == [(3, pytest.approx(1 / 61)), (4, pytest.approx(1 / 61))]
+
+
+def test_dense_only_search_keeps_the_order_the_store_had(tmp_path):
+    emb = HashEmbedder()
+    store = IndexStore(tmp_path / "index.db", channels=(DenseChannel(),))
+    a = _chunks("round-robin gives a fixed time quantum", page=2)
+    b = _chunks("deadlock needs circular wait", page=3)
+    store.replace_file("lec", "L/01.pdf", A, a + b, emb.encode([c.text for c in a + b]))
+
+    q_dense, _ = emb.encode(["circular wait"])[0]
+    raw_ids = [
+        r[0]
+        for r in store.conn.execute(
+            "SELECT chunk_id FROM vectors WHERE embedding MATCH ? AND k = ? ORDER BY distance",
+            (sqlite_vec.serialize_float32(q_dense), 2),
+        ).fetchall()
+    ]
+    resolved = store.chunks(raw_ids)
+    expected = [(resolved[cid][0], resolved[cid][1], resolved[cid][2].text) for cid in raw_ids]
+
+    hits = search(store, emb, OverlapReranker(), "circular wait", k=2, rerank=False)
+    assert [(h.source, h.relative_path, h.text) for h in hits] == expected
+    assert (hits[0].source, hits[0].relative_path, hits[0].page) == ("lec", "L/01.pdf", 3)
+    assert hits[0].score == pytest.approx(1 / (RRF_K + 1))
+
+    store.replace_file("lec", "L/01.pdf", B, a, emb.encode([a[0].text]))
+    [hit] = search(store, emb, OverlapReranker(), "x", k=10, rerank=False)
+    assert hit.sha256 == B
+    store.close()
+
+
+class _StubChannel:
+    ddl: tuple[str, ...] = ()
+
+    def __init__(self, name: str, ranking: list[int]) -> None:
+        self.name = name
+        self._ranking = ranking
+
+    def write(self, conn, chunk_id, text, encoded) -> None:
+        pass
+
+    def delete(self, conn, chunk_ids) -> None:
+        pass
+
+    def search(self, conn, query, k) -> list[int]:
+        return list(self._ranking[:k])
+
+
+class _CountingEmbedder(HashEmbedder):
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def encode(self, texts: list[str]):
+        self.calls += 1
+        return super().encode(texts)
+
+
+def test_explain_reports_each_channel_rank_and_the_fused_rank(tmp_path):
+    emb = HashEmbedder()
+    channels = (_StubChannel("a", [1, 2, 3]), _StubChannel("b", [3, 1]))
+    store = IndexStore(tmp_path / "index.db", channels=channels)
+    chunks = _chunks("first chunk", "second chunk", "third chunk", page=1)
+    store.replace_file("lec", "L/01.pdf", A, chunks, emb.encode([c.text for c in chunks]))
+
+    counter = _CountingEmbedder()
+    hits = search(store, counter, OverlapReranker(), "query", k=10, explain=True, rerank=False)
+    assert counter.calls == 1
+    assert [h.text for h in hits] == ["first chunk", "third chunk", "second chunk"]
+
+    assert hits[0].score == pytest.approx(1 / 61 + 1 / 62)
+    assert hits[0].explain is not None
+    assert hits[0].explain.channels == {"a": 1, "b": 2}
+    assert hits[0].explain.fused_rank == 1
+    assert hits[0].explain.fused_score == pytest.approx(1 / 61 + 1 / 62)
+    assert hits[0].explain.rerank_score is None
+
+    assert hits[1].explain is not None
+    assert hits[1].explain.channels == {"a": 3, "b": 1}
+    assert hits[1].explain.fused_rank == 2
+    assert hits[1].explain.fused_score == pytest.approx(1 / 63 + 1 / 61)
+
+    assert hits[2].explain is not None
+    assert hits[2].explain.channels == {"a": 2, "b": None}
+    assert hits[2].explain.fused_rank == 3
+    assert hits[2].explain.fused_score == pytest.approx(1 / 62)
+    store.close()
+
+
+def test_explain_is_absent_unless_asked(tmp_path):
+    emb = HashEmbedder()
+    store = IndexStore(tmp_path / "index.db")
+    chunks = _chunks("deadlock needs circular wait", page=3)
+    store.replace_file("lec", "L/01.pdf", A, chunks, emb.encode([c.text for c in chunks]))
+
+    default_hits = search(store, emb, OverlapReranker(), "circular wait", k=5)
+    false_hits = search(store, emb, OverlapReranker(), "circular wait", k=5, explain=False)
+    assert default_hits and all(h.explain is None for h in default_hits)
+    assert false_hits and all(h.explain is None for h in false_hits)
+    store.close()
+
+
+def test_sparse_channel_ranks_by_weighted_overlap(tmp_path):
+    store = IndexStore(tmp_path / "index.db", channels=(SparseChannel(),))
+    zero_dense = [0.0] * EMBEDDING_DIM
+    chunks = _chunks("first", "second", "third", page=1)
+    encoded = [
+        (zero_dense, {1: 0.5}),
+        (zero_dense, {1: 0.1, 2: 0.9}),
+        (zero_dense, {3: 1.0}),
+    ]
+    store.replace_file("lec", "L/01.pdf", A, chunks, encoded)
+
+    eq = EncodedQuery(text="q", dense=zero_dense, sparse={1: 1.0, 2: 1.0})
+    assert SparseChannel().search(store.conn, eq, k=10) == [2, 1]
+    assert SparseChannel().search(store.conn, eq, k=1) == [2]
+    assert SparseChannel().search(store.conn, eq, k=0) == []
+    assert (
+        SparseChannel().search(
+            store.conn, EncodedQuery(text="empty", dense=zero_dense, sparse={}), k=10
+        )
+        == []
+    )
+
+    store.replace_file("lec", "L/01.pdf", B, chunks[:1], [(zero_dense, {1: 0.25})])
+    assert SparseChannel().search(store.conn, eq, k=10) == [1]
+    assert store.conn.execute("SELECT chunk_id, weight FROM sparse_terms").fetchall() == [(1, 0.25)]
+
+    store.replace_file("lec", "L/01.pdf", None, [], [])
+    assert store.conn.execute("SELECT COUNT(*) FROM sparse_terms").fetchone()[0] == 0
+    store.close()
+
+
+def _python_sparse_rank(
+    chunk_maps: dict[int, dict[int, float]], query_weights: dict[int, float], k: int
+) -> list[int]:
+    scored: list[tuple[float, int]] = []
+    for cid, cmap in chunk_maps.items():
+        score = sum(cmap.get(tid, 0.0) * qw for tid, qw in query_weights.items())
+        if score > 0.0:
+            scored.append((score, cid))
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [cid for _, cid in scored[:k]]
+
+
+def test_sparse_values_and_json_paths_rank_identically(tmp_path):
+    store = IndexStore(tmp_path / "index.db", channels=(SparseChannel(),))
+    zero_dense = [0.0] * EMBEDDING_DIM
+    chunk_specs = [
+        ("c1", {1: 0.8, 2: 0.2}),
+        ("c2", {451: 0.9, 10: 0.1}),
+        ("c3", {1: 0.3, 2: 0.4, 3: 0.5, 450: 0.6}),
+        ("c4", {200: 0.7, 300: 0.8, 451: 0.2}),
+        ("c5", {999: 1.0}),
+    ]
+    chunks = _chunks(*(text for text, _ in chunk_specs), page=1)
+    encoded = [(zero_dense, weights) for _, weights in chunk_specs]
+    store.replace_file("lec", "L/01.pdf", A, chunks, encoded)
+    chunk_maps = {cid: weights for cid, (_, weights) in enumerate(chunk_specs, start=1)}
+
+    small_query = {1: 1.0, 2: 2.0, 3: 0.5}
+    large_query = {tid: 0.01 + (tid % 7) * 0.13 for tid in range(1, 452)}
+    boundary_query = {tid: 0.01 + (tid % 5) * 0.11 for tid in range(1, 451)}
+
+    for query_weights in (small_query, boundary_query, large_query):
+        eq = EncodedQuery(text="q", dense=zero_dense, sparse=query_weights)
+        got = SparseChannel().search(store.conn, eq, k=10)
+        assert got == _python_sparse_rank(chunk_maps, query_weights, k=10)
+    store.close()
+
+
+def test_two_way_rrf_fuses_dense_and_sparse_channels(tmp_path):
+    def basis(idx: int) -> list[float]:
+        v = [0.0] * EMBEDDING_DIM
+        v[idx] = 1.0
+        return v
+
+    mapping = {
+        "dense-top": (basis(0), {10: 0.1}),
+        "both-mid": (basis(1), {10: 0.5}),
+        "sparse-top": (basis(2), {10: 1.0}),
+        "query": ([0.9, 0.4, 0.1] + [0.0] * (EMBEDDING_DIM - 3), {10: 1.0}),
+    }
+
+    class _StubEmbedder:
+        def encode(self, texts: list[str]):
+            return [mapping[t] for t in texts]
+
+    emb = _StubEmbedder()
+    store = IndexStore(tmp_path / "index.db", channels=(DenseChannel(), SparseChannel()))
+    chunks = _chunks("dense-top", "both-mid", "sparse-top", page=1)
+    store.replace_file("lec", "L/01.pdf", A, chunks, emb.encode([c.text for c in chunks]))
+
+    hits = search(store, emb, OverlapReranker(), "query", k=3, explain=True, rerank=False)
+    # Dense ranks: 1=dense-top, 2=both-mid, 3=sparse-top.
+    # Sparse ranks: 1=sparse-top, 2=both-mid, 3=dense-top.
+    # RRF(dense-top) = 1/61 + 1/63 == RRF(sparse-top) = 1/63 + 1/61 > RRF(both-mid) = 2/62.
+    by_text = {h.text: h for h in hits}
+    assert by_text["dense-top"].explain is not None
+    assert by_text["dense-top"].explain.channels == {"dense": 1, "sparse": 3}
+    assert by_text["both-mid"].explain is not None
+    assert by_text["both-mid"].explain.channels == {"dense": 2, "sparse": 2}
+    assert by_text["sparse-top"].explain is not None
+    assert by_text["sparse-top"].explain.channels == {"dense": 3, "sparse": 1}
+    assert by_text["dense-top"].score == pytest.approx(1 / 61 + 1 / 63)
+    assert by_text["both-mid"].score == pytest.approx(2 / 62)
+    assert [h.text for h in hits] == ["dense-top", "sparse-top", "both-mid"]
+    store.close()
+
+
+def test_bm25_finds_an_exact_term_the_vectors_miss(tmp_path):
+    flat_dense = [1.0] + [0.0] * (EMBEDDING_DIM - 1)
+
+    class _BlindEmbedder:
+        def encode(self, texts: list[str]):
+            return [(flat_dense, {}) for _ in texts]
+
+    emb = _BlindEmbedder()
+    store = IndexStore(tmp_path / "index.db")
+    chunks = _chunks(
+        "general overview of scheduling", "exact token pthread_mutex_timedlock semantics"
+    )
+    store.replace_file("lec", "L/01.pdf", A, chunks, emb.encode([c.text for c in chunks]))
+
+    eq = EncodedQuery(text="pthread_mutex_timedlock", dense=flat_dense, sparse={})
+    assert Bm25Channel().search(store.conn, eq, k=10) == [2]
+    assert Bm25Channel().search(store.conn, eq, k=0) == []
+
+    hits = search(
+        store, emb, OverlapReranker(), "pthread_mutex_timedlock", k=2, explain=True, rerank=False
+    )
+    assert hits[0].text == "exact token pthread_mutex_timedlock semantics"
+    assert hits[0].explain is not None
+    assert hits[0].explain.channels["bm25"] == 1
+    store.close()
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        '"',
+        'a"b',
+        "x*",
+        "NEAR(a b)",
+        "-deadlock",
+        "AND OR NOT",
+        "!!!",
+        "   ",
+        "deadlock\x00wait",
+        "\x00",
+    ],
+)
+def test_bm25_treats_query_syntax_as_literal_text(tmp_path, q):
+    store = IndexStore(tmp_path / "index.db", channels=(Bm25Channel(),))
+    zero_dense = [0.0] * EMBEDDING_DIM
+    chunks = _chunks("deadlock circular wait", "xenon gas")
+    store.replace_file("lec", "L/01.pdf", A, chunks, [(zero_dense, {}), (zero_dense, {})])
+
+    hits = Bm25Channel().search(store.conn, EncodedQuery(text=q, dense=zero_dense, sparse={}), k=10)
+    assert isinstance(hits, list)
+    if q in ("   ", "!!!", "x*"):
+        assert hits == []
+    if q in ("-deadlock", "deadlock\x00wait"):
+        assert hits == [1]
+    store.close()
+
+
+def test_replacing_a_file_removes_its_old_text_from_bm25(tmp_path):
+    emb = HashEmbedder()
+    store = IndexStore(tmp_path / "index.db")
+    zero_dense = [0.0] * EMBEDDING_DIM
+    old_chunks = _chunks("old unique_alpha_term")
+    store.replace_file("lec", "L/01.pdf", A, old_chunks, emb.encode([c.text for c in old_chunks]))
+
+    assert Bm25Channel().search(
+        store.conn, EncodedQuery(text="unique_alpha_term", dense=zero_dense, sparse={}), k=10
+    ) == [1]
+
+    new_chunks = _chunks("new unique_beta_term")
+    store.replace_file("lec", "L/01.pdf", B, new_chunks, emb.encode([c.text for c in new_chunks]))
+
+    assert (
+        Bm25Channel().search(
+            store.conn, EncodedQuery(text="unique_alpha_term", dense=zero_dense, sparse={}), k=10
+        )
+        == []
+    )
+    assert Bm25Channel().search(
+        store.conn, EncodedQuery(text="unique_beta_term", dense=zero_dense, sparse={}), k=10
+    ) == [1]
+
+    store.replace_file("lec", "L/01.pdf", None, [], [])
+    assert (
+        Bm25Channel().search(
+            store.conn, EncodedQuery(text="unique_beta_term", dense=zero_dense, sparse={}), k=10
+        )
+        == []
+    )
+    store.close()
+
+
+def test_three_channels_fuse_with_v1_tie_break(tmp_path):
+    assert [ch.name for ch in CHANNELS] == ["dense", "sparse", "bm25"]
+
+    def basis(idx: int) -> list[float]:
+        v = [0.0] * EMBEDDING_DIM
+        v[idx] = 1.0
+        return v
+
+    c1_text = "zephyr pad1 pad2"
+    c2_text = "zephyr zephyr"
+    c3_text = "zephyr pad3 pad4 pad5 pad6"
+    c4_text = "unrelated chunk"
+    mapping = {
+        c1_text: (basis(2), {10: 1.0}),  # dense=3, sparse=1, bm25=2 -> {1, 2, 3}
+        c2_text: (basis(1), {10: 0.1}),  # dense=2, sparse=3, bm25=1 -> {1, 2, 3}
+        c3_text: (basis(0), {10: 0.5}),  # dense=1, sparse=2, bm25=3 -> {1, 2, 3}
+        c4_text: (basis(3), {10: 0.05}),  # dense=4, sparse=4, bm25=None
+        "zephyr": ([0.9, 0.4, 0.2, 0.05] + [0.0] * (EMBEDDING_DIM - 4), {10: 1.0}),
+    }
+
+    class _StubEmbedder:
+        def encode(self, texts: list[str]):
+            return [mapping[t] for t in texts]
+
+    emb = _StubEmbedder()
+    store = IndexStore(tmp_path / "index.db")
+    chunks = _chunks(c1_text, c2_text, c3_text, c4_text, page=1)
+    store.replace_file("lec", "L/01.pdf", A, chunks, emb.encode([c.text for c in chunks]))
+
+    hits = search(store, emb, OverlapReranker(), "zephyr", k=4, explain=True, rerank=False)
+    by_text = {h.text: h for h in hits}
+    assert by_text[c1_text].explain is not None
+    assert by_text[c1_text].explain.channels == {"dense": 3, "sparse": 1, "bm25": 2}
+    assert by_text[c2_text].explain is not None
+    assert by_text[c2_text].explain.channels == {"dense": 2, "sparse": 3, "bm25": 1}
+    assert by_text[c3_text].explain is not None
+    assert by_text[c3_text].explain.channels == {"dense": 1, "sparse": 2, "bm25": 3}
+    assert by_text[c4_text].explain is not None
+    assert by_text[c4_text].explain.channels == {"dense": 4, "sparse": 4, "bm25": None}
+
+    tied_score = 1 / 61 + 1 / 62 + 1 / 63
+    assert by_text[c1_text].score == pytest.approx(tied_score)
+    assert by_text[c2_text].score == pytest.approx(tied_score)
+    assert by_text[c3_text].score == pytest.approx(tied_score)
+    # Tied RRF scores & vote counts (3 each) break by lowest chunk id, not dense-channel order.
+    assert [h.text for h in hits] == [c1_text, c2_text, c3_text, c4_text]
+    store.close()
+
+
+class _CountingReranker:
+    def __init__(self, scores=None, *, fail: bool = False) -> None:
+        self.scores = scores
+        self.fail = fail
+        self.calls = 0
+        self.pairs: list[tuple[str, str]] | None = None
+
+    def compute_score(self, pairs: list[tuple[str, str]]) -> list[float]:
+        self.calls += 1
+        if self.fail:
+            raise AssertionError("reranker must not be called")
+        self.pairs = pairs
+        if callable(self.scores):
+            return self.scores(pairs)
+        return self.scores if self.scores is not None else [0.0] * len(pairs)
+
+
+def _deadlock_store(tmp_path):
+    flat_dense = [1.0, 0.0] + [0.0] * (EMBEDDING_DIM - 2)
+
+    class _NearEmbedder:
+        def encode(self, texts: list[str]):
+            return [(flat_dense, {1: 1.0}) for _ in texts]
+
+    emb = _NearEmbedder()
+    store = IndexStore(tmp_path / "index.db")
+    chunks = [
+        ChunkData("deadlock requires mutual exclusion", "Intro > Deadlocks", 1, 5),
+        ChunkData("semaphores synchronize threads", "Intro > Sync", 2, 4),
+        ChunkData("deadlock circular wait", "Intro > Deadlocks", 3, 4),
+    ]
+    store.replace_file("lec", "L/01.pdf", A, chunks, emb.encode([c.text for c in chunks]))
+    return store, emb
+
+
+def test_vector_retriever_reranker_skipped_when_rerank_false(tmp_path):
+    store, emb = _deadlock_store(tmp_path)
+    reranker = _CountingReranker(fail=True)
+    hits = search(store, emb, reranker, "deadlock", k=8, explain=True, rerank=False)
+    assert reranker.calls == 0
+    assert [h.text for h in hits] == [
+        "deadlock circular wait",
+        "deadlock requires mutual exclusion",
+        "semaphores synchronize threads",
+    ]
+    assert hits[0].explain is not None
+    assert hits[0].explain.rerank_score is None
+    assert hits[0].score == pytest.approx(hits[0].explain.fused_score)
+    store.close()
+
+
+def test_vector_retriever_reranks_when_enabled(tmp_path):
+    store, emb = _deadlock_store(tmp_path)
+    reranker = _CountingReranker(
+        scores=lambda pairs: [3.0 if "semaphores" in text else 0.5 for _, text in pairs]
+    )
+    hits = search(store, emb, reranker, "deadlock", k=8, explain=True, rerank=True)
+    assert reranker.calls == 1
+    assert hits[0].text == "semaphores synchronize threads"
+    assert hits[0].score == pytest.approx(3.0)
+    assert hits[0].explain is not None
+    assert hits[0].explain.fused_rank == 3
+    assert hits[0].explain.rerank_score == pytest.approx(3.0)
+    store.close()
+
+
+def test_tied_reranker_scores_preserve_fused_order(tmp_path):
+    store, emb = _deadlock_store(tmp_path)
+    fused_order = [
+        h.text
+        for h in search(store, emb, _CountingReranker(fail=True), "deadlock", k=8, rerank=False)
+    ]
+    reranker = _CountingReranker(scores=[2.5, 2.5, 2.5])
+    hits = search(store, emb, reranker, "deadlock", k=8, rerank=True)
+    assert [(h.text, h.score) for h in hits] == [(text, 2.5) for text in fused_order]
+    store.close()
+
+
+def test_rerank_pool_is_12_and_high_top_k_not_truncated(tmp_path):
+    assert RERANK_POOL == 12
+    flat_dense = [1.0, 0.0] + [0.0] * (EMBEDDING_DIM - 2)
+
+    class _NearEmbedder:
+        def encode(self, texts: list[str]):
+            return [(flat_dense, {1: 1.0}) for _ in texts]
+
+    emb = _NearEmbedder()
+    store = IndexStore(tmp_path / "index.db")
+    chunks = _chunks(*(f"deadlock item {i}" for i in range(20)), page=1)
+    store.replace_file("lec", "L/bulk.pdf", A, chunks, emb.encode([c.text for c in chunks]))
+
+    skip_reranker = _CountingReranker(fail=True)
+    unreranked = search(store, emb, skip_reranker, "deadlock", k=20, rerank=False)
+    assert len(unreranked) == 20
+    assert skip_reranker.calls == 0
+
+    low_k_reranker = _CountingReranker(scores=lambda pairs: [float(i) for i in range(len(pairs))])
+    low_k = search(store, emb, low_k_reranker, "deadlock", k=5, rerank=True)
+    assert len(low_k) == 5
+    assert low_k_reranker.calls == 1
+    assert low_k_reranker.pairs is not None and len(low_k_reranker.pairs) == 12
+
+    high_k_reranker = _CountingReranker(scores=lambda pairs: [float(i) for i in range(len(pairs))])
+    high_k = search(store, emb, high_k_reranker, "deadlock", k=15, rerank=True)
+    assert len(high_k) == 15
+    assert high_k_reranker.calls == 1
+    assert high_k_reranker.pairs is not None and len(high_k_reranker.pairs) == 15
+    store.close()
+
+
+def test_empty_store_skips_reranker_and_records_zero_scored_pairs(tmp_path):
+    store = IndexStore(tmp_path / "index.db")
+    reranker = _CountingReranker(fail=True)
+    assert search(store, HashEmbedder(), reranker, "deadlock", k=8, rerank=True) == []
+    assert reranker.calls == 0
+    store.close()
+
+
+@pytest.mark.parametrize(
+    "bad_scores",
+    [
+        # short
+        [1.0, 2.0],
+        # extra
+        [1.0, 2.0, 3.0, 4.0],
+        # scalar when len(pairs) > 1
+        1.0,
+        # non-finite (NaN / inf / -inf)
+        [1.0, float("nan"), 2.0],
+        [1.0, float("inf"), 2.0],
+        [1.0, float("-inf"), 2.0],
+        # non-numeric / bool
+        [True, False, True],
+        ["1.0", "2.0", "3.0"],
+    ],
+)
+def test_vector_retriever_rejects_malformed_reranker_scores_without_fallback(tmp_path, bad_scores):
+    store, emb = _deadlock_store(tmp_path)
+    reranker = _CountingReranker(scores=bad_scores)
+    with pytest.raises(ModelOutputError):
+        search(store, emb, reranker, "deadlock", k=8, rerank=True)
+    store.close()
+
+
+def test_a_chunk_vanishing_before_rerank_does_not_shift_scores_onto_others(tmp_path, monkeypatch):
+    store, emb = _deadlock_store(tmp_path)
+    real_chunks = store.chunks
+    monkeypatch.setattr(
+        store, "chunks", lambda ids: {cid: val for cid, val in real_chunks(ids).items() if cid != 1}
+    )
+    reranker = _CountingReranker(scores=lambda pairs: [float(len(text)) for _, text in pairs])
+    hits = search(store, emb, reranker, "deadlock", k=8, rerank=True)
+    assert {h.text for h in hits} == {
+        "semaphores synchronize threads",
+        "deadlock circular wait",
+    }
+    assert all(h.score == float(len(h.text)) for h in hits)
+    store.close()
+
+
+def test_channel_ranks_and_chunks_share_a_snapshot_until_reranking(tmp_path, monkeypatch):
+    emb = HashEmbedder()
+    path = tmp_path / "index.db"
+    writer = IndexStore(path)
+    writer.replace_file("s", "a.md", A, _chunks("apple"), emb.encode(["apple"]))
+    reader = IndexStore(path, read_only=True)
+    dense = DenseChannel.search
+
+    def replace_after_dense(self, conn, query, k):
+        ids = dense(self, conn, query, k)
+        writer.replace_file("s", "a.md", B, _chunks("orange"), emb.encode(["orange"]))
+        return ids
+
+    def score(pairs):
+        assert not reader.conn.in_transaction
+        return [1.0] * len(pairs)
+
+    monkeypatch.setattr(DenseChannel, "search", replace_after_dense)
+    try:
+        [hit] = search(reader, emb, _CountingReranker(scores=score), "apple", k=1, explain=True)
+        assert (hit.text, hit.sha256) == ("apple", A)
+        assert hit.explain.channels == {"dense": 1, "sparse": 1, "bm25": 1}
+        assert reader.page_chunks("s", "a.md", 1)[0].text == "orange"
+    finally:
+        reader.close()
+        writer.close()

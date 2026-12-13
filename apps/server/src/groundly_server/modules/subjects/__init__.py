@@ -1,6 +1,7 @@
 from groundly_server.modules.subjects.application import (
     LinkResult,
     ListSubjects,
+    OpenMaterial,
     Outline,
     RemoveSubject,
     SetTitle,
@@ -29,6 +30,7 @@ from groundly_server.modules.subjects.domain import (
     build_outline,
     check_link,
 )
+from groundly_server.modules.subjects.ports import MaterialUnreadable
 
 __all__ = [
     "FolderNotAbsolute",
@@ -41,7 +43,9 @@ __all__ = [
     "ListSubjects",
     "Manifest",
     "Material",
+    "MaterialUnreadable",
     "NotAFolder",
+    "OpenMaterial",
     "Outline",
     "RemoveSubject",
     "SetTitle",

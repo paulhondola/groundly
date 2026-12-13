@@ -5,17 +5,28 @@ import re
 import shutil
 
 import pytest
+from groundly_contracts.api import HitExplain
 from groundly_contracts.rag import (
+    RagChunk,
     RagFileOutcome,
     RagHit,
+    RagHitExplain,
     RagIndexDone,
     RagIndexedFile,
+    RagPageResponse,
     RagSearchResponse,
 )
+from groundly_server.infra.workers import RagFailed
 from groundly_server.modules.indexing import UnknownSource
 from groundly_server.modules.indexing.application import SourceIndexer
-from groundly_server.modules.retrieval import RagFailed, Search, citation_uri
-from groundly_server.modules.retrieval.application import SearchHandler
+from groundly_server.modules.retrieval import (
+    GetPage,
+    InvalidCitation,
+    Search,
+    UnknownMaterial,
+    citation_uri,
+)
+from groundly_server.modules.retrieval.application import GetPageHandler, SearchHandler
 from groundly_server.modules.subjects import (
     FolderNotFound,
     FolderOverlapsHome,
@@ -27,7 +38,7 @@ from groundly_server.modules.subjects import (
     SubjectNotFound,
 )
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
-from groundly_server.modules.subjects.application import link_source
+from groundly_server.modules.subjects.application import SubjectCatalog, link_source
 
 from tests.server.fakes import InMemorySubjectStore
 
@@ -100,18 +111,32 @@ class FakeRag:
             ]
         )
 
+    async def page(self, request):
+        self.page_requests = [*getattr(self, "page_requests", []), request]
+        return RagPageResponse(
+            chunks=[
+                RagChunk(
+                    page=request.page,
+                    heading_path="1.2 Deadlock",
+                    text="circular wait",
+                    sha256=self.hit_sha,
+                )
+            ]
+        )
+
 
 class World:
     def __init__(self, tmp_path, rag=None, store=None):
         self.registry = FileRegistry(tmp_path / "home")
         self.store = store or InMemorySubjectStore()
+        self.catalog = SubjectCatalog(self.registry, self.store)
         self.rag = rag or FakeRag()
 
     async def link(self, subject, folder, name=None) -> LinkResult:
         return await asyncio.to_thread(link_source, self.registry, subject, folder, name)
 
     async def index(self, subject, sources=None):
-        indexer = SourceIndexer(self.registry, self.store, self.rag)
+        indexer = SourceIndexer(self.catalog, self.rag)
         return (await indexer.run(subject, None if sources is None else list(sources))).result
 
     async def link_and_index(self, subject, folder, name=None):
@@ -258,7 +283,7 @@ class FailingOnceStore(InMemorySubjectStore):
 
 
 async def _run(w, subject, on_outcome=None, cancel=None):
-    return await SourceIndexer(w.registry, w.store, w.rag).run(subject, None, on_outcome, cancel)
+    return await SourceIndexer(w.catalog, w.rag).run(subject, None, on_outcome, cancel)
 
 
 async def test_each_outcome_is_saved_before_it_is_reported(tmp_path):
@@ -626,7 +651,7 @@ async def _indexed_demo(tmp_path):
 
 
 async def _search(w):
-    return await SearchHandler(w.registry, w.store, FakeRag()).handle(Search("demo", "deadlock"))
+    return await SearchHandler(w.catalog, FakeRag()).handle(Search("demo", "deadlock"))
 
 
 async def test_search_builds_the_citation_from_source_and_path(tmp_path):
@@ -666,7 +691,7 @@ async def test_hits_from_an_unlisted_source_are_unavailable(tmp_path):
 async def test_bad_subject_names_are_refused_before_any_io(name, tmp_path):
     w = World(tmp_path)
     with pytest.raises(InvalidSubjectName):
-        await SearchHandler(w.registry, w.store, FakeRag()).handle(Search(name, "q"))
+        await SearchHandler(w.catalog, FakeRag()).handle(Search(name, "q"))
     with pytest.raises(InvalidSubjectName):
         await w.link(name, tmp_path)
     assert not (tmp_path / "home").exists()
@@ -675,7 +700,7 @@ async def test_bad_subject_names_are_refused_before_any_io(name, tmp_path):
 async def test_search_of_an_unknown_subject_names_how_to_create_it(tmp_path):
     w = World(tmp_path)
     with pytest.raises(SubjectNotFound, match="index it first: groundly index demo <folder>"):
-        await SearchHandler(w.registry, w.store, FakeRag()).handle(Search("demo", "q"))
+        await SearchHandler(w.catalog, FakeRag()).handle(Search("demo", "q"))
 
 
 async def test_a_lost_index_is_rebuilt_by_an_ordinary_reindex(tmp_path):
@@ -705,9 +730,7 @@ async def test_an_outcome_at_another_revision_than_sent_is_refused(tmp_path):
 async def test_a_passage_from_an_earlier_revision_is_marked_stale(tmp_path):
     w, _ = await _indexed_demo(tmp_path)
     hit = (
-        await SearchHandler(w.registry, w.store, FakeRag(hit_sha="0" * 64)).handle(
-            Search("demo", "deadlock")
-        )
+        await SearchHandler(w.catalog, FakeRag(hit_sha="0" * 64)).handle(Search("demo", "deadlock"))
     ).hits[0]
     assert (hit.available, hit.stale) == (True, True)
     assert (await _search(w)).hits[0].stale is False
@@ -733,3 +756,93 @@ async def test_a_rebuilt_index_brings_back_the_sources_that_were_not_chosen(tmp_
     await w.link_and_index("os", labs)
     sent = {(f.source, f.relative_path) for f in w.rag.requests[-1].files}
     assert sent == {("labs", "l.md"), ("corpus", "a.md"), ("corpus", "b.md")}
+
+
+async def test_get_page_tracks_availability_staleness_and_unknowns(tmp_path):
+    w, corpus = await _indexed_demo(tmp_path)
+    uri = citation_uri("demo", "corpus", "Lectures/01 processes.pdf", 3)
+
+    page = await GetPageHandler(w.catalog, FakeRag()).handle(GetPage(uri))
+    assert (page.uri, len(page.chunks)) == (uri, 1)
+    assert (page.chunks[0].uri, page.chunks[0].available, page.chunks[0].stale) == (
+        uri,
+        True,
+        False,
+    )
+
+    stale = await GetPageHandler(w.catalog, FakeRag(hit_sha="0" * 64)).handle(GetPage(uri))
+    assert (stale.chunks[0].available, stale.chunks[0].stale) == (True, True)
+
+    shutil.rmtree(corpus)
+    unavailable = await GetPageHandler(w.catalog, FakeRag()).handle(GetPage(uri))
+    assert unavailable.chunks[0].available is False
+
+    with pytest.raises(UnknownMaterial, match="demo has no material corpus/nope.pdf"):
+        await GetPageHandler(w.catalog, FakeRag()).handle(
+            GetPage("groundly://demo/corpus/nope.pdf#page=1")
+        )
+
+    with pytest.raises(SubjectNotFound, match="no subject named other"):
+        await GetPageHandler(w.catalog, FakeRag()).handle(
+            GetPage("groundly://other/corpus/Lectures/01%20processes.pdf#page=1")
+        )
+
+    with pytest.raises(InvalidCitation, match="not a groundly citation uri"):
+        await GetPageHandler(w.catalog, FakeRag()).handle(
+            GetPage("groundly://demo/corpus/%2e%2e/x.pdf")
+        )
+
+
+async def test_search_drops_unknown_file_together_with_its_explain_entry(tmp_path, caplog):
+    w, _ = await _indexed_demo(tmp_path)
+
+    class ExplainRag(FakeRag):
+        def __init__(self) -> None:
+            super().__init__()
+            self.search_requests = []
+
+        async def search(self, request):
+            self.search_requests.append(request)
+            return RagSearchResponse(
+                hits=[
+                    RagHit(
+                        source="corpus",
+                        relative_path="Lectures/ghost.pdf",
+                        sha256=self.hit_sha,
+                        page=1,
+                        heading_path="Ghost",
+                        text="unknown passage",
+                        score=1 / 61,
+                        explain=RagHitExplain(
+                            channels={"dense": 1}, fused_score=1 / 61, fused_rank=1
+                        ),
+                    ),
+                    RagHit(
+                        source="corpus",
+                        relative_path="Lectures/01 processes.pdf",
+                        sha256=self.hit_sha,
+                        page=3,
+                        heading_path="1.2 Deadlock",
+                        text="circular wait",
+                        score=1 / 62,
+                        explain=RagHitExplain(
+                            channels={"dense": 2}, fused_score=1 / 62, fused_rank=2
+                        ),
+                    ),
+                ]
+            )
+
+    rag = ExplainRag()
+    result = await SearchHandler(w.catalog, rag).handle(Search("demo", "deadlock", explain=True))
+    assert rag.search_requests[0].explain is True
+    assert rag.search_requests[0].rerank is True
+    assert [h.relative_path for h in result.hits] == ["Lectures/01 processes.pdf"]
+    assert result.explain == [
+        HitExplain(channels={"dense": 2}, fused_score=1 / 62, fused_rank=2, rerank_score=None)
+    ]
+    assert "unknown file" in caplog.text
+
+    plain = await SearchHandler(w.catalog, rag).handle(Search("demo", "deadlock", rerank=False))
+    assert rag.search_requests[1].explain is False
+    assert rag.search_requests[1].rerank is False
+    assert plain.explain is None

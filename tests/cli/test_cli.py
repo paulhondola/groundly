@@ -1,7 +1,7 @@
 import asyncio
+import re
 import shutil
 import threading
-from pathlib import Path
 from typing import ClassVar
 
 import httpx
@@ -12,10 +12,13 @@ from groundly_client import Client, NotRunning
 from groundly_contracts.api import (
     BrokenSubject,
     FileOutcome,
+    HitExplain,
     JobDetail,
     JobInfo,
     JobList,
     Removed,
+    SearchHit,
+    SearchResult,
     SourceInfo,
     SubjectInfo,
     SubjectList,
@@ -23,14 +26,13 @@ from groundly_contracts.api import (
 from groundly_contracts.runtime import NOT_RUNNING, start_path
 from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
+from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
 from groundly_server.settings import Settings
 from typer.testing import CliRunner
 
 from tests.cli.conftest import free_port
 from tests.conftest import running
-
-CORPUS = Path(__file__).parents[1] / "fixtures/corpus"
 
 
 def test_every_verb_names_the_missing_server(tmp_path, monkeypatch):
@@ -215,7 +217,9 @@ def inprocess(tmp_path, monkeypatch):
     loop = asyncio.new_event_loop()
     thread = threading.Thread(target=loop.run_forever, daemon=True)
     thread.start()
-    rag_app = create_rag(token="t", home=tmp_path / "home", embedder=HashEmbedder())
+    rag_app = create_rag(
+        token="t", home=tmp_path / "home", embedder=HashEmbedder(), reranker=OverlapReranker()
+    )
     rag_client = httpx.AsyncClient(
         transport=httpx.ASGITransport(rag_app),
         base_url="http://rag",
@@ -276,6 +280,102 @@ def test_a_source_whose_folder_is_gone_is_reported(inprocess):
     )
     assert lines[-2:] == ["0 indexed, 1 unchanged, 0 missing, 0 failed", "job 3 succeeded"]
     assert not any("source notes" in line for line in lines)
+
+
+def test_search_explain_prints_channel_ranks_and_fused_score(inprocess):
+    notes = inprocess / "notes"
+    notes.mkdir()
+    (notes / "faults.md").write_text("# Faults\n\nA page fault occurs on a missing page.")
+    assert CliRunner().invoke(app, ["index", "demo", str(notes)]).exit_code == 0
+
+    plain = CliRunner().invoke(app, ["search", "demo", "page fault"])
+    assert plain.exit_code == 0, plain.output
+    assert "rrf " not in plain.output and "dense #" not in plain.output
+
+    explained = CliRunner().invoke(app, ["search", "demo", "page fault", "--explain"])
+    assert explained.exit_code == 0, explained.output
+    assert any(
+        re.search(
+            r"dense #\d+\s+sparse #\d+\s+bm25 #\d+\s+rrf \d\.\d{4} \(#1\)\s+rerank \d+\.\d{2}",
+            line,
+        )
+        for line in explained.output.splitlines()
+    ), explained.output
+
+    unreranked = CliRunner().invoke(
+        app, ["search", "demo", "page fault", "--no-rerank", "--explain"]
+    )
+    assert unreranked.exit_code == 0, unreranked.output
+    assert any(
+        re.search(r"dense #\d+\s+sparse #\d+\s+bm25 #\d+\s+rrf \d\.\d{4} \(#1\)", line)
+        for line in unreranked.output.splitlines()
+    ), unreranked.output
+    assert "rerank" not in unreranked.output
+
+
+def test_search_explain_formats_absent_channels_and_optional_rerank(monkeypatch):
+    calls = []
+
+    class FakeSearchClient:
+        def search(self, subject, query, k=8, *, explain=False, rerank=True):
+            calls.append((subject, query, k, explain, rerank))
+            return SearchResult(
+                subject=subject,
+                query=query,
+                hits=[
+                    SearchHit(
+                        uri="groundly://demo/corpus/a.pdf#page=1",
+                        source="corpus",
+                        relative_path="a.pdf",
+                        page=1,
+                        heading_path="Intro",
+                        text="first chunk",
+                        score=0.91,
+                        available=True,
+                        stale=False,
+                    ),
+                    SearchHit(
+                        uri="groundly://demo/corpus/b.pdf#page=2",
+                        source="corpus",
+                        relative_path="b.pdf",
+                        page=2,
+                        heading_path=None,
+                        text="second chunk",
+                        score=1 / 61,
+                        available=True,
+                        stale=False,
+                    ),
+                ],
+                explain=[
+                    HitExplain(
+                        channels={"dense": 3, "sparse": 1, "bm25": None},
+                        fused_score=0.0489,
+                        fused_rank=1,
+                        rerank_score=0.91 if rerank else None,
+                    ),
+                    HitExplain(
+                        channels={"dense": 1},
+                        fused_score=1 / 61,
+                        fused_rank=2,
+                        rerank_score=None,
+                    ),
+                ],
+            )
+
+    monkeypatch.setattr(cli, "Client", FakeSearchClient)
+    r = CliRunner().invoke(app, ["search", "demo", "q", "--explain"])
+    assert r.exit_code == 0, r.output
+    assert calls == [("demo", "q", 8, True, True)]
+    lines = r.output.splitlines()
+    assert "   dense #3   sparse #1   bm25 \u2014   rrf 0.0489 (#1)   rerank 0.91" in lines
+    assert "   dense #1   rrf 0.0164 (#2)" in lines
+    assert not any("rerank" in line for line in lines if "dense #1" in line)
+
+    calls.clear()
+    r_no = CliRunner().invoke(app, ["search", "demo", "q", "--no-rerank", "--explain"])
+    assert r_no.exit_code == 0, r_no.output
+    assert calls == [("demo", "q", 8, True, False)]
+    assert "rerank" not in r_no.output
 
 
 class FakeSubjects:
@@ -345,8 +445,8 @@ def test_title_and_remove_ask_before_deleting(monkeypatch):
 
 
 @pytest.mark.slow
-def test_index_and_search_print_files_and_cited_hits(core_url):
-    r = CliRunner().invoke(app, ["index", "demo", str(CORPUS)])
+def test_index_and_search_print_files_and_cited_hits(core_url, corpus):
+    r = CliRunner().invoke(app, ["index", "demo", str(corpus)])
     assert r.exit_code == 0, r.output
     assert "indexed  corpus/Lectures/01-processes.pdf  (3 pages," in r.output
     r = CliRunner().invoke(app, ["search", "demo", "circular wait deadlock conditions"])

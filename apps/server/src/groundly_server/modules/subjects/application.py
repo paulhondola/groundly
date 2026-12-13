@@ -6,6 +6,7 @@ import threading
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import BinaryIO
 
 from groundly_contracts.api import (
     BrokenSubject,
@@ -22,8 +23,11 @@ from groundly_server.modules.subjects.domain import (
     FolderNotAbsolute,
     FolderNotFound,
     FolderOverlapsHome,
+    InvalidSourceName,
+    InvalidSubjectName,
     LeftoverSubjectData,
     Manifest,
+    Material,
     NotAFolder,
     Source,
     SourceName,
@@ -38,6 +42,8 @@ from groundly_server.modules.subjects.domain import (
 )
 from groundly_server.modules.subjects.ports import (
     ActiveJobs,
+    MaterialFiles,
+    MaterialUnreadable,
     RagAdmin,
     SubjectRegistry,
     SubjectStore,
@@ -117,6 +123,37 @@ def _same_folder(a: Path, b: Path) -> bool:
         return os.path.samefile(a, b)
     except OSError:  # a source folder that is gone is not this one
         return False
+
+
+class SubjectCatalog:
+    """Adapts the subject registry and store to the narrow ports other modules define."""
+
+    def __init__(self, registry: SubjectRegistry, store: SubjectStore) -> None:
+        self._registry = registry
+        self._store = store
+
+    def exists(self, subject: str) -> bool:
+        return self._registry.manifest(subject) is not None
+
+    def sources(self, subject: str) -> list[Source]:
+        return self._registry.sources(subject)
+
+    def link(self, subject: str, folder: Path, name: str | None) -> LinkResult:
+        return link_source(self._registry, subject, folder, name)
+
+    async def materials(self, subject: str) -> list[Material]:
+        return await self._store.materials(subject)
+
+    async def save(self, subject: str, materials: list[Material]) -> None:
+        await self._store.save(subject, materials)
+
+    async def set_available(
+        self, subject: str, keys: list[tuple[str, str]], available: bool
+    ) -> None:
+        await self._store.set_available(subject, keys, available)
+
+    async def source_availability(self, subject: str) -> dict[str, bool]:
+        return await source_availability(self._registry, subject)
 
 
 @query
@@ -227,3 +264,47 @@ class OutlineHandler:
             title=manifest.title,
             sources=[OutlineNode.model_validate(asdict(node)) for node in tree],
         )
+
+
+@query
+@dataclass(frozen=True)
+class OpenMaterial(Query[tuple[BinaryIO, int]]):
+    subject: str
+    source: str
+    relative_path: str
+
+
+class OpenMaterialHandler:
+    def __init__(
+        self,
+        registry: SubjectRegistry,
+        store: SubjectStore,
+        files: MaterialFiles,
+    ) -> None:
+        self._registry = registry
+        self._store = store
+        self._files = files
+
+    def _resolve_source(self, subject: str, source: str) -> Path:
+        manifest = self._registry.manifest(subject)
+        if manifest is None:
+            raise MaterialUnreadable("unknown material")
+        for s in self._registry.sources(subject):
+            if s.name == source:
+                return s.path
+        raise MaterialUnreadable("unknown material")
+
+    async def handle(self, q: OpenMaterial) -> tuple[BinaryIO, int]:
+        try:
+            subject = SubjectName.parse(q.subject)
+            source = SourceName.parse(q.source)
+        except (InvalidSubjectName, InvalidSourceName) as exc:
+            raise MaterialUnreadable("unknown material") from exc
+        try:
+            root = await asyncio.to_thread(self._resolve_source, subject, source)
+            materials = await self._store.materials(subject)
+        except (SubjectNotFound, SourcesFileInvalid, StoreTooNew) as exc:
+            raise MaterialUnreadable("unknown material") from exc
+        if not any((m.source, m.relative_path) == (source, q.relative_path) for m in materials):
+            raise MaterialUnreadable("unknown material")
+        return await asyncio.to_thread(self._files.open_pdf, root, q.relative_path)

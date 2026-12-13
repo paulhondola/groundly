@@ -8,8 +8,8 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 |---|---|---|---|---|---|---|
 | `search` | mcp | groundly/mcp/server.py | 1 | ported | | `tests/integration/test_core_paths.py::test_mcp_search_returns_the_same_hits_as_http` |
 | `list_subjects` | mcp | groundly/mcp/server.py | 2 | ported |  | `tests/integration/test_core_paths.py::test_one_broken_subject_does_not_hide_the_others` |
-| `get_page` | mcp | groundly/mcp/server.py | 3 | pending | | |
-| `groundly://{subject}/{filename}` | mcp | groundly/mcp/server.py | 3 | pending | group 5: citations name the source, `groundly://<subject>/<source>/<relative-path>` | |
+| `get_page` | mcp | groundly/mcp/server.py | 3 | ported | | `tests/integration/test_core_paths.py::test_get_page_round_trips_a_search_uri`, `tests/e2e/test_acceptance.py::test_8_get_page_opens_the_cited_page_through_the_relay` |
+| `groundly://{subject}/{filename}` | mcp | groundly/mcp/server.py | 3 | redesigned | group 5: citations name the source, `groundly://<subject>/<source>/<relative-path>` | `tests/integration/test_core_paths.py::test_get_page_round_trips_a_search_uri` |
 | `outline` | mcp | groundly/mcp/server.py | 6 | pending | group 5: source tree in Phase 2, topic tree added in Phase 6 | |
 | `submit_tree` | mcp | groundly/mcp/server.py, groundly/agents/topics.py | 6 | pending | | |
 | `topic` | mcp | groundly/mcp/server.py | 6 | pending | | |
@@ -43,7 +43,7 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `POST /api/subjects/{subject}/attempts` | api | groundly/web/app.py | 7 | pending | | |
 | `GET /api/subjects/{subject}/attempts/{id}` | api | groundly/web/app.py | 7 | pending | | |
 | `POST /api/subjects/{subject}/questions/{id}/check` | api | groundly/web/app.py | 7 | pending | | |
-| `POST /api/subjects/{subject}/runs` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | | |
+| `POST /api/subjects/{subject}/runs` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | group 3: a run is a job in the run lane; unavailable on Windows until a Windows sandbox exists (group 3, Sandbox service) | |
 | `GET /api/runs` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | | |
 | `POST /api/runs/queue/remove` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | | |
 | `POST /api/runs/refresh` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | | |
@@ -64,20 +64,20 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `POST /api/remote/devices/{id}/revoke` | api | groundly/web/app.py, groundly/web/remote.py | 9 | pending | | |
 | `POST /api/remote/revoke-all` | api | groundly/web/app.py, groundly/web/remote.py | 9 | pending | | |
 | `/` | page | groundly/web/app.py, web/src | 1 | redesigned | phase 1 spec: search view | `tests/integration/test_page.py::test_the_page_and_its_deep_links_serve_the_spa` |
-| `/s/{subject}` | page | groundly/web/app.py, web/src | 3 | pending | phase 2 spec: subject list in Phase 2, source-tree view with the material view | |
-| `/s/{subject}/materials/{id}` | page | groundly/web/app.py, web/src | 3 | pending | | |
+| `/s/{subject}` | page | groundly/web/app.py, web/src | 3 | redesigned | phase 3 spec: source tree; topic map in Phase 6 | `tests/integration/test_page.py::test_the_subject_page_deep_link_serves_the_spa`, `tests/integration/test_page.py::test_the_committed_build_uses_the_subject_outline_and_material_routes` |
+| `/s/{subject}/materials/{id}` | page | groundly/web/app.py, web/src | 3 | redesigned | group 5: addressed by source and relative path | `tests/security/test_material_route.py::test_a_linked_pdf_is_served_inline`, `tests/security/test_material_route.py::test_the_material_route_refuses`, `tests/e2e/test_acceptance.py::test_10_the_material_route_serves_the_cited_pdf` |
 | `/s/{subject}/test` | page | groundly/web/app.py, web/src | 7 | pending | | |
 | `/s/{subject}/attempts/{id}` | page | groundly/web/app.py, web/src | 7 | pending | | |
 | `/pair` | page | groundly/web/app.py, web/src | 9 | pending | | |
 | `/connections` | page | groundly/web/app.py, web/src | 9 | pending | | |
 | Agent switcher | page | web/src | 8 | pending | | |
-| Run queue | page | web/src | 8 | pending | | |
+| Run queue | page | web/src | 8 | pending | group 3: run lane, 5 running and 10 waiting, one running job per subject | |
 | Share dialog | page | web/src | 9 | pending | | |
 | Header status pill and devices popover | page | web/src | 9 | pending | | |
 | Backup settings | page | web/src | 9 | pending | | |
 | `start.json forwarding` | background | groundly/core/startfile.py, groundly/mcp/forward.py | 1 | redesigned | group 1: no local fallback; the relay forwards everything | `tests/contracts/test_runtime.py::test_untrusted_or_stale_file_reads_as_not_running` |
 | `extraction isolation per file` | background | groundly/ingestion/extract.py, groundly/ingestion/extract_worker.py | 1 | ported | | `tests/rag/test_extract_session.py::test_a_crash_fails_only_that_file_and_a_fresh_worker_takes_the_next` |
-| `schema upgrades` | background | groundly/core/store.py | 3 | pending | group 5: clean v2 schema baseline, no v1 upgrade path | |
+| `schema upgrades` | background | groundly/core/store.py | 3 | redesigned | group 5 / phase 3 spec: rebuild from empty on a schema change | `tests/rag/test_index_store.py::test_an_older_schema_index_is_refused_for_search_and_rebuilt_by_the_next_index`, `tests/rag/test_index_store.py::test_an_index_from_an_earlier_schema_is_outdated_and_rebuilt_on_write` |
 | `idle model unload` | background | groundly/llm/embeddings.py | 4 | pending | group 3: the RAG service exits when idle; manual unload added | |
 | `activity logging` | background | groundly/core/activity.py, groundly/mcp/activity.py | 9 | pending | | |
 

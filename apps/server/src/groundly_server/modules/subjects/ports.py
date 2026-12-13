@@ -1,6 +1,6 @@
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
-from typing import Protocol
+from typing import BinaryIO, Protocol
 
 from groundly_server.modules.subjects.domain import (
     Manifest,
@@ -8,6 +8,16 @@ from groundly_server.modules.subjects.domain import (
     Source,
     SourcesFileInvalid,
 )
+
+
+class MaterialUnreadable(LookupError):
+    """The material cannot be opened or is not a confined PDF."""
+
+
+class MaterialFiles(Protocol):
+    def open_pdf(self, root: Path, relative_path: str) -> tuple[BinaryIO, int]:
+        """Open a confined PDF under `root`, returning `(stream, byte_size)`."""
+        ...
 
 
 class SubjectStore(Protocol):
