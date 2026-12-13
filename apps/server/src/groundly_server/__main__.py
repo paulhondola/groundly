@@ -8,7 +8,7 @@ import sys
 
 import uvicorn
 from groundly_contracts.runtime import read_start, remove_start, write_start
-from groundly_telemetry import setup_tracing, shutdown_tracing
+from groundly_telemetry import setup_logging, setup_tracing, shutdown_tracing
 
 from groundly_server.app import build_app
 from groundly_server.infra.supervisor import rag_supervisor
@@ -58,7 +58,7 @@ async def _serve(settings: Settings, sock: socket.socket) -> None:
     try:
         app = build_app(settings, worker)
         server = _server = uvicorn.Server(
-            uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=5)
+            uvicorn.Config(app, log_level="warning", log_config=None, timeout_graceful_shutdown=5)
         )
         serving = asyncio.create_task(server.serve(sockets=[sock]))
         while not server.started and not serving.done():
@@ -82,6 +82,7 @@ def main() -> None:
     sock = _bind(settings.port)
     if sock is None:
         sys.exit(f"port {settings.port} is in use — another program holds it")
+    setup_logging()
     setup_tracing("groundly-server", settings.home / "traces.db")
     signal.signal(signal.SIGTERM, _on_signal)
     signal.signal(signal.SIGINT, _on_signal)

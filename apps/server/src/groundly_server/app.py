@@ -1,6 +1,9 @@
 """Composition root, part 2: the FastAPI app with every host. The only module that wires
 adapters and infrastructure into the hosts."""
 
+import asyncio
+import contextlib
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -10,7 +13,7 @@ from dishka.integrations.fastapi import setup_dishka
 from fastapi import FastAPI
 from fastmcp.utilities.lifespan import combine_lifespans
 from groundly_contracts.runtime import VERSION
-from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
+from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware, prune_spans
 from mediary import Mediator
 from starlette.routing import Route
 
@@ -22,6 +25,9 @@ from groundly_server.infra.rag import ManagedWorker
 from groundly_server.modules.jobs.application import JobRunner
 from groundly_server.modules.system.application import StopIdleWorker
 from groundly_server.settings import Settings
+
+logger = logging.getLogger(__name__)
+_PRUNE_INTERVAL_SECONDS = 3600
 
 
 def build_app(settings: Settings, worker: ManagedWorker) -> FastAPI:
@@ -40,9 +46,27 @@ def build_app(settings: Settings, worker: ManagedWorker) -> FastAPI:
         worker.on_idle = _stop_idle
         runner = await container.get(JobRunner)
         await runner.start()
+        first_done = asyncio.Event()
+
+        async def _prune_loop() -> None:
+            traces_db = settings.home / "traces.db"
+            while True:
+                try:
+                    await asyncio.to_thread(prune_spans, traces_db)
+                except Exception as exc:  # noqa: BLE001 - tracing failure never breaks Core
+                    logger.warning("traces prune failed: %s", type(exc).__name__)
+                finally:
+                    first_done.set()
+                await asyncio.sleep(_PRUNE_INTERVAL_SECONDS)
+
+        prune_task = asyncio.create_task(_prune_loop())
         try:
+            await first_done.wait()
             yield
         finally:
+            prune_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await prune_task
             worker.on_idle = None
             await runner.shutdown()
         await container.close()

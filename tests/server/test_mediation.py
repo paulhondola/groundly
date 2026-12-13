@@ -1,5 +1,7 @@
 import asyncio
+import logging
 import sqlite3
+import time
 from dataclasses import dataclass
 
 import httpx
@@ -112,3 +114,81 @@ async def test_cancelling_the_worker_cancels_the_dispatch_on_shutdown(tmp_path):
     with sqlite3.connect(db) as conn:
         rows = conn.execute("select name, status from spans where name = 'RunIndexJob'").fetchall()
     assert rows == [("RunIndexJob", "ERROR: CancelledError")]
+
+
+async def test_core_prunes_at_startup_and_survives_an_unusable_traces_db(tmp_path, caplog):
+    home1 = tmp_path / "home1"
+    home1.mkdir()
+    now_ns = time.time_ns()
+    day_ns = 86_400 * 1_000_000_000
+    with sqlite3.connect(home1 / "traces.db") as conn:
+        conn.execute(
+            "create table spans("
+            "trace_id TEXT, span_id TEXT, parent_id TEXT, name TEXT, service TEXT, kind TEXT, "
+            "start_ns INTEGER, end_ns INTEGER, status TEXT, attributes TEXT, links TEXT)"
+        )
+        conn.execute(
+            "insert into spans values (?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "0" * 32,
+                "1" * 16,
+                None,
+                "Old",
+                "groundly-server",
+                "INTERNAL",
+                now_ns - 8 * day_ns,
+                now_ns - 8 * day_ns + 100,
+                "OK",
+                "{}",
+                "[]",
+            ),
+        )
+        conn.execute(
+            "insert into spans values (?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "0" * 32,
+                "2" * 16,
+                None,
+                "Fresh",
+                "groundly-server",
+                "INTERNAL",
+                now_ns - 1 * day_ns,
+                now_ns - 1 * day_ns + 100,
+                "OK",
+                "{}",
+                "[]",
+            ),
+        )
+
+    app1 = build_app(Settings(home=home1, port=8765), FixedWorker(httpx.AsyncClient()))
+    async with running(app1):
+        pass
+    with sqlite3.connect(home1 / "traces.db") as conn:
+        assert [r[0] for r in conn.execute("select name from spans").fetchall()] == ["Fresh"]
+
+    home2 = tmp_path / "home2"
+    (home2 / "traces.db").mkdir(parents=True)
+    setup_tracing("groundly-server", home2 / "traces.db")
+    caplog.clear()
+    app2 = build_app(Settings(home=home2, port=8765), FixedWorker(httpx.AsyncClient()))
+    try:
+        with caplog.at_level(logging.WARNING, logger="groundly_server.app"):
+            async with (
+                running(app2),
+                httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app2), base_url="http://127.0.0.1:8765"
+                ) as client,
+            ):
+                r = await client.get("/api/status")
+                assert r.status_code == 200
+    finally:
+        shutdown_tracing()
+
+    warnings = [
+        rec
+        for rec in caplog.records
+        if rec.levelno == logging.WARNING and rec.name == "groundly_server.app"
+    ]
+    assert len(warnings) == 1
+    assert "OperationalError" in warnings[0].message
+    assert str(home2) not in warnings[0].message

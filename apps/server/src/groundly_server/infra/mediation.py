@@ -3,8 +3,8 @@
 import logging
 from collections.abc import Callable, Sequence
 
+from groundly_telemetry import traced
 from mediary import Mediator, Next, NotificationCall
-from opentelemetry import trace
 
 logger = logging.getLogger(__name__)
 
@@ -14,15 +14,8 @@ class TracingBehavior:
     never enter the span: an error records only the exception's class name."""
 
     async def handle(self, message: object, next: Next[object]) -> object:
-        tracer = trace.get_tracer("groundly")
-        with tracer.start_as_current_span(
-            type(message).__name__, record_exception=False, set_status_on_exception=False
-        ) as span:
-            try:
-                return await next()
-            except BaseException as exc:
-                span.set_status(trace.Status(trace.StatusCode.ERROR, type(exc).__name__))
-                raise
+        with traced(type(message).__name__):
+            return await next()
 
 
 class IsolatedPublish:

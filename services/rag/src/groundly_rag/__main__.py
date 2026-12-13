@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 import uvicorn
-from groundly_telemetry import setup_tracing, shutdown_tracing
+from groundly_telemetry import setup_logging, setup_tracing, shutdown_tracing
 
 from groundly_rag.app import create_app
 from groundly_rag.embedder import Embedder, HashEmbedder
@@ -58,6 +58,7 @@ def main() -> None:
         embedder_idle = int(os.environ.get("GROUNDLY_RAG_EMBEDDER_IDLE") or 600)
         reranker_idle = int(os.environ.get("GROUNDLY_RAG_RERANKER_IDLE") or 300)
 
+        setup_logging()
         setup_tracing("groundly-rag", root / "traces.db")
         try:
             signal.signal(signal.SIGTERM, _on_signal)
@@ -74,6 +75,7 @@ def main() -> None:
                     models=models,
                 ),
                 log_level="warning",
+                log_config=None,
                 timeout_graceful_shutdown=5,
             )
             uvicorn.Server(config).run(sockets=[sock])
