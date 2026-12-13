@@ -44,6 +44,8 @@ def main() -> None:
         token = os.environ.pop("GROUNDLY_RAG_TOKEN")  # children (the extractor) never inherit it
         os.environ.setdefault("HF_HUB_OFFLINE", "1")
         os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+        # Disable transformers' threaded safetensors loader (Python 3.14 GIL deadlock).
+        os.environ.setdefault("HF_DEACTIVATE_ASYNC_LOAD", "1")
         root: Path = home()
         models = default_store(root)
         # GROUNDLY_RAG_EMBEDDER=hash is for tests only: no models, deterministic stub scorers.

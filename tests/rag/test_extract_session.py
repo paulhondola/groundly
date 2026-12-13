@@ -193,3 +193,10 @@ def test_bge_m3_tokenizer_reads_from_groundly_docling_without_hub(tmp_path, monk
         assert tok("hello world")["offset_mapping"]
     finally:
         extract_worker._bge_m3_tokenizer.cache_clear()
+
+    monkeypatch.delenv("GROUNDLY_DOCLING", raising=False)
+    try:
+        with pytest.raises(RuntimeError, match="GROUNDLY_DOCLING is not set"):
+            extract_worker._bge_m3_tokenizer()
+    finally:
+        extract_worker._bge_m3_tokenizer.cache_clear()

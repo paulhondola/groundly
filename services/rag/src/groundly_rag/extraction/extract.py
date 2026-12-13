@@ -177,10 +177,13 @@ class SubprocessExtractor:
         self._tmp = tempfile.TemporaryDirectory()
         tmp = Path(self._tmp.name)
         # image-pixel and page caps via env, read by the worker, never via the document
+        # HF_DEACTIVATE_ASYNC_LOAD disables transformers/safetensors threaded loading, which
+        # deadlocks on Python 3.14 in pyo3::sync::once_lock.
         env = {
             **os.environ,
             "GROUNDLY_MAX_IMAGE_PIXELS": str(int(self.max_image_pixels)),
             "GROUNDLY_MAX_PAGES": str(int(self.max_pages)),
+            "HF_DEACTIVATE_ASYNC_LOAD": "1",
         }
         if self._docling is not None:
             env["HF_HUB_CACHE"] = str(self._docling)
