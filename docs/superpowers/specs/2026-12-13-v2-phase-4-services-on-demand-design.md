@@ -1,181 +1,220 @@
 # v2 Phase 4 — services on demand and the model lifecycle
 
-**Design for review · 2026-12-13.** Implementation and acceptance are pending.
-Parent [v2 architecture](2026-12-09-v2-architecture-design.md) · prerequisite [Phase 3](2026-12-11-v2-phase-3-hybrid-retrieval-design.md) · [parity matrix](../../v2/parity.md).
+**Design for review · 2026-12-13, second draft (scope cut).** Parent: [v2 architecture](2026-12-09-v2-architecture-design.md). Depends on: [Phase 3](2026-12-11-v2-phase-3-hybrid-retrieval-design.md). Capabilities: [parity matrix](../../v2/parity.md).
 
-## 1. Intent and scope
+## Why
 
-A student can start Groundly without allocating a model, prepare a laptop for offline study, use the same local pipeline from every host and reclaim memory without losing work. A developer can tell why a worker stopped and measure what the process boundary buys.
+Core starts the RAG service at startup and keeps it until `groundly stop`, so Groundly holds memory while nobody studies. The models arrive on first use, in the shared Hugging Face cache, with no way to fetch them beforehand, see them or remove them. Phase 4 gives the student two things: **memory back when Groundly is idle, and a laptop that can be prepared for offline study.** It gives the developer the cause when a worker stops, and numbers for what the process boundary buys.
 
-[PR #58](https://github.com/paulhondola/groundly/pull/58) matched v1 retrieval quality. It also exposed the cost of first use. Some search timeouts are now 600 seconds. Core starts RAG eagerly, even though the models already load lazily and have idle timers. The [Phase 3 review](../../v2/2026-12-13-phase-3-architecture-review.md) identified a port allocation race. This phase closes that race and separates process lifetime, model residency in RAM and installation on disk.
+What the code does today that this phase changes:
 
-**Goals.** One supervised RAG process, independent resource lifetimes, complete offline preparation of the default pipeline, durable explicit installation, passive diagnostics and measured recovery. Preserve the existing citation, ranking, privacy and job guarantees.
+- `RagProcess` probes a free port, releases it, and the child binds it later: a race.
+- The whole `bge-m3` repository is downloaded (4.3 GB, 2.3 GB of it ONNX files nothing reads), and the full-size weights stay after the MLX conversion. With the reranker that is about 8.6 GB on a Mac, of which about 2.3 GB is used at runtime.
+- docling fetches its layout model at `main`, so an upstream push can change extraction without a Groundly change.
+- One lock covers every `LazyModel` and is held while a model downloads, so one download stalls every other model.
 
-**Non-goals.** Additional engines, extraction/chunking separation, source-local settings, profiles and representation selection stay in Phase 5. Verified extraction bytes and immutable evidence remain separate obligations before the Phase 6 gates. Agent services and SSE wait for Phase 8. General configuration commands, trace UI and external export wait for Phase 9. No pause/resume, resource scheduler, model version chooser, rollback command, plugin discovery, metrics dashboard or automatic replay.
+## Goals, non-goals, anti-goals
 
-**Failure conditions.** A probe warms a worker, an unload silently cancels work, a model operation changes student data or another application's cache, an incomplete download appears ready, or an offline run attempts a network fetch. A model download must never send course data. Inference stays local and key-free.
+**Goals**
+- `groundly start` starts Core alone. RAG starts when something needs it and stops when idle.
+- A crashed worker fails what it was doing, by name, and the next use starts a new one.
+- `groundly models install` fetches everything indexing and search need; after it, they work with no network.
+- `groundly status` shows what is running, how much memory it holds and why it last stopped.
 
-## 2. Approaches
+**Non-goals.** Per-model install, uninstall or unload. `--force`. Install jobs. An installation manifest. An offline setting. Model selection or versions. OCR languages, profiles and other engines (Phase 5). General configuration commands and a trace view (Phase 9). A second supervised service (Phase 8). A shared memory permit.
 
-The design session selected one spec with nine independently demonstrable increments. Splitting supervision and models into separate phases would separate the admission and shutdown rules from the operations that exercise them.
+**Anti-goals**
+- Asking for status starts RAG or keeps it alive.
+- Unload or idle stop kills work in progress.
+- A half-finished download is used as a model.
+- A model operation touches a subject, a linked folder or another program's cache.
+- A failed operation is replayed, reads included.
 
-| Decision | Chosen approach and trade-off | Alternatives considered |
-| --- | --- | --- |
-| Supervision | A small reusable process supervisor plus RAG-specific integration. Only RAG exercises it today. | RAG-only code would repeat process mechanics later. A generic orchestration framework would speculate about Phase 8. |
-| Ownership | Groundly owns all managed artifacts. Extra disk use buys predictable removal and offline operation. | Shared or borrowed caches save downloads but leave ownership ambiguous. |
-| Preparation | Default automatic acquisition across hosts, explicit offline policy and a durable install command. | Mandatory installation adds setup friction. Interactive first-use prompts cannot serve an unattended MCP call. |
-| Scheduling | Independent FIFO lanes, one index and one install running at most. Accept transient memory overlap. | One queue blocks unrelated downloads. A shared permit adds coordination and deadlock risk for infrequent installations. |
-| Failure | Fail affected calls, restart on next demand. Keep completed artifacts. | A transparent query retry could start another download and hide a crash. Global rollback discards useful work. |
-| Inspection | Bundled catalog plus RAG-published installation manifest. Reports can be stale until reconciliation. | Waking RAG defeats passive inspection. Teaching Core cache internals couples it to adapters. |
+## Approaches
 
-## 3. Ownership and contracts
+| | A. Small model manager | B. Lifecycle only | C. The first draft, simpler inside |
+|---|---|---|---|
+| Commands | list, install, uninstall and unload, for the whole set | unload | all of them, per model, with `--force` |
+| Install | a request the CLI follows | Phase 9 | a job in its own lane |
+| Cost | repair means uninstall, then install | oversized, unmanaged downloads until Phase 9; offline study unproven | shared cancellation, live replacement and a `jobs.db` change |
 
-- **Core** reads settings once, coordinates admission, keeps durable jobs and exposes typed operations. The new `system` module owns `GetStatus` (moved from retrieval), whole-service unload and internal idle shutdown. The `models` module owns inspection and model commands. The jobs module owns scheduling, cancellation and history. Each consumer declares narrow ports. Dishka wires implementations and the app-scoped supervisor. Keep module public APIs, import rules and the subject admission lock intact.
-- **Dispatch.** CLI → handwritten Python client → Core HTTP → Mediary. Web consumes generated OpenAPI types. MCP continues to dispatch the existing operations directly. No new MCP management tools. The runner and timers dispatch private `RunIndexJob`, `RunInstallJob` and `StopIdleWorker` commands through Mediary. Each execution has its own scope, independent of the admitting request. Only Core's process lifetime sits outside dispatch. No transaction spans a worker call.
-- **RAG** owns the registry, fetches, conversion, artifact validation, installation manifest, resource use and eviction. Its extraction child consumes prepared local assets. It owns no Core job state. Core never imports RAG implementations, model libraries or an embedding backend. RAG remains a lean pipeline without Mediary.
-- **Transport.** Core owns strict public and private DTOs in `packages/contracts`. Extend existing status and job APIs, add model inspection and install, uninstall and unload operations. Model and status inspection are passive. Reject foreign browser origins and cross-site Fetch Metadata before dispatch on compute-triggering GETs such as search. Preserve legitimate non-browser clients and the MCP Origin guard. Mutations use JSON POST with existing Host and Origin protections. Private calls carry a fresh worker credential. Validate model IDs, outcomes, operation identity, progress, state, sizes and failures at the boundary. Report safe causes, never raw validation inputs. Update Python client, OpenAPI, generated types, CLI, page header and job consumers together. Keep the existing polling model.
+**Chosen: A** (the student's pick). It delivers both things the student gets and none of the machinery around them. The first draft (commit `a9b88dc`) had nine increments; this one has five.
 
-## 4. Configuration and service lifetime
+## The RAG service on demand
 
-Core reads `~/.groundly/config.toml` (under `GROUNDLY_HOME` when set) before publishing readiness. Missing file or keys use these defaults.
+**One supervisor** replaces `RagProcess`. It knows how to run one child process; what RAG needs (its module, environment and health reply) is passed in. Every RAG call goes through it:
+
+```python
+async with supervisor.use() as client:   # starts RAG if needed; counts as activity until exit
+    ...
+```
+
+| Situation | What happens |
+|---|---|
+| Not running, something needs it | One start. Callers that arrive meanwhile share its result, success or failure. |
+| Start fails | The process is cleaned up and every waiting caller gets the cause. Nothing retries in the background. |
+| Last use ends | The idle window begins (15 minutes). A new use cancels it. |
+| Idle window passes | The internal `StopIdleWorker` command stops RAG, unless a use began in the meantime or RAG says it is still working. |
+| `groundly models unload` | Stops RAG at once when nothing uses it. Otherwise refused, naming what is running. Already stopped is a success. |
+| RAG dies while in use | Each call in flight fails with the cause (exit code or signal). Files already committed stay. A running job becomes `failed`. The next use starts a new process. |
+| RAG lives but does not answer | Reported as not answering, never as a crash. Core cannot tell slow from stuck, so idle stop leaves it and unload is refused. `groundly stop` ends it, by force after 5 seconds as today, and the messages say so. |
+| Core stops | RAG and its extraction worker stop, as in Phase 2. |
+
+- **Starting, stopping and counting share one lock**, so a use that arrives during a stop waits for it and then starts a new process.
+- **RAG has the last word on being busy.** A search can time out in Core while RAG still works on it, so `/health` reports whether anything is in progress, and both idle stop and unload ask before stopping.
+- **The child chooses its port** by binding port 0, and reports it to Core over a private pipe, never by a file or argv. Each start has a new token, passed as today.
+- **No orphans on any platform,** Windows included, when Core dies without cleaning up. Today's check reads the parent pid, which does not work on Windows. Holding the child's stdin open and exiting at end of file works everywhere and is the suggested way.
+- **Any RAG call starts it,** including those that load no model: reading a page, removing a subject, planning an index run. That costs a process start, not model memory.
+- **The job runner dispatches.** It sends the internal `RunIndexJob` command instead of calling the indexer, so every RAG call happens inside a Mediary dispatch. Job states, the queue and subject admission do not change.
+- `RagUnavailable` splits by cause. After a crash it names the exit and says to try again. When RAG lives but does not answer it says to run `groundly stop`, then `groundly start`: a job stuck on it holds the index lane until then.
+
+**Cross-site requests.** A GET can now start a process and load a model, and a browser sends no `Origin` on a simple cross-site GET. The perimeter therefore refuses any `/api/` request whose `Sec-Fetch-Site` is present and is neither `same-origin` nor `none`. Clients that send no such header (CLI, relay) are unaffected. v1 did the same on its export route.
+
+## Idle timers and configuration
+
+Core reads `~/.groundly/config.toml` once, before it listens. The file and every key are optional:
 
 ```toml
-[models]
-offline = false
+[services.rag]
+idle_seconds = 900
 
 [models.idle]
 embedder_seconds = 600
 reranker_seconds = 300
-
-[services.rag]
-idle_seconds = 900
 ```
 
-Require a boolean and nonnegative integer seconds respectively. Reject booleans as integers, fractions, negatives and malformed settings with the offending key and expected form. Zero disables that timer only. No ordering constraint. Process exit always releases its models. The extraction child releases OCR resources after every index job, including failure and cancellation. Core passes the same validated snapshot on every spawn until restart. No watcher or subject override. Offline mode forbids model network access, including metadata checks, redirects to online fallback and forced downloads. Loopback communication remains available.
+- Values are whole seconds, 0 or more; 0 turns that timer off. A wrong type, a negative value or an unknown key in these two sections stops the start with a message naming the key. Other sections are ignored; they belong to later phases.
+- Core passes the model timers to RAG when it starts it. Changing the file takes effect at the next `groundly start`.
+- The embedder and the reranker each unload after their own last use. `LazyModel` already does this; it gains the configurable window and separate values. Health checks are not a use.
+- The extraction worker (docling and OCR) ends with each index run, as today.
 
-### Supervisor contract
+## Models
 
-`groundly start` starts Core alone. A dispatched operation needing RAG acquires access through `ensure()`. One caller starts the worker, concurrent callers share its readiness result. Use a listener bound on private loopback throughout handoff, or let the child bind port zero and report it through a private startup channel. Never release a probed port and bind it later. Authenticate readiness before sending business data, bypass environment proxies, bound startup and cleanup, keep secrets out of logs, command lines and extraction children. Retire the old client and token on every exit. Core shutdown and abrupt parent death must leave no orphan workers or descendants.
+### What is installed
 
-| State or event | Result |
-| --- | --- |
-| Stopped or crashed, new demand | Start a fresh generation. A failed start cleans up and fails all waiters with a cause. No background restart. |
-| Ready | Admit work atomically with activity tracking. Count a logical index or install job across all stages, including waits and gaps between calls. |
-| Last use ends | Start the service idle window. Each model separately times from its own last completed use. Probes and progress polls never reset timers. |
-| Idle timer fires | Internal command rechecks generation, deadline and activity before stopping. A new admission that wins the race keeps the worker. |
-| Whole unload | Close admission, drain existing users, stop and reap the process. Repeated requests coalesce. A stopped service stays stopped. |
-| Draining or stopping | Permit completion, cancellation and passive status. Reject new interactive compute with a retryable cause. Accept new jobs durably, defer their execution until stopped. Core-only operations continue. |
-| Stopped after drain | Queued work can immediately start a fresh process. Unload has no pause semantics. |
-| Unexpected exit | Fail every affected call and running job with a bounded worker cause. Preserve committed work. A later independent request or queued job may start RAG. Never replay the failed operation, including reads. |
+Three models, always as a set. RAG owns the list, the files and the folder.
 
-An accepted whole unload reports whether shutdown is pending or complete. Do not kill busy work to meet an unload deadline. A client timeout or disconnect alone does not establish worker completion. Track actual execution through cancellation acknowledgement, terminal outcome or confirmed process death. Distinguish slow, unreachable and crashed workers. Keep Phase 3 cold-search timeouts and named failures. Core shutdown retains Phase 2 interruption semantics.
+| Model | Kept on Apple Silicon | Kept elsewhere |
+|---|---|---|
+| `bge-m3` | f16 weights, sparse head, `tokenizer.json` (1.2 GB) | `pytorch_model.bin`, the `.pt` heads, config and tokenizer files (2.3 GB) |
+| `bge-reranker-v2-m3` | f16 weights, `tokenizer.json` (1.2 GB) | `model.safetensors`, config and tokenizer files (2.3 GB) |
+| docling | layout model and the accurate table model (0.4 GB) | the same |
 
-### Command behavior
+- **Declared files only.** Each model lists its repository, commit, and every file with its size and sha256. Nothing else is fetched, and a file that does not match is refused. Exact lists are for the builder to derive from what the engines open.
+- **Every revision is a commit.** `bge-m3` and the reranker keep their pins. docling's two repositories get ours: `docling-layout-heron` at `8f39ad3c0b4c58e9c2d2c84a38465abf757272d8` and `docling-models` at `fc0f2d45e2218ea24bce5045f58a389aed16dc23` (its `v2.3.0` tag), the revisions in the cache of the machine that ran the Phase 3 bench.
+- **OCR needs no download.** The RapidOCR models v2 uses ship inside the `rapidocr` package. Pointing docling at our folder must not change which OCR models it loads: the scanned fixture's text stays identical.
 
-| CLI operation | Effect |
-| --- | --- |
-| `groundly models` | List available resources, role, installed revision/state, loaded state, default pipeline readiness and any acquisition progress. Never start RAG. |
-| `groundly models install [id] [--force]` | Enqueue one global job for the named resource and dependencies, or the complete default pipeline for this platform. Report ID and follow progress. |
-| `groundly models uninstall [id] [-y/--yes]` | Preview removals, retained shared artifacts, readiness impact and potential automatic reacquisition. Confirm unless skipped. Reject busy targets immediately. Absence succeeds. |
-| `groundly models unload [id]` | Without ID, drain and stop RAG. With ID, evict only that idle model, keeping RAG alive. Busy target fails immediately. Already unloaded succeeds. Preserve all downloaded files. |
-| `groundly status` | Print the component tree and lane summary by default. Never start RAG. |
+### Where, and when it counts as installed
 
-Unknown IDs fail by name. No paths, model URLs, executable configuration or arbitrary revisions from clients. Uninstall of an idle loaded target first evicts it. Active use includes dependency reservations, downloading and conversion. Check and reserve the full affected set together before mutation, including after confirmation. A competing operation cannot slip between a busy check and deletion. Warn about queued work that can download a removed model again. Never remove subjects, source files, indexes, evidence or progress. A new use can reload an evicted resource.
+Everything is under `~/.groundly/models/<model>/<revision>/`, with the platform's form (MLX or torch) part of the folder name. **A model is installed exactly when its final folder exists.** A fetch works in a sibling staging folder and renames it into place as its last step, which is how the MLX conversion already works. There is no manifest to keep in step.
 
-## 5. Installation and offline guarantees
+- The installed folder holds only what runtime reads. On Apple Silicon the full-size weights are deleted once converted.
+- After a model is installed, its other revisions and any abandoned staging folders for them are deleted.
+- The Hugging Face cache is neither read nor written. Models already there are downloaded again, once.
 
-### Discovery and ownership
+### Fetching
 
-One set of RAG declarations supplies a packaged, data-only catalog readable by Core through a typed contract, even on a fresh machine. Include stable ID, display name, role, pin or artifact version, dependencies, default membership, platform and optional requirements. Validate uniqueness and dependency closure. Keep model-specific names and cache logic out of Core. A new adapter supplies its declarations through registration.
+**A short-lived child process downloads and converts one model, and it is the only process that may use the network.** RAG and the extraction worker run with the Hugging Face libraries in offline mode and load models by path. The child receives no RAG token, no course data and no Hugging Face credentials, and sends no library telemetry. Proxy settings from the environment apply to it. It checks free disk space first and fails by name when there is too little.
 
-A **model** is a manageable resource. An **artifact** is a versioned file set or conversion that resources may share. The default pipeline requires the pinned BGE-M3 weights and tokenizer, BGE reranker, Docling layout and extraction assets, RapidOCR assets for the default configuration, and applicable platform conversions. Include transitive requirements. Preserve MLX/torch interchange tolerance, and keep torch out of long-lived Apple Silicon processes. Optional future engines require separate selection.
+- **One fetch per model at a time.** A second caller waits for it and shares its result. Different models can be fetched at once. Waiting never holds the lock that loading and unloading use.
+- **Once started, a fetch runs to its end.** Closing the CLI or cancelling a job stops the waiting, not the download. `groundly stop` ends it. An interrupted fetch leaves its staging folder, which a later fetch may resume if the library supports that.
+- **Who fetches:**
+  - `groundly models install` fetches all three.
+  - An index job with at least one file to process first fetches `bge-m3` and docling if missing. If that fails, the job fails once, with that cause, before any file is touched. Cancelling during the wait ends the job `cancelled` with no outcome for the unprocessed files.
+  - A search fetches what it needs if missing (normally the reranker, as indexing brought `bge-m3`). With `--no-rerank` the reranker is not needed. Phase 3's 600-second limit stays; its message now says a model may still be downloading and points to `groundly models`.
+- **Failures name the model and the reason:** no network, not enough disk space, a file that failed its check, a failed conversion. Nothing is remembered; the next use tries again.
 
-RAG confines downloads, staging, conversions and third-party caches to Groundly's private `models/` tree. Use dedicated locations such as `huggingface/` and `converted/`. Neither consult nor clean global user caches. Keep the [download policy](../../v1/infrastructure/security.md) for Hugging Face pins and SHA-256-pinned RapidOCR assets from modelscope.cn. Forbid undeclared fallbacks, ambient credentials, telemetry and remote code. Configure third-party libraries and subprocesses accordingly. Reject escaping or symlinked storage paths and untrusted deletion targets. Derive mutations from owned identities and validated locations. Verify completeness and integrity before publication. Keep the RAG credential and student data away from download requests.
+### Commands
 
-RAG is the single writer of `models/manifest.json`. Serialize the short publication step across all resources. Merge each change into the latest committed state, atomically publish it and coordinate dependency cleanup with reservations. Independent downloads and conversions can overlap outside this step. It records confirmed installed identities, revisions, platform conversions and consumer requirements. Core reads validated metadata only. Compare against the bundled catalog to distinguish missing, installed and outdated. Missing initial manifest means no confirmed installs. Unreadable or invalid state means unknown with a diagnostic. Label passive readiness as last confirmed. Reconcile against actual files on RAG startup and before use, repairing stale metadata after interrupted publication or external deletion. Startup reconciliation performs no downloads or automatic removal of old revisions.
+| Command | Effect |
+|---|---|
+| `groundly models` | Each model with its revision, its state (installed, missing, downloading with progress) and its size on disk. Starts RAG if needed; loads no model. |
+| `groundly models install` | Fetches what is missing, showing progress, and exits 0 when all three are installed. With nothing missing it says so. |
+| `groundly models uninstall [-y]` | Shows what will be deleted and its size, asks, then deletes everything under `models/`. Refused while RAG is working, naming the work. Loaded models are unloaded first. Nothing installed is a success. Says that the next index or search will download again. |
+| `groundly models unload` | Stops RAG to free its memory. Files on disk stay. |
 
-### Acquisition and replacement
+**Install is a request, not a job.** The CLI sends one request that lasts until the install ends, and reads progress from the model list meanwhile, at the interval it already uses for jobs. The request finishes in Core even when the CLI is gone, so Ctrl-C leaves the download running and says so. This is an exception to "long work runs as jobs": an install has no subject, no per-item history worth keeping, and running it again is the retry.
 
-1. Resolve the requested dependency closure. Normal acquisition skips valid artifacts and prepares missing conversions from local files first. Online first use is automatic for CLI, web and MCP. Offline missing resources identify the exact requirement and how to prepare it online. A disabled reranker is unnecessary for that search.
-2. Share one in-flight acquisition for each artifact identity, pin and platform target. Share progress, result and named failure across jobs and requests. A consumer's cancellation detaches it. Stop the underlying operation cooperatively only when the last consumer withdraws. Never publish partial work or assume non-interruptible conversion has stopped. A later call can try again.
-3. Stage and verify privately, then publish atomically. Keep the working installation intact until replacement is ready. An ordinary install fails at the first failed resource, retaining earlier committed resources. An explicit retry reconciles disk state and skips valid completed work. Use library-supported resumption only.
-4. `--force` requires fresh downloads and fresh applicable conversions at the same catalog pins, even on a cache hit. Reject offline or busy replacement. Keep the prior working resource intact on failure. On successful replacement, invalidate every affected resident instance before releasing reservations or waiters, even with idle eviction disabled. The next use loads the new generation. A normal cache hit cannot satisfy a force request. Record forced replacements already completed within a failed job so a linked retry resumes remaining work.
-5. On a catalog update, report outdated revisions. Replace on explicit install or actual demand. Reclaim superseded artifacts only after successful replacement and once no installed resource or active operation requires them. Compute retention from declarations and installed requirements, without persistent reference counters. Preserve shared tokenizer files while another consumer requires them.
-6. Reinstalling the same pin preserves index compatibility. Embedding changes follow existing representation checks and rebuild on the next appropriate index operation. Reranker changes leave indexes compatible. Phase 5 supplies extraction identity. The model manager never rebuilds an index.
+The API gains the four operations as typed DTOs, JSON POST for the three that change something. The client, the OpenAPI document and the generated types change together. No MCP tool is added and the page gains no view.
 
-Success of the default install means a fresh process can index supported materials including scanned PDFs, retrieve and rerank, unload, restart and repeat with external networking blocked. A tokenizer-only snapshot is insufficient. Report per-resource stage and available progress through existing polling and status, including acquisitions attached to interactive requests.
-
-## 6. Job execution and diagnostics
-
-### Two independent lanes
-
-| Lane | Admission and execution |
-| --- | --- |
-| Index | Keep Phase 2's global FIFO, one running, at most one waiting per subject with source merging. Subject admission still serializes linking, retry and removal. |
-| Install | Global FIFO, one running, independent of subject locks. Explicit submissions have their own job IDs. No fabricated subject. |
-| Interactive | Search and page reads remain requests. Automatic acquisition belongs to the caller, including when it joins an explicit install. |
-
-No shared memory permit. Both lanes may compute at once. Preserve file outcomes and add typed resource outcomes to `jobs.db`. Evolve existing v2 storage and public contracts without losing job history. Existing clients and the page must handle global jobs without treating them as subject jobs. Phase 2's queued, running, cancelling and terminal states apply to both lanes. Keep cancellation cooperative, record the actual winner of a completion race and preserve committed results. Closing the admission request never cancels a durable job. Core restart marks unfinished jobs interrupted. Only an explicit retry creates a linked attempt. Job history survives trace pruning.
-
-### Index cancellation and missing dependencies
-
-Preserve the [Phase 2 file boundary](2026-12-09-v2-phase-2-subjects-sources-jobs-design.md). Acquire and reserve known requirements before starting extraction for a file. Cancellation while waiting detaches that consumer and leaves the unstarted file without an outcome. Once file processing begins, finish the file, report its committed outcome and stop before the next. If a lazy dependency emerges within the current file, retain that consumer until the file outcome. A cancellation that loses to completion records success.
-
-A missing requirement specific to some files (for example OCR) fails those files by name and preserves older chunks. Continue with unaffected files and reuse the same failure for that requirement within this run. If the run cannot proceed at all because a common prerequisite is missing, fail the job once with that cause. Keep earlier commits. No acquisition for an empty plan or an unchanged file. Test missing OCR in a mixed folder, a missing common embedder and cancellation before and after the file boundary.
-
-### Status and tracing
-
-A passive `GetStatus` reports Core version and address, process state, safe reason for last termination, resident memory per live process, RAG's extraction child and loaded models, plus running and queued counts by lane. Use `psutil` as a direct dependency. No estimated per-model RSS. Query live children through bounded authenticated health checks. If probing fails, report unavailable details without confusing a slow worker with a confirmed crash. Keep last termination in memory only. For example, after a whole unload with an empty queue, the expected shape is
+## Status
 
 ```text
-Core     Running   124 MB
-└─ RAG   Stopped   Manual unload
-Jobs     Index 0 running, 0 queued   Install 0 running, 0 queued
+Groundly 2.0.0 at http://127.0.0.1:8765
+Core   running   124 MB
+RAG    stopped   idle for 15 minutes
+Jobs   0 running, 0 queued
 ```
 
-Link each background execution span to its original admitting operation. Later requests merged into a waiting index job record the existing job ID on their own spans. A retry links to its new admission and records the prior job ID. Propagate trace context to RAG. Include trace and span IDs in logs. Each process batches its own local spans. Core prunes `traces.db` at startup and hourly to seven days. A tracing failure cannot change a committed result.
+While RAG runs, its line shows its memory, its extraction worker's memory, and which models are loaded. After a crash it shows the cause until the next start; that cause lives in memory only.
 
-Trace worker starts, exits, resource download, conversion, loading and eviction, scan, extraction, chunking, embedding, persistence, retrieval channels, fusion, reranking and job transitions. Bound attributes to approved values such as job ID, subject ID, ordinal, counts, engine, durations and safe outcomes. Exclude course text, filenames, paths, queries, credentials, raw errors and payloads. No spans per polling tick, token, vector, download chunk or candidate. Keep polling and status free of activity side effects.
+**Memory is what the process really holds.** On macOS that is the physical footprint, the number Activity Monitor shows, because resident size does not see MLX weights. Measured on 2026-12-13 on the development Mac, with `bge-m3` loaded and then unloaded:
 
-## 7. Nine increments and their exit checks
+| | Resident size | Footprint |
+|---|---|---|
+| Loaded | 1,117 MB | 1,053 MB |
+| 2 s after unload | 433 MB | 153 MB |
+| 1 GB MLX array alone | 36 MB | 1,095 MB |
 
-Each increment ends with a working demonstration and tests. Introduce private dispatch, instrumentation and contract changes alongside the first dependent behavior. The final increments complete coverage. Keep the public install operation job-backed from its first release.
+Core reads it through the system's `proc_pid_rusage` call, and resident size through `psutil` on other platforms. `psutil` becomes a direct dependency of the server and also finds the child processes.
 
-| # | Scope | Demonstration required before moving on |
-| --- | --- | --- |
-| 1 | Supervisor foundation | Start Core without RAG. Race the first callers and see one authenticated worker. Kill it during a request, observe failure once and restart on new demand. |
-| 2 | Configuration and resource lifetime | Show deterministic independent eviction, zero timers, draining with active work and manual unload. Cover stale timers and Core teardown. |
-| 3 | Catalog and dedicated storage | List supported models without starting RAG. Reconcile stale installation state and preserve an unrelated shared cache. |
-| 4 | Acquisition | Index and search with missing weights. Demonstrate one shared acquisition, cancellation by one or all callers, failure recovery and offline refusal. |
-| 5 | Management operations | Exercise RAG's typed install and replacement operations through the private contract. Demonstrate targeted unload, confirmed uninstall, retained dependencies, clean forced replacement and obsolete revision cleanup. |
-| 6 | Persistent installation | Expose CLI and HTTP install through the independent lane. Follow, reconnect, cancel, interrupt and explicitly retry. Run indexing in parallel. |
-| 7 | System status | Show the component tree, lane summaries and last exit cause in all service states. Poll without waking or extending worker lifetime. |
-| 8 | Observability | Follow both internal job commands from admission across processes. Check merged requests, trace hygiene, retention and log correlation. |
-| 9 | Acceptance and parity | Run the offline exercise, lifecycle bench and retrieval comparison below. Record measured evidence and close only proven parity rows. |
+- `GetStatus` moves from `retrieval` to a new `system` module, which also owns the four model operations and `StopIdleWorker`.
+- Status asks RAG only when it is running, and does not count as a use. If RAG does not answer quickly, status says so and still replies.
+- **The reply stays small and fast.** Every client decides whether Groundly is running by reading at most 4,096 bytes of `/api/status` within 2 seconds (`runtime.py`), so a slow or large status would make the CLI and the relay say Groundly is stopped.
 
-## 8. Acceptance evidence
+## Traces
 
-Use deterministic clocks, stub models, real temporary SQLite and in-process HTTP for routine cases. Use real subprocesses for supervision and isolation. Run heavyweight tests separately with isolated homes. Preserve Phases 1–3 acceptance behavior except the explicitly changed readiness and lifecycle expectations.
+- **Job spans link to the request that queued the job.** A request merged into a queued job records that job's id on its own span. A retry links to its own request and records the earlier job's id.
+- **New spans:** RAG start and stop, model fetch, model load and unload, and per file: extraction, embedding, storing. Per search: query encoding, each channel, fusion, reranking.
+- **Attributes come from a fixed list:** job id, subject, file ordinal, pages, chunks, counts, outcome, engine, model name, durations. Never course text, queries, file names, paths or error messages.
+- Core deletes spans older than 7 days at startup and every hour. Log lines carry the trace and span id. A tracing failure never changes a result.
 
-1. Exercise every transition in §4, including cold concurrent admission, failed startup, stale callbacks, crashes during search and mutation, and shutdown with an active extractor. No replay or orphan processes. Verify fresh credentials, loopback isolation, rejection of malformed worker reports and no extraction child token leakage. A cross-site search must cause zero starts or downloads. Check destination, credential and telemetry restrictions during online preparation.
-2. Hold an index job between files, request unload twice, submit another job, reject an interactive request, cancel or finish the first job and observe drain followed by queued demand. Race an uninstall with acquisition. Prove busy rejection and no accidental deletion. Verify invalid config, restart-only updates and zero timers.
-3. Prove §5 with partial caches, missing conversions, shared tokenizer, converted-only removal, prompt rejection, `-y`, forced replacement failure, interrupted publication, tampered manifests, path confinement and an unrelated cache sentinel. Confirm neither subject data nor index identity changes on same-pin reinstall.
-4. Exercise both lanes simultaneously. Preserve prior v2 jobs, completed items, retry links, reconnectable progress, cancellation races and interruption on restart. Verify cross-host deduplication including an install joined by a search. Cancel each consumer in turn. Finish two distinct resource acquisitions concurrently and verify both manifest entries survive. Force replacement with model and service timers at zero and prove the next use loads the new weights.
-5. Check passive inspection before first use, after idle exit and after crash. Verify retention across startup and an hourly tick, linked spans and redaction using synthetic private strings. Verify architecture boundaries, generated contracts, the existing MCP surface, CLI and web consumers.
-6. **Offline exercise.** In an empty, isolated home install the default pipeline online. Restart with offline mode enabled, no ambient model cache and external connections denied and monitored for the process tree. Index the supported fixture set including a scanned PDF, perform cited hybrid retrieval with reranking, read a page, unload, restart and repeat. Require zero attempted external fetches. Remove a required asset and prove a named offline failure. Run on MLX and non-Apple backends.
-7. **Real lifecycle benchmark.** Drive the bundled product via its public hosts. Record commit, machine, backend, pins, timers, cache conditions and sample interval. Measure Core-only startup latency and idle RSS, indexing wall time and peak process-tree RSS, a cold search on an existing index with installed weights, warm p50/p95, before/after RSS at each model eviction and service exit, remaining Core RSS and next-use latency. Repeat unload and activation cycles, tracking child PIDs and residual memory. Report concurrent install/index peaks separately. Distinguish download time from a cold model load. Check worker exit and successful reuse directly, since allocator behavior affects RSS.
-8. **Retrieval and parity.** Use the [baseline](../../v2/baseline.md) digest and Phase 3's 50 apd queries. Require unchanged reranked quality at recorded precision (exact@8 0.940, within-one@8 0.980, MRR within-one@8 0.835). Compare with Phase 3's 623.6/875.5 ms search p50/p95, 234.9 s indexing and 4,272 MB peak RSS. Record measurements without arbitrary latency or RSS cutoffs. Commit a summary here only after execution. Keep raw results and course materials out of git.
+## Increments
 
-Use v1 at `d4cc0fb` as a behavioral reference. Port the intent of `tests/cli/test_cli_models.py` (bare inspection, cache hit/miss, force, conversion, named failure, confirmation, absent and converted-only removal) and `tests/llm/test_llm_embeddings.py` (last-use timing, active iterator and reload). The four Phase 4 entries in the parity matrix stay pending until named v2 tests prove them. Manual unload and supervision are new.
+| # | Scope | Shown before moving on |
+|---|---|---|
+| 1 | Supervisor, `RunIndexJob`, cross-site refusal | `start` leaves RAG stopped. Two first searches at once start one process. Killing it mid-search fails that search once, by name; the next one works. Killing Core leaves no process behind. |
+| 2 | `config.toml`, idle timers, `models unload` | With a fake clock, each model and the service go idle on their own. Unload during an index job is refused and names the job. |
+| 3 | Model folder, fetch process, `models`, `install`, `uninstall` | On an empty home, `install` then indexing and searching with the network blocked. |
+| 4 | Status and traces | Status before first use, while indexing, after idle stop and after a crash, none of which starts RAG. One job followed from its request to its last file in `traces.db`. |
+| 5 | Acceptance | The list below. |
 
-## 9. Design calls to check during review
+## Acceptance
 
-The following details fill gaps in the discussion and can be revised independently.
+CI uses stub models, a controllable clock, real SQLite files and real child processes for anything about processes. Items 5 to 7 run on the student's machine.
 
-- Apply the file cancellation and dependency failure policy in §6 to implicit acquisition. It keeps the Phase 2 outcome rules while allowing cancellation before a file starts.
-- Bare uninstall targets the default pipeline. Explicitly selected optional resources survive. Revalidate the preview at commit and ask again if destructive targets expand. A stopped service may start for a confirmed disk mutation. Passive preview and memory-only unload never start it.
-- Treat unload during startup as a drain of already admitted work. Count active work against its original process generation so late completions cannot release a replacement's reservations. During draining, an active job can still acquire its remaining dependencies.
-- Bundle a data projection of the RAG declarations with a drift check. Reject unknown keys in the Phase 4 settings sections. Use the same private cache on every launch within a home. No migration or deletion of old external caches.
-- For a force operation already in progress, new consumers of the same target join the acquisition. They see its success or failure together. A subsequent call can use the preserved prior installation after failure. Test this ordering and the reverse, where an active user prevents force.
-- Publish a complete replacement resource and its conversions together. Force applies to the selected closure, and busy checks include shared artifacts. Keep externally visible state on the last good generation until the switch. Clean abandoned private staging safely during reconciliation.
-- Leave precise routes, DTO names, listener handoff choice, storage migration details, atomic filesystem primitives, polling intervals and benchmark repetition counts to the builder. Keep those decisions within the guarantees above.
+1. Every row of the supervisor table has a test, including a use that arrives during a stop, a failed start with several callers waiting, a search that timed out in Core but still runs in RAG, and Core killed during extraction.
+2. A stored job from Phase 2 still lists, and cancel, retry and interruption behave as before. Cancelling during a model fetch leaves the job `cancelled`, and the fetch completes.
+3. Two callers needing one model cause one fetch. A fetch that fails, is killed, or produces a wrong checksum leaves nothing that counts as installed, and the next use tries again. Uninstall is refused while a fetch, search or index run is in progress, and leaves subjects and a decoy Hugging Face cache untouched.
+4. A cross-site `/api/` GET starts nothing. The fetch process receives no token and no credentials. Spans from a run over synthetic private strings contain none of them.
+5. **Offline.** In an empty home, `models install`, then block external network for the whole process tree: index the fixture set including the scan, search with reranking, read a page, unload, and repeat after a restart, with no external connection attempted. Delete one model folder: the failure names it. Once on MLX and once on torch.
+6. **Lifecycle numbers,** recorded in this spec without pass marks: Core start time and idle memory; memory after indexing, after each model unloads and after RAG stops; first search with RAG stopped and models installed; warm search p50 and p95; disk used by `models/`. Memory is read 5 seconds after each unload, since the system takes a moment to reclaim it.
+7. **Quality unchanged.** The 50 apd queries give exactly Phase 3's `hit_exact@8` 0.940, `hit_within1@8` 0.980 and `mrr_within1@8` 0.835. Indexing time is recorded next to Phase 3's 234.9 s. Peak memory is recorded twice: as resident size, to compare with Phase 3's 4,272 MB, and as footprint.
+8. The four Phase 4 rows of the parity matrix name their v2 tests. v1's intent comes from `tests/cli/test_cli_models.py` and the idle tests in `tests/llm/test_llm_embeddings.py` at `d4cc0fb`.
+
+## What the first draft had and this one does not
+
+| Cut | Instead | Comes back when |
+|---|---|---|
+| Install job lane | One request the CLI follows | Installs need history or a queue |
+| Installation manifest and bundled catalog in Core | The folder exists only when complete; RAG answers `groundly models` | The page must show models while RAG is stopped |
+| Draining on unload | Refused while busy | Students report having to wait to unload |
+| `--force`, live replacement | Uninstall, then install; v1's `--force` is retired | Reinstalling one model becomes common |
+| Per-model commands | The whole set | Phase 5 adds an optional engine |
+| Offline setting | Installed models never use the network | A student wants downloads refused rather than attempted |
+| Cancelling a shared download | It runs to its end | — |
+
+## Calls made here
+
+The student chose the smaller model manager. These follow from it and can be changed:
+
+- Install survives Ctrl-C. The choice was presented as "closing the terminal stops an install"; letting the request finish turned out simpler and kinder.
+- `groundly models` may start RAG. It is something the student asked for, unlike status, which programs poll.
+- The network is confined to a separate fetch process, so "nothing is sent during study" is structural, not a setting.
+- A RAG that stops answering is ended only by `groundly stop`. Forcing it from unload would sometimes kill work that was only slow.
+- Search during an install of models it does not need is unaffected; they only share bandwidth.
+- Index jobs fetch docling even for a folder with no PDF. One rule is simpler than a per-format one, at a cost of 0.4 GB.
+
+## Left to the builder
+
+Routes and DTO names, how the port and end-of-file pipes are arranged, the staging folder's name, whether docling gets its models through `artifacts_path` or a private cache folder, the exact file lists, the log format, and how the network is blocked in acceptance 5.

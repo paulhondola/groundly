@@ -63,7 +63,7 @@ flowchart TB
     classDef built fill:#dcfce7,stroke:#16a34a
     classDef planned fill:#f3f4f6,stroke:#9ca3af,stroke-dasharray:4 3
 
-    MED[Mediary]:::built --> SUB & RET & IDX & JOB & SYS & MODELS
+    MED[Mediary]:::built --> SUB & RET & IDX & JOB & SYS
     MED --> LATER
 
     subgraph Modules["modules: reached only through their package API"]
@@ -72,7 +72,6 @@ flowchart TB
         IDX[indexing]:::built
         JOB[jobs]:::built
         SYS[system]:::planned
-        MODELS[models]:::planned
         LATER[grounding · assessments · runs · sharing]:::planned
     end
 
@@ -90,7 +89,7 @@ flowchart TB
 | --- | --- |
 | subjects, retrieval, indexing, jobs | 1–2 |
 | Narrow consumer-owned ports (`MaterialCatalog`, `SourceCatalog`, `SubjectGate`), one import-linter contract per module, worker error types moved to infra | 3, with `get_page` (increment 1), whose new catalog reads need them |
-| `system` (status, `ComponentProbe` port, supervisor commands), `models` (inspection and management) | 4 |
+| `system` (status, model operations, idle stop) | 4 |
 | grounding 6 · assessments 7 · runs 8 · sharing 9 | as listed |
 
 A module reaches another only through its `__init__` (messages, results, errors, domain values). What it needs from another module it declares as its own port; the provider implements it structurally and the composition root wires it.
@@ -122,7 +121,7 @@ sequenceDiagram
 | Part | Phase |
 | --- | --- |
 | Endpoint dispatch, tracing behavior, isolated notifications | 1 |
-| `RunIndexJob` and `RunInstallJob` (internal commands, job scope, linked spans), `StopIdleWorker`, `UnloadModels` | 4, where on-demand services need every call inside a dispatch |
+| `RunIndexJob` (internal command, linked spans), `StopIdleWorker`, `UnloadModels` | 4, where on-demand services need every call inside a dispatch |
 | `StartRun` (internal), run-authorization behavior, notifications feeding SSE | 8 |
 
 Rule: Core contacts a service only from a handler Mediary dispatched. An endpoint starts a dispatch; Core's own triggers (job runner, idle timer) send internal commands that no host can send because they are not exported. Only Core's own process lifetime is outside Mediary; services die with Core.
@@ -134,14 +133,10 @@ stateDiagram-v2
     [*] --> Stopped
     Stopped --> Starting: ensure() in a handler
     Starting --> Ready: health ok
-    Starting --> Stopped: spawn failed
-    Ready --> Stopping: idle and inactive
-    Ready --> Draining: whole unload
-    Starting --> Draining: unload pending for admitted work
-    Draining --> Stopping: all admitted work finished
+    Starting --> Stopped: start failed
+    Ready --> Stopping: idle, or unload while nothing runs
     Stopping --> Stopped: child reaped
     Ready --> Crashed: unexpected exit
-    Draining --> Crashed: unexpected exit or failed startup
     Crashed --> Starting: next demand
 ```
 
@@ -150,7 +145,7 @@ stateDiagram-v2
 | Spawn with token, health wait, stop with Core | 1 (eager, at Core startup) |
 | On-demand `ensure()`, idle stop, unload, restart on next use | 4 |
 
-Core shutdown ends all services in every state. A worker crash fails affected calls without replay. During drain, queued jobs wait and new compute requests fail with a retryable cause. RAG owns individual resource timers and targeted eviction. See [Phase 4](../superpowers/specs/2026-12-13-v2-phase-4-services-on-demand-design.md).
+Core shutdown ends all services in every state. A worker crash fails affected calls without replay. Unload is refused while RAG is working. A use that arrives during a stop waits, then starts a new process. RAG owns the per-model timers. See [Phase 4](../superpowers/specs/2026-12-13-v2-phase-4-services-on-demand-design.md).
 
 ## 5. Status
 
@@ -172,9 +167,9 @@ flowchart LR
 | Part | Phase |
 | --- | --- |
 | `GetStatus` (version, RAG ready or down) | 1 |
-| Status tree with component state, cause, process RSS, loaded models and job counts | 4 (bridge and sandbox 8, remote 9, MeMo future) |
+| Status tree with component state, cause, process memory, loaded models and job counts | 4 (bridge and sandbox 8, remote 9, MeMo future) |
 
-A probe never starts anything: a stopped service reports stopped. A running service reports its own children through `/health`. Memory comes from `psutil`, which becomes a direct dependency.
+A probe never starts anything: a stopped service reports stopped. A running service reports its own children through `/health`. Memory is the physical footprint on macOS, where resident size misses MLX weights, and resident size through `psutil` elsewhere.
 
 ## 6. RAG service
 
@@ -210,7 +205,7 @@ flowchart TB
 | --- | --- |
 | Index run, extraction child (extracts and chunks), embedder protocol, dense vectors | 1–2 |
 | Channel protocol, sparse, BM25, RRF, reranker, `explain`, `/page` | 3 |
-| Health with children, models and memory, private model acquisition and management | 4 |
+| Health with loaded models and work in progress, the fetch process, model list, install and uninstall | 4 |
 | Extraction/chunking split, index orchestration out of `app.py`, fusion as a seam, named profiles, representation compatibility | 5 |
 
 A lean pipeline: no Mediary, no layers. Extension lives in protocols (embedder, channel, reranker; later extractor, chunker, fusion) and a registry by name in Phase 5.
@@ -271,18 +266,16 @@ flowchart LR
     classDef planned fill:#f3f4f6,stroke:#9ca3af,stroke-dasharray:4 3
 
     EI[EnqueueIndex]:::built --> IL[Index lane]:::built
-    EM[EnqueueInstall]:::planned --> ML[Install lane]:::planned
-    ML --> RAG
     SR[StartRun]:::planned --> RL[Run lane]:::planned
     IL --> RAG[RAG]:::built
     RL --> ACP[ACP bridge]:::planned
-    IL & ML & RL --> JDB[(jobs.db)]:::built
+    IL & RL --> JDB[(jobs.db)]:::built
 ```
 
 | Part | Phase |
 | --- | --- |
 | Job states, index lane (1 running, 1 waiting per subject, sources merge), retry links attempts | 2 |
-| Global install lane, one running FIFO alongside indexing. Automatic downloads belong to the caller. No shared memory permit. | 4 |
+| Model installation is a request, not a job. No shared memory permit. | 4 |
 | Run lane: kind `run`, 5 running, 10 waiting, a blocked head is skipped, quota checked before each start, 20-minute limit (v1 ran one at a time) | 8 |
 | One running job per subject across index and run lanes; a queued index job goes first | 8 |
 
@@ -298,7 +291,6 @@ flowchart TB
     subgraph Home["~/.groundly"]
         RT[start.json · jobs.db · traces.db]:::built
         CFG[config.toml]:::planned
-        MM[models/manifest.json]:::planned
         OPS[remote.db · activity.db]:::planned
         MOD[models]:::built
         subgraph Subject["subjects/name"]
@@ -311,15 +303,15 @@ flowchart TB
     LINK[Linked folders]:::built
 
     CORE[Core] --> RT & MAN & SDB
-    CORE -. reads .-> CFG & MM
-    RAGS[RAG] --> IDB & MOD & MM
+    CORE -. reads .-> CFG
+    RAGS[RAG] --> IDB & MOD
     RAGS -. reads .-> LINK
 ```
 
 | Part | Phase |
 | --- | --- |
 | `start.json`, `jobs.db`, `traces.db`, `manifest.json`, `sources.toml`, `subject.db` (materials), `index.db`, `models/` | 1–2 |
-| Global lifecycle settings in `config.toml`, private artifacts and `models/manifest.json` | 4 |
+| Idle settings in `config.toml`, complete models in `models/<model>/<revision>/` | 4 |
 | Evidence, topics, questions in `subject.db` | 6 |
 | `progress.db` | 7 |
 | General configuration commands, `remote.db`, `activity.db`, managed copies | 9 |
@@ -468,7 +460,7 @@ Traces serve debugging. Every process writes its own spans to the one file; no c
 | Phase | Added by these decisions |
 | --- | --- |
 | 3 | Increment 1 (`get_page`) also brings the narrow ports, per-module import contracts and worker errors in infra. |
-| 4 | On-demand services, model lifecycle, offline readiness, global install jobs, system status, linked job spans, trace retention and lifecycle measurements. |
+| 4 | On-demand services, idle settings, `groundly models`, offline use once installed, status tree, linked job spans, trace retention and lifecycle measurements. |
 | 5 | Representation compatibility; index orchestration out of `app.py`, with the extraction/chunking split. |
 | 6 | Passage handle; the gate's stale and unavailable rule. |
 | 8 | ACP bridge and Sandbox services, with v1's permission seam and its isolation tests kept inside the sandbox; the run token held by the bridge, never the agent; runs as jobs; one running job per subject; `/api/events`; runs unavailable on Windows, recorded as a deliberate parity change. |
