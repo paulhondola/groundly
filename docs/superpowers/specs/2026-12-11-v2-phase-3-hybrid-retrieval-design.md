@@ -110,3 +110,10 @@ A v2 harness under `bench/retrieval/` drives the product the way a student does:
 - **Filters wait** (table above): the student's rule, a v1 behavior per increment, leaves them out.
 - **Dense-only bench run in increment 2**, so a gap to v1 is found before three channels hide its cause.
 - Module names inside `groundly_rag` (the review's suggested layout is a direction, not a requirement; no empty packages).
+
+## Bench record
+
+| increment | hit_exact@8 | hit_within1@8 | mrr_within1@8 | p50 ms | p95 ms | index s | peak RSS MB |
+|---|---|---|---|---|---|---|---|
+| v1 baseline (`d4cc0fb`) | 0.940 | 0.980 | 0.835 | 920 | 1304 | 259.5 | 3649 |
+| 2 (dense-only) | 0.980 | 0.980 | 0.771 | 37.7 | 42.4 | 425.7 | 2967 |

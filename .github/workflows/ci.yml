@@ -41,7 +41,7 @@ jobs:
       - run: uv run --locked ruff check .
       - run: uv run --locked ruff format --check .
       - run: uv run --locked lint-imports
-      - run: uv run --locked pytest tests/architecture tests/integration tests/e2e tests/security -m "not slow" -q
+      - run: uv run --locked pytest tests/architecture tests/bench tests/integration tests/e2e tests/security -m "not slow" -q
 
   web:
     runs-on: ubuntu-latest
