@@ -4,6 +4,7 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import JobsPanel from "#lib/jobs/JobsPanel.svelte";
+  import { isPdf, materialHref } from "#lib/subjects/material.js";
   import SubjectList from "#lib/subjects/SubjectList.svelte";
 
   let subject = $state("");
@@ -57,7 +58,17 @@
       {#each results.data.hits as hit, i (i)}
         <li class="rounded-md border p-4">
           <div class="font-mono text-xs text-muted-foreground">
-            {hit.uri}
+            {#if isPdf(hit.relative_path)}
+              <a
+                href={materialHref(results.data.subject, hit.source, hit.relative_path, hit.page ?? null)}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-sveltekit-reload
+                class="underline underline-offset-4 hover:text-foreground"
+              >{hit.uri}</a>
+            {:else}
+              {hit.uri}
+            {/if}
             {#if !hit.available}<span class="ml-2 rounded border border-destructive px-1 text-destructive">unavailable</span>{/if}
             {#if hit.stale}<span
                 class="ml-2 rounded border px-1"
