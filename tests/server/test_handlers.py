@@ -5,10 +5,12 @@ import re
 import shutil
 
 import pytest
+from groundly_contracts.api import HitExplain
 from groundly_contracts.rag import (
     RagChunk,
     RagFileOutcome,
     RagHit,
+    RagHitExplain,
     RagIndexDone,
     RagIndexedFile,
     RagPageResponse,
@@ -789,3 +791,56 @@ async def test_get_page_tracks_availability_staleness_and_unknowns(tmp_path):
         await GetPageHandler(w.catalog, FakeRag()).handle(
             GetPage("groundly://demo/corpus/%2e%2e/x.pdf")
         )
+
+
+async def test_search_drops_unknown_file_together_with_its_explain_entry(tmp_path, caplog):
+    w, _ = await _indexed_demo(tmp_path)
+
+    class ExplainRag(FakeRag):
+        def __init__(self) -> None:
+            super().__init__()
+            self.search_requests = []
+
+        async def search(self, request):
+            self.search_requests.append(request)
+            return RagSearchResponse(
+                hits=[
+                    RagHit(
+                        source="corpus",
+                        relative_path="Lectures/ghost.pdf",
+                        sha256=self.hit_sha,
+                        page=1,
+                        heading_path="Ghost",
+                        text="unknown passage",
+                        score=1 / 61,
+                        explain=RagHitExplain(
+                            channels={"dense": 1}, fused_score=1 / 61, fused_rank=1
+                        ),
+                    ),
+                    RagHit(
+                        source="corpus",
+                        relative_path="Lectures/01 processes.pdf",
+                        sha256=self.hit_sha,
+                        page=3,
+                        heading_path="1.2 Deadlock",
+                        text="circular wait",
+                        score=1 / 62,
+                        explain=RagHitExplain(
+                            channels={"dense": 2}, fused_score=1 / 62, fused_rank=2
+                        ),
+                    ),
+                ]
+            )
+
+    rag = ExplainRag()
+    result = await SearchHandler(w.catalog, rag).handle(Search("demo", "deadlock", explain=True))
+    assert rag.search_requests[0].explain is True
+    assert [h.relative_path for h in result.hits] == ["Lectures/01 processes.pdf"]
+    assert result.explain == [
+        HitExplain(channels={"dense": 2}, fused_score=1 / 62, fused_rank=2, rerank_score=None)
+    ]
+    assert "unknown file" in caplog.text
+
+    plain = await SearchHandler(w.catalog, rag).handle(Search("demo", "deadlock"))
+    assert rag.search_requests[1].explain is False
+    assert plain.explain is None

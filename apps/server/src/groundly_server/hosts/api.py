@@ -132,8 +132,9 @@ async def search(
     q: str,
     mediator: FromDishka[Mediator],
     k: Annotated[int, Query(ge=1, le=50)] = 8,
+    explain: bool = False,
 ) -> SearchResult:
-    return await mediator.send(Search(subject, q, k))
+    return await mediator.send(Search(subject, q, k, explain=explain))
 
 
 @router.get("/page")

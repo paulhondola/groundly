@@ -123,11 +123,11 @@ class _FailsOnce(HashEmbedder):
         super().__init__()
         self.calls = 0
 
-    def encode_dense(self, texts):
+    def encode(self, texts):
         self.calls += 1
         if self.calls == 1:
             raise RuntimeError("out of memory")
-        return super().encode_dense(texts)
+        return super().encode(texts)
 
 
 async def test_any_error_in_one_file_fails_only_that_file(tmp_path):
@@ -202,12 +202,12 @@ class _Blocks(HashEmbedder):
         self.entered = threading.Event()
         self.release = threading.Event()
 
-    def encode_dense(self, texts):
+    def encode(self, texts):
         self.calls += 1
         if self.calls == self.on:
             self.entered.set()
             self.release.wait(5)
-        return super().encode_dense(texts)
+        return super().encode(texts)
 
 
 def _client(app):
@@ -425,9 +425,9 @@ async def test_a_search_racing_a_drop_never_recreates_the_index(tmp_path):
     IndexStore(tmp_path / "subjects/os/representations/default/index.db").close()
 
     class RemovedWhileEmbedding(HashEmbedder):
-        def encode_dense(self, texts):
+        def encode(self, texts):
             shutil.rmtree(tmp_path / "subjects/os")
-            return super().encode_dense(texts)
+            return super().encode(texts)
 
     app = create_app(token="t", home=tmp_path, embedder=RemovedWhileEmbedding())
     async with httpx.AsyncClient(
@@ -521,3 +521,33 @@ async def test_page_of_a_subject_without_index_is_404(rag):
         json={"subject": "nope", "source": "lec", "relative_path": "a.pdf", "page": 1},
     )
     assert r.status_code == 404 and r.json()["detail"] == "subject nope has no index"
+
+
+async def test_search_returns_explain_only_when_requested(rag):
+    pdf = CORPUS / "Lectures/01-processes.pdf"
+    [out] = _outcomes(
+        await rag.post(
+            "/index",
+            json=_body(
+                "demo",
+                [{"source": "lec", "path": str(pdf), "relative_path": "Lectures/01-processes.pdf"}],
+            ),
+        )
+    )
+    assert out["status"] == "indexed"
+    plain = (
+        await rag.post("/search", json={"subject": "demo", "query": "circular wait deadlock"})
+    ).json()["hits"]
+    assert plain and all(h["explain"] is None for h in plain)
+
+    explained = (
+        await rag.post(
+            "/search", json={"subject": "demo", "query": "circular wait deadlock", "explain": True}
+        )
+    ).json()["hits"]
+    assert explained[0]["explain"] == {
+        "channels": {"dense": 1},
+        "fused_score": pytest.approx(1 / 61),
+        "fused_rank": 1,
+        "rerank_score": None,
+    }

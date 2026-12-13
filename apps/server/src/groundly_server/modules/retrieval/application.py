@@ -3,11 +3,19 @@
 import logging
 from dataclasses import dataclass
 
-from groundly_contracts.api import PageChunk, PageResult, SearchHit, SearchResult, Status
+from groundly_contracts.api import (
+    HitExplain,
+    PageChunk,
+    PageResult,
+    SearchHit,
+    SearchResult,
+    Status,
+)
 from groundly_contracts.rag import RagPageRequest, RagSearchRequest
 from groundly_contracts.runtime import VERSION
 from mediary.cqrs import Query, query
 
+from groundly_server.infra.workers import RagFailed
 from groundly_server.modules.retrieval.domain import citation_uri, parse_citation_uri
 from groundly_server.modules.retrieval.ports import (
     MaterialCatalog,
@@ -39,6 +47,7 @@ class Search(Query[SearchResult]):
     subject: str
     query: str
     k: int = 8
+    explain: bool = False
 
 
 class SearchHandler:
@@ -50,10 +59,13 @@ class SearchHandler:
         subject = SubjectName.parse(q.subject)
         if not self._catalog.exists(subject):
             raise SubjectNotFound(subject)
-        response = await self._rag.search(RagSearchRequest(subject=subject, query=q.query, k=q.k))
+        response = await self._rag.search(
+            RagSearchRequest(subject=subject, query=q.query, k=q.k, explain=q.explain)
+        )
         present = await self._catalog.source_availability(subject)
         rows = {(m.source, m.relative_path): m for m in await self._catalog.materials(subject)}
         hits: list[SearchHit] = []
+        explain: list[HitExplain] | None = [] if q.explain else None
         for h in response.hits:
             row = rows.get((h.source, h.relative_path))
             if row is None:
@@ -61,6 +73,17 @@ class SearchHandler:
                 # RAG service out of step with subject.db, never evidence.
                 log.warning("search in %s returned a passage of an unknown file", subject)
                 continue
+            if explain is not None:
+                if h.explain is None:
+                    raise RagFailed("the RAG service omitted explain details")
+                explain.append(
+                    HitExplain(
+                        channels=h.explain.channels,
+                        fused_score=h.explain.fused_score,
+                        fused_rank=h.explain.fused_rank,
+                        rerank_score=h.explain.rerank_score,
+                    )
+                )
             hits.append(
                 SearchHit(
                     uri=citation_uri(subject, h.source, h.relative_path, h.page),
@@ -74,7 +97,7 @@ class SearchHandler:
                     stale=h.sha256 != row.sha256,
                 )
             )
-        return SearchResult(subject=subject, query=q.query, hits=hits)
+        return SearchResult(subject=subject, query=q.query, hits=hits, explain=explain)
 
 
 @query

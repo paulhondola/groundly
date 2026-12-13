@@ -75,6 +75,16 @@ class RagSearchRequest(_Strict):
     representation: str = "default"
     query: str
     k: int = Field(8, ge=1, le=50)
+    explain: bool = False
+
+
+class RagHitExplain(_Strict):
+    """Per-hit ranking breakdown from the RAG service."""
+
+    channels: dict[str, int | None]
+    fused_score: float = Field(allow_inf_nan=False)
+    fused_rank: int = Field(ge=1)
+    rerank_score: float | None = Field(default=None, allow_inf_nan=False)
 
 
 class RagHit(_Strict):
@@ -87,6 +97,7 @@ class RagHit(_Strict):
     heading_path: str | None
     text: str = Field(min_length=1)
     score: float = Field(allow_inf_nan=False)
+    explain: RagHitExplain | None = None
 
 
 class RagSearchResponse(_Strict):

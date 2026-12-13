@@ -264,6 +264,22 @@ export interface components {
       detail?: components["schemas"]["ValidationError"][];
     };
     /**
+     * HitExplain
+     * @description Per-hit ranking breakdown: 1-based channel ranks, RRF score and rank, and rerank score.
+     */
+    HitExplain: {
+      /** Channels */
+      channels: {
+        [key: string]: number | null;
+      };
+      /** Fused Rank */
+      fused_rank: number;
+      /** Fused Score */
+      fused_score: number;
+      /** Rerank Score */
+      rerank_score?: number | null;
+    };
+    /**
      * IndexBody
      * @description With a path, link that folder (if new) and index it; without, re-index every source.
      */
@@ -454,6 +470,8 @@ export interface components {
     };
     /** SearchResult */
     SearchResult: {
+      /** Explain */
+      explain?: components["schemas"]["HitExplain"][] | null;
       /** Hits */
       hits: components["schemas"]["SearchHit"][];
       /** Query */
@@ -833,6 +851,7 @@ export interface operations {
       query: {
         q: string;
         k?: number;
+        explain?: boolean;
       };
       header?: never;
       path: {

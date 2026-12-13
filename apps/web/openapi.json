@@ -102,6 +102,53 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HitExplain": {
+        "additionalProperties": false,
+        "description": "Per-hit ranking breakdown: 1-based channel ranks, RRF score and rank, and rerank score.",
+        "properties": {
+          "channels": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Channels",
+            "type": "object"
+          },
+          "fused_rank": {
+            "minimum": 1.0,
+            "title": "Fused Rank",
+            "type": "integer"
+          },
+          "fused_score": {
+            "title": "Fused Score",
+            "type": "number"
+          },
+          "rerank_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank Score"
+          }
+        },
+        "required": [
+          "channels",
+          "fused_score",
+          "fused_rank"
+        ],
+        "title": "HitExplain",
+        "type": "object"
+      },
       "IndexBody": {
         "additionalProperties": false,
         "description": "With a path, link that folder (if new) and index it; without, re-index every source.",
@@ -670,6 +717,20 @@
       "SearchResult": {
         "additionalProperties": false,
         "properties": {
+          "explain": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/HitExplain"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explain"
+          },
           "hits": {
             "items": {
               "$ref": "#/components/schemas/SearchHit"
@@ -1302,6 +1363,16 @@
               "minimum": 1,
               "title": "K",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "explain",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Explain",
+              "type": "boolean"
             }
           }
         ],

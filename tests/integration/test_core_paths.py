@@ -357,3 +357,24 @@ async def test_get_page_names_an_unknown_material_and_a_malformed_uri(core, tmp_
     ):
         r_bad = await client.get("/api/page", params={"uri": bad})
         assert r_bad.status_code == 422 and "not a groundly citation uri" in r_bad.json()["detail"]
+
+
+async def test_http_search_explain_stays_off_mcp_search(core, tmp_path):
+    app, client = core
+    await indexed(client, "demo", path=str(corpus(tmp_path)))
+
+    plain = (await client.get("/api/subjects/demo/search", params={"q": QUERY})).json()
+    assert plain["explain"] is None
+
+    explained = (
+        await client.get("/api/subjects/demo/search", params={"q": QUERY, "explain": "true"})
+    ).json()
+    assert len(explained["explain"]) == len(explained["hits"]) > 0
+    assert explained["explain"][0]["channels"] == {"dense": 1}
+    assert explained["explain"][0]["fused_rank"] == 1
+
+    async with Client(app.state.mcp) as mcp:
+        mcp_hits = (
+            await mcp.call_tool("search", {"subject": "demo", "query": QUERY})
+        ).structured_content["result"]
+    assert mcp_hits == explained["hits"]

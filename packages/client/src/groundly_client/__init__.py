@@ -95,10 +95,13 @@ class Client:
     def retry_job(self, job_id: int) -> JobInfo:
         return self._call(JobInfo, "POST", f"/api/jobs/{job_id}/retry", json=Empty().model_dump())
 
-    def search(self, subject: str, query: str, k: int = 8) -> SearchResult:
-        return self._call(
-            SearchResult, "GET", f"/api/subjects/{subject}/search", params={"q": query, "k": k}
-        )
+    def search(
+        self, subject: str, query: str, k: int = 8, *, explain: bool = False
+    ) -> SearchResult:
+        params: dict[str, object] = {"q": query, "k": k}
+        if explain:
+            params["explain"] = "true"
+        return self._call(SearchResult, "GET", f"/api/subjects/{subject}/search", params=params)
 
     def page(self, uri: str) -> PageResult:
         return self._call(PageResult, "GET", "/api/page", params={"uri": uri})

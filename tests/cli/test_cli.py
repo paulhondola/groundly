@@ -1,4 +1,5 @@
 import asyncio
+import re
 import shutil
 import threading
 from pathlib import Path
@@ -12,10 +13,13 @@ from groundly_client import Client, NotRunning
 from groundly_contracts.api import (
     BrokenSubject,
     FileOutcome,
+    HitExplain,
     JobDetail,
     JobInfo,
     JobList,
     Removed,
+    SearchHit,
+    SearchResult,
     SourceInfo,
     SubjectInfo,
     SubjectList,
@@ -276,6 +280,83 @@ def test_a_source_whose_folder_is_gone_is_reported(inprocess):
     )
     assert lines[-2:] == ["0 indexed, 1 unchanged, 0 missing, 0 failed", "job 3 succeeded"]
     assert not any("source notes" in line for line in lines)
+
+
+def test_search_explain_prints_channel_ranks_and_fused_score(inprocess):
+    notes = inprocess / "notes"
+    notes.mkdir()
+    (notes / "faults.md").write_text("# Faults\n\nA page fault occurs on a missing page.")
+    assert CliRunner().invoke(app, ["index", "demo", str(notes)]).exit_code == 0
+
+    plain = CliRunner().invoke(app, ["search", "demo", "page fault"])
+    assert plain.exit_code == 0, plain.output
+    assert "rrf " not in plain.output and "dense #" not in plain.output
+
+    explained = CliRunner().invoke(app, ["search", "demo", "page fault", "--explain"])
+    assert explained.exit_code == 0, explained.output
+    assert any(
+        re.search(r"dense #\d+\s+rrf \d\.\d{4} \(#1\)", line)
+        for line in explained.output.splitlines()
+    ), explained.output
+
+
+def test_search_explain_formats_absent_channels_and_optional_rerank(monkeypatch):
+    calls = []
+
+    class FakeSearchClient:
+        def search(self, subject, query, k=8, *, explain=False):
+            calls.append((subject, query, k, explain))
+            return SearchResult(
+                subject=subject,
+                query=query,
+                hits=[
+                    SearchHit(
+                        uri="groundly://demo/corpus/a.pdf#page=1",
+                        source="corpus",
+                        relative_path="a.pdf",
+                        page=1,
+                        heading_path="Intro",
+                        text="first chunk",
+                        score=0.91,
+                        available=True,
+                        stale=False,
+                    ),
+                    SearchHit(
+                        uri="groundly://demo/corpus/b.pdf#page=2",
+                        source="corpus",
+                        relative_path="b.pdf",
+                        page=2,
+                        heading_path=None,
+                        text="second chunk",
+                        score=1 / 61,
+                        available=True,
+                        stale=False,
+                    ),
+                ],
+                explain=[
+                    HitExplain(
+                        channels={"dense": 3, "sparse": 1, "bm25": None},
+                        fused_score=0.0489,
+                        fused_rank=1,
+                        rerank_score=0.91,
+                    ),
+                    HitExplain(
+                        channels={"dense": 1},
+                        fused_score=1 / 61,
+                        fused_rank=2,
+                        rerank_score=None,
+                    ),
+                ],
+            )
+
+    monkeypatch.setattr(cli, "Client", FakeSearchClient)
+    r = CliRunner().invoke(app, ["search", "demo", "q", "--explain"])
+    assert r.exit_code == 0, r.output
+    assert calls == [("demo", "q", 8, True)]
+    lines = r.output.splitlines()
+    assert "   dense #3   sparse #1   bm25 \u2014   rrf 0.0489 (#1)   rerank 0.91" in lines
+    assert "   dense #1   rrf 0.0164 (#2)" in lines
+    assert not any("rerank" in line for line in lines if "dense #1" in line)
 
 
 class FakeSubjects:

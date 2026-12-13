@@ -109,7 +109,10 @@ class HttpRag:
             raise IndexNotBuilt(request.subject)
         if response.status_code != 200:
             raise self._fail(response)
-        return RagSearchResponse.model_validate_json(response.content)
+        result = RagSearchResponse.model_validate_json(response.content)
+        if request.explain and any(h.explain is None for h in result.hits):
+            raise RagFailed("the RAG service omitted explain details")
+        return result
 
     async def page(self, request: RagPageRequest) -> RagPageResponse:
         response = await self._post("/page", request, timeout=60)

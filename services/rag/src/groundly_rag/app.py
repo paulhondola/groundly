@@ -31,7 +31,8 @@ from groundly_contracts.rag import (
 )
 from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
 
-from groundly_rag.embedder import BgeM3Dense, Embedder
+from groundly_rag import retrieval
+from groundly_rag.embedder import BgeM3, Embedder
 from groundly_rag.extraction import formats
 from groundly_rag.extraction.extract import ExtractionFailure, ModelUnavailable, SubprocessExtractor
 from groundly_rag.index_store import IndexMissing, IndexOutdated, IndexStore, IndexTooNew
@@ -110,7 +111,7 @@ def create_app(
     embedder: Embedder | None = None,
     extractor_argv: list[str] | None = None,
 ) -> FastAPI:
-    emb: Embedder = embedder or BgeM3Dense()
+    emb: Embedder = embedder or BgeM3()
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, telemetry=FASTAPI_TELEMETRY_OFF)
 
     # Subjects with an /index run in progress, which a drop must not delete files under, and each
@@ -187,10 +188,10 @@ def create_app(
             if _sha256(path) != f.sha256:
                 return outcome("failed", error=changed)
             extraction = extractor.extract(path)
-            vectors = emb.encode_dense([c.text for c in extraction.chunks])
+            encoded = emb.encode([c.text for c in extraction.chunks])
             if _sha256(path) != f.sha256:
                 return outcome("failed", error=changed)
-            store.replace_file(f.source, f.relative_path, f.sha256, extraction.chunks, vectors)
+            store.replace_file(f.source, f.relative_path, f.sha256, extraction.chunks, encoded)
         except ModelUnavailable as exc:
             # The environment, not the file: its earlier chunks, with their own revision, stay
             # until a retry succeeds.
@@ -255,10 +256,14 @@ def create_app(
         path = _index_path(home, req.subject, req.representation)
         if not path.is_file():
             raise HTTPException(404, f"subject {req.subject} has no index")
-        vector = emb.encode_dense([req.query])[0]
+        encoded = retrieval.encode_query(emb, req.query)
         store = _open_readonly(path, req.subject)
         try:
-            return RagSearchResponse(hits=store.search(vector, req.k))
+            return RagSearchResponse(
+                hits=retrieval.search(
+                    store, emb, req.query, req.k, explain=req.explain, encoded=encoded
+                )
+            )
         finally:
             store.close()
 
@@ -266,7 +271,9 @@ def create_app(
         path = _index_path(home, req.subject, req.representation)
         store = _open_readonly(path, req.subject)
         try:
-            return RagPageResponse(chunks=store.page_chunks(req.source, req.relative_path, req.page))
+            return RagPageResponse(
+                chunks=store.page_chunks(req.source, req.relative_path, req.page)
+            )
         finally:
             store.close()
 

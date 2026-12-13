@@ -11,7 +11,7 @@ from typing import Annotated
 
 import typer
 from groundly_client import Client, GroundlyError, NotRunning
-from groundly_contracts.api import FileOutcome, JobInfo
+from groundly_contracts.api import FileOutcome, HitExplain, JobInfo
 from groundly_contracts.runtime import home, read_start, start_path
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
@@ -215,16 +215,37 @@ def retry_job(
     _follow(client, job.id, verbose)
 
 
+def _format_explain(explain: HitExplain) -> str:
+    parts = [
+        f"{name} #{rank}" if rank is not None else f"{name} \u2014"
+        for name, rank in explain.channels.items()
+    ]
+    parts.append(f"rrf {explain.fused_score:.4f} (#{explain.fused_rank})")
+    if explain.rerank_score is not None:
+        parts.append(f"rerank {explain.rerank_score:.2f}")
+    return "   " + "   ".join(parts)
+
+
 @app.command()
-def search(subject: str, query: str, k: Annotated[int, typer.Option("-k", "--k")] = 8) -> None:
+def search(
+    subject: str,
+    query: str,
+    k: Annotated[int, typer.Option("-k", "--k")] = 8,
+    explain: Annotated[
+        bool, typer.Option("--explain", help="Show per-channel ranks and fused score")
+    ] = False,
+) -> None:
     """Search SUBJECT's materials."""
     try:
-        result = Client().search(subject, query, k)
+        result = Client().search(subject, query, k, explain=explain)
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
+    explains = result.explain or []
     for n, hit in enumerate(result.hits, 1):
         mark = ("" if hit.available else "  [unavailable]") + ("  [stale]" if hit.stale else "")
         typer.echo(f"{n}. {hit.uri}  ({hit.score:.3f}){mark}")
+        if explain and n - 1 < len(explains):
+            typer.echo(_format_explain(explains[n - 1]))
         if hit.heading_path:
             typer.echo(f"   {hit.heading_path}")
         typer.echo(f"   {hit.text[:300]}")

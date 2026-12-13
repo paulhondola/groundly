@@ -88,10 +88,20 @@ class SearchHit(_Strict):
     )
 
 
+class HitExplain(_Strict):
+    """Per-hit ranking breakdown: 1-based channel ranks, RRF score and rank, and rerank score."""
+
+    channels: dict[str, int | None]
+    fused_score: float
+    fused_rank: int = Field(ge=1)
+    rerank_score: float | None = None
+
+
 class SearchResult(_Strict):
     subject: str
     query: str
     hits: list[SearchHit]
+    explain: list[HitExplain] | None = None
 
 
 class PageChunk(_Strict):

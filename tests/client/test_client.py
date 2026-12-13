@@ -140,3 +140,35 @@ def test_page_calls_the_page_route_with_uri_query():
     res = client.page(uri)
     assert res.uri == uri and len(res.chunks) == 1 and res.chunks[0].text == "round robin"
     assert sent == [("GET", "/api/page", {"uri": uri})]
+
+
+def test_search_sends_explain_only_when_requested():
+    sent = []
+
+    def answer(request):
+        sent.append((request.method, request.url.path, dict(request.url.params)))
+        explain = (
+            [
+                {
+                    "channels": {"dense": 1},
+                    "fused_score": 0.016,
+                    "fused_rank": 1,
+                    "rerank_score": None,
+                }
+            ]
+            if request.url.params.get("explain") == "true"
+            else None
+        )
+        return httpx.Response(
+            200, json={"subject": "demo", "query": "q", "hits": [], "explain": explain}
+        )
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
+    plain = client.search("demo", "q")
+    assert plain.explain is None
+    explained = client.search("demo", "q", k=3, explain=True)
+    assert explained.explain is not None and explained.explain[0].fused_rank == 1
+    assert sent == [
+        ("GET", "/api/subjects/demo/search", {"q": "q", "k": "8"}),
+        ("GET", "/api/subjects/demo/search", {"q": "q", "k": "3", "explain": "true"}),
+    ]
