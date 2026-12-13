@@ -98,7 +98,7 @@ Three models, always as a set. RAG owns the list, the files and the folder.
 |---|---|---|
 | `bge-m3` | f16 weights, sparse head, `tokenizer.json` (1.2 GB) | `pytorch_model.bin`, the `.pt` heads, config and tokenizer files (2.3 GB) |
 | `bge-reranker-v2-m3` | f16 weights, `tokenizer.json` (1.2 GB) | `model.safetensors`, config and tokenizer files (2.3 GB) |
-| docling | layout model and the accurate table model (0.4 GB) | the same |
+| docling | layout model, accurate table model and `tokenizer.json` (0.4 GB) | the same |
 
 - **Declared files only.** Each model lists its repository, commit, and every file with its size and sha256. Nothing else is fetched, and a file that does not match is refused. Exact lists are for the builder to derive from what the engines open.
 - **Every revision is a commit.** `bge-m3` and the reranker keep their pins. docling's two repositories get ours: `docling-layout-heron` at `8f39ad3c0b4c58e9c2d2c84a38465abf757272d8` and `docling-models` at `fc0f2d45e2218ea24bce5045f58a389aed16dc23` (its `v2.3.0` tag), the revisions in the cache of the machine that ran the Phase 3 bench.

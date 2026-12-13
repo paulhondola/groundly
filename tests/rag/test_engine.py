@@ -13,13 +13,14 @@ import groundly_rag.embedding.embeddings as embeddings_mod
 import numpy as np
 import pytest
 from groundly_rag.embedding import mlx_xlmr
-from groundly_rag.embedding.convert import ensure_converted, ensure_reranker_converted
 from groundly_rag.embedding.embeddings import (
     BgeM3Embedder,
     LazyModel,
     ModelDownloadError,
     ModelOutputError,
+    ensure_converted,
     ensure_downloaded,
+    ensure_reranker_converted,
     validate_dense_row,
     validate_sparse_map,
 )

@@ -11,13 +11,13 @@ from typing import Protocol
 
 import numpy as np
 
-from groundly_rag.embedding.convert import ensure_reranker_converted
 from groundly_rag.embedding.embeddings import (
     FORWARD_BATCH,
     LazyModel,
     ModelDownloadError,
     ModelOutputError,
     ensure_downloaded,
+    ensure_reranker_converted,
     is_real_numeric_dtype,
     validate_real_float,
 )

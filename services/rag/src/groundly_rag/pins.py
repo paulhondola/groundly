@@ -9,6 +9,10 @@ from groundly_contracts.runtime import home
 __all__ = [
     "CHUNK_MAX_TOKENS",
     "DEFAULT_READER",
+    "DOCLING_LAYOUT_MODEL",
+    "DOCLING_LAYOUT_REVISION",
+    "DOCLING_MODELS_MODEL",
+    "DOCLING_MODELS_REVISION",
     "EMBEDDING_DIM",
     "EMBEDDING_MODEL",
     "HF_REVISION",
@@ -26,6 +30,10 @@ EMBEDDING_DIM = 1024
 CHUNK_MAX_TOKENS = 512
 RERANKER_MODEL = "BAAI/bge-reranker-v2-m3"
 RERANKER_HF_REVISION = "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"
+DOCLING_LAYOUT_MODEL = "docling-project/docling-layout-heron"
+DOCLING_LAYOUT_REVISION = "8f39ad3c0b4c58e9c2d2c84a38465abf757272d8"
+DOCLING_MODELS_MODEL = "docling-project/docling-models"
+DOCLING_MODELS_REVISION = "fc0f2d45e2218ea24bce5045f58a389aed16dc23"
 
 _OCR_LANG = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
 

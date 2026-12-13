@@ -8,15 +8,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import groundly_rag.embedding.convert as convert_mod
 import groundly_rag.reranker as reranker_mod
 import numpy as np
 import pytest
-from groundly_rag.embedding.convert import (
-    ensure_reranker_converted,
-    main_reranker,
-    reranker_converted_dir,
-)
+from groundly_rag.embedding.convert import main_reranker
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
 from groundly_rag.pins import RERANKER_HF_REVISION, RERANKER_MODEL
 from groundly_rag.reranker import BgeReranker, OverlapReranker, validate_scores
@@ -231,12 +226,7 @@ def test_overlap_reranker_scores_lowercase_word_fraction():
     assert scores == pytest.approx([1.0, 0.0, 0.5, 0.0])
 
 
-def test_reranker_converted_dir_and_main_reranker_convert_f16(tmp_path, monkeypatch):
-    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path / "home"))
-    assert reranker_converted_dir() == (
-        tmp_path / "home" / "models" / f"bge-reranker-v2-m3-{RERANKER_HF_REVISION}"
-    )
-
+def test_main_reranker_converts_f16_without_position_ids(tmp_path):
     snap = tmp_path / "snap"
     out = tmp_path / "out"
     snap.mkdir()
@@ -257,26 +247,3 @@ def test_reranker_converted_dir_and_main_reranker_convert_f16(tmp_path, monkeypa
         arr = f.get_tensor("roberta.embeddings.word_embeddings.weight")
         assert arr.dtype == np.float16
         assert np.allclose(arr, np.array([[1.0, -2.0]], dtype=np.float16))
-
-
-def test_ensure_reranker_converted_invokes_reranker_child(tmp_path, monkeypatch):
-    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path / "home"))
-    snap = tmp_path / "snap"
-    snap.mkdir()
-    seen = []
-
-    def fake_run(cmd, **_kwargs):
-        seen.append(cmd)
-        Path(cmd[-1]).joinpath("model.safetensors").write_bytes(b"ok")
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-
-    monkeypatch.setattr(convert_mod.subprocess, "run", fake_run)
-    dest = ensure_reranker_converted(snap)
-    assert dest == reranker_converted_dir()
-    assert (dest / "model.safetensors").read_bytes() == b"ok"
-    assert seen and seen[0][1:5] == [
-        "-m",
-        "groundly_rag.embedding.convert",
-        "--reranker",
-        str(snap),
-    ]

@@ -7,7 +7,10 @@ The pin is the interchange contract: the same pin means shared vectors transfer 
 import gc
 import math
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import weakref
@@ -18,9 +21,14 @@ from typing import Any, Literal, overload
 
 import numpy as np
 
-from groundly_rag.embedding.convert import ensure_converted
 from groundly_rag.embedding.mlx_xlmr import MlxBgeM3, mlx_available
-from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
+from groundly_rag.pins import (
+    EMBEDDING_DIM,
+    EMBEDDING_MODEL,
+    HF_REVISION,
+    RERANKER_HF_REVISION,
+    home,
+)
 
 # Silence transformers' advisory warnings. The env var, not logging.setLevel: transformers
 # resets its logger level on first (lazy) import, while the env var is read per call.
@@ -245,6 +253,54 @@ def remove_cached(model: str = EMBEDDING_MODEL) -> None:
     for repo in scan_cache_dir().repos:
         if repo.repo_id == model:
             shutil.rmtree(repo.repo_path, ignore_errors=True)
+
+
+def _run_convert(final: Path, model_label: str, fn_name: str, snapshot: Path) -> Path:
+    """Temporary bridge until ModelStore migration: convert weights in a child process."""
+    if final.is_dir():
+        return final
+    final.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix=f"{final.name}.tmp-", dir=final.parent))
+    code = (
+        "import sys; from pathlib import Path; "
+        f"from groundly_rag.embedding.convert import {fn_name}; "
+        f"{fn_name}(Path(sys.argv[1]), Path(sys.argv[2]))"
+    )
+    print(f"converting {model_label} weights to safetensors (one-time) …", file=sys.stderr)
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", code, str(snapshot), str(tmp)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            detail = proc.stderr.strip().splitlines()[-1:] or [f"exit code {proc.returncode}"]
+            raise ModelDownloadError(f"converting {model_label} weights failed: {detail[0]}")
+        try:
+            os.replace(tmp, final)
+        except OSError:
+            if not final.is_dir():
+                raise
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return final
+
+
+def ensure_converted(snapshot: Path, revision: str = HF_REVISION) -> Path:
+    """Temporary bridge until ModelStore migration: convert bge-m3 weights for MLX."""
+    return _run_convert(home() / "models" / f"bge-m3-{revision}", "bge-m3", "main", snapshot)
+
+
+def ensure_reranker_converted(snapshot: Path, revision: str | None = None) -> Path:
+    """Temporary bridge until ModelStore migration: convert reranker weights for MLX."""
+    rev = RERANKER_HF_REVISION if revision is None else revision
+    return _run_convert(
+        home() / "models" / f"bge-reranker-v2-m3-{rev}",
+        "bge-reranker-v2-m3",
+        "main_reranker",
+        snapshot,
+    )
 
 
 # One lock for every LazyModel, so device cleanup never overlaps a load or the start of a

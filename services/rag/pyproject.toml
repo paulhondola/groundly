@@ -8,6 +8,7 @@ dependencies = [
     "groundly-contracts==2.0.0.dev0",
     "groundly-telemetry==2.0.0.dev0",
     "fastapi>=0.165",
+    "httpx>=0.28",
     "uvicorn>=0.54",
     "psutil>=7",
     "numpy",
