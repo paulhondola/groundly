@@ -1,8 +1,10 @@
 import pytest
 import sqlite_vec
+from groundly_rag.channels import CHANNELS, DenseChannel, EncodedQuery, SparseChannel
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.index_store import IndexStore
+from groundly_rag.pins import EMBEDDING_DIM
 from groundly_rag.retrieval import CHANNEL_K, RRF_K, rrf, search
 
 A, B = "a" * 64, "b" * 64
@@ -60,7 +62,7 @@ def test_rrf_tie_break_is_independent_of_argument_order():
 
 def test_dense_only_search_keeps_the_order_the_store_had(tmp_path):
     emb = HashEmbedder()
-    store = IndexStore(tmp_path / "index.db")
+    store = IndexStore(tmp_path / "index.db", channels=(DenseChannel(),))
     a = _chunks("round-robin gives a fixed time quantum", page=2)
     b = _chunks("deadlock needs circular wait", page=3)
     store.replace_file("lec", "L/01.pdf", A, a + b, emb.encode([c.text for c in a + b]))
@@ -154,4 +156,116 @@ def test_explain_is_absent_unless_asked(tmp_path):
     false_hits = search(store, emb, "circular wait", k=5, explain=False)
     assert default_hits and all(h.explain is None for h in default_hits)
     assert false_hits and all(h.explain is None for h in false_hits)
+    store.close()
+
+
+def test_sparse_channel_ranks_by_weighted_overlap(tmp_path):
+    store = IndexStore(tmp_path / "index.db", channels=(SparseChannel(),))
+    zero_dense = [0.0] * EMBEDDING_DIM
+    chunks = _chunks("first", "second", "third", page=1)
+    encoded = [
+        (zero_dense, {1: 0.5}),
+        (zero_dense, {1: 0.1, 2: 0.9}),
+        (zero_dense, {3: 1.0}),
+    ]
+    store.replace_file("lec", "L/01.pdf", A, chunks, encoded)
+
+    eq = EncodedQuery(text="q", dense=zero_dense, sparse={1: 1.0, 2: 1.0})
+    assert SparseChannel().search(store.conn, eq, k=10) == [2, 1]
+    assert SparseChannel().search(store.conn, eq, k=1) == [2]
+    assert SparseChannel().search(store.conn, eq, k=0) == []
+    assert (
+        SparseChannel().search(
+            store.conn, EncodedQuery(text="empty", dense=zero_dense, sparse={}), k=10
+        )
+        == []
+    )
+
+    store.replace_file("lec", "L/01.pdf", B, chunks[:1], [(zero_dense, {1: 0.25})])
+    assert SparseChannel().search(store.conn, eq, k=10) == [1]
+    assert store.conn.execute("SELECT chunk_id, weight FROM sparse_terms").fetchall() == [
+        (1, 0.25)
+    ]
+
+    store.replace_file("lec", "L/01.pdf", None, [], [])
+    assert store.conn.execute("SELECT COUNT(*) FROM sparse_terms").fetchone()[0] == 0
+    store.close()
+
+
+def _python_sparse_rank(
+    chunk_maps: dict[int, dict[int, float]], query_weights: dict[int, float], k: int
+) -> list[int]:
+    scored: list[tuple[float, int]] = []
+    for cid, cmap in chunk_maps.items():
+        score = sum(cmap.get(tid, 0.0) * qw for tid, qw in query_weights.items())
+        if score > 0.0:
+            scored.append((score, cid))
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [cid for _, cid in scored[:k]]
+
+
+def test_sparse_values_and_json_paths_rank_identically(tmp_path):
+    store = IndexStore(tmp_path / "index.db", channels=(SparseChannel(),))
+    zero_dense = [0.0] * EMBEDDING_DIM
+    chunk_specs = [
+        ("c1", {1: 0.8, 2: 0.2}),
+        ("c2", {451: 0.9, 10: 0.1}),
+        ("c3", {1: 0.3, 2: 0.4, 3: 0.5, 450: 0.6}),
+        ("c4", {200: 0.7, 300: 0.8, 451: 0.2}),
+        ("c5", {999: 1.0}),
+    ]
+    chunks = _chunks(*(text for text, _ in chunk_specs), page=1)
+    encoded = [(zero_dense, weights) for _, weights in chunk_specs]
+    store.replace_file("lec", "L/01.pdf", A, chunks, encoded)
+    chunk_maps = {cid: weights for cid, (_, weights) in enumerate(chunk_specs, start=1)}
+
+    small_query = {1: 1.0, 2: 2.0, 3: 0.5}
+    large_query = {tid: 0.01 + (tid % 7) * 0.13 for tid in range(1, 452)}
+    boundary_query = {tid: 0.01 + (tid % 5) * 0.11 for tid in range(1, 451)}
+
+    for query_weights in (small_query, boundary_query, large_query):
+        eq = EncodedQuery(text="q", dense=zero_dense, sparse=query_weights)
+        got = SparseChannel().search(store.conn, eq, k=10)
+        assert got == _python_sparse_rank(chunk_maps, query_weights, k=10)
+    store.close()
+
+
+def test_two_way_rrf_fuses_dense_and_sparse_channels(tmp_path):
+    assert [ch.name for ch in CHANNELS] == ["dense", "sparse"]
+
+    def basis(idx: int) -> list[float]:
+        v = [0.0] * EMBEDDING_DIM
+        v[idx] = 1.0
+        return v
+
+    mapping = {
+        "dense-top": (basis(0), {10: 0.1}),
+        "both-mid": (basis(1), {10: 0.5}),
+        "sparse-top": (basis(2), {10: 1.0}),
+        "query": ([0.9, 0.4, 0.1] + [0.0] * (EMBEDDING_DIM - 3), {10: 1.0}),
+    }
+
+    class _StubEmbedder:
+        def encode(self, texts: list[str]):
+            return [mapping[t] for t in texts]
+
+    emb = _StubEmbedder()
+    store = IndexStore(tmp_path / "index.db")
+    chunks = _chunks("dense-top", "both-mid", "sparse-top", page=1)
+    store.replace_file("lec", "L/01.pdf", A, chunks, emb.encode([c.text for c in chunks]))
+
+    hits = search(store, emb, "query", k=3, explain=True)
+    # Dense ranks: 1=dense-top, 2=both-mid, 3=sparse-top.
+    # Sparse ranks: 1=sparse-top, 2=both-mid, 3=dense-top.
+    # RRF(dense-top) = 1/61 + 1/63 == RRF(sparse-top) = 1/63 + 1/61 > RRF(both-mid) = 2/62.
+    by_text = {h.text: h for h in hits}
+    assert by_text["dense-top"].explain is not None
+    assert by_text["dense-top"].explain.channels == {"dense": 1, "sparse": 3}
+    assert by_text["both-mid"].explain is not None
+    assert by_text["both-mid"].explain.channels == {"dense": 2, "sparse": 2}
+    assert by_text["sparse-top"].explain is not None
+    assert by_text["sparse-top"].explain.channels == {"dense": 3, "sparse": 1}
+    assert by_text["dense-top"].score == pytest.approx(1 / 61 + 1 / 63)
+    assert by_text["both-mid"].score == pytest.approx(2 / 62)
+    assert [h.text for h in hits] == ["dense-top", "sparse-top", "both-mid"]
     store.close()

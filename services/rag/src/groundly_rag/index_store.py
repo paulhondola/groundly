@@ -16,7 +16,8 @@ from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
 
 # 2: chunks keyed by (source, relative_path). 3: files, each file's indexed revision.
-SCHEMA_VERSION = 3
+# 4: sparse_terms channel table.
+SCHEMA_VERSION = 4
 
 # What a query needs to match: an index built with other values must be rebuilt.
 _IDENTITY = {"embedding_model": EMBEDDING_MODEL, "hf_revision": HF_REVISION, "dim": EMBEDDING_DIM}

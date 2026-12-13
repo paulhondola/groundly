@@ -1,5 +1,6 @@
 """Retrieval channels: each channel owns its SQLite tables and searches them for one query."""
 
+import json
 import sqlite3
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -62,4 +63,61 @@ class DenseChannel:
         return [r[0] for r in rows]
 
 
-CHANNELS: tuple[Channel, ...] = (DenseChannel(),)
+_SPARSE_VALUES_LIMIT = 450
+
+
+class SparseChannel:
+    """Learned-sparse inverted table over bge-m3 lexical weights."""
+
+    name: str = "sparse"
+    ddl: tuple[str, ...] = (
+        """CREATE TABLE IF NOT EXISTS sparse_terms (
+            token_id INTEGER NOT NULL,
+            chunk_id INTEGER NOT NULL,
+            weight REAL NOT NULL,
+            PRIMARY KEY (token_id, chunk_id)
+        ) WITHOUT ROWID""",
+        "CREATE INDEX IF NOT EXISTS idx_sparse_chunk ON sparse_terms(chunk_id)",
+    )
+
+    def write(self, conn: sqlite3.Connection, chunk_id: int, text: str, encoded: Encoded) -> None:
+        _dense, weights = encoded
+        if not weights:
+            return
+        conn.executemany(
+            "INSERT INTO sparse_terms (token_id, chunk_id, weight) VALUES (?, ?, ?)",
+            [(token_id, chunk_id, weight) for token_id, weight in weights.items()],
+        )
+
+    def delete(self, conn: sqlite3.Connection, chunk_ids: list[int]) -> None:
+        if not chunk_ids:
+            return
+        conn.executemany("DELETE FROM sparse_terms WHERE chunk_id = ?", [(i,) for i in chunk_ids])
+
+    def search(self, conn: sqlite3.Connection, query: EncodedQuery, k: int) -> list[int]:
+        weights = query.sparse
+        if k <= 0 or not weights:
+            return []
+        if len(weights) <= _SPARSE_VALUES_LIMIT:
+            values_sql = ",".join("(?,?)" for _ in weights)
+            params: list[object] = [item for pair in weights.items() for item in pair]
+            rows = conn.execute(
+                f"WITH qw(token_id, val) AS (VALUES {values_sql}) "
+                "SELECT st.chunk_id AS chunk_id, SUM(st.weight * qw.val) AS score "
+                "FROM sparse_terms st JOIN qw ON qw.token_id = st.token_id "
+                "GROUP BY st.chunk_id ORDER BY score DESC LIMIT ?",
+                (*params, k),
+            ).fetchall()
+        else:
+            query_json = json.dumps({str(token_id): w for token_id, w in weights.items()})
+            rows = conn.execute(
+                "SELECT st.chunk_id AS chunk_id, SUM(st.weight * qw.value) AS score "
+                "FROM sparse_terms st "
+                "JOIN json_each(?) AS qw ON CAST(qw.key AS INTEGER) = st.token_id "
+                "GROUP BY st.chunk_id ORDER BY score DESC LIMIT ?",
+                (query_json, k),
+            ).fetchall()
+        return [r[0] for r in rows]
+
+
+CHANNELS: tuple[Channel, ...] = (DenseChannel(), SparseChannel())

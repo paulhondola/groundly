@@ -1,10 +1,15 @@
+import hashlib
 import json
 import sqlite3
+import sys
+from pathlib import Path
 
+import httpx
 import pytest
+from groundly_rag.app import create_app
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.extraction.extract import ChunkData
-from groundly_rag.index_store import IndexMissing, IndexOutdated, IndexStore
+from groundly_rag.index_store import SCHEMA_VERSION, IndexMissing, IndexOutdated, IndexStore
 from groundly_rag.retrieval import search
 
 A, B = "a" * 64, "b" * 64
@@ -64,16 +69,17 @@ def test_index_db_is_wal_versioned_and_names_its_model(tmp_path):
     IndexStore(tmp_path / "index.db").close()
     with sqlite3.connect(tmp_path / "index.db") as c:
         assert c.execute("pragma journal_mode").fetchone()[0] == "wal"
-        assert c.execute("pragma user_version").fetchone()[0] == 3
+        assert c.execute("pragma user_version").fetchone()[0] == SCHEMA_VERSION
     assert json.loads((tmp_path / "manifest.json").read_text())["hf_revision"]
 
 
 def test_a_newer_index_db_is_refused_by_name(tmp_path):
     IndexStore(tmp_path / "index.db").close()
+    newer = SCHEMA_VERSION + 1
     with sqlite3.connect(tmp_path / "index.db") as c:
-        c.execute("pragma user_version = 4")
+        c.execute(f"pragma user_version = {newer}")
     with pytest.raises(
-        RuntimeError, match=r"index\.db was written by a newer Groundly \(schema 4\)"
+        RuntimeError, match=rf"index\.db was written by a newer Groundly \(schema {newer}\)"
     ):
         IndexStore(tmp_path / "index.db")
 
@@ -84,7 +90,7 @@ def test_an_index_from_an_earlier_schema_is_outdated_and_rebuilt_on_write(tmp_pa
     store.replace_file("a", "x.md", A, _chunks("alpha"), emb.encode(["alpha"]))
     store.close()
     with sqlite3.connect(tmp_path / "index.db") as c:
-        c.execute("pragma user_version = 2")
+        c.execute(f"pragma user_version = {SCHEMA_VERSION - 1}")
     with pytest.raises(IndexOutdated):
         IndexStore(tmp_path / "index.db", read_only=True)
     store = IndexStore(tmp_path / "index.db")
@@ -145,3 +151,46 @@ def test_page_chunks_returns_one_page_in_order_or_the_whole_file(tmp_path):
     assert store.page_chunks("s", "zz.pdf", 1) == []
     assert store.page_chunks("other", "a.pdf", 1) == []
     store.close()
+
+
+async def test_an_older_schema_index_is_refused_for_search_and_rebuilt_by_the_next_index(
+    tmp_path,
+):
+    note = tmp_path / "note.txt"
+    note.write_text("round robin quantum scheduling")
+    sha = hashlib.sha256(note.read_bytes()).hexdigest()
+    stub = [sys.executable, str(Path(__file__).parent / "stub_worker.py")]
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), extractor_argv=stub)
+    body = {
+        "subject": "os",
+        "operation": "op-schema1",
+        "files": [
+            {"source": "lec", "path": str(note), "relative_path": "note.txt", "sha256": sha}
+        ],
+    }
+    index_db = tmp_path / "subjects" / "os" / "representations" / "default" / "index.db"
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    ) as client:
+        r_idx = await client.post("/index", json=body)
+        assert r_idx.status_code == 200
+        assert (await client.post("/search", json={"subject": "os", "query": "quantum"})).status_code == 200
+
+        with sqlite3.connect(index_db) as c:
+            c.execute(f"PRAGMA user_version = {SCHEMA_VERSION - 1}")
+
+        r_stale = await client.post("/search", json={"subject": "os", "query": "quantum"})
+        assert r_stale.status_code == 404
+        assert "outdated" in r_stale.json()["detail"]
+
+        r_rebuild = await client.post("/index", json={**body, "operation": "op-schema2"})
+        assert r_rebuild.status_code == 200
+        r_after = await client.post("/search", json={"subject": "os", "query": "quantum"})
+        assert r_after.status_code == 200
+        assert len(r_after.json()["hits"]) == 1
+
+    with sqlite3.connect(index_db) as c:
+        assert c.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION

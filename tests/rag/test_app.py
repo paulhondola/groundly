@@ -546,8 +546,8 @@ async def test_search_returns_explain_only_when_requested(rag):
         )
     ).json()["hits"]
     assert explained[0]["explain"] == {
-        "channels": {"dense": 1},
-        "fused_score": pytest.approx(1 / 61),
+        "channels": {"dense": 1, "sparse": 1},
+        "fused_score": pytest.approx(2 / 61),
         "fused_rank": 1,
         "rerank_score": None,
     }
