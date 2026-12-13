@@ -148,6 +148,7 @@ class SubprocessExtractor:
         argv: list[str] | None = None,
         *,
         reader: str = DEFAULT_READER,
+        docling: Path | None = None,
     ) -> None:
         settings = settings or IngestionSettings()
         self.timeout = settings.timeout_seconds
@@ -155,6 +156,7 @@ class SubprocessExtractor:
         self.max_pages = settings.max_pages
         self.max_file_size_mb = settings.max_file_size_mb
         self.reader = validate_reader_id(reader)
+        self._docling = docling
         self.argv = argv or [
             sys.executable,
             "-m",
@@ -180,6 +182,11 @@ class SubprocessExtractor:
             "GROUNDLY_MAX_IMAGE_PIXELS": str(int(self.max_image_pixels)),
             "GROUNDLY_MAX_PAGES": str(int(self.max_pages)),
         }
+        if self._docling is not None:
+            env["HF_HUB_CACHE"] = str(self._docling)
+            env["GROUNDLY_DOCLING"] = str(self._docling)
+            env["HF_HUB_OFFLINE"] = "1"
+            env["HF_HUB_DISABLE_TELEMETRY"] = "1"
         # Never let the worker turn on logging: this parent reads only the *last line* of
         # its stderr to name the failure cause, so a log line written after the cause
         # would silently replace it.

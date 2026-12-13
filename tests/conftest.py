@@ -1,4 +1,5 @@
 import asyncio
+import os
 import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,6 +13,19 @@ from groundly_server.app import build_app
 from groundly_server.settings import Settings
 
 from tests.worker import FixedWorker
+
+os.environ.setdefault(
+    "GROUNDLY_MODELS_DIR", str(Path.home() / ".cache" / "groundly-tests" / "models")
+)
+
+
+@pytest.fixture(scope="session")
+def docling_models() -> Path:
+    from groundly_rag.models.store import default_store
+
+    store = default_store(Path.home() / ".groundly")
+    store.ensure(["docling"])
+    return store.path("docling")
 
 
 @pytest.fixture(scope="module")
@@ -46,7 +60,7 @@ async def running(app):
 
 
 @pytest.fixture
-async def core(tmp_path):
+async def core(tmp_path, docling_models):
     """In-process Core with the RAG app on ASGITransport and a stub embedder."""
     rag_app = create_rag(
         token="t", home=tmp_path / "home", embedder=HashEmbedder(), reranker=OverlapReranker()

@@ -221,7 +221,7 @@ class LoopTransport(httpx.BaseTransport):
 
 
 @pytest.fixture
-def inprocess(tmp_path, monkeypatch):
+def inprocess(tmp_path, monkeypatch, docling_models):
     """The CLI's client against an in-process Core (stub embedder) whose lifespan and job worker
     run on a loop of their own."""
     loop = asyncio.new_event_loop()

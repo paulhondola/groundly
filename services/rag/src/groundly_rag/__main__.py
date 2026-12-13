@@ -13,6 +13,7 @@ from groundly_telemetry import setup_tracing, shutdown_tracing
 from groundly_rag.app import create_app
 from groundly_rag.embedder import Embedder, HashEmbedder
 from groundly_rag.lifeline import exit_at_eof
+from groundly_rag.models.store import default_store
 from groundly_rag.pins import home
 from groundly_rag.reranker import OverlapReranker, Reranker
 
@@ -41,7 +42,10 @@ def main() -> None:
     try:
         _write_port(out, port)
         token = os.environ.pop("GROUNDLY_RAG_TOKEN")  # children (the extractor) never inherit it
+        os.environ.setdefault("HF_HUB_OFFLINE", "1")
+        os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
         root: Path = home()
+        models = default_store(root)
         # GROUNDLY_RAG_EMBEDDER=hash is for tests only: no models, deterministic stub scorers.
         use_hash = os.environ.get("GROUNDLY_RAG_EMBEDDER") == "hash"
         embedder: Embedder | None = HashEmbedder() if use_hash else None
@@ -65,6 +69,7 @@ def main() -> None:
                     extractor_argv=extractor_argv,
                     embedder_idle=embedder_idle,
                     reranker_idle=reranker_idle,
+                    models=models,
                 ),
                 log_level="warning",
                 timeout_graceful_shutdown=5,

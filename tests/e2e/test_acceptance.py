@@ -38,7 +38,7 @@ def notes(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def started(tmp_path_factory):
+def started(tmp_path_factory, docling_models):
     home = tmp_path_factory.mktemp("home")
     env = {**os.environ, "GROUNDLY_HOME": str(home)}
     env.pop("GROUNDLY_RAG_EMBEDDER", None)  # the real bge-m3, never the hash stub

@@ -57,6 +57,8 @@ def rag_supervisor(settings: Settings) -> "Supervisor":
             "GROUNDLY_HOME": str(settings.home),
             "GROUNDLY_RAG_EMBEDDER_IDLE": str(settings.embedder_idle_seconds),
             "GROUNDLY_RAG_RERANKER_IDLE": str(settings.reranker_idle_seconds),
+            "HF_HUB_OFFLINE": "1",
+            "HF_HUB_DISABLE_TELEMETRY": "1",
         },
         log_path=settings.home / "logs" / "rag.log",
         idle_seconds=settings.rag_idle_seconds,

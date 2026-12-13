@@ -7,28 +7,21 @@ The pin is the interchange contract: the same pin means shared vectors transfer 
 import gc
 import math
 import os
-import shutil
-import subprocess
 import sys
-import tempfile
 import threading
 import time
 import weakref
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from pathlib import Path
-from typing import Any, Literal, overload
+from typing import TYPE_CHECKING, Any, Literal, overload
 
 import numpy as np
 
 from groundly_rag.embedding.mlx_xlmr import MlxBgeM3, mlx_available
-from groundly_rag.pins import (
-    EMBEDDING_DIM,
-    EMBEDDING_MODEL,
-    HF_REVISION,
-    RERANKER_HF_REVISION,
-    home,
-)
+from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL
+
+if TYPE_CHECKING:
+    from groundly_rag.models.store import ModelStore
 
 # Silence transformers' advisory warnings. The env var, not logging.setLevel: transformers
 # resets its logger level on first (lazy) import, while the env var is read per call.
@@ -38,7 +31,7 @@ SparseWeights = dict[int, float]
 
 
 class ModelDownloadError(Exception):
-    """snapshot_download failed fetching bge-m3 (network/HF error); callers map this
+    """Loading or initializing a model failed; callers map this
     to a named cause, never a raw traceback."""
 
 
@@ -201,108 +194,6 @@ def _extract_batch_outputs(
     )
 
 
-def cached_snapshot(model: str = EMBEDDING_MODEL, revision: str = HF_REVISION) -> Path | None:
-    """Return the local snapshot dir if `model`'s weights are already cached, else None.
-
-    Defaults to bge-m3; rerank.py passes the reranker's own (model, revision) pin to
-    reuse this same cache-check logic."""
-    from huggingface_hub import snapshot_download
-
-    try:
-        # a snapshot can exist with only tokenizer files (the extraction
-        # worker caches those) — "cached" means the weights are present
-        local = snapshot_download(model, revision=revision, local_files_only=True)
-    except Exception:  # noqa: BLE001 - any hub failure means "not cached"
-        return None
-    if not any(
-        (Path(local) / name).exists() for name in ("model.safetensors", "pytorch_model.bin")
-    ):
-        return None
-    return Path(local)
-
-
-def ensure_downloaded(
-    model: str = EMBEDDING_MODEL, revision: str = HF_REVISION, force: bool = False
-) -> Path:
-    """Ensure `model`'s weights are present in the local HF cache; return the snapshot dir.
-
-    force=True skips the cache-hit fast path and always re-fetches — HF's own cache
-    dedupes unchanged files, so this re-verifies rather than wiping and refetching.
-    """
-    from huggingface_hub import snapshot_download
-
-    if not force:
-        cached = cached_snapshot(model, revision)
-        if cached is not None:
-            return cached
-
-    print(f"downloading {model} (one-time) …", file=sys.stderr)
-    try:
-        local = snapshot_download(model, revision=revision)
-    except Exception as exc:
-        raise ModelDownloadError(f"failed to download {model}: {exc}") from exc
-    return Path(local)
-
-
-def remove_cached(model: str = EMBEDDING_MODEL) -> None:
-    """Delete `model` from the local Hugging Face cache."""
-    import shutil
-
-    from huggingface_hub import scan_cache_dir
-
-    for repo in scan_cache_dir().repos:
-        if repo.repo_id == model:
-            shutil.rmtree(repo.repo_path, ignore_errors=True)
-
-
-def _run_convert(final: Path, model_label: str, fn_name: str, snapshot: Path) -> Path:
-    """Temporary bridge until ModelStore migration: convert weights in a child process."""
-    if final.is_dir():
-        return final
-    final.parent.mkdir(parents=True, exist_ok=True)
-    tmp = Path(tempfile.mkdtemp(prefix=f"{final.name}.tmp-", dir=final.parent))
-    code = (
-        "import sys; from pathlib import Path; "
-        f"from groundly_rag.embedding.convert import {fn_name}; "
-        f"{fn_name}(Path(sys.argv[1]), Path(sys.argv[2]))"
-    )
-    print(f"converting {model_label} weights to safetensors (one-time) …", file=sys.stderr)
-    try:
-        proc = subprocess.run(
-            [sys.executable, "-c", code, str(snapshot), str(tmp)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if proc.returncode != 0:
-            detail = proc.stderr.strip().splitlines()[-1:] or [f"exit code {proc.returncode}"]
-            raise ModelDownloadError(f"converting {model_label} weights failed: {detail[0]}")
-        try:
-            os.replace(tmp, final)
-        except OSError:
-            if not final.is_dir():
-                raise
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-    return final
-
-
-def ensure_converted(snapshot: Path, revision: str = HF_REVISION) -> Path:
-    """Temporary bridge until ModelStore migration: convert bge-m3 weights for MLX."""
-    return _run_convert(home() / "models" / f"bge-m3-{revision}", "bge-m3", "main", snapshot)
-
-
-def ensure_reranker_converted(snapshot: Path, revision: str | None = None) -> Path:
-    """Temporary bridge until ModelStore migration: convert reranker weights for MLX."""
-    rev = RERANKER_HF_REVISION if revision is None else revision
-    return _run_convert(
-        home() / "models" / f"bge-reranker-v2-m3-{rev}",
-        "bge-reranker-v2-m3",
-        "main_reranker",
-        snapshot,
-    )
-
-
 # One lock for every LazyModel, so device cleanup never overlaps a load or the start of a
 # use of any model. Reentrant: a finalized `encode_stream` generator ends its use under it.
 _lock = threading.RLock()
@@ -415,14 +306,15 @@ FORWARD_BATCH = 1
 
 
 class BgeM3Embedder(LazyModel):
-    def __init__(self, idle_seconds: float = 600) -> None:
+    def __init__(self, models: "ModelStore", idle_seconds: float = 600) -> None:
         super().__init__(idle_seconds)
+        self._models = models
 
     def _build(self):
-        local = ensure_downloaded()
+        local = self._models.path("bge-m3")
         try:
             if mlx_available():
-                return MlxBgeM3(ensure_converted(local), local / "tokenizer.json")
+                return MlxBgeM3(local, local / "tokenizer.json")
             from FlagEmbedding import BGEM3FlagModel
 
             return BGEM3FlagModel(str(local), use_fp16=True)

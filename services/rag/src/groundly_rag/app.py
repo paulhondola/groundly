@@ -44,6 +44,7 @@ from groundly_rag.index_store import (
     IndexTooNew,
     RepresentationMismatch,
 )
+from groundly_rag.models.store import ModelFetchError, ModelMissing, ModelStore, default_store
 from groundly_rag.reranker import BgeReranker, Reranker
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
@@ -127,12 +128,22 @@ def create_app(
     extractor_argv: list[str] | None = None,
     embedder_idle: int = 600,
     reranker_idle: int = 300,
+    models: ModelStore | None = None,
 ) -> FastAPI:
-    emb: Embedder = embedder if embedder is not None else BgeM3(idle_seconds=embedder_idle)
-    rer: Reranker = reranker if reranker is not None else BgeReranker(idle_seconds=reranker_idle)
+    model_store = models if models is not None else default_store(home)
+    own_embedder = embedder is None
+    own_reranker = reranker is None
+    own_extractor = extractor_argv is None
+    emb: Embedder = (
+        embedder if embedder is not None else BgeM3(model_store, idle_seconds=embedder_idle)
+    )
+    rer: Reranker = (
+        reranker if reranker is not None else BgeReranker(model_store, idle_seconds=reranker_idle)
+    )
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, telemetry=FASTAPI_TELEMETRY_OFF)
     app.state.embedder = emb
     app.state.reranker = rer
+    app.state.models = model_store
 
     # Subjects with an /index run in progress, which a drop must not delete files under, and each
     # running operation's stop flag. Both are held until the run's worker thread has finished.
@@ -152,6 +163,7 @@ def create_app(
                 ),
                 *(["a search"] * active_searches),
             ]
+        working.extend(f"downloading {name}" for name in model_store.fetching())
         loaded = [
             name
             for name, model in (("bge-m3", emb), ("bge-reranker-v2-m3", rer))
@@ -171,12 +183,13 @@ def create_app(
         store: IndexStore,
         stop: threading.Event,
         emit: Callable[[RagFileOutcome | RagIndexDone | None], None],
+        docling: Path | None,
     ) -> None:
         """Index the files in order, emitting each outcome after its commit, then the done line.
         `stop` is checked before each file, so a cancel never interrupts a file mid-commit."""
         try:
             cancelled = False
-            with SubprocessExtractor(argv=extractor_argv) as extractor:
+            with SubprocessExtractor(argv=extractor_argv, docling=docling) as extractor:
                 for f in req.files:
                     if stop.is_set():
                         cancelled = True
@@ -227,7 +240,7 @@ def create_app(
             if _sha256(path) != f.sha256:
                 return outcome("failed", error=changed)
             store.replace_file(f.source, f.relative_path, f.sha256, extraction.chunks, encoded)
-        except ModelUnavailable as exc:
+        except (ModelUnavailable, ModelMissing) as exc:
             # The environment, not the file: its earlier chunks, with their own revision, stay
             # until a retry succeeds.
             return RagFileOutcome(
@@ -257,8 +270,14 @@ def create_app(
                 raise HTTPException(409, f"operation {req.operation} is already running")
             operations[req.operation] = stop
             in_flight[req.subject] = in_flight.get(req.subject, 0) + 1
+        docling: Path | None = None
         try:
+            if own_extractor:
+                docling = model_store.path("docling")
             store = await run_in_threadpool(_open, path)
+        except ModelMissing as exc:
+            _release(req)
+            raise HTTPException(502, str(exc)) from exc
         except BaseException:
             _release(req)
             raise
@@ -271,7 +290,9 @@ def create_app(
 
         # Extraction stays off the event loop; the thread outlives a closed connection only
         # until its current file is committed.
-        threading.Thread(target=_run, args=(req, store, stop, emit), name="rag-index").start()
+        threading.Thread(
+            target=_run, args=(req, store, stop, emit, docling), name="rag-index"
+        ).start()
 
         async def body():
             while (line := await lines.get()) is not None:
@@ -298,6 +319,13 @@ def create_app(
             # drop-while-embedding race so a concurrent drop returns 404 without recreating index.db.
             if not path.is_file():
                 raise HTTPException(404, f"subject {req.subject} has no index")
+            needed: list[str] = []
+            if own_embedder:
+                needed.append("bge-m3")
+            if req.rerank and own_reranker:
+                needed.append("bge-reranker-v2-m3")
+            if needed:
+                model_store.ensure(needed)
             encoded = retrieval.encode_query(emb, req.query)
             store = _open_readonly(path, req.subject)
             return RagSearchResponse(
@@ -312,7 +340,7 @@ def create_app(
                     encoded=encoded,
                 )
             )
-        except (ModelDownloadError, ModelOutputError) as exc:
+        except (ModelFetchError, ModelMissing, ModelDownloadError, ModelOutputError) as exc:
             raise HTTPException(502, str(exc)) from exc
         finally:
             if store is not None:

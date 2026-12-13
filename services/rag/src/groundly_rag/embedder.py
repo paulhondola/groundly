@@ -11,6 +11,7 @@ from groundly_rag.pins import EMBEDDING_DIM
 
 if TYPE_CHECKING:
     from groundly_rag.embedding.embeddings import BgeM3Embedder
+    from groundly_rag.models.store import ModelStore
 
 Encoded = tuple[Any, dict[int, float]]
 
@@ -26,7 +27,8 @@ class BgeM3:
     elsewhere). The engine module is imported on the first call, so importing the app loads no
     model."""
 
-    def __init__(self, idle_seconds: float = 600) -> None:
+    def __init__(self, models: "ModelStore", idle_seconds: float = 600) -> None:
+        self._models = models
         self.idle_seconds = idle_seconds
         self._lock = threading.Lock()
         self._impl: BgeM3Embedder | None = None
@@ -41,7 +43,7 @@ class BgeM3:
             if self._impl is None:
                 from groundly_rag.embedding.embeddings import BgeM3Embedder
 
-                self._impl = BgeM3Embedder(self.idle_seconds)
+                self._impl = BgeM3Embedder(self._models, self.idle_seconds)
             return self._impl
 
     def encode(self, texts: list[str]) -> list[Encoded]:

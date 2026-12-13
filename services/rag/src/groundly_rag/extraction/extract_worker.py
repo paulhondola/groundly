@@ -113,12 +113,17 @@ class _BgeM3Tokenizer:
 
 @functools.cache
 def _bge_m3_tokenizer():
-    from huggingface_hub import hf_hub_download
     from tokenizers import Tokenizer
 
-    from groundly_rag.pins import EMBEDDING_MODEL, HF_REVISION
+    docling_dir = os.environ.get("GROUNDLY_DOCLING")
+    if docling_dir:
+        path = str(Path(docling_dir) / "tokenizer.json")
+    else:
+        from huggingface_hub import hf_hub_download
 
-    path = hf_hub_download(EMBEDDING_MODEL, "tokenizer.json", revision=HF_REVISION)
+        from groundly_rag.pins import EMBEDDING_MODEL, HF_REVISION
+
+        path = hf_hub_download(EMBEDDING_MODEL, "tokenizer.json", revision=HF_REVISION)
     tok = Tokenizer.from_file(path)
     tok.no_truncation()
     tok.no_padding()

@@ -45,7 +45,7 @@ async def test_a_cancel_the_service_does_not_know_is_logged(caplog):
     assert "op-00001" in caplog.text and "no running operation" in caplog.text
 
 
-async def test_the_adapter_round_trips_against_the_rag_app(tmp_path):
+async def test_the_adapter_round_trips_against_the_rag_app(tmp_path, docling_models):
     pdf = Path(__file__).parents[1] / "fixtures/corpus/Lectures/02-memory.pdf"
     app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), reranker=OverlapReranker())
     rag = _rag(
@@ -204,7 +204,7 @@ async def test_a_subject_with_no_index_is_named_so_not_as_missing(tmp_path):
         )
 
 
-async def test_page_validates_against_the_contract_and_round_trips(tmp_path):
+async def test_page_validates_against_the_contract_and_round_trips(tmp_path, docling_models):
     def bad_reply(request):
         return httpx.Response(200, json={"chunks": [{"page": "one"}]})
 
@@ -248,7 +248,7 @@ async def test_page_validates_against_the_contract_and_round_trips(tmp_path):
     ],
 )
 async def test_http_rag_search_surfaces_model_errors_with_exact_cause(
-    tmp_path, stage, exc, expected_message
+    tmp_path, docling_models, stage, exc, expected_message
 ):
     class _SwitchEmbedder(HashEmbedder):
         def __init__(self) -> None:

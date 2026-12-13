@@ -70,6 +70,8 @@ def test_rag_supervisor_passes_config_timers(tmp_path: Path) -> None:
     assert sup._idle_seconds == 120
     assert sup._env["GROUNDLY_RAG_EMBEDDER_IDLE"] == "45"
     assert sup._env["GROUNDLY_RAG_RERANKER_IDLE"] == "15"
+    assert sup._env["HF_HUB_OFFLINE"] == "1"
+    assert sup._env["HF_HUB_DISABLE_TELEMETRY"] == "1"
 
 
 def test_main_exits_with_config_error_before_binding_port(

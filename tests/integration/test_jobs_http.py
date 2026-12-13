@@ -38,7 +38,7 @@ class GatedRag(httpx.AsyncBaseTransport):
 
 
 @pytest.fixture
-async def gated(tmp_path):
+async def gated(tmp_path, docling_models):
     gate = asyncio.Event()
     rag_app = create_rag(
         token="t", home=tmp_path / "home", embedder=HashEmbedder(), reranker=OverlapReranker()

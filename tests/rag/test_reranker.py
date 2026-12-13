@@ -13,14 +13,27 @@ import numpy as np
 import pytest
 from groundly_rag.embedding.convert import main_reranker
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
+from groundly_rag.models.catalog import catalog
+from groundly_rag.models.store import ModelMissing, ModelStore
 from groundly_rag.pins import RERANKER_HF_REVISION, RERANKER_MODEL
 from groundly_rag.reranker import BgeReranker, OverlapReranker, validate_scores
 from safetensors import safe_open
 from safetensors.numpy import save_file
 
 
+def _dummy_store() -> ModelStore:
+    return ModelStore(Path("/unused"), {}, [])
+
+
+def _installed_store(root: Path, *, mlx: bool) -> tuple[ModelStore, Path]:
+    specs = catalog(mlx=mlx)
+    folder = root / "bge-reranker-v2-m3" / specs["bge-reranker-v2-m3"].folder
+    folder.mkdir(parents=True, exist_ok=True)
+    return ModelStore(root, specs, []), folder
+
+
 def test_bge_reranker_exposes_compute_score():
-    assert callable(BgeReranker().compute_score)
+    assert callable(BgeReranker(_dummy_store()).compute_score)
 
 
 def test_bge_reranker_does_not_load_model_on_construction(monkeypatch):
@@ -32,7 +45,7 @@ def test_bge_reranker_does_not_load_model_on_construction(monkeypatch):
         return real_import(name, *a, **k)
 
     monkeypatch.setattr(builtins, "__import__", must_not_import)
-    BgeReranker()  # must not raise
+    BgeReranker(_dummy_store())  # must not raise
 
 
 def test_importing_reranker_loads_no_framework():
@@ -53,8 +66,10 @@ def test_reranker_pin_is_a_hex_revision():
     int(RERANKER_HF_REVISION, 16)  # valid hex sha
 
 
-def test_bge_reranker_load_wraps_construction_failure_in_model_download_error(monkeypatch):
-    monkeypatch.setattr(reranker_mod, "ensure_downloaded", lambda *a, **k: Path("/fake"))
+def test_bge_reranker_load_wraps_construction_failure_in_model_download_error(
+    monkeypatch, tmp_path
+):
+    store, _ = _installed_store(tmp_path, mlx=False)
     monkeypatch.setattr(reranker_mod, "mlx_available", lambda: False)
 
     real_import = builtins.__import__
@@ -66,39 +81,45 @@ def test_bge_reranker_load_wraps_construction_failure_in_model_download_error(mo
 
     monkeypatch.setattr(builtins, "__import__", fail_flagembedding_import)
 
-    with pytest.raises(ModelDownloadError) as exc_info, BgeReranker()._use():
+    with pytest.raises(ModelDownloadError) as exc_info, BgeReranker(store)._use():
         pass
     assert RERANKER_MODEL in str(exc_info.value)
 
 
-def test_build_uses_mlx_when_available(monkeypatch):
-    monkeypatch.setattr(reranker_mod, "ensure_downloaded", lambda *a, **k: Path("/fake"))
+def test_build_uses_mlx_when_available(monkeypatch, tmp_path):
+    store, model_dir = _installed_store(tmp_path, mlx=True)
     monkeypatch.setattr(reranker_mod, "mlx_available", lambda: True)
-    monkeypatch.setattr(
-        reranker_mod, "ensure_reranker_converted", lambda *a, **k: Path("/conv-rer")
-    )
     monkeypatch.setattr(reranker_mod, "MlxReranker", lambda *a, **k: ("mlx-model", a))
-    with BgeReranker()._use() as model:
-        assert model == ("mlx-model", (Path("/conv-rer"), Path("/fake/tokenizer.json")))
+    with BgeReranker(store)._use() as model:
+        assert model == ("mlx-model", (model_dir, model_dir / "tokenizer.json"))
 
 
-def test_build_wraps_reranker_conversion_failure_in_model_download_error(monkeypatch):
-    monkeypatch.setattr(reranker_mod, "ensure_downloaded", lambda *a, **k: Path("/fake"))
+def test_build_wraps_an_mlx_load_failure_in_model_download_error(monkeypatch, tmp_path):
+    store, _ = _installed_store(tmp_path, mlx=True)
     monkeypatch.setattr(reranker_mod, "mlx_available", lambda: True)
 
     def fail(*a, **k):
-        raise ModelDownloadError("converting bge-reranker-v2-m3 weights failed: boom")
+        raise RuntimeError("boom")
 
-    monkeypatch.setattr(reranker_mod, "ensure_reranker_converted", fail)
-    with pytest.raises(ModelDownloadError, match="boom"), BgeReranker()._use():
+    monkeypatch.setattr(reranker_mod, "MlxReranker", fail)
+    with pytest.raises(ModelDownloadError, match="boom"), BgeReranker(store)._use():
+        pass
+
+
+def test_bge_reranker_raises_model_missing_when_not_installed(tmp_path):
+    store = ModelStore(tmp_path, catalog(mlx=False), [])
+    with (
+        pytest.raises(ModelMissing, match="bge-reranker-v2-m3 is not installed"),
+        BgeReranker(store)._use(),
+    ):
         pass
 
 
 def test_bge_reranker_respects_idle_seconds_and_reports_loaded():
-    rer = BgeReranker(idle_seconds=12)
+    rer = BgeReranker(_dummy_store(), idle_seconds=12)
     assert rer.idle_seconds == 12
     assert rer.loaded is False
-    assert BgeReranker().idle_seconds == 300
+    assert BgeReranker(_dummy_store()).idle_seconds == 300
 
 
 class _FakeScorer:
@@ -110,20 +131,17 @@ class _FakeScorer:
 
 
 def _reranker_with_backend(fn) -> BgeReranker:
-    rer = BgeReranker()
+    rer = BgeReranker(_dummy_store())
     rer._model = _FakeScorer(fn)
     return rer
 
 
-def test_compute_score_handles_empty_pairs_without_loading(monkeypatch):
-    monkeypatch.setattr(
-        reranker_mod,
-        "ensure_downloaded",
-        lambda *a, **k: (_ for _ in ()).throw(
-            AssertionError("must not load model for empty pairs")
-        ),
-    )
-    assert BgeReranker().compute_score([]) == []
+def test_compute_score_handles_empty_pairs_without_loading():
+    class _ForbiddenStore(ModelStore):
+        def path(self, name: str) -> Path:
+            raise AssertionError(f"must not load {name} for empty pairs")
+
+    assert BgeReranker(_ForbiddenStore(Path("/unused"), {}, [])).compute_score([]) == []
 
 
 def test_compute_score_accepts_scalar_for_single_pair_and_preserves_order():

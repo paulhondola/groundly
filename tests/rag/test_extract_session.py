@@ -1,6 +1,7 @@
 """SubprocessExtractor keeps one worker for a run and replaces it after a crash or timeout,
 driven by a stub worker that speaks the protocol without loading any model."""
 
+import json
 import sys
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from groundly_rag.extraction.extract import ExtractionFailure, ModelUnavailable,
 from groundly_rag.pins import IngestionSettings
 
 STUB = [sys.executable, str(Path(__file__).parent / "stub_worker.py")]
+CORPUS = Path(__file__).parents[1] / "fixtures" / "corpus"
 
 
 def _ex(timeout=30):
@@ -124,3 +126,70 @@ def test_the_page_ceiling_reaches_the_worker(tmp_path):
     extractor = SubprocessExtractor(IngestionSettings(max_pages=7), argv=STUB)
     with extractor:
         assert extractor.extract(f).chunks[0].text == "7"
+
+
+def test_the_scan_reads_the_same_from_groundlys_folder(docling_models):
+    with SubprocessExtractor(docling=docling_models) as extractor:
+        [chunk] = extractor.extract(CORPUS / "Labs/scan-clock.png").chunks
+    assert chunk.text == "The clock algorithm approximates LRU page replacement."
+
+
+def test_subprocess_extractor_sets_offline_docling_env(tmp_path):
+    docling_dir = tmp_path / "docling-folder"
+    docling_dir.mkdir()
+    script = tmp_path / "probe.py"
+    script.write_text(
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        "for line in sys.stdin:\n"
+        "    req = json.loads(line)\n"
+        "    env = {k: os.environ.get(k) for k in "
+        "('HF_HUB_CACHE', 'GROUNDLY_DOCLING', 'HF_HUB_OFFLINE', 'HF_HUB_DISABLE_TELEMETRY')}\n"
+        "    chunk = {'text': json.dumps(env), 'heading_path': None, 'page': 1, 'token_count': 1}\n"
+        "    Path(req['out']).write_text(json.dumps({'pages': 1, 'chunks': [chunk]}))\n"
+        "    sys.stdout.write(json.dumps({'status': 'ok'}) + '\\n')\n"
+        "    sys.stdout.flush()\n",
+        encoding="utf-8",
+    )
+    f = tmp_path / "note.txt"
+    f.write_text("hello")
+    with SubprocessExtractor(argv=[sys.executable, str(script)], docling=docling_dir) as ex:
+        seen = json.loads(ex.extract(f).chunks[0].text)
+    assert seen == {
+        "HF_HUB_CACHE": str(docling_dir),
+        "GROUNDLY_DOCLING": str(docling_dir),
+        "HF_HUB_OFFLINE": "1",
+        "HF_HUB_DISABLE_TELEMETRY": "1",
+    }
+
+
+def test_bge_m3_tokenizer_reads_from_groundly_docling_without_hub(tmp_path, monkeypatch):
+    import builtins
+    import shutil
+
+    from groundly_rag.extraction import extract_worker
+    from groundly_rag.models.store import default_store
+
+    store = default_store(Path.home() / ".groundly")
+    docling_dir = store.path("docling")
+    copy_dir = tmp_path / "docling"
+    copy_dir.mkdir()
+    shutil.copy2(docling_dir / "tokenizer.json", copy_dir / "tokenizer.json")
+
+    real_import = builtins.__import__
+
+    def forbid_hub(name, *a, **k):
+        if name == "huggingface_hub" or name.startswith("huggingface_hub."):
+            raise AssertionError(
+                "huggingface_hub must not be imported when GROUNDLY_DOCLING is set"
+            )
+        return real_import(name, *a, **k)
+
+    monkeypatch.setenv("GROUNDLY_DOCLING", str(copy_dir))
+    monkeypatch.setattr(builtins, "__import__", forbid_hub)
+    extract_worker._bge_m3_tokenizer.cache_clear()
+    try:
+        tok = extract_worker._bge_m3_tokenizer()
+        assert tok("hello world")["offset_mapping"]
+    finally:
+        extract_worker._bge_m3_tokenizer.cache_clear()
