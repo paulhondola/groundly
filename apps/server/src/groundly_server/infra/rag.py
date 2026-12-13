@@ -33,6 +33,9 @@ log = logging.getLogger(__name__)
 
 _Reply = TypeVar("_Reply", bound=BaseModel)
 
+# First search may download, convert, and load bge-reranker-v2-m3 or bge-m3.
+SEARCH_TIMEOUT = 600
+
 
 def _reply(model: type[_Reply], response: httpx.Response) -> _Reply:
     """A validation error can include the worker's entire input, including course text."""
@@ -56,6 +59,9 @@ class HttpRag:
                 headers=inject_headers({"Content-Type": "application/json"}),
                 timeout=timeout,
             )
+        except httpx.TimeoutException as exc:
+            limit = f" within {timeout:g} s" if timeout is not None else ""
+            raise RagFailed(f"the RAG service did not answer{limit}") from exc
         except httpx.TransportError as exc:
             raise RagUnavailable() from exc
 
@@ -117,7 +123,7 @@ class HttpRag:
             log.warning("the RAG service had no running operation %s to stop", operation)
 
     async def search(self, request: RagSearchRequest) -> RagSearchResponse:
-        response = await self._post("/search", request, timeout=60)
+        response = await self._post("/search", request, timeout=SEARCH_TIMEOUT)
         if response.status_code == 404:
             # Core has already found the subject: only its index can be missing or outdated.
             raise IndexNotBuilt(request.subject)

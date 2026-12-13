@@ -26,6 +26,9 @@ __all__ = ["Client", "GroundlyError", "NotRunning"]
 
 M = TypeVar("M", bound=BaseModel)
 
+# First search may download, convert, and load the reranker or embedder.
+SEARCH_TIMEOUT = 600
+
 
 class GroundlyError(Exception):
     """A failure the server named; the message is its `detail`."""
@@ -109,7 +112,13 @@ class Client:
             params["explain"] = "true"
         if not rerank:
             params["rerank"] = "false"
-        return self._call(SearchResult, "GET", f"/api/subjects/{subject}/search", params=params)
+        return self._call(
+            SearchResult,
+            "GET",
+            f"/api/subjects/{subject}/search",
+            params=params,
+            timeout=SEARCH_TIMEOUT,
+        )
 
     def page(self, uri: str) -> PageResult:
         return self._call(PageResult, "GET", "/api/page", params={"uri": uri})

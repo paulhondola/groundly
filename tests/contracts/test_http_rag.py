@@ -16,7 +16,7 @@ from groundly_rag.app import create_app
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
 from groundly_rag.reranker import OverlapReranker
-from groundly_server.infra.rag import HttpRag
+from groundly_server.infra.rag import SEARCH_TIMEOUT, HttpRag
 from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
 from groundly_server.modules.subjects import SubjectBeingIndexed
 
@@ -380,6 +380,27 @@ async def test_drop_must_confirm_the_requested_subject():
     ) as client:
         with pytest.raises(RagFailed, match="different subject"):
             await HttpRag(client).drop("demo")
+
+
+async def test_search_uses_search_timeout_and_reports_timeout_as_rag_failed():
+    seen_timeouts: list[dict] = []
+
+    def handler(request):
+        seen_timeouts.append(request.extensions["timeout"])
+        raise httpx.ReadTimeout("slow", request=request)
+
+    rag = HttpRag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
+    with pytest.raises(RagFailed, match=f"did not answer within {SEARCH_TIMEOUT:g} s") as info:
+        await rag.search(RagSearchRequest(subject="s", query="q"))
+    assert not isinstance(info.value, RagUnavailable)
+    assert seen_timeouts == [
+        {
+            "connect": SEARCH_TIMEOUT,
+            "pool": SEARCH_TIMEOUT,
+            "read": SEARCH_TIMEOUT,
+            "write": SEARCH_TIMEOUT,
+        }
+    ]
 
 
 async def test_inspection_cannot_return_two_revisions_of_the_same_file():

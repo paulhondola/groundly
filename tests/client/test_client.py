@@ -2,7 +2,7 @@ import json
 
 import httpx
 import pytest
-from groundly_client import Client, GroundlyError, NotRunning
+from groundly_client import SEARCH_TIMEOUT, Client, GroundlyError, NotRunning
 from groundly_contracts.runtime import NOT_RUNNING
 
 
@@ -20,6 +20,27 @@ def test_a_slow_server_is_named_slow_not_missing():
     with pytest.raises(GroundlyError, match="did not answer within 60 s") as info:
         client.status()
     assert not isinstance(info.value, NotRunning)
+
+
+def test_search_uses_search_timeout_and_reports_timeout_as_slow_not_missing():
+    seen_timeouts: list[dict] = []
+
+    def timeout(request):
+        seen_timeouts.append(request.extensions["timeout"])
+        raise httpx.ReadTimeout("slow", request=request)
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(timeout))
+    with pytest.raises(GroundlyError, match=f"did not answer within {SEARCH_TIMEOUT} s") as info:
+        client.search("demo", "q")
+    assert not isinstance(info.value, NotRunning)
+    assert seen_timeouts == [
+        {
+            "connect": SEARCH_TIMEOUT,
+            "pool": SEARCH_TIMEOUT,
+            "read": SEARCH_TIMEOUT,
+            "write": SEARCH_TIMEOUT,
+        }
+    ]
 
 
 JOB = {
