@@ -1,5 +1,7 @@
 """Search orchestration: run channels, fuse with RRF, optional cross-encoder rerank."""
 
+from dataclasses import dataclass
+
 from groundly_contracts.rag import RagChunk, RagHit, RagHitExplain
 
 from groundly_rag.channels import EncodedQuery
@@ -32,6 +34,21 @@ def encode_query(embedder: Embedder, query: str) -> EncodedQuery:
     return EncodedQuery(text=query, dense=dense, sparse=sparse)
 
 
+@dataclass
+class _Candidate:
+    chunk_id: int
+    source: str
+    relative_path: str
+    chunk: RagChunk
+    fused_rank: int
+    fused_score: float
+    rerank_score: float | None = None
+
+    @property
+    def score(self) -> float:
+        return self.fused_score if self.rerank_score is None else self.rerank_score
+
+
 def search(
     store: IndexStore,
     embedder: Embedder,
@@ -47,68 +64,53 @@ def search(
     if k <= 0:
         return []
     eq = encoded if encoded is not None else encode_query(embedder, query)
-    rankings: list[list[int]] = []
-    channel_ranks: dict[str, dict[int, int]] = {}
-    for channel in store.channels:
-        ids = channel.search(store.conn, eq, CHANNEL_K)
-        rankings.append(ids)
-        if explain:
-            channel_ranks[channel.name] = {cid: rank for rank, cid in enumerate(ids, 1)}
-
     pool = max(RERANK_POOL, k) if rerank else k
-    fused = rrf(rankings, k=RRF_K)[:pool]
-    resolved = store.chunks([cid for cid, _ in fused])
+    # Replacing a file can reuse chunk ids. All ranks and the passages they describe
+    # must come from one WAL snapshot. Release it before running the cross-encoder.
+    with store.conn:
+        store.conn.execute("BEGIN")
+        rankings = {ch.name: ch.search(store.conn, eq, CHANNEL_K) for ch in store.channels}
+        fused = rrf(list(rankings.values()))[:pool]
+        resolved = store.chunks([cid for cid, _ in fused])
 
-    live: list[tuple[int, int, float, tuple[str, str, RagChunk]]] = []
-    for fused_rank, (chunk_id, fused_score) in enumerate(fused, 1):
-        entry = resolved.get(chunk_id)
-        if entry is not None:
-            live.append((fused_rank, chunk_id, fused_score, entry))
+    candidates = [
+        _Candidate(cid, *resolved[cid], rank, score)
+        for rank, (cid, score) in enumerate(fused, 1)
+        if cid in resolved
+    ]
+    if rerank and candidates:
+        pairs = [(query, c.chunk.text) for c in candidates]
+        scores = validate_scores(reranker.compute_score(pairs), len(pairs))
+        for candidate, score in zip(candidates, scores, strict=True):
+            candidate.rerank_score = score
+        # Stable sort keeps fused order on equal reranker scores.
+        candidates.sort(key=lambda c: c.score, reverse=True)
 
-    if rerank and live:
-        pairs = [(query, entry[2].text) for _, _, _, entry in live]
-        rerank_scores = validate_scores(reranker.compute_score(pairs), len(pairs))
-        # Break equal reranker scores deterministically by fused order.
-        ordered = [
-            (fused_rank, chunk_id, fused_score, entry, r_score, r_score)
-            for _, (fused_rank, chunk_id, fused_score, entry, r_score) in sorted(
-                enumerate(
-                    (fr, cid, fs, ent, rs)
-                    for (fr, cid, fs, ent), rs in zip(live, rerank_scores, strict=True)
-                ),
-                key=lambda item: (item[1][4], -item[0]),
-                reverse=True,
-            )
-        ][:k]
-    else:
-        ordered = [
-            (fused_rank, chunk_id, fused_score, entry, fused_score, None)
-            for fused_rank, chunk_id, fused_score, entry in live[:k]
-        ]
-
+    channel_ranks = (
+        {name: {cid: rank for rank, cid in enumerate(ids, 1)} for name, ids in rankings.items()}
+        if explain
+        else {}
+    )
     hits: list[RagHit] = []
-    for fused_rank, chunk_id, fused_score, entry, score, rerank_score in ordered:
-        source, relative_path, chunk = entry
-        hit_explain = (
-            RagHitExplain(
-                channels={ch.name: channel_ranks[ch.name].get(chunk_id) for ch in store.channels},
-                fused_score=fused_score,
-                fused_rank=fused_rank,
-                rerank_score=rerank_score,
+    for c in candidates[:k]:
+        details = None
+        if explain:
+            details = RagHitExplain(
+                channels={name: ranks.get(c.chunk_id) for name, ranks in channel_ranks.items()},
+                fused_score=c.fused_score,
+                fused_rank=c.fused_rank,
+                rerank_score=c.rerank_score,
             )
-            if explain
-            else None
-        )
         hits.append(
             RagHit(
-                source=source,
-                relative_path=relative_path,
-                sha256=chunk.sha256,
-                page=chunk.page,
-                heading_path=chunk.heading_path,
-                text=chunk.text,
-                score=score,
-                explain=hit_explain,
+                source=c.source,
+                relative_path=c.relative_path,
+                sha256=c.chunk.sha256,
+                page=c.chunk.page,
+                heading_path=c.chunk.heading_path,
+                text=c.chunk.text,
+                score=c.score,
+                explain=details,
             )
         )
     return hits

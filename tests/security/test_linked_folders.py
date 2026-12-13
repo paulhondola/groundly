@@ -141,3 +141,28 @@ async def test_a_linked_folder_replaced_by_a_symlink_is_not_followed(tmp_path):
     [refused] = run.result.files
     assert refused.status == "failed" and "now leads to" in refused.error
     assert run.result.unavailable_sources == ["corpus"]
+
+
+@pytest.mark.parametrize("linked_part", ["subjects", "demo", "representations", "default"])
+async def test_index_never_opens_a_redirected_representation(tmp_path, linked_part):
+    from groundly_contracts.rag import RagIndexRequest
+
+    home = tmp_path / "home"
+    parts = ["subjects", "demo", "representations", "default"]
+    split = parts.index(linked_part) + 1
+    link = home.joinpath(*parts[:split])
+    link.parent.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    target = outside.joinpath(*parts[split:])
+    target.mkdir(parents=True)
+    manifest = target / "manifest.json"
+    manifest.write_text("[]")
+    link.symlink_to(outside, target_is_directory=True)
+    rag = _rag(home)
+    with pytest.raises(RagFailed, match="symlink"):
+        await rag.indexed("demo")
+    request = RagIndexRequest(subject="demo", operation="op-00001", files=[])
+    with pytest.raises(RagFailed, match="symlink"):
+        [event async for event in rag.index(request)]
+    assert manifest.read_text() == "[]"
+    assert not (target / "index.db").exists()

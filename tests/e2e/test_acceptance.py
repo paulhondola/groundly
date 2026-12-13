@@ -2,7 +2,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import signal
 import sqlite3
 import subprocess
@@ -16,14 +15,8 @@ from groundly_client import Client as GroundlyClient
 from groundly_contracts import runtime
 
 pytestmark = pytest.mark.slow
-CORPUS = "tests/fixtures/corpus"
 QUERY = "circular wait deadlock conditions"
 FINISHED = ("succeeded", "failed", "interrupted", "cancelled")
-
-
-@pytest.fixture(scope="module")
-def corpus(tmp_path_factory):
-    return shutil.copytree(CORPUS, tmp_path_factory.mktemp("copy") / "corpus")
 
 
 def snapshot(*folders):
@@ -228,9 +221,7 @@ async def test_8_get_page_opens_the_cited_page_through_the_relay(started, corpus
         assert hits
         hit = hits[0]
         assert hit["uri"] == "groundly://demo/corpus/Lectures/02-memory.pdf#page=1"
-        page = (await relay.call_tool("get_page", {"uri": hit["uri"]})).structured_content[
-            "result"
-        ]
+        page = (await relay.call_tool("get_page", {"uri": hit["uri"]})).structured_content["result"]
         assert hit["text"] in [c["text"] for c in page]
         assert all(c["page"] == hit["page"] for c in page)
         past_end = (

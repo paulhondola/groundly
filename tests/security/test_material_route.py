@@ -418,3 +418,32 @@ async def test_open_material_handler_always_raises_material_unreadable(
     ]:
         with pytest.raises(MaterialUnreadable, match=r"^unknown material$"):
             await handler.handle(q)
+
+
+async def test_symlink_above_the_linked_root_cannot_redirect_pdf_reads(core, corpus):
+    _, client = core
+    parent = corpus.home.parent.resolve() / "courses"
+    parent.mkdir()
+    root = parent / "course"
+    corpus.course.rename(root)
+    FileRegistry(corpus.home).write_sources("demo", [Source("corpus", root)])
+    url = "/s/demo/materials/corpus/Lectures/01-processes.pdf"
+    assert (await client.get(url)).content == corpus.pdf_bytes
+
+    parent.rename(parent.with_name("original"))
+    other = parent.with_name("other")
+    other.mkdir()
+    corpus.outside.rename(other / "course")
+    parent.symlink_to(other, target_is_directory=True)
+    response = await client.get(url)
+    assert response.status_code == 404
+    assert response.text == "unknown material"
+
+
+async def test_no_confined_open_support_refuses_only_pdf_reads(core, corpus, monkeypatch):
+    _, client = core
+    monkeypatch.setattr(os, "supports_dir_fd", set())
+    assert (
+        await client.get("/s/demo/materials/corpus/Lectures/01-processes.pdf")
+    ).status_code == 404
+    assert (await client.get("/api/subjects/demo/outline")).status_code == 200

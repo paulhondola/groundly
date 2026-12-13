@@ -1,5 +1,7 @@
 import asyncio
+import shutil
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import httpx
 import pytest
@@ -8,6 +10,16 @@ from groundly_rag.embedder import HashEmbedder
 from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
 from groundly_server.settings import Settings
+
+
+@pytest.fixture(scope="module")
+def corpus(tmp_path_factory) -> Path:
+    """Only course files are searchable. The probe list contains the exact test queries."""
+    return shutil.copytree(
+        Path(__file__).parent / "fixtures/corpus",
+        tmp_path_factory.mktemp("copy") / "corpus",
+        ignore=shutil.ignore_patterns("expected.json"),
+    )
 
 
 @asynccontextmanager

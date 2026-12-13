@@ -29,7 +29,14 @@ def _allowed(module: str, obj: object) -> bool:
 @pytest.mark.parametrize("module", MODULES)
 def test_a_module_exports_only_what_a_host_may_use(module):
     pkg = importlib.import_module(f"groundly_server.modules.{module}")
-    refused = [n for n in pkg.__all__ if not _allowed(module, getattr(pkg, n))]
+    # Explicit imports can reach a re-export even if it is omitted from __all__.
+    public = {
+        name
+        for name, value in vars(pkg).items()
+        if not name.startswith("_") and not inspect.ismodule(value)
+    }
+    assert public == set(pkg.__all__)
+    refused = [n for n in public if not _allowed(module, getattr(pkg, n))]
     assert refused == [], f"{module} re-exports internals: {refused}"
 
 

@@ -150,7 +150,8 @@ class Bm25Channel:
     def search(self, conn: sqlite3.Connection, query: EncodedQuery, k: int) -> list[int]:
         # Each term is individually double-quoted before joining with OR so stray FTS5
         # operators, quotes, or wildcards are matched as literals and never raise syntax errors.
-        terms = query.text.split()
+        # FTS5 treats a NUL as the end of the expression, even inside a quoted term.
+        terms = query.text.replace("\x00", " ").split()
         if k <= 0 or not terms:
             return []
         match_expr = " OR ".join('"' + t.replace('"', '""') + '"' for t in terms)

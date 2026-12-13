@@ -26,7 +26,7 @@ async def test_a_reply_that_breaks_the_contract_is_refused():
         return httpx.Response(200, json={"hits": [{"relative_path": "a", "page": "x"}]})
 
     rag = HttpRag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
-    with pytest.raises(Exception, match="validation"):
+    with pytest.raises(RagFailed, match="validation"):
         await rag.search(RagSearchRequest(subject="s", query="q"))
 
 
@@ -90,7 +90,7 @@ async def test_drop_names_a_subject_being_indexed_and_validates_the_reply():
     with pytest.raises(SubjectBeingIndexed, match="subject demo is being indexed"):
         await busy.drop("demo")
     rag = HttpRag(httpx.AsyncClient(transport=transport, base_url="http://rag"))
-    with pytest.raises(Exception, match="validation"):
+    with pytest.raises(RagFailed, match="validation"):
         await rag.drop("demo")
 
 
@@ -133,7 +133,7 @@ async def test_a_stream_line_that_breaks_the_contract_is_refused():
 
     rag = HttpRag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
     request = RagIndexRequest(subject="s", operation="op-00001", files=[])
-    with pytest.raises(Exception, match="validation"):
+    with pytest.raises(RagFailed, match="validation"):
         [event async for event in rag.index(request)]
 
 
@@ -205,7 +205,7 @@ async def test_page_validates_against_the_contract_and_round_trips(tmp_path):
     bad = HttpRag(
         httpx.AsyncClient(transport=httpx.MockTransport(bad_reply), base_url="http://rag")
     )
-    with pytest.raises(Exception, match="validation"):
+    with pytest.raises(RagFailed, match="validation"):
         await bad.page(RagPageRequest(subject="s", source="src", relative_path="a.pdf", page=1))
 
     pdf = Path(__file__).parents[1] / "fixtures/corpus/Lectures/02-memory.pdf"
@@ -291,3 +291,111 @@ async def test_http_rag_search_surfaces_model_errors_with_exact_cause(
     with pytest.raises(RagFailed) as exc_info:
         await rag.search(RagSearchRequest(subject="s", query="circular wait"))
     assert str(exc_info.value) == expected_message
+
+
+@pytest.mark.parametrize(
+    ("page", "chunks"),
+    [
+        (2, [(3, "a")]),
+        (2, [(None, "a")]),
+        (None, [(2, "a"), (1, "a")]),
+        (None, [(1, "a"), (2, "b")]),
+    ],
+)
+async def test_core_refuses_inconsistent_page_replies(page, chunks):
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "chunks": [
+                    {
+                        "page": number,
+                        "sha256": revision * 64,
+                        "heading_path": None,
+                        "text": "passage",
+                    }
+                    for number, revision in chunks
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://rag"
+    ) as client:
+        with pytest.raises(RagFailed, match="page|revision"):
+            await HttpRag(client).page(
+                RagPageRequest(subject="s", source="src", relative_path="a.pdf", page=page)
+            )
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        ({"sha256": "b" * 64}, "mixed revisions"),
+        ({"score": 0.8}, "inconsistent search score"),
+        ({"explain": None}, "omitted explain"),
+        ({"explain": {"channels": {"dense": 1}, "fused_score": 0.1, "fused_rank": 1}}, "reranking"),
+        (
+            {"explain": {"channels": {"dense": 0}, "fused_score": 0.1, "fused_rank": 1}},
+            "validation",
+        ),
+    ],
+)
+async def test_search_rejects_bad_evidence_without_echoing_text(change, error):
+    hit = {
+        "source": "src",
+        "relative_path": "a.pdf",
+        "page": 1,
+        "heading_path": None,
+        "text": "private course passage",
+        "sha256": "a" * 64,
+        "score": 0.9,
+        "explain": {
+            "channels": {"dense": 1},
+            "fused_score": 0.1,
+            "fused_rank": 1,
+            "rerank_score": 0.9,
+        },
+    }
+
+    def handler(request):
+        return httpx.Response(200, json={"hits": [hit, hit | change]})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://rag"
+    ) as client:
+        with pytest.raises(RagFailed, match=error) as exc:
+            await HttpRag(client).search(RagSearchRequest(subject="s", query="q", explain=True))
+        assert hit["text"] not in str(exc.value)
+        with pytest.raises(RagFailed, match="more hits|validation"):
+            await HttpRag(client).search(RagSearchRequest(subject="s", query="q", k=1))
+
+
+async def test_drop_must_confirm_the_requested_subject():
+    def handler(request):
+        return httpx.Response(200, json={"subject": "other", "removed": True})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://rag"
+    ) as client:
+        with pytest.raises(RagFailed, match="different subject"):
+            await HttpRag(client).drop("demo")
+
+
+async def test_inspection_cannot_return_two_revisions_of_the_same_file():
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "files": [
+                    {"source": "src", "relative_path": "a.pdf", "sha256": digit * 64}
+                    for digit in "ab"
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://rag"
+    ) as client:
+        with pytest.raises(RagFailed, match="duplicate"):
+            await HttpRag(client).indexed("demo")

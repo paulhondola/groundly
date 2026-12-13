@@ -303,7 +303,19 @@ def test_bm25_finds_an_exact_term_the_vectors_miss(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "q", ['"', 'a"b', "x*", "NEAR(a b)", "-deadlock", "AND OR NOT", "!!!", "   "]
+    "q",
+    [
+        '"',
+        'a"b',
+        "x*",
+        "NEAR(a b)",
+        "-deadlock",
+        "AND OR NOT",
+        "!!!",
+        "   ",
+        "deadlock\x00wait",
+        "\x00",
+    ],
 )
 def test_bm25_treats_query_syntax_as_literal_text(tmp_path, q):
     store = IndexStore(tmp_path / "index.db", channels=(Bm25Channel(),))
@@ -315,7 +327,7 @@ def test_bm25_treats_query_syntax_as_literal_text(tmp_path, q):
     assert isinstance(hits, list)
     if q in ("   ", "!!!", "x*"):
         assert hits == []
-    if q == "-deadlock":
+    if q in ("-deadlock", "deadlock\x00wait"):
         assert hits == [1]
     store.close()
 
@@ -561,3 +573,31 @@ def test_a_chunk_vanishing_before_rerank_does_not_shift_scores_onto_others(tmp_p
     }
     assert all(h.score == float(len(h.text)) for h in hits)
     store.close()
+
+
+def test_channel_ranks_and_chunks_share_a_snapshot_until_reranking(tmp_path, monkeypatch):
+    emb = HashEmbedder()
+    path = tmp_path / "index.db"
+    writer = IndexStore(path)
+    writer.replace_file("s", "a.md", A, _chunks("apple"), emb.encode(["apple"]))
+    reader = IndexStore(path, read_only=True)
+    dense = DenseChannel.search
+
+    def replace_after_dense(self, conn, query, k):
+        ids = dense(self, conn, query, k)
+        writer.replace_file("s", "a.md", B, _chunks("orange"), emb.encode(["orange"]))
+        return ids
+
+    def score(pairs):
+        assert not reader.conn.in_transaction
+        return [1.0] * len(pairs)
+
+    monkeypatch.setattr(DenseChannel, "search", replace_after_dense)
+    try:
+        [hit] = search(reader, emb, _CountingReranker(scores=score), "apple", k=1, explain=True)
+        assert (hit.text, hit.sha256) == ("apple", A)
+        assert hit.explain.channels == {"dense": 1, "sparse": 1, "bm25": 1}
+        assert reader.page_chunks("s", "a.md", 1)[0].text == "orange"
+    finally:
+        reader.close()
+        writer.close()

@@ -1,6 +1,5 @@
 import re
 from dataclasses import dataclass
-from pathlib import PurePosixPath
 from urllib.parse import quote, unquote
 
 # Strict subject and source ID charset, matching modules.subjects.domain without pulling
@@ -43,8 +42,7 @@ def parse_citation_uri(uri: str) -> Citation:
         relative_path = unquote(raw_path, errors="strict")
     except UnicodeDecodeError as exc:
         raise InvalidCitation(uri) from exc
-    posix = PurePosixPath(relative_path)
-    if not relative_path or posix.is_absolute() or ".." in posix.parts:
+    if "\x00" in relative_path or any(p in ("", ".", "..") for p in relative_path.split("/")):
         raise InvalidCitation(uri)
     if not has_frag:
         return Citation(subject, source, relative_path, None)
@@ -53,7 +51,11 @@ def parse_citation_uri(uri: str) -> Citation:
     page_str = frag.removeprefix("page=")
     if not (page_str.isascii() and page_str.isdigit()):
         raise InvalidCitation(uri)
-    page = int(page_str)
+    try:
+        page = int(page_str)
+    except ValueError as exc:
+        # Python bounds the number of digits accepted by int().
+        raise InvalidCitation(uri) from exc
     if page < 1:
         raise InvalidCitation(uri)
     return Citation(subject, source, relative_path, page)

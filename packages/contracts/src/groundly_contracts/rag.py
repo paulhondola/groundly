@@ -1,6 +1,5 @@
 """Core ↔ RAG service DTOs. Core validates every reply against these before using it."""
 
-from pathlib import PurePosixPath
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter
@@ -10,27 +9,26 @@ Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
 def _relative(value: str) -> str:
-    path = PurePosixPath(value)
-    if not value or path.is_absolute() or ".." in path.parts:
+    if "\x00" in value or any(part in ("", ".", "..") for part in value.split("/")):
         raise ValueError(f"not a relative path inside its source: {value!r}")
     return value
 
 
 RelativePath = Annotated[str, AfterValidator(_relative)]
-SourceName = Annotated[str, Field(min_length=1)]
+SourceName = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")]
 
 
 class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
 
 
 class RagFile(_Strict):
     """`sha256` is the revision Core scanned; the service indexes the file only while its bytes
     still have that digest."""
 
-    source: str
+    source: SourceName
     path: str
-    relative_path: str
+    relative_path: RelativePath
     sha256: Sha256
 
 
@@ -45,11 +43,11 @@ class RagFileOutcome(_Strict):
     """`sha256` is the revision the index now holds chunks of for an indexed file: the one sent.
     None for a file that was not indexed."""
 
-    source: str
-    relative_path: str
+    source: SourceName
+    relative_path: RelativePath
     status: Literal["indexed", "failed", "skipped"]
-    pages: int | None
-    chunks: int
+    pages: int | None = Field(ge=1)
+    chunks: int = Field(ge=0)
     error: str | None
     sha256: Sha256 | None = None
 
@@ -82,7 +80,7 @@ class RagSearchRequest(_Strict):
 class RagHitExplain(_Strict):
     """Per-hit ranking breakdown from the RAG service."""
 
-    channels: dict[str, int | None]
+    channels: dict[str, Annotated[int, Field(ge=1)] | None] = Field(min_length=1)
     fused_score: float = Field(allow_inf_nan=False)
     fused_rank: int = Field(ge=1)
     rerank_score: float | None = Field(default=None, allow_inf_nan=False)

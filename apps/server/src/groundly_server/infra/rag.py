@@ -4,6 +4,7 @@ anything uses it."""
 import asyncio
 import logging
 from collections.abc import AsyncGenerator
+from typing import TypeVar
 
 import httpx
 from groundly_contracts.rag import (
@@ -22,12 +23,23 @@ from groundly_contracts.rag import (
     RagSearchResponse,
 )
 from groundly_telemetry import inject_headers
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
 from groundly_server.modules.subjects import SubjectBeingIndexed
 
 log = logging.getLogger(__name__)
+
+
+_Reply = TypeVar("_Reply", bound=BaseModel)
+
+
+def _reply(model: type[_Reply], response: httpx.Response) -> _Reply:
+    """A validation error can include the worker's entire input, including course text."""
+    try:
+        return model.model_validate_json(response.content)
+    except ValidationError:
+        raise RagFailed(f"the RAG service failed {model.__name__} validation") from None
 
 
 class HttpRag:
@@ -90,6 +102,8 @@ class HttpRag:
                         yield event
         except httpx.TransportError as exc:
             raise RagUnavailable() from exc
+        except ValidationError:
+            raise RagFailed("the RAG service failed index event validation") from None
         if done is None:
             raise RagFailed("the RAG service stopped before finishing the run")
         yield done
@@ -98,7 +112,7 @@ class HttpRag:
         response = await self._post(f"/index/{operation}/cancel", None, timeout=60)
         if response.status_code != 200:
             raise self._fail(response)
-        if not RagCancelResponse.model_validate_json(response.content).found:
+        if not _reply(RagCancelResponse, response).found:
             # The run already ended, or never started: nothing was stopped.
             log.warning("the RAG service had no running operation %s to stop", operation)
 
@@ -109,9 +123,23 @@ class HttpRag:
             raise IndexNotBuilt(request.subject)
         if response.status_code != 200:
             raise self._fail(response)
-        result = RagSearchResponse.model_validate_json(response.content)
-        if request.explain and any(h.explain is None for h in result.hits):
-            raise RagFailed("the RAG service omitted explain details")
+        result = _reply(RagSearchResponse, response)
+        if len(result.hits) > request.k:
+            raise RagFailed("the RAG service returned more hits than requested")
+        revisions: dict[tuple[str, str], str] = {}
+        for hit in result.hits:
+            key = (hit.source, hit.relative_path)
+            if revisions.setdefault(key, hit.sha256) != hit.sha256:
+                raise RagFailed("the RAG service mixed revisions of a search result")
+            if request.explain:
+                details = hit.explain
+                if details is None:
+                    raise RagFailed("the RAG service omitted explain details")
+                if request.rerank != (details.rerank_score is not None):
+                    raise RagFailed("the RAG service returned inconsistent reranking details")
+                score = details.rerank_score if request.rerank else details.fused_score
+                if hit.score != score:
+                    raise RagFailed("the RAG service returned an inconsistent search score")
         return result
 
     async def page(self, request: RagPageRequest) -> RagPageResponse:
@@ -121,13 +149,26 @@ class HttpRag:
             raise IndexNotBuilt(request.subject)
         if response.status_code != 200:
             raise self._fail(response)
-        return RagPageResponse.model_validate_json(response.content)
+        result = _reply(RagPageResponse, response)
+        previous = 0
+        for chunk in result.chunks:
+            if request.page is not None and chunk.page != request.page:
+                raise RagFailed("the RAG service returned a different page than requested")
+            if chunk.sha256 != result.chunks[0].sha256:
+                raise RagFailed("the RAG service mixed revisions of a material")
+            if (chunk.page or 0) < previous:
+                raise RagFailed("the RAG service returned pages out of order")
+            previous = chunk.page or 0
+        return result
 
     async def indexed(self, subject: str) -> list[RagIndexedFile]:
         response = await self._post("/indexed", RagIndexedRequest(subject=subject), timeout=60)
         if response.status_code != 200:
             raise self._fail(response)
-        return RagIndexedResponse.model_validate_json(response.content).files
+        files = _reply(RagIndexedResponse, response).files
+        if len({(f.source, f.relative_path) for f in files}) != len(files):
+            raise RagFailed("the RAG service returned duplicate files during index inspection")
+        return files
 
     async def drop(self, subject: str) -> None:
         response = await self._post(f"/subjects/{subject}/drop", None, timeout=60)
@@ -136,7 +177,8 @@ class HttpRag:
             if response.status_code == 409 and str(error) == str(SubjectBeingIndexed(subject)):
                 raise SubjectBeingIndexed(subject)
             raise error  # a refusal or failure that names its own cause
-        RagDropResponse.model_validate_json(response.content)
+        if _reply(RagDropResponse, response).subject != subject:
+            raise RagFailed("the RAG service confirmed removal of a different subject")
 
     async def health(self) -> bool:
         try:

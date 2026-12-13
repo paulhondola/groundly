@@ -9,7 +9,13 @@ import pytest
 from groundly_rag.app import create_app
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.extraction.extract import ChunkData
-from groundly_rag.index_store import SCHEMA_VERSION, IndexMissing, IndexOutdated, IndexStore
+from groundly_rag.index_store import (
+    SCHEMA_VERSION,
+    IndexMissing,
+    IndexOutdated,
+    IndexStore,
+    RepresentationMismatch,
+)
 from groundly_rag.reranker import OverlapReranker
 from groundly_rag.retrieval import search
 
@@ -149,6 +155,7 @@ def test_page_chunks_returns_one_page_in_order_or_the_whole_file(tmp_path):
     assert all(c.sha256 == A for c in whole)
 
     assert store.page_chunks("s", "a.pdf", 3) == []
+    assert store.page_chunks("s", "a.pdf", 2**63) == []
     assert store.page_chunks("s", "zz.pdf", 1) == []
     assert store.page_chunks("other", "a.pdf", 1) == []
     store.close()
@@ -201,3 +208,67 @@ async def test_an_older_schema_index_is_refused_for_search_and_rebuilt_by_the_ne
 
     with sqlite3.connect(index_db) as c:
         assert c.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+
+
+@pytest.mark.parametrize("key", ["kind", "id"])
+def test_a_different_representation_is_not_queried(tmp_path, key):
+    path = tmp_path / "index.db"
+    store = IndexStore(path)
+    store.replace_file("s", "a.md", A, _chunks("apple"), HashEmbedder().encode(["apple"]))
+    store.close()
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({**json.loads(manifest.read_text()), key: "other"}))
+    for read_only in (True, False):
+        with pytest.raises(RepresentationMismatch):
+            IndexStore(path, read_only=read_only)
+    assert json.loads(manifest.read_text())[key] == "other"
+
+
+def test_a_symlinked_manifest_is_never_used_or_overwritten(tmp_path):
+    other = tmp_path / "other.json"
+    other.write_text("unrelated")
+    (tmp_path / "manifest.json").symlink_to(other)
+    with pytest.raises(RepresentationMismatch, match="symlink"):
+        IndexStore(tmp_path / "index.db")
+    assert other.read_text() == "unrelated"
+    assert not (tmp_path / "index.db").exists()
+
+
+@pytest.mark.parametrize(
+    "filename", ["index.db", "index.db-wal", "index.db-shm", "index.db-journal"]
+)
+def test_a_symlinked_sqlite_file_is_refused(tmp_path, filename):
+    other = tmp_path / "other"
+    other.write_bytes(b"untouched")
+    (tmp_path / filename).symlink_to(other)
+    for read_only in (True, False):
+        with pytest.raises(RepresentationMismatch, match="symlink"):
+            IndexStore(tmp_path / "index.db", read_only=read_only)
+    assert other.read_bytes() == b"untouched"
+
+
+def test_an_unrecognized_manifest_is_not_replaced(tmp_path):
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("[]")
+    with pytest.raises(RepresentationMismatch):
+        IndexStore(tmp_path / "index.db")
+    assert manifest.read_text() == "[]"
+    assert not (tmp_path / "index.db").exists()
+
+
+def test_unreadable_manifest_cannot_trigger_rebuild(tmp_path, monkeypatch):
+    path = tmp_path / "index.db"
+    store = IndexStore(path)
+    store.replace_file("s", "a.md", A, _chunks("apple"), HashEmbedder().encode(["apple"]))
+    store.close()
+    with monkeypatch.context() as patch:
+
+        def unreadable(*args, **kwargs):
+            raise PermissionError
+
+        patch.setattr(Path, "read_text", unreadable)
+        with pytest.raises(RepresentationMismatch, match="cannot read"):
+            IndexStore(path)
+    store = IndexStore(path, read_only=True)
+    assert store.indexed()[0].sha256 == A
+    store.close()

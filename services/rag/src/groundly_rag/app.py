@@ -36,7 +36,13 @@ from groundly_rag.embedder import BgeM3, Embedder
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
 from groundly_rag.extraction import formats
 from groundly_rag.extraction.extract import ExtractionFailure, ModelUnavailable, SubprocessExtractor
-from groundly_rag.index_store import IndexMissing, IndexOutdated, IndexStore, IndexTooNew
+from groundly_rag.index_store import (
+    IndexMissing,
+    IndexOutdated,
+    IndexStore,
+    IndexTooNew,
+    RepresentationMismatch,
+)
 from groundly_rag.reranker import Reranker
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
@@ -78,13 +84,18 @@ def _index_path(home: Path, subject: str, representation: str) -> Path:
     for name in (subject, representation):
         if not _NAME.fullmatch(name):
             raise HTTPException(422, f"invalid name {name!r}")
-    return home / "subjects" / subject / "representations" / representation / "index.db"
+    folder = home
+    for part in ("subjects", subject, "representations", representation):
+        folder /= part
+        if folder.is_symlink() or (hasattr(folder, "is_junction") and folder.is_junction()):
+            raise HTTPException(409, "the representation path contains a symlink or junction")
+    return folder / "index.db"
 
 
 def _open(path: Path, *, read_only: bool = False) -> IndexStore:
     try:
         return IndexStore(path, read_only=read_only)
-    except IndexTooNew as exc:
+    except (IndexTooNew, RepresentationMismatch) as exc:
         raise HTTPException(409, str(exc)) from exc
 
 

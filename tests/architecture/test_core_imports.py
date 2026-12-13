@@ -4,7 +4,7 @@ import sys
 import textwrap
 
 
-def test_core_serves_index_and_search_without_loading_any_model_stack(tmp_path):
+def test_core_serves_index_search_and_page_without_loading_any_model_stack(tmp_path):
     (tmp_path / "corpus").mkdir()
     (tmp_path / "corpus" / "a.pdf").write_bytes(b"%PDF-1.4")
     sha = hashlib.sha256(b"%PDF-1.4").hexdigest()
@@ -21,6 +21,9 @@ def test_core_serves_index_and_search_without_loading_any_model_stack(tmp_path):
                     '{{"done": true, "cancelled": false}}\\n')
             if request.url.path == "/indexed":
                 return httpx.Response(200, json={{"files": []}})
+            if request.url.path == "/page":
+                return httpx.Response(200, json={{"chunks": [{{"page": 1, "heading_path": None,
+                    "text": "passage", "sha256": "{sha}"}}]}})
             return httpx.Response(200, json={{"hits": []}})
         async def main():
             client = httpx.AsyncClient(transport=httpx.MockTransport(rag), base_url="http://rag")
@@ -36,6 +39,9 @@ def test_core_serves_index_and_search_without_loading_any_model_stack(tmp_path):
                     assert r.json()["state"] == "succeeded", r.text
                     r = await c.get("/api/subjects/demo/search", params={{"q": "x"}})
                     assert r.status_code == 200, r.text
+                    uri = "groundly://demo/corpus/a.pdf#page=1"
+                    r = await c.get("/api/page", params={{"uri": uri}})
+                    assert r.status_code == 200 and r.json()["chunks"][0]["uri"] == uri
         asyncio.run(main())
         print(sorted(m for m in ("torch", "docling", "FlagEmbedding", "transformers", "mlx",
                                  "groundly_rag") if m in sys.modules))

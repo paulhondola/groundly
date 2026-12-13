@@ -3,6 +3,7 @@ come from. Owned only by the RAG service; Core never opens it."""
 
 import json
 import sqlite3
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,10 @@ _IDENTITY = {"embedding_model": EMBEDDING_MODEL, "hf_revision": HF_REVISION, "di
 
 class IndexTooNew(RuntimeError):
     """index.db was written by a newer Groundly."""
+
+
+class RepresentationMismatch(RuntimeError):
+    """The directory is owned by a different representation. Never rebuild over it."""
 
 
 class IndexMissing(LookupError):
@@ -57,9 +62,19 @@ _DDL = (
 def _matches_identity(manifest: Path) -> bool:
     try:
         recorded = json.loads(manifest.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return False
-    return isinstance(recorded, dict) and all(recorded.get(k) == v for k, v in _IDENTITY.items())
+    except (OSError, ValueError) as exc:
+        raise RepresentationMismatch("cannot read the representation manifest") from exc
+    if (
+        not isinstance(recorded, dict)
+        or recorded.get("id") != manifest.parent.name
+        or recorded.get("kind") != "classic-rag"
+    ):
+        raise RepresentationMismatch(
+            f"the manifest does not identify the classic-rag representation {manifest.parent.name}"
+        )
+    return all(recorded.get(k) == v for k, v in _IDENTITY.items())
 
 
 class IndexStore:
@@ -76,6 +91,12 @@ class IndexStore:
         derived data, and the run that opened it is the one that fills it again."""
         self._channels = channels
         manifest = path.parent / "manifest.json"
+        # SQLite may open its own sibling files even for read-only access.
+        sidecars = [Path(f"{path}{suffix}") for suffix in ("-wal", "-shm", "-journal")]
+        for entry in (path.parent, manifest, path, *sidecars):
+            if entry.is_symlink():
+                raise RepresentationMismatch(f"the representation entry {entry.name} is a symlink")
+        compatible = _matches_identity(manifest)
         if read_only:
             try:
                 conn = sqlite3.connect(
@@ -87,7 +108,7 @@ class IndexStore:
             if version == 0:
                 conn.close()
                 raise IndexMissing(str(path))
-            if version < SCHEMA_VERSION or not _matches_identity(manifest):
+            if version < SCHEMA_VERSION or not compatible:
                 conn.close()
                 raise IndexOutdated(
                     f"{path.parent.name} was built by an earlier Groundly or another embedding "
@@ -98,9 +119,9 @@ class IndexStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         conn = self._connect(path)
         version = self._version(conn, path)
-        if version and (version < SCHEMA_VERSION or not _matches_identity(manifest)):
+        if version and (version < SCHEMA_VERSION or not compatible):
             conn.close()
-            for stale in (path, Path(f"{path}-wal"), Path(f"{path}-shm"), manifest):
+            for stale in (path, *sidecars, manifest):
                 stale.unlink(missing_ok=True)
             conn = self._connect(path)
             version = self._version(conn, path)
@@ -112,10 +133,17 @@ class IndexStore:
                     for ddl in channel.ddl:
                         conn.execute(ddl)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        self._conn = conn
-        if not manifest.exists():
             identity = {"id": path.parent.name, "kind": "classic-rag", **_IDENTITY}
-            manifest.write_text(json.dumps(identity, indent=2) + "\n")
+            # Publish the complete identity at once, including when rebuilding a lost database.
+            try:
+                with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+                    pending = Path(tmp) / manifest.name
+                    pending.write_text(json.dumps(identity, indent=2) + "\n", encoding="utf-8")
+                    pending.replace(manifest)
+            except BaseException:
+                conn.close()
+                raise
+        self._conn = conn
 
     @property
     def conn(self) -> sqlite3.Connection:
@@ -215,6 +243,8 @@ class IndexStore:
     def page_chunks(self, source: str, relative_path: str, page: int | None) -> list[RagChunk]:
         """Return chunks for one page (or the whole file when `page` is None), ordered by page
         then chunk id."""
+        if page is not None and page > 2**63 - 1:
+            return []  # Past every page SQLite can store or bind as an INTEGER.
         sql = """SELECT c.page, c.heading_path, c.text, f.sha256
                  FROM chunks c
                  JOIN files f ON f.source = c.source AND f.relative_path = c.relative_path

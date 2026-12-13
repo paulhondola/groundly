@@ -7,25 +7,32 @@ from typing import BinaryIO, cast
 
 from groundly_server.modules.subjects.ports import MaterialUnreadable
 
-_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-_FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-
 
 class LocalMaterialFiles:
     def open_pdf(self, root: Path, relative_path: str) -> tuple[BinaryIO, int]:
+        # No pathname-based fallback on platforms without descriptor-relative opens.
+        if os.open not in os.supports_dir_fd or not root.is_absolute() or ".." in root.parts:
+            raise MaterialUnreadable("unknown material")
+        try:
+            dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+            file_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        except AttributeError as exc:
+            raise MaterialUnreadable("unknown material") from exc
         parts = relative_path.split("/")
         if any(not p or p in (".", "..") or "\x00" in p for p in parts):
             raise MaterialUnreadable("unknown material")
         *dirs, filename = parts
         dir_fd: int | None = None
         try:
-            dir_fd = os.open(root, _DIR_FLAGS)
-            for name in dirs:
-                next_fd = os.open(name, _DIR_FLAGS, dir_fd=dir_fd)
+            # O_NOFOLLOW protects only the last component of each open, including the
+            # components above the linked folder. Pin each parent before descending.
+            dir_fd = os.open(root.anchor, dir_flags)
+            for name in (*root.parts[1:], *dirs):
+                next_fd = os.open(name, dir_flags, dir_fd=dir_fd)
                 old_fd = dir_fd
                 dir_fd = next_fd
                 os.close(old_fd)
-            file_fd = os.open(filename, _FILE_FLAGS, dir_fd=dir_fd)
+            file_fd = os.open(filename, file_flags, dir_fd=dir_fd)
         except (OSError, ValueError) as exc:
             raise MaterialUnreadable("unknown material") from exc
         finally:

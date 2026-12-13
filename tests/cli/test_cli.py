@@ -2,7 +2,6 @@ import asyncio
 import re
 import shutil
 import threading
-from pathlib import Path
 from typing import ClassVar
 
 import httpx
@@ -34,8 +33,6 @@ from typer.testing import CliRunner
 
 from tests.cli.conftest import free_port
 from tests.conftest import running
-
-CORPUS = Path(__file__).parents[1] / "fixtures/corpus"
 
 
 def test_every_verb_names_the_missing_server(tmp_path, monkeypatch):
@@ -448,8 +445,8 @@ def test_title_and_remove_ask_before_deleting(monkeypatch):
 
 
 @pytest.mark.slow
-def test_index_and_search_print_files_and_cited_hits(core_url):
-    r = CliRunner().invoke(app, ["index", "demo", str(CORPUS)])
+def test_index_and_search_print_files_and_cited_hits(core_url, corpus):
+    r = CliRunner().invoke(app, ["index", "demo", str(corpus)])
     assert r.exit_code == 0, r.output
     assert "indexed  corpus/Lectures/01-processes.pdf  (3 pages," in r.output
     r = CliRunner().invoke(app, ["search", "demo", "circular wait deadlock conditions"])

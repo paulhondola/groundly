@@ -58,12 +58,15 @@ async def test_every_route_needs_the_token(tmp_path):
         for method, path in [
             ("GET", "/health"),
             ("POST", "/index"),
+            ("POST", "/indexed"),
+            ("POST", "/index/op-00001/cancel"),
             ("POST", "/search"),
             ("POST", "/page"),
             ("POST", "/subjects/os/drop"),
         ]:
-            r = await c.request(method, path, headers={"Authorization": "Bearer wrong"})
-            assert r.status_code == 401, path
+            for headers in ({}, {"Authorization": "Bearer wrong"}):
+                r = await c.request(method, path, headers=headers)
+                assert r.status_code == 401, path
 
 
 async def test_index_then_search_returns_the_cited_page(rag):
