@@ -9,7 +9,7 @@ import pytest
 from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
 from groundly_server.infra.rag import HttpRag
-from groundly_server.modules.retrieval import RagFailed
+from groundly_server.infra.workers import RagFailed
 
 from tests.conftest import indexed
 
@@ -118,7 +118,7 @@ async def test_a_failed_rag_drop_is_named(tmp_path):
 async def test_a_linked_folder_replaced_by_a_symlink_is_not_followed(tmp_path):
     from groundly_server.modules.indexing.application import SourceIndexer
     from groundly_server.modules.subjects.adapters import FileRegistry
-    from groundly_server.modules.subjects.application import link_source
+    from groundly_server.modules.subjects.application import SubjectCatalog, link_source
 
     from tests.server.fakes import InMemorySubjectStore
     from tests.server.test_handlers import FakeRag
@@ -130,7 +130,7 @@ async def test_a_linked_folder_replaced_by_a_symlink_is_not_followed(tmp_path):
     (private / "private.md").write_text("# Not course material")
     registry, rag = FileRegistry(tmp_path / "home"), FakeRag()
     link_source(registry, "os", corpus, None)
-    indexer = SourceIndexer(registry, InMemorySubjectStore(), rag)
+    indexer = SourceIndexer(SubjectCatalog(registry, InMemorySubjectStore()), rag)
     await indexer.run("os", None)
     corpus.rename(tmp_path / "moved")
     corpus.symlink_to(private)

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 import pytest
 from groundly_contracts.api import FileOutcome, IndexResult
+from groundly_server.infra.workers import RagUnavailable
 from groundly_server.modules.indexing import IndexRun
 from groundly_server.modules.jobs import (
     CORE_EXITED,
@@ -22,12 +23,12 @@ from groundly_server.modules.jobs import (
     RetryRefused,
 )
 from groundly_server.modules.jobs.application import JobRunner
-from groundly_server.modules.retrieval import RagUnavailable
 from groundly_server.modules.subjects import Manifest, SubjectNotFound
 from groundly_server.modules.subjects.adapters import FileRegistry
+from groundly_server.modules.subjects.application import SubjectCatalog
 from mediary import Mediator
 
-from tests.server.fakes import InMemoryJobStore
+from tests.server.fakes import InMemoryJobStore, InMemorySubjectStore
 
 
 @dataclass
@@ -459,7 +460,8 @@ async def test_a_job_cannot_be_admitted_while_its_subject_is_removed(tmp_path):
         RemoveSubjectHandler(registry, SlowDrop(), runner).handle(RemoveSubject("os"))
     )
     await dropping.wait()
-    enqueue = asyncio.create_task(EnqueueIndexHandler(runner, registry).handle(EnqueueIndex("os")))
+    subjects = SubjectCatalog(registry, InMemorySubjectStore())
+    enqueue = asyncio.create_task(EnqueueIndexHandler(runner, subjects).handle(EnqueueIndex("os")))
     await asyncio.sleep(0.05)
     assert not enqueue.done()  # it waits for the removal instead of racing it
     release.set()
@@ -478,7 +480,8 @@ async def test_retry_is_refused_once_the_subject_is_gone(tmp_path):
     failed = await runner.enqueue_index("os", None)
     await finished(store, failed.id)
     with pytest.raises(SubjectNotFound):
-        await RetryJobHandler(runner, store, registry).handle(RetryJob(failed.id))
+        subjects = SubjectCatalog(registry, InMemorySubjectStore())
+        await RetryJobHandler(runner, store, subjects).handle(RetryJob(failed.id))
     assert [j.id for j in await store.recent()] == [failed.id]
     await runner.shutdown()
 

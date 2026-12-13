@@ -22,7 +22,7 @@ from groundly_contracts.rag import (
 from groundly_telemetry import inject_headers
 from pydantic import BaseModel
 
-from groundly_server.modules.retrieval import IndexNotBuilt, RagFailed, RagUnavailable
+from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
 from groundly_server.modules.subjects import SubjectBeingIndexed
 
 log = logging.getLogger(__name__)

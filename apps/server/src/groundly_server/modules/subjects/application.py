@@ -24,6 +24,7 @@ from groundly_server.modules.subjects.domain import (
     FolderOverlapsHome,
     LeftoverSubjectData,
     Manifest,
+    Material,
     NotAFolder,
     Source,
     SourceName,
@@ -117,6 +118,37 @@ def _same_folder(a: Path, b: Path) -> bool:
         return os.path.samefile(a, b)
     except OSError:  # a source folder that is gone is not this one
         return False
+
+
+class SubjectCatalog:
+    """Adapts the subject registry and store to the narrow ports other modules define."""
+
+    def __init__(self, registry: SubjectRegistry, store: SubjectStore) -> None:
+        self._registry = registry
+        self._store = store
+
+    def exists(self, subject: str) -> bool:
+        return self._registry.manifest(subject) is not None
+
+    def sources(self, subject: str) -> list[Source]:
+        return self._registry.sources(subject)
+
+    def link(self, subject: str, folder: Path, name: str | None) -> LinkResult:
+        return link_source(self._registry, subject, folder, name)
+
+    async def materials(self, subject: str) -> list[Material]:
+        return await self._store.materials(subject)
+
+    async def save(self, subject: str, materials: list[Material]) -> None:
+        await self._store.save(subject, materials)
+
+    async def set_available(
+        self, subject: str, keys: list[tuple[str, str]], available: bool
+    ) -> None:
+        await self._store.set_available(subject, keys, available)
+
+    async def source_availability(self, subject: str) -> dict[str, bool]:
+        return await source_availability(self._registry, subject)
 
 
 @query

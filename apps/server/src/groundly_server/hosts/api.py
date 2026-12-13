@@ -22,6 +22,7 @@ from groundly_contracts.api import (
 )
 from mediary import Mediator
 
+from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
 from groundly_server.modules.indexing import UnknownSource
 from groundly_server.modules.jobs import (
     CancelJob,
@@ -37,9 +38,6 @@ from groundly_server.modules.jobs import (
 )
 from groundly_server.modules.retrieval import (
     GetStatus,
-    IndexNotBuilt,
-    RagFailed,
-    RagUnavailable,
     Search,
 )
 from groundly_server.modules.subjects import (

@@ -14,7 +14,7 @@ from groundly_contracts.rag import (
 from groundly_rag.app import create_app
 from groundly_rag.embedder import HashEmbedder
 from groundly_server.infra.rag import HttpRag
-from groundly_server.modules.retrieval import IndexNotBuilt, RagFailed, RagUnavailable
+from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
 from groundly_server.modules.subjects import SubjectBeingIndexed
 
 

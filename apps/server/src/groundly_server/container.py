@@ -7,7 +7,7 @@ from mediary.ext.dishka import MediaryProvider
 from groundly_server.infra.mediation import build_mediator
 from groundly_server.infra.rag import HttpRag
 from groundly_server.modules.indexing.application import SourceIndexer
-from groundly_server.modules.indexing.ports import RagIndexer
+from groundly_server.modules.indexing.ports import RagIndexer, SourceCatalog
 from groundly_server.modules.jobs import CancelJob, EnqueueIndex, GetJob, ListJobs, RetryJob
 from groundly_server.modules.jobs.adapters import SqlJobStore
 from groundly_server.modules.jobs.application import (
@@ -18,10 +18,10 @@ from groundly_server.modules.jobs.application import (
     ListJobsHandler,
     RetryJobHandler,
 )
-from groundly_server.modules.jobs.ports import IndexExecutor, JobStore
+from groundly_server.modules.jobs.ports import IndexExecutor, JobStore, SubjectGate
 from groundly_server.modules.retrieval import GetStatus, Search
 from groundly_server.modules.retrieval.application import GetStatusHandler, SearchHandler
-from groundly_server.modules.retrieval.ports import RagSearcher
+from groundly_server.modules.retrieval.ports import MaterialCatalog, RagSearcher
 from groundly_server.modules.subjects import ListSubjects, Outline, RemoveSubject, SetTitle
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.modules.subjects.application import (
@@ -29,6 +29,7 @@ from groundly_server.modules.subjects.application import (
     OutlineHandler,
     RemoveSubjectHandler,
     SetTitleHandler,
+    SubjectCatalog,
 )
 from groundly_server.modules.subjects.ports import (
     ActiveJobs,
@@ -56,6 +57,10 @@ class CoreProvider(Provider):
     @provide
     def subject_registry(self) -> SubjectRegistry:
         return FileRegistry(self._settings.home)
+
+    subject_catalog = provide(
+        SubjectCatalog, provides=AnyOf[MaterialCatalog, SourceCatalog, SubjectGate]
+    )
 
     # APP scope: its dependencies are file and HTTP adapters holding no live connection.
     source_indexer = provide(SourceIndexer, provides=AnyOf[SourceIndexer, IndexExecutor])
