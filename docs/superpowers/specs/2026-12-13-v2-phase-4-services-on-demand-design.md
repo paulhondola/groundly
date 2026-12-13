@@ -188,8 +188,41 @@ CI uses stub models, a controllable clock, real SQLite files and real child proc
 3. Two callers needing one model cause one fetch. A fetch that fails, is killed, or produces a wrong checksum leaves nothing that counts as installed, and the next use tries again. Uninstall is refused while a fetch, search or index run is in progress, and leaves subjects and a decoy Hugging Face cache untouched.
 4. A cross-site `/api/` GET starts nothing. The fetch process receives no token and no credentials. Spans from a run over synthetic private strings contain none of them.
 5. **Offline.** In an empty home, `models install`, then block external network for the whole process tree: index the fixture set including the scan, search with reranking, read a page, unload, and repeat after a restart, with no external connection attempted. Delete one model folder: the failure names it. Once on MLX and once on torch.
+
+   Verified on 2026-12-14 via `uv run --locked python -m bench.acceptance.offline` (MLX) and `uv run --locked python -m bench.acceptance.offline --engine torch` (torch) under macOS `sandbox-exec` with a localhost witness proxy (`0` external attempts across both passes; deleting `docling` fails the index job with `could not install docling: no network — cannot reach huggingface.co` and records `huggingface.co:443` in the witness).
+
 6. **Lifecycle numbers,** recorded in this spec without pass marks: Core start time and idle memory; memory after indexing, after each model unloads and after RAG stops; first search with RAG stopped and models installed; warm search p50 and p95; disk used by `models/`. Memory is read 5 seconds after each unload, since the system takes a moment to reclaim it.
+
+   Measured on 2026-12-14 via `uv run --locked python -m bench.acceptance.lifecycle` with shortened idle windows in `config.toml` (`services.rag.idle_seconds = 25`, `models.idle.embedder_seconds = 12`, `models.idle.reranker_seconds = 3`); memory read via `memory_mb` 5 s after each unload.
+
+   | Measurement | Value |
+   |---|---|
+   | Core start time (RAG stopped) | 1.27 s |
+   | Core idle memory (RAG stopped) | 126 MB |
+   | Memory after indexing (`bge-m3` loaded) | Core 129 MB, RAG 1196 MB (total 1325 MB) |
+   | Memory 5 s after `bge-m3` unloads (post-index) | Core 129 MB, RAG 160 MB (total 289 MB) |
+   | Memory 5 s after RAG stops (post-index) | Core 129 MB, RAG 0 MB (stopped) (total 129 MB) |
+   | First search (RAG stopped, models installed) | 1.22 s |
+   | Warm search p50 / p95 (20 queries) | 72.1 ms / 91.4 ms |
+   | Memory 5 s after `bge-reranker-v2-m3` unloads (`bge-m3` still loaded) | Core 130 MB, RAG 1073 MB (total 1203 MB) |
+   | Memory 5 s after `bge-m3` unloads (0 models loaded) | Core 130 MB, RAG 197 MB (total 327 MB) |
+   | Memory 5 s after RAG stops (post-search) | Core 130 MB, RAG 0 MB (stopped) (total 130 MB) |
+   | Disk used by `models/` | 2.71 GB (2581 MiB) |
+
 7. **Quality unchanged.** The 50 apd queries give exactly Phase 3's `hit_exact@8` 0.940, `hit_within1@8` 0.980 and `mrr_within1@8` 0.835. Indexing time is recorded next to Phase 3's 234.9 s. Peak memory is recorded twice: as resident size, to compare with Phase 3's 4,272 MB, and as footprint.
+
+   Measured on 2026-12-14 via `uv run --locked python -m bench.retrieval.run --label phase-4` (with `models install` run before timing indexing):
+
+   | Metric | Phase 4 | Phase 3 | v1 baseline (`d4cc0fb`) |
+   |---|---|---|---|
+   | `hit_exact@8` | 0.940 | 0.940 | 0.940 |
+   | `hit_within1@8` | 0.980 | 0.980 | 0.980 |
+   | `mrr_within1@8` | 0.835 | 0.835 | 0.835 |
+   | Search p50 / p95 (ms) | 651.2 / 933.4 | 623.6 / 875.5 | 920.0 / 1304.0 |
+   | Indexing time (s) | 240.7 | 234.9 | 259.5 |
+   | Peak RSS (MB) | 4,668 | 4,272 | 3,649 |
+   | Peak physical footprint (MB) | 8,930 | — | — |
+
 8. The four Phase 4 rows of the parity matrix name their v2 tests. v1's intent comes from `tests/cli/test_cli_models.py` and the idle tests in `tests/llm/test_llm_embeddings.py` at `d4cc0fb`.
 
 ## What the first draft had and this one does not

@@ -217,6 +217,33 @@ def test_killing_rag_fails_one_search_and_the_next_one_works(slow_core):
     assert result.hits
 
 
+def test_killing_rag_mid_index_fails_the_job_and_keeps_committed_files(slow_core):
+    groundly, course = slow_core
+    job_id = _index_until_one_file_is_committed(course)
+
+    info = runtime.read_start()
+    assert info is not None
+    rag = next(p for p in psutil.Process(info.pid).children() if "groundly_rag" in _cmdline(p))
+    rag.send_signal(signal.SIGKILL)
+
+    failed = _until(
+        lambda: j if (j := _client().job(job_id)).state == "failed" else None,
+        f"job {job_id} to fail after RAG SIGKILL",
+    )
+    assert failed.error is not None and "SIGKILL" in failed.error
+    committed = _indexed(failed)
+    assert committed
+    assert {m.name for m in _client().outline("demo").sources[0].children} >= committed
+
+    retried = groundly("jobs", "retry", str(job_id))
+    assert retried.returncode == 0, retried.stdout + retried.stderr
+    retried_job = _client().job(_client().jobs().jobs[0].id)
+    assert retried_job.state == "succeeded"
+    assert {m.name for m in _client().outline("demo").sources[0].children} == {
+        f"slowpages-{n}.txt" for n in range(FILES)
+    }
+
+
 def test_killing_core_during_extraction_leaves_no_process(slow_core):
     _groundly, course = slow_core
     hang_dir = course.parent / "hang"

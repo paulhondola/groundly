@@ -123,6 +123,27 @@ async def test_a_failed_start_gives_every_waiter_the_cause_and_the_next_use_trie
     assert sup.state == WorkerState("running", pid, None)
 
 
+async def test_a_timed_out_start_cleans_up_the_child_and_tells_every_waiter(make, tmp_path):
+    sup = make(env={"STUB_START_DELAY": "10"}, start_timeout=0.1)
+
+    async def call() -> int:
+        async with sup.use("a search") as client:
+            return (await client.get("/pid")).json()
+
+    t1 = asyncio.create_task(call())
+    while sup.state.pid is None:
+        await asyncio.sleep(0.01)
+    child_pid = sup.state.pid
+    t2 = asyncio.create_task(call())
+
+    results = await asyncio.gather(t1, t2, return_exceptions=True)
+    for err in results:
+        assert isinstance(err, RagStartFailed)
+        assert str(tmp_path / "rag.log") in str(err)
+    assert sup.state.state == "stopped"
+    assert not psutil.pid_exists(child_pid)
+
+
 async def test_a_caller_that_gives_up_does_not_cancel_the_start(make):
     timer = FakeTimer()
     sup = make(env={"STUB_START_DELAY": "0.2"}, call_later=timer.call_later)
@@ -213,6 +234,26 @@ async def test_a_worker_that_only_drops_a_connection_is_not_called_a_crash(make)
         assert (await client.get("/pid")).json() == pid
 
 
+async def test_a_timed_out_call_still_running_in_worker_keeps_it_busy_and_alive(make):
+    sup = make(idle_seconds=90)
+
+    async with sup.use("a search") as client:
+        await client.get("/work", params={"label": "a search"})
+
+    with pytest.raises(httpx.ReadTimeout):
+        async with sup.use("a search") as client:
+            await client.get("/sleep", params={"s": "5"}, timeout=0.05)
+
+    assert sup.state.state == "running"
+    assert await sup.stop_if_idle() is False
+    with pytest.raises(WorkerBusy, match="a search"):
+        await sup.unload()
+
+    async with sup.use("clear") as client:
+        await client.get("/work", params={"label": ""})
+    assert await sup.unload() is True
+
+
 async def test_idle_stops_only_after_the_last_use_and_names_the_time(make):
     timer = FakeTimer()
     sup = make(call_later=timer.call_later)
@@ -245,6 +286,15 @@ async def test_idle_stops_only_after_the_last_use_and_names_the_time(make):
     await t1
     assert timer.delays == [900]
     assert len(timer.active) == 1
+    first_handle = timer.active[0]
+
+    # A new use cancels the armed idle timer, and a fresh timer is armed when it ends.
+    async with sup.use("a search"):
+        assert first_handle.cancelled()
+        assert timer.active == []
+        assert await sup.stop_if_idle() is False
+    assert len(timer.active) == 1
+    assert timer.active[0] is not first_handle
 
     timer.fire_last()
     await asyncio.wait_for(idle_done.wait(), 5)

@@ -60,6 +60,16 @@ async def relay_outline(env):
         return (await relay.call_tool("outline", {"subject": "demo"})).structured_content
 
 
+def test_0_start_leaves_rag_stopped(started, monkeypatch):
+    home, _env, _groundly = started
+    monkeypatch.setenv("GROUNDLY_HOME", str(home))
+    info = runtime.read_start()
+    assert info is not None
+    status = GroundlyClient(info.url).status()
+    assert status.rag.state == "stopped"
+    assert status.rag.cause is None
+
+
 async def test_1_index_links_the_tree_and_cites_the_source(started, corpus):
     _home, env, groundly = started
     indexed = groundly("index", "demo", str(corpus))
