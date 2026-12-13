@@ -1282,6 +1282,7 @@ dependencies = [
     { name = "groundly-telemetry" },
     { name = "httpx" },
     { name = "mediary", extra = ["anyio", "dishka"] },
+    { name = "psutil" },
     { name = "sqlalchemy" },
     { name = "uvicorn" },
 ]
@@ -1295,6 +1296,7 @@ requires-dist = [
     { name = "groundly-telemetry", editable = "packages/telemetry" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "mediary", extras = ["dishka", "anyio"], specifier = "==0.4.0" },
+    { name = "psutil", specifier = ">=7" },
     { name = "sqlalchemy", specifier = ">=2.0.40" },
     { name = "uvicorn", specifier = ">=0.54" },
 ]

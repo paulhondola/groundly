@@ -12,22 +12,14 @@ from pathlib import Path
 
 import httpx
 
+from groundly_server.infra.supervisor import worker_client
+
 
 def _free_port() -> int:
     # ponytail: port race; Phase 4's supervisor hands the port back from the child
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
-
-
-def worker_client(port: int, token: str) -> httpx.AsyncClient:
-    """trust_env=False: a proxy from the environment must never see the token, the paths or
-    the queries."""
-    return httpx.AsyncClient(
-        base_url=f"http://127.0.0.1:{port}",
-        headers={"Authorization": f"Bearer {token}"},
-        trust_env=False,
-    )
 
 
 class RagProcess:
