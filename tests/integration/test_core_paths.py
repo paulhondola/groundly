@@ -1,13 +1,18 @@
+import json
 import shutil
 import sqlite3
 from pathlib import Path
 
 import httpx
+import pytest
 from fastmcp import Client
+from fastmcp.exceptions import ResourceError, ToolError
 from groundly_server.app import build_app
+from groundly_server.modules.retrieval import citation_uri
 from groundly_server.modules.subjects import Manifest, Material, Source
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.settings import Settings
+from mcp.shared.exceptions import MCPError
 
 from tests.conftest import indexed, running
 
@@ -236,3 +241,119 @@ async def test_a_removed_subject_can_be_indexed_again(core, tmp_path):
     assert job["items"][0]["status"] == "indexed"
     hits = (await client.get("/api/subjects/demo/search", params={"q": QUERY})).json()["hits"]
     assert hits[0]["uri"] == "groundly://demo/corpus/Lectures/01-processes.pdf#page=3"
+
+
+async def test_get_page_round_trips_a_search_uri(core, tmp_path):
+    app, client = core
+    folder = corpus(tmp_path)
+    (folder / "notes.md").write_text("# Notes\n\nPlain unpaginated note.")
+    (folder / "Curs ă").mkdir()
+    (folder / "Curs ă" / "01 intro.md").write_text("# Curs\n\nSemafoare și mutexuri.")
+    (folder / "a#b.md").write_text("# Hash\n\nHash filename content.")
+    (folder / "a%20b.md").write_text("# Percent\n\nPercent filename content.")
+    await indexed(client, "demo", path=str(folder))
+
+    hits = (await client.get("/api/subjects/demo/search", params={"q": QUERY})).json()["hits"]
+    hit = hits[0]
+
+    async with Client(app.state.mcp) as mcp:
+        page_res = await mcp.call_tool("get_page", {"uri": hit["uri"]})
+        page_chunks = page_res.structured_content["result"]
+        assert hit["text"] in [c["text"] for c in page_chunks]
+        assert all(c["page"] == hit["page"] for c in page_chunks)
+
+        http_page = await client.get("/api/page", params={"uri": hit["uri"]})
+        assert http_page.status_code == 200
+        assert http_page.json() == {"uri": hit["uri"], "chunks": page_chunks}
+
+        base_uri = hit["uri"].partition("#")[0]
+        next_page = (
+            await mcp.call_tool("get_page", {"uri": f"{base_uri}#page={hit['page'] + 1}"})
+        ).structured_content["result"]
+        assert isinstance(next_page, list)
+        past_end = (
+            await mcp.call_tool("get_page", {"uri": f"{base_uri}#page=9999"})
+        ).structured_content["result"]
+        assert past_end == []
+
+        whole = (await mcp.call_tool("get_page", {"uri": base_uri})).structured_content["result"]
+        assert [c["page"] for c in whole] == sorted(c["page"] for c in whole)
+        assert {c["page"] for c in whole} == {1, 2, 3}
+
+        doc_contents = await mcp.read_resource(base_uri)
+        pages = json.loads(doc_contents[0].text)
+        assert set(pages) == {"1", "2", "3"}
+        # RFC 3986 fragment is ignored by resources, so the cited URI returns the whole document.
+        frag_pages = json.loads((await mcp.read_resource(hit["uri"]))[0].text)
+        assert set(frag_pages) == {"1", "2", "3"}
+
+        # Unpaginated material keys under "unpaginated"
+        notes_contents = await mcp.read_resource("groundly://demo/corpus/notes.md")
+        notes_pages = json.loads(notes_contents[0].text)
+        assert list(notes_pages) == ["unpaginated"]
+        assert "Plain unpaginated note." in notes_pages["unpaginated"][0]["text"]
+
+        # Spaces, non-ASCII, `#`, and literal `%20` in path round-trip without double decoding
+        for rel, needle in [
+            ("Curs ă/01 intro.md", "Semafoare și mutexuri."),
+            ("a#b.md", "Hash filename content."),
+            ("a%20b.md", "Percent filename content."),
+        ]:
+            u = citation_uri("demo", "corpus", rel, None)
+            tool_chunks = (await mcp.call_tool("get_page", {"uri": u})).structured_content["result"]
+            assert needle in tool_chunks[0]["text"]
+            res_pages = json.loads((await mcp.read_resource(u))[0].text)
+            assert needle in res_pages["unpaginated"][0]["text"]
+
+
+async def test_get_page_names_an_unknown_material_and_a_malformed_uri(core, tmp_path):
+    app, client = core
+    await indexed(client, "demo", path=str(corpus(tmp_path)))
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "x.md").write_text("other subject")
+    await indexed(client, "other", path=str(tmp_path / "other"))
+
+    async with Client(app.state.mcp) as mcp:
+        with pytest.raises(ToolError, match="has no material corpus/nope.pdf"):
+            await mcp.call_tool("get_page", {"uri": "groundly://demo/corpus/nope.pdf#page=1"})
+
+        with pytest.raises(ToolError, match="has no material corpus/Lectures/01-processes.pdf"):
+            await mcp.call_tool(
+                "get_page",
+                {"uri": "groundly://other/corpus/Lectures/01-processes.pdf#page=1"},
+            )
+
+        with pytest.raises(ToolError, match="no subject named missing"):
+            await mcp.call_tool(
+                "get_page",
+                {"uri": "groundly://missing/corpus/Lectures/01-processes.pdf#page=1"},
+            )
+
+        for bad in (
+            "http://demo/corpus/a.pdf",
+            "groundly://demo/corpus/../x.pdf",
+            "groundly://demo/corpus/%2e%2e/x.pdf",
+            "groundly://demo/corpus/Lectures/01-processes.pdf#page=0",
+        ):
+            with pytest.raises(ToolError, match="not a groundly citation uri"):
+                await mcp.call_tool("get_page", {"uri": bad})
+
+        with pytest.raises(MCPError, match="has no material"):
+            await mcp.read_resource("groundly://demo/corpus/nope.pdf")
+
+    with pytest.raises(ResourceError, match="has no material"):
+        await app.state.mcp.read_resource("groundly://demo/corpus/nope.pdf")
+    with pytest.raises(ResourceError, match="not a groundly citation uri"):
+        await app.state.mcp.read_resource("groundly://Bad%20Name/corpus/a.pdf")
+
+    r_missing = await client.get("/api/page", params={"uri": "groundly://demo/corpus/nope.pdf"})
+    assert (
+        r_missing.status_code == 404
+        and "has no material corpus/nope.pdf" in r_missing.json()["detail"]
+    )
+    for bad in (
+        "groundly://demo/corpus/%2e%2e/x.pdf",
+        "groundly://demo/corpus/Lectures/01-processes.pdf#page=0",
+    ):
+        r_bad = await client.get("/api/page", params={"uri": bad})
+        assert r_bad.status_code == 422 and "not a groundly citation uri" in r_bad.json()["detail"]

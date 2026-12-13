@@ -94,6 +94,20 @@ class SearchResult(_Strict):
     hits: list[SearchHit]
 
 
+class PageChunk(_Strict):
+    uri: str
+    page: int | None
+    heading_path: str | None
+    text: str
+    available: bool
+    stale: bool
+
+
+class PageResult(_Strict):
+    uri: str
+    chunks: list[PageChunk]
+
+
 class Status(_Strict):
     version: str
     rag: Literal["ready", "down"]

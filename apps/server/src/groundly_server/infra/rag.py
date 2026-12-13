@@ -16,6 +16,8 @@ from groundly_contracts.rag import (
     RagIndexedRequest,
     RagIndexedResponse,
     RagIndexRequest,
+    RagPageRequest,
+    RagPageResponse,
     RagSearchRequest,
     RagSearchResponse,
 )
@@ -108,6 +110,15 @@ class HttpRag:
         if response.status_code != 200:
             raise self._fail(response)
         return RagSearchResponse.model_validate_json(response.content)
+
+    async def page(self, request: RagPageRequest) -> RagPageResponse:
+        response = await self._post("/page", request, timeout=60)
+        if response.status_code == 404:
+            # Core has already found the subject: only its index can be missing or outdated.
+            raise IndexNotBuilt(request.subject)
+        if response.status_code != 200:
+            raise self._fail(response)
+        return RagPageResponse.model_validate_json(response.content)
 
     async def indexed(self, subject: str) -> list[RagIndexedFile]:
         response = await self._post("/indexed", RagIndexedRequest(subject=subject), timeout=60)

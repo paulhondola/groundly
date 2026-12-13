@@ -509,6 +509,81 @@
         "title": "OutlineNode",
         "type": "object"
       },
+      "PageChunk": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "heading_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading Path"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "uri": {
+            "title": "Uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uri",
+          "page",
+          "heading_path",
+          "text",
+          "available",
+          "stale"
+        ],
+        "title": "PageChunk",
+        "type": "object"
+      },
+      "PageResult": {
+        "additionalProperties": false,
+        "properties": {
+          "chunks": {
+            "items": {
+              "$ref": "#/components/schemas/PageChunk"
+            },
+            "title": "Chunks",
+            "type": "array"
+          },
+          "uri": {
+            "title": "Uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uri",
+          "chunks"
+        ],
+        "title": "PageResult",
+        "type": "object"
+      },
       "Removed": {
         "additionalProperties": false,
         "properties": {
@@ -979,6 +1054,45 @@
           }
         },
         "summary": "Retry"
+      }
+    },
+    "/api/page": {
+      "get": {
+        "operationId": "page_api_page_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "uri",
+            "required": true,
+            "schema": {
+              "title": "Uri",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Page"
       }
     },
     "/api/status": {

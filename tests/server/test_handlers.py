@@ -6,17 +6,25 @@ import shutil
 
 import pytest
 from groundly_contracts.rag import (
+    RagChunk,
     RagFileOutcome,
     RagHit,
     RagIndexDone,
     RagIndexedFile,
+    RagPageResponse,
     RagSearchResponse,
 )
 from groundly_server.infra.workers import RagFailed
 from groundly_server.modules.indexing import UnknownSource
 from groundly_server.modules.indexing.application import SourceIndexer
-from groundly_server.modules.retrieval import Search, citation_uri
-from groundly_server.modules.retrieval.application import SearchHandler
+from groundly_server.modules.retrieval import (
+    GetPage,
+    InvalidCitation,
+    Search,
+    UnknownMaterial,
+    citation_uri,
+)
+from groundly_server.modules.retrieval.application import GetPageHandler, SearchHandler
 from groundly_server.modules.subjects import (
     FolderNotFound,
     FolderOverlapsHome,
@@ -97,6 +105,19 @@ class FakeRag:
                     heading_path="1.2 Deadlock",
                     text="circular wait",
                     score=0.9,
+                )
+            ]
+        )
+
+    async def page(self, request):
+        self.page_requests = [*getattr(self, "page_requests", []), request]
+        return RagPageResponse(
+            chunks=[
+                RagChunk(
+                    page=request.page,
+                    heading_path="1.2 Deadlock",
+                    text="circular wait",
+                    sha256=self.hit_sha,
                 )
             ]
         )
@@ -733,3 +754,38 @@ async def test_a_rebuilt_index_brings_back_the_sources_that_were_not_chosen(tmp_
     await w.link_and_index("os", labs)
     sent = {(f.source, f.relative_path) for f in w.rag.requests[-1].files}
     assert sent == {("labs", "l.md"), ("corpus", "a.md"), ("corpus", "b.md")}
+
+
+async def test_get_page_tracks_availability_staleness_and_unknowns(tmp_path):
+    w, corpus = await _indexed_demo(tmp_path)
+    uri = citation_uri("demo", "corpus", "Lectures/01 processes.pdf", 3)
+
+    page = await GetPageHandler(w.catalog, FakeRag()).handle(GetPage(uri))
+    assert (page.uri, len(page.chunks)) == (uri, 1)
+    assert (page.chunks[0].uri, page.chunks[0].available, page.chunks[0].stale) == (
+        uri,
+        True,
+        False,
+    )
+
+    stale = await GetPageHandler(w.catalog, FakeRag(hit_sha="0" * 64)).handle(GetPage(uri))
+    assert (stale.chunks[0].available, stale.chunks[0].stale) == (True, True)
+
+    shutil.rmtree(corpus)
+    unavailable = await GetPageHandler(w.catalog, FakeRag()).handle(GetPage(uri))
+    assert unavailable.chunks[0].available is False
+
+    with pytest.raises(UnknownMaterial, match="demo has no material corpus/nope.pdf"):
+        await GetPageHandler(w.catalog, FakeRag()).handle(
+            GetPage("groundly://demo/corpus/nope.pdf#page=1")
+        )
+
+    with pytest.raises(SubjectNotFound, match="no subject named other"):
+        await GetPageHandler(w.catalog, FakeRag()).handle(
+            GetPage("groundly://other/corpus/Lectures/01%20processes.pdf#page=1")
+        )
+
+    with pytest.raises(InvalidCitation, match="not a groundly citation uri"):
+        await GetPageHandler(w.catalog, FakeRag()).handle(
+            GetPage("groundly://demo/corpus/%2e%2e/x.pdf")
+        )

@@ -11,7 +11,7 @@ from tests.conftest import indexed
 
 QUERY = "circular wait deadlock conditions"
 PDF = Path(__file__).parents[1] / "fixtures/corpus/Lectures/01-processes.pdf"
-TOOLS = ["search", "list_subjects", "outline"]
+TOOLS = ["search", "list_subjects", "outline", "get_page"]
 
 
 def lectures(tmp_path: Path) -> str:
@@ -35,6 +35,7 @@ async def test_no_server_means_every_call_names_it():
         "search": {"subject": "demo", "query": "q"},
         "list_subjects": {},
         "outline": {"subject": "demo"},
+        "get_page": {"uri": "groundly://demo/corpus/a.pdf"},
     }
     async with Client(build_relay(lambda: None)) as relay:
         for name, arguments in calls.items():
@@ -93,3 +94,17 @@ async def test_a_server_that_went_away_still_lists_the_tools():
 async def test_a_relay_started_before_the_server_still_states_the_norm():
     async with Client(build_relay(lambda: None)) as relay:
         assert "retrieve before you answer" in (relay.instructions or "")
+
+
+async def test_get_page_works_through_the_relay(core, tmp_path):
+    app, client = core
+    await indexed(client, "demo", path=lectures(tmp_path))
+    async with Client(build_relay(lambda: FastMCPTransport(app.state.mcp))) as relay:
+        hits = (
+            await relay.call_tool("search", {"subject": "demo", "query": QUERY})
+        ).structured_content["result"]
+        page = (await relay.call_tool("get_page", {"uri": hits[0]["uri"]})).structured_content[
+            "result"
+        ]
+    assert hits[0]["text"] in [c["text"] for c in page]
+    assert all(c["page"] == hits[0]["page"] for c in page)

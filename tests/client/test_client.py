@@ -118,3 +118,25 @@ def test_a_title_the_server_would_refuse_is_named_before_sending(title, cause):
     client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
     with pytest.raises(GroundlyError, match=f"the title is {cause}"):
         client.title("os", title)
+
+
+def test_page_calls_the_page_route_with_uri_query():
+    sent = []
+    uri = "groundly://demo/corpus/Lectures/01%20intro.pdf#page=2"
+    chunk = {
+        "uri": uri,
+        "page": 2,
+        "heading_path": "1.1",
+        "text": "round robin",
+        "available": True,
+        "stale": False,
+    }
+
+    def answer(request):
+        sent.append((request.method, request.url.path, dict(request.url.params)))
+        return httpx.Response(200, json={"uri": uri, "chunks": [chunk]})
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
+    res = client.page(uri)
+    assert res.uri == uri and len(res.chunks) == 1 and res.chunks[0].text == "round robin"
+    assert sent == [("GET", "/api/page", {"uri": uri})]

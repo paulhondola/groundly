@@ -1,8 +1,18 @@
 from typing import Protocol
 
-from groundly_contracts.rag import RagSearchRequest, RagSearchResponse
+from groundly_contracts.rag import (
+    RagPageRequest,
+    RagPageResponse,
+    RagSearchRequest,
+    RagSearchResponse,
+)
 
 from groundly_server.modules.subjects import Material
+
+
+class UnknownMaterial(LookupError):
+    def __init__(self, subject: str, source: str, relative_path: str) -> None:
+        super().__init__(f"{subject} has no material {source}/{relative_path}")
 
 
 class MaterialCatalog(Protocol):
@@ -15,5 +25,7 @@ class MaterialCatalog(Protocol):
 
 class RagSearcher(Protocol):
     async def search(self, request: RagSearchRequest) -> RagSearchResponse: ...
+
+    async def page(self, request: RagPageRequest) -> RagPageResponse: ...
 
     async def health(self) -> bool: ...

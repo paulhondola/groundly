@@ -9,6 +9,7 @@ from groundly_contracts.rag import (
     RagFileOutcome,
     RagIndexDone,
     RagIndexRequest,
+    RagPageRequest,
     RagSearchRequest,
 )
 from groundly_rag.app import create_app
@@ -189,3 +190,37 @@ async def test_a_subject_with_no_index_is_named_so_not_as_missing(tmp_path):
     )
     with pytest.raises(IndexNotBuilt, match="no usable index yet — index it with"):
         await HttpRag(client).search(RagSearchRequest(subject="s", query="q"))
+    with pytest.raises(IndexNotBuilt, match="no usable index yet — index it with"):
+        await HttpRag(client).page(
+            RagPageRequest(subject="s", source="src", relative_path="a.pdf", page=1)
+        )
+
+
+async def test_page_validates_against_the_contract_and_round_trips(tmp_path):
+    def bad_reply(request):
+        return httpx.Response(200, json={"chunks": [{"page": "one"}]})
+
+    bad = HttpRag(
+        httpx.AsyncClient(transport=httpx.MockTransport(bad_reply), base_url="http://rag")
+    )
+    with pytest.raises(Exception, match="validation"):
+        await bad.page(RagPageRequest(subject="s", source="src", relative_path="a.pdf", page=1))
+
+    pdf = Path(__file__).parents[1] / "fixtures/corpus/Lectures/02-memory.pdf"
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder())
+    rag = HttpRag(
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app),
+            base_url="http://rag",
+            headers={"Authorization": "Bearer t"},
+        )
+    )
+    sha = hashlib.sha256(pdf.read_bytes()).hexdigest()
+    request = RagIndexRequest(
+        subject="s",
+        operation="op-00002",
+        files=[RagFile(source="src", path=str(pdf), relative_path="m.pdf", sha256=sha)],
+    )
+    [event async for event in rag.index(request)]
+    res = await rag.page(RagPageRequest(subject="s", source="src", relative_path="m.pdf", page=1))
+    assert res.chunks and all(c.page == 1 and c.sha256 == sha for c in res.chunks)

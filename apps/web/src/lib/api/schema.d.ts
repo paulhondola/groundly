@@ -78,6 +78,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/page": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Page */
+    get: operations["page_api_page_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/status": {
     parameters: {
       query?: never;
@@ -384,6 +401,28 @@ export interface components {
       /** Status */
       status?: string | null;
     };
+    /** PageChunk */
+    PageChunk: {
+      /** Available */
+      available: boolean;
+      /** Heading Path */
+      heading_path: string | null;
+      /** Page */
+      page: number | null;
+      /** Stale */
+      stale: boolean;
+      /** Text */
+      text: string;
+      /** Uri */
+      uri: string;
+    };
+    /** PageResult */
+    PageResult: {
+      /** Chunks */
+      chunks: components["schemas"]["PageChunk"][];
+      /** Uri */
+      uri: string;
+    };
     /** Removed */
     Removed: {
       /** Subject */
@@ -604,6 +643,37 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["JobInfo"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  page_api_page_get: {
+    parameters: {
+      query: {
+        uri: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PageResult"];
         };
       };
       /** @description Validation Error */

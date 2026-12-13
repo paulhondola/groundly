@@ -12,6 +12,7 @@ from groundly_contracts.api import (
     JobDetail,
     JobInfo,
     JobList,
+    PageResult,
     Removed,
     SearchResult,
     Status,
@@ -37,8 +38,11 @@ from groundly_server.modules.jobs import (
     RetryRefused,
 )
 from groundly_server.modules.retrieval import (
+    GetPage,
     GetStatus,
+    InvalidCitation,
     Search,
+    UnknownMaterial,
 )
 from groundly_server.modules.subjects import (
     FolderNotAbsolute,
@@ -132,6 +136,11 @@ async def search(
     return await mediator.send(Search(subject, q, k))
 
 
+@router.get("/page")
+async def page(uri: str, mediator: FromDishka[Mediator]) -> PageResult:
+    return await mediator.send(GetPage(uri))
+
+
 @router.get("/status")
 async def status(mediator: FromDishka[Mediator]) -> Status:
     return await mediator.send(GetStatus())
@@ -151,6 +160,7 @@ async def no_such_route(rest: str) -> JSONResponse:
 _STATUS: dict[type[Exception], int] = {
     InvalidSubjectName: 422,
     InvalidSourceName: 422,
+    InvalidCitation: 422,
     SourceNameTaken: 422,
     SourceNested: 422,
     NotAFolder: 422,
@@ -165,6 +175,7 @@ _STATUS: dict[type[Exception], int] = {
     SourcesFileInvalid: 409,
     SubjectNotFound: 404,
     UnknownSource: 404,
+    UnknownMaterial: 404,
     JobNotFound: 404,
     FolderNotFound: 404,
     RagUnavailable: 503,

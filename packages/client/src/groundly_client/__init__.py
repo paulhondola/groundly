@@ -10,6 +10,7 @@ from groundly_contracts.api import (
     JobDetail,
     JobInfo,
     JobList,
+    PageResult,
     Removed,
     SearchResult,
     Status,
@@ -98,6 +99,9 @@ class Client:
         return self._call(
             SearchResult, "GET", f"/api/subjects/{subject}/search", params={"q": query, "k": k}
         )
+
+    def page(self, uri: str) -> PageResult:
+        return self._call(PageResult, "GET", "/api/page", params={"uri": uri})
 
     def status(self) -> Status:
         return self._call(Status, "GET", "/api/status")

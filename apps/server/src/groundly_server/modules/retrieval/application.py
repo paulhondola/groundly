@@ -3,13 +3,17 @@
 import logging
 from dataclasses import dataclass
 
-from groundly_contracts.api import SearchHit, SearchResult, Status
-from groundly_contracts.rag import RagSearchRequest
+from groundly_contracts.api import PageChunk, PageResult, SearchHit, SearchResult, Status
+from groundly_contracts.rag import RagPageRequest, RagSearchRequest
 from groundly_contracts.runtime import VERSION
 from mediary.cqrs import Query, query
 
-from groundly_server.modules.retrieval.domain import citation_uri
-from groundly_server.modules.retrieval.ports import MaterialCatalog, RagSearcher
+from groundly_server.modules.retrieval.domain import citation_uri, parse_citation_uri
+from groundly_server.modules.retrieval.ports import (
+    MaterialCatalog,
+    RagSearcher,
+    UnknownMaterial,
+)
 from groundly_server.modules.subjects import SubjectName, SubjectNotFound
 
 log = logging.getLogger(__name__)
@@ -71,3 +75,55 @@ class SearchHandler:
                 )
             )
         return SearchResult(subject=subject, query=q.query, hits=hits)
+
+
+@query
+@dataclass(frozen=True)
+class GetPage(Query[PageResult]):
+    uri: str
+
+
+class GetPageHandler:
+    def __init__(self, catalog: MaterialCatalog, rag: RagSearcher) -> None:
+        self._catalog = catalog
+        self._rag = rag
+
+    async def handle(self, q: GetPage) -> PageResult:
+        c = parse_citation_uri(q.uri)
+        if not self._catalog.exists(c.subject):
+            raise SubjectNotFound(c.subject)
+        row = next(
+            (
+                m
+                for m in await self._catalog.materials(c.subject)
+                if (m.source, m.relative_path) == (c.source, c.relative_path)
+            ),
+            None,
+        )
+        if row is None:
+            raise UnknownMaterial(c.subject, c.source, c.relative_path)
+        response = await self._rag.page(
+            RagPageRequest(
+                subject=c.subject,
+                source=c.source,
+                relative_path=c.relative_path,
+                page=c.page,
+            )
+        )
+        present = await self._catalog.source_availability(c.subject)
+        available = bool(row.available and present.get(c.source))
+        chunks = [
+            PageChunk(
+                uri=citation_uri(c.subject, c.source, c.relative_path, ch.page),
+                page=ch.page,
+                heading_path=ch.heading_path,
+                text=ch.text,
+                available=available,
+                stale=ch.sha256 != row.sha256,
+            )
+            for ch in response.chunks
+        ]
+        return PageResult(
+            uri=citation_uri(c.subject, c.source, c.relative_path, c.page),
+            chunks=chunks,
+        )
