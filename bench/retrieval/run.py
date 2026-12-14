@@ -10,6 +10,7 @@ import platform
 import re
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,7 @@ from pathlib import Path
 
 import psutil
 from groundly_client import Client
+from groundly_contracts.rag import RagFile
 from groundly_contracts.runtime import read_start
 from groundly_rag.pins import (
     CHUNK_MAX_TOKENS,
@@ -37,10 +39,13 @@ from groundly_rag.pins import (
 )
 
 from bench.retrieval.comparison import (
+    compare_dicts,
     complete_footprint_mb,
+    evaluate_trials,
     footprint_conclusive,
     query_ranks,
 )
+from bench.retrieval.rebuild import index_token_stats, measure_fixed_rebuild
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_QUERIES = ROOT / "bench" / "retrieval" / "queries" / "apd.json"
@@ -500,6 +505,738 @@ def _collect_job_counts(client: Client) -> dict[str, object]:
     }
 
 
+def _tree_bytes(root: Path) -> int:
+    if not root.exists():
+        return 0
+    total = 0
+    for dirpath, _dirnames, filenames in os.walk(root, followlinks=False):
+        for name in filenames:
+            try:
+                total += (Path(dirpath) / name).lstat().st_size
+            except OSError:
+                pass
+    return total
+
+
+class DiskPeakMonitor:
+    """Poll `paths` every `interval` seconds to capture temporary disk peak bytes."""
+
+    def __init__(self, *paths: Path, interval: float = 0.2) -> None:
+        self._paths = paths
+        self._interval = interval
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self.peak_bytes: int = 0
+
+    def sample_once(self) -> int:
+        total = sum(_tree_bytes(p) for p in self._paths)
+        self.peak_bytes = max(self.peak_bytes, total)
+        return total
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            self.sample_once()
+            self._stop.wait(self._interval)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> int:
+        self._stop.set()
+        self._thread.join()
+        self.sample_once()
+        return self.peak_bytes
+
+
+def _traces_summary(traces_db: Path, start_ns: int, end_ns: int) -> dict[str, int]:
+    """Read exact child calls, spawns, extract cache events and embedding counts from traces.db."""
+    counts = {
+        "extract_spans": 0,
+        "cache_hit_spans": 0,
+        "cache_miss_spans": 0,
+        "child_calls": 0,
+        "child_spawns": 0,
+        "embed_spans": 0,
+        "embedded_chunks": 0,
+        "store_spans": 0,
+    }
+    if not traces_db.is_file():
+        return counts
+    conn = sqlite3.connect(
+        f"{traces_db.absolute().as_uri()}?mode=ro", uri=True, check_same_thread=False
+    )
+    try:
+        conn.execute("PRAGMA busy_timeout=5000")
+        rows = conn.execute(
+            "SELECT name, attributes FROM spans WHERE start_ns >= ? AND start_ns <= ?",
+            (start_ns, end_ns),
+        ).fetchall()
+    finally:
+        conn.close()
+    for name, raw_attrs in rows:
+        attrs = json.loads(raw_attrs) if raw_attrs else {}
+        if name == "extract":
+            counts["extract_spans"] += 1
+            hit = attrs.get("groundly.cache_hit")
+            if hit is True:
+                counts["cache_hit_spans"] += 1
+            elif hit is False:
+                counts["cache_miss_spans"] += 1
+        elif name == "extract child":
+            counts["child_calls"] += 1
+        elif name == "extract child start":
+            counts["child_spawns"] += 1
+        elif name == "embed":
+            counts["embed_spans"] += 1
+            chunks = attrs.get("groundly.chunks")
+            if isinstance(chunks, int):
+                counts["embedded_chunks"] += chunks
+        elif name == "store":
+            counts["store_spans"] += 1
+    return counts
+
+
+def _read_indexed_files(subject_db: Path, corpus: Path) -> list[RagFile]:
+    conn = sqlite3.connect(
+        f"{subject_db.absolute().as_uri()}?mode=ro", uri=True, check_same_thread=False
+    )
+    try:
+        conn.execute("PRAGMA busy_timeout=5000")
+        rows = conn.execute(
+            "SELECT source, relative_path, sha256 FROM materials "
+            "WHERE status = 'indexed' ORDER BY source, relative_path"
+        ).fetchall()
+    finally:
+        conn.close()
+    return [
+        RagFile(
+            source=str(source),
+            relative_path=str(rel),
+            path=str((corpus / str(rel)).resolve()),
+            sha256=str(sha256),
+        )
+        for source, rel, sha256 in rows
+    ]
+
+
+def _write_synthetic_pdf(path: Path, num_pages: int) -> None:
+    """Write a valid `num_pages` PDF 1.4 file with distinct text on every page."""
+    font_obj_id = 3 + 2 * num_pages
+    objects: list[bytes] = []
+
+    kids = " ".join(f"{3 + 2 * i} 0 R" for i in range(num_pages))
+    objects.append(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+    objects.append(
+        f"2 0 obj\n<< /Type /Pages /Kids [{kids}] /Count {num_pages} >>\nendobj\n".encode("ascii")
+    )
+    for idx in range(num_pages):
+        page_no = idx + 1
+        page_id = 3 + 2 * idx
+        content_id = page_id + 1
+        lines = [
+            "BT /F1 11 Tf 54 740 Td",
+            f"(Synthetic Stress Page {page_no} of {num_pages}) Tj",
+        ]
+        for para in range(1, 16):
+            lines.append("0 -18 Td")
+            lines.append(
+                f"(Section {page_no}.{para}: Groundly verified extraction cache token spool "
+                f"epoch {page_no * 17 + para} preserves verbatim citations on page {page_no}.) Tj"
+            )
+        lines.append("ET\n")
+        stream_text = "\n".join(lines).encode("ascii")
+        objects.append(
+            (
+                f"{page_id} 0 obj\n"
+                f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                f"/Resources << /Font << /F1 {font_obj_id} 0 R >> >> "
+                f"/Contents {content_id} 0 R >>\n"
+                f"endobj\n"
+            ).encode("ascii")
+        )
+        objects.append(
+            (
+                f"{content_id} 0 obj\n"
+                f"<< /Length {len(stream_text)} >>\n"
+                f"stream\n"
+            ).encode("ascii")
+            + stream_text
+            + b"endstream\nendobj\n"
+        )
+    objects.append(
+        f"{font_obj_id} 0 obj\n"
+        f"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\n"
+        f"endobj\n".encode("ascii")
+    )
+
+    buf = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objects:
+        offsets.append(len(buf))
+        buf.extend(obj)
+    xref_pos = len(buf)
+    buf.extend(f"xref\n0 {len(objects) + 1}\n".encode("ascii"))
+    buf.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    buf.extend(
+        (
+            f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
+            f"startxref\n{xref_pos}\n%%EOF\n"
+        ).encode("ascii")
+    )
+    path.write_bytes(bytes(buf))
+
+
+def _start_and_prepare(groundly_bin: str, home: Path, env: dict[str, str], port: int) -> int:
+    started = subprocess.run([groundly_bin, "start"], env=env, check=False)
+    if started.returncode != 0:
+        _dump_logs(home)
+        raise SystemExit(f"groundly start failed with exit code {started.returncode}")
+    start_info = read_start()
+    if start_info is None or start_info.port != port:
+        _dump_logs(home)
+        raise SystemExit(
+            "Core started but start.json is missing or bound to an unexpected port"
+        )
+    installed = subprocess.run([groundly_bin, "models", "install"], env=env, check=False)
+    if installed.returncode != 0:
+        _dump_logs(home)
+        raise SystemExit(f"groundly models install failed with exit code {installed.returncode}")
+    return start_info.pid
+
+
+def _stop_server(groundly_bin: str, env: dict[str, str]) -> None:
+    stop_res = subprocess.run([groundly_bin, "stop"], env=env, check=False)
+    if stop_res.returncode != 0:
+        raise SystemExit(f"groundly stop failed with exit code {stop_res.returncode}")
+
+
+def _run_retrieval(
+    client: Client,
+    subject: str,
+    labelled: list[dict],
+    *,
+    rerank: bool,
+) -> tuple[float, list[list[tuple[str, int | None, float]]], list[float], float, float]:
+    t_load = time.perf_counter()
+    client.search(subject, labelled[0]["query"], k=K, rerank=rerank)
+    load_s = time.perf_counter() - t_load
+
+    hits: list[list[tuple[str, int | None, float]]] = []
+    latencies_ms: list[float] = []
+    for item in labelled:
+        t_q = time.perf_counter()
+        result = client.search(subject, item["query"], k=K, rerank=rerank)
+        latencies_ms.append((time.perf_counter() - t_q) * 1000.0)
+        hits.append([(h.relative_path, h.page, h.score) for h in result.hits])
+    return load_s, hits, latencies_ms, _percentile(latencies_ms, 0.50), _percentile(latencies_ms, 0.95)
+
+
+def _stress_and_recovery(groundly_bin: str, *, pages: int = 120) -> dict[str, object]:
+    """Run a synthetic multi-page stress PDF plus corrupt-file failure recovery."""
+    with _temporary_groundly_home() as (home, env, port):
+        started_by_us = False
+        stopped = False
+        try:
+            pid = _start_and_prepare(groundly_bin, home, env, port)
+            started_by_us = True
+            with tempfile.TemporaryDirectory(prefix="groundly-stress-") as corp_tmp:
+                corp = Path(corp_tmp)
+                stress_dir = corp / "stress"
+                stress_dir.mkdir()
+                _write_synthetic_pdf(stress_dir / "large-synthetic.pdf", pages)
+
+                sampler = MemorySampler(pid)
+                disk_mon = DiskPeakMonitor(home / "staging")
+                t_start_ns = time.time_ns()
+                t0 = time.perf_counter()
+                sampler.start()
+                disk_mon.start()
+                try:
+                    res = subprocess.run(
+                        [groundly_bin, "index", "stress", str(stress_dir), "--name", "stress"],
+                        env=env,
+                        check=False,
+                    )
+                finally:
+                    peak_rss_mb, peak_footprint_mb = sampler.stop()
+                    temp_disk_peak_bytes = disk_mon.stop()
+                stress_s = time.perf_counter() - t0
+                t_end_ns = time.time_ns()
+                if res.returncode != 0:
+                    _dump_logs(home)
+                    raise SystemExit(f"stress index failed with exit code {res.returncode}")
+
+                client = Client()
+                stress_job = client.job(client.jobs().jobs[0].id)
+                stress_item = stress_job.items[0]
+                stress_search = client.search(
+                    "stress", f"Synthetic Stress Page {pages // 2}", k=4, rerank=True
+                )
+                cache_listing = client.cache("stress")
+                stress_index_db = (
+                    home / "subjects" / "stress" / "representations" / "default" / "index.db"
+                )
+                stress_tokens = index_token_stats(stress_index_db)
+
+                # Failure recovery: index a folder with a corrupt PDF followed by a valid note.
+                rec_dir = corp / "recovery"
+                rec_dir.mkdir()
+                (rec_dir / "a-corrupt.pdf").write_bytes(b"%PDF-1.4\nnot-valid-pdf-objects\n")
+                (rec_dir / "z-recovery.md").write_text(
+                    "# Recovery Verification\n\nResilient extraction restarts after failure.\n",
+                    encoding="utf-8",
+                )
+                rec_res = subprocess.run(
+                    [groundly_bin, "index", "stress", str(rec_dir), "--name", "recovery"],
+                    env=env,
+                    check=False,
+                )
+                rec_job = client.job(client.jobs().jobs[0].id)
+                rec_by_path = {item.relative_path: item for item in rec_job.items}
+                rec_search = client.search(
+                    "stress", "Resilient extraction restarts after failure", k=4, rerank=True
+                )
+                stress_still_there = client.search(
+                    "stress", f"Synthetic Stress Page {pages}", k=4, rerank=True
+                )
+                staging_leftovers = _tree_bytes(home / "staging")
+
+                _stop_server(groundly_bin, env)
+                stopped = True
+                traces = _traces_summary(home / "traces.db", t_start_ns, t_end_ns)
+        finally:
+            if started_by_us and not stopped:
+                subprocess.run([groundly_bin, "stop"], env=env, check=False)
+
+    mem_diag = sampler.diagnostics()
+    corrupt_item = rec_by_path.get("a-corrupt.pdf")
+    valid_item = rec_by_path.get("z-recovery.md")
+    return {
+        "stress": {
+            "pages_requested": pages,
+            "pages_indexed": stress_item.pages,
+            "status": stress_item.status,
+            "index_s": stress_s,
+            "peak_rss_mb": peak_rss_mb,
+            "peak_footprint_mb": peak_footprint_mb,
+            "complete_peak_footprint_mb": mem_diag["complete_peak_footprint_mb"],
+            "memory_diagnostics": mem_diag,
+            "temp_disk_peak_bytes": temp_disk_peak_bytes,
+            "staging_leftover_bytes": staging_leftovers,
+            "cache_entries": cache_listing.items[0].entries if cache_listing.items else 0,
+            "cache_bytes": cache_listing.items[0].bytes if cache_listing.items else 0,
+            "search_hits": len(stress_search.hits),
+            **traces,
+            **stress_tokens,
+        },
+        "failure_recovery": {
+            "cli_exit_code": rec_res.returncode,
+            "job_state": rec_job.state,
+            "corrupt_status": corrupt_item.status if corrupt_item else None,
+            "corrupt_error": corrupt_item.error if corrupt_item else None,
+            "recovery_status": valid_item.status if valid_item else None,
+            "recovery_searchable": any(
+                h.relative_path == "z-recovery.md" for h in rec_search.hits
+            ),
+            "stress_doc_still_searchable": any(
+                h.relative_path == "large-synthetic.pdf" for h in stress_still_there.hits
+            ),
+            "passed": (
+                rec_res.returncode != 0
+                and rec_job.state == "succeeded"
+                and corrupt_item is not None
+                and corrupt_item.status == "failed"
+                and valid_item is not None
+                and valid_item.status == "indexed"
+                and any(h.relative_path == "z-recovery.md" for h in rec_search.hits)
+                and any(h.relative_path == "large-synthetic.pdf" for h in stress_still_there.hits)
+            ),
+        },
+    }
+
+
+def _run_phase_5a_trial(
+    *,
+    trial_index: int,
+    groundly_bin: str,
+    labelled: list[dict],
+    queries_path: Path,
+    queries_digest: str,
+    corpus: Path,
+    corpus_digest_hex: str,
+    rerank: bool,
+    control_data: dict[str, object] | None,
+) -> dict[str, object]:
+    with _temporary_groundly_home() as (home, env, port):
+        started_by_us = False
+        stopped = False
+        try:
+            pid = _start_and_prepare(groundly_bin, home, env, port)
+            started_by_us = True
+
+            # 1. Cold indexing + retrieval.
+            cold_sampler = MemorySampler(pid)
+            cold_disk = DiskPeakMonitor(home / "staging")
+            t_cold_ns = time.time_ns()
+            t_cold = time.perf_counter()
+            cold_sampler.start()
+            cold_disk.start()
+            try:
+                indexed = subprocess.run(
+                    [groundly_bin, "index", SUBJECT, str(corpus.resolve()), "--name", SOURCE_NAME],
+                    env=env,
+                    check=False,
+                )
+            finally:
+                cold_rss_mb, cold_footprint_mb = cold_sampler.stop()
+                cold_temp_disk_bytes = cold_disk.stop()
+            cold_index_s = time.perf_counter() - t_cold
+            t_cold_end_ns = time.time_ns()
+            if indexed.returncode != 0:
+                _dump_logs(home)
+                raise SystemExit(f"trial {trial_index} cold index failed ({indexed.returncode})")
+
+            client = Client()
+            cold_job = client.job(client.jobs().jobs[0].id)
+            cold_job_counts = _collect_job_counts(client)
+            cold_cache = client.cache(SUBJECT)
+            cold_load_s, cold_hits, cold_latencies, cold_p50_ms, cold_p95_ms = _run_retrieval(
+                client, SUBJECT, labelled, rerank=rerank
+            )
+            cold_metrics = metrics(labelled, cold_hits, k=K)
+            cold_ranks = query_ranks(labelled, cold_hits, k=K)
+            default_index_db = (
+                home / "subjects" / SUBJECT / "representations" / "default" / "index.db"
+            )
+            cold_tokens = index_token_stats(default_index_db)
+
+            # 2. Unchanged incremental indexing before clearing anything.
+            t_unchanged_ns = time.time_ns()
+            t_unchanged = time.perf_counter()
+            u_res = subprocess.run([groundly_bin, "index", SUBJECT], env=env, check=False)
+            unchanged_index_s = time.perf_counter() - t_unchanged
+            t_unchanged_end_ns = time.time_ns()
+            if u_res.returncode != 0:
+                _dump_logs(home)
+                raise SystemExit(
+                    f"trial {trial_index} unchanged index failed ({u_res.returncode})"
+                )
+            unchanged_job = client.job(client.jobs().jobs[0].id)
+            unchanged_job_counts = _collect_job_counts(client)
+
+            # Stop server to flush spans and prepare warm reconstruction with absent index.db.
+            _stop_server(groundly_bin, env)
+            stopped = True
+            cold_traces = _traces_summary(home / "traces.db", t_cold_ns, t_cold_end_ns)
+            unchanged_traces = _traces_summary(
+                home / "traces.db", t_unchanged_ns, t_unchanged_end_ns
+            )
+            cold_staging_leftover = _tree_bytes(home / "staging")
+
+            shutil.rmtree(home / "subjects" / SUBJECT / "representations" / "default")
+
+            # 3. Warm reconstruction through the same running product path.
+            stopped = False
+            warm_pid = _start_and_prepare(groundly_bin, home, env, port)
+            warm_sampler = MemorySampler(warm_pid)
+            warm_disk = DiskPeakMonitor(home / "staging")
+            t_warm_ns = time.time_ns()
+            t_warm = time.perf_counter()
+            warm_sampler.start()
+            warm_disk.start()
+            try:
+                w_res = subprocess.run([groundly_bin, "index", SUBJECT], env=env, check=False)
+            finally:
+                warm_rss_mb, warm_footprint_mb = warm_sampler.stop()
+                warm_temp_disk_bytes = warm_disk.stop()
+            warm_index_s = time.perf_counter() - t_warm
+            t_warm_end_ns = time.time_ns()
+            if w_res.returncode != 0:
+                _dump_logs(home)
+                raise SystemExit(f"trial {trial_index} warm index failed ({w_res.returncode})")
+
+            warm_client = Client()
+            warm_job = warm_client.job(warm_client.jobs().jobs[0].id)
+            warm_job_counts = _collect_job_counts(warm_client)
+            warm_load_s, warm_hits, warm_latencies, warm_p50_ms, warm_p95_ms = _run_retrieval(
+                warm_client, SUBJECT, labelled, rerank=rerank
+            )
+            warm_metrics = metrics(labelled, warm_hits, k=K)
+            warm_ranks = query_ranks(labelled, warm_hits, k=K)
+            warm_tokens = index_token_stats(default_index_db)
+            default_sha_before_fixed = hashlib.sha256(default_index_db.read_bytes()).hexdigest()
+
+            _stop_server(groundly_bin, env)
+            stopped = True
+            warm_traces = _traces_summary(home / "traces.db", t_warm_ns, t_warm_end_ns)
+            warm_staging_leftover = _tree_bytes(home / "staging")
+
+            # 4. Separate fixed-size rebuild over the same subject cache.
+            indexed_files = _read_indexed_files(
+                home / "subjects" / SUBJECT / "subject.db", corpus
+            )
+            fixed_summary = measure_fixed_rebuild(
+                home,
+                subject=SUBJECT,
+                files=indexed_files,
+                representation="bench-fixed",
+                size=CHUNK_MAX_TOKENS,
+                overlap=64,
+            )
+            fixed_summary["default_index_preserved"] = (
+                hashlib.sha256(default_index_db.read_bytes()).hexdigest()
+                == default_sha_before_fixed
+            )
+            fixed_summary["staging_leftover_bytes"] = _tree_bytes(home / "staging")
+        finally:
+            if started_by_us and not stopped:
+                subprocess.run([groundly_bin, "stop"], env=env, check=False)
+
+    cold_mem_diag = cold_sampler.diagnostics()
+    warm_mem_diag = warm_sampler.diagnostics()
+    cold_item_counts = {
+        "indexed": sum(1 for item in cold_job.items if item.status == "indexed"),
+        "missing": sum(1 for item in cold_job.items if item.status == "missing"),
+        "failed": sum(1 for item in cold_job.items if item.status == "failed"),
+        "skipped": sum(1 for item in cold_job.items if item.status == "skipped"),
+    }
+    warm_item_counts = {
+        "indexed": sum(1 for item in warm_job.items if item.status == "indexed"),
+        "missing": sum(1 for item in warm_job.items if item.status == "missing"),
+        "failed": sum(1 for item in warm_job.items if item.status == "failed"),
+        "skipped": sum(1 for item in warm_job.items if item.status == "skipped"),
+    }
+    pins = _pinned_models()
+
+    trial_payload: dict[str, object] = {
+        "trial": trial_index,
+        "corpus": str(corpus),
+        "corpus_digest": corpus_digest_hex,
+        "queries": str(queries_path),
+        "queries_digest": queries_digest,
+        "query_count": len(labelled),
+        "file_count": len(cold_job.items),
+        "indexed_files": cold_item_counts["indexed"],
+        "missing_files": cold_item_counts["missing"],
+        "failed_files": cold_item_counts["failed"],
+        "skipped_files": cold_item_counts["skipped"],
+        "k": K,
+        "rerank": rerank,
+        "pins": pins,
+        "metrics": cold_metrics,
+        "per_query_ranks": cold_ranks,
+        "p50_ms": cold_p50_ms,
+        "p95_ms": cold_p95_ms,
+        "load_s": cold_load_s,
+        "index_s": cold_index_s,
+        "peak_rss_mb": cold_rss_mb,
+        "peak_footprint_mb": cold_footprint_mb,
+        "complete_peak_footprint_mb": cold_mem_diag["complete_peak_footprint_mb"],
+        "memory_diagnostics": cold_mem_diag,
+        "process_tree": cold_sampler.process_tree(),
+        "job_counts": cold_job_counts,
+        "child_spawns": cold_traces["child_spawns"],
+        "child_calls": cold_traces["child_calls"],
+        "extractions": cold_traces["child_calls"],
+        "embeddings": cold_traces["embedded_chunks"],
+        "embed_spans": cold_traces["embed_spans"],
+        "cache_hits": cold_job.cache.hits,
+        "cache_misses": cold_job.cache.misses,
+        "cache_corrupt": cold_job.cache.corrupt,
+        "cache_write_failures": cold_job.cache.write_failures,
+        "cache_entries": cold_cache.items[0].entries if cold_cache.items else 0,
+        "cache_bytes": cold_cache.items[0].bytes if cold_cache.items else 0,
+        "temp_disk_peak_bytes": cold_temp_disk_bytes,
+        "staging_leftover_bytes": cold_staging_leftover,
+        "traces": cold_traces,
+        **cold_tokens,
+        "latencies_ms": cold_latencies,
+        "hits": cold_hits,
+        "warm": {
+            "index_s": warm_index_s,
+            "load_s": warm_load_s,
+            "p50_ms": warm_p50_ms,
+            "p95_ms": warm_p95_ms,
+            "metrics": warm_metrics,
+            "per_query_ranks": warm_ranks,
+            "file_count": len(warm_job.items),
+            "indexed_files": warm_item_counts["indexed"],
+            "missing_files": warm_item_counts["missing"],
+            "failed_files": warm_item_counts["failed"],
+            "skipped_files": warm_item_counts["skipped"],
+            "job_counts": warm_job_counts,
+            "peak_rss_mb": warm_rss_mb,
+            "peak_footprint_mb": warm_footprint_mb,
+            "complete_peak_footprint_mb": warm_mem_diag["complete_peak_footprint_mb"],
+            "memory_diagnostics": warm_mem_diag,
+            "child_spawns": warm_traces["child_spawns"],
+            "child_calls": warm_traces["child_calls"],
+            "extractions": warm_traces["child_calls"],
+            "embeddings": warm_traces["embedded_chunks"],
+            "embed_spans": warm_traces["embed_spans"],
+            "cache_hits": warm_job.cache.hits,
+            "cache_misses": warm_job.cache.misses,
+            "cache_corrupt": warm_job.cache.corrupt,
+            "cache_write_failures": warm_job.cache.write_failures,
+            "temp_disk_peak_bytes": warm_temp_disk_bytes,
+            "staging_leftover_bytes": warm_staging_leftover,
+            "traces": warm_traces,
+            **warm_tokens,
+            "latencies_ms": warm_latencies,
+            "hits": warm_hits,
+        },
+        "unchanged": {
+            "index_s": unchanged_index_s,
+            "unchanged_files": sum(
+                1 for item in unchanged_job.items if item.status == "unchanged"
+            ),
+            "missing_files": sum(1 for item in unchanged_job.items if item.status == "missing"),
+            "failed_files": sum(1 for item in unchanged_job.items if item.status == "failed"),
+            "job_counts": unchanged_job_counts,
+            "child_spawns": unchanged_traces["child_spawns"],
+            "child_calls": unchanged_traces["child_calls"],
+            "extractions": unchanged_traces["child_calls"],
+            "embeddings": unchanged_traces["embedded_chunks"],
+            "embed_spans": unchanged_traces["embed_spans"],
+            "cache_hits": unchanged_job.cache.hits,
+            "cache_misses": unchanged_job.cache.misses,
+            "cache_corrupt": unchanged_job.cache.corrupt,
+            "cache_write_failures": unchanged_job.cache.write_failures,
+            "traces": unchanged_traces,
+        },
+        "fixed_rebuild": fixed_summary,
+    }
+    if control_data is not None:
+        trial_payload["control_comparison_cold"] = compare_dicts(control_data, trial_payload)
+        warm_as_cand = {
+            "label": f"trial-{trial_index}-warm",
+            "corpus_digest": corpus_digest_hex,
+            "queries_digest": queries_digest,
+            "query_count": len(labelled),
+            "file_count": len(warm_job.items),
+            "indexed_files": warm_item_counts["indexed"],
+            "missing_files": warm_item_counts["missing"],
+            "failed_files": warm_item_counts["failed"],
+            "skipped_files": warm_item_counts["skipped"],
+            "k": K,
+            "rerank": rerank,
+            "pins": pins,
+            "metrics": warm_metrics,
+            "per_query_ranks": warm_ranks,
+            "job_counts": warm_job_counts,
+        }
+        trial_payload["control_comparison_warm"] = compare_dicts(control_data, warm_as_cand)
+    return trial_payload
+
+
+def _default_control_path() -> Path | None:
+    candidates = sorted(RESULTS_DIR.glob("*-phase-5a-control.json"))
+    return candidates[-1] if candidates else None
+
+
+def run_phase_5a(
+    *,
+    label: str,
+    queries_path: Path,
+    corpus: Path,
+    trials: int = 3,
+    no_rerank: bool = False,
+    control_path: Path | None = None,
+) -> Path:
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", label):
+        raise SystemExit(f"invalid --label {label!r}: use letters, digits, '.', '_' or '-'")
+    if trials < 1:
+        raise SystemExit("--trials must be positive")
+    if not queries_path.is_file():
+        raise SystemExit(f"queries file missing: {queries_path}")
+    labelled = json.loads(queries_path.read_text())
+    if not isinstance(labelled, list) or not labelled:
+        raise SystemExit(f"no queries in {queries_path}")
+    queries_digest = hashlib.sha256(queries_path.read_bytes()).hexdigest()
+    digest = validate_corpus(corpus)
+    groundly_bin = _groundly_executable()
+    resolved_control = control_path if control_path is not None else _default_control_path()
+    control_data = (
+        json.loads(resolved_control.read_text())
+        if resolved_control is not None and resolved_control.is_file()
+        else None
+    )
+
+    trial_results: list[dict[str, object]] = []
+    for idx in range(1, trials + 1):
+        print(f"\n=== Phase 5a Trial {idx}/{trials} ===", flush=True)
+        trial = _run_phase_5a_trial(
+            trial_index=idx,
+            groundly_bin=groundly_bin,
+            labelled=labelled,
+            queries_path=queries_path,
+            queries_digest=queries_digest,
+            corpus=corpus,
+            corpus_digest_hex=digest,
+            rerank=not no_rerank,
+            control_data=control_data,
+        )
+        trial_results.append(trial)
+
+    print("\n=== Phase 5a Stress & Failure Recovery ===", flush=True)
+    stress_recovery = _stress_and_recovery(groundly_bin)
+    evaluation = evaluate_trials(trial_results)
+
+    ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    out_path = RESULTS_DIR / f"{ts}-{label}.json"
+    payload = {
+        "label": label,
+        "phase": "5a",
+        "timestamp": ts,
+        "corpus": str(corpus),
+        "corpus_digest": digest,
+        "queries": str(queries_path),
+        "queries_digest": queries_digest,
+        "control": str(resolved_control) if resolved_control else None,
+        "pins": _pinned_models(),
+        "hardware": _hardware_info(),
+        "trials": trial_results,
+        "evaluation": evaluation,
+        **stress_recovery,
+    }
+    out_path.write_text(json.dumps(payload, indent=2) + "\n")
+
+    def _fmt(val: object, spec: str) -> str:
+        return format(val, spec) if isinstance(val, (int, float)) else "n/a"
+
+    med = evaluation["medians"]
+    assert isinstance(med, dict)
+    print("\n=== Phase 5a 3-Trial Acceptance Summary ===")
+    print(f"accepted: {evaluation['accepted']}")
+    print(
+        f"quality medians: exact={_fmt(med.get('hit_exact@8'), '.3f')}, "
+        f"within1={_fmt(med.get('hit_within1@8'), '.3f')}, "
+        f"mrr={_fmt(med.get('mrr_within1@8'), '.3f')}"
+    )
+    print(
+        f"wall medians: cold={_fmt(med.get('cold_index_s'), '.2f')}s, "
+        f"warm={_fmt(med.get('warm_index_s'), '.2f')}s, "
+        f"unchanged={_fmt(med.get('unchanged_index_s'), '.2f')}s, "
+        f"fixed={_fmt(med.get('fixed_rebuild_index_s'), '.2f')}s"
+    )
+    print(
+        f"memory medians: footprint={_fmt(med.get('peak_footprint_mb'), '.1f')} MB, "
+        f"rss={_fmt(med.get('peak_rss_mb'), '.1f')} MB"
+    )
+    print(
+        f"search medians: p50={_fmt(med.get('p50_ms'), '.1f')} ms, "
+        f"p95={_fmt(med.get('p95_ms'), '.1f')} ms"
+    )
+    print(f"gates: {evaluation['gates']}")
+    if evaluation["reasons"]:
+        print(f"reasons: {evaluation['reasons']}")
+    print(f"results written: {out_path}")
+    return out_path
+
+
 def run_bench(
     *,
     label: str,
@@ -637,7 +1374,23 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--no-rerank", action="store_true", help="Disable cross-encoder reranking")
     ap.add_argument("--queries", type=Path, default=DEFAULT_QUERIES)
     ap.add_argument("--corpus", type=Path, default=DEFAULT_CORPUS)
+    ap.add_argument("--phase-5a", action="store_true", help="Run the full Phase 5a trial suite")
+    ap.add_argument("--trials", type=int, default=3, help="Number of trials for --phase-5a")
+    ap.add_argument("--control", type=Path, default=None, help="Phase 4 control report JSON")
     args = ap.parse_args(argv)
+    if args.phase_5a:
+        out_path = run_phase_5a(
+            label=args.label,
+            queries_path=args.queries,
+            corpus=args.corpus,
+            trials=args.trials,
+            no_rerank=args.no_rerank,
+            control_path=args.control,
+        )
+        payload = json.loads(out_path.read_text())
+        if not payload["evaluation"]["accepted"] or not payload["failure_recovery"]["passed"]:
+            raise SystemExit(1)
+        return
     run_bench(
         label=args.label,
         queries_path=args.queries,

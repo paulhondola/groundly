@@ -7,6 +7,7 @@ import pytest
 from bench.retrieval.comparison import (
     compare,
     complete_footprint_mb,
+    evaluate_trials,
     footprint_conclusive,
     quality_passes,
     query_ranks,
@@ -302,3 +303,236 @@ def test_compare_rejects_mismatched_corpora_and_lost_files(tmp_path: Path) -> No
     ]
     bad_order = _make_report(tmp_path / "bad_order.json", ranks=reordered_ranks)
     assert compare(control, bad_order)["accepted"] is False
+
+
+def _make_trial(
+    *,
+    corpus_digest: str = "digest-corpus-1",
+    queries_digest: str = "digest-queries-1",
+    pins: Mapping[str, object] | None = None,
+    index_s: float = 245.8,
+    complete_peak_footprint_mb: float | None = 9073.0,
+    peak_rss_mb: float = 3950.0,
+    footprint_provenance: str = "physical",
+    extraction_covered: bool = True,
+    inconclusive: bool = False,
+    metrics_dict: Mapping[str, float] | None = None,
+    warm_index_s: float = 45.0,
+    warm_extractions: int = 0,
+    warm_child_calls: int = 0,
+    warm_cache_hits: int = 200,
+    warm_cache_misses: int = 0,
+    fixed_extractions: int = 0,
+    fixed_child_calls: int = 0,
+    fixed_cache_hits: int = 200,
+    fixed_cache_misses: int = 0,
+    unchanged_embeddings: int = 0,
+    unchanged_extractions: int = 0,
+) -> dict[str, object]:
+    default_pins: dict[str, object] = {
+        "default_reader": "docling",
+        "embedding_model": "BAAI/bge-m3",
+        "embedding_revision": "rev1",
+        "reranker_model": "BAAI/bge-reranker-v2-m3",
+        "reranker_revision": "rev2",
+        "chunk_max_tokens": 512,
+    }
+    default_ranks = [
+        {"index": i, "file": f"f{i}.pdf", "page": i + 1, "exact_rank": 1, "within1_rank": 1}
+        for i in range(10)
+    ]
+    resolved_metrics = (
+        dict(metrics_dict)
+        if metrics_dict is not None
+        else {"hit_exact@8": 0.960, "hit_within1@8": 1.000, "mrr_within1@8": 0.840}
+    )
+    return {
+        "corpus_digest": corpus_digest,
+        "queries_digest": queries_digest,
+        "query_count": len(default_ranks),
+        "file_count": 200,
+        "indexed_files": 200,
+        "missing_files": 0,
+        "failed_files": 0,
+        "k": 8,
+        "rerank": True,
+        "pins": dict(pins) if pins is not None else default_pins,
+        "metrics": resolved_metrics,
+        "per_query_ranks": default_ranks,
+        "job_counts": {"active": {"running": 0, "queued": 0}, "total": 1, "by_state": {"succeeded": 1}},
+        "index_s": index_s,
+        "p50_ms": 578.2,
+        "p95_ms": 841.6,
+        "peak_rss_mb": peak_rss_mb,
+        "peak_footprint_mb": complete_peak_footprint_mb or 0.0,
+        "complete_peak_footprint_mb": complete_peak_footprint_mb,
+        "memory_diagnostics": {
+            "footprint_provenance": footprint_provenance,
+            "descendants_present": extraction_covered,
+            "extraction_covered": extraction_covered,
+            "total_samples": 100,
+            "complete_samples": 100 if complete_peak_footprint_mb is not None else 0,
+            "failed_samples": 0 if complete_peak_footprint_mb is not None else 1,
+            "complete_peak_footprint_mb": complete_peak_footprint_mb,
+            "complete_extraction_peak_footprint_mb": (
+                complete_peak_footprint_mb if extraction_covered else None
+            ),
+            "best_effort_peak_footprint_mb": complete_peak_footprint_mb or 0.0,
+            "best_effort_peak_rss_mb": peak_rss_mb,
+            "inconclusive": inconclusive,
+        },
+        "warm": {
+            "index_s": warm_index_s,
+            "child_calls": warm_child_calls,
+            "extractions": warm_extractions,
+            "embeddings": 1400,
+            "cache_hits": warm_cache_hits,
+            "cache_misses": warm_cache_misses,
+            "cache_corrupt": 0,
+            "cache_write_failures": 0,
+            "chunks": 1400,
+            "metrics": resolved_metrics,
+            "job_counts": {"active": {"running": 0, "queued": 0}, "total": 1, "by_state": {"succeeded": 1}},
+        },
+        "unchanged": {
+            "index_s": 1.2,
+            "child_calls": 0,
+            "extractions": unchanged_extractions,
+            "embeddings": unchanged_embeddings,
+            "unchanged_files": 200,
+            "cache_hits": 0,
+            "cache_misses": 0,
+            "job_counts": {"active": {"running": 0, "queued": 0}, "total": 1, "by_state": {"succeeded": 1}},
+        },
+        "fixed_rebuild": {
+            "index_s": 38.0,
+            "child_calls": fixed_child_calls,
+            "extractions": fixed_extractions,
+            "embeddings": 1200,
+            "cache_hits": fixed_cache_hits,
+            "cache_misses": fixed_cache_misses,
+            "cache_corrupt": 0,
+            "cache_write_failures": 0,
+            "chunks": 1200,
+        },
+    }
+
+
+def test_trials_require_complete_evidence() -> None:
+    # Equality at both maximums (cold median == 264.77 s, footprint median == 9823.0 MB) passes.
+    at_limits = [
+        _make_trial(index_s=260.0, complete_peak_footprint_mb=9800.0),
+        _make_trial(index_s=264.77, complete_peak_footprint_mb=9823.0),
+        _make_trial(index_s=266.0, complete_peak_footprint_mb=9850.0),
+    ]
+    exact_report = evaluate_trials(at_limits)
+    assert exact_report["accepted"] is True
+
+    # Fewer than three comparable trials rejects.
+    assert evaluate_trials([_make_trial(), _make_trial()])["accepted"] is False
+    mismatched = [_make_trial(), _make_trial(), _make_trial(corpus_digest="other-corpus")]
+    assert evaluate_trials(mismatched)["accepted"] is False
+
+    # Incomplete footprint coverage rejects.
+    assert (
+        evaluate_trials(
+            [_make_trial(), _make_trial(), _make_trial(extraction_covered=False)]
+        )["accepted"]
+        is False
+    )
+    assert (
+        evaluate_trials(
+            [_make_trial(), _make_trial(), _make_trial(footprint_provenance="rss")]
+        )["accepted"]
+        is False
+    )
+    assert (
+        evaluate_trials(
+            [_make_trial(), _make_trial(), _make_trial(complete_peak_footprint_mb=None)]
+        )["accepted"]
+        is False
+    )
+    assert (
+        evaluate_trials([_make_trial(), _make_trial(), _make_trial(inconclusive=True)])[
+            "accepted"
+        ]
+        is False
+    )
+
+    # Cold median above 264.77 s rejects.
+    slow_cold = [
+        _make_trial(index_s=264.77),
+        _make_trial(index_s=264.78),
+        _make_trial(index_s=270.0),
+    ]
+    assert evaluate_trials(slow_cold)["accepted"] is False
+
+    # Footprint median above 9,823 MB rejects.
+    heavy_footprint = [
+        _make_trial(complete_peak_footprint_mb=9823.0),
+        _make_trial(complete_peak_footprint_mb=9823.1),
+        _make_trial(complete_peak_footprint_mb=9900.0),
+    ]
+    assert evaluate_trials(heavy_footprint)["accepted"] is False
+
+    # Warm time >= cold time rejects (equality and strictly greater).
+    assert (
+        evaluate_trials(
+            [
+                _make_trial(index_s=200.0, warm_index_s=200.0),
+                _make_trial(index_s=210.0, warm_index_s=210.0),
+                _make_trial(index_s=220.0, warm_index_s=220.0),
+            ]
+        )["accepted"]
+        is False
+    )
+    assert (
+        evaluate_trials(
+            [
+                _make_trial(index_s=200.0, warm_index_s=210.0),
+                _make_trial(index_s=210.0, warm_index_s=220.0),
+                _make_trial(index_s=220.0, warm_index_s=230.0),
+            ]
+        )["accepted"]
+        is False
+    )
+
+    # Repeated extraction on a valid hit (warm or fixed rebuild) rejects.
+    assert (
+        evaluate_trials([_make_trial(), _make_trial(), _make_trial(warm_extractions=1)])[
+            "accepted"
+        ]
+        is False
+    )
+    assert (
+        evaluate_trials([_make_trial(), _make_trial(), _make_trial(warm_child_calls=1)])[
+            "accepted"
+        ]
+        is False
+    )
+    assert (
+        evaluate_trials([_make_trial(), _make_trial(), _make_trial(fixed_extractions=1)])[
+            "accepted"
+        ]
+        is False
+    )
+    assert (
+        evaluate_trials([_make_trial(), _make_trial(), _make_trial(fixed_child_calls=1)])[
+            "accepted"
+        ]
+        is False
+    )
+
+    # Any embedding or extraction of unchanged files rejects.
+    assert (
+        evaluate_trials([_make_trial(), _make_trial(), _make_trial(unchanged_embeddings=1)])[
+            "accepted"
+        ]
+        is False
+    )
+    assert (
+        evaluate_trials([_make_trial(), _make_trial(), _make_trial(unchanged_extractions=1)])[
+            "accepted"
+        ]
+        is False
+    )

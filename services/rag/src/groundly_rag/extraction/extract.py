@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any, Self, TypeGuard
 
+from groundly_telemetry import traced
+
 from groundly_rag.document import DocumentKey, InvalidDocument
 from groundly_rag.document_io import MAX_COMPRESSED_BYTES, read_document
 from groundly_rag.extraction.extract_worker import (
@@ -113,39 +115,40 @@ class SubprocessExtractor:
         self.close()
 
     def _start(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        tmp = Path(self._tmp.name)
-        # image-pixel and page caps via env, read by the worker, never via the document
-        # HF_DEACTIVATE_ASYNC_LOAD disables transformers/safetensors threaded loading, which
-        # deadlocks on Python 3.14 in pyo3::sync::once_lock.
-        env = {
-            **os.environ,
-            "GROUNDLY_MAX_IMAGE_PIXELS": str(int(self.max_image_pixels)),
-            "GROUNDLY_MAX_PAGES": str(int(self.max_pages)),
-            "HF_DEACTIVATE_ASYNC_LOAD": "1",
-        }
-        if self._docling is not None:
-            env["HF_HUB_CACHE"] = str(self._docling)
-            env["GROUNDLY_DOCLING"] = str(self._docling)
-            env["HF_HUB_OFFLINE"] = "1"
-            env["HF_HUB_DISABLE_TELEMETRY"] = "1"
-        # Never let the worker turn on logging: this parent reads only the *last line* of
-        # its stderr to name the failure cause, so a log line written after the cause
-        # would silently replace it.
-        env.pop("GROUNDLY_LOG_LEVEL", None)
-        with open(tmp / "stderr.log", "wb") as stderr_file:
-            self._proc = subprocess.Popen(
-                self.argv,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=stderr_file,
-                cwd=tmp,
-                env=env,
-                text=True,
-                bufsize=1,
-            )
-        self._replies = queue.Queue()
-        threading.Thread(target=_pump, args=(self._proc.stdout, self._replies), daemon=True).start()
+        with traced("extract child start"):
+            self._tmp = tempfile.TemporaryDirectory()
+            tmp = Path(self._tmp.name)
+            # image-pixel and page caps via env, read by the worker, never via the document
+            # HF_DEACTIVATE_ASYNC_LOAD disables transformers/safetensors threaded loading, which
+            # deadlocks on Python 3.14 in pyo3::sync::once_lock.
+            env = {
+                **os.environ,
+                "GROUNDLY_MAX_IMAGE_PIXELS": str(int(self.max_image_pixels)),
+                "GROUNDLY_MAX_PAGES": str(int(self.max_pages)),
+                "HF_DEACTIVATE_ASYNC_LOAD": "1",
+            }
+            if self._docling is not None:
+                env["HF_HUB_CACHE"] = str(self._docling)
+                env["GROUNDLY_DOCLING"] = str(self._docling)
+                env["HF_HUB_OFFLINE"] = "1"
+                env["HF_HUB_DISABLE_TELEMETRY"] = "1"
+            # Never let the worker turn on logging: this parent reads only the *last line* of
+            # its stderr to name the failure cause, so a log line written after the cause
+            # would silently replace it.
+            env.pop("GROUNDLY_LOG_LEVEL", None)
+            with open(tmp / "stderr.log", "wb") as stderr_file:
+                self._proc = subprocess.Popen(
+                    self.argv,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=stderr_file,
+                    cwd=tmp,
+                    env=env,
+                    text=True,
+                    bufsize=1,
+                )
+            self._replies = queue.Queue()
+            threading.Thread(target=_pump, args=(self._proc.stdout, self._replies), daemon=True).start()
 
     def close(self) -> None:
         """End the worker (EOF, then a kill if it lingers) and remove its temp dir."""
@@ -314,13 +317,14 @@ class SubprocessExtractor:
         self._check_file_size(path)
         dest = output.resolve()
         try:
-            status, tmp, start = self._exchange(
-                str(path.resolve()),
-                raw_lang,
-                reader=active_reader,
-                out_path=dest,
-                document_key=key,
-            )
+            with traced("extract child"):
+                status, tmp, start = self._exchange(
+                    str(path.resolve()),
+                    raw_lang,
+                    reader=active_reader,
+                    out_path=dest,
+                    document_key=key,
+                )
         except BaseException:
             dest.unlink(missing_ok=True)
             raise

@@ -285,62 +285,49 @@ class IndexPipeline:
                 chunks_count = 0
                 hit_used = False
 
-                with traced("extract") as extract_span:
-                    if self._cache is not None:
-                        if _sha256(path) != file.sha256:
-                            return outcome("failed", error=changed)
-                        try:
-                            with self._cache.open(key) as cached_stream:
+                with contextlib.ExitStack() as stream_stack:
+                    active_stream: BinaryIO | None = None
+                    with traced("extract") as extract_span:
+                        if self._cache is not None:
+                            if _sha256(path) != file.sha256:
+                                return outcome("failed", error=changed)
+                            try:
+                                cached_stream = stream_stack.enter_context(self._cache.open(key))
                                 if cached_stream is not None:
                                     extract_span.set_attribute("groundly.cache_hit", True)
-                                    try:
-                                        chunks_count, pages_count = _embed_and_count(
-                                            cached_stream, key, spool_path
-                                        )
-                                        hit_used = True
-                                        cache_counts["hits"] += 1
-                                    except InvalidDocument as exc:
-                                        _logger.warning(
-                                            "extraction cache replay invalid (%s); re-extracting",
-                                            type(exc).__name__,
-                                        )
-                                        cache_counts["corrupt"] += 1
-                                        _warn("cache_corrupt")
-                                        spool_path.unlink(missing_ok=True)
-                        except CacheCorruptionError as exc:
-                            _logger.warning(
-                                "extraction cache corrupt (%s); re-extracting",
-                                type(exc).__name__,
-                            )
-                            cache_counts["corrupt"] += 1
-                            _warn("cache_corrupt")
-                            spool_path.unlink(missing_ok=True)
-                        except CacheUnsafePathError as exc:
-                            _logger.warning(
-                                "extraction cache unsafe (%s); re-extracting",
-                                type(exc).__name__,
-                            )
-                            _warn("cache_unsafe_path")
-                            spool_path.unlink(missing_ok=True)
-                        except ExtractionCacheError as exc:
-                            _logger.warning(
-                                "extraction cache read bypassed (%s); re-extracting",
-                                type(exc).__name__,
-                            )
-                            _warn("cache_read_failed")
-                            spool_path.unlink(missing_ok=True)
+                                    active_stream = cached_stream
+                                    hit_used = True
+                            except CacheCorruptionError as exc:
+                                _logger.warning(
+                                    "extraction cache corrupt (%s); re-extracting",
+                                    type(exc).__name__,
+                                )
+                                cache_counts["corrupt"] += 1
+                                _warn("cache_corrupt")
+                            except CacheUnsafePathError as exc:
+                                _logger.warning(
+                                    "extraction cache unsafe (%s); re-extracting",
+                                    type(exc).__name__,
+                                )
+                                _warn("cache_unsafe_path")
+                            except ExtractionCacheError as exc:
+                                _logger.warning(
+                                    "extraction cache read bypassed (%s); re-extracting",
+                                    type(exc).__name__,
+                                )
+                                _warn("cache_read_failed")
 
-                    if not hit_used:
-                        extract_span.set_attribute("groundly.cache_hit", False)
-                        if self._cache is not None:
-                            cache_counts["misses"] += 1
-                        stream, pages_count = _extract_and_validate(
-                            active_extractor, active_work, key, doc_path
-                        )
-                        with stream:
+                        if active_stream is None:
+                            extract_span.set_attribute("groundly.cache_hit", False)
+                            if self._cache is not None:
+                                cache_counts["misses"] += 1
+                            fresh_stream, pages_count = _extract_and_validate(
+                                active_extractor, active_work, key, doc_path
+                            )
+                            active_stream = stream_stack.enter_context(fresh_stream)
                             if self._cache is not None:
                                 try:
-                                    self._cache.publish(key, stream)
+                                    self._cache.publish(key, active_stream)
                                 except CacheUnsafePathError as exc:
                                     _logger.warning(
                                         "extraction cache publish skipped (%s); using staged copy",
@@ -355,11 +342,56 @@ class IndexPipeline:
                                     )
                                     cache_counts["write_failures"] += 1
                                     _warn("cache_write_failed")
-                                stream.seek(0)
-                            chunks_count, _ = _embed_and_count(stream, key, spool_path)
+                                active_stream.seek(0)
+                            if pages_count is not None:
+                                extract_span.set_attribute("groundly.pages", pages_count)
 
-                    if pages_count is not None:
-                        extract_span.set_attribute("groundly.pages", pages_count)
+                    try:
+                        chunks_count, embed_pages = _embed_and_count(
+                            active_stream, key, spool_path
+                        )
+                        if pages_count is None:
+                            pages_count = embed_pages
+                        if hit_used:
+                            cache_counts["hits"] += 1
+                    except InvalidDocument as exc:
+                        if not hit_used:
+                            raise
+                        _logger.warning(
+                            "extraction cache replay invalid (%s); re-extracting",
+                            type(exc).__name__,
+                        )
+                        cache_counts["corrupt"] += 1
+                        _warn("cache_corrupt")
+                        spool_path.unlink(missing_ok=True)
+                        stream_stack.close()
+                        with traced("extract") as retry_span:
+                            retry_span.set_attribute("groundly.cache_hit", False)
+                            cache_counts["misses"] += 1
+                            fresh_stream, pages_count = _extract_and_validate(
+                                active_extractor, active_work, key, doc_path
+                            )
+                            retry_stream = stream_stack.enter_context(fresh_stream)
+                            try:
+                                self._cache.publish(key, retry_stream)  # type: ignore[union-attr]
+                            except CacheUnsafePathError as pub_exc:
+                                _logger.warning(
+                                    "extraction cache publish skipped (%s); using staged copy",
+                                    type(pub_exc).__name__,
+                                )
+                                cache_counts["write_failures"] += 1
+                                _warn("cache_unsafe_path")
+                            except ExtractionCacheError as pub_exc:
+                                _logger.warning(
+                                    "extraction cache publish skipped (%s); using staged copy",
+                                    type(pub_exc).__name__,
+                                )
+                                cache_counts["write_failures"] += 1
+                                _warn("cache_write_failed")
+                            retry_stream.seek(0)
+                            if pages_count is not None:
+                                retry_span.set_attribute("groundly.pages", pages_count)
+                        chunks_count, _ = _embed_and_count(retry_stream, key, spool_path)
 
                 if _sha256(path) != file.sha256:
                     return outcome("failed", error=changed)

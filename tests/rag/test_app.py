@@ -98,6 +98,8 @@ async def test_index_then_search_returns_the_cited_page(rag):
         "chunks": out["chunks"],
         "error": None,
         "sha256": _sha(pdf),
+        "cache": {"hits": 0, "misses": 1, "corrupt": 0, "write_failures": 0},
+        "cache_warnings": [],
     }
     hits = (
         await rag.post(
