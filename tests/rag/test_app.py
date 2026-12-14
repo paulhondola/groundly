@@ -1232,34 +1232,52 @@ async def test_staging_flush_failure_and_extractor_oserror(tmp_path, monkeypatch
     original.write_bytes(b"small")
     rag_file = RagFile(source="lec", path=str(original), relative_path="small.md", sha256=_sha(original))
 
-    # Flush-time ENOSPC on a small file raises StagingWriteError (never plain OSError).
+    # Write/close-time ENOSPC on a small file raises StagingWriteError (never overwritten on close).
     real_fdopen = os.fdopen
 
-    class _FailingFlushWriter:
+    class _FailingWriteWriter:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def write(self, _data):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        def close(self):
+            self._inner.close()
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    def fdopen_with_failing_write(fd, mode="r", *args, **kwargs):
+        fh = real_fdopen(fd, mode, *args, **kwargs)
+        if mode == "wb":
+            return _FailingWriteWriter(fh)
+        return fh
+
+    monkeypatch.setattr(os, "fdopen", fdopen_with_failing_write)
+    staging_root = tmp_path / "staging"
+    with workspace(staging_root) as work:
+        with pytest.raises(StagingWriteError), snapshot(rag_file, work):
+            pass
+        assert list(work.glob("f-*")) == []
+
+    # Close-only ENOSPC (after write succeeds) also raises StagingWriteError.
+    class _FailingCloseWriter:
         def __init__(self, inner):
             self._inner = inner
 
         def write(self, data):
             return self._inner.write(data)
 
-        def flush(self):
+        def close(self):
+            self._inner.close()
             raise OSError(errno.ENOSPC, "No space left on device")
 
-        def __enter__(self):
-            self._inner.__enter__()
-            return self
-
-        def __exit__(self, exc_type, exc, tb):
-            return self._inner.__exit__(exc_type, exc, tb)
-
-    def fdopen_with_failing_flush(fd, mode="r", *args, **kwargs):
+    def fdopen_with_failing_close(fd, mode="r", *args, **kwargs):
         fh = real_fdopen(fd, mode, *args, **kwargs)
         if mode == "wb":
-            return _FailingFlushWriter(fh)
+            return _FailingCloseWriter(fh)
         return fh
 
-    monkeypatch.setattr(os, "fdopen", fdopen_with_failing_flush)
-    staging_root = tmp_path / "staging"
+    monkeypatch.setattr(os, "fdopen", fdopen_with_failing_close)
     with workspace(staging_root) as work:
         with pytest.raises(StagingWriteError), snapshot(rag_file, work):
             pass

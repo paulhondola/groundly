@@ -196,17 +196,29 @@ def snapshot(file: RagFile, work: Path) -> Iterator[Path]:
             raise StagingWriteError(exc.errno or errno.EIO, exc.strerror, str(dest)) from exc
 
         digest = hashlib.sha256()
-        with os.fdopen(src_fd, "rb") as src_fh, os.fdopen(dest_fd, "wb") as dst_fh:
-            while chunk := src_fh.read(_COPY_CHUNK_BYTES):
-                digest.update(chunk)
-                try:
-                    dst_fh.write(chunk)
-                except OSError as exc:
-                    raise StagingWriteError(
-                        exc.errno or errno.EIO, exc.strerror, str(dest)
-                    ) from exc
+        with os.fdopen(src_fd, "rb") as src_fh:
+            dst_fh = os.fdopen(dest_fd, "wb", buffering=0)
             try:
-                dst_fh.flush()
+                while chunk := src_fh.read(_COPY_CHUNK_BYTES):
+                    digest.update(chunk)
+                    view = memoryview(chunk)
+                    written = 0
+                    while written < len(view):
+                        try:
+                            n = dst_fh.write(view[written:])
+                        except OSError as exc:
+                            raise StagingWriteError(
+                                exc.errno or errno.EIO, exc.strerror, str(dest)
+                            ) from exc
+                        if not n:
+                            raise StagingWriteError(errno.EIO, "short write", str(dest))
+                        written += n
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    dst_fh.close()
+                raise
+            try:
+                dst_fh.close()
             except OSError as exc:
                 raise StagingWriteError(
                     exc.errno or errno.EIO, exc.strerror, str(dest)
