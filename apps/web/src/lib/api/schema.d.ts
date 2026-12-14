@@ -78,6 +78,74 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/models": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Models */
+    get: operations["models_api_models_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/models/install": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Install Models */
+    post: operations["install_models_api_models_install_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/models/uninstall": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Uninstall Models */
+    post: operations["uninstall_models_api_models_uninstall_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/models/unload": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Unload Models */
+    post: operations["unload_models_api_models_unload_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/page": {
     parameters: {
       query?: never;
@@ -235,6 +303,11 @@ export interface components {
       /** Name */
       name: string;
     };
+    /** CoreStatus */
+    CoreStatus: {
+      /** Memory Mb */
+      memory_mb: number | null;
+    };
     /**
      * Empty
      * @description The JSON body of a write route that takes no parameters.
@@ -288,6 +361,13 @@ export interface components {
       name?: string | null;
       /** Path */
       path?: string | null;
+    };
+    /** JobCounts */
+    JobCounts: {
+      /** Queued */
+      queued: number;
+      /** Running */
+      running: number;
     };
     /**
      * JobDetail
@@ -396,6 +476,31 @@ export interface components {
       /** Jobs */
       jobs: components["schemas"]["JobInfo"][];
     };
+    /** ModelInfo */
+    ModelInfo: {
+      /** Downloaded */
+      downloaded: number;
+      /** Name */
+      name: string;
+      /** Revision */
+      revision: string;
+      /** Size */
+      size: number;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "installed" | "missing" | "downloading";
+      /** Total */
+      total: number;
+    };
+    /** ModelList */
+    ModelList: {
+      /** Disk */
+      disk: number;
+      /** Models */
+      models: components["schemas"]["ModelInfo"][];
+    };
     /** OutlineNode */
     OutlineNode: {
       /** Available */
@@ -438,6 +543,22 @@ export interface components {
       chunks: components["schemas"]["PageChunk"][];
       /** Uri */
       uri: string;
+    };
+    /** RagStatus */
+    RagStatus: {
+      /** Cause */
+      cause: string | null;
+      /** Children Mb */
+      children_mb: number | null;
+      /** Memory Mb */
+      memory_mb: number | null;
+      /** Models */
+      models: string[];
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "stopped" | "starting" | "running" | "not_answering";
     };
     /** Removed */
     Removed: {
@@ -488,11 +609,9 @@ export interface components {
     };
     /** Status */
     Status: {
-      /**
-       * Rag
-       * @enum {string}
-       */
-      rag: "ready" | "down";
+      core: components["schemas"]["CoreStatus"];
+      jobs: components["schemas"]["JobCounts"];
+      rag: components["schemas"]["RagStatus"];
       /** Version */
       version: string;
     };
@@ -530,6 +649,16 @@ export interface components {
     TitleBody: {
       /** Title */
       title: string;
+    };
+    /** Uninstalled */
+    Uninstalled: {
+      /** Freed */
+      freed: number;
+    };
+    /** Unloaded */
+    Unloaded: {
+      /** Stopped */
+      stopped: boolean;
     };
     /** ValidationError */
     ValidationError: {
@@ -661,6 +790,125 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["JobInfo"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  models_api_models_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ModelList"];
+        };
+      };
+    };
+  };
+  install_models_api_models_install_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["Empty"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ModelList"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  uninstall_models_api_models_uninstall_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["Empty"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Uninstalled"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  unload_models_api_models_unload_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["Empty"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Unloaded"];
         };
       };
       /** @description Validation Error */

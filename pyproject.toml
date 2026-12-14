@@ -104,6 +104,7 @@ containers = [
     "groundly_server.modules.jobs",
     "groundly_server.modules.indexing",
     "groundly_server.modules.retrieval",
+    "groundly_server.modules.system",
 ]
 layers = ["(adapters)", "(application)", "(ports)", "(domain)"]
 exhaustive = false
@@ -157,13 +158,26 @@ forbidden_modules = [
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
+name = "system reaches other modules only through their package API"
+type = "forbidden"
+source_modules = ["groundly_server.modules.system"]
+forbidden_modules = [
+    "groundly_server.modules.*.application",
+    "groundly_server.modules.*.ports",
+    "groundly_server.modules.*.domain",
+    "groundly_server.modules.*.adapters",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
 name = "Adapters and infrastructure are wired only by the composition root"
 type = "forbidden"
 source_modules = ["groundly_server.modules", "groundly_server.hosts"]
 forbidden_modules = [
     "groundly_server.modules.*.adapters",
     "groundly_server.infra.rag",
-    "groundly_server.infra.rag_process",
+    "groundly_server.infra.supervisor",
+    "groundly_server.infra.memory",
     "groundly_server.container",
     "groundly_server.app",
 ]

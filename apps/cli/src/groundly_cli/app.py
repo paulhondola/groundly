@@ -4,6 +4,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections import Counter
 from pathlib import Path
@@ -11,7 +12,14 @@ from typing import Annotated
 
 import typer
 from groundly_client import Client, GroundlyError, NotRunning
-from groundly_contracts.api import FileOutcome, HitExplain, JobInfo
+from groundly_contracts.api import (
+    FileOutcome,
+    HitExplain,
+    JobInfo,
+    ModelInfo,
+    ModelList,
+    RagStatus,
+)
 from groundly_contracts.runtime import home, read_start, start_path
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
@@ -57,16 +65,43 @@ def start() -> None:
     raise _fail(f"Groundly did not start within 60 s — see {log_path}")
 
 
+def _format_rag_status(rag: RagStatus) -> str:
+    if rag.state == "stopped":
+        return f"RAG    stopped   {rag.cause}" if rag.cause else "RAG    stopped"
+    if rag.state == "not_answering":
+        return "RAG    not answering — run `groundly stop`, then `groundly start`"
+    if rag.state == "starting":
+        return (
+            f"RAG    starting  {rag.memory_mb} MB"
+            if rag.memory_mb is not None
+            else "RAG    starting"
+        )
+    parts: list[str] = []
+    if rag.memory_mb is not None:
+        parts.append(f"{rag.memory_mb} MB")
+    if rag.children_mb is not None:
+        parts.append(f"worker processes {rag.children_mb} MB")
+    if rag.models:
+        parts.append(f"{', '.join(rag.models)} loaded")
+    detail = ", ".join(parts)
+    return f"RAG    running   {detail}" if detail else "RAG    running"
+
+
 @app.command()
 def status() -> None:
     """Show whether Groundly and its RAG service are running."""
     info = read_start()
+    if info is None:
+        raise _fail(str(NotRunning()))
     try:
-        s = Client().status()
+        s = Client(info.url).status()
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
-    assert info is not None
-    typer.echo(f"Groundly {s.version} at {info.url} — RAG {s.rag}")
+    typer.echo(f"Groundly {s.version} at {info.url}")
+    core_mem = f"   {s.core.memory_mb} MB" if s.core.memory_mb is not None else ""
+    typer.echo(f"Core   running{core_mem}")
+    typer.echo(_format_rag_status(s.rag))
+    typer.echo(f"Jobs   {s.jobs.running} running, {s.jobs.queued} queued")
 
 
 @app.command()
@@ -303,6 +338,145 @@ def remove(
 def mcp() -> None:
     """Serve Groundly's MCP tools on stdio, relayed to the running server."""
     os.execv(sys.executable, [sys.executable, "-m", "groundly_mcp"])
+
+
+models_app = typer.Typer(help="Inspect and manage local models.")
+app.add_typer(models_app, name="models")
+
+
+def _format_bytes(size: int) -> str:
+    if size >= 1_000_000_000:
+        return f"{size / 1_000_000_000:.1f} GB"
+    if size >= 1_000_000:
+        return f"{size / 1_000_000:.1f} MB"
+    if size >= 1_000:
+        return f"{size / 1_000:.1f} KB"
+    return f"{size} B"
+
+
+def _format_model_line(m: ModelInfo, name_width: int) -> str:
+    head = f"{m.name:<{name_width}}  {m.revision[:12]:<12}"
+    if m.state == "installed":
+        return f"{head}  {'installed':<11}  {_format_bytes(m.size)}"
+    if m.state == "downloading":
+        pct = int(m.downloaded * 100 // m.total) if m.total > 0 else 0
+        return f"{head}  {'downloading':<11}  {pct}% of {_format_bytes(m.total)}"
+    return f"{head}  {m.state}"
+
+
+def _format_model_lines(listing: ModelList) -> list[str]:
+    width = max((len(m.name) for m in listing.models), default=0)
+    return [_format_model_line(m, width) for m in listing.models]
+
+
+@models_app.callback(invoke_without_command=True)
+def models(ctx: typer.Context) -> None:
+    """Show each model's revision, state and size on disk."""
+    if ctx.invoked_subcommand is not None:
+        return
+    try:
+        listing = Client().models()
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    for line in _format_model_lines(listing):
+        typer.echo(line)
+
+
+@models_app.command("install")
+def install_models() -> None:
+    """Download and verify every model Groundly needs."""
+    try:
+        client = Client()
+        initial = client.models()
+    except KeyboardInterrupt:
+        raise typer.Exit(130) from None
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    if all(m.state == "installed" for m in initial.models):
+        typer.echo("all models are installed")
+        return
+
+    width = max((len(m.name) for m in initial.models), default=0)
+    last: dict[str, tuple[str, int]] = {
+        m.name: (m.state, -1) for m in initial.models if m.state != "downloading"
+    }
+    done = threading.Event()
+    error: list[BaseException] = []
+    base_url = getattr(client, "base_url", None)
+
+    def _run() -> None:
+        try:
+            Client(base_url).install_models()
+        except BaseException as exc:  # noqa: BLE001
+            error.append(exc)
+        finally:
+            done.set()
+
+    threading.Thread(target=_run, daemon=True).start()
+    try:
+        while True:
+            finished = done.wait(POLL_SECONDS)
+            if finished and error:
+                exc = error[0]
+                if isinstance(exc, GroundlyError):
+                    raise _fail(str(exc)) from exc
+                raise exc
+            current = client.models()
+            for m in current.models:
+                pct = int(m.downloaded * 100 // m.total) if m.total > 0 else 0
+                key = (m.state, pct // 10 if m.state == "downloading" else -1)
+                if last.get(m.name) != key:
+                    last[m.name] = key
+                    typer.echo(_format_model_line(m, width))
+            if finished:
+                break
+    except KeyboardInterrupt:
+        typer.echo("still downloading — see `groundly models`")
+        raise typer.Exit(130) from None
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+
+
+@models_app.command("uninstall")
+def uninstall_models(
+    yes: Annotated[bool, typer.Option("-y", "--yes", help="Do not ask first")] = False,
+) -> None:
+    """Delete everything under models/ to free disk space."""
+    client = Client()
+    try:
+        listing = client.models()
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    if all(m.state == "missing" for m in listing.models) and listing.disk == 0:
+        typer.echo("no models are installed")
+        return
+    for line in _format_model_lines(listing):
+        typer.echo(line)
+    typer.echo(f"disk  {_format_bytes(listing.disk)}")
+    if not yes:
+        typer.confirm(
+            f"Delete {_format_bytes(listing.disk)} under models/? "
+            "The next index or search will download the models again.",
+            abort=True,
+        )
+    try:
+        result = client.uninstall_models()
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(
+        f"deleted {_format_bytes(result.freed)} — "
+        "the next index or search downloads the models again"
+    )
+
+
+@models_app.command("unload")
+def unload_models() -> None:
+    """Stop the RAG service and free its model memory when idle."""
+    try:
+        result = Client().unload_models()
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo("RAG stopped — its memory is free" if result.stopped else "RAG is not running")
 
 
 def main() -> None:

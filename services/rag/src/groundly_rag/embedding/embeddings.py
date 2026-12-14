@@ -13,14 +13,16 @@ import time
 import weakref
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from pathlib import Path
-from typing import Any, Literal, overload
+from typing import TYPE_CHECKING, Any, Literal, overload
 
 import numpy as np
+from groundly_telemetry import traced
 
-from groundly_rag.embedding.convert import ensure_converted
 from groundly_rag.embedding.mlx_xlmr import MlxBgeM3, mlx_available
-from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
+from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL
+
+if TYPE_CHECKING:
+    from groundly_rag.models.store import ModelStore
 
 # Silence transformers' advisory warnings. The env var, not logging.setLevel: transformers
 # resets its logger level on first (lazy) import, while the env var is read per call.
@@ -30,7 +32,7 @@ SparseWeights = dict[int, float]
 
 
 class ModelDownloadError(Exception):
-    """snapshot_download failed fetching bge-m3 (network/HF error); callers map this
+    """Loading or initializing a model failed; callers map this
     to a named cause, never a raw traceback."""
 
 
@@ -193,66 +195,12 @@ def _extract_batch_outputs(
     )
 
 
-def cached_snapshot(model: str = EMBEDDING_MODEL, revision: str = HF_REVISION) -> Path | None:
-    """Return the local snapshot dir if `model`'s weights are already cached, else None.
-
-    Defaults to bge-m3; rerank.py passes the reranker's own (model, revision) pin to
-    reuse this same cache-check logic."""
-    from huggingface_hub import snapshot_download
-
-    try:
-        # a snapshot can exist with only tokenizer files (the extraction
-        # worker caches those) — "cached" means the weights are present
-        local = snapshot_download(model, revision=revision, local_files_only=True)
-    except Exception:  # noqa: BLE001 - any hub failure means "not cached"
-        return None
-    if not any(
-        (Path(local) / name).exists() for name in ("model.safetensors", "pytorch_model.bin")
-    ):
-        return None
-    return Path(local)
-
-
-def ensure_downloaded(
-    model: str = EMBEDDING_MODEL, revision: str = HF_REVISION, force: bool = False
-) -> Path:
-    """Ensure `model`'s weights are present in the local HF cache; return the snapshot dir.
-
-    force=True skips the cache-hit fast path and always re-fetches — HF's own cache
-    dedupes unchanged files, so this re-verifies rather than wiping and refetching.
-    """
-    from huggingface_hub import snapshot_download
-
-    if not force:
-        cached = cached_snapshot(model, revision)
-        if cached is not None:
-            return cached
-
-    print(f"downloading {model} (one-time) …", file=sys.stderr)
-    try:
-        local = snapshot_download(model, revision=revision)
-    except Exception as exc:
-        raise ModelDownloadError(f"failed to download {model}: {exc}") from exc
-    return Path(local)
-
-
-def remove_cached(model: str = EMBEDDING_MODEL) -> None:
-    """Delete `model` from the local Hugging Face cache."""
-    import shutil
-
-    from huggingface_hub import scan_cache_dir
-
-    for repo in scan_cache_dir().repos:
-        if repo.repo_id == model:
-            shutil.rmtree(repo.repo_path, ignore_errors=True)
-
-
-IDLE_UNLOAD_SECONDS = 600  # an unused model gives its memory back after this long
-
 # One lock for every LazyModel, so device cleanup never overlaps a load or the start of a
 # use of any model. Reentrant: a finalized `encode_stream` generator ends its use under it.
 _lock = threading.RLock()
 _active = 0  # uses in progress across every LazyModel
+# threading.Event.wait overflows C time types on huge 64-bit TOML ints; treat >10y as disabled.
+_MAX_TIMER_SECONDS = 365 * 86400 * 10  # 315_360_000
 
 
 def _expire(ref: "weakref.ref[LazyModel]") -> None:
@@ -269,19 +217,31 @@ class LazyModel:
     GBs of weights between study sessions. Subclasses implement `_build()` and reach the
     model only through `with self._use() as model:`."""
 
-    idle_seconds: float = IDLE_UNLOAD_SECONDS
+    model_name: str | None = None
 
-    def __init__(self) -> None:
+    def __init__(self, idle_seconds: float = 600) -> None:
+        self.idle_seconds = idle_seconds
         self._model = None
+        self._engine: str | None = None
         self._users = 0
         self._last_end = 0.0
         self._timer: threading.Timer | None = None
+
+    def _engine_name(self) -> str | None:
+        return None
+
+    @property
+    def loaded(self) -> bool:
+        """Whether weights are currently resident, read without locking."""
+        return self._model is not None
 
     def _build(self):
         raise NotImplementedError
 
     def _arm(self, delay: float) -> None:
         """Start the one idle timer; the caller holds `_lock`."""
+        if not (0 < delay <= _MAX_TIMER_SECONDS):
+            return
         self._timer = threading.Timer(delay, _expire, (weakref.ref(self),))
         self._timer.daemon = True  # never keeps a one-shot CLI process alive
         self._timer.start()
@@ -294,7 +254,10 @@ class LazyModel:
         global _active
         with _lock:
             if self._model is None:
-                self._model = self._build()
+                engine = self._engine_name()
+                with traced("model load", model=self.model_name, engine=engine):
+                    self._model = self._build()
+                self._engine = engine
             self._users += 1
             _active += 1
             model = self._model
@@ -305,7 +268,8 @@ class LazyModel:
                 self._users -= 1
                 _active -= 1
                 self._last_end = time.monotonic()
-                if self._timer is None:  # one timer per model, not one thread per use
+                if 0 < self.idle_seconds <= _MAX_TIMER_SECONDS and self._timer is None:
+                    # One timer per model, not one thread per use; 0 or huge values never arm a timer.
                     self._arm(self.idle_seconds)
 
     def _expire(self) -> None:
@@ -314,7 +278,7 @@ class LazyModel:
             if self._timer is not threading.current_thread():
                 return  # a stale timer: the current one decides
             self._timer = None
-            if self._model is None:
+            if self._model is None or not (0 < self.idle_seconds <= _MAX_TIMER_SECONDS):
                 return
             if self._users:
                 self._arm(self.idle_seconds)
@@ -330,21 +294,23 @@ class LazyModel:
         with _lock:
             if self._model is None or self._users:
                 return  # in use: the end of that use re-arms the timer
-            self._model = None
-            if _active:
-                return  # another model is mid-use; its own unload empties the cache
-            gc.collect()
-            torch = sys.modules.get("torch")  # imported only when a model runs on torch
-            if torch is not None:
-                # the caching allocators keep freed blocks until asked; this is what
-                # actually shrinks the process
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
-                if torch.backends.mps.is_available():
-                    torch.mps.empty_cache()
-            mlx_core = sys.modules.get("mlx.core")
-            if mlx_core is not None:
-                mlx_core.clear_cache()
+            with traced("model unload", model=self.model_name, engine=self._engine):
+                self._model = None
+                self._engine = None
+                if _active:
+                    return  # another model is mid-use; its own unload empties the cache
+                gc.collect()
+                torch = sys.modules.get("torch")  # imported only when a model runs on torch
+                if torch is not None:
+                    # the caching allocators keep freed blocks until asked; this is what
+                    # actually shrinks the process
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()
+                    if torch.backends.mps.is_available():
+                        torch.mps.empty_cache()
+                mlx_core = sys.modules.get("mlx.core")
+                if mlx_core is not None:
+                    mlx_core.clear_cache()
 
 
 # Inputs per forward pass: texts when embedding, query-passage pairs when reranking. A batch is
@@ -356,11 +322,20 @@ FORWARD_BATCH = 1
 
 
 class BgeM3Embedder(LazyModel):
+    model_name = "bge-m3"
+
+    def __init__(self, models: "ModelStore", idle_seconds: float = 600) -> None:
+        super().__init__(idle_seconds)
+        self._models = models
+
+    def _engine_name(self) -> str:
+        return "mlx" if mlx_available() else "torch"
+
     def _build(self):
-        local = ensure_downloaded()
+        local = self._models.path("bge-m3")
         try:
             if mlx_available():
-                return MlxBgeM3(ensure_converted(local), local / "tokenizer.json")
+                return MlxBgeM3(local, local / "tokenizer.json")
             from FlagEmbedding import BGEM3FlagModel
 
             return BGEM3FlagModel(str(local), use_fp16=True)
@@ -404,18 +379,3 @@ class BgeM3Embedder(LazyModel):
                         validate_dense_row(vec, expected_dim=EMBEDDING_DIM, as_numpy=True),
                         validate_sparse_map(weights, allow_str_keys=True),
                     )
-
-
-_shared: BgeM3Embedder | None = None
-_shared_lock = threading.Lock()
-
-
-def shared_embedder() -> BgeM3Embedder:
-    """Process-wide singleton, so one resident bge-m3 serves every production call site
-    (retrieval, re-embedding) instead of each loading a GB-scale copy. Tests
-    inject stubs via `embedder=`."""
-    global _shared
-    with _shared_lock:
-        if _shared is None:
-            _shared = BgeM3Embedder()
-        return _shared

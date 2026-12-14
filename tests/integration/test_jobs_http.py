@@ -11,6 +11,7 @@ from groundly_server.app import build_app
 from groundly_server.settings import Settings
 
 from tests.conftest import running, wait_job
+from tests.worker import FixedWorker
 
 PAGE = {"Origin": "http://127.0.0.1:8765"}
 
@@ -37,17 +38,21 @@ class GatedRag(httpx.AsyncBaseTransport):
 
 
 @pytest.fixture
-async def gated(tmp_path):
+async def gated(tmp_path, cached_models):
     gate = asyncio.Event()
     rag_app = create_rag(
-        token="t", home=tmp_path / "home", embedder=HashEmbedder(), reranker=OverlapReranker()
+        models=cached_models,
+        token="t",
+        home=tmp_path / "home",
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
     )
     rag_client = httpx.AsyncClient(
         transport=GatedRag(rag_app, gate),
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    app = build_app(Settings(home=tmp_path / "home", port=8765), rag_client)
+    app = build_app(Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client))
     async with (
         running(app),
         httpx.AsyncClient(

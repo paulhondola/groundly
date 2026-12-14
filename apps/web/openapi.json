@@ -21,6 +21,27 @@
         "title": "BrokenSubject",
         "type": "object"
       },
+      "CoreStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Mb"
+          }
+        },
+        "required": [
+          "memory_mb"
+        ],
+        "title": "CoreStatus",
+        "type": "object"
+      },
       "Empty": {
         "additionalProperties": false,
         "description": "The JSON body of a write route that takes no parameters.",
@@ -177,6 +198,25 @@
           }
         },
         "title": "IndexBody",
+        "type": "object"
+      },
+      "JobCounts": {
+        "additionalProperties": false,
+        "properties": {
+          "queued": {
+            "title": "Queued",
+            "type": "integer"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "running",
+          "queued"
+        ],
+        "title": "JobCounts",
         "type": "object"
       },
       "JobDetail": {
@@ -497,6 +537,72 @@
         "title": "JobList",
         "type": "object"
       },
+      "ModelInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "downloaded": {
+            "title": "Downloaded",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "installed",
+              "missing",
+              "downloading"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "revision",
+          "state",
+          "size",
+          "downloaded",
+          "total"
+        ],
+        "title": "ModelInfo",
+        "type": "object"
+      },
+      "ModelList": {
+        "additionalProperties": false,
+        "properties": {
+          "disk": {
+            "title": "Disk",
+            "type": "integer"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelInfo"
+            },
+            "title": "Models",
+            "type": "array"
+          }
+        },
+        "required": [
+          "models",
+          "disk"
+        ],
+        "title": "ModelList",
+        "type": "object"
+      },
       "OutlineNode": {
         "additionalProperties": false,
         "properties": {
@@ -629,6 +735,71 @@
           "chunks"
         ],
         "title": "PageResult",
+        "type": "object"
+      },
+      "RagStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "cause": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause"
+          },
+          "children_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Children Mb"
+          },
+          "memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Mb"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "stopped",
+              "starting",
+              "running",
+              "not_answering"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "cause",
+          "memory_mb",
+          "children_mb",
+          "models"
+        ],
+        "title": "RagStatus",
         "type": "object"
       },
       "Removed": {
@@ -777,13 +948,14 @@
       "Status": {
         "additionalProperties": false,
         "properties": {
+          "core": {
+            "$ref": "#/components/schemas/CoreStatus"
+          },
+          "jobs": {
+            "$ref": "#/components/schemas/JobCounts"
+          },
           "rag": {
-            "enum": [
-              "ready",
-              "down"
-            ],
-            "title": "Rag",
-            "type": "string"
+            "$ref": "#/components/schemas/RagStatus"
           },
           "version": {
             "title": "Version",
@@ -792,7 +964,9 @@
         },
         "required": [
           "version",
-          "rag"
+          "core",
+          "rag",
+          "jobs"
         ],
         "title": "Status",
         "type": "object"
@@ -910,6 +1084,34 @@
           "title"
         ],
         "title": "TitleBody",
+        "type": "object"
+      },
+      "Uninstalled": {
+        "additionalProperties": false,
+        "properties": {
+          "freed": {
+            "title": "Freed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "freed"
+        ],
+        "title": "Uninstalled",
+        "type": "object"
+      },
+      "Unloaded": {
+        "additionalProperties": false,
+        "properties": {
+          "stopped": {
+            "title": "Stopped",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "stopped"
+        ],
+        "title": "Unloaded",
         "type": "object"
       },
       "ValidationError": {
@@ -1115,6 +1317,138 @@
           }
         },
         "summary": "Retry"
+      }
+    },
+    "/api/models": {
+      "get": {
+        "operationId": "models_api_models_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Models"
+      }
+    },
+    "/api/models/install": {
+      "post": {
+        "operationId": "install_models_api_models_install_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Install Models"
+      }
+    },
+    "/api/models/uninstall": {
+      "post": {
+        "operationId": "uninstall_models_api_models_uninstall_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Uninstalled"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Uninstall Models"
+      }
+    },
+    "/api/models/unload": {
+      "post": {
+        "operationId": "unload_models_api_models_unload_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Unloaded"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unload Models"
       }
     },
     "/api/page": {

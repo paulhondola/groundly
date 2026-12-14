@@ -1,4 +1,6 @@
 import asyncio
+import json
+import sqlite3
 import sys
 import time
 from dataclasses import dataclass
@@ -26,6 +28,7 @@ from groundly_server.modules.jobs.application import JobRunner
 from groundly_server.modules.subjects import Manifest, SubjectNotFound
 from groundly_server.modules.subjects.adapters import FileRegistry
 from groundly_server.modules.subjects.application import SubjectCatalog
+from groundly_telemetry import setup_tracing, shutdown_tracing
 from mediary import Mediator
 
 from tests.server.fakes import InMemoryJobStore, InMemorySubjectStore
@@ -506,3 +509,52 @@ async def test_a_job_that_cannot_be_read_at_start_stays_queued_and_runs_later(mo
     assert (await finished(store, first.id)).state == "succeeded"
     assert failures == [first.id]
     await runner.shutdown()
+
+
+async def test_running_and_queued_reflect_queue_activity():
+    gate = asyncio.Event()
+    runner, store, executor = await make(blocked(gate), done())
+    assert runner.running() is None
+    assert runner.queued() == 0
+
+    first = await runner.enqueue_index("os", None)
+    await executor.next_call()
+    second = await runner.enqueue_index("db", None)
+    assert runner.running() == (first.id, "os")
+    assert runner.queued() == 1
+
+    gate.set()
+    assert (await finished(store, second.id)).state == "succeeded"
+    assert runner.running() is None
+    assert runner.queued() == 0
+    await runner.shutdown()
+
+
+async def test_shutdown_propagating_cancelled_error_clears_current_and_marks_span_interrupted(
+    tmp_path,
+):
+    db = tmp_path / "traces.db"
+    setup_tracing("groundly-server", db)
+    try:
+
+        async def cancelling_step(_call: Call) -> IndexRun:
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+        runner, store, executor = await make(cancelling_step)
+        job = await runner.enqueue_index("os", None)
+        await executor.next_call()
+        assert runner._current is not None
+
+        await runner.shutdown()
+        assert runner._current is None
+        assert runner.running() is None
+        got = await store.get(job.id)
+        assert got is not None and (got.state, got.reason) == ("interrupted", SERVER_STOPPED)
+    finally:
+        shutdown_tracing()
+
+    with sqlite3.connect(db) as conn:
+        rows = conn.execute("select name, attributes from spans where name = 'job'").fetchall()
+    assert len(rows) == 1
+    assert json.loads(rows[0][1])["groundly.outcome"] == "interrupted"

@@ -69,7 +69,7 @@ Keep correctness-critical changes explicit in handlers. In-process Mediary notif
 
 ## 4. Jobs, cancellation, and resource lifecycle
 
-Core owns scheduling and persistent job history in `jobs.db`. Specialized executors share a lifecycle without sharing an implementation. Phase 2 starts with one FIFO index queue across subjects, one running index job globally, and at most one waiting index job per subject. Repeat submissions can merge sources into the waiting job. Later queues can share one permit for memory-heavy work. Workers emit per-item outcomes and stop cooperatively. Clients can read durable state when reconnecting.
+Core owns scheduling and persistent job history in `jobs.db`. Specialized executors share a lifecycle without sharing an implementation. Phase 2 starts with one FIFO index queue across subjects, one running index job globally, and at most one waiting index job per subject. Repeat submissions can merge sources into the waiting job. The [Phase 4 design](../superpowers/specs/2026-12-13-v2-phase-4-services-on-demand-design.md) keeps model installation out of the queue: it is a request that can be run again. Workers emit per-item outcomes and stop cooperatively. Clients can read durable state when reconnecting.
 
 ```mermaid
 stateDiagram-v2
@@ -89,7 +89,7 @@ stateDiagram-v2
 
 A job can succeed with individual file failures if it reached the end. Cancellation preserves committed work. In Phase 2, the RAG service finishes the current file when asked to cancel, and Core records each outcome as it arrives. If Core exits between worker commit and Core's record, the next scan can replace that file's chunks idempotently. Startup marks unfinished jobs interrupted. An explicit retry creates a new job linked to the prior attempt and scans the sources again. Job history remains independent of diagnostic trace retention.
 
-Initial supervision proves process spawn, health, private authentication, and shutdown. Idle exit, restart after a crash, and manual unload are Phase 4. Heavy resources load lazily. The proposed idle defaults are 15 minutes for the RAG service, 10 for embeddings, and 5 for reranking. OCR resources release after the indexing job. Unload releases memory while retaining downloaded weights.
+Initial supervision proves process spawn, health, private authentication, and shutdown. Idle exit, restart after a crash, and manual unload are Phase 4. Heavy resources load lazily. The configurable Phase 4 idle defaults are 15 minutes for the RAG service, 10 for embeddings, and 5 for reranking. OCR resources release after the indexing job. Unload releases memory while retaining downloaded weights. Core reads the global settings on startup. RAG owns the models in Groundly's private folder, where a model counts as installed only when its folder is complete. Installing them prepares indexing and search for offline use. First use fetches what is missing, in a separate process that is the only one to use the network.
 
 ## 5. Sources, storage, and evidence
 

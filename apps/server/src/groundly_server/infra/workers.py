@@ -1,11 +1,40 @@
 """Shared worker error types, pure exceptions reachable by modules and hosts."""
 
+from pathlib import Path
+
+_DEFAULT_UNAVAILABLE = (
+    "the RAG service isn't answering — run `groundly stop`, then `groundly start`"
+)
+
 
 class RagUnavailable(RuntimeError):
-    def __init__(self) -> None:
-        super().__init__(
-            "the RAG service isn't answering — run `groundly stop`, then `groundly start`"
-        )
+    def __init__(self, message: str = _DEFAULT_UNAVAILABLE) -> None:
+        super().__init__(message)
+
+
+class RagCrashed(RagUnavailable):
+    """The RAG service stopped unexpectedly while running."""
+
+    def __init__(self, cause: str) -> None:
+        super().__init__(f"the RAG service stopped unexpectedly ({cause}) — try again")
+        self.cause = cause
+
+
+class RagStartFailed(RagUnavailable):
+    """The RAG service failed to start and report ready."""
+
+    def __init__(self, cause: str, log_path: Path) -> None:
+        super().__init__(f"the RAG service did not start ({cause}) — see {log_path}")
+        self.cause = cause
+        self.log_path = log_path
+
+
+class WorkerBusy(RuntimeError):
+    """The worker refused to unload because work is still running."""
+
+    def __init__(self, work: list[str]) -> None:
+        super().__init__(f"RAG is working ({', '.join(work)}) — try again when it has finished")
+        self.work = list(work)
 
 
 class RagFailed(RuntimeError):

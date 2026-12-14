@@ -8,29 +8,32 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import groundly_rag.embedding.convert as convert_mod
 import groundly_rag.reranker as reranker_mod
-import httpx
 import numpy as np
 import pytest
-from groundly_rag.app import create_app
-from groundly_rag.embedder import HashEmbedder
-from groundly_rag.embedding.convert import (
-    ensure_reranker_converted,
-    main_reranker,
-    reranker_converted_dir,
-)
+from groundly_rag.embedding.convert import main_reranker
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
-from groundly_rag.extraction.extract import ChunkData
-from groundly_rag.index_store import IndexStore
+from groundly_rag.models.catalog import catalog
+from groundly_rag.models.store import ModelMissing, ModelStore
 from groundly_rag.pins import RERANKER_HF_REVISION, RERANKER_MODEL
-from groundly_rag.reranker import BgeReranker, OverlapReranker, shared_reranker, validate_scores
+from groundly_rag.reranker import BgeReranker, OverlapReranker, validate_scores
 from safetensors import safe_open
 from safetensors.numpy import save_file
 
 
+def _dummy_store() -> ModelStore:
+    return ModelStore(Path("/unused"), {}, [])
+
+
+def _installed_store(root: Path, *, mlx: bool) -> tuple[ModelStore, Path]:
+    specs = catalog(mlx=mlx)
+    folder = root / "bge-reranker-v2-m3" / specs["bge-reranker-v2-m3"].folder
+    folder.mkdir(parents=True, exist_ok=True)
+    return ModelStore(root, specs, []), folder
+
+
 def test_bge_reranker_exposes_compute_score():
-    assert callable(BgeReranker().compute_score)
+    assert callable(BgeReranker(_dummy_store()).compute_score)
 
 
 def test_bge_reranker_does_not_load_model_on_construction(monkeypatch):
@@ -42,7 +45,7 @@ def test_bge_reranker_does_not_load_model_on_construction(monkeypatch):
         return real_import(name, *a, **k)
 
     monkeypatch.setattr(builtins, "__import__", must_not_import)
-    BgeReranker()  # must not raise
+    BgeReranker(_dummy_store())  # must not raise
 
 
 def test_importing_reranker_loads_no_framework():
@@ -63,8 +66,10 @@ def test_reranker_pin_is_a_hex_revision():
     int(RERANKER_HF_REVISION, 16)  # valid hex sha
 
 
-def test_bge_reranker_load_wraps_construction_failure_in_model_download_error(monkeypatch):
-    monkeypatch.setattr(reranker_mod, "ensure_downloaded", lambda *a, **k: Path("/fake"))
+def test_bge_reranker_load_wraps_construction_failure_in_model_download_error(
+    monkeypatch, tmp_path
+):
+    store, _ = _installed_store(tmp_path, mlx=False)
     monkeypatch.setattr(reranker_mod, "mlx_available", lambda: False)
 
     real_import = builtins.__import__
@@ -76,90 +81,45 @@ def test_bge_reranker_load_wraps_construction_failure_in_model_download_error(mo
 
     monkeypatch.setattr(builtins, "__import__", fail_flagembedding_import)
 
-    with pytest.raises(ModelDownloadError) as exc_info, BgeReranker()._use():
+    with pytest.raises(ModelDownloadError) as exc_info, BgeReranker(store)._use():
         pass
     assert RERANKER_MODEL in str(exc_info.value)
 
 
-def test_build_uses_mlx_when_available(monkeypatch):
-    monkeypatch.setattr(reranker_mod, "ensure_downloaded", lambda *a, **k: Path("/fake"))
+def test_build_uses_mlx_when_available(monkeypatch, tmp_path):
+    store, model_dir = _installed_store(tmp_path, mlx=True)
     monkeypatch.setattr(reranker_mod, "mlx_available", lambda: True)
-    monkeypatch.setattr(
-        reranker_mod, "ensure_reranker_converted", lambda *a, **k: Path("/conv-rer")
-    )
     monkeypatch.setattr(reranker_mod, "MlxReranker", lambda *a, **k: ("mlx-model", a))
-    with BgeReranker()._use() as model:
-        assert model == ("mlx-model", (Path("/conv-rer"), Path("/fake/tokenizer.json")))
+    with BgeReranker(store)._use() as model:
+        assert model == ("mlx-model", (model_dir, model_dir / "tokenizer.json"))
 
 
-def test_build_wraps_reranker_conversion_failure_in_model_download_error(monkeypatch):
-    monkeypatch.setattr(reranker_mod, "ensure_downloaded", lambda *a, **k: Path("/fake"))
+def test_build_wraps_an_mlx_load_failure_in_model_download_error(monkeypatch, tmp_path):
+    store, _ = _installed_store(tmp_path, mlx=True)
     monkeypatch.setattr(reranker_mod, "mlx_available", lambda: True)
 
     def fail(*a, **k):
-        raise ModelDownloadError("converting bge-reranker-v2-m3 weights failed: boom")
+        raise RuntimeError("boom")
 
-    monkeypatch.setattr(reranker_mod, "ensure_reranker_converted", fail)
-    with pytest.raises(ModelDownloadError, match="boom"), BgeReranker()._use():
+    monkeypatch.setattr(reranker_mod, "MlxReranker", fail)
+    with pytest.raises(ModelDownloadError, match="boom"), BgeReranker(store)._use():
         pass
 
 
-async def test_shared_reranker_is_a_process_singleton_used_by_app_default(tmp_path, monkeypatch):
-    """One resident cross-encoder for every reranked search, resolved lazily on first use."""
-    monkeypatch.setattr(reranker_mod, "_shared", None)
-    builds = 0
+def test_bge_reranker_raises_model_missing_when_not_installed(tmp_path):
+    store = ModelStore(tmp_path, catalog(mlx=False), [])
+    with (
+        pytest.raises(ModelMissing, match="bge-reranker-v2-m3 is not installed"),
+        BgeReranker(store)._use(),
+    ):
+        pass
 
-    class _StubShared:
-        def __init__(self) -> None:
-            nonlocal builds
-            builds += 1
-            self.calls = 0
 
-        def compute_score(self, pairs):
-            self.calls += 1
-            return [1.0 for _ in pairs]
-
-    monkeypatch.setattr(reranker_mod, "BgeReranker", _StubShared)
-
-    assert shared_reranker() is shared_reranker()
-    assert builds == 1
-
-    monkeypatch.setattr(reranker_mod, "_shared", None)
-    builds = 0
-    emb = HashEmbedder()
-    store = IndexStore(tmp_path / "subjects/demo/representations/default/index.db")
-    store.replace_file(
-        "lec",
-        "L/01.pdf",
-        "a" * 64,
-        [ChunkData(text="deadlock circular wait", heading_path="1", page=1, token_count=3)],
-        emb.encode(["deadlock circular wait"]),
-    )
-    store.close()
-
-    app = create_app(token="t", home=tmp_path, embedder=emb)
-    assert builds == 0  # app creation does not resolve shared_reranker()
-
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app),
-        base_url="http://rag",
-        headers={"Authorization": "Bearer t"},
-    ) as client:
-        no_rerank = await client.post(
-            "/search", json={"subject": "demo", "query": "deadlock", "rerank": False}
-        )
-        assert no_rerank.status_code == 200
-        assert builds == 0  # rerank=False never resolves shared_reranker()
-
-        reranked = await client.post("/search", json={"subject": "demo", "query": "deadlock"})
-        assert reranked.status_code == 200
-        assert builds == 1
-        assert reranker_mod._shared.calls == 1
-
-        again = await client.post("/search", json={"subject": "demo", "query": "deadlock"})
-        assert again.status_code == 200
-        assert builds == 1
-        assert reranker_mod._shared.calls == 2
+def test_bge_reranker_respects_idle_seconds_and_reports_loaded():
+    rer = BgeReranker(_dummy_store(), idle_seconds=12)
+    assert rer.idle_seconds == 12
+    assert rer.loaded is False
+    assert BgeReranker(_dummy_store()).idle_seconds == 300
 
 
 class _FakeScorer:
@@ -171,20 +131,17 @@ class _FakeScorer:
 
 
 def _reranker_with_backend(fn) -> BgeReranker:
-    rer = BgeReranker()
+    rer = BgeReranker(_dummy_store())
     rer._model = _FakeScorer(fn)
     return rer
 
 
-def test_compute_score_handles_empty_pairs_without_loading(monkeypatch):
-    monkeypatch.setattr(
-        reranker_mod,
-        "ensure_downloaded",
-        lambda *a, **k: (_ for _ in ()).throw(
-            AssertionError("must not load model for empty pairs")
-        ),
-    )
-    assert BgeReranker().compute_score([]) == []
+def test_compute_score_handles_empty_pairs_without_loading():
+    class _ForbiddenStore(ModelStore):
+        def path(self, name: str) -> Path:
+            raise AssertionError(f"must not load {name} for empty pairs")
+
+    assert BgeReranker(_ForbiddenStore(Path("/unused"), {}, [])).compute_score([]) == []
 
 
 def test_compute_score_accepts_scalar_for_single_pair_and_preserves_order():
@@ -249,33 +206,6 @@ def test_compute_score_serializes_concurrent_calls_and_isolates_outputs():
     assert results == [[float(i), float(i + 1)] for i in range(1, 5)]
 
 
-async def test_explicit_reranker_injection_does_not_populate_shared_singleton(
-    tmp_path, monkeypatch
-):
-    monkeypatch.setattr(reranker_mod, "_shared", None)
-    custom = _reranker_with_backend(lambda pairs: [1.0] * len(pairs))
-    emb = HashEmbedder()
-    store = IndexStore(tmp_path / "subjects/demo/representations/default/index.db")
-    store.replace_file(
-        "lec",
-        "L/01.pdf",
-        "a" * 64,
-        [ChunkData(text="deadlock circular wait", heading_path="1", page=1, token_count=3)],
-        emb.encode(["deadlock circular wait"]),
-    )
-    store.close()
-
-    app = create_app(token="t", home=tmp_path, embedder=emb, reranker=custom)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app),
-        base_url="http://rag",
-        headers={"Authorization": "Bearer t"},
-    ) as client:
-        r = await client.post("/search", json={"subject": "demo", "query": "deadlock"})
-        assert r.status_code == 200
-    assert reranker_mod._shared is None
-
-
 def test_validate_scores_and_compute_score_reject_complex_values():
     for scalar in (1 + 2j, np.complex64(1 + 2j), np.array(1 + 2j, dtype=np.complex64)):
         with pytest.raises(ModelOutputError):
@@ -300,30 +230,6 @@ def test_validate_scores_and_compute_score_reject_complex_values():
         validate_scores(np.zeros((0,), dtype=np.complex64), 0)
 
 
-def test_shared_reranker_synchronizes_concurrent_cold_start(monkeypatch):
-    monkeypatch.setattr(reranker_mod, "_shared", None)
-    builds = 0
-
-    def slow_build():
-        nonlocal builds
-        time.sleep(0.02)
-        builds += 1
-        return object()
-
-    monkeypatch.setattr(reranker_mod, "BgeReranker", slow_build)
-    barrier = threading.Barrier(4)
-
-    def get_shared():
-        barrier.wait(timeout=2.0)
-        return shared_reranker()
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(lambda _: get_shared(), range(4)))
-
-    assert builds == 1
-    assert len({id(obj) for obj in results}) == 1
-
-
 def test_overlap_reranker_scores_lowercase_word_fraction():
     rer = OverlapReranker()
     assert rer.compute_score([]) == []
@@ -338,12 +244,7 @@ def test_overlap_reranker_scores_lowercase_word_fraction():
     assert scores == pytest.approx([1.0, 0.0, 0.5, 0.0])
 
 
-def test_reranker_converted_dir_and_main_reranker_convert_f16(tmp_path, monkeypatch):
-    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path / "home"))
-    assert reranker_converted_dir() == (
-        tmp_path / "home" / "models" / f"bge-reranker-v2-m3-{RERANKER_HF_REVISION}"
-    )
-
+def test_main_reranker_converts_f16_without_position_ids(tmp_path):
     snap = tmp_path / "snap"
     out = tmp_path / "out"
     snap.mkdir()
@@ -364,26 +265,3 @@ def test_reranker_converted_dir_and_main_reranker_convert_f16(tmp_path, monkeypa
         arr = f.get_tensor("roberta.embeddings.word_embeddings.weight")
         assert arr.dtype == np.float16
         assert np.allclose(arr, np.array([[1.0, -2.0]], dtype=np.float16))
-
-
-def test_ensure_reranker_converted_invokes_reranker_child(tmp_path, monkeypatch):
-    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path / "home"))
-    snap = tmp_path / "snap"
-    snap.mkdir()
-    seen = []
-
-    def fake_run(cmd, **_kwargs):
-        seen.append(cmd)
-        Path(cmd[-1]).joinpath("model.safetensors").write_bytes(b"ok")
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-
-    monkeypatch.setattr(convert_mod.subprocess, "run", fake_run)
-    dest = ensure_reranker_converted(snap)
-    assert dest == reranker_converted_dir()
-    assert (dest / "model.safetensors").read_bytes() == b"ok"
-    assert seen and seen[0][1:5] == [
-        "-m",
-        "groundly_rag.embedding.convert",
-        "--reranker",
-        str(snap),
-    ]

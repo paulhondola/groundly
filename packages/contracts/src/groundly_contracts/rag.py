@@ -146,3 +146,19 @@ class RagIndexedResponse(_Strict):
 class RagDropResponse(_Strict):
     subject: str
     removed: bool
+
+
+class WorkerHealth(_Strict):
+    """Every worker's /health reply."""
+
+    working: list[str]
+    loaded: list[str]
+
+
+class RagInstallRequest(_Strict):
+    purpose: Literal["all", "index"]
+
+
+class RagUninstallResponse(_Strict):
+    freed: int
+    working: list[str]

@@ -118,9 +118,50 @@ class PageResult(_Strict):
     chunks: list[PageChunk]
 
 
+class CoreStatus(_Strict):
+    memory_mb: int | None
+
+
+class RagStatus(_Strict):
+    state: Literal["stopped", "starting", "running", "not_answering"]
+    cause: Annotated[str, Field(max_length=200)] | None
+    memory_mb: int | None
+    children_mb: int | None
+    models: list[str]
+
+
+class JobCounts(_Strict):
+    running: int
+    queued: int
+
+
 class Status(_Strict):
     version: str
-    rag: Literal["ready", "down"]
+    core: CoreStatus
+    rag: RagStatus
+    jobs: JobCounts
+
+
+class Unloaded(_Strict):
+    stopped: bool
+
+
+class ModelInfo(_Strict):
+    name: str
+    revision: str
+    state: Literal["installed", "missing", "downloading"]
+    size: int
+    downloaded: int
+    total: int
+
+
+class ModelList(_Strict):
+    models: list[ModelInfo]
+    disk: int
+
+
+class Uninstalled(_Strict):
+    freed: int
 
 
 class SourceInfo(_Strict):

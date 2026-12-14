@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import hashlib
 import os
 import re
@@ -86,6 +87,9 @@ class FakeRag:
 
     async def cancel(self, operation):
         self.cancelled.append(operation)
+
+    async def prepare(self):
+        return None
 
     async def health(self):
         return True
@@ -846,3 +850,112 @@ async def test_search_drops_unknown_file_together_with_its_explain_entry(tmp_pat
     assert rag.search_requests[1].explain is False
     assert rag.search_requests[1].rerank is False
     assert plain.explain is None
+
+
+async def test_models_are_fetched_once_before_any_file_and_only_when_needed(tmp_path):
+    events: list[str] = []
+
+    class PrepareRag(FakeRag):
+        async def prepare(self) -> None:
+            events.append("prepare")
+
+        async def index(self, request, accepted=None):
+            events.append("index")
+            async for item in super().index(request, accepted):
+                yield item
+
+    rag = PrepareRag()
+    corpus = _two_files(tmp_path)
+    w = World(tmp_path, rag)
+    await w.link_and_index("os", corpus)
+    assert events == ["prepare", "index"]
+
+    events.clear()
+    again = await w.index("os")
+    assert _statuses(again) == {"a.md": "unchanged", "b.md": "unchanged"}
+    assert events == []
+
+
+async def test_a_failed_fetch_fails_the_run_before_any_file(tmp_path):
+    class FailingPrepareRag(FakeRag):
+        async def prepare(self) -> None:
+            raise RagFailed("could not install bge-m3: no network")
+
+    rag = FailingPrepareRag()
+    w = World(tmp_path, rag)
+    with pytest.raises(RagFailed, match="could not install bge-m3: no network"):
+        await w.link_and_index("os", _two_files(tmp_path))
+    assert rag.requests == []
+    assert w.store.rows.get("os", {}) == {}
+
+
+async def test_cancelling_during_the_fetch_stops_with_no_outcomes(tmp_path):
+    class SlowPrepareRag(FakeRag):
+        def __init__(self) -> None:
+            super().__init__()
+            self.entered = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def prepare(self) -> None:
+            self.entered.set()
+            await self.release.wait()
+
+    rag = SlowPrepareRag()
+    w = World(tmp_path, rag)
+    await w.link("os", _two_files(tmp_path))
+    cancel = asyncio.Event()
+    task = asyncio.create_task(_run(w, "os", cancel=cancel))
+    try:
+        await asyncio.wait_for(rag.entered.wait(), timeout=2.0)
+        cancel.set()
+        run = await asyncio.wait_for(task, timeout=2.0)
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    assert run.stopped_on_cancel is True
+    assert run.result.files == []
+    assert rag.requests == []
+    assert w.store.rows.get("os", {}) == {}
+
+
+async def test_external_cancel_during_prepare_cancels_child_task_and_retrieves_exception(tmp_path):
+    loop = asyncio.get_running_loop()
+    unhandled: list[dict[str, object]] = []
+    prev_handler = loop.get_exception_handler()
+
+    def _capture(cur_loop: asyncio.AbstractEventLoop, context: dict[str, object]) -> None:
+        unhandled.append(context)
+        if prev_handler is not None:
+            prev_handler(cur_loop, context)
+
+    class FailingCancelledPrepareRag(FakeRag):
+        def __init__(self) -> None:
+            super().__init__()
+            self.entered = asyncio.Event()
+            self.cleaned_up = asyncio.Event()
+
+        async def prepare(self) -> None:
+            self.entered.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                self.cleaned_up.set()
+                raise RuntimeError("prepare cleanup boom")
+
+    rag = FailingCancelledPrepareRag()
+    w = World(tmp_path, rag)
+    await w.link("os", _two_files(tmp_path))
+    loop.set_exception_handler(_capture)
+    try:
+        task = asyncio.create_task(_run(w, "os", cancel=asyncio.Event()))
+        await asyncio.wait_for(rag.entered.wait(), timeout=2.0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert rag.cleaned_up.is_set()
+        gc.collect()
+        await asyncio.sleep(0)
+        assert unhandled == []
+    finally:
+        loop.set_exception_handler(prev_handler)

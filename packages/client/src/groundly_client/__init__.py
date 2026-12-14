@@ -10,6 +10,7 @@ from groundly_contracts.api import (
     JobDetail,
     JobInfo,
     JobList,
+    ModelList,
     PageResult,
     Removed,
     SearchResult,
@@ -18,6 +19,8 @@ from groundly_contracts.api import (
     SubjectList,
     SubjectOutline,
     TitleBody,
+    Uninstalled,
+    Unloaded,
 )
 from groundly_contracts.runtime import NOT_RUNNING, read_start
 from pydantic import BaseModel, ValidationError
@@ -46,6 +49,7 @@ class Client:
         if base_url is None:
             info = read_start()
             base_url = info.url if info is not None else None
+        self.base_url = base_url
         # Core is on loopback: a proxy from the environment must never see its traffic.
         self._http = (
             httpx.Client(base_url=base_url, transport=transport, trust_env=False)
@@ -125,6 +129,20 @@ class Client:
 
     def status(self) -> Status:
         return self._call(Status, "GET", "/api/status")
+
+    def models(self) -> ModelList:
+        return self._call(ModelList, "GET", "/api/models")
+
+    def install_models(self) -> ModelList:
+        return self._call(
+            ModelList, "POST", "/api/models/install", json=Empty().model_dump(), timeout=None
+        )
+
+    def uninstall_models(self) -> Uninstalled:
+        return self._call(Uninstalled, "POST", "/api/models/uninstall", json=Empty().model_dump())
+
+    def unload_models(self) -> Unloaded:
+        return self._call(Unloaded, "POST", "/api/models/unload", json=Empty().model_dump())
 
     def subjects(self) -> SubjectList:
         return self._call(SubjectList, "GET", "/api/subjects")

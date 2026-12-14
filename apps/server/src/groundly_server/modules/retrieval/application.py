@@ -1,4 +1,4 @@
-"""Search a subject's evidence, and report service status."""
+"""Search a subject's evidence."""
 
 import logging
 from dataclasses import dataclass
@@ -9,10 +9,8 @@ from groundly_contracts.api import (
     PageResult,
     SearchHit,
     SearchResult,
-    Status,
 )
 from groundly_contracts.rag import RagPageRequest, RagSearchRequest
-from groundly_contracts.runtime import VERSION
 from mediary.cqrs import Query, query
 
 from groundly_server.infra.workers import RagFailed
@@ -25,20 +23,6 @@ from groundly_server.modules.retrieval.ports import (
 from groundly_server.modules.subjects import SubjectName, SubjectNotFound
 
 log = logging.getLogger(__name__)
-
-
-@query
-@dataclass(frozen=True)
-class GetStatus(Query[Status]):
-    pass
-
-
-class GetStatusHandler:
-    def __init__(self, rag: RagSearcher) -> None:
-        self._rag = rag
-
-    async def handle(self, _query: GetStatus) -> Status:
-        return Status(version=VERSION, rag="ready" if await self._rag.health() else "down")
 
 
 @query

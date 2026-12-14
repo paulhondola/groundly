@@ -8,6 +8,7 @@ block-diagonal mask keeps each input's attention to itself. Importable without M
 import functools
 import json
 import math
+import os
 import struct
 import threading
 from pathlib import Path
@@ -36,7 +37,7 @@ _FORWARD_LOCK = threading.Lock()
 
 
 @functools.cache
-def mlx_available() -> bool:
+def _metal_available() -> bool:
     try:
         import mlx.core as mx
 
@@ -44,6 +45,19 @@ def mlx_available() -> bool:
     except Exception:  # noqa: BLE001 - any import or Metal failure means "use torch"
         return False
     return True
+
+
+class _MlxProbe:
+    def __call__(self) -> bool:
+        if os.environ.get("GROUNDLY_RAG_ENGINE") == "torch":
+            return False
+        return _metal_available()
+
+    def cache_clear(self) -> None:
+        _metal_available.cache_clear()
+
+
+mlx_available = _MlxProbe()
 
 
 def pack_groups(lens: list[int], budget: int = PACK_TOKENS) -> list[list[int]]:

@@ -9,7 +9,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from groundly_contracts.api import FileOutcome
+from groundly_telemetry import traced
 from mediary.cqrs import Command, Query, command, query
+from opentelemetry import trace
 
 from groundly_server.infra.workers import RagFailed, RagUnavailable
 from groundly_server.modules.indexing import UnknownSource
@@ -57,6 +59,14 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _record_enqueue(job_id: int, retry_of: int | None) -> None:
+    span = trace.get_current_span()
+    if span.is_recording():
+        span.set_attribute("groundly.job_id", job_id)
+        if retry_of is not None:
+            span.set_attribute("groundly.retry_of", retry_of)
+
+
 class JobRunner:
     """Every queue mutation runs under one lock, so a request can never merge into a job the
     worker is taking. The runner is the only writer of jobs.db, which lets it keep the queued
@@ -71,6 +81,7 @@ class JobRunner:
         self._lock = asyncio.Lock()
         self._queue: asyncio.Queue[int] = asyncio.Queue()
         self._queued: dict[str, int] = {}  # subject -> its queued job's id
+        self._links: dict[int, trace.SpanContext] = {}  # queued job id -> request span
         self._current: Job | None = None
         self._cancel = asyncio.Event()
         self._stopped = False
@@ -107,12 +118,17 @@ class JobRunner:
             job = await self._get(queued_id)
             job.sources = merge_sources(job.sources, sources)
             await self._store.save(job)
+            _record_enqueue(queued_id, retry_of)
             return job
         job = await self._store.add(
             Job("index", subject, sources, created_at=self._now(), retry_of=retry_of)
         )
         assert job.id is not None
         self._queued[subject] = job.id
+        _record_enqueue(job.id, retry_of)
+        ctx = trace.get_current_span().get_span_context()
+        if ctx.is_valid:
+            self._links[job.id] = ctx
         self._queue.put_nowait(job.id)
         return job
 
@@ -130,6 +146,7 @@ class JobRunner:
             if job.state != before:
                 if before == "queued":
                     self._queued.pop(job.subject, None)
+                    self._links.pop(job_id, None)
                 await self._store.save(job)
             if stop:
                 self._cancel.set()
@@ -160,12 +177,28 @@ class JobRunner:
         queued_id = self._queued.get(subject)
         return None if queued_id is None else (queued_id, "queued")
 
+    def running(self) -> tuple[int, str] | None:
+        """The running or cancelling job as (id, subject), or None."""
+        current = self._current
+        if (
+            current is not None
+            and current.id is not None
+            and current.state in ("running", "cancelling")
+        ):
+            return current.id, current.subject
+        return None
+
+    def queued(self) -> int:
+        """Number of queued jobs waiting to run."""
+        return len(self._queued)
+
     async def shutdown(self, reason: str = SERVER_STOPPED) -> None:
         """Records every unfinished job interrupted, then stops the worker without waiting for
         the file in flight; files committed so far stay."""
         try:
             async with self._lock:
                 self._stopped = True
+                self._links.clear()
                 now = self._now()
                 for job in await self._store.unfinished():
                     job.interrupt(now, reason)
@@ -204,6 +237,7 @@ class JobRunner:
                 asyncio.get_running_loop().call_later(_START_RETRY_SECONDS, self._requeue, job_id)
                 return
             if self._stopped or job is None or job.state != "queued":
+                self._links.pop(job_id, None)
                 return  # cancelled while it waited
             # The job becomes the current one before it leaves the queue, so active() sees it
             # as queued or running throughout, the save included.
@@ -224,34 +258,52 @@ class JobRunner:
                 raise
             if self._queued.get(job.subject) == job_id:
                 del self._queued[job.subject]
+            link = self._links.pop(job_id, None)
 
         async def record(outcome: FileOutcome) -> None:
             await self._store.add_item(job_id, outcome, self._now())
 
-        error: str | None = None
-        stopped = False
-        unavailable: list[str] = []
-        try:
-            run = await self._executor.run(job.subject, job.sources, record, self._cancel)
-            stopped = run.stopped_on_cancel
-            unavailable = run.result.unavailable_sources
-        except _NAMED_FAILURES as exc:
-            error = str(exc)
-        except Exception as exc:
-            log.exception("job %s failed unexpectedly", job_id)
-            error = f"unexpected error: {exc}"
-
-        async with self._lock:
+        links = (link,) if link is not None else ()
+        with traced(
+            "job",
+            links=links,
+            root=True,
+            job_id=job.id,
+            subject=job.subject,
+            retry_of=job.retry_of,
+        ) as span:
+            error: str | None = None
+            stopped = False
+            unavailable: list[str] = []
             try:
-                if self._stopped:
-                    return  # shutdown already recorded it interrupted
-                if error is None:
-                    job.finish(
-                        self._now(), stopped_on_cancel=stopped, unavailable_sources=unavailable
-                    )
-                else:
-                    job.fail(self._now(), error)
-                await self._store.save(job)
+                try:
+                    run = await self._executor.run(job.subject, job.sources, record, self._cancel)
+                    stopped = run.stopped_on_cancel
+                    unavailable = run.result.unavailable_sources
+                except _NAMED_FAILURES as exc:
+                    error = str(exc)
+                except asyncio.CancelledError:
+                    if self._stopped:
+                        span.set_attribute("groundly.outcome", "interrupted")
+                    raise
+                except Exception as exc:
+                    log.exception("job %s failed unexpectedly", job_id)
+                    error = f"unexpected error: {exc}"
+
+                async with self._lock:
+                    if self._stopped:
+                        span.set_attribute("groundly.outcome", "interrupted")
+                        return  # shutdown already recorded it interrupted
+                    if error is None:
+                        job.finish(
+                            self._now(),
+                            stopped_on_cancel=stopped,
+                            unavailable_sources=unavailable,
+                        )
+                    else:
+                        job.fail(self._now(), error)
+                    await self._store.save(job)
+                    span.set_attribute("groundly.outcome", job.state)
             finally:
                 self._current = None
 

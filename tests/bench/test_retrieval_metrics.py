@@ -2,7 +2,13 @@ from pathlib import Path
 
 import pytest
 
-from bench.retrieval.run import metrics, parse_ps_tree_rss_mb, validate_corpus
+from bench.retrieval.run import (
+    MemorySampler,
+    metrics,
+    parse_ps_tree_footprint_mb,
+    parse_ps_tree_rss_mb,
+    validate_corpus,
+)
 
 
 def test_metrics_exact_hit() -> None:
@@ -93,3 +99,27 @@ def test_parse_ps_tree_rss_mb_sums_descendants_only() -> None:
     ps_output = "  100     1  1024\n  200   100  2048\n  300   200  4096\n  400     1 99999\n"
     assert parse_ps_tree_rss_mb(ps_output, 100) == pytest.approx(7.0)
     assert parse_ps_tree_rss_mb(ps_output, 999) is None
+
+
+def test_parse_ps_tree_footprint_mb_sums_tree_and_ignores_exited_or_unrelated() -> None:
+    ps_output = "  100     1  1024\n  200   100  2048\n  300   200  4096\n  400     1 99999\n"
+    footprints = {100: 120.5, 200: 800.25, 300: None, 400: 5000.0}
+    assert parse_ps_tree_footprint_mb(ps_output, 100, footprints.get) == pytest.approx(920.75)
+    assert parse_ps_tree_footprint_mb(ps_output, 999, footprints.get) is None
+    assert parse_ps_tree_footprint_mb(ps_output, 100, lambda _pid: None) is None
+
+
+def test_memory_sampler_keeps_peak_rss_and_footprint() -> None:
+    samples = iter(
+        [
+            (100.0, 200.0),
+            (450.0, 950.5),
+            (300.0, 700.0),
+            (None, None),
+        ]
+    )
+    sampler = MemorySampler(100, sample_fn=lambda _pid: next(samples))
+    for _ in range(4):
+        sampler.sample_once()
+    assert sampler.peak_rss_mb == pytest.approx(450.0)
+    assert sampler.peak_footprint_mb == pytest.approx(950.5)

@@ -42,7 +42,7 @@ def test_a_host_importing_a_handler_breaks_the_contract(tmp_path):
     assert "Hosts reach only the mediator and contracts" in r.stdout
 
 
-@pytest.mark.parametrize("module", ["subjects", "retrieval", "indexing", "jobs"])
+@pytest.mark.parametrize("module", ["subjects", "retrieval", "indexing", "jobs", "system"])
 def test_a_module_cannot_reach_another_modules_internals(tmp_path, module):
     shutil.copytree(ROOT / "apps/server/src/groundly_server", tmp_path / "groundly_server")
     other = "jobs" if module == "subjects" else "subjects"

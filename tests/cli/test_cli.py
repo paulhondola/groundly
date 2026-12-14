@@ -22,6 +22,7 @@ from groundly_contracts.api import (
     SourceInfo,
     SubjectInfo,
     SubjectList,
+    Unloaded,
 )
 from groundly_contracts.runtime import NOT_RUNNING, start_path
 from groundly_rag.app import create_app as create_rag
@@ -33,6 +34,7 @@ from typer.testing import CliRunner
 
 from tests.cli.conftest import free_port
 from tests.conftest import running
+from tests.worker import FixedWorker
 
 
 def test_every_verb_names_the_missing_server(tmp_path, monkeypatch):
@@ -48,6 +50,10 @@ def test_every_verb_names_the_missing_server(tmp_path, monkeypatch):
         ["jobs"],
         ["jobs", "cancel", "1"],
         ["jobs", "retry", "1"],
+        ["models"],
+        ["models", "install"],
+        ["models", "uninstall", "-y"],
+        ["models", "unload"],
     ):
         r = CliRunner().invoke(app, argv)
         assert r.exit_code == 1 and NOT_RUNNING in r.output, argv
@@ -91,6 +97,9 @@ class FakeClient:
     calls: ClassVar[list] = []
     script: ClassVar[list] = []
 
+    def __init__(self, base_url: str | None = None) -> None:
+        self.base_url = base_url
+
     def index(self, subject, path=None, name=None):
         self.calls.append(("index", subject, path, name))
         return _job(linked="corpus" if path is not None else None)
@@ -115,6 +124,13 @@ class FakeClient:
     def retry_job(self, job_id):
         self.calls.append(("retry", job_id))
         return _job(9, retry_of=job_id)
+
+    def unload_models(self):
+        self.calls.append(("unload_models",))
+        step = self.script.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        return step
 
 
 @pytest.fixture
@@ -211,25 +227,31 @@ class LoopTransport(httpx.BaseTransport):
 
 
 @pytest.fixture
-def inprocess(tmp_path, monkeypatch):
+def inprocess(tmp_path, monkeypatch, cached_models):
     """The CLI's client against an in-process Core (stub embedder) whose lifespan and job worker
     run on a loop of their own."""
     loop = asyncio.new_event_loop()
     thread = threading.Thread(target=loop.run_forever, daemon=True)
     thread.start()
     rag_app = create_rag(
-        token="t", home=tmp_path / "home", embedder=HashEmbedder(), reranker=OverlapReranker()
+        models=cached_models,
+        token="t",
+        home=tmp_path / "home",
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
     )
     rag_client = httpx.AsyncClient(
         transport=httpx.ASGITransport(rag_app),
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    core = build_app(Settings(home=tmp_path / "home", port=8765), rag_client)
+    core = build_app(Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client))
     lifespan = running(core)
     asyncio.run_coroutine_threadsafe(lifespan.__aenter__(), loop).result()
     transport = LoopTransport(core, loop)
-    monkeypatch.setattr(cli, "Client", lambda: Client("http://127.0.0.1:8765", transport))
+    monkeypatch.setattr(
+        cli, "Client", lambda base_url=None: Client("http://127.0.0.1:8765", transport)
+    )
     monkeypatch.setattr(cli, "POLL_SECONDS", 0.05)
     try:
         yield tmp_path
@@ -468,3 +490,485 @@ def test_start_twice_reports_the_running_server(tmp_path, monkeypatch):
         r = CliRunner().invoke(app, ["stop"])
     assert r.exit_code == 0, r.output
     assert not start_path().exists()
+
+
+def test_models_unload_prints_what_happened_or_the_refusal(fake):
+    fake.script += [
+        Unloaded(stopped=True),
+        Unloaded(stopped=False),
+        cli.GroundlyError("RAG is working (job 7 is indexing os) — try again when it has finished"),
+    ]
+    r1 = CliRunner().invoke(app, ["models", "unload"])
+    assert r1.exit_code == 0 and r1.output.splitlines() == ["RAG stopped — its memory is free"]
+
+    r2 = CliRunner().invoke(app, ["models", "unload"])
+    assert r2.exit_code == 0 and r2.output.splitlines() == ["RAG is not running"]
+
+    r3 = CliRunner().invoke(app, ["models", "unload"])
+    assert r3.exit_code == 1
+    assert "RAG is working (job 7 is indexing os)" in r3.output
+
+
+def test_models_prints_one_line_per_model(fake, monkeypatch):
+    from groundly_contracts.api import ModelInfo, ModelList
+
+    listing = ModelList(
+        models=[
+            ModelInfo(
+                name="bge-m3",
+                revision="5617a9f61b02762f332c7712b83e1f6e20420000",
+                state="installed",
+                size=1_200_000_000,
+                downloaded=2_300_000_000,
+                total=2_300_000_000,
+            ),
+            ModelInfo(
+                name="bge-reranker-v2-m3",
+                revision="953dc6f6f85a1234567890abcdef",
+                state="downloading",
+                size=0,
+                downloaded=943_000_000,
+                total=2_300_000_000,
+            ),
+            ModelInfo(
+                name="docling",
+                revision="8f39ad3c0b4c-fc0f2d45e221-5617a9f61b02",
+                state="missing",
+                size=0,
+                downloaded=0,
+                total=384_428_176,
+            ),
+        ],
+        disk=1_200_000_000,
+    )
+    monkeypatch.setattr(fake, "models", lambda self: listing, raising=False)
+    r = CliRunner().invoke(app, ["models"])
+    assert r.exit_code == 0, r.output
+    assert r.output.splitlines() == [
+        "bge-m3              5617a9f61b02  installed    1.2 GB",
+        "bge-reranker-v2-m3  953dc6f6f85a  downloading  41% of 2.3 GB",
+        "docling             8f39ad3c0b4c  missing",
+    ]
+
+
+def test_uninstall_asks_and_minus_y_does_not(fake, monkeypatch):
+    from groundly_contracts.api import ModelInfo, ModelList, Uninstalled
+
+    installed = ModelList(
+        models=[
+            ModelInfo(
+                name="bge-m3",
+                revision="5617a9f61b02",
+                state="installed",
+                size=1_200_000_000,
+                downloaded=2_300_000_000,
+                total=2_300_000_000,
+            ),
+            ModelInfo(
+                name="bge-reranker-v2-m3",
+                revision="953dc6f6f85a",
+                state="installed",
+                size=1_200_000_000,
+                downloaded=2_300_000_000,
+                total=2_300_000_000,
+            ),
+            ModelInfo(
+                name="docling",
+                revision="8f39ad3c0b4c",
+                state="installed",
+                size=400_000_000,
+                downloaded=400_000_000,
+                total=400_000_000,
+            ),
+        ],
+        disk=2_800_000_000,
+    )
+    monkeypatch.setattr(fake, "models", lambda self: installed, raising=False)
+
+    def _uninstall(self):
+        self.calls.append(("uninstall_models",))
+        return Uninstalled(freed=2_800_000_000)
+
+    monkeypatch.setattr(fake, "uninstall_models", _uninstall, raising=False)
+
+    declined = CliRunner().invoke(app, ["models", "uninstall"], input="n\n")
+    assert declined.exit_code == 1
+    assert "2.8 GB" in declined.output
+    assert "[y/N]" in declined.output
+    assert fake.calls == []
+
+    accepted = CliRunner().invoke(app, ["models", "uninstall"], input="y\n")
+    assert accepted.exit_code == 0, accepted.output
+    assert fake.calls == [("uninstall_models",)]
+    assert accepted.output.splitlines()[-1] == (
+        "deleted 2.8 GB — the next index or search downloads the models again"
+    )
+
+    fake.calls.clear()
+    forced = CliRunner().invoke(app, ["models", "uninstall", "-y"])
+    assert forced.exit_code == 0, forced.output
+    assert "[y/N]" not in forced.output
+    assert fake.calls == [("uninstall_models",)]
+    assert forced.output.splitlines()[-1] == (
+        "deleted 2.8 GB — the next index or search downloads the models again"
+    )
+
+    empty = ModelList(
+        models=[
+            ModelInfo(
+                name="bge-m3",
+                revision="5617a9f61b02",
+                state="missing",
+                size=0,
+                downloaded=0,
+                total=2_300_000_000,
+            )
+        ],
+        disk=0,
+    )
+    monkeypatch.setattr(fake, "models", lambda self: empty, raising=False)
+    fake.calls.clear()
+    nothing = CliRunner().invoke(app, ["models", "uninstall"])
+    assert nothing.exit_code == 0, nothing.output
+    assert nothing.output.splitlines() == ["no models are installed"]
+    assert fake.calls == []
+
+
+def test_models_install_prints_progress_handles_noop_ctrl_c_and_errors(fake, monkeypatch):
+    from groundly_contracts.api import ModelInfo, ModelList
+
+    def _m(state, downloaded=0, size=0):
+        return ModelList(
+            models=[
+                ModelInfo(
+                    name="bge-m3",
+                    revision="5617a9f61b02",
+                    state=state,
+                    size=size,
+                    downloaded=downloaded,
+                    total=1_000_000_000,
+                )
+            ],
+            disk=size,
+        )
+
+    # 1. Nothing missing -> exits 0 without calling install_models
+    monkeypatch.setattr(
+        fake,
+        "models",
+        lambda self: _m("installed", downloaded=1_000_000_000, size=1_200_000_000),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        fake,
+        "install_models",
+        lambda self: (_ for _ in ()).throw(AssertionError("should not install")),
+        raising=False,
+    )
+    noop = CliRunner().invoke(app, ["models", "install"])
+    assert noop.exit_code == 0 and noop.output.splitlines() == ["all models are installed"]
+
+    # 2. Polls progress every 10% and state changes
+    steps = [
+        _m("missing"),
+        _m("downloading", downloaded=50_000_000),  # 5% -> prints 5%
+        _m("downloading", downloaded=80_000_000),  # 8% -> same 0..9% bucket, suppressed
+        _m("downloading", downloaded=150_000_000),  # 15% -> new 10% bucket, prints
+        _m("installed", downloaded=1_000_000_000, size=1_200_000_000),
+    ]
+    release = threading.Event()
+
+    def _next_step(self):
+        val = steps.pop(0) if len(steps) > 1 else steps[0]
+        if len(steps) == 1:
+            release.set()
+        return val
+
+    def _slow_install(self):
+        release.wait(2)
+        return steps[-1]
+
+    monkeypatch.setattr(fake, "models", _next_step, raising=False)
+    monkeypatch.setattr(fake, "install_models", _slow_install, raising=False)
+    prog = CliRunner().invoke(app, ["models", "install"])
+    assert prog.exit_code == 0, prog.output
+    assert prog.output.splitlines() == [
+        "bge-m3  5617a9f61b02  downloading  5% of 1.0 GB",
+        "bge-m3  5617a9f61b02  downloading  15% of 1.0 GB",
+        "bge-m3  5617a9f61b02  installed    1.2 GB",
+    ]
+
+    # 3. Ctrl-C during polling -> exit 130
+    ctrl_steps = [_m("missing"), KeyboardInterrupt()]
+
+    def _ctrl_models(self):
+        item = ctrl_steps.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+    hold_ctrl = threading.Event()
+    monkeypatch.setattr(fake, "models", _ctrl_models, raising=False)
+    monkeypatch.setattr(fake, "install_models", lambda self: hold_ctrl.wait(1), raising=False)
+    interrupted = CliRunner().invoke(app, ["models", "install"])
+    hold_ctrl.set()
+    assert interrupted.exit_code == 130
+    assert interrupted.output.splitlines() == ["still downloading — see `groundly models`"]
+
+    # 4. Install failure -> prints error and exits 1
+    monkeypatch.setattr(fake, "models", lambda self: _m("missing"), raising=False)
+    monkeypatch.setattr(
+        fake,
+        "install_models",
+        lambda self: (_ for _ in ()).throw(
+            cli.GroundlyError("could not install bge-m3: no network")
+        ),
+        raising=False,
+    )
+    failed = CliRunner().invoke(app, ["models", "install"])
+    assert failed.exit_code == 1
+    assert "could not install bge-m3: no network" in failed.output
+
+
+def test_status_formats_every_rag_state_and_job_counts(fake, monkeypatch):
+    from groundly_contracts.api import CoreStatus, JobCounts, RagStatus, Status
+    from groundly_contracts.runtime import StartInfo
+
+    monkeypatch.setattr(cli, "read_start", lambda: StartInfo(1, 8765, "2.0.0"))
+    monkeypatch.setattr(fake, "status", lambda self: self.script.pop(0), raising=False)
+    fake.script += [
+        Status(
+            version="2.0.0",
+            core=CoreStatus(memory_mb=124),
+            rag=RagStatus(state="stopped", cause=None, memory_mb=None, children_mb=None, models=[]),
+            jobs=JobCounts(running=0, queued=0),
+        ),
+        Status(
+            version="2.0.0",
+            core=CoreStatus(memory_mb=124),
+            rag=RagStatus(
+                state="stopped",
+                cause="idle for 15 minutes",
+                memory_mb=None,
+                children_mb=None,
+                models=[],
+            ),
+            jobs=JobCounts(running=0, queued=0),
+        ),
+        Status(
+            version="2.0.0",
+            core=CoreStatus(memory_mb=124),
+            rag=RagStatus(
+                state="running",
+                cause=None,
+                memory_mb=1180,
+                children_mb=812,
+                models=["bge-m3"],
+            ),
+            jobs=JobCounts(running=1, queued=2),
+        ),
+        Status(
+            version="2.0.0",
+            core=CoreStatus(memory_mb=124),
+            rag=RagStatus(
+                state="not_answering",
+                cause=None,
+                memory_mb=1180,
+                children_mb=None,
+                models=[],
+            ),
+            jobs=JobCounts(running=0, queued=0),
+        ),
+        Status(
+            version="2.0.0",
+            core=CoreStatus(memory_mb=None),
+            rag=RagStatus(
+                state="starting",
+                cause=None,
+                memory_mb=None,
+                children_mb=None,
+                models=[],
+            ),
+            jobs=JobCounts(running=0, queued=1),
+        ),
+    ]
+
+    r1 = CliRunner().invoke(app, ["status"])
+    assert r1.exit_code == 0, r1.output
+    assert r1.output.splitlines() == [
+        "Groundly 2.0.0 at http://127.0.0.1:8765",
+        "Core   running   124 MB",
+        "RAG    stopped",
+        "Jobs   0 running, 0 queued",
+    ]
+
+    r2 = CliRunner().invoke(app, ["status"])
+    assert r2.exit_code == 0, r2.output
+    assert r2.output.splitlines() == [
+        "Groundly 2.0.0 at http://127.0.0.1:8765",
+        "Core   running   124 MB",
+        "RAG    stopped   idle for 15 minutes",
+        "Jobs   0 running, 0 queued",
+    ]
+
+    r3 = CliRunner().invoke(app, ["status"])
+    assert r3.exit_code == 0, r3.output
+    assert r3.output.splitlines() == [
+        "Groundly 2.0.0 at http://127.0.0.1:8765",
+        "Core   running   124 MB",
+        "RAG    running   1180 MB, worker processes 812 MB, bge-m3 loaded",
+        "Jobs   1 running, 2 queued",
+    ]
+
+    r4 = CliRunner().invoke(app, ["status"])
+    assert r4.exit_code == 0, r4.output
+    assert r4.output.splitlines() == [
+        "Groundly 2.0.0 at http://127.0.0.1:8765",
+        "Core   running   124 MB",
+        "RAG    not answering — run `groundly stop`, then `groundly start`",
+        "Jobs   0 running, 0 queued",
+    ]
+
+    r5 = CliRunner().invoke(app, ["status"])
+    assert r5.exit_code == 0, r5.output
+    assert r5.output.splitlines() == [
+        "Groundly 2.0.0 at http://127.0.0.1:8765",
+        "Core   running",
+        "RAG    starting",
+        "Jobs   0 running, 1 queued",
+    ]
+
+
+def test_status_reads_start_once_and_passes_url_to_client(monkeypatch):
+    import groundly_client as client_mod
+    from groundly_contracts.runtime import StartInfo
+
+    reads = 0
+
+    def _cli_read_start() -> StartInfo:
+        nonlocal reads
+        reads += 1
+        return StartInfo(1, 8765, "2.0.0")
+
+    payload = {
+        "version": "2.0.0",
+        "core": {"memory_mb": 124},
+        "rag": {
+            "state": "stopped",
+            "cause": None,
+            "memory_mb": None,
+            "children_mb": None,
+            "models": [],
+        },
+        "jobs": {"running": 0, "queued": 0},
+    }
+    transport = httpx.MockTransport(lambda _req: httpx.Response(200, json=payload))
+    monkeypatch.setattr(cli, "read_start", _cli_read_start)
+    monkeypatch.setattr(
+        client_mod,
+        "read_start",
+        lambda: (_ for _ in ()).throw(AssertionError("Client should not re-read start.json")),
+    )
+    monkeypatch.setattr(cli, "Client", lambda base_url=None: Client(base_url, transport=transport))
+
+    r = CliRunner().invoke(app, ["status"])
+    assert r.exit_code == 0, r.output
+    assert reads == 1
+    assert r.output.splitlines()[0] == "Groundly 2.0.0 at http://127.0.0.1:8765"
+
+
+def test_models_install_reads_start_once_handles_initial_ctrl_c_and_skips_poll_after_error(
+    fake, monkeypatch
+):
+    import groundly_client as client_mod
+    from groundly_contracts.api import ModelInfo, ModelList
+    from groundly_contracts.runtime import StartInfo
+
+    # 1. Single read_start() shared across initial models() and background install_models()
+    reads = 0
+
+    def _client_read_start() -> StartInfo:
+        nonlocal reads
+        reads += 1
+        return StartInfo(1, 8765, "2.0.0")
+
+    installed_once = False
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        nonlocal installed_once
+        if request.url.path == "/api/models/install":
+            installed_once = True
+        state = "installed" if installed_once else "missing"
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {
+                        "name": "bge-m3",
+                        "revision": "5617a9f61b02",
+                        "state": state,
+                        "size": 100 if installed_once else 0,
+                        "downloaded": 100 if installed_once else 0,
+                        "total": 100,
+                    }
+                ],
+                "disk": 100 if installed_once else 0,
+            },
+        )
+
+    transport = httpx.MockTransport(_handler)
+    monkeypatch.setattr(client_mod, "read_start", _client_read_start)
+    monkeypatch.setattr(cli, "Client", lambda base_url=None: Client(base_url, transport=transport))
+    monkeypatch.setattr(cli, "POLL_SECONDS", 0.01)
+
+    ok = CliRunner().invoke(app, ["models", "install"])
+    assert ok.exit_code == 0, ok.output
+    assert reads == 1
+    assert "installed" in ok.output
+
+    # 2. Ctrl-C during initial client.models() exits cleanly with 130 (no traceback)
+    monkeypatch.setattr(cli, "Client", fake)
+    monkeypatch.setattr(
+        fake,
+        "models",
+        lambda self: (_ for _ in ()).throw(KeyboardInterrupt()),
+        raising=False,
+    )
+    ctrl = CliRunner().invoke(app, ["models", "install"])
+    assert ctrl.exit_code == 130
+    assert "Traceback" not in ctrl.output
+
+    # 3. Install failure -> no trailing client.models() poll after POST /models/install fails
+    model_calls = 0
+
+    def _count_models(self):
+        nonlocal model_calls
+        model_calls += 1
+        return ModelList(
+            models=[
+                ModelInfo(
+                    name="bge-m3",
+                    revision="5617a9f61b02",
+                    state="missing",
+                    size=0,
+                    downloaded=0,
+                    total=100,
+                )
+            ],
+            disk=0,
+        )
+
+    monkeypatch.setattr(cli, "POLL_SECONDS", 0.2)
+    monkeypatch.setattr(fake, "models", _count_models, raising=False)
+    monkeypatch.setattr(
+        fake,
+        "install_models",
+        lambda self: (_ for _ in ()).throw(
+            cli.GroundlyError("the RAG service stopped unexpectedly (exit code 7) — try again")
+        ),
+        raising=False,
+    )
+    failed = CliRunner().invoke(app, ["models", "install"])
+    assert failed.exit_code == 1
+    assert "exit code 7" in failed.output
+    assert model_calls == 1

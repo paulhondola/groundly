@@ -196,3 +196,71 @@ def test_search_sends_explain_only_when_requested():
         ("GET", "/api/subjects/demo/search", {"q": "q", "k": "3", "explain": "true"}),
         ("GET", "/api/subjects/demo/search", {"q": "q", "k": "4", "rerank": "false"}),
     ]
+
+
+def test_unload_models_calls_its_route():
+    sent = []
+
+    def answer(request):
+        body = json.loads(request.content) if request.content else None
+        sent.append((request.method, request.url.path, body))
+        return httpx.Response(200, json={"stopped": True})
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
+    assert client.unload_models().stopped is True
+    assert sent == [("POST", "/api/models/unload", {})]
+
+
+def test_model_admin_calls_use_their_routes_and_install_has_no_timeout():
+    sent = []
+    sample = {"models": [], "disk": 0}
+    replies = {
+        "/api/models": sample,
+        "/api/models/install": sample,
+        "/api/models/uninstall": {"freed": 123},
+    }
+
+    def answer(request):
+        body = json.loads(request.content) if request.content else None
+        sent.append((request.method, request.url.path, body, request.extensions["timeout"]))
+        return httpx.Response(200, json=replies[request.url.path])
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
+    assert client.models().disk == 0
+    assert client.install_models().disk == 0
+    assert client.uninstall_models().freed == 123
+    assert sent[0][:3] == ("GET", "/api/models", None)
+    assert sent[1] == (
+        "POST",
+        "/api/models/install",
+        {},
+        {"connect": None, "pool": None, "read": None, "write": None},
+    )
+    assert sent[2][:3] == ("POST", "/api/models/uninstall", {})
+
+
+def test_status_parses_full_shape():
+    payload = {
+        "version": "2.0.0",
+        "core": {"memory_mb": 124},
+        "rag": {
+            "state": "running",
+            "cause": None,
+            "memory_mb": 1180,
+            "children_mb": 812,
+            "models": ["bge-m3"],
+        },
+        "jobs": {"running": 1, "queued": 2},
+    }
+    client = Client(
+        "http://127.0.0.1:1",
+        transport=httpx.MockTransport(lambda _req: httpx.Response(200, json=payload)),
+    )
+    status = client.status()
+    assert status.version == "2.0.0"
+    assert status.core.memory_mb == 124
+    assert status.rag.state == "running"
+    assert status.rag.memory_mb == 1180
+    assert status.rag.children_mb == 812
+    assert status.rag.models == ["bge-m3"]
+    assert (status.jobs.running, status.jobs.queued) == (1, 2)

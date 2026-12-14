@@ -1,3 +1,4 @@
+import concurrent.futures
 import contextlib
 import os
 import signal
@@ -8,8 +9,9 @@ import time
 from pathlib import Path
 
 import httpx
+import psutil
 import pytest
-from groundly_client import Client
+from groundly_client import Client, GroundlyError
 from groundly_contracts import runtime
 
 pytestmark = pytest.mark.slow
@@ -38,7 +40,8 @@ def test_core_spawns_rag_writes_start_json_and_cleans_up(tmp_path, monkeypatch):
             time.sleep(0.2)
         info = runtime.read_start()
         assert info and info.port == port
-        assert httpx.get(f"{info.url}/api/status").json()["rag"] == "ready"
+        body = httpx.get(f"{info.url}/api/status").json()
+        assert body["rag"]["state"] == "stopped" and body["rag"]["cause"] is None
         second = subprocess.run(
             [sys.executable, "-m", "groundly_server"],
             env=env,
@@ -178,3 +181,161 @@ def test_kill_9_during_a_job_is_interrupted_on_the_next_start(slow_core):
     assert _indexed(first) <= unchanged, "files the first run committed are not sent again"
     assert unchanged | _indexed(second) == {f"slowpages-{n}.txt" for n in range(FILES)}
     assert not unchanged & _indexed(second)
+
+
+def _cmdline(proc: psutil.Process) -> str:
+    with contextlib.suppress(psutil.Error):
+        return " ".join(proc.cmdline())
+    return ""
+
+
+def test_killing_rag_fails_one_search_and_the_next_one_works(slow_core):
+    _groundly, course = slow_core
+    one = course.parent / "one"
+    one.mkdir()
+    (one / "note.txt").write_text("note\n")
+    job = _client().index("demo", one)
+    _until(lambda: _client().job(job.id).state == "succeeded", f"job {job.id} to succeed")
+
+    info = runtime.read_start()
+    assert info is not None
+    rag = next(p for p in psutil.Process(info.pid).children() if "groundly_rag" in _cmdline(p))
+    rag.send_signal(signal.SIGSTOP)
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(_client().search, "demo", "note")
+            time.sleep(0.3)
+            assert not future.done()
+            rag.send_signal(signal.SIGKILL)
+            with pytest.raises(GroundlyError, match="SIGKILL"):
+                future.result(timeout=15)
+    finally:
+        with contextlib.suppress(psutil.NoSuchProcess):
+            rag.send_signal(signal.SIGCONT)
+
+    result = _client().search("demo", "note")
+    assert result.hits
+
+
+def test_killing_rag_mid_index_fails_the_job_and_keeps_committed_files(slow_core):
+    groundly, course = slow_core
+    job_id = _index_until_one_file_is_committed(course)
+
+    info = runtime.read_start()
+    assert info is not None
+    rag = next(p for p in psutil.Process(info.pid).children() if "groundly_rag" in _cmdline(p))
+    extractor = next(p for p in rag.children() if "stub_worker" in _cmdline(p))
+    rag.kill()
+    try:
+        extractor.wait(timeout=5)
+    finally:
+        if extractor.is_running():
+            extractor.kill()
+
+    failed = _until(
+        lambda: j if (j := _client().job(job_id)).state == "failed" else None,
+        f"job {job_id} to fail after RAG SIGKILL",
+    )
+    assert failed.error is not None and "SIGKILL" in failed.error
+    committed = _indexed(failed)
+    assert committed
+    assert {m.name for m in _client().outline("demo").sources[0].children} >= committed
+
+    retried = groundly("jobs", "retry", str(job_id))
+    assert retried.returncode == 0, retried.stdout + retried.stderr
+    retried_job = _client().job(_client().jobs().jobs[0].id)
+    assert retried_job.state == "succeeded"
+    assert {m.name for m in _client().outline("demo").sources[0].children} == {
+        f"slowpages-{n}.txt" for n in range(FILES)
+    }
+
+
+@pytest.mark.parametrize("victim", ["core", "rag"])
+def test_killing_parent_during_extraction_leaves_no_process(slow_core, victim):
+    _groundly, course = slow_core
+    hang_dir = course.parent / "hang"
+    hang_dir.mkdir()
+    (hang_dir / "pagehang.txt").write_text("hang\n")
+    job = _client().index("demo", hang_dir)
+
+    info = runtime.read_start()
+    assert info is not None
+    core_proc = psutil.Process(info.pid)
+
+    def _rag_and_worker():
+        children = core_proc.children(recursive=True)
+        if len(children) >= 2 and any("stub_worker" in _cmdline(c) for c in children):
+            return children
+        return None
+
+    descendants = _until(_rag_and_worker, f"job {job.id} to spawn RAG and extractor")
+    rag = next(p for p in descendants if "groundly_rag" in _cmdline(p))
+    (core_proc if victim == "core" else rag).kill()
+    _gone, alive = psutil.wait_procs(descendants, timeout=12)
+    for process in alive:
+        process.kill()
+    assert alive == []
+
+
+def test_status_never_starts_rag_and_names_a_crash(slow_core):
+    _groundly, course = slow_core
+    info = runtime.read_start()
+    assert info is not None
+    core_proc = psutil.Process(info.pid)
+
+    before = _client().status()
+    assert before.rag.state == "stopped"
+    assert before.rag.cause is None
+    assert before.core.memory_mb is not None and before.core.memory_mb > 0
+    assert (before.jobs.running, before.jobs.queued) == (0, 0)
+    assert not any("groundly_rag" in _cmdline(c) for c in core_proc.children())
+
+    job_id = _index_until_one_file_is_committed(course)
+    during = _client().status()
+    assert during.rag.state == "running"
+    assert during.rag.memory_mb is not None and during.rag.memory_mb > 0
+    assert isinstance(during.rag.models, list)
+    assert during.jobs.running == 1
+
+    _until(
+        lambda: _client().job(job_id).state == "succeeded",
+        f"job {job_id} to succeed",
+    )
+    rag = next(p for p in core_proc.children() if "groundly_rag" in _cmdline(p))
+    rag.send_signal(signal.SIGKILL)
+
+    def _crashed():
+        s = _client().status()
+        return s if s.rag.state == "stopped" else None
+
+    after_crash = _until(_crashed, "status to report RAG crash", timeout=10)
+    assert after_crash.rag.cause == "SIGKILL"
+    assert after_crash.rag.memory_mb is None
+    assert after_crash.rag.models == []
+
+    # Asking status again never restarts RAG.
+    again = _client().status()
+    assert again.rag.state == "stopped"
+    assert not any("groundly_rag" in _cmdline(c) for c in core_proc.children())
+
+
+def test_status_still_answers_while_rag_is_frozen(slow_core):
+    _groundly, course = slow_core
+    one = course.parent / "one"
+    one.mkdir()
+    (one / "note.txt").write_text("note\n")
+    job = _client().index("demo", one)
+    _until(lambda: _client().job(job.id).state == "succeeded", f"job {job.id} to succeed")
+
+    info = runtime.read_start()
+    assert info is not None
+    rag = next(p for p in psutil.Process(info.pid).children() if "groundly_rag" in _cmdline(p))
+    rag.send_signal(signal.SIGSTOP)
+    try:
+        assert runtime.read_start() is not None
+        status = _client().status()
+        assert status.rag.state == "not_answering"
+        assert status.rag.models == []
+    finally:
+        with contextlib.suppress(psutil.NoSuchProcess):
+            rag.send_signal(signal.SIGCONT)

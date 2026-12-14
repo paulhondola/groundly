@@ -4,13 +4,19 @@ import subprocess
 import sys
 import time
 
-# A stand-in for Core: spawns the RAG service as Core does, prints its pid, then waits.
+# A stand-in for Core: spawns the RAG service as Core does, reads its port, prints its pid, waits.
 PARENT = """
 import os, subprocess, sys
-env = {**os.environ, "GROUNDLY_RAG_PORT": sys.argv[1], "GROUNDLY_RAG_TOKEN": "t",
-       "GROUNDLY_RAG_EMBEDDER": "hash"}
-p = subprocess.Popen([sys.executable, "-m", "groundly_rag"], env=env,
-                     stdin=subprocess.DEVNULL, start_new_session=True)
+env = {**os.environ, "GROUNDLY_RAG_TOKEN": "t", "GROUNDLY_RAG_EMBEDDER": "hash"}
+p = subprocess.Popen(
+    [sys.executable, "-m", "groundly_rag"],
+    env=env,
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    start_new_session=True,
+)
+port = int(p.stdout.readline())
+assert 1 <= port <= 65535
 print(p.pid, flush=True)
 p.wait()
 """
@@ -27,7 +33,7 @@ def _alive(pid: int) -> bool:
 def test_the_rag_service_exits_when_core_dies_uncleanly(tmp_path):
     env = {**os.environ, "GROUNDLY_HOME": str(tmp_path)}
     parent = subprocess.Popen(
-        [sys.executable, "-c", PARENT, "8793"], env=env, stdout=subprocess.PIPE, text=True
+        [sys.executable, "-c", PARENT], env=env, stdout=subprocess.PIPE, text=True
     )
     rag = int(parent.stdout.readline())
     try:

@@ -1,5 +1,5 @@
-"""`python -m groundly_server`: Core. Started by `groundly start`; spawns the RAG service,
-serves 127.0.0.1:<port>, and announces itself in start.json once it listens."""
+"""`python -m groundly_server`: Core. Started by `groundly start`; supervises the RAG service
+on demand, serves 127.0.0.1:<port>, and announces itself in start.json once it listens."""
 
 import asyncio
 import signal
@@ -8,11 +8,11 @@ import sys
 
 import uvicorn
 from groundly_contracts.runtime import read_start, remove_start, write_start
-from groundly_telemetry import setup_tracing, shutdown_tracing
+from groundly_telemetry import setup_logging, setup_tracing, shutdown_tracing
 
 from groundly_server.app import build_app
-from groundly_server.infra.rag_process import RagProcess
-from groundly_server.settings import Settings
+from groundly_server.infra.rag import rag_supervisor
+from groundly_server.settings import ConfigError, Settings
 
 
 def _answers(host: str, port: int) -> bool:
@@ -54,13 +54,17 @@ def _on_signal(_signum, _frame) -> None:
 
 async def _serve(settings: Settings, sock: socket.socket) -> None:
     global _server
-    rag = RagProcess(settings.home)
-    client = None
+    worker = rag_supervisor(settings)
     try:
-        client = await rag.start()
-        app = build_app(settings, client)
+        app = build_app(settings, worker)
         server = _server = uvicorn.Server(
-            uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=5)
+            uvicorn.Config(
+                app,
+                log_level="warning",
+                log_config=None,
+                timeout_graceful_shutdown=5,
+                proxy_headers=False,
+            )
         )
         serving = asyncio.create_task(server.serve(sockets=[sock]))
         while not server.started and not serving.done():
@@ -70,19 +74,21 @@ async def _serve(settings: Settings, sock: socket.socket) -> None:
         await serving
     finally:
         remove_start()
-        if client is not None:
-            await client.aclose()
-        await rag.stop()
+        await worker.shutdown()
 
 
 def main() -> None:
-    settings = Settings.from_env()
+    try:
+        settings = Settings.from_env()
+    except ConfigError as exc:
+        sys.exit(str(exc))
     running = read_start()
     if running is not None:
         sys.exit(f"Groundly is already running at {running.url}")
     sock = _bind(settings.port)
     if sock is None:
         sys.exit(f"port {settings.port} is in use — another program holds it")
+    setup_logging()
     setup_tracing("groundly-server", settings.home / "traces.db")
     signal.signal(signal.SIGTERM, _on_signal)
     signal.signal(signal.SIGINT, _on_signal)

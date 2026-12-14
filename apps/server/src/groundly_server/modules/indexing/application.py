@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from groundly_contracts.api import FileOutcome, IndexResult
 from groundly_contracts.rag import RagFile, RagFileOutcome, RagIndexDone, RagIndexRequest
+from mediary.cqrs import Command, command
 
 from groundly_server.infra.workers import RagFailed
 from groundly_server.modules.indexing.domain import (
@@ -295,6 +296,8 @@ class SourceIndexer:
             # nothing, and every outcome so far is already recorded.
             stopped = cancel is not None and cancel.is_set()
             if not stopped:
+                stopped = await self._prepare(cancel)
+            if not stopped:
                 stopped = await self._index(subject, sent, commit, cancel)
         result = IndexResult(
             subject=subject,
@@ -303,6 +306,33 @@ class SourceIndexer:
             unavailable_sources=[p.source for p in plans if not p.available],
         )
         return IndexRun(result, stopped)
+
+    async def _prepare(self, cancel: asyncio.Event | None) -> bool:
+        """Fetch missing indexing models before sending files; True when cancel wins the wait."""
+        if cancel is None:
+            await self._rag.prepare()
+            return False
+        prepare_task = asyncio.create_task(self._rag.prepare())
+        cancel_task = asyncio.create_task(cancel.wait())
+        consume_prepare = True
+        try:
+            done, _ = await asyncio.wait(
+                {prepare_task, cancel_task}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if prepare_task in done:
+                cancel_task.cancel()
+                await asyncio.gather(cancel_task, return_exceptions=True)
+                consume_prepare = False
+                prepare_task.result()
+                return cancel.is_set()
+            return True
+        finally:
+            for task in (prepare_task, cancel_task):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(prepare_task, cancel_task, return_exceptions=True)
+            if consume_prepare and prepare_task.done() and not prepare_task.cancelled():
+                prepare_task.exception()
 
     async def _index(
         self,
@@ -388,3 +418,23 @@ class SourceIndexer:
             await self._rag.cancel(operation)
         except Exception as exc:  # noqa: BLE001 - the run reads its stream to the end either way
             log.warning("could not ask the RAG service to stop operation %s: %s", operation, exc)
+
+
+@command
+@dataclass(frozen=True)
+class RunIndexJob(Command[IndexRun]):
+    """Internal command dispatched by the job runner so indexing executes inside Mediary."""
+
+    subject: str
+    sources: tuple[str, ...] | None
+    on_outcome: OnOutcome | None = None
+    cancel: asyncio.Event | None = None
+
+
+class RunIndexJobHandler:
+    def __init__(self, indexer: SourceIndexer) -> None:
+        self._indexer = indexer
+
+    async def handle(self, cmd: RunIndexJob) -> IndexRun:
+        sources = None if cmd.sources is None else list(cmd.sources)
+        return await self._indexer.run(cmd.subject, sources, cmd.on_outcome, cmd.cancel)

@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from groundly_contracts.rag import RagChunk, RagHit, RagHitExplain
+from groundly_telemetry import traced
 
 from groundly_rag.channels import EncodedQuery
 from groundly_rag.embedder import Embedder
@@ -30,8 +31,10 @@ def rrf(rankings: list[list[int]], k: int = RRF_K) -> list[tuple[int, float]]:
 
 def encode_query(embedder: Embedder, query: str) -> EncodedQuery:
     """Encode a query once into its dense and sparse representations."""
-    dense, sparse = embedder.encode([query])[0]
-    return EncodedQuery(text=query, dense=dense, sparse=sparse)
+    with traced("encode query") as span:
+        dense, sparse = embedder.encode([query])[0]
+        span.set_attribute("groundly.count", len(sparse))
+        return EncodedQuery(text=query, dense=dense, sparse=sparse)
 
 
 @dataclass
@@ -69,8 +72,15 @@ def search(
     # must come from one WAL snapshot. Release it before running the cross-encoder.
     with store.conn:
         store.conn.execute("BEGIN")
-        rankings = {ch.name: ch.search(store.conn, eq, CHANNEL_K) for ch in store.channels}
-        fused = rrf(list(rankings.values()))[:pool]
+        rankings: dict[str, list[int]] = {}
+        for ch in store.channels:
+            with traced(f"channel {ch.name}") as ch_span:
+                ids = ch.search(store.conn, eq, CHANNEL_K)
+                ch_span.set_attribute("groundly.count", len(ids))
+                rankings[ch.name] = ids
+        with traced("fuse") as fuse_span:
+            fused = rrf(list(rankings.values()))[:pool]
+            fuse_span.set_attribute("groundly.count", len(fused))
         resolved = store.chunks([cid for cid, _ in fused])
 
     candidates = [
@@ -79,12 +89,13 @@ def search(
         if cid in resolved
     ]
     if rerank and candidates:
-        pairs = [(query, c.chunk.text) for c in candidates]
-        scores = validate_scores(reranker.compute_score(pairs), len(pairs))
-        for candidate, score in zip(candidates, scores, strict=True):
-            candidate.rerank_score = score
-        # Stable sort keeps fused order on equal reranker scores.
-        candidates.sort(key=lambda c: c.score, reverse=True)
+        with traced("rerank", count=len(candidates)):
+            pairs = [(query, c.chunk.text) for c in candidates]
+            scores = validate_scores(reranker.compute_score(pairs), len(pairs))
+            for candidate, score in zip(candidates, scores, strict=True):
+                candidate.rerank_score = score
+            # Stable sort keeps fused order on equal reranker scores.
+            candidates.sort(key=lambda c: c.score, reverse=True)
 
     channel_ranks = (
         {name: {cid: rank for rank, cid in enumerate(ids, 1)} for name, ids in rankings.items()}

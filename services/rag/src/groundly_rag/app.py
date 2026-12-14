@@ -3,6 +3,7 @@ Reached only by Core, over loopback, with the bearer token Core generated at spa
 
 import asyncio
 import contextlib
+import contextvars
 import hashlib
 import hmac
 import os
@@ -15,6 +16,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
+from groundly_contracts.api import ModelList
 from groundly_contracts.rag import (
     RagCancelResponse,
     RagDropResponse,
@@ -24,12 +26,15 @@ from groundly_contracts.rag import (
     RagIndexedRequest,
     RagIndexedResponse,
     RagIndexRequest,
+    RagInstallRequest,
     RagPageRequest,
     RagPageResponse,
     RagSearchRequest,
     RagSearchResponse,
+    RagUninstallResponse,
+    WorkerHealth,
 )
-from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
+from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware, traced
 
 from groundly_rag import retrieval
 from groundly_rag.embedder import BgeM3, Embedder
@@ -43,7 +48,8 @@ from groundly_rag.index_store import (
     IndexTooNew,
     RepresentationMismatch,
 )
-from groundly_rag.reranker import Reranker
+from groundly_rag.models.store import ModelFetchError, ModelMissing, ModelStore, default_store
+from groundly_rag.reranker import BgeReranker, Reranker
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
@@ -117,15 +123,6 @@ def _sha256(path: Path) -> str:
         return hashlib.file_digest(fh, "sha256").hexdigest()
 
 
-class _DefaultReranker:
-    """Resolves `shared_reranker()` on first use so `create_app()` touches no model."""
-
-    def compute_score(self, pairs: list[tuple[str, str]]) -> list[float]:
-        from groundly_rag.reranker import shared_reranker
-
-        return shared_reranker().compute_score(pairs)
-
-
 def create_app(
     *,
     token: str,
@@ -133,20 +130,55 @@ def create_app(
     embedder: Embedder | None = None,
     reranker: Reranker | None = None,
     extractor_argv: list[str] | None = None,
+    embedder_idle: int = 600,
+    reranker_idle: int = 300,
+    models: ModelStore | None = None,
 ) -> FastAPI:
-    emb: Embedder = embedder or BgeM3()
-    rer: Reranker = reranker if reranker is not None else _DefaultReranker()
+    model_store = models if models is not None else default_store(home)
+    own_embedder = embedder is None
+    own_reranker = reranker is None
+    own_extractor = extractor_argv is None
+    emb: Embedder = (
+        embedder if embedder is not None else BgeM3(model_store, idle_seconds=embedder_idle)
+    )
+    rer: Reranker = (
+        reranker if reranker is not None else BgeReranker(model_store, idle_seconds=reranker_idle)
+    )
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, telemetry=FASTAPI_TELEMETRY_OFF)
+    app.state.embedder = emb
+    app.state.reranker = rer
+    app.state.models = model_store
 
     # Subjects with an /index run in progress, which a drop must not delete files under, and each
     # running operation's stop flag. Both are held until the run's worker thread has finished.
     in_flight: dict[str, int] = {}
     operations: dict[str, threading.Event] = {}
+    active_searches = 0
+    active_installs = 0
     in_flight_lock = threading.Lock()
 
+    def _working_locked() -> list[str]:
+        work = [
+            *(f"indexing {subject}" for subject, count in in_flight.items() for _ in range(count)),
+            *(["a search"] * active_searches),
+        ]
+        downloading = [f"downloading {name}" for name in model_store.fetching()]
+        if downloading:
+            work.extend(downloading)
+        elif active_installs:
+            work.append("installing models")
+        return work
+
     @app.get("/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
+    async def health() -> WorkerHealth:
+        with in_flight_lock:
+            working = _working_locked()
+        loaded = [
+            name
+            for name, model in (("bge-m3", emb), ("bge-reranker-v2-m3", rer))
+            if getattr(model, "loaded", False)
+        ]
+        return WorkerHealth(working=working, loaded=loaded)
 
     def _release(req: RagIndexRequest) -> None:
         with in_flight_lock:
@@ -160,17 +192,18 @@ def create_app(
         store: IndexStore,
         stop: threading.Event,
         emit: Callable[[RagFileOutcome | RagIndexDone | None], None],
+        docling: Path | None,
     ) -> None:
         """Index the files in order, emitting each outcome after its commit, then the done line.
         `stop` is checked before each file, so a cancel never interrupts a file mid-commit."""
         try:
             cancelled = False
-            with SubprocessExtractor(argv=extractor_argv) as extractor:
-                for f in req.files:
+            with SubprocessExtractor(argv=extractor_argv, docling=docling) as extractor:
+                for ordinal, f in enumerate(req.files, 1):
                     if stop.is_set():
                         cancelled = True
                         break
-                    emit(_index_one(f, extractor, store))
+                    emit(_index_one(f, extractor, store, ordinal))
             emit(RagIndexDone(done=True, cancelled=cancelled))
         finally:
             # The store is closed before the subject is released, so a drop never deletes an
@@ -181,7 +214,9 @@ def create_app(
                 _release(req)
                 emit(None)
 
-    def _index_one(f: RagFile, extractor: SubprocessExtractor, store: IndexStore) -> RagFileOutcome:
+    def _index_one(
+        f: RagFile, extractor: SubprocessExtractor, store: IndexStore, ordinal: int = 1
+    ) -> RagFileOutcome:
         """Indexed only when the bytes read, before extraction and after it, are the revision
         Core scanned: the chunks stored are always those of `f.sha256`."""
 
@@ -201,39 +236,57 @@ def create_app(
                 sha256=f.sha256 if status == "indexed" else None,
             )
 
-        path = Path(f.path)
-        reason = formats.skip_reason(path)
-        if reason is not None:
-            return outcome("skipped", error=reason)
-        changed = "the file changed after the scan — index the subject again"
-        # Isolation is per file: any extraction, embedding, storage or file-system error fails
-        # this file only, and the next one indexes.
-        try:
-            if _sha256(path) != f.sha256:
-                return outcome("failed", error=changed)
-            extraction = extractor.extract(path)
-            encoded = emb.encode([c.text for c in extraction.chunks])
-            if _sha256(path) != f.sha256:
-                return outcome("failed", error=changed)
-            store.replace_file(f.source, f.relative_path, f.sha256, extraction.chunks, encoded)
-        except ModelUnavailable as exc:
-            # The environment, not the file: its earlier chunks, with their own revision, stay
-            # until a retry succeeds.
-            return RagFileOutcome(
-                source=f.source,
-                relative_path=f.relative_path,
-                status="failed",
-                pages=None,
-                chunks=0,
-                error=str(exc),
-            )
-        except ExtractionFailure as exc:
-            return outcome("failed", error=str(exc))
-        except OSError as exc:
-            return outcome("failed", error=f"cannot read the file — {exc.strerror}")
-        except Exception as exc:  # noqa: BLE001
-            return outcome("failed", error=f"indexing failed — {exc}")
-        return outcome("indexed", pages=extraction.pages, chunks=len(extraction.chunks))
+        def run_one() -> RagFileOutcome:
+            path = Path(f.path)
+            reason = formats.skip_reason(path)
+            if reason is not None:
+                return outcome("skipped", error=reason)
+            changed = "the file changed after the scan — index the subject again"
+            # Isolation is per file: any extraction, embedding, storage or file-system error fails
+            # this file only, and the next one indexes.
+            try:
+                if _sha256(path) != f.sha256:
+                    return outcome("failed", error=changed)
+                with traced("extract") as extract_span:
+                    extraction = extractor.extract(path)
+                    if extraction.pages is not None:
+                        extract_span.set_attribute("groundly.pages", extraction.pages)
+                    extract_span.set_attribute("groundly.chunks", len(extraction.chunks))
+                with traced("embed", chunks=len(extraction.chunks)):
+                    encoded = emb.encode([c.text for c in extraction.chunks])
+                if _sha256(path) != f.sha256:
+                    return outcome("failed", error=changed)
+                with traced("store", chunks=len(extraction.chunks)):
+                    store.replace_file(
+                        f.source, f.relative_path, f.sha256, extraction.chunks, encoded
+                    )
+            except (ModelUnavailable, ModelMissing) as exc:
+                # The environment, not the file: its earlier chunks, with their own revision, stay
+                # until a retry succeeds.
+                return RagFileOutcome(
+                    source=f.source,
+                    relative_path=f.relative_path,
+                    status="failed",
+                    pages=None,
+                    chunks=0,
+                    error=str(exc),
+                )
+            except ExtractionFailure as exc:
+                return outcome("failed", error=str(exc))
+            except OSError as exc:
+                return outcome("failed", error=f"cannot read the file — {exc.strerror}")
+            except Exception as exc:  # noqa: BLE001
+                return outcome("failed", error=f"indexing failed — {exc}")
+            return outcome("indexed", pages=extraction.pages, chunks=len(extraction.chunks))
+
+        with traced("file", file=ordinal) as span:
+            res = run_one()
+            span.set_attribute("groundly.outcome", res.status)
+            if res.pages is not None:
+                span.set_attribute("groundly.pages", res.pages)
+            if res.status == "indexed":
+                span.set_attribute("groundly.chunks", res.chunks)
+            return res
 
     @app.post("/index")
     async def index(req: RagIndexRequest) -> StreamingResponse:
@@ -246,8 +299,14 @@ def create_app(
                 raise HTTPException(409, f"operation {req.operation} is already running")
             operations[req.operation] = stop
             in_flight[req.subject] = in_flight.get(req.subject, 0) + 1
+        docling: Path | None = None
         try:
+            if own_extractor:
+                docling = model_store.path("docling")
             store = await run_in_threadpool(_open, path)
+        except ModelMissing as exc:
+            _release(req)
+            raise HTTPException(502, str(exc)) from exc
         except BaseException:
             _release(req)
             raise
@@ -260,7 +319,11 @@ def create_app(
 
         # Extraction stays off the event loop; the thread outlives a closed connection only
         # until its current file is committed.
-        threading.Thread(target=_run, args=(req, store, stop, emit), name="rag-index").start()
+        threading.Thread(
+            target=contextvars.copy_context().run,
+            args=(_run, req, store, stop, emit, docling),
+            name="rag-index",
+        ).start()
 
         async def body():
             while (line := await lines.get()) is not None:
@@ -277,13 +340,23 @@ def create_app(
         return RagCancelResponse(found=stop is not None)
 
     def _search(req: RagSearchRequest) -> RagSearchResponse:
-        path = _index_path(home, req.subject, req.representation)
-        # Skip query embedding when no index exists; _open_readonly below still guards the
-        # drop-while-embedding race so a concurrent drop returns 404 without recreating index.db.
-        if not path.is_file():
-            raise HTTPException(404, f"subject {req.subject} has no index")
+        nonlocal active_searches
+        with in_flight_lock:
+            active_searches += 1
         store: IndexStore | None = None
         try:
+            path = _index_path(home, req.subject, req.representation)
+            # Skip query embedding when no index exists; _open_readonly below still guards the
+            # drop-while-embedding race so a concurrent drop returns 404 without recreating index.db.
+            if not path.is_file():
+                raise HTTPException(404, f"subject {req.subject} has no index")
+            needed: list[str] = []
+            if own_embedder:
+                needed.append("bge-m3")
+            if req.rerank and own_reranker:
+                needed.append("bge-reranker-v2-m3")
+            if needed:
+                model_store.ensure(needed)
             encoded = retrieval.encode_query(emb, req.query)
             store = _open_readonly(path, req.subject)
             return RagSearchResponse(
@@ -298,11 +371,13 @@ def create_app(
                     encoded=encoded,
                 )
             )
-        except (ModelDownloadError, ModelOutputError) as exc:
+        except (ModelFetchError, ModelMissing, ModelDownloadError, ModelOutputError) as exc:
             raise HTTPException(502, str(exc)) from exc
         finally:
             if store is not None:
                 store.close()
+            with in_flight_lock:
+                active_searches -= 1
 
     def _page(req: RagPageRequest) -> RagPageResponse:
         path = _index_path(home, req.subject, req.representation)
@@ -367,6 +442,54 @@ def create_app(
     @app.post("/subjects/{subject}/drop")
     async def drop(subject: str) -> RagDropResponse:
         return await run_in_threadpool(_drop, subject)
+
+    @app.get("/models")
+    async def models_list() -> ModelList:
+        return await run_in_threadpool(model_store.listing)
+
+    def _install(req: RagInstallRequest) -> ModelList:
+        nonlocal active_installs
+        if req.purpose == "all":
+            needed = list(model_store.specs)
+        else:
+            needed = []
+            if own_embedder:
+                needed.append("bge-m3")
+            if own_extractor:
+                needed.append("docling")
+        if needed:
+            with in_flight_lock:
+                active_installs += 1
+            try:
+                model_store.ensure(needed)
+            except (ModelFetchError, ModelMissing) as exc:
+                raise HTTPException(502, str(exc)) from exc
+            finally:
+                with in_flight_lock:
+                    active_installs -= 1
+        return model_store.listing()
+
+    @app.post("/models/install")
+    async def install_models(req: RagInstallRequest) -> ModelList:
+        return await run_in_threadpool(_install, req)
+
+    def _uninstall() -> RagUninstallResponse:
+        with in_flight_lock:
+            working = _working_locked()
+            if working:
+                return RagUninstallResponse(freed=0, working=working)
+            for model in (emb, rer):
+                if callable(unload := getattr(model, "unload", None)):
+                    unload()
+            try:
+                freed = model_store.uninstall()
+            except OSError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            return RagUninstallResponse(freed=freed, working=[])
+
+    @app.post("/models/uninstall")
+    async def uninstall_models() -> RagUninstallResponse:
+        return await run_in_threadpool(_uninstall)
 
     app.add_middleware(_BearerToken, token=token)
     app.add_middleware(TracingMiddleware)

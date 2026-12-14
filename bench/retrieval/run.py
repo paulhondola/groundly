@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import ctypes
 import hashlib
 import json
 import os
@@ -12,10 +13,11 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
+import psutil
 from groundly_client import Client
 from groundly_contracts.runtime import read_start
 
@@ -91,8 +93,24 @@ def validate_corpus(corpus: Path) -> str:
     return digest
 
 
-def parse_ps_tree_rss_mb(ps_output: str, root_pid: int) -> float | None:
-    """Sum RSS in MiB of `root_pid` and all descendants from `ps -A -o pid=,ppid=,rss=`."""
+_MB = 1024 * 1024
+_RUSAGE_INFO_V4 = 4
+_PHYS_FOOTPRINT_INDEX = 9
+
+
+def _load_libproc() -> ctypes.CDLL | None:
+    if sys.platform != "darwin":
+        return None
+    lib = ctypes.CDLL("/usr/lib/libproc.dylib")
+    lib.proc_pid_rusage.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+    lib.proc_pid_rusage.restype = ctypes.c_int
+    return lib
+
+
+_LIBPROC = _load_libproc()
+
+
+def _parse_ps_tree(ps_output: str, root_pid: int) -> tuple[list[int], dict[int, int]]:
     children: dict[int, list[int]] = {}
     rss_kb: dict[int, int] = {}
     for line in ps_output.splitlines():
@@ -106,21 +124,62 @@ def parse_ps_tree_rss_mb(ps_output: str, root_pid: int) -> float | None:
         rss_kb[pid] = rss
         children.setdefault(ppid, []).append(pid)
     if root_pid not in rss_kb:
-        return None
+        return [], rss_kb
     seen: set[int] = set()
+    order: list[int] = []
     stack = [root_pid]
-    total_kb = 0
     while stack:
         pid = stack.pop()
         if pid in seen:
             continue
         seen.add(pid)
-        total_kb += rss_kb.get(pid, 0)
+        order.append(pid)
         stack.extend(children.get(pid, ()))
-    return total_kb / 1024.0
+    return order, rss_kb
 
 
-def _sample_tree_rss_mb(root_pid: int) -> float | None:
+def parse_ps_tree_rss_mb(ps_output: str, root_pid: int) -> float | None:
+    """Sum RSS in MiB of `root_pid` and all descendants from `ps -A -o pid=,ppid=,rss=`."""
+    pids, rss_kb = _parse_ps_tree(ps_output, root_pid)
+    if not pids:
+        return None
+    return sum(rss_kb.get(pid, 0) for pid in pids) / 1024.0
+
+
+def parse_ps_tree_footprint_mb(
+    ps_output: str,
+    root_pid: int,
+    pid_footprint_mb: Callable[[int], float | None],
+) -> float | None:
+    """Sum physical footprint in MiB across `root_pid` and all descendants."""
+    pids, _rss_kb = _parse_ps_tree(ps_output, root_pid)
+    if not pids:
+        return None
+    total = 0.0
+    measured = 0
+    for pid in pids:
+        mb = pid_footprint_mb(pid)
+        if mb is not None:
+            total += mb
+            measured += 1
+    return None if measured == 0 else total
+
+
+def _pid_footprint_mb(pid: int) -> float | None:
+    if pid <= 0:
+        return None
+    if _LIBPROC is not None:
+        info = (ctypes.c_uint64 * 64)()
+        if _LIBPROC.proc_pid_rusage(pid, _RUSAGE_INFO_V4, ctypes.byref(info)) != 0:
+            return None
+        return float(info[_PHYS_FOOTPRINT_INDEX]) / _MB
+    try:
+        return float(psutil.Process(pid).memory_info().rss) / _MB
+    except psutil.Error:
+        return None
+
+
+def _sample_tree_memory_mb(root_pid: int) -> tuple[float | None, float | None]:
     try:
         res = subprocess.run(
             ["ps", "-A", "-o", "pid=,ppid=,rss="],
@@ -130,36 +189,52 @@ def _sample_tree_rss_mb(root_pid: int) -> float | None:
             timeout=5,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return None
+        return None, None
     if res.returncode != 0:
-        return None
-    return parse_ps_tree_rss_mb(res.stdout, root_pid)
+        return None, None
+    rss_mb = parse_ps_tree_rss_mb(res.stdout, root_pid)
+    footprint_mb = parse_ps_tree_footprint_mb(res.stdout, root_pid, _pid_footprint_mb)
+    return rss_mb, footprint_mb
 
 
-class _RssSampler:
-    """Sample Core and descendant RSS every `interval` seconds while indexing runs."""
+class MemorySampler:
+    """Sample Core and descendant RSS and footprint every `interval` seconds while indexing."""
 
-    def __init__(self, root_pid: int, interval: float = RSS_INTERVAL_S) -> None:
+    def __init__(
+        self,
+        root_pid: int,
+        interval: float = RSS_INTERVAL_S,
+        sample_fn: Callable[[int], tuple[float | None, float | None]] | None = None,
+    ) -> None:
         self._root_pid = root_pid
         self._interval = interval
+        self._sample_fn = sample_fn or _sample_tree_memory_mb
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self.peak_rss_mb: float = 0.0
+        self.peak_footprint_mb: float = 0.0
+
+    def sample_once(self) -> tuple[float | None, float | None]:
+        """Take one memory sample and keep the maximum RSS and physical footprint observed."""
+        rss_mb, footprint_mb = self._sample_fn(self._root_pid)
+        if rss_mb is not None and rss_mb > self.peak_rss_mb:
+            self.peak_rss_mb = rss_mb
+        if footprint_mb is not None and footprint_mb > self.peak_footprint_mb:
+            self.peak_footprint_mb = footprint_mb
+        return rss_mb, footprint_mb
 
     def _loop(self) -> None:
         while not self._stop.is_set():
-            sample = _sample_tree_rss_mb(self._root_pid)
-            if sample is not None and sample > self.peak_rss_mb:
-                self.peak_rss_mb = sample
+            self.sample_once()
             self._stop.wait(self._interval)
 
     def start(self) -> None:
         self._thread.start()
 
-    def stop(self) -> float:
+    def stop(self) -> tuple[float, float]:
         self._stop.set()
         self._thread.join()
-        return self.peak_rss_mb
+        return self.peak_rss_mb, self.peak_footprint_mb
 
 
 def _percentile(values: list[float], q: float) -> float:
@@ -219,6 +294,7 @@ def _print_comparison(label: str, summary: dict[str, float]) -> None:
         ("p95 ms", f"{summary['p95_ms']:.1f}", f"{V1_BASELINE['p95_ms']:.1f}"),
         ("index s", f"{summary['index_s']:.1f}", f"{V1_BASELINE['index_s']:.1f}"),
         ("peak RSS MB", f"{summary['peak_rss_mb']:.0f}", f"{V1_BASELINE['peak_rss_mb']:.0f}"),
+        ("peak foot MB", f"{summary['peak_footprint_mb']:.0f}", "-"),
     ]
     print(f"\n{'Metric':<16} {label:>12} {'v1 baseline':>12}")
     print("-" * 42)
@@ -265,7 +341,15 @@ def run_bench(
                 _dump_logs(home)
                 raise SystemExit("Core started but start.json is missing or unreadable")
 
-            sampler = _RssSampler(start_info.pid)
+            # Pre-install models before timing indexing.
+            installed = subprocess.run([groundly_bin, "models", "install"], env=env, check=False)
+            if installed.returncode != 0:
+                _dump_logs(home)
+                raise SystemExit(
+                    f"groundly models install failed with exit code {installed.returncode}"
+                )
+
+            sampler = MemorySampler(start_info.pid)
             t_index = time.perf_counter()
             sampler.start()
             try:
@@ -275,7 +359,7 @@ def run_bench(
                     check=False,
                 )
             finally:
-                peak_rss_mb = sampler.stop()
+                peak_rss_mb, peak_footprint_mb = sampler.stop()
             index_s = time.perf_counter() - t_index
             if indexed.returncode != 0:
                 _dump_logs(home)
@@ -325,6 +409,7 @@ def run_bench(
         "load_s": load_s,
         "index_s": index_s,
         "peak_rss_mb": peak_rss_mb,
+        "peak_footprint_mb": peak_footprint_mb,
         "latencies_ms": latencies_ms,
         "hits": hits,
     }
@@ -336,6 +421,7 @@ def run_bench(
         "p95_ms": p95_ms,
         "index_s": index_s,
         "peak_rss_mb": peak_rss_mb,
+        "peak_footprint_mb": peak_footprint_mb,
     }
     _print_comparison(label, summary)
     print(f"\nresults written: {out_path}")

@@ -1,6 +1,18 @@
 """Ports v1's test_foreign_host_header_is_rejected and
 test_start_app_mcp_refuses_foreign_host_and_origin."""
 
+import sys
+from pathlib import Path
+
+import httpx
+import pytest
+from groundly_server.app import build_app
+from groundly_server.infra.rag import RAG_PROTOCOL
+from groundly_server.infra.supervisor import Supervisor
+from groundly_server.settings import Settings
+
+from tests.conftest import running
+
 
 async def test_foreign_host_header_is_rejected(core):
     _app, client = core
@@ -24,3 +36,44 @@ async def test_a_post_that_is_not_json_is_refused(core):
         headers={"Content-Type": "application/x-www-form-urlencoded"},
     )
     assert r.status_code == 415
+
+
+@pytest.mark.parametrize("site", ["cross-site", "same-site", "bogus"])
+async def test_a_cross_site_api_get_is_refused(core, site):
+    _app, client = core
+    r = await client.get("/api/status", headers={"Sec-Fetch-Site": site})
+    assert (r.status_code, r.json()["detail"]) == (403, "cross-site request")
+
+
+async def test_a_cross_site_api_get_never_starts_rag(tmp_path):
+    stub = Path(__file__).parents[1] / "server" / "stub_service.py"
+    sup = Supervisor(
+        protocol=RAG_PROTOCOL,
+        argv=[sys.executable, str(stub)],
+        env={},
+        log_path=tmp_path / "rag.log",
+    )
+    app = build_app(Settings(home=tmp_path / "home", port=8765), sup)
+    try:
+        async with (
+            running(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app), base_url="http://127.0.0.1:8765"
+            ) as client,
+        ):
+            for path in ("/api/models", "/api/subjects/demo/search?q=x"):
+                r = await client.get(path, headers={"Sec-Fetch-Site": "cross-site"})
+                assert (r.status_code, r.json()["detail"]) == (403, "cross-site request")
+                assert sup.state.state == "stopped"
+                assert sup.state.pid is None
+    finally:
+        await sup.shutdown()
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [{}, {"Sec-Fetch-Site": "same-origin"}, {"Sec-Fetch-Site": "none"}],
+)
+async def test_own_page_cli_and_relay_requests_pass(core, headers):
+    _app, client = core
+    assert (await client.get("/api/status", headers=headers)).status_code == 200

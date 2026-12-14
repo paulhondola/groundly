@@ -7,13 +7,15 @@ import sys
 import time
 from pathlib import Path
 
+from groundly_rag.lifeline import parent_requests
+
 
 def page(n: int) -> None:
     sys.stdout.write(json.dumps({"page": n}) + "\n")
     sys.stdout.flush()
 
 
-for line in sys.stdin:
+for line in parent_requests(sys.stdin):
     req = json.loads(line)
     name = Path(req["in"]).name
     reader = req.get("reader", "docling")

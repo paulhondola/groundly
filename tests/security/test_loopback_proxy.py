@@ -7,9 +7,13 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 from groundly_client import Client
 from groundly_mcp.__main__ import loopback_client
-from groundly_server.infra.rag_process import worker_client
+from groundly_server.infra.supervisor import worker_client
 
-STATUS = b'{"version": "test", "rag": "ready"}'
+STATUS = (
+    b'{"version": "test", "core": {"memory_mb": 100}, '
+    b'"rag": {"state": "running", "cause": null, "memory_mb": 200, "children_mb": null, "models": []}, '
+    b'"jobs": {"running": 0, "queued": 0}}'
+)
 
 
 class _Ok(BaseHTTPRequestHandler):
@@ -43,7 +47,7 @@ async def test_core_reaches_the_rag_service_directly(server):
 
 
 def test_the_cli_client_reaches_core_directly(server):
-    assert Client(f"http://127.0.0.1:{server}").status().rag == "ready"
+    assert Client(f"http://127.0.0.1:{server}").status().rag.state == "running"
 
 
 async def test_the_relay_reaches_core_directly(server):

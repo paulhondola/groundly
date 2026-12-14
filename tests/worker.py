@@ -1,0 +1,53 @@
+"""Test worker wrapping a pre-built httpx.AsyncClient in the Supervisor interface."""
+
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+
+import httpx
+from groundly_contracts.rag import WorkerHealth
+from groundly_server.infra.workers import RagUnavailable
+from groundly_server.modules.system import WorkerState
+from groundly_telemetry import inject_headers
+from pydantic import ValidationError
+
+
+class FixedWorker:
+    """In-process stand-in for Supervisor when tests wire RAG over ASGI or MockTransport."""
+
+    def __init__(self, client: httpx.AsyncClient) -> None:
+        self._client = client
+        self.on_idle: Callable[[], Awaitable[None]] | None = None
+
+    @property
+    def state(self) -> WorkerState:
+        return WorkerState("running", None, None)
+
+    @asynccontextmanager
+    async def use(self, work: str) -> AsyncIterator[httpx.AsyncClient]:
+        try:
+            yield self._client
+        except httpx.TimeoutException:
+            raise
+        except httpx.TransportError as exc:
+            raise RagUnavailable() from exc
+
+    async def health(self) -> WorkerHealth | None:
+        try:
+            response = await self._client.get("/health", headers=inject_headers({}), timeout=0.5)
+        except (httpx.HTTPError, RuntimeError):
+            return None
+        if response.status_code != 200:
+            return None
+        try:
+            return WorkerHealth.model_validate_json(response.content)
+        except ValidationError:
+            return None
+
+    async def stop_if_idle(self) -> bool:
+        return False
+
+    async def unload(self) -> bool:
+        return False
+
+    async def shutdown(self) -> None:
+        pass

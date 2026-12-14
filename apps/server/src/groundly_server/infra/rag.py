@@ -3,10 +3,13 @@ anything uses it."""
 
 import asyncio
 import logging
-from collections.abc import AsyncGenerator
-from typing import TypeVar
+import sys
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
+from typing import Protocol, TypeVar
 
 import httpx
+from groundly_contracts.api import ModelList
 from groundly_contracts.rag import (
     RAG_INDEX_EVENT,
     RagCancelResponse,
@@ -17,16 +20,29 @@ from groundly_contracts.rag import (
     RagIndexedRequest,
     RagIndexedResponse,
     RagIndexRequest,
+    RagInstallRequest,
     RagPageRequest,
     RagPageResponse,
     RagSearchRequest,
     RagSearchResponse,
+    RagUninstallResponse,
+    WorkerHealth,
 )
 from groundly_telemetry import inject_headers
 from pydantic import BaseModel, ValidationError
 
-from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
+from groundly_server.infra.supervisor import Supervisor, WorkerProtocol
+from groundly_server.infra.workers import (
+    IndexNotBuilt,
+    RagCrashed,
+    RagFailed,
+    RagStartFailed,
+    RagUnavailable,
+    WorkerBusy,
+)
 from groundly_server.modules.subjects import SubjectBeingIndexed
+from groundly_server.modules.system import WorkerState
+from groundly_server.settings import Settings
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +51,55 @@ _Reply = TypeVar("_Reply", bound=BaseModel)
 
 # First search may download, convert, and load bge-reranker-v2-m3 or bge-m3.
 SEARCH_TIMEOUT = 600
+
+
+RAG_PROTOCOL = WorkerProtocol[WorkerHealth](
+    name="rag",
+    token_env="GROUNDLY_RAG_TOKEN",
+    parse_health=WorkerHealth.model_validate_json,
+    unavailable=RagUnavailable,
+    crashed=RagCrashed,
+    start_failed=RagStartFailed,
+    busy=WorkerBusy,
+)
+
+
+def rag_supervisor(settings: Settings) -> Supervisor[WorkerHealth]:
+    """Supervisor configured to run the RAG child process for `settings`."""
+    return Supervisor(
+        protocol=RAG_PROTOCOL,
+        argv=[sys.executable, "-m", "groundly_rag"],
+        env={
+            "GROUNDLY_HOME": str(settings.home),
+            "GROUNDLY_RAG_EMBEDDER_IDLE": str(settings.embedder_idle_seconds),
+            "GROUNDLY_RAG_RERANKER_IDLE": str(settings.reranker_idle_seconds),
+            "HF_HUB_OFFLINE": "1",
+            "HF_HUB_DISABLE_TELEMETRY": "1",
+        },
+        log_path=settings.home / "logs" / "rag.log",
+        idle_seconds=settings.rag_idle_seconds,
+    )
+
+
+class RagWorker(Protocol):
+    """Supervisor-compatible worker handle used by HttpRag."""
+
+    def use(self, work: str) -> AbstractAsyncContextManager[httpx.AsyncClient]: ...
+
+    async def health(self) -> WorkerHealth | None: ...
+
+
+class ManagedWorker(RagWorker, Protocol):
+    """Full worker handle wired by Core's composition root."""
+
+    on_idle: Callable[[], Awaitable[None]] | None
+
+    @property
+    def state(self) -> WorkerState: ...
+
+    async def stop_if_idle(self) -> bool: ...
+
+    async def unload(self) -> bool: ...
 
 
 def _reply(model: type[_Reply], response: httpx.Response) -> _Reply:
@@ -46,24 +111,35 @@ def _reply(model: type[_Reply], response: httpx.Response) -> _Reply:
 
 
 class HttpRag:
-    def __init__(self, client: httpx.AsyncClient) -> None:
-        self._client = client
+    def __init__(self, worker: RagWorker) -> None:
+        self._worker = worker
 
-    async def _post(
-        self, path: str, body: BaseModel | None, timeout: float | None
+    async def _request(
+        self,
+        work: str,
+        method: str,
+        path: str,
+        body: BaseModel | None,
+        timeout: float | None,
     ) -> httpx.Response:
         try:
-            return await self._client.post(
-                path,
-                content=body.model_dump_json() if body is not None else "{}",
-                headers=inject_headers({"Content-Type": "application/json"}),
-                timeout=timeout,
-            )
+            async with self._worker.use(work) as client:
+                if method == "GET":
+                    return await client.get(path, headers=inject_headers({}), timeout=timeout)
+                return await client.post(
+                    path,
+                    content=body.model_dump_json() if body is not None else "{}",
+                    headers=inject_headers({"Content-Type": "application/json"}),
+                    timeout=timeout,
+                )
         except httpx.TimeoutException as exc:
             limit = f" within {timeout:g} s" if timeout is not None else ""
             raise RagFailed(f"the RAG service did not answer{limit}") from exc
-        except httpx.TransportError as exc:
-            raise RagUnavailable() from exc
+
+    async def _post(
+        self, work: str, path: str, body: BaseModel | None, timeout: float | None
+    ) -> httpx.Response:
+        return await self._request(work, "POST", path, body, timeout)
 
     @staticmethod
     def _fail(response: httpx.Response) -> RagFailed:
@@ -84,13 +160,16 @@ class HttpRag:
         headers arrive: the service registers the operation before it sends them."""
         done: RagIndexDone | None = None
         try:
-            async with self._client.stream(
-                "POST",
-                "/index",
-                content=request.model_dump_json(),
-                headers=inject_headers({"Content-Type": "application/json"}),
-                timeout=None,
-            ) as response:
+            async with (
+                self._worker.use(f"indexing {request.subject}") as client,
+                client.stream(
+                    "POST",
+                    "/index",
+                    content=request.model_dump_json(),
+                    headers=inject_headers({"Content-Type": "application/json"}),
+                    timeout=None,
+                ) as response,
+            ):
                 if response.status_code != 200:
                     await response.aread()
                     raise self._fail(response)
@@ -106,8 +185,6 @@ class HttpRag:
                         done = event
                     else:
                         yield event
-        except httpx.TransportError as exc:
-            raise RagUnavailable() from exc
         except ValidationError:
             raise RagFailed("the RAG service failed index event validation") from None
         if done is None:
@@ -115,7 +192,9 @@ class HttpRag:
         yield done
 
     async def cancel(self, operation: str) -> None:
-        response = await self._post(f"/index/{operation}/cancel", None, timeout=60)
+        response = await self._post(
+            "stopping an index run", f"/index/{operation}/cancel", None, timeout=60
+        )
         if response.status_code != 200:
             raise self._fail(response)
         if not _reply(RagCancelResponse, response).found:
@@ -123,7 +202,14 @@ class HttpRag:
             log.warning("the RAG service had no running operation %s to stop", operation)
 
     async def search(self, request: RagSearchRequest) -> RagSearchResponse:
-        response = await self._post("/search", request, timeout=SEARCH_TIMEOUT)
+        try:
+            response = await self._post("a search", "/search", request, timeout=SEARCH_TIMEOUT)
+        except RagFailed as exc:
+            if isinstance(exc.__cause__, httpx.TimeoutException):
+                raise RagFailed(
+                    f"{exc} — a model may still be downloading, see `groundly models`"
+                ) from exc.__cause__
+            raise
         if response.status_code == 404:
             # Core has already found the subject: only its index can be missing or outdated.
             raise IndexNotBuilt(request.subject)
@@ -149,7 +235,7 @@ class HttpRag:
         return result
 
     async def page(self, request: RagPageRequest) -> RagPageResponse:
-        response = await self._post("/page", request, timeout=60)
+        response = await self._post("reading a page", "/page", request, timeout=60)
         if response.status_code == 404:
             # Core has already found the subject: only its index can be missing or outdated.
             raise IndexNotBuilt(request.subject)
@@ -168,7 +254,9 @@ class HttpRag:
         return result
 
     async def indexed(self, subject: str) -> list[RagIndexedFile]:
-        response = await self._post("/indexed", RagIndexedRequest(subject=subject), timeout=60)
+        response = await self._post(
+            "planning an index run", "/indexed", RagIndexedRequest(subject=subject), timeout=60
+        )
         if response.status_code != 200:
             raise self._fail(response)
         files = _reply(RagIndexedResponse, response).files
@@ -177,7 +265,9 @@ class HttpRag:
         return files
 
     async def drop(self, subject: str) -> None:
-        response = await self._post(f"/subjects/{subject}/drop", None, timeout=60)
+        response = await self._post(
+            "removing a subject", f"/subjects/{subject}/drop", None, timeout=60
+        )
         if response.status_code != 200:
             error = self._fail(response)
             if response.status_code == 409 and str(error) == str(SubjectBeingIndexed(subject)):
@@ -186,9 +276,42 @@ class HttpRag:
         if _reply(RagDropResponse, response).subject != subject:
             raise RagFailed("the RAG service confirmed removal of a different subject")
 
+    async def prepare(self) -> None:
+        response = await self._post(
+            "installing models",
+            "/models/install",
+            RagInstallRequest(purpose="index"),
+            timeout=None,
+        )
+        if response.status_code != 200:
+            raise self._fail(response)
+        _reply(ModelList, response)
+
+    async def models(self) -> ModelList:
+        response = await self._request("listing models", "GET", "/models", None, timeout=60)
+        if response.status_code != 200:
+            raise self._fail(response)
+        return _reply(ModelList, response)
+
+    async def install(self) -> ModelList:
+        response = await self._post(
+            "installing models",
+            "/models/install",
+            RagInstallRequest(purpose="all"),
+            timeout=None,
+        )
+        if response.status_code != 200:
+            raise self._fail(response)
+        return _reply(ModelList, response)
+
+    async def uninstall(self) -> int:
+        response = await self._post("uninstalling models", "/models/uninstall", None, timeout=60)
+        if response.status_code != 200:
+            raise self._fail(response)
+        result = _reply(RagUninstallResponse, response)
+        if result.working:
+            raise WorkerBusy(result.working)
+        return result.freed
+
     async def health(self) -> bool:
-        try:
-            response = await self._client.get("/health", headers=inject_headers({}), timeout=0.5)
-        except httpx.HTTPError:
-            return False
-        return response.status_code == 200
+        return await self._worker.health() is not None

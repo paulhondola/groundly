@@ -7,22 +7,23 @@ resolved hf_revision.
 import re
 import threading
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
-from groundly_rag.embedding.convert import ensure_reranker_converted
 from groundly_rag.embedding.embeddings import (
     FORWARD_BATCH,
     LazyModel,
     ModelDownloadError,
     ModelOutputError,
-    ensure_downloaded,
     is_real_numeric_dtype,
     validate_real_float,
 )
 from groundly_rag.embedding.mlx_xlmr import MlxReranker, mlx_available
 from groundly_rag.pins import RERANKER_HF_REVISION, RERANKER_MODEL
+
+if TYPE_CHECKING:
+    from groundly_rag.models.store import ModelStore
 
 __all__ = [
     "RERANKER_HF_REVISION",
@@ -30,7 +31,6 @@ __all__ = [
     "BgeReranker",
     "OverlapReranker",
     "Reranker",
-    "shared_reranker",
     "validate_scores",
 ]
 
@@ -79,20 +79,23 @@ def validate_scores(
 class BgeReranker(LazyModel):
     """Lazily loaded BAAI/bge-reranker-v2-m3 (MLX on Apple Silicon, FlagEmbedding elsewhere)."""
 
-    def __init__(self) -> None:
-        super().__init__()
+    model_name = "bge-reranker-v2-m3"
+
+    def __init__(self, models: "ModelStore", idle_seconds: float = 300) -> None:
+        super().__init__(idle_seconds)
+        self._models = models
         # FlagReranker mutates its tokenizer's truncation settings per batch, so its own lock
         # serializes scoring calls; MLX forward passes also synchronize on _FORWARD_LOCK.
         self._scoring = threading.Lock()
 
+    def _engine_name(self) -> str:
+        return "mlx" if mlx_available() else "torch"
+
     def _build(self):
-        local = ensure_downloaded(RERANKER_MODEL, RERANKER_HF_REVISION)
+        local = self._models.path("bge-reranker-v2-m3")
         try:
             if mlx_available():
-                return MlxReranker(
-                    ensure_reranker_converted(local, RERANKER_HF_REVISION),
-                    local / "tokenizer.json",
-                )
+                return MlxReranker(local, local / "tokenizer.json")
             from FlagEmbedding import FlagReranker
 
             return FlagReranker(str(local), use_fp16=False)
@@ -105,19 +108,6 @@ class BgeReranker(LazyModel):
         with self._use() as model, self._scoring:
             scores = model.compute_score(pairs, batch_size=FORWARD_BATCH)
         return validate_scores(scores, len(pairs), allow_scalar=True)
-
-
-_shared: BgeReranker | None = None
-_shared_lock = threading.Lock()
-
-
-def shared_reranker() -> BgeReranker:
-    """Process-wide singleton so every reranked search shares one resident cross-encoder."""
-    global _shared
-    with _shared_lock:
-        if _shared is None:
-            _shared = BgeReranker()
-        return _shared
 
 
 _WORD = re.compile(r"\w+")

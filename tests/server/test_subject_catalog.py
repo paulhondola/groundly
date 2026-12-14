@@ -3,7 +3,6 @@ from pathlib import Path
 import httpx
 from dishka import make_async_container
 from groundly_server.container import providers
-from groundly_server.infra.rag import HttpRag
 from groundly_server.modules.indexing.ports import SourceCatalog
 from groundly_server.modules.jobs.ports import SubjectGate
 from groundly_server.modules.retrieval.ports import MaterialCatalog
@@ -13,6 +12,7 @@ from groundly_server.modules.subjects.application import SubjectCatalog
 from groundly_server.settings import Settings
 
 from tests.server.fakes import InMemorySubjectStore
+from tests.worker import FixedWorker
 
 
 def _material(source: str, path: str) -> Material:
@@ -73,8 +73,9 @@ async def test_subject_catalog_delegates_sources_and_materials(tmp_path: Path) -
 async def test_container_provides_same_app_scoped_catalog_for_all_three_ports(
     tmp_path: Path,
 ) -> None:
-    rag = HttpRag(httpx.AsyncClient())
-    container = make_async_container(*providers(Settings(home=tmp_path / "home"), rag))
+    container = make_async_container(
+        *providers(Settings(home=tmp_path / "home"), FixedWorker(httpx.AsyncClient()))
+    )
     try:
         material_catalog = await container.get(MaterialCatalog)
         source_catalog = await container.get(SourceCatalog)

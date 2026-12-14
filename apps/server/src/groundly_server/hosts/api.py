@@ -12,6 +12,7 @@ from groundly_contracts.api import (
     JobDetail,
     JobInfo,
     JobList,
+    ModelList,
     PageResult,
     Removed,
     SearchResult,
@@ -20,10 +21,12 @@ from groundly_contracts.api import (
     SubjectList,
     SubjectOutline,
     TitleBody,
+    Uninstalled,
+    Unloaded,
 )
 from mediary import Mediator
 
-from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
+from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable, WorkerBusy
 from groundly_server.modules.indexing import UnknownSource
 from groundly_server.modules.jobs import (
     CancelJob,
@@ -39,7 +42,6 @@ from groundly_server.modules.jobs import (
 )
 from groundly_server.modules.retrieval import (
     GetPage,
-    GetStatus,
     InvalidCitation,
     Search,
     UnknownMaterial,
@@ -63,6 +65,13 @@ from groundly_server.modules.subjects import (
     SubjectBeingIndexed,
     SubjectBusy,
     SubjectNotFound,
+)
+from groundly_server.modules.system import (
+    GetStatus,
+    InstallModels,
+    ListModels,
+    UninstallModels,
+    UnloadModels,
 )
 
 router = APIRouter(prefix="/api", route_class=DishkaRoute)
@@ -148,6 +157,26 @@ async def status(mediator: FromDishka[Mediator]) -> Status:
     return await mediator.send(GetStatus())
 
 
+@router.get("/models")
+async def models(mediator: FromDishka[Mediator]) -> ModelList:
+    return await mediator.send(ListModels())
+
+
+@router.post("/models/install")
+async def install_models(_body: Empty, mediator: FromDishka[Mediator]) -> ModelList:
+    return await mediator.send(InstallModels())
+
+
+@router.post("/models/uninstall")
+async def uninstall_models(_body: Empty, mediator: FromDishka[Mediator]) -> Uninstalled:
+    return Uninstalled(freed=await mediator.send(UninstallModels()))
+
+
+@router.post("/models/unload")
+async def unload_models(_body: Empty, mediator: FromDishka[Mediator]) -> Unloaded:
+    return Unloaded(stopped=await mediator.send(UnloadModels()))
+
+
 @router.api_route(
     "/{rest:path}",
     methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
@@ -184,6 +213,7 @@ _STATUS: dict[type[Exception], int] = {
     CoreStopping: 503,
     RagFailed: 502,
     StoreTooNew: 409,
+    WorkerBusy: 409,
 }
 
 

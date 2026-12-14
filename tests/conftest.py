@@ -7,9 +7,25 @@ import httpx
 import pytest
 from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
+from groundly_rag.models.store import ModelStore, default_store
 from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
 from groundly_server.settings import Settings
+
+from tests.worker import FixedWorker
+
+
+@pytest.fixture(scope="session")
+def cached_models() -> ModelStore:
+    """Tests inject their cache explicitly. Production always owns home/models."""
+    store = default_store(Path.home() / ".cache" / "groundly-tests")
+    store.ensure(["docling"])
+    return store
+
+
+@pytest.fixture(scope="session")
+def docling_models(cached_models) -> Path:
+    return cached_models.path("docling")
 
 
 @pytest.fixture(scope="module")
@@ -44,17 +60,21 @@ async def running(app):
 
 
 @pytest.fixture
-async def core(tmp_path):
+async def core(tmp_path, cached_models):
     """In-process Core with the RAG app on ASGITransport and a stub embedder."""
     rag_app = create_rag(
-        token="t", home=tmp_path / "home", embedder=HashEmbedder(), reranker=OverlapReranker()
+        models=cached_models,
+        token="t",
+        home=tmp_path / "home",
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
     )
     rag_client = httpx.AsyncClient(
         transport=httpx.ASGITransport(rag_app),
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    app = build_app(Settings(home=tmp_path / "home", port=8765), rag_client)
+    app = build_app(Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client))
     async with (
         running(app),
         httpx.AsyncClient(

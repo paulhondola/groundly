@@ -10,9 +10,27 @@ def test_core_serves_index_search_and_page_without_loading_any_model_stack(tmp_p
     sha = hashlib.sha256(b"%PDF-1.4").hexdigest()
     code = textwrap.dedent(f"""
         import asyncio, sys, httpx
+        from contextlib import asynccontextmanager
         from pathlib import Path
         from groundly_server.app import build_app
         from groundly_server.settings import Settings
+        class _Worker:
+            def __init__(self, client):
+                self._client = client
+                self.on_idle = None
+            @property
+            def state(self):
+                from groundly_server.modules.system import WorkerState
+                return WorkerState("running", None, None)
+            @asynccontextmanager
+            async def use(self, _work):
+                yield self._client
+            async def health(self):
+                return None
+            async def stop_if_idle(self):
+                return False
+            async def unload(self):
+                return False
         def rag(request):
             if request.url.path == "/index":
                 return httpx.Response(200, content='{{"source": "corpus", "relative_path": "a.pdf", '
@@ -21,13 +39,17 @@ def test_core_serves_index_search_and_page_without_loading_any_model_stack(tmp_p
                     '{{"done": true, "cancelled": false}}\\n')
             if request.url.path == "/indexed":
                 return httpx.Response(200, json={{"files": []}})
+            if request.url.path == "/models/install":
+                return httpx.Response(200, json={{"models": [], "disk": 0}})
             if request.url.path == "/page":
                 return httpx.Response(200, json={{"chunks": [{{"page": 1, "heading_path": None,
                     "text": "passage", "sha256": "{sha}"}}]}})
             return httpx.Response(200, json={{"hits": []}})
         async def main():
             client = httpx.AsyncClient(transport=httpx.MockTransport(rag), base_url="http://rag")
-            app = build_app(Settings(home=Path({str(tmp_path / "home")!r}), port=8765), client)
+            app = build_app(
+                Settings(home=Path({str(tmp_path / "home")!r}), port=8765), _Worker(client)
+            )
             async with app.router.lifespan_context(app):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app),
                                              base_url="http://127.0.0.1:8765") as c:

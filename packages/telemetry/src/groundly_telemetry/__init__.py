@@ -1,23 +1,34 @@
 """Local tracing for Core and the RAG service. Spans carry operation names, HTTP methods, route
 templates and status codes only: never course text, query text, paths or exception messages."""
 
+import logging
+import sys
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
+from typing import TextIO
 
 from opentelemetry import context, propagate, trace
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
-from groundly_telemetry.sqlite import SQLiteSpanExporter
+from groundly_telemetry.sqlite import ATTRIBUTES, SQLiteSpanExporter, prune_spans
 
 __all__ = [
+    "ATTRIBUTES",
     "FASTAPI_TELEMETRY_OFF",
     "SQLiteSpanExporter",
     "TracingMiddleware",
     "inject_headers",
+    "prune_spans",
+    "setup_logging",
     "setup_tracing",
     "shutdown_tracing",
+    "traced",
 ]
+
+_LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s trace=%(trace_id)s span=%(span_id)s %(message)s"
 
 
 # FastAPI's native telemetry records url.path, url.query and exception messages; every Groundly
@@ -78,6 +89,64 @@ def shutdown_tracing() -> None:
 def inject_headers(headers: dict[str, str]) -> dict[str, str]:
     propagate.inject(headers)
     return headers
+
+
+@contextmanager
+def traced(
+    name: str,
+    *,
+    links: Sequence[trace.SpanContext] = (),
+    root: bool = False,
+    **attributes: str | int | None,
+) -> Iterator[trace.Span]:
+    """Run a block inside a span with `groundly.<key>` attributes and safe error recording."""
+    tracer = trace.get_tracer("groundly")
+    attrs = {f"groundly.{k}": v for k, v in attributes.items() if v is not None}
+    span_links = [trace.Link(ctx) for ctx in links if ctx.is_valid] or None
+    parent_ctx = context.Context() if root else None
+    with tracer.start_as_current_span(
+        name,
+        context=parent_ctx,
+        attributes=attrs or None,
+        links=span_links,
+        record_exception=False,
+        set_status_on_exception=False,
+    ) as span:
+        try:
+            yield span
+        except BaseException as exc:
+            span.set_status(trace.StatusCode.ERROR, type(exc).__name__)
+            raise
+
+
+class _TraceFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        ctx = trace.get_current_span().get_span_context()
+        if ctx.is_valid:
+            record.trace_id = f"{ctx.trace_id:032x}"
+            record.span_id = f"{ctx.span_id:016x}"
+        else:
+            record.trace_id = "-"
+            record.span_id = "-"
+        return True
+
+
+class _GroundlyHandler(logging.StreamHandler[TextIO]):
+    pass
+
+
+def setup_logging() -> None:
+    """Install the stderr root handler carrying trace and span ids."""
+    root = logging.getLogger()
+    for existing in list(root.handlers):
+        if isinstance(existing, _GroundlyHandler):
+            root.removeHandler(existing)
+    handler = _GroundlyHandler(sys.stderr)
+    handler.setFormatter(logging.Formatter(_LOG_FORMAT))
+    handler.addFilter(_TraceFilter())
+    root.addHandler(handler)
+    if root.level == logging.NOTSET or root.level > logging.INFO:
+        root.setLevel(logging.INFO)
 
 
 class TracingMiddleware:

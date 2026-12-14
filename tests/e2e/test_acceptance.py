@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -38,8 +39,12 @@ def notes(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def started(tmp_path_factory):
+def started(tmp_path_factory, cached_models):
     home = tmp_path_factory.mktemp("home")
+    cached_models.ensure(cached_models.specs)
+    for name in cached_models.specs:
+        folder = cached_models.path(name)
+        shutil.copytree(folder, home / "models" / name / folder.name)
     env = {**os.environ, "GROUNDLY_HOME": str(home)}
     env.pop("GROUNDLY_RAG_EMBEDDER", None)  # the real bge-m3, never the hash stub
 
@@ -58,6 +63,16 @@ async def relay_outline(env):
     transport = StdioTransport(command="groundly", args=["mcp"], env=env)
     async with Client(transport) as relay:
         return (await relay.call_tool("outline", {"subject": "demo"})).structured_content
+
+
+def test_0_start_leaves_rag_stopped(started, monkeypatch):
+    home, _env, _groundly = started
+    monkeypatch.setenv("GROUNDLY_HOME", str(home))
+    info = runtime.read_start()
+    assert info is not None
+    status = GroundlyClient(info.url).status()
+    assert status.rag.state == "stopped"
+    assert status.rag.cause is None
 
 
 async def test_1_index_links_the_tree_and_cites_the_source(started, corpus):

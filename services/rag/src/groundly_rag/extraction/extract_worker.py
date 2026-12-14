@@ -30,14 +30,16 @@ from groundly_rag.extraction.formats import (
     IMAGE_SUFFIXES,
     NOTEBOOK_SUFFIXES,
 )
+from groundly_rag.lifeline import parent_requests
 from groundly_rag.pins import DEFAULT_READER, validate_ocr_lang
 
 if TYPE_CHECKING:
     from docling_core.types.doc import DoclingDocument
 
-# Silence the fast-tokenizer advisory HybridChunker triggers. The env var, not
-# logging.setLevel: transformers resets its logger level on first (lazy) import.
+# Silence the fast-tokenizer advisory HybridChunker triggers, and disable transformers'
+# threaded safetensors loader (deadlocks on Python 3.14 in pyo3::sync::once_lock).
 os.environ.setdefault("TRANSFORMERS_NO_ADVISORY_WARNINGS", "1")
+os.environ.setdefault("HF_DEACTIVATE_ASYNC_LOAD", "1")
 
 EXIT_NO_TEXT = 3
 EXIT_MODEL_UNAVAILABLE = 4
@@ -113,13 +115,12 @@ class _BgeM3Tokenizer:
 
 @functools.cache
 def _bge_m3_tokenizer():
-    from huggingface_hub import hf_hub_download
     from tokenizers import Tokenizer
 
-    from groundly_rag.pins import EMBEDDING_MODEL, HF_REVISION
-
-    path = hf_hub_download(EMBEDDING_MODEL, "tokenizer.json", revision=HF_REVISION)
-    tok = Tokenizer.from_file(path)
+    docling_dir = os.environ.get("GROUNDLY_DOCLING")
+    if not docling_dir:
+        raise RuntimeError("GROUNDLY_DOCLING is not set")
+    tok = Tokenizer.from_file(str(Path(docling_dir) / "tokenizer.json"))
     tok.no_truncation()
     tok.no_padding()
     return _BgeM3Tokenizer(tok)
@@ -819,7 +820,7 @@ Handler = Callable[[Path, Path, str | None, Callable[[int], None]], None]
 
 
 def serve(
-    stdin: TextIO,
+    stdin: Iterable[str],
     stdout: TextIO,
     handle: Handler = _handle,
     *,
@@ -895,7 +896,7 @@ def serve_stdio(
     reply = os.fdopen(os.dup(1), "w")
     os.dup2(2, 1)
     sys.stdout = sys.stderr
-    serve(sys.stdin, reply, handle, readers=readers)
+    serve(parent_requests(sys.stdin), reply, handle, readers=readers)
 
 
 def main() -> None:

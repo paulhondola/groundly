@@ -17,15 +17,15 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 - Hosts (HTTP routes, MCP tools, SSE) dispatch Mediary commands and queries only; they never touch repositories or adapters.
 - Inbound contracts belong to the provider, outbound ports to the consumer. Dishka stays out of domain code; inject repositories and factories, never live connections.
 - A module reaches another only through its package API; what it needs from another module is its own narrow port, implemented by the provider and wired in the composition root. Shared worker exception types live in `infra/workers.py` (pure exceptions, not adapters) and are reachable by modules and hosts.
-- Mediary: Groundly's own tracing behavior (no automatic exception capture), failure-isolated notifications, explicit cancellation checks before a commit, no automatic retries of state-changing operations.
+- Mediary: Groundly's own tracing behavior (no automatic exception capture), failure-isolated notifications, explicit cancellation checks before a commit, no automatic replay of operations after worker failure, including queries. Never automatically retry mutations.
 
 ## Compute and storage
 
 - Core never imports torch, docling or an embedder. The RAG service owns extraction (docling in a child process), chunking, embeddings, reranking, `index.db` and retrieval. On Apple Silicon no long-running process imports torch.
 - `bge-m3` with its `hf_revision` is pinned; the engine stays within the recorded tolerance.
-- Models load lazily and unload after idle timeouts or on `groundly models unload`.
-- Long work runs as jobs (`jobs.db`): queued, running, succeeded, failed, interrupted, cancelling, cancelled. Record what actually happened; a crash leaves jobs interrupted; nothing restarts automatically.
-- The index lane runs one job at a time; runs are jobs in their own lane (5 running, 10 waiting); a subject has one running job across lanes, index first. A shared memory permit arrives with a second memory-heavy job kind.
+- Models load lazily and unload after idle timeouts or on `groundly models unload`, which is refused while RAG is working. Probes never start a service or extend idle time. RAG owns the models under Groundly's private `models/`; a model is installed only when its folder exists. Only the fetch process uses the network; RAG and extraction load by path.
+- Long work runs as jobs (`jobs.db`): queued, running, succeeded, failed, interrupted, cancelling, cancelled. A Core crash leaves unfinished jobs interrupted. A worker crash fails affected jobs. Neither replays work automatically. The one exception is a model installation, which is a request.
+- The index lane runs one job at a time; runs are jobs in their own lane (5 running, 10 waiting); a subject has one running job across lanes, index first. No shared memory permit.
 - SQLite everywhere with WAL and `busy_timeout`. Units of work are explicit and never span extraction, embedding or an agent run.
 - Linked source files are never modified or deleted by Groundly.
 - Agents run inside the Sandbox service (no `~/.groundly`, no linked folders, no loopback); without a sandbox for the platform, page runs are unavailable.

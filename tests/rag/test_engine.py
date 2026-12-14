@@ -4,10 +4,8 @@ and MLX-vs-torch numerical tolerance on the fixture corpus."""
 import builtins
 import subprocess
 import sys
-import threading
 import time
 import weakref
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 
@@ -15,14 +13,11 @@ import groundly_rag.embedding.embeddings as embeddings_mod
 import numpy as np
 import pytest
 from groundly_rag.embedding import mlx_xlmr
-from groundly_rag.embedding.convert import ensure_converted, ensure_reranker_converted
 from groundly_rag.embedding.embeddings import (
     BgeM3Embedder,
     LazyModel,
     ModelDownloadError,
     ModelOutputError,
-    ensure_downloaded,
-    shared_embedder,
     validate_dense_row,
     validate_sparse_map,
 )
@@ -37,7 +32,9 @@ from groundly_rag.embedding.mlx_xlmr import (
     pack_groups,
 )
 from groundly_rag.extraction.extract import SubprocessExtractor
-from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, RERANKER_HF_REVISION, RERANKER_MODEL
+from groundly_rag.models.catalog import catalog
+from groundly_rag.models.store import ModelMissing, ModelStore, default_store
+from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL
 
 CORPUS = Path(__file__).parents[1] / "fixtures" / "corpus"
 
@@ -201,8 +198,15 @@ def test_mlx_bge_m3_encode_sparse_mask_drops_special_ids_and_nonpositive_weights
         assert all(tid > 3 and wt > 0.0 for tid, wt in weights.items())
 
 
-def test_bge_m3_load_wraps_construction_failure_in_model_download_error(monkeypatch):
-    monkeypatch.setattr(embeddings_mod, "ensure_downloaded", lambda *a, **k: Path("/fake"))
+def _installed_store(root: Path, name: str, *, mlx: bool) -> tuple[ModelStore, Path]:
+    specs = catalog(mlx=mlx)
+    folder = root / name / specs[name].folder
+    folder.mkdir(parents=True, exist_ok=True)
+    return ModelStore(root, specs, []), folder
+
+
+def test_bge_m3_load_wraps_construction_failure_in_model_download_error(monkeypatch, tmp_path):
+    store, _ = _installed_store(tmp_path, "bge-m3", mlx=False)
     monkeypatch.setattr(embeddings_mod, "mlx_available", lambda: False)
 
     real_import = builtins.__import__
@@ -214,31 +218,36 @@ def test_bge_m3_load_wraps_construction_failure_in_model_download_error(monkeypa
 
     monkeypatch.setattr(builtins, "__import__", fail_flagembedding_import)
 
-    with pytest.raises(ModelDownloadError) as exc_info, BgeM3Embedder()._use():
+    with pytest.raises(ModelDownloadError) as exc_info, BgeM3Embedder(store)._use():
         pass
     assert EMBEDDING_MODEL in str(exc_info.value)
 
 
-def test_build_uses_mlx_when_available(monkeypatch):
-    monkeypatch.setattr(embeddings_mod, "ensure_downloaded", lambda *a, **k: Path("/fake"))
+def test_build_uses_mlx_when_available(monkeypatch, tmp_path):
+    store, model_dir = _installed_store(tmp_path, "bge-m3", mlx=True)
     monkeypatch.setattr(embeddings_mod, "mlx_available", lambda: True)
-    monkeypatch.setattr(embeddings_mod, "ensure_converted", lambda *a, **k: Path("/conv"))
     built = []
     monkeypatch.setattr(embeddings_mod, "MlxBgeM3", lambda *a, **k: built.append(a) or "mlx-model")
-    with BgeM3Embedder()._use() as model:
+    with BgeM3Embedder(store)._use() as model:
         assert model == "mlx-model"
-    assert built == [(Path("/conv"), Path("/fake/tokenizer.json"))]
+    assert built == [(model_dir, model_dir / "tokenizer.json")]
 
 
-def test_build_wraps_an_mlx_load_failure_in_model_download_error(monkeypatch):
-    monkeypatch.setattr(embeddings_mod, "ensure_downloaded", lambda *a, **k: Path("/fake"))
+def test_build_wraps_an_mlx_load_failure_in_model_download_error(monkeypatch, tmp_path):
+    store, _ = _installed_store(tmp_path, "bge-m3", mlx=True)
     monkeypatch.setattr(embeddings_mod, "mlx_available", lambda: True)
 
     def fail(*a, **k):
-        raise ModelDownloadError("converting bge-m3 weights failed: boom")
+        raise RuntimeError("boom")
 
-    monkeypatch.setattr(embeddings_mod, "ensure_converted", fail)
-    with pytest.raises(ModelDownloadError, match="boom"), BgeM3Embedder()._use():
+    monkeypatch.setattr(embeddings_mod, "MlxBgeM3", fail)
+    with pytest.raises(ModelDownloadError, match="boom"), BgeM3Embedder(store)._use():
+        pass
+
+
+def test_bge_m3_raises_model_missing_when_not_installed(tmp_path):
+    store = ModelStore(tmp_path, catalog(mlx=False), [])
+    with pytest.raises(ModelMissing, match="bge-m3 is not installed"), BgeM3Embedder(store)._use():
         pass
 
 
@@ -249,8 +258,8 @@ class _Weights:
 class _CountingModel(LazyModel):
     """A LazyModel with stand-in weights, counting how often it builds."""
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, idle_seconds: float = 600) -> None:
+        super().__init__(idle_seconds)
         self.builds = 0
 
     def _build(self):
@@ -322,6 +331,15 @@ def test_lazy_model_keeps_one_timer_and_never_pins_a_dropped_model():
     timer.cancel()
 
 
+def test_lazy_model_treats_huge_idle_seconds_as_disabled() -> None:
+    model = _CountingModel(idle_seconds=9223372036854775807)
+    with model._use():
+        pass
+    assert model._timer is None
+    assert model.loaded is True
+    model.unload()
+
+
 class _FakeBackend:
     def __init__(self, fn):
         self._fn = fn
@@ -331,7 +349,7 @@ class _FakeBackend:
 
 
 def _embedder_with_backend(fn) -> BgeM3Embedder:
-    emb = BgeM3Embedder()
+    emb = BgeM3Embedder(ModelStore(Path("/unused"), {}, []))
     emb._model = _FakeBackend(fn)
     return emb
 
@@ -528,28 +546,15 @@ def test_validate_dense_row_and_sparse_map_reject_complex_values():
         list(emb_complex_sparse.encode_stream(["alpha"]))
 
 
-def test_shared_embedder_synchronizes_concurrent_cold_start(monkeypatch):
-    monkeypatch.setattr(embeddings_mod, "_shared", None)
-    builds = 0
-
-    def slow_build():
-        nonlocal builds
-        time.sleep(0.02)
-        builds += 1
-        return object()
-
-    monkeypatch.setattr(embeddings_mod, "BgeM3Embedder", slow_build)
-    barrier = threading.Barrier(4)
-
-    def get_shared():
-        barrier.wait(timeout=2.0)
-        return shared_embedder()
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(lambda _: get_shared(), range(4)))
-
-    assert builds == 1
-    assert len({id(obj) for obj in results}) == 1
+def test_a_zero_window_never_unloads():
+    model = _CountingModel(idle_seconds=0)
+    assert model.loaded is False
+    with model._use():
+        assert model.loaded is True
+    assert model._timer is None
+    assert model.loaded is True
+    model.unload()
+    assert model.loaded is False
 
 
 def _top10(weights: dict[int, float]) -> list[int]:
@@ -572,19 +577,30 @@ def _same_top10(a: dict[int, float], b: dict[int, float], tie: float = 1.1e-3) -
 
 @pytest.mark.slow
 @needs_mlx
-def test_mlx_and_torch_agree_within_tolerance_on_the_fixture_corpus():
+def test_mlx_and_torch_agree_within_tolerance_on_the_fixture_corpus(docling_models):
     from FlagEmbedding import BGEM3FlagModel
 
     corpus_files = sorted(p for p in CORPUS.rglob("*") if p.is_file() and p.name != "expected.json")
     texts: list[str] = []
-    with SubprocessExtractor() as extractor:
+    with SubprocessExtractor(docling=docling_models) as extractor:
         for path in corpus_files:
             texts.extend(chunk.text for chunk in extractor.extract(path).chunks)
     assert texts
 
-    snapshot = ensure_downloaded()
-    mlx_model = MlxBgeM3(ensure_converted(snapshot), snapshot / "tokenizer.json")
-    torch_model = BGEM3FlagModel(str(snapshot), use_fp16=True)
+    mlx_store = default_store(Path.home() / ".cache" / "groundly-tests")
+    mlx_store.ensure(["bge-m3"])
+    mlx_dir = mlx_store.path("bge-m3")
+
+    torch_store = ModelStore(
+        Path.home() / ".cache" / "groundly-tests" / "models-torch",
+        catalog(mlx=False),
+        [sys.executable, "-m", "groundly_rag.models.fetch", "--engine", "torch"],
+    )
+    torch_store.ensure(["bge-m3"])
+    torch_dir = torch_store.path("bge-m3")
+
+    mlx_model = MlxBgeM3(mlx_dir, mlx_dir / "tokenizer.json")
+    torch_model = BGEM3FlagModel(str(torch_dir), use_fp16=True)
 
     mlx_out = mlx_model.encode(texts)
     torch_out = torch_model.encode(texts, batch_size=1, return_dense=True, return_sparse=True)
@@ -655,12 +671,12 @@ def test_mlx_reranker_compute_score_batches_over_32_pairs_dedups_queries_and_pre
 
 @pytest.mark.slow
 @needs_mlx
-def test_mlx_and_torch_rerankers_agree_within_tolerance():
+def test_mlx_and_torch_rerankers_agree_within_tolerance(docling_models):
     from FlagEmbedding import FlagReranker
 
     corpus_files = sorted(p for p in CORPUS.rglob("*") if p.is_file() and p.name != "expected.json")
     texts: list[str] = []
-    with SubprocessExtractor() as extractor:
+    with SubprocessExtractor(docling=docling_models) as extractor:
         for path in corpus_files:
             texts.extend(chunk.text for chunk in extractor.extract(path).chunks)
     extras = [
@@ -677,12 +693,20 @@ def test_mlx_and_torch_rerankers_agree_within_tolerance():
     query = "circular wait deadlock conditions"
     pairs = [(query, p) for p in passages]
 
-    snapshot = ensure_downloaded(RERANKER_MODEL, RERANKER_HF_REVISION)
-    mlx_model = MlxReranker(
-        ensure_reranker_converted(snapshot, RERANKER_HF_REVISION),
-        snapshot / "tokenizer.json",
+    mlx_store = default_store(Path.home() / ".cache" / "groundly-tests")
+    mlx_store.ensure(["bge-reranker-v2-m3"])
+    mlx_dir = mlx_store.path("bge-reranker-v2-m3")
+
+    torch_store = ModelStore(
+        Path.home() / ".cache" / "groundly-tests" / "models-torch",
+        catalog(mlx=False),
+        [sys.executable, "-m", "groundly_rag.models.fetch", "--engine", "torch"],
     )
-    torch_model = FlagReranker(str(snapshot), use_fp16=False)
+    torch_store.ensure(["bge-reranker-v2-m3"])
+    torch_dir = torch_store.path("bge-reranker-v2-m3")
+
+    mlx_model = MlxReranker(mlx_dir, mlx_dir / "tokenizer.json")
+    torch_model = FlagReranker(str(torch_dir), use_fp16=False)
 
     mlx_scores = mlx_model.compute_score(pairs)
     torch_scores = torch_model.compute_score(pairs, batch_size=1)
