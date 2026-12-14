@@ -1,9 +1,17 @@
+import math
 from pathlib import Path
 
 import pytest
 
+from bench.retrieval.comparison import (
+    complete_footprint_mb,
+    footprint_conclusive,
+    quality_passes,
+    query_ranks,
+)
 from bench.retrieval.run import (
     MemorySampler,
+    _temporary_groundly_home,
     metrics,
     parse_ps_tree_footprint_mb,
     parse_ps_tree_rss_mb,
@@ -123,3 +131,71 @@ def test_memory_sampler_keeps_peak_rss_and_footprint() -> None:
         sampler.sample_once()
     assert sampler.peak_rss_mb == pytest.approx(450.0)
     assert sampler.peak_footprint_mb == pytest.approx(950.5)
+
+
+def test_footprint_requires_every_live_process() -> None:
+    assert complete_footprint_mb({1: 120, 2: None}, physical=True) is None
+    assert complete_footprint_mb({}, physical=True) is None
+    assert complete_footprint_mb({1: 0.0}, physical=True) is None
+    assert complete_footprint_mb({1: 120.0, 2: 0.0}, physical=True) is None
+    assert complete_footprint_mb({1: -5.0}, physical=True) is None
+    assert complete_footprint_mb({1: math.nan}, physical=True) is None
+    assert complete_footprint_mb({1: math.inf}, physical=True) is None
+    assert complete_footprint_mb({1: -math.inf}, physical=True) is None
+    assert complete_footprint_mb({1: 120.0, 2: 80.0}, physical=False) is None
+    assert complete_footprint_mb({1: 120.5, 2: 80.25}, physical=True) == pytest.approx(200.75)
+
+
+def test_quality_limits_are_inclusive() -> None:
+    assert quality_passes({"hit_exact@8": 0.920, "hit_within1@8": 0.960, "mrr_within1@8": 0.815})
+    assert not quality_passes(
+        {"hit_exact@8": 0.919, "hit_within1@8": 0.960, "mrr_within1@8": 0.815}
+    )
+    assert not quality_passes(
+        {"hit_exact@8": 0.920, "hit_within1@8": 0.959, "mrr_within1@8": 0.815}
+    )
+    assert not quality_passes(
+        {"hit_exact@8": 0.920, "hit_within1@8": 0.960, "mrr_within1@8": 0.814}
+    )
+    assert not quality_passes({"hit_exact@8": 0.920, "hit_within1@8": 0.960})
+
+
+def test_footprint_conclusive_requires_physical_complete_and_extraction() -> None:
+    assert footprint_conclusive(physical=True, complete_peak_mb=500.0, extraction_covered=True)
+    assert not footprint_conclusive(physical=False, complete_peak_mb=500.0, extraction_covered=True)
+    assert not footprint_conclusive(physical=True, complete_peak_mb=None, extraction_covered=True)
+    assert not footprint_conclusive(physical=True, complete_peak_mb=0.0, extraction_covered=True)
+    assert not footprint_conclusive(physical=True, complete_peak_mb=500.0, extraction_covered=False)
+
+
+def test_query_ranks_records_exact_and_within1() -> None:
+    labelled = [
+        {"query": "q1", "file": "a.pdf", "page": 5},
+        {"query": "q2", "file": "b.pdf", "page": 2},
+    ]
+    hits = [
+        [("c.pdf", 1, 0.9), ("a.pdf", 6, 0.8), ("a.pdf", 5, 0.7)],
+        [("c.pdf", 2, 0.9)],
+    ]
+    assert query_ranks(labelled, hits, k=8) == [
+        {"index": 0, "file": "a.pdf", "page": 5, "exact_rank": 3, "within1_rank": 2},
+        {"index": 1, "file": "b.pdf", "page": 2, "exact_rank": None, "within1_rank": None},
+    ]
+
+
+def test_temporary_groundly_home_sets_isolated_home_and_free_port(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+
+    monkeypatch.setenv("GROUNDLY_HOME", "/tmp/original-home")
+    monkeypatch.setenv("GROUNDLY_PORT", "8765")
+    with _temporary_groundly_home() as (home, env, port):
+        assert home.is_dir()
+        assert env["GROUNDLY_HOME"] == str(home)
+        assert env["GROUNDLY_PORT"] == str(port)
+        assert port != 8765
+        assert os.environ["GROUNDLY_HOME"] == str(home)
+        assert os.environ["GROUNDLY_PORT"] == str(port)
+    assert os.environ["GROUNDLY_HOME"] == "/tmp/original-home"
+    assert os.environ["GROUNDLY_PORT"] == "8765"

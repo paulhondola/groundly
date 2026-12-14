@@ -6,20 +6,41 @@ import ctypes
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 import psutil
 from groundly_client import Client
 from groundly_contracts.runtime import read_start
+from groundly_rag.pins import (
+    CHUNK_MAX_TOKENS,
+    DEFAULT_READER,
+    DOCLING_LAYOUT_MODEL,
+    DOCLING_LAYOUT_REVISION,
+    DOCLING_MODELS_MODEL,
+    DOCLING_MODELS_REVISION,
+    EMBEDDING_MODEL,
+    HF_REVISION,
+    RERANKER_HF_REVISION,
+    RERANKER_MODEL,
+)
+
+from bench.retrieval.comparison import (
+    complete_footprint_mb,
+    footprint_conclusive,
+    query_ranks,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_QUERIES = ROOT / "bench" / "retrieval" / "queries" / "apd.json"
@@ -110,7 +131,9 @@ def _load_libproc() -> ctypes.CDLL | None:
 _LIBPROC = _load_libproc()
 
 
-def _parse_ps_tree(ps_output: str, root_pid: int) -> tuple[list[int], dict[int, int]]:
+def _parse_ps_tree_with_depth(
+    ps_output: str, root_pid: int
+) -> tuple[list[int], dict[int, int], int]:
     children: dict[int, list[int]] = {}
     rss_kb: dict[int, int] = {}
     for line in ps_output.splitlines():
@@ -124,17 +147,25 @@ def _parse_ps_tree(ps_output: str, root_pid: int) -> tuple[list[int], dict[int, 
         rss_kb[pid] = rss
         children.setdefault(ppid, []).append(pid)
     if root_pid not in rss_kb:
-        return [], rss_kb
+        return [], rss_kb, 0
     seen: set[int] = set()
     order: list[int] = []
-    stack = [root_pid]
+    max_depth = 0
+    stack: list[tuple[int, int]] = [(root_pid, 0)]
     while stack:
-        pid = stack.pop()
+        pid, depth = stack.pop()
         if pid in seen:
             continue
         seen.add(pid)
         order.append(pid)
-        stack.extend(children.get(pid, ()))
+        max_depth = max(max_depth, depth)
+        for child in children.get(pid, ()):
+            stack.append((child, depth + 1))
+    return order, rss_kb, max_depth
+
+
+def _parse_ps_tree(ps_output: str, root_pid: int) -> tuple[list[int], dict[int, int]]:
+    order, rss_kb, _depth = _parse_ps_tree_with_depth(ps_output, root_pid)
     return order, rss_kb
 
 
@@ -179,7 +210,19 @@ def _pid_footprint_mb(pid: int) -> float | None:
         return None
 
 
-def _sample_tree_memory_mb(root_pid: int) -> tuple[float | None, float | None]:
+@dataclass(frozen=True)
+class _TreeSample:
+    rss_mb: float | None
+    best_effort_footprint_mb: float | None
+    complete_footprint_mb: float | None
+    physical: bool
+    process_count: int
+    tree_depth: int
+    failed_pids: int
+
+
+def _sample_tree_diagnostics(root_pid: int) -> _TreeSample:
+    physical = _LIBPROC is not None
     try:
         res = subprocess.run(
             ["ps", "-A", "-o", "pid=,ppid=,rss="],
@@ -189,12 +232,32 @@ def _sample_tree_memory_mb(root_pid: int) -> tuple[float | None, float | None]:
             timeout=5,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return None, None
+        return _TreeSample(None, None, None, physical, 0, 0, 1)
     if res.returncode != 0:
-        return None, None
-    rss_mb = parse_ps_tree_rss_mb(res.stdout, root_pid)
-    footprint_mb = parse_ps_tree_footprint_mb(res.stdout, root_pid, _pid_footprint_mb)
-    return rss_mb, footprint_mb
+        return _TreeSample(None, None, None, physical, 0, 0, 1)
+    pids, rss_kb, depth = _parse_ps_tree_with_depth(res.stdout, root_pid)
+    if not pids:
+        return _TreeSample(None, None, None, physical, 0, 0, 1)
+    rss_mb = sum(rss_kb.get(pid, 0) for pid in pids) / 1024.0
+    per_pid = {pid: _pid_footprint_mb(pid) for pid in pids}
+    valid = [val for val in per_pid.values() if val is not None]
+    best_effort = sum(valid) if valid else None
+    complete = complete_footprint_mb(per_pid, physical=physical)
+    failed_pids = sum(1 for val in per_pid.values() if val is None)
+    return _TreeSample(
+        rss_mb=rss_mb,
+        best_effort_footprint_mb=best_effort,
+        complete_footprint_mb=complete,
+        physical=physical,
+        process_count=len(pids),
+        tree_depth=depth,
+        failed_pids=failed_pids,
+    )
+
+
+def _sample_tree_memory_mb(root_pid: int) -> tuple[float | None, float | None]:
+    sample = _sample_tree_diagnostics(root_pid)
+    return sample.rss_mb, sample.best_effort_footprint_mb
 
 
 class MemorySampler:
@@ -208,20 +271,94 @@ class MemorySampler:
     ) -> None:
         self._root_pid = root_pid
         self._interval = interval
-        self._sample_fn = sample_fn or _sample_tree_memory_mb
+        self._sample_fn = sample_fn
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self.peak_rss_mb: float = 0.0
         self.peak_footprint_mb: float = 0.0
+        self.complete_peak_footprint_mb: float | None = None
+        self.complete_extraction_peak_footprint_mb: float | None = None
+        self.physical: bool = _LIBPROC is not None
+        self.descendants_present: bool = False
+        self.extraction_covered: bool = False
+        self.total_samples: int = 0
+        self.complete_samples: int = 0
+        self.failed_samples: int = 0
+        self.max_process_count: int = 0
+        self.max_tree_depth: int = 0
 
     def sample_once(self) -> tuple[float | None, float | None]:
-        """Take one memory sample and keep the maximum RSS and physical footprint observed."""
-        rss_mb, footprint_mb = self._sample_fn(self._root_pid)
-        if rss_mb is not None and rss_mb > self.peak_rss_mb:
-            self.peak_rss_mb = rss_mb
-        if footprint_mb is not None and footprint_mb > self.peak_footprint_mb:
-            self.peak_footprint_mb = footprint_mb
-        return rss_mb, footprint_mb
+        """Take one memory sample and keep best-effort peaks plus complete coverage metrics."""
+        self.total_samples += 1
+        if self._sample_fn is not None:
+            rss_mb, footprint_mb = self._sample_fn(self._root_pid)
+            if rss_mb is not None and rss_mb > self.peak_rss_mb:
+                self.peak_rss_mb = rss_mb
+            if footprint_mb is not None and footprint_mb > self.peak_footprint_mb:
+                self.peak_footprint_mb = footprint_mb
+            if footprint_mb is None:
+                self.failed_samples += 1
+            return rss_mb, footprint_mb
+
+        diag = _sample_tree_diagnostics(self._root_pid)
+        self.physical = diag.physical
+        if diag.rss_mb is not None and diag.rss_mb > self.peak_rss_mb:
+            self.peak_rss_mb = diag.rss_mb
+        if (
+            diag.best_effort_footprint_mb is not None
+            and diag.best_effort_footprint_mb > self.peak_footprint_mb
+        ):
+            self.peak_footprint_mb = diag.best_effort_footprint_mb
+        self.max_process_count = max(self.max_process_count, diag.process_count)
+        self.max_tree_depth = max(self.max_tree_depth, diag.tree_depth)
+        if diag.process_count > 1:
+            self.descendants_present = True
+        if diag.complete_footprint_mb is not None:
+            self.complete_samples += 1
+            if (
+                self.complete_peak_footprint_mb is None
+                or diag.complete_footprint_mb > self.complete_peak_footprint_mb
+            ):
+                self.complete_peak_footprint_mb = diag.complete_footprint_mb
+            if diag.tree_depth >= 2:
+                self.extraction_covered = True
+                if (
+                    self.complete_extraction_peak_footprint_mb is None
+                    or diag.complete_footprint_mb > self.complete_extraction_peak_footprint_mb
+                ):
+                    self.complete_extraction_peak_footprint_mb = diag.complete_footprint_mb
+        else:
+            self.failed_samples += 1
+        return diag.rss_mb, diag.best_effort_footprint_mb
+
+    def diagnostics(self) -> dict[str, object]:
+        conclusive = footprint_conclusive(
+            physical=self.physical,
+            complete_peak_mb=self.complete_peak_footprint_mb,
+            extraction_covered=self.extraction_covered,
+        )
+        return {
+            "footprint_provenance": "physical" if self.physical else "rss",
+            "descendants_present": self.descendants_present,
+            "extraction_covered": self.extraction_covered,
+            "total_samples": self.total_samples,
+            "complete_samples": self.complete_samples,
+            "failed_samples": self.failed_samples,
+            "complete_peak_footprint_mb": self.complete_peak_footprint_mb,
+            "complete_extraction_peak_footprint_mb": self.complete_extraction_peak_footprint_mb,
+            "best_effort_peak_footprint_mb": self.peak_footprint_mb,
+            "best_effort_peak_rss_mb": self.peak_rss_mb,
+            "inconclusive": not conclusive,
+        }
+
+    def process_tree(self) -> dict[str, object]:
+        return {
+            "root_pid": self._root_pid,
+            "descendants_present": self.descendants_present,
+            "extraction_covered": self.extraction_covered,
+            "max_process_count": self.max_process_count,
+            "max_tree_depth": self.max_tree_depth,
+        }
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -260,21 +397,34 @@ def _groundly_executable() -> str:
     raise SystemExit("could not locate `groundly` executable in the active environment")
 
 
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
 @contextlib.contextmanager
-def _temporary_groundly_home() -> Iterator[tuple[Path, dict[str, str]]]:
-    prev = os.environ.get("GROUNDLY_HOME")
+def _temporary_groundly_home() -> Iterator[tuple[Path, dict[str, str], int]]:
+    prev_home = os.environ.get("GROUNDLY_HOME")
+    prev_port = os.environ.get("GROUNDLY_PORT")
+    port = _free_port()
     with tempfile.TemporaryDirectory(prefix="groundly-bench-") as tmp:
         home = Path(tmp)
-        env = {**os.environ, "GROUNDLY_HOME": str(home)}
+        env = {**os.environ, "GROUNDLY_HOME": str(home), "GROUNDLY_PORT": str(port)}
         env.pop("GROUNDLY_RAG_EMBEDDER", None)
         os.environ["GROUNDLY_HOME"] = str(home)
+        os.environ["GROUNDLY_PORT"] = str(port)
         try:
-            yield home, env
+            yield home, env, port
         finally:
-            if prev is None:
+            if prev_home is None:
                 os.environ.pop("GROUNDLY_HOME", None)
             else:
-                os.environ["GROUNDLY_HOME"] = prev
+                os.environ["GROUNDLY_HOME"] = prev_home
+            if prev_port is None:
+                os.environ.pop("GROUNDLY_PORT", None)
+            else:
+                os.environ["GROUNDLY_PORT"] = prev_port
 
 
 def _print_comparison(label: str, summary: dict[str, float]) -> None:
@@ -312,6 +462,44 @@ def _dump_logs(home: Path) -> None:
                 print("\n".join(tail), file=sys.stderr)
 
 
+def _pinned_models() -> dict[str, object]:
+    return {
+        "default_reader": DEFAULT_READER,
+        "embedding_model": EMBEDDING_MODEL,
+        "embedding_revision": HF_REVISION,
+        "reranker_model": RERANKER_MODEL,
+        "reranker_revision": RERANKER_HF_REVISION,
+        "docling_layout_model": DOCLING_LAYOUT_MODEL,
+        "docling_layout_revision": DOCLING_LAYOUT_REVISION,
+        "docling_models_model": DOCLING_MODELS_MODEL,
+        "docling_models_revision": DOCLING_MODELS_REVISION,
+        "chunk_max_tokens": CHUNK_MAX_TOKENS,
+    }
+
+
+def _hardware_info() -> dict[str, object]:
+    return {
+        "platform": platform.platform(),
+        "machine": platform.machine(),
+        "python": platform.python_version(),
+        "cpu_count": os.cpu_count(),
+        "memory_gb": round(psutil.virtual_memory().total / (1024**3), 2),
+    }
+
+
+def _collect_job_counts(client: Client) -> dict[str, object]:
+    status_jobs = client.status().jobs.model_dump()
+    all_jobs = client.jobs().jobs
+    by_state: dict[str, int] = {}
+    for job in all_jobs:
+        by_state[job.state] = by_state.get(job.state, 0) + 1
+    return {
+        "active": status_jobs,
+        "total": len(all_jobs),
+        "by_state": by_state,
+    }
+
+
 def run_bench(
     *,
     label: str,
@@ -329,18 +517,21 @@ def run_bench(
     digest = validate_corpus(corpus)
     groundly_bin = _groundly_executable()
 
-    with _temporary_groundly_home() as (home, env):
+    with _temporary_groundly_home() as (home, env, port):
+        started_by_us = False
+        stopped = False
         started = subprocess.run([groundly_bin, "start"], env=env, check=False)
         if started.returncode != 0:
             _dump_logs(home)
             raise SystemExit(f"groundly start failed with exit code {started.returncode}")
-        stopped = False
+        start_info = read_start()
+        if start_info is None or start_info.port != port:
+            _dump_logs(home)
+            raise SystemExit(
+                "Core started but start.json is missing or bound to an unexpected port"
+            )
+        started_by_us = True
         try:
-            start_info = read_start()
-            if start_info is None:
-                _dump_logs(home)
-                raise SystemExit("Core started but start.json is missing or unreadable")
-
             # Pre-install models before timing indexing.
             installed = subprocess.run([groundly_bin, "models", "install"], env=env, check=False)
             if installed.returncode != 0:
@@ -380,15 +571,20 @@ def run_bench(
                 latencies_ms.append((time.perf_counter() - t_q) * 1000.0)
                 hits.append([(h.relative_path, h.page, h.score) for h in result.hits])
 
+            job_counts = _collect_job_counts(client)
+
             stop_res = subprocess.run([groundly_bin, "stop"], env=env, check=False)
             if stop_res.returncode != 0:
                 raise SystemExit(f"groundly stop failed with exit code {stop_res.returncode}")
             stopped = True
         finally:
-            if not stopped:
+            if started_by_us and not stopped:
                 subprocess.run([groundly_bin, "stop"], env=env, check=False)
 
     scored = metrics(labelled, hits, k=K)
+    ranks = query_ranks(labelled, hits, k=K)
+    memory_diag = sampler.diagnostics()
+    proc_tree = sampler.process_tree()
     p50_ms = _percentile(latencies_ms, 0.50)
     p95_ms = _percentile(latencies_ms, 0.95)
     ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -403,13 +599,20 @@ def run_bench(
         "query_count": len(labelled),
         "k": K,
         "rerank": not no_rerank,
+        "pins": _pinned_models(),
+        "hardware": _hardware_info(),
         "metrics": scored,
+        "per_query_ranks": ranks,
         "p50_ms": p50_ms,
         "p95_ms": p95_ms,
         "load_s": load_s,
         "index_s": index_s,
         "peak_rss_mb": peak_rss_mb,
         "peak_footprint_mb": peak_footprint_mb,
+        "complete_peak_footprint_mb": memory_diag["complete_peak_footprint_mb"],
+        "memory_diagnostics": memory_diag,
+        "process_tree": proc_tree,
+        "job_counts": job_counts,
         "latencies_ms": latencies_ms,
         "hits": hits,
     }
