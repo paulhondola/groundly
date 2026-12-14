@@ -1,0 +1,557 @@
+"""Page-local structural chunking with verbatim evidence spans and separate ranking context."""
+
+from __future__ import annotations
+
+import math
+import unicodedata
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol, runtime_checkable
+
+from groundly_rag.document import Block, Locator, Page, SplitBoundary
+from groundly_rag.pins import CHUNK_MAX_TOKENS
+
+__all__ = [
+    "Chunker",
+    "ChunkingError",
+    "Passage",
+    "RustTokenizer",
+    "SourceSpan",
+    "StructuralChunker",
+    "Tokenizer",
+    "load_tokenizer",
+]
+
+_HEADING_KINDS = frozenset({"title", "heading"})
+_PROSE_KINDS = frozenset({"paragraph", "list_item", "text"})
+
+
+class ChunkingError(Exception):
+    """Raised when chunking configuration is invalid or forward progress is impossible."""
+
+
+@runtime_checkable
+class Tokenizer(Protocol):
+    """Minimal tokenizer interface for counting tokens and slicing by character offsets."""
+
+    def count_tokens(self, text: str) -> int:
+        """Return the total encoded token count for `text`, including special tokens."""
+        ...
+
+    def token_offsets(self, text: str) -> tuple[tuple[int, int], ...]:
+        """Return character `(start, end)` offsets for content tokens of `text`."""
+        ...
+
+
+class RustTokenizer:
+    """Direct `tokenizers.Tokenizer` wrapper matching BGE-M3's trailing-whitespace handling."""
+
+    def __init__(self, raw: object) -> None:
+        self._raw = raw
+
+    def count_tokens(self, text: str) -> int:
+        return len(self._raw.encode(text.rstrip(), add_special_tokens=True).ids)  # type: ignore[attr-defined]
+
+    def token_offsets(self, text: str) -> tuple[tuple[int, int], ...]:
+        return tuple(
+            self._raw.encode(text.rstrip(), add_special_tokens=False).offsets  # type: ignore[attr-defined]
+        )
+
+
+def load_tokenizer(model_dir: Path | str) -> RustTokenizer:
+    """Load `tokenizer.json` from an installed model directory without importing docling or torch."""
+    from tokenizers import Tokenizer as HfTokenizer
+
+    path = Path(model_dir) / "tokenizer.json"
+    if not path.is_file():
+        raise FileNotFoundError(f"tokenizer.json not found in {model_dir}")
+    tok = HfTokenizer.from_file(str(path))
+    tok.no_truncation()
+    tok.no_padding()
+    return RustTokenizer(tok)
+
+
+@dataclass(frozen=True, slots=True)
+class SourceSpan:
+    """Exact character span within one source `Block` on a `Page`."""
+
+    block_order: int
+    start: int
+    end: int
+    locator: Locator
+
+
+@dataclass(frozen=True, slots=True)
+class Passage:
+    """One immutable page-local evidence passage with separate ranking context."""
+
+    text: str
+    ranking_text: str
+    page: int | None
+    heading_path: tuple[str, ...]
+    source_spans: tuple[SourceSpan, ...]
+    token_count: int
+
+
+@runtime_checkable
+class Chunker(Protocol):
+    """Chunker interface producing page-local `Passage`s from a structured `Page`."""
+
+    def chunks(self, page: Page) -> Iterator[Passage]: ...
+
+
+def _is_combining(ch: str) -> bool:
+    return unicodedata.combining(ch) != 0 or unicodedata.category(ch).startswith("M")
+
+
+def _extend_past_combining(text: str, pos: int, limit: int) -> int:
+    while pos < limit and _is_combining(text[pos]):
+        pos += 1
+    return pos
+
+
+def _contiguous_units(
+    boundaries: tuple[SplitBoundary, ...],
+    *,
+    kinds: frozenset[str],
+    start: int,
+    end: int,
+) -> list[tuple[int, int]]:
+    """Build contiguous `(u_start, u_end)` spans covering `[start, end)` from `boundaries`."""
+    selected = sorted(
+        (
+            (b.start, b.end)
+            for b in boundaries
+            if b.kind in kinds and b.start >= start and b.end <= end and b.end > b.start
+        ),
+        key=lambda span: (span[0], span[1]),
+    )
+    if not selected:
+        return [(start, end)] if end > start else []
+
+    units: list[tuple[int, int]] = []
+    cursor = start
+    for idx, (u_start, u_end) in enumerate(selected):
+        if u_start < cursor:
+            continue
+        next_start = selected[idx + 1][0] if idx + 1 < len(selected) else end
+        span_start = cursor
+        span_end = max(u_end, next_start)
+        if span_end > span_start:
+            units.append((span_start, span_end))
+            cursor = span_end
+    if cursor < end:
+        if units:
+            prev_start, _ = units[-1]
+            units[-1] = (prev_start, end)
+        else:
+            units.append((cursor, end))
+    return units
+
+
+def _table_header_context(block: Block) -> tuple[str | None, int]:
+    """Return `(header_text, header_end)` for a table's `header_row` boundaries, if any."""
+    headers = sorted(
+        (b for b in block.split_boundaries if b.kind == "header_row" and b.end > b.start),
+        key=lambda b: (b.start, b.end),
+    )
+    if not headers:
+        return None, 0
+    header_text = "\n".join(block.text[b.start : b.end] for b in headers)
+    return header_text, max(b.end for b in headers)
+
+
+class StructuralChunker:
+    """Page-local structural chunker respecting split hierarchy and evidence-first budgets."""
+
+    def __init__(
+        self,
+        tokenizer: Tokenizer,
+        *,
+        size: int = CHUNK_MAX_TOKENS,
+        overlap: int = 64,
+    ) -> None:
+        if size <= 0:
+            raise ChunkingError(f"chunk size must be positive, got {size}")
+        if overlap < 0:
+            raise ChunkingError(f"chunk overlap must be non-negative, got {overlap}")
+        if overlap >= size:
+            raise ChunkingError(f"chunk overlap ({overlap}) must be smaller than size ({size})")
+        self._tokenizer = tokenizer
+        self._size = size
+        self._overlap = overlap
+        self._max_context_tokens = math.floor(0.20 * size)
+
+    def chunks(self, page: Page) -> Iterator[Passage]:
+        if not page.blocks:
+            return
+
+        group: list[Block] = []
+        group_heading_path: tuple[str, ...] = ()
+
+        for block in page.blocks:
+            if group and self._can_group(group, group_heading_path, block):
+                candidate_group = [*group, block]
+                candidate_heading = self._group_heading_path(candidate_group)
+                candidate_text = "\n".join(b.text for b in candidate_group)
+                candidate_ctx = self._build_context_prefix(candidate_heading)
+                candidate_ranking = self._join_ranking(candidate_ctx, candidate_text)
+                if self._tokenizer.count_tokens(candidate_ranking) <= self._size:
+                    group = candidate_group
+                    group_heading_path = candidate_heading
+                    continue
+
+            if group:
+                yield self._emit_group(group, group_heading_path, page.physical_page)
+                group = []
+                group_heading_path = ()
+
+            single_ctx = self._build_context_prefix(block.heading_path)
+            single_ranking = self._join_ranking(single_ctx, block.text)
+            if self._tokenizer.count_tokens(single_ranking) <= self._size:
+                group = [block]
+                group_heading_path = block.heading_path
+            else:
+                yield from self._split_block(block, page.physical_page)
+
+        if group:
+            yield self._emit_group(group, group_heading_path, page.physical_page)
+
+    def _can_group(
+        self,
+        group: list[Block],
+        group_heading_path: tuple[str, ...],
+        nxt: Block,
+    ) -> bool:
+        if nxt.kind in _HEADING_KINDS:
+            return False
+        if all(b.kind in _HEADING_KINDS for b in group):
+            last_heading = group[-1]
+            introduced = last_heading.heading_path + (last_heading.text.strip(),)
+            return nxt.heading_path == introduced or nxt.heading_path == group_heading_path
+        if nxt.heading_path != group_heading_path:
+            return False
+        return all(b.kind in _PROSE_KINDS for b in group) and nxt.kind in _PROSE_KINDS
+
+    def _group_heading_path(self, group: list[Block]) -> tuple[str, ...]:
+        for b in group:
+            if b.kind not in _HEADING_KINDS:
+                return b.heading_path
+        return group[-1].heading_path
+
+    def _join_ranking(self, context_prefix: str, evidence_text: str) -> str:
+        if context_prefix:
+            return f"{context_prefix}\n{evidence_text}"
+        return evidence_text
+
+    def _context_fits(self, candidate: str) -> bool:
+        if not candidate:
+            return True
+        return len(self._tokenizer.token_offsets(f"{candidate}\n")) <= self._max_context_tokens
+
+    def _build_context_prefix(
+        self,
+        heading_path: tuple[str, ...],
+        *,
+        table_header: str | None = None,
+    ) -> str:
+        parts: list[str] = []
+        if table_header and self._context_fits(table_header):
+            parts.append(table_header)
+
+        kept_headings: list[str] = []
+        for heading in reversed(heading_path):
+            trial_headings = [heading, *kept_headings]
+            heading_str = " > ".join(trial_headings)
+            trial_parts = [*parts, heading_str] if parts else [heading_str]
+            candidate = "\n".join(trial_parts)
+            if self._context_fits(candidate):
+                kept_headings = trial_headings
+            else:
+                break
+
+        if kept_headings:
+            parts.append(" > ".join(kept_headings))
+        return "\n".join(parts)
+
+    def _emit_group(
+        self,
+        group: list[Block],
+        heading_path: tuple[str, ...],
+        physical_page: int | None,
+    ) -> Passage:
+        evidence_text = "\n".join(b.text for b in group)
+        context_prefix = self._build_context_prefix(heading_path)
+        ranking_text = self._join_ranking(context_prefix, evidence_text)
+        token_count = self._tokenizer.count_tokens(ranking_text)
+        if token_count > self._size:
+            raise ChunkingError(
+                f"grouped passage token count {token_count} exceeds budget {self._size}"
+            )
+        spans = tuple(SourceSpan(b.order, 0, len(b.text), b.locator) for b in group)
+        return Passage(
+            text=evidence_text,
+            ranking_text=ranking_text,
+            page=physical_page,
+            heading_path=heading_path,
+            source_spans=spans,
+            token_count=token_count,
+        )
+
+    def _block_units(self, block: Block) -> list[tuple[int, int]]:
+        n = len(block.text)
+        if block.kind == "table":
+            return _contiguous_units(
+                block.split_boundaries,
+                kinds=frozenset({"header_row", "row"}),
+                start=0,
+                end=n,
+            )
+        if block.kind == "code":
+            return _contiguous_units(
+                block.split_boundaries,
+                kinds=frozenset({"line"}),
+                start=0,
+                end=n,
+            )
+        if block.kind in _PROSE_KINDS:
+            return _contiguous_units(
+                block.split_boundaries,
+                kinds=frozenset({"sentence"}),
+                start=0,
+                end=n,
+            )
+        return [(0, n)] if n > 0 else []
+
+    def _split_block(self, block: Block, physical_page: int | None) -> Iterator[Passage]:
+        text = block.text
+        n = len(text)
+        if n == 0:
+            return
+
+        units = self._block_units(block)
+        table_header, header_end = (
+            _table_header_context(block) if block.kind == "table" else (None, 0)
+        )
+
+        cursor = 0
+        unit_idx = 0
+        while cursor < n:
+            while unit_idx < len(units) and units[unit_idx][1] <= cursor:
+                unit_idx += 1
+
+            use_table_header = (
+                table_header if (table_header is not None and cursor >= header_end) else None
+            )
+            context_prefix = self._build_context_prefix(
+                block.heading_path,
+                table_header=use_table_header,
+            )
+
+            end_pos, ranking_text, token_count = self._pack_from_cursor(
+                block=block,
+                units=units,
+                unit_idx=unit_idx,
+                cursor=cursor,
+                context_prefix=context_prefix,
+            )
+
+            yield Passage(
+                text=text[cursor:end_pos],
+                ranking_text=ranking_text,
+                page=physical_page,
+                heading_path=block.heading_path,
+                source_spans=(SourceSpan(block.order, cursor, end_pos, block.locator),),
+                token_count=token_count,
+            )
+
+            if end_pos >= n:
+                break
+
+            cursor = self._next_cursor_with_progress(
+                block=block,
+                units=units,
+                prev_start=cursor,
+                prev_end=end_pos,
+                table_header=table_header,
+                header_end=header_end,
+            )
+
+    def _pack_from_cursor(
+        self,
+        *,
+        block: Block,
+        units: list[tuple[int, int]],
+        unit_idx: int,
+        cursor: int,
+        context_prefix: str,
+    ) -> tuple[int, str, int]:
+        text = block.text
+        best_end: int | None = None
+        best_ranking = ""
+        best_tokens = 0
+
+        for idx in range(unit_idx, len(units)):
+            cand_end = units[idx][1]
+            if cand_end <= cursor:
+                continue
+            cand_ranking = self._join_ranking(context_prefix, text[cursor:cand_end])
+            cand_tokens = self._tokenizer.count_tokens(cand_ranking)
+            if cand_tokens <= self._size:
+                best_end = cand_end
+                best_ranking = cand_ranking
+                best_tokens = cand_tokens
+            else:
+                break
+
+        if best_end is not None:
+            return best_end, best_ranking, best_tokens
+
+        # First unit itself overflows: try cell boundaries for tables, then token-offset slicing.
+        first_end = units[unit_idx][1] if unit_idx < len(units) else len(text)
+        if block.kind == "table":
+            cell_units = _contiguous_units(
+                block.split_boundaries,
+                kinds=frozenset({"cell"}),
+                start=cursor,
+                end=first_end,
+            )
+            if len(cell_units) > 1:
+                for c_start, c_end in cell_units:
+                    if c_end <= cursor:
+                        continue
+                    cand_ranking = self._join_ranking(context_prefix, text[cursor:c_end])
+                    cand_tokens = self._tokenizer.count_tokens(cand_ranking)
+                    if cand_tokens <= self._size:
+                        best_end = c_end
+                        best_ranking = cand_ranking
+                        best_tokens = cand_tokens
+                    else:
+                        break
+                if best_end is not None:
+                    return best_end, best_ranking, best_tokens
+                first_end = cell_units[0][1]
+
+        return self._fit_token_slice(text, cursor, first_end, context_prefix)
+
+    def _fit_token_slice(
+        self,
+        text: str,
+        start: int,
+        end: int,
+        context_prefix: str,
+    ) -> tuple[int, str, int]:
+        slice_text = text[start:end]
+        offsets = self._tokenizer.token_offsets(slice_text)
+        if not offsets:
+            ranking = self._join_ranking(context_prefix, slice_text)
+            tokens = self._tokenizer.count_tokens(ranking)
+            if tokens > self._size:
+                raise ChunkingError(
+                    f"cannot fit empty-offset slice within token budget {self._size}"
+                )
+            return end, ranking, tokens
+
+        # Binary search the largest token count k in [1, len(offsets)] that fits in self._size.
+        lo = 1
+        hi = len(offsets)
+        best_cut: int | None = None
+        best_ranking = ""
+        best_tokens = 0
+
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            rel_cut = len(slice_text) if mid == len(offsets) else offsets[mid - 1][1]
+            rel_cut = _extend_past_combining(slice_text, rel_cut, len(slice_text))
+            if rel_cut <= 0:
+                lo = mid + 1
+                continue
+            cand_ranking = self._join_ranking(context_prefix, slice_text[:rel_cut])
+            cand_tokens = self._tokenizer.count_tokens(cand_ranking)
+            if cand_tokens <= self._size:
+                best_cut = start + rel_cut
+                best_ranking = cand_ranking
+                best_tokens = cand_tokens
+                lo = mid + 1
+            else:
+                hi = mid - 1
+
+        if best_cut is None or best_cut <= start:
+            raise ChunkingError(
+                f"cannot make forward progress within token budget {self._size}"
+            )
+        return best_cut, best_ranking, best_tokens
+
+    def _next_cursor_with_progress(
+        self,
+        *,
+        block: Block,
+        units: list[tuple[int, int]],
+        prev_start: int,
+        prev_end: int,
+        table_header: str | None,
+        header_end: int,
+    ) -> int:
+        if self._overlap == 0:
+            return prev_end
+
+        text = block.text
+        chunk_text = text[prev_start:prev_end]
+        offsets = self._tokenizer.token_offsets(chunk_text)
+        if len(offsets) <= 1:
+            return prev_end
+
+        # Build candidate overlap start positions from most overlap to zero overlap.
+        candidates: list[int] = []
+        if len(offsets) > self._overlap:
+            tok_start = prev_start + offsets[-self._overlap][0]
+            tok_start = _extend_past_combining(text, tok_start, prev_end)
+            if prev_start < tok_start < prev_end:
+                candidates.append(tok_start)
+
+        # Prefer unit boundaries inside (prev_start, prev_end) that are at or after tok_start.
+        min_unit_start = candidates[0] if candidates else prev_start + 1
+        for u_start, _ in units:
+            if min_unit_start <= u_start < prev_end:
+                candidates.append(u_start)
+
+        # Deduplicate while preserving earliest-first preference, then fall back to stepping forward.
+        seen: set[int] = set()
+        ordered: list[int] = []
+        for pos in sorted(candidates):
+            if pos not in seen:
+                seen.add(pos)
+                ordered.append(pos)
+
+        # Also add progressively smaller token overlaps if needed.
+        step = max(1, self._overlap // 2)
+        for back in range(self._overlap - step, 0, -step):
+            if len(offsets) > back:
+                pos = _extend_past_combining(text, prev_start + offsets[-back][0], prev_end)
+                if prev_start < pos < prev_end and pos not in seen:
+                    seen.add(pos)
+                    ordered.append(pos)
+        ordered.append(prev_end)
+
+        for cand in ordered:
+            if cand >= prev_end:
+                return prev_end
+            use_table_header = (
+                table_header if (table_header is not None and cand >= header_end) else None
+            )
+            ctx = self._build_context_prefix(block.heading_path, table_header=use_table_header)
+            unit_idx = 0
+            while unit_idx < len(units) and units[unit_idx][1] <= cand:
+                unit_idx += 1
+            next_end, _, _ = self._pack_from_cursor(
+                block=block,
+                units=units,
+                unit_idx=unit_idx,
+                cursor=cand,
+                context_prefix=ctx,
+            )
+            if next_end > prev_end:
+                return cand
+
+        return prev_end
