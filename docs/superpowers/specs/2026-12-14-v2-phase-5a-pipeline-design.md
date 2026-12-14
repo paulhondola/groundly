@@ -1,6 +1,8 @@
-# Groundly v2 Phase 5a — Pipeline decomposition and extraction reuse
+# Groundly v2 Phase 5a — Verified extraction, shared cache and page-local chunking
 
-**Design for review · 14 December 2026** · [Phase 5 overview](2026-12-14-v2-phase-5-extension-proofs-design.md) · [Architecture](2026-12-09-v2-architecture-design.md) · [Phase 4 measurements](2026-12-13-v2-phase-4-services-on-demand-design.md#acceptance)
+**Design approved · 14 December 2026** · [Phase 5 overview](2026-12-14-v2-phase-5-extension-proofs-design.md) · [Architecture](2026-12-09-v2-architecture-design.md) · [Phase 4 measurements](2026-12-13-v2-phase-4-services-on-demand-design.md#acceptance)
+
+[Implementation plan](../plans/2026-12-14-v2-phase-5a-verified-extraction-cache-and-chunking.md)
 
 ## Intent and scope
 
@@ -48,9 +50,9 @@ Both chunkers take the same document contract. They use the pinned BGE-M3 tokeni
 
 Keep verbatim evidence and its source coordinates separate from constructed embedding text. Search, MCP, page reads and later evidence snapshots expose the original passage. Heading prefixes and repeated table context are never fabricated evidence. Keep [Phase 3 page semantics](2026-12-11-v2-phase-3-hybrid-retrieval-design.md#1-get_page-and-the-citation-resource) across HTTP, MCP and the grouped resource. Return every indexed chunk in order, with overlapping evidence intact so the full search passage still resolves. Keep original offsets internally for coverage checks. Never deduplicate by matching text.
 
-**Ranking proposal.** Use the same bounded contextualized text for BGE-M3 dense and sparse encoding, BM25 and reranking as in Phase 4. Store or deterministically reconstruct this input independently of the verbatim passage. This keeps the quality comparison focused on chunk boundaries. Test that a heading can affect ranking without appearing as an invented prefix in an evidence response. Keep complete heading metadata regardless of truncation.
+**Ranking input.** Use the same bounded contextualized text for BGE-M3 dense and sparse encoding, BM25 and reranking as in Phase 4. Store or deterministically reconstruct this input independently of the verbatim passage. This keeps the quality comparison focused on chunk boundaries. Test that a heading can affect ranking without appearing as an invented prefix in an evidence response. Keep complete heading metadata regardless of truncation.
 
-**Structural, the proposed default.** Group compatible adjacent blocks within their section and page. Keep meaningful headings, including standalone titles. Prefer whole blocks. On overflow split paragraphs by sentence, tables by row then cell, lists by item then sentence, and code by line. Keep equations whole when possible. An oversized indivisible unit falls back to safe text boundaries measured by tokens, with forward progress and no dropped content.
+**Structural, the default after acceptance.** Group compatible adjacent blocks within their section and page. Keep meaningful headings, including standalone titles. Prefer whole blocks. On overflow split paragraphs by sentence, tables by row then cell, lists by item then sentence, and code by line. Keep equations whole when possible. An oversized indivisible unit falls back to safe text boundaries measured by tokens, with forward progress and no dropped content.
 
 Overlap only within a forced split of one oversized logical block. Prefer full sentences or lines. Repeat table column headings as context only. Never overlap across pages or natural section boundaries.
 
@@ -118,8 +120,8 @@ Required automated evidence includes the following.
 8. Expose cache statistics and CLI management.
 9. Record final performance, review architecture and security, and run acceptance.
 
-## Design choices proposed for review
+## Approved implementation choices
 
-Use a versioned header, ordered page records and a final count and payload digest with Zstandard compression. Use bounded logical records and explicit offsets for unpaginated text. Spool encoded batches privately before the atomic index swap. Bump derived index compatibility for changed chunk semantics so existing Phase 4 indexes rebuild through ordinary indexing. Use an internal benchmark composition choice for the second chunker, with no public override. These are design proposals, not additional user requirements.
+Use a versioned header, ordered page records and a final count and payload digest with Zstandard compression. Use bounded logical records and explicit offsets for unpaginated text. Spool encoded batches privately before the atomic index swap. Bump derived index compatibility for changed chunk semantics so existing Phase 4 indexes rebuild through ordinary indexing. Use an internal benchmark composition choice for the second chunker, with no public override.
 
 The builder chooses internal module names, concrete record fields, limit values within current safeguards, default overlap sizes within the agreed rules, batching, staging layout, HTTP routes, DTO names and compression library. Keep the existing model distribution and one student installation. Keep raw results, reference data and course materials out of version control.

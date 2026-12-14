@@ -463,10 +463,16 @@ Traces serve debugging. Every process writes its own spans to the one file; no c
 
 ## What this changes in the phases
 
+See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-design.md#7-phases) for all phases and delivery status.
+
 | Phase | Added by these decisions |
 | --- | --- |
 | 3 | Increment 1 (`get_page`) also brings the narrow ports, per-module import contracts and worker errors in infra. |
 | 4 | On-demand services, idle settings, `groundly models`, offline use once installed, status tree, linked job spans, trace retention and lifecycle measurements. |
-| [5](../superpowers/specs/2026-12-14-v2-phase-5-extension-proofs-design.md) | Pipeline and cache, representation lifecycle, fusion, OCR adapters and experimental semantic chunking in separate PRs. |
+| [5a](../superpowers/specs/2026-12-14-v2-phase-5a-pipeline-design.md) | Verified snapshots, shared extraction cache, `groundly cache`, structural chunking and fixed-size benchmark windows. |
+| 5b | Select indexes and profiles, validate source settings, block searches on outdated indexes and expose chunker choice. |
+| 5c | Select and explain an alternative to RRF on a compatible index. |
+| 5d | Add Granite-Docling and optional MinerU2.5 indexing and model management. |
+| 5e | Compare experimental semantic splitting against structural and fixed-size chunks. |
 | 6 | Passage handle; the gate's stale and unavailable rule. |
 | 8 | ACP bridge and Sandbox services, with v1's permission seam and its isolation tests kept inside the sandbox; the run token held by the bridge, never the agent; runs as jobs; one running job per subject; `/api/events`; runs unavailable on Windows, recorded as a deliberate parity change. |

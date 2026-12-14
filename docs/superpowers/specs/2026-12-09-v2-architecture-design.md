@@ -168,19 +168,39 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 
 ## 7. Phases
 
-Each phase leaves a running system, built as small increments that are each checked end to end against v1's behavior where v1 had it; a piece with no v1 counterpart moves to the phase whose feature needs it. Phases 0–4 have full specs. Phase 5 has an overview and a separate design, plan, acceptance record and PR for each subphase.
+Each phase leaves a running system. Check each increment end to end against v1 where a counterpart exists. The [parity matrix](../../v2/parity.md) links migrated capabilities to tests. The tables distinguish merged features from approved designs and later targets.
 
-0. **Baseline** — parity matrix, v1 baseline measurements, the v2 agent instructions. [spec](2026-12-09-v2-phase-0-baseline-design.md)
-1. **End-to-end path** — index one fixture PDF and `search` it through every layer and host. [spec](2026-12-09-v2-phase-1-end-to-end-path-design.md)
-2. **Subjects, sources and jobs** — subject registry, linked sources with folder trees, revisions, the job manager. [spec](2026-12-09-v2-phase-2-subjects-sources-jobs-design.md)
-3. **Hybrid retrieval and reading** — v1's search ported in increments, each checked against v1: channel interface, dense, sparse and BM25 channels, RRF, reranking, `groundly search --explain`, `get_page` and the `groundly://` resource, the page's source-tree and material views, MLX/torch engine tolerance tests ported, the apd bench recorded against v1. [spec](2026-12-11-v2-phase-3-hybrid-retrieval-design.md) Narrow module ports land with `get_page`.
-4. **Services on demand and the model lifecycle** — the supervisor (on-demand start, idle stop, unload), idle settings in `config.toml`, `groundly models`, offline use once installed, the status tree, linked job spans, stage spans and trace retention, lifecycle measurements. [spec](2026-12-13-v2-phase-4-services-on-demand-design.md)
-5. **[Extension proofs](2026-12-14-v2-phase-5-extension-proofs-design.md)** — [5a pipeline decomposition and extraction reuse](2026-12-14-v2-phase-5a-pipeline-design.md), 5b representations, profiles and folder settings, 5c second fusion strategy, 5d Granite and optional MinerU OCR, 5e experimental semantic chunking. Record extension diffs and benchmark through the product ports.
-6. **Grounded knowledge** — topic gate (`submit_tree`, `topic`), evidence snapshots, question gate (`submit_questions`, `remove_questions`), `groundly skill`.
-7. **Assessments** — question bank, tests on the page, grading (`review_answers`), `progress`, mastery.
-8. **Agent runs** — the ACP bridge and Sandbox services, runs as jobs in the run lane, per-run tokens held by the bridge, `/api/events`, provider discovery and quota.
-9. **Sharing and operations** — export/import (folder tree preserved), managed copies (`--copy`), backup/restore, Tailscale pairing, activity and devices view, minimal trace view, general configuration commands.
-10. **Release** — parity review against the matrix, security review, performance against the Phase 0 baseline, cross-platform install smoke tests, docs, Groundly 2.0.
+### Merged through Phase 4
+
+| Phase | Feature | Delivered behavior |
+| --- | --- | --- |
+| [0](2026-12-09-v2-phase-0-baseline-design.md) | v1 parity inventory and APD benchmark | Record the v1 capability matrix, high-risk tests, indexing time, memory, retrieval quality and latency. Establish v2 agent rules. |
+| [1](2026-12-09-v2-phase-1-end-to-end-path-design.md) | Index a PDF and search it from every host | Start and stop one Core server. Return the same cited dense-search hits through HTTP, CLI, MCP, the stdio relay and the page. Trace the request into RAG. |
+| [2](2026-12-09-v2-phase-2-subjects-sources-jobs-design.md) | Link folders and manage incremental indexing jobs | List, title and remove subjects. Track source-relative paths and file revisions, retain unavailable hits and skip unchanged files. Persist jobs across refresh, cancel, interruption and explicit retry. |
+| [3](2026-12-11-v2-phase-3-hybrid-retrieval-design.md) | Rank hybrid search results and open cited pages | Fuse dense, learned sparse and BM25 rankings with RRF. Rerank by default, expose `--explain` and `--no-rerank`, resolve `get_page` and `groundly://`, and browse the source tree and PDFs. Check MLX/torch agreement and APD quality. |
+| [4](2026-12-13-v2-phase-4-services-on-demand-design.md) | Install offline models and release idle RAG memory | Start RAG on first use. Configure idle timers, install, list, uninstall and unload models, and inspect process memory and job counts. Link request and job traces, retain them for seven days and measure offline operation and memory release. |
+
+### Phase 5 features and acceptance status
+
+The [Phase 5 overview](2026-12-14-v2-phase-5-extension-proofs-design.md) covers five separate PRs. Record the adapter and registration diffs for each new strategy and run benchmarks through the product pipeline. Each subphase gets its own design, plan and acceptance record.
+
+| Phase | Feature | Delivery boundary | Status |
+| --- | --- | --- | --- |
+| [5a](2026-12-14-v2-phase-5a-pipeline-design.md) | Reuse verified extraction across chunkers | Stage verified input bytes. Cache structured pages per subject. Add `groundly cache` inspection and clearing. Gate structural chunking on quality and cost. Exercise fixed-size windows through tests and benchmarks. | Design approved |
+| 5b | Select indexes and retrieval profiles per subject | Choose named presets and query profiles, activate persistent representations, enforce freshness and validate folder OCR languages and ignore rules. Expose chunker selection. Plain indexing stays on standard Docling. | Planned |
+| 5c | Compare search fusion strategies on one index | Make fusion selectable, retain RRF, add a second algorithm and explain how each ranks the same candidates. | Planned |
+| 5d | Index with Granite-Docling and optional MinerU2.5 | Add both OCR adapters, offline model management and platform checks. Keep Docling + RapidOCR as default. Package MinerU in `groundly[research]`. | Planned |
+| 5e | Split passages by topic changes using local BGE-M3 | Add experimental semantic chunking and compare its boundaries, cost and retrieval quality with structural and fixed-size chunking on identical extractions. | Planned |
+
+### Later feature targets
+
+| Phase | Feature | Planned behavior |
+| --- | --- | --- |
+| 6 | Build topic trees and admit evidence-backed questions | Add `outline`, `submit_tree`, `topic`, `submit_questions`, `remove_questions`, the topic tree API and `groundly skill install/uninstall`. Apply topicality and question gates. Preserve passage handles and immutable evidence snapshots. |
+| 7 | Take tests, review attempts and track mastery | Serve the question bank, tests, answer checks and attempt history on the page. Add grading through `review_answers` and mastery reporting through `progress`. |
+| 8 | Queue and monitor sandboxed agent runs | Select an agent, inspect provider quota, start, stop and dequeue runs. Launch through ACP and the Sandbox service with scoped tokens and stream job events over `/api/events`. |
+| 9 | Share subjects, restore backups and pair remote devices | Export and import folder-preserving bundles, index managed copies with `--copy`, back up and restore, pair and revoke Tailscale devices, inspect activity and traces, and manage configuration. |
+| 10 | Validate and release Groundly 2.0 | Close the parity matrix, review security, compare performance against Phase 0, smoke-test supported platform installs and publish release documentation. |
 
 ## 8. Calls made while writing this down
 

@@ -1,6 +1,6 @@
-# Groundly v2 Phase 5 — Extension proofs
+# Groundly v2 Phase 5 — Configurable extraction, chunking and search
 
-**Design for review · 14 December 2026** · [Architecture](2026-12-09-v2-architecture-design.md) · [Phase 4 acceptance](2026-12-13-v2-phase-4-services-on-demand-design.md#acceptance) · [Phase 5a design](2026-12-14-v2-phase-5a-pipeline-design.md)
+**Design approved · 14 December 2026** · [Architecture](2026-12-09-v2-architecture-design.md) · [Phase 4 acceptance](2026-12-13-v2-phase-4-services-on-demand-design.md#acceptance) · [Phase 5a design](2026-12-14-v2-phase-5a-pipeline-design.md)
 
 ## Why this phase exists
 
@@ -12,13 +12,13 @@ Phase 5 has no standalone v1 rows in the [parity matrix](../../v2/parity.md). It
 
 One large PR would bury the cost of each adapter in the pipeline refactor. A separate benchmark implementation would leave production extensibility untested. We chose five independently reviewable PRs. Each has its own design, implementation plan, tests and acceptance record. Main phases merge directly into `main`. There is no permanent rebuild branch.
 
-| PR | What it delivers | Evidence needed to close it |
+| PR | Feature | Evidence needed to close it |
 | --- | --- | --- |
-| [5a](2026-12-14-v2-phase-5a-pipeline-design.md) | Verified extraction, intermediate documents, shared cache, structural and fixed-size chunking | Retrieval and performance gates, cache reuse, source integrity and failure isolation |
-| 5b | Named build presets and retrieval profiles, persistent representations, activation, freshness and folder configuration | Switch without rebuilding, reject incompatible changes, exercise strict freshness and preflight across hosts |
-| 5c | Pluggable fusion, a second strategy alongside RRF and configurable query parameters | Same index and queries, ranked results and measured differences, extension diff |
-| 5d | Granite-Docling and optional MinerU2.5, model lifecycle and packaging | Real extraction with each engine, independent adapter diffs, offline and resource checks |
-| 5e | Experimental semantic chunking using the existing local BGE-M3 instance | Same cached extraction, boundary and citation tests, cost and retrieval comparison, extension diff |
+| [5a](2026-12-14-v2-phase-5a-pipeline-design.md) | Verify source bytes, inspect and clear a shared extraction cache, and compare page-local structural and fixed-size chunking. Fixed-size selection is internal until 5b. | Retrieval and performance gates, cache reuse, source integrity and failure isolation |
+| 5b | Select chunkers through named presets, switch active indexes and retrieval profiles, reject outdated searches and validate folder languages and ignore rules. | Switch without rebuilding, reject incompatible changes, exercise strict freshness and preflight across hosts |
+| 5c | Select RRF or a second fusion strategy and compare explained rankings on the same index. | Same index and queries, ranked results and measured differences, extension diff |
+| 5d | Install and use Granite-Docling or optional MinerU2.5 for OCR alongside standard Docling. | Real extraction with each engine, independent adapter diffs, offline and resource checks |
+| 5e | Split passages at topic changes with the existing local BGE-M3 embedder as an experimental option. | Same cached extraction, boundary and citation tests, cost and retrieval comparison, extension diff |
 
 5a precedes 5b. The last three depend on 5b and can be evaluated independently. Consolidate measurements after the five PRs. The core thesis comparisons remain OCR and fusion. Semantic chunking is a separate experiment that can be deferred by an explicit scope decision if the timetable changes. This overview records cross-phase decisions. The later phase specs settle their remaining implementation choices.
 
