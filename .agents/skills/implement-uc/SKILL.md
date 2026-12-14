@@ -19,4 +19,4 @@ Input: a UC id (UC-01…UC-30) or feature name. The acceptance criteria in `docs
 
 5. **Verify.** Run the test list; every acceptance criterion must map to a passing test. Report the mapping explicitly (criterion → test name → pass/fail).
 
-6. **Close the loop.** If implementation forced a deviation from the documented flow, update the UC doc in the same change set and say why. Consider running the `spec-guardian` agent on the diff before finishing.
+6. **Close the loop.** If implementation forced a deviation from the documented flow, update the UC doc in the same change set and say why.

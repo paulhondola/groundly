@@ -1,13 +1,25 @@
-from pathlib import Path
 import tomllib
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 REVIEW = ROOT / "docs/agents/review"
 
-ROLES = {f"{name}-reviewer" for name in (
-    "correctness", "architecture", "security", "simplicity", "testing",
-    "reliability", "performance", "grounding", "usability", "requirements",
-)}
+ROLES = {
+    f"{name}-reviewer"
+    for name in (
+        "correctness",
+        "architecture",
+        "security",
+        "simplicity",
+        "testing",
+        "reliability",
+        "performance",
+        "grounding",
+        "usability",
+        "requirements",
+    )
+}
+
 
 def test_review_briefs():
     assert {p.stem for p in (REVIEW / "roles").glob("*.md")} == ROLES
@@ -19,3 +31,25 @@ def test_review_briefs():
         for heading in ("## Checks", "## Optional guidance", "## Evidence"):
             assert heading in brief, role
         assert "docs/v1/" not in brief
+
+
+def test_review_registrations():
+    for role in ROLES:
+        codex = tomllib.loads((ROOT / f".codex/agents/{role}.toml").read_text())
+        claude = (ROOT / f".claude/agents/{role}.md").read_text()
+        _, meta, body = claude.split("---", 2)
+        assert codex["name"] == role
+        assert f"name: {role}" in meta.splitlines()
+        for prompt in (codex["developer_instructions"], body):
+            assert "docs/agents/review/protocol.md" in prompt
+            assert f"docs/agents/review/roles/{role}.md" in prompt
+
+
+def test_retired_reviewer_names():
+    paths = [ROOT / "AGENTS.md", ROOT / "CLAUDE.md"]
+    for host in (".claude", ".agents"):
+        paths.append(ROOT / host / "skills/implement-uc/SKILL.md")
+    for old in ("adversarial-reviewer", "spec-guardian", "performance-specialist"):
+        assert not (ROOT / f".claude/agents/{old}.md").exists()
+        assert not (ROOT / f".codex/agents/{old}.toml").exists()
+        assert all(old not in path.read_text() for path in paths)
