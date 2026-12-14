@@ -121,23 +121,25 @@ class SparseChannel:
 
 
 class Bm25Channel:
-    """FTS5 BM25 lexical channel synced to `chunks` by SQLite triggers."""
+    """FTS5 BM25 lexical channel synced to `chunks.ranking_text` by SQLite triggers."""
 
     name: str = "bm25"
     ddl: tuple[str, ...] = (
         (
             "CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts "
-            "USING fts5(text, content='chunks', content_rowid='id')"
+            "USING fts5(ranking_text, content='chunks', content_rowid='id')"
         ),
         """CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN
-            INSERT INTO chunks_fts(rowid, text) VALUES (new.id, new.text);
+            INSERT INTO chunks_fts(rowid, ranking_text) VALUES (new.id, new.ranking_text);
         END""",
         """CREATE TRIGGER IF NOT EXISTS chunks_ad AFTER DELETE ON chunks BEGIN
-            INSERT INTO chunks_fts(chunks_fts, rowid, text) VALUES ('delete', old.id, old.text);
+            INSERT INTO chunks_fts(chunks_fts, rowid, ranking_text)
+            VALUES ('delete', old.id, old.ranking_text);
         END""",
         """CREATE TRIGGER IF NOT EXISTS chunks_au AFTER UPDATE ON chunks BEGIN
-            INSERT INTO chunks_fts(chunks_fts, rowid, text) VALUES ('delete', old.id, old.text);
-            INSERT INTO chunks_fts(rowid, text) VALUES (new.id, new.text);
+            INSERT INTO chunks_fts(chunks_fts, rowid, ranking_text)
+            VALUES ('delete', old.id, old.ranking_text);
+            INSERT INTO chunks_fts(rowid, ranking_text) VALUES (new.id, new.ranking_text);
         END""",
     )
 

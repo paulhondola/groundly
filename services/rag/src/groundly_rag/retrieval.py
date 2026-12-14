@@ -43,6 +43,7 @@ class _Candidate:
     source: str
     relative_path: str
     chunk: RagChunk
+    ranking_text: str
     fused_rank: int
     fused_score: float
     rerank_score: float | None = None
@@ -81,16 +82,24 @@ def search(
         with traced("fuse") as fuse_span:
             fused = rrf(list(rankings.values()))[:pool]
             fuse_span.set_attribute("groundly.count", len(fused))
-        resolved = store.chunks([cid for cid, _ in fused])
+        candidate_ids = [cid for cid, _ in fused]
+        resolved = store.chunks(candidate_ids)
+        ranking_map = store.ranking_texts(list(resolved))
 
     candidates = [
-        _Candidate(cid, *resolved[cid], rank, score)
+        _Candidate(
+            cid,
+            *resolved[cid],
+            ranking_map.get(cid, resolved[cid][2].text),
+            rank,
+            score,
+        )
         for rank, (cid, score) in enumerate(fused, 1)
         if cid in resolved
     ]
     if rerank and candidates:
         with traced("rerank", count=len(candidates)):
-            pairs = [(query, c.chunk.text) for c in candidates]
+            pairs = [(query, c.ranking_text) for c in candidates]
             scores = validate_scores(reranker.compute_score(pairs), len(pairs))
             for candidate, score in zip(candidates, scores, strict=True):
                 candidate.rerank_score = score

@@ -9,16 +9,25 @@ from pathlib import Path
 from typing import Any
 
 import sqlite_vec
-from groundly_contracts.rag import RagChunk, RagIndexedFile
+from groundly_contracts.rag import RagChunk, RagFile, RagIndexedFile
 
 from groundly_rag.channels import CHANNELS, Channel
 from groundly_rag.embedder import Encoded
 from groundly_rag.extraction.extract import ChunkData
+from groundly_rag.models.paths import is_link
 from groundly_rag.pins import EMBEDDING_DIM, EMBEDDING_MODEL, HF_REVISION
+from groundly_rag.spool import (
+    SPOOL_SCHEMA_VERSION,
+    deserialize_dense_blob,
+    deserialize_sparse_weights,
+)
 
 # 2: chunks keyed by (source, relative_path). 3: files, each file's indexed revision.
 # 4: sparse_terms channel table. 5: chunks_fts FTS5 virtual table and triggers.
-SCHEMA_VERSION = 5
+# 6: separate ranking_text and source_spans on chunks; FTS5 indexes ranking_text.
+SCHEMA_VERSION = 6
+_DELETE_BATCH_SIZE = 256
+_STAGE_READ_BATCH_SIZE = 64
 
 # What a query needs to match: an index built with other values must be rebuilt.
 _IDENTITY = {"embedding_model": EMBEDDING_MODEL, "hf_revision": HF_REVISION, "dim": EMBEDDING_DIM}
@@ -54,6 +63,8 @@ _DDL = (
         page INTEGER,
         heading_path TEXT,
         text TEXT NOT NULL,
+        ranking_text TEXT NOT NULL,
+        source_spans TEXT NOT NULL,
         token_count INTEGER NOT NULL)""",
     "CREATE INDEX IF NOT EXISTS chunks_source_path ON chunks(source, relative_path)",
 )
@@ -173,6 +184,27 @@ class IndexStore:
             )
         return version
 
+    def _delete_file_chunks(self, key: tuple[str, str]) -> None:
+        first = True
+        while True:
+            ids = [
+                r[0]
+                for r in self._conn.execute(
+                    "SELECT id FROM chunks WHERE source = ? AND relative_path = ? LIMIT ?",
+                    (*key, _DELETE_BATCH_SIZE),
+                ).fetchall()
+            ]
+            if not ids:
+                if first:
+                    for channel in self._channels:
+                        channel.delete(self._conn, [])
+                break
+            first = False
+            for channel in self._channels:
+                channel.delete(self._conn, ids)
+            placeholders = ",".join("?" for _ in ids)
+            self._conn.execute(f"DELETE FROM chunks WHERE id IN ({placeholders})", ids)
+
     def replace_file(
         self,
         source: str,
@@ -189,15 +221,7 @@ class IndexStore:
             raise ValueError("chunks need the revision they come from")
         key = (source, relative_path)
         with self._conn:
-            ids = [
-                r[0]
-                for r in self._conn.execute(
-                    "SELECT id FROM chunks WHERE source = ? AND relative_path = ?", key
-                )
-            ]
-            for channel in self._channels:
-                channel.delete(self._conn, ids)
-            self._conn.execute("DELETE FROM chunks WHERE source = ? AND relative_path = ?", key)
+            self._delete_file_chunks(key)
             if sha256 is None:
                 self._conn.execute("DELETE FROM files WHERE source = ? AND relative_path = ?", key)
                 return
@@ -208,13 +232,90 @@ class IndexStore:
             )
             for chunk, enc in zip(chunks, encoded, strict=True):
                 cur = self._conn.execute(
-                    "INSERT INTO chunks(source, relative_path, page, heading_path, text, token_count) "
-                    "VALUES (?,?,?,?,?,?)",
-                    (*key, chunk.page, chunk.heading_path, chunk.text, chunk.token_count),
+                    "INSERT INTO chunks(source, relative_path, page, heading_path, text, "
+                    "ranking_text, source_spans, token_count) VALUES (?,?,?,?,?,?,?,?)",
+                    (
+                        *key,
+                        chunk.page,
+                        chunk.heading_path,
+                        chunk.text,
+                        chunk.text,
+                        "[]",
+                        chunk.token_count,
+                    ),
                 )
                 assert cur.lastrowid is not None
                 for channel in self._channels:
                     channel.write(self._conn, cur.lastrowid, chunk.text, enc)
+
+    def replace_staged(self, file: RagFile, path: Path) -> None:
+        """Atomically swap one file's chunks and all channel entries from a closed SQLite spool."""
+        sidecars = [Path(f"{path}{suffix}") for suffix in ("-wal", "-shm", "-journal")]
+        for entry in (path, *sidecars):
+            if is_link(entry):
+                raise RepresentationMismatch(f"the spool entry {entry.name} is a symlink")
+        spool_conn = sqlite3.connect(
+            f"{path.absolute().as_uri()}?mode=ro", uri=True, check_same_thread=False
+        )
+        try:
+            spool_conn.execute("PRAGMA busy_timeout=5000")
+            spool_version = spool_conn.execute("PRAGMA user_version").fetchone()[0]
+            if spool_version != SPOOL_SCHEMA_VERSION:
+                raise ValueError(
+                    f"unsupported spool schema version {spool_version} != {SPOOL_SCHEMA_VERSION}"
+                )
+            dim_row = spool_conn.execute(
+                "SELECT value FROM spool_meta WHERE key = 'embedding_dim'"
+            ).fetchone()
+            if dim_row is None or dim_row[0] != str(EMBEDDING_DIM):
+                raise ValueError("spool embedding dimension does not match index")
+
+            key = (file.source, file.relative_path)
+            spool_cur = spool_conn.execute(
+                """SELECT page, heading_path, text, ranking_text, source_spans, token_count,
+                          dense_blob, sparse_json
+                   FROM staged_chunks
+                   ORDER BY seq"""
+            )
+            with self._conn:
+                self._delete_file_chunks(key)
+                self._conn.execute(
+                    "INSERT INTO files(source, relative_path, sha256) VALUES (?,?,?) "
+                    "ON CONFLICT(source, relative_path) DO UPDATE SET sha256 = excluded.sha256",
+                    (*key, file.sha256),
+                )
+                while batch := spool_cur.fetchmany(_STAGE_READ_BATCH_SIZE):
+                    for (
+                        page,
+                        heading_path,
+                        text,
+                        ranking_text,
+                        source_spans,
+                        token_count,
+                        dense_blob,
+                        sparse_json,
+                    ) in batch:
+                        dense = deserialize_dense_blob(dense_blob)
+                        sparse = deserialize_sparse_weights(sparse_json)
+                        cur = self._conn.execute(
+                            "INSERT INTO chunks(source, relative_path, page, heading_path, text, "
+                            "ranking_text, source_spans, token_count) VALUES (?,?,?,?,?,?,?,?)",
+                            (
+                                *key,
+                                page,
+                                heading_path,
+                                text,
+                                ranking_text,
+                                source_spans,
+                                token_count,
+                            ),
+                        )
+                        assert cur.lastrowid is not None
+                        enc: Encoded = (dense, sparse)
+                        for channel in self._channels:
+                            channel.write(self._conn, cur.lastrowid, ranking_text, enc)
+        finally:
+            spool_conn.close()
 
     def indexed(self) -> list[RagIndexedFile]:
         rows = self._conn.execute(
@@ -239,6 +340,18 @@ class IndexStore:
             cid: (s, p, RagChunk(page=pg, heading_path=hp, text=t, sha256=h))
             for cid, s, p, pg, hp, t, h in rows
         }
+
+    def ranking_texts(self, ids: list[int]) -> dict[int, str]:
+        """Resolve chunk ids to their ranking_text inside the caller's snapshot."""
+        unique_ids = list(dict.fromkeys(ids))
+        if not unique_ids:
+            return {}
+        placeholders = ",".join("?" for _ in unique_ids)
+        rows = self._conn.execute(
+            f"SELECT id, ranking_text FROM chunks WHERE id IN ({placeholders})",
+            unique_ids,
+        ).fetchall()
+        return {cid: rt for cid, rt in rows}
 
     def page_chunks(self, source: str, relative_path: str, page: int | None) -> list[RagChunk]:
         """Return chunks for one page (or the whole file when `page` is None), ordered by page

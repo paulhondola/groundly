@@ -6,7 +6,11 @@ from pathlib import Path
 
 import httpx
 import pytest
+from groundly_contracts.rag import RagFile
 from groundly_rag.app import create_app
+from groundly_rag.channels import CHANNELS
+from groundly_rag.chunking import Passage, SourceSpan
+from groundly_rag.document import Block, Locator, Page
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.index_store import (
@@ -18,6 +22,7 @@ from groundly_rag.index_store import (
 )
 from groundly_rag.reranker import OverlapReranker
 from groundly_rag.retrieval import search
+from groundly_rag.spool import stage_vectors
 
 A, B = "a" * 64, "b" * 64
 
@@ -272,3 +277,157 @@ def test_unreadable_manifest_cannot_trigger_rebuild(tmp_path, monkeypatch):
     store = IndexStore(path, read_only=True)
     assert store.indexed()[0].sha256 == A
     store.close()
+
+
+def test_staged_swap_rolls_back_all_channels(tmp_path):
+    emb = HashEmbedder()
+    index_path = tmp_path / "index.db"
+    file_a = RagFile(source="lec", path=str(tmp_path / "a.pdf"), relative_path="a.pdf", sha256=A)
+    file_b = RagFile(source="lec", path=str(tmp_path / "a.pdf"), relative_path="a.pdf", sha256=B)
+
+    class _StubChunker:
+        def __init__(self, label: str) -> None:
+            self._label = label
+
+        def chunks(self, page: Page):
+            for idx, block in enumerate(page.blocks):
+                yield Passage(
+                    text=f"{self._label} body {idx}",
+                    ranking_text=f"Heading > {self._label} body {idx}",
+                    page=page.physical_page,
+                    heading_path=("Heading",),
+                    source_spans=(
+                        SourceSpan(
+                            block_order=block.order,
+                            start=0,
+                            end=len(block.text),
+                            locator=block.locator,
+                        ),
+                    ),
+                    token_count=6,
+                )
+
+    def _page(text: str) -> list[Page]:
+        return [
+            Page(
+                ordinal=1,
+                physical_page=1,
+                blocks=(
+                    Block(
+                        kind="paragraph",
+                        text=text,
+                        heading_path=("Heading",),
+                        order=0,
+                        locator=Locator(page=1),
+                    ),
+                ),
+            )
+        ]
+
+    spool_a = tmp_path / "spool_a.db"
+    assert stage_vectors(_page("alpha"), _StubChunker("alpha"), emb, spool_a) == 1
+    writer = IndexStore(index_path)
+    writer.replace_staged(file_a, spool_a)
+
+    reader = IndexStore(index_path, read_only=True)
+    old_revision_hits = search(reader, emb, OverlapReranker(), "alpha", k=5)
+    assert len(old_revision_hits) == 1
+    assert old_revision_hits[0].sha256 == A
+
+    class _FailingFinalChannel:
+        name = "fail_final"
+        ddl = ("CREATE TABLE IF NOT EXISTS fail_marks(chunk_id INTEGER PRIMARY KEY)",)
+
+        def write(self, conn, chunk_id, text, encoded) -> None:
+            raise RuntimeError("injected final channel failure")
+
+        def delete(self, conn, chunk_ids) -> None:
+            pass
+
+        def search(self, conn, query, k) -> list[int]:
+            return []
+
+    failing_writer = IndexStore(index_path, channels=(*CHANNELS, _FailingFinalChannel()))
+    spool_b = tmp_path / "spool_b.db"
+    assert stage_vectors(_page("omega"), _StubChunker("omega"), emb, spool_b) == 1
+
+    with pytest.raises(RuntimeError, match="injected final channel failure"):
+        failing_writer.replace_staged(file_b, spool_b)
+
+    visible_after = search(reader, emb, OverlapReranker(), "alpha", k=5)
+    assert visible_after == old_revision_hits
+    assert [(f.relative_path, f.sha256) for f in reader.indexed()] == [("a.pdf", A)]
+    assert reader.conn.execute("SELECT text FROM chunks").fetchall() == [("alpha body 0",)]
+    assert (
+        reader.conn.execute("SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH 'omega'").fetchall()
+        == []
+    )
+
+    failing_writer.close()
+    reader.close()
+    writer.close()
+
+
+def test_staged_swap_batched_delete_and_lost_index_rebuild(tmp_path):
+    emb = HashEmbedder()
+    index_path = tmp_path / "index.db"
+    file_a = RagFile(source="lec", path=str(tmp_path / "big.pdf"), relative_path="big.pdf", sha256=A)
+    file_b = RagFile(source="lec", path=str(tmp_path / "big.pdf"), relative_path="big.pdf", sha256=B)
+
+    class _MultiChunker:
+        def __init__(self, count: int, label: str) -> None:
+            self._count = count
+            self._label = label
+
+        def chunks(self, page: Page):
+            for idx in range(self._count):
+                yield Passage(
+                    text=f"{self._label} item {idx}",
+                    ranking_text=f"TopicHeading > {self._label} item {idx}",
+                    page=page.physical_page,
+                    heading_path=("TopicHeading",),
+                    source_spans=(
+                        SourceSpan(block_order=0, start=0, end=5, locator=Locator(page=1)),
+                    ),
+                    token_count=5,
+                )
+
+    pages = [
+        Page(
+            ordinal=1,
+            physical_page=1,
+            blocks=(
+                Block(
+                    kind="paragraph",
+                    text="body",
+                    heading_path=("TopicHeading",),
+                    order=0,
+                    locator=Locator(page=1),
+                ),
+            ),
+        )
+    ]
+
+    spool_a = tmp_path / "spool_a.db"
+    assert stage_vectors(pages, _MultiChunker(270, "old"), emb, spool_a) == 270
+    writer = IndexStore(index_path)
+    writer.replace_staged(file_a, spool_a)
+    assert writer.conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0] == 270
+
+    spool_b = tmp_path / "spool_b.db"
+    assert stage_vectors(pages, _MultiChunker(3, "fresh"), emb, spool_b) == 3
+    writer.replace_staged(file_b, spool_b)
+    assert writer.conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0] == 3
+    assert writer.conn.execute("SELECT COUNT(*) FROM vectors").fetchone()[0] == 3
+    assert [(f.relative_path, f.sha256) for f in writer.indexed()] == [("big.pdf", B)]
+    writer.close()
+
+    # A lost index.db raises IndexMissing on read-only open and rebuilds on writable open.
+    index_path.unlink()
+    with pytest.raises(IndexMissing):
+        IndexStore(index_path, read_only=True)
+    rebuilt = IndexStore(index_path)
+    assert rebuilt.indexed() == []
+    rebuilt.replace_staged(file_b, spool_b)
+    assert [(f.relative_path, f.sha256) for f in rebuilt.indexed()] == [("big.pdf", B)]
+    rebuilt.close()
