@@ -12,6 +12,7 @@ import pytest
 from groundly_rag.chunking import (
     Chunker,
     ChunkingError,
+    FixedChunker,
     Passage,
     StructuralChunker,
     load_tokenizer,
@@ -395,3 +396,90 @@ def test_importing_chunking_loads_no_docling_or_torch(docling_models: Path) -> N
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "[]"
+
+
+@pytest.mark.parametrize("tok_kind", ["stub", "installed"])
+def test_fixed_window_progress_and_reset(tok_kind: str, docling_models: Path) -> None:
+    tokenizer = _make_tokenizer(tok_kind, docling_models)
+    chunker: Chunker = FixedChunker(tokenizer, size=512, overlap=64)
+    assert isinstance(chunker, Chunker)
+
+    # Reject invalid sizes and overlaps (including overlap at or above usable capacity).
+    special = tokenizer.count_tokens("")
+    with pytest.raises(ChunkingError):
+        FixedChunker(tokenizer, size=0, overlap=0)
+    with pytest.raises(ChunkingError):
+        FixedChunker(tokenizer, size=513, overlap=0)
+    with pytest.raises(ChunkingError):
+        FixedChunker(tokenizer, size=64, overlap=-1)
+    usable_64 = 64 - special - math.floor(0.20 * 64)
+    with pytest.raises(ChunkingError):
+        FixedChunker(tokenizer, size=64, overlap=usable_64)
+    with pytest.raises(ChunkingError):
+        FixedChunker(tokenizer, size=64, overlap=usable_64 + 1)
+    with pytest.raises(ChunkingError):
+        FixedChunker(tokenizer, size=special, overlap=0)
+
+    # Adjacent pages with multiple blocks each.
+    p1_b0 = Block(
+        kind="heading",
+        text="Section One",
+        heading_path=(),
+        order=0,
+        locator=Locator(page=1),
+    )
+    p1_b1_text = " ".join(f"alpha{i}" for i in range(90))
+    p1_b1 = Block(
+        kind="paragraph",
+        text=p1_b1_text,
+        heading_path=("Section One",),
+        order=1,
+        locator=Locator(page=1),
+    )
+    p2_b0_text = " ".join(f"beta{i}" for i in range(80))
+    p2_b0 = Block(
+        kind="paragraph",
+        text=p2_b0_text,
+        heading_path=("Section Two",),
+        order=0,
+        locator=Locator(page=2),
+    )
+    page1 = Page(ordinal=0, physical_page=1, blocks=(p1_b0, p1_b1))
+    page2 = Page(ordinal=1, physical_page=2, blocks=(p2_b0,))
+
+    small_chunker = FixedChunker(tokenizer, size=48, overlap=8)
+    p1_passages = list(small_chunker.chunks(page1))
+    p2_passages = list(small_chunker.chunks(page2))
+
+    assert len(p1_passages) >= 2
+    assert len(p2_passages) >= 2
+
+    # Page boundary reset: page 2 starts cleanly at block 0 offset 0 with no page 1 leakage.
+    assert p2_passages[0].page == 2
+    assert p2_passages[0].source_spans[0].start == 0
+    assert "alpha" not in p2_passages[0].text
+    assert "beta" not in p1_passages[-1].text
+
+    # Overlap within page 1: second passage starts before first passage ends.
+    p1_first_end = p1_passages[0].source_spans[-1].end
+    if p1_passages[1].source_spans[0].block_order == p1_passages[0].source_spans[-1].block_order:
+        assert p1_passages[1].source_spans[0].start < p1_first_end
+
+    # Budget, page-locality, and exact span reconstruction across adjacent pages.
+    for pg, passages in ((page1, p1_passages), (page2, p2_passages)):
+        for passage in passages:
+            assert passage.page == pg.physical_page
+            assert {s.locator.page for s in passage.source_spans} == {pg.physical_page}
+            encoded_len = tokenizer.count_tokens(passage.ranking_text)
+            assert encoded_len <= 48
+            assert passage.token_count == encoded_len
+        for block in pg.blocks:
+            reconstructed_from_spans = _reconstruct_block_coverage(block, passages)
+            original = block.text
+            assert reconstructed_from_spans == original
+
+    # Boundary overlap (usable_capacity - 1) still makes forward progress.
+    tight_chunker = FixedChunker(tokenizer, size=64, overlap=usable_64 - 1)
+    tight_passages = list(tight_chunker.chunks(page2))
+    assert len(tight_passages) >= 2
+    assert _reconstruct_block_coverage(p2_b0, tight_passages) == p2_b0_text

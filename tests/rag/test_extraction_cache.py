@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 from groundly_contracts.rag import RagFile, RagFileOutcome, RagIndexRequest
-from groundly_rag.chunking import StructuralChunker
+from groundly_rag.chunking import FixedChunker, StructuralChunker
 from groundly_rag.document import (
     DOCUMENT_SCHEMA_VERSION,
     Block,
@@ -621,3 +621,89 @@ def test_final_source_mismatch_on_cache_hit(tmp_path: Path) -> None:
     assert "changed after the scan" in (outcomes[0].error or "")
     assert store2.indexed() == []
     store2.close()
+
+
+def test_two_indexes_one_extraction(tmp_path: Path) -> None:
+    from bench.retrieval.rebuild import rebuild
+
+    home = tmp_path / "home"
+    models = _make_installed_models(home / "models")
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    notes = corpus / "notes.md"
+    notes.write_text(
+        "# Virtual Memory\n\n" + " ".join(f"frame{i}" for i in range(120)) + "\n",
+        encoding="utf-8",
+    )
+    sha = _sha256(notes)
+    file_item = RagFile(
+        source="lec",
+        path=str(notes),
+        relative_path="notes.md",
+        sha256=sha,
+    )
+
+    extractions = 0
+    echo_argv = _write_echo_worker(tmp_path)
+
+    def _inc() -> None:
+        nonlocal extractions
+        extractions += 1
+
+    def counting_factory() -> SubprocessExtractor:
+        return _CountingExtractor(argv=echo_argv, on_start=_inc)
+
+    structural_req = RagIndexRequest(
+        subject="os",
+        representation="default",
+        operation="op-struct1",
+        files=[file_item],
+    )
+    structural_outcomes = rebuild(
+        home,
+        structural_req,
+        StructuralChunker(OfflineTokenizer(), size=64, overlap=8),
+        embedder=HashEmbedder(),
+        extractor_argv=echo_argv,
+        extractor_factory=counting_factory,
+        models=models,
+    )
+    assert len(structural_outcomes) == 1
+    assert structural_outcomes[0].status == "indexed"
+    assert structural_outcomes[0].cache.misses == 1
+    assert structural_outcomes[0].cache.hits == 0
+
+    structural_db = home / "subjects" / "os" / "representations" / "default" / "index.db"
+    structural_bytes = structural_db.read_bytes()
+
+    fixed_req = RagIndexRequest(
+        subject="os",
+        representation="fixed-64-8",
+        operation="op-fixed01",
+        files=[file_item],
+    )
+    fixed_outcomes = rebuild(
+        home,
+        fixed_req,
+        FixedChunker(OfflineTokenizer(), size=64, overlap=8),
+        embedder=HashEmbedder(),
+        extractor_argv=echo_argv,
+        extractor_factory=counting_factory,
+        models=models,
+    )
+    assert len(fixed_outcomes) == 1
+    assert fixed_outcomes[0].status == "indexed"
+    assert fixed_outcomes[0].cache.hits == 1
+    assert fixed_outcomes[0].cache.misses == 0
+
+    fixed_db = home / "subjects" / "os" / "representations" / "fixed-64-8" / "index.db"
+    assert fixed_db.is_file()
+
+    # Exactly one extraction produced two distinct indexes from the same cached digest.
+    cache_entries = list((home / "subjects" / "os" / "extraction-cache").rglob("*.jsonl.zst"))
+    assert len(cache_entries) == 1
+    indexes = len(list((home / "subjects" / "os" / "representations").glob("*/index.db")))
+    assert (extractions, indexes) == (1, 2)
+
+    # The structural index remained byte-identical while closed.
+    assert structural_db.read_bytes() == structural_bytes

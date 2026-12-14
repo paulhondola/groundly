@@ -15,6 +15,7 @@ from groundly_rag.pins import CHUNK_MAX_TOKENS
 __all__ = [
     "Chunker",
     "ChunkingError",
+    "FixedChunker",
     "Passage",
     "RustTokenizer",
     "SourceSpan",
@@ -162,6 +163,93 @@ def _table_header_context(block: Block) -> tuple[str | None, int]:
     return header_text, max(b.end for b in headers)
 
 
+def _join_ranking(context_prefix: str, evidence_text: str) -> str:
+    if context_prefix:
+        return f"{context_prefix}\n{evidence_text}"
+    return evidence_text
+
+
+def _context_fits(tokenizer: Tokenizer, candidate: str, max_context_tokens: int) -> bool:
+    if not candidate:
+        return True
+    return len(tokenizer.token_offsets(f"{candidate}\n")) <= max_context_tokens
+
+
+def _build_context_prefix(
+    tokenizer: Tokenizer,
+    heading_path: tuple[str, ...],
+    max_context_tokens: int,
+    *,
+    table_header: str | None = None,
+) -> str:
+    parts: list[str] = []
+    if table_header and _context_fits(tokenizer, table_header, max_context_tokens):
+        parts.append(table_header)
+
+    kept_headings: list[str] = []
+    for heading in reversed(heading_path):
+        trial_headings = [heading, *kept_headings]
+        heading_str = " > ".join(trial_headings)
+        trial_parts = [*parts, heading_str] if parts else [heading_str]
+        candidate = "\n".join(trial_parts)
+        if _context_fits(tokenizer, candidate, max_context_tokens):
+            kept_headings = trial_headings
+        else:
+            break
+
+    if kept_headings:
+        parts.append(" > ".join(kept_headings))
+    return "\n".join(parts)
+
+
+def _fit_token_slice(
+    tokenizer: Tokenizer,
+    size: int,
+    text: str,
+    start: int,
+    end: int,
+    context_prefix: str,
+) -> tuple[int, str, int]:
+    slice_text = text[start:end]
+    offsets = tokenizer.token_offsets(slice_text)
+    if not offsets:
+        ranking = _join_ranking(context_prefix, slice_text)
+        tokens = tokenizer.count_tokens(ranking)
+        if tokens > size:
+            raise ChunkingError(
+                f"cannot fit empty-offset slice within token budget {size}"
+            )
+        return end, ranking, tokens
+
+    # Binary search the largest token count k in [1, len(offsets)] that fits in `size`.
+    lo = 1
+    hi = len(offsets)
+    best_cut: int | None = None
+    best_ranking = ""
+    best_tokens = 0
+
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        rel_cut = len(slice_text) if mid == len(offsets) else offsets[mid - 1][1]
+        rel_cut = _extend_past_combining(slice_text, rel_cut, len(slice_text))
+        if rel_cut <= 0:
+            lo = mid + 1
+            continue
+        cand_ranking = _join_ranking(context_prefix, slice_text[:rel_cut])
+        cand_tokens = tokenizer.count_tokens(cand_ranking)
+        if cand_tokens <= size:
+            best_cut = start + rel_cut
+            best_ranking = cand_ranking
+            best_tokens = cand_tokens
+            lo = mid + 1
+        else:
+            hi = mid - 1
+
+    if best_cut is None or best_cut <= start:
+        raise ChunkingError(f"cannot make forward progress within token budget {size}")
+    return best_cut, best_ranking, best_tokens
+
+
 class StructuralChunker:
     """Page-local structural chunker respecting split hierarchy and evidence-first budgets."""
 
@@ -243,14 +331,10 @@ class StructuralChunker:
         return group[-1].heading_path
 
     def _join_ranking(self, context_prefix: str, evidence_text: str) -> str:
-        if context_prefix:
-            return f"{context_prefix}\n{evidence_text}"
-        return evidence_text
+        return _join_ranking(context_prefix, evidence_text)
 
     def _context_fits(self, candidate: str) -> bool:
-        if not candidate:
-            return True
-        return len(self._tokenizer.token_offsets(f"{candidate}\n")) <= self._max_context_tokens
+        return _context_fits(self._tokenizer, candidate, self._max_context_tokens)
 
     def _build_context_prefix(
         self,
@@ -258,24 +342,12 @@ class StructuralChunker:
         *,
         table_header: str | None = None,
     ) -> str:
-        parts: list[str] = []
-        if table_header and self._context_fits(table_header):
-            parts.append(table_header)
-
-        kept_headings: list[str] = []
-        for heading in reversed(heading_path):
-            trial_headings = [heading, *kept_headings]
-            heading_str = " > ".join(trial_headings)
-            trial_parts = [*parts, heading_str] if parts else [heading_str]
-            candidate = "\n".join(trial_parts)
-            if self._context_fits(candidate):
-                kept_headings = trial_headings
-            else:
-                break
-
-        if kept_headings:
-            parts.append(" > ".join(kept_headings))
-        return "\n".join(parts)
+        return _build_context_prefix(
+            self._tokenizer,
+            heading_path,
+            self._max_context_tokens,
+            table_header=table_header,
+        )
 
     def _emit_group(
         self,
@@ -444,46 +516,7 @@ class StructuralChunker:
         end: int,
         context_prefix: str,
     ) -> tuple[int, str, int]:
-        slice_text = text[start:end]
-        offsets = self._tokenizer.token_offsets(slice_text)
-        if not offsets:
-            ranking = self._join_ranking(context_prefix, slice_text)
-            tokens = self._tokenizer.count_tokens(ranking)
-            if tokens > self._size:
-                raise ChunkingError(
-                    f"cannot fit empty-offset slice within token budget {self._size}"
-                )
-            return end, ranking, tokens
-
-        # Binary search the largest token count k in [1, len(offsets)] that fits in self._size.
-        lo = 1
-        hi = len(offsets)
-        best_cut: int | None = None
-        best_ranking = ""
-        best_tokens = 0
-
-        while lo <= hi:
-            mid = (lo + hi) // 2
-            rel_cut = len(slice_text) if mid == len(offsets) else offsets[mid - 1][1]
-            rel_cut = _extend_past_combining(slice_text, rel_cut, len(slice_text))
-            if rel_cut <= 0:
-                lo = mid + 1
-                continue
-            cand_ranking = self._join_ranking(context_prefix, slice_text[:rel_cut])
-            cand_tokens = self._tokenizer.count_tokens(cand_ranking)
-            if cand_tokens <= self._size:
-                best_cut = start + rel_cut
-                best_ranking = cand_ranking
-                best_tokens = cand_tokens
-                lo = mid + 1
-            else:
-                hi = mid - 1
-
-        if best_cut is None or best_cut <= start:
-            raise ChunkingError(
-                f"cannot make forward progress within token budget {self._size}"
-            )
-        return best_cut, best_ranking, best_tokens
+        return _fit_token_slice(self._tokenizer, self._size, text, start, end, context_prefix)
 
     def _next_cursor_with_progress(
         self,
@@ -557,3 +590,118 @@ class StructuralChunker:
                 return cand
 
         return prev_end
+
+
+class FixedChunker:
+    """Page-local fixed-size token window chunker resetting at page and file boundaries."""
+
+    def __init__(
+        self,
+        tokenizer: Tokenizer,
+        *,
+        size: int = CHUNK_MAX_TOKENS,
+        overlap: int = 64,
+    ) -> None:
+        if size <= 0:
+            raise ChunkingError(f"chunk size must be positive, got {size}")
+        if size > CHUNK_MAX_TOKENS:
+            raise ChunkingError(
+                f"chunk size ({size}) exceeds encoder budget ({CHUNK_MAX_TOKENS})"
+            )
+        if overlap < 0:
+            raise ChunkingError(f"chunk overlap must be non-negative, got {overlap}")
+        max_context_tokens = math.floor(0.20 * size)
+        special_tokens = tokenizer.count_tokens("")
+        usable_capacity = size - special_tokens - max_context_tokens
+        if overlap >= usable_capacity:
+            raise ChunkingError(
+                f"chunk overlap ({overlap}) must be smaller than usable capacity ({usable_capacity})"
+            )
+        self._tokenizer = tokenizer
+        self._size = size
+        self._overlap = overlap
+        self._max_context_tokens = max_context_tokens
+
+    def chunks(self, page: Page) -> Iterator[Passage]:
+        blocks = [b for b in page.blocks if b.text]
+        if not blocks:
+            return
+
+        parts: list[str] = []
+        block_ranges: list[tuple[Block, int, int]] = []
+        pos = 0
+        for idx, block in enumerate(blocks):
+            if idx > 0:
+                parts.append("\n")
+                pos += 1
+            start = pos
+            parts.append(block.text)
+            pos += len(block.text)
+            block_ranges.append((block, start, pos))
+
+        page_text = "".join(parts)
+        n = len(page_text)
+        all_offsets = self._tokenizer.token_offsets(page_text)
+
+        cursor = 0
+        block_idx = 0
+        tok_idx = 0
+        while cursor < n:
+            while block_idx + 1 < len(block_ranges) and block_ranges[block_idx][2] <= cursor:
+                block_idx += 1
+            heading_path = block_ranges[block_idx][0].heading_path
+            context_prefix = _build_context_prefix(
+                self._tokenizer, heading_path, self._max_context_tokens
+            )
+
+            while tok_idx < len(all_offsets) and all_offsets[tok_idx][0] < cursor:
+                tok_idx += 1
+            if tok_idx + self._size < len(all_offsets):
+                slice_end = all_offsets[tok_idx + self._size][0]
+            else:
+                slice_end = n
+
+            end_pos, ranking_text, token_count = _fit_token_slice(
+                self._tokenizer,
+                self._size,
+                page_text,
+                cursor,
+                slice_end,
+                context_prefix,
+            )
+
+            spans = tuple(
+                SourceSpan(
+                    block_order=block.order,
+                    start=max(cursor, b_start) - b_start,
+                    end=min(end_pos, b_end) - b_start,
+                    locator=block.locator,
+                )
+                for block, b_start, b_end in block_ranges
+                if max(cursor, b_start) < min(end_pos, b_end)
+            )
+            yield Passage(
+                text=page_text[cursor:end_pos],
+                ranking_text=ranking_text,
+                page=page.physical_page,
+                heading_path=heading_path,
+                source_spans=spans,
+                token_count=token_count,
+            )
+
+            if end_pos >= n:
+                break
+
+            if self._overlap == 0:
+                cursor = end_pos
+                continue
+
+            end_tok_idx = tok_idx
+            while end_tok_idx < len(all_offsets) and all_offsets[end_tok_idx][1] <= end_pos:
+                end_tok_idx += 1
+            if end_tok_idx - tok_idx > self._overlap:
+                cand = all_offsets[end_tok_idx - self._overlap][0]
+                cand = _extend_past_combining(page_text, cand, end_pos)
+                cursor = cand if cursor < cand < end_pos else end_pos
+            else:
+                cursor = end_pos
