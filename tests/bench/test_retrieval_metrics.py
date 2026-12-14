@@ -383,6 +383,9 @@ def _make_trial(
         },
         "warm": {
             "index_s": warm_index_s,
+            "p50_ms": 560.0,
+            "p95_ms": 840.0,
+            "peak_rss_mb": 1620.0,
             "child_calls": warm_child_calls,
             "extractions": warm_extractions,
             "embeddings": 1400,
@@ -413,6 +416,10 @@ def _make_trial(
             "cache_misses": fixed_cache_misses,
             "cache_corrupt": 0,
             "cache_write_failures": 0,
+            "indexed_files": 200,
+            "failed_files": 0,
+            "skipped_files": 0,
+            "default_index_preserved": True,
             "chunks": 1200,
         },
     }
@@ -536,3 +543,53 @@ def test_trials_require_complete_evidence() -> None:
         ]
         is False
     )
+
+
+def test_trials_reject_unavailable_measurements_and_fixed_rebuild_failures() -> None:
+    # Missing, nonfinite, or nonpositive peak_rss_mb, p50_ms, p95_ms reject.
+    for key in ("peak_rss_mb", "p50_ms", "p95_ms"):
+        for bad_val in (None, 0.0, -5.0, math.nan, math.inf):
+            bad = _make_trial()
+            bad[key] = bad_val
+            assert evaluate_trials([_make_trial(), _make_trial(), bad])["accepted"] is False
+
+    # Missing warm["metrics"] or missing/invalid warm latency or RSS rejects.
+    no_warm_metrics = _make_trial()
+    del no_warm_metrics["warm"]["metrics"]  # type: ignore[index, attr-defined]
+    assert evaluate_trials([_make_trial(), _make_trial(), no_warm_metrics])["accepted"] is False
+
+    for w_key in ("p50_ms", "p95_ms", "peak_rss_mb"):
+        bad_warm = _make_trial()
+        bad_warm["warm"][w_key] = None  # type: ignore[index]
+        assert evaluate_trials([_make_trial(), _make_trial(), bad_warm])["accepted"] is False
+
+    # Missing or None per_query_ranks rejects and clears comparable_trials_ge_3.
+    for bad_ranks in (None, []):
+        bad_q = _make_trial()
+        bad_q["per_query_ranks"] = bad_ranks
+        rep = evaluate_trials([_make_trial(), _make_trial(), bad_q])
+        assert rep["accepted"] is False
+        assert rep["gates"]["comparable_trials_ge_3"] is False  # type: ignore[index]
+
+    # fixed_rebuild integrity & timing checks.
+    for field, bad_val in (
+        ("failed_files", 1),
+        ("skipped_files", 1),
+        ("indexed_files", 199),
+        ("default_index_preserved", False),
+        ("index_s", None),
+        ("index_s", 0.0),
+    ):
+        bad_fixed = _make_trial()
+        bad_fixed["fixed_rebuild"][field] = bad_val  # type: ignore[index]
+        assert evaluate_trials([_make_trial(), _make_trial(), bad_fixed])["accepted"] is False
+
+    # unchanged timing and unchanged_files count checks.
+    for field, bad_val in (
+        ("index_s", None),
+        ("index_s", -1.0),
+        ("unchanged_files", 199),
+    ):
+        bad_unchanged = _make_trial()
+        bad_unchanged["unchanged"][field] = bad_val  # type: ignore[index]
+        assert evaluate_trials([_make_trial(), _make_trial(), bad_unchanged])["accepted"] is False

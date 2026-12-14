@@ -323,6 +323,7 @@ def evaluate_trials(trials: list[dict[str, object]]) -> dict[str, object]:
     fixed_reuse_all_ok = len(trials) > 0
     unchanged_zero_all_ok = len(trials) > 0
     warm_faster_all_ok = len(trials) > 0
+    comparable_all_ok = len(trials) >= 3
 
     ref = trials[0] if trials else {}
     ref_corpus = ref.get("corpus_digest")
@@ -334,7 +335,7 @@ def evaluate_trials(trials: list[dict[str, object]]) -> dict[str, object]:
     ref_ranks = ref.get("per_query_ranks")
     ref_order = (
         [(r.get("index"), r.get("file"), r.get("page")) for r in ref_ranks]
-        if isinstance(ref_ranks, list)
+        if isinstance(ref_ranks, list) and ref_ranks
         else None
     )
 
@@ -346,22 +347,32 @@ def evaluate_trials(trials: list[dict[str, object]]) -> dict[str, object]:
         t_queries = _query_digest(dict(trial))
         if not t_corpus or t_corpus != ref_corpus:
             reasons.append(f"{role} corpus_digest mismatch")
+            comparable_all_ok = False
         if not t_queries or t_queries != ref_queries:
             reasons.append(f"{role} queries_digest mismatch")
+            comparable_all_ok = False
         if not trial.get("pins") or trial.get("pins") != ref_pins:
             reasons.append(f"{role} pins mismatch")
+            comparable_all_ok = False
         if trial.get("k") != ref_k or trial.get("rerank") != ref_rerank:
             reasons.append(f"{role} k/rerank mismatch")
+            comparable_all_ok = False
         t_fc = trial.get("file_count") or trial.get("input_files")
         if t_fc != ref_fc:
             reasons.append(f"{role} file_count mismatch: {t_fc!r} != {ref_fc!r}")
+            comparable_all_ok = False
         t_ranks = trial.get("per_query_ranks")
-        if isinstance(t_ranks, list):
+        if not isinstance(t_ranks, list) or not t_ranks:
+            reasons.append(f"{role} missing or empty per_query_ranks")
+            comparable_all_ok = False
+        else:
             if trial.get("query_count") != len(t_ranks):
                 reasons.append(f"{role} query_count does not match per_query_ranks")
+                comparable_all_ok = False
             t_order = [(r.get("index"), r.get("file"), r.get("page")) for r in t_ranks]
-            if ref_order is not None and t_order != ref_order:
+            if ref_order is None or t_order != ref_order:
                 reasons.append(f"{role} query order mismatch")
+                comparable_all_ok = False
 
         t_metrics = trial.get("metrics")
         if not isinstance(t_metrics, Mapping) or not quality_passes(dict(t_metrics)):
@@ -378,14 +389,20 @@ def evaluate_trials(trials: list[dict[str, object]]) -> dict[str, object]:
             cold_times.append(cold_s)
 
         rss_mb = _finite_positive(trial.get("peak_rss_mb"))
-        if rss_mb is not None:
+        if rss_mb is None:
+            reasons.append(f"{role} missing or invalid peak_rss_mb={trial.get('peak_rss_mb')!r}")
+        else:
             rss_values.append(rss_mb)
 
         p50 = _finite_positive(trial.get("p50_ms"))
-        if p50 is not None:
+        if p50 is None:
+            reasons.append(f"{role} missing or invalid p50_ms={trial.get('p50_ms')!r}")
+        else:
             p50_values.append(p50)
         p95 = _finite_positive(trial.get("p95_ms"))
-        if p95 is not None:
+        if p95 is None:
+            reasons.append(f"{role} missing or invalid p95_ms={trial.get('p95_ms')!r}")
+        else:
             p95_values.append(p95)
 
         mem_diag = trial.get("memory_diagnostics")
@@ -438,11 +455,16 @@ def evaluate_trials(trials: list[dict[str, object]]) -> dict[str, object]:
             if not _check_zero_extraction_hits(warm, f"{role}.warm", reasons):
                 warm_reuse_all_ok = False
             warm_metrics = warm.get("metrics")
-            if isinstance(warm_metrics, Mapping) and not quality_passes(dict(warm_metrics)):
+            if not isinstance(warm_metrics, Mapping) or not quality_passes(dict(warm_metrics)):
                 reasons.append(
-                    f"{role}.warm metrics below gate {QUALITY_LIMITS}: {warm_metrics!r}"
+                    f"{role}.warm missing or failing metrics {QUALITY_LIMITS}: {warm_metrics!r}"
                 )
                 quality_all_ok = False
+            for w_key in ("p50_ms", "p95_ms", "peak_rss_mb"):
+                if _finite_positive(warm.get(w_key)) is None:
+                    reasons.append(
+                        f"{role}.warm missing or invalid {w_key}={warm.get(w_key)!r}"
+                    )
 
         unchanged = trial.get("unchanged")
         if not isinstance(unchanged, Mapping):
@@ -469,13 +491,19 @@ def evaluate_trials(trials: list[dict[str, object]]) -> dict[str, object]:
                     f"{role}.unchanged performed embeddings={unchanged.get('embeddings')!r}"
                 )
                 unchanged_zero_all_ok = False
-            if u_files is None or u_files <= 0:
+            expected_fc = ref_fc if isinstance(ref_fc, int) and not isinstance(ref_fc, bool) else None
+            if u_files is None or u_files <= 0 or (expected_fc is not None and u_files != expected_fc):
                 reasons.append(
                     f"{role}.unchanged recorded unchanged_files={unchanged.get('unchanged_files')!r}"
+                    + (f" (expected {expected_fc})" if expected_fc is not None else "")
                 )
                 unchanged_zero_all_ok = False
             u_s = _finite_positive(unchanged.get("index_s"))
-            if u_s is not None:
+            if u_s is None:
+                reasons.append(
+                    f"{role}.unchanged missing or invalid index_s={unchanged.get('index_s')!r}"
+                )
+            else:
                 unchanged_times.append(u_s)
 
         fixed = trial.get("fixed_rebuild")
@@ -486,8 +514,38 @@ def evaluate_trials(trials: list[dict[str, object]]) -> dict[str, object]:
             if not _check_zero_extraction_hits(fixed, f"{role}.fixed_rebuild", reasons):
                 fixed_reuse_all_ok = False
             f_s = _finite_positive(fixed.get("index_s"))
-            if f_s is not None:
+            if f_s is None:
+                reasons.append(
+                    f"{role}.fixed_rebuild missing or invalid index_s={fixed.get('index_s')!r}"
+                )
+            else:
                 fixed_times.append(f_s)
+            f_failed = _strict_nonneg_int(fixed.get("failed_files"))
+            f_skipped = _strict_nonneg_int(fixed.get("skipped_files"))
+            f_indexed = _strict_nonneg_int(fixed.get("indexed_files"))
+            expected_fc = ref_fc if isinstance(ref_fc, int) and not isinstance(ref_fc, bool) else None
+            if f_failed is None or f_failed != 0:
+                reasons.append(
+                    f"{role}.fixed_rebuild had failed_files={fixed.get('failed_files')!r}"
+                )
+            if f_skipped is None or f_skipped != 0:
+                reasons.append(
+                    f"{role}.fixed_rebuild had skipped_files={fixed.get('skipped_files')!r}"
+                )
+            if (
+                f_indexed is None
+                or f_indexed <= 0
+                or (expected_fc is not None and f_indexed != expected_fc)
+            ):
+                reasons.append(
+                    f"{role}.fixed_rebuild indexed_files={fixed.get('indexed_files')!r}"
+                    + (f" (expected {expected_fc})" if expected_fc is not None else "")
+                )
+            if fixed.get("default_index_preserved") is not True:
+                reasons.append(
+                    f"{role}.fixed_rebuild default_index_preserved="
+                    f"{fixed.get('default_index_preserved')!r}"
+                )
 
     cold_median = statistics.median(cold_times) if cold_times else None
     warm_median = statistics.median(warm_times) if warm_times else None
@@ -552,9 +610,7 @@ def evaluate_trials(trials: list[dict[str, object]]) -> dict[str, object]:
         "reasons": reasons,
         "trial_count": len(trials),
         "gates": {
-            "comparable_trials_ge_3": len(trials) >= 3 and not any(
-                "mismatch" in r for r in reasons
-            ),
+            "comparable_trials_ge_3": comparable_all_ok,
             "quality": quality_median_ok,
             "cold_time": cold_time_ok,
             "peak_footprint": footprint_limit_ok,
