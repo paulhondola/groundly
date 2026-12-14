@@ -1,14 +1,12 @@
-"""Extraction worker: `python -m groundly_rag.extraction.extract_worker <in> <out.json> [ocr_lang]`,
-or `--serve` to extract many files in one process over a line protocol (see `serve`).
+"""Extraction worker: `python -m groundly_rag.extraction.extract_worker --serve`
+extracts files in one process over a line protocol into compressed Document streams.
 
 Always a child process, so a parser crash on a hostile or broken file kills only this
-process, not the indexing run (UC-01 A2). PDFs and standalone images are read page by page
-(`docling_pages`) and chunked one page at a time (`chunk_pages`), so every chunk cites its own
-page; other docling formats convert whole. OCR uses docling's bundled RapidOCR. Exits
-EXIT_NO_TEXT when nothing is readable even after OCR, and EXIT_MODEL_UNAVAILABLE when a
-model cannot load: an environment failure, retryable, never a bad document.
-
-Output JSON: {"pages": N|null, "chunks": [{"text", "heading_path", "page", "token_count"}]}
+process, not the indexing run (UC-01 A2). PDFs and standalone images are read in page
+batches (`docling_pages`), so every block cites its own page; other docling formats
+convert whole. OCR uses docling's bundled RapidOCR. Exits EXIT_NO_TEXT when nothing is
+readable even after OCR, and EXIT_MODEL_UNAVAILABLE when a model cannot load: an
+environment failure, retryable, never a bad document.
 """
 
 import functools
@@ -64,7 +62,7 @@ PROTOCOL_VERSION = 2
 _READER_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 ALLOWED_SETTINGS: frozenset[str] = frozenset({"max_image_pixels", "max_pages"})
 ALLOWED_REQUEST_KEYS: frozenset[str] = frozenset(
-    {"in", "out", "ocr_lang", "v", "reader", "pages", "preview", "settings", "mode", "key"}
+    {"in", "out", "ocr_lang", "v", "reader", "pages", "settings", "mode", "key"}
 )
 _ACTIVE_MAX_PAGES: int | None = None
 
@@ -203,96 +201,6 @@ def _converter(ocr_lang: str | None):
     )
 
 
-@functools.cache
-def _chunker():
-    """The bge-m3 token-budget tokenizer and HybridChunker, built once per process."""
-    from docling.chunking import HybridChunker
-    from docling_core.transforms.chunker.tokenizer.base import BaseTokenizer
-    from pydantic import ConfigDict
-
-    from groundly_rag.pins import CHUNK_MAX_TOKENS
-
-    class _RustDoclingTokenizer(BaseTokenizer):
-        model_config = ConfigDict(arbitrary_types_allowed=True)
-        tok: Any
-        max_tokens: int
-
-        def count_tokens(self, text: str) -> int:
-            if hasattr(self.tok, "encode"):
-                return len(self.tok.encode(text.rstrip(), add_special_tokens=False).ids)
-            return len(
-                self.tok(text, add_special_tokens=False, return_offsets_mapping=True)[
-                    "offset_mapping"
-                ]
-            )
-
-        def get_max_tokens(self) -> int:
-            return self.max_tokens
-
-        def get_tokenizer(self) -> Any:
-            return self.tok
-
-    loaded = _model_step(_bge_m3_tokenizer)
-    raw = getattr(loaded, "raw", loaded)
-    tokenizer = _RustDoclingTokenizer(tok=raw, max_tokens=CHUNK_MAX_TOKENS)
-    return tokenizer, HybridChunker(tokenizer=tokenizer, merge_peers=True)
-
-
-def chunk_document(doc: "DoclingDocument", page: int | None = None) -> list[dict]:
-    """Worker chunks for a parsed document. Each chunk cites the page of its first item,
-    or `page` for every chunk when given (a one-page conversion)."""
-    tokenizer, chunker = _chunker()
-    chunks = []
-    for chunk in chunker.chunk(doc):
-        text = chunker.contextualize(chunk)  # heading path prepended — what gets embedded
-        headings = getattr(chunk.meta, "headings", None) or []
-        chunk_page = None
-        for item in getattr(chunk.meta, "doc_items", []) or []:
-            prov = getattr(item, "prov", None)
-            if prov:
-                chunk_page = prov[0].page_no
-                break
-        chunks.append(
-            {
-                "text": text,
-                "heading_path": " > ".join(headings) or None,
-                "page": page if page is not None else chunk_page,
-                "token_count": tokenizer.count_tokens(text),
-            }
-        )
-
-    if not chunks:
-        # HybridChunker drops a doc whose only content is headings (a title-only slide), though
-        # OCR read its text: keep that as one chunk rather than exit with a false "found nothing".
-        # body text only: a page footer or number is not what the page says
-        salvaged = _body_texts(doc)
-        if salvaged:
-            text = "\n".join(t.text.strip() for t in salvaged)
-            chunk_page = next((t.prov[0].page_no for t in salvaged if t.prov), None)
-            chunks.append(
-                {
-                    "text": text,
-                    "heading_path": None,
-                    "page": page if page is not None else chunk_page,
-                    "token_count": tokenizer.count_tokens(text),
-                }
-            )
-    return chunks
-
-
-def _extract_docling(path: Path, ocr_lang: str | None = None) -> dict:
-    from docling.datamodel.base_models import InputFormat
-
-    input_format = InputFormat(DOCLING_FORMATS[path.suffix.lower()])
-    # docling's layout models load here, before the document is touched — a fetch
-    # failure is the environment's fault, never this document's parse failure
-    _model_step(lambda: _converter(ocr_lang).initialize_pipeline(input_format))
-    doc = _converter(ocr_lang).convert(path).document
-    chunks = chunk_document(doc)
-    pages = len(doc.pages) if doc.pages else None
-    return {"pages": pages, "chunks": chunks}
-
-
 def _page_runs(pages: list[int]) -> list[tuple[int, int]]:
     """Sorted contiguous runs of `pages`, each at most PAGE_BATCH pages long."""
     runs: list[tuple[int, int]] = []
@@ -374,68 +282,6 @@ def _no_progress(n: int) -> None:
     """The default page callback: nothing listens."""
 
 
-def _body_texts(doc: "DoclingDocument") -> list:
-    """The document's non-empty text items in the body layer (no headers, footers or
-    page numbers)."""
-    from docling_core.types.doc import ContentLayer
-
-    return [t for t in doc.texts if t.content_layer == ContentLayer.BODY and t.text.strip()]
-
-
-def last_heading(doc: "DoclingDocument") -> str | None:
-    """Text of the document's last section header or title, the heading a following
-    untitled page carries."""
-    from docling_core.types.doc import ContentLayer, DocItemLabel
-
-    labels = {DocItemLabel.SECTION_HEADER, DocItemLabel.TITLE}
-    return next(
-        (
-            t.text
-            for t in reversed(doc.texts)
-            if t.label in labels
-            and getattr(t, "content_layer", ContentLayer.BODY) == ContentLayer.BODY
-            and t.text.strip()
-        ),
-        None,
-    )
-
-
-def _opens_with_heading(doc: "DoclingDocument") -> bool:
-    """Whether the first non-empty body item on the page is a section header or title."""
-    from docling_core.types.doc import DocItemLabel
-
-    for item, _ in doc.iterate_items():
-        text = getattr(item, "text", None)
-        if text is not None and not text.strip():
-            continue
-        return getattr(item, "label", None) in (DocItemLabel.SECTION_HEADER, DocItemLabel.TITLE)
-    return False
-
-
-def _normalized_page_text(doc: "DoclingDocument") -> str:
-    """Normalized Markdown preview text of a single page's body layer (no carried headings
-    or running furniture)."""
-    if not _body_texts(doc):
-        return ""
-    raw = doc.export_to_markdown(image_placeholder="")
-    if not raw.strip():
-        raw = "\n".join(t.text.strip() for t in _body_texts(doc))
-    lines = [line.rstrip() for line in raw.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
-
-
-def _carry_heading(doc: "DoclingDocument", heading: str) -> None:
-    """Puts `heading` first on a page that has body text but does not open with a heading
-    of its own, so the chunker treats it as the page's heading and embeds it. A page with
-    no body text gets nothing: the heading would become a chunk cited to that page alone."""
-    if not _body_texts(doc) or not doc.body.children:
-        return
-    if _opens_with_heading(doc):
-        return
-    first = doc.body.children[0].resolve(doc)
-    doc.insert_heading(sibling=first, text=heading, level=1, after=False)
-
-
 def _validate_ascending_pages(raw: Sequence[object], label: str) -> list[int]:
     pages: list[int] = []
     for p in raw:
@@ -458,117 +304,6 @@ def _validate_expected_pages(
     return expected, set(expected)
 
 
-def chunk_pages(
-    pages: "Iterable[tuple[int, DoclingDocument]]",
-    on_page: Callable[[int], None] = _no_progress,
-    *,
-    expected_pages: Sequence[int] | None = None,
-    include_preview: bool = False,
-    require_start_at_one: bool = False,
-) -> dict:
-    """Worker output for a document read page by page: each page chunked on its own, so
-    every chunk cites its page. A page that opens without a heading carries the last one
-    from an earlier page. `on_page` hears every page, blank ones included, in order."""
-    expected, expected_set = _validate_expected_pages(expected_pages)
-    chunks: list[dict] = []
-    preview_pages: list[dict] = []
-    carried: str | None = None
-    context_known = False
-    prev_page: int | None = None
-    seen: list[int] = []
-
-    for n, doc in pages:
-        if not _is_strict_int(n) or n <= 0:
-            raise ValueError(f"invalid page number {n!r}")
-        if prev_page is not None:
-            if n == prev_page:
-                raise ValueError(f"duplicate page {n}")
-            if n < prev_page:
-                raise ValueError(f"out-of-order page {n} after {prev_page}")
-            if expected is None and n != prev_page + 1:
-                raise ValueError(f"missing page(s) between {prev_page} and {n}")
-        elif require_start_at_one and expected is None and n != 1:
-            raise ValueError(f"missing expected page 1 before page {n}")
-        if expected_set is not None and n not in expected_set:
-            raise ValueError(f"unexpected page {n} outside requested range {expected}")
-
-        if prev_page is None:
-            context_known = n == 1
-        elif n != prev_page + 1:
-            carried = None
-            context_known = False
-
-        has_body = bool(_body_texts(doc))
-        if _opens_with_heading(doc):
-            context_known = True
-
-        page_text = _normalized_page_text(doc) if include_preview else ""
-        # read before the carry: an inserted heading lands last in doc.texts
-        own = last_heading(doc)
-        if carried:
-            _carry_heading(doc, carried)
-        page_chunks = chunk_document(doc, page=n)
-        chunks.extend(page_chunks)
-
-        if include_preview:
-            preview_pages.append(
-                {
-                    "page": n,
-                    "text": page_text,
-                    "chunks": page_chunks,
-                    "heading_context_complete": context_known or not has_body,
-                }
-            )
-
-        if own:
-            carried = own
-            context_known = True
-        seen.append(n)
-        prev_page = n
-        on_page(n)
-
-    if expected is not None and seen != expected:
-        missing = [p for p in expected if p not in set(seen)]
-        raise ValueError(f"missing expected page(s): {missing}")
-    if require_start_at_one and expected is None and not seen:
-        raise ValueError("missing expected page(s): reader yielded no pages")
-
-    out: dict[str, Any] = {"pages": len(seen), "chunks": chunks}
-    if include_preview:
-        out["preview_pages"] = preview_pages
-        out["preview_text"] = "\n\n".join(p["text"] for p in preview_pages if p["text"])
-        out["heading_context_complete"] = all(p["heading_context_complete"] for p in preview_pages)
-    return out
-
-
-def _extract_plain_text(path: Path) -> dict:
-    """Token-window chunks cut from the source by offset. Decoding the tokens instead would
-    collapse all whitespace; each window starts where the last ended, so indentation at a
-    window's start survives and the chunks join back into the file."""
-    from groundly_rag.pins import CHUNK_MAX_TOKENS
-
-    # ponytail: a legacy 8-bit file reads with U+FFFD for its accents; detect its encoding if that hurts search
-    text = path.read_text(encoding="utf-8", errors="replace")
-    tokenizer = _model_step(_bge_m3_tokenizer)
-    offsets = tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)[
-        "offset_mapping"
-    ]
-    chunks = []
-    end = 0
-    for start in range(0, len(offsets), CHUNK_MAX_TOKENS):
-        window = offsets[start : start + CHUNK_MAX_TOKENS]
-        begin, end = end, window[-1][1]
-        chunks.append(
-            {
-                "text": text[begin:end],
-                "heading_path": None,
-                "page": None,
-                "token_count": len(window),
-            }
-        )
-    return {"pages": None, "chunks": chunks}
-
-
 def _notebook_markdown(path: Path) -> str:
     """A notebook's cells as Markdown: code fenced, saved outputs dropped. Outputs are
     machine-generated and can be megabytes of base64 that would index as junk chunks."""
@@ -587,16 +322,6 @@ def _notebook_markdown(path: Path) -> str:
     except (ValueError, LookupError, TypeError) as exc:
         sys.exit(f"not a readable nbformat 4 notebook: {exc!r}")
     return "\n\n".join(parts)
-
-
-def _extract_notebook(path: Path) -> dict:
-    markdown = _notebook_markdown(path)
-    if not markdown:
-        return {"pages": None, "chunks": []}
-    with tempfile.TemporaryDirectory() as tmp:
-        rendered = Path(tmp) / "notebook.md"
-        rendered.write_text(markdown, encoding="utf-8")
-        return _extract_docling(rendered)
 
 
 _PLAIN_TEXT_SEGMENT_CHARS = 1_000_000
@@ -1092,11 +817,9 @@ class _WorkerRequest:
     ocr_lang: str | None
     reader: str
     pages: list[int] | None
-    preview: bool
     settings: dict[str, int]
     protocol_version: int | None
-    mode: str = "legacy"
-    document_key: DocumentKey | None = None
+    document_key: DocumentKey | None
 
 
 def _parse_settings(raw: object) -> dict[str, int]:
@@ -1133,7 +856,9 @@ def _parse_pages(raw: object, *, max_pages_cap: int) -> list[int] | None:
     return pages
 
 
-def _parse_request(raw_line: str, readers: Mapping[str, Reader]) -> _WorkerRequest:
+def _parse_request(
+    raw_line: str, readers: Mapping[str, Reader], *, require_document: bool = True
+) -> _WorkerRequest:
     req = json.loads(raw_line)
     if not isinstance(req, dict):
         raise TypeError("worker request must be a JSON object")
@@ -1148,6 +873,10 @@ def _parse_request(raw_line: str, readers: Mapping[str, Reader]) -> _WorkerReque
         raise ValueError("request 'out' must be a non-empty path string")
 
     protocol_version = req.get("v")
+    if require_document and (
+        not _is_strict_int(protocol_version) or protocol_version != PROTOCOL_VERSION
+    ):
+        raise ValueError(f"unsupported protocol version {protocol_version!r}")
     if protocol_version is not None and (
         not _is_strict_int(protocol_version) or protocol_version != PROTOCOL_VERSION
     ):
@@ -1164,30 +893,20 @@ def _parse_request(raw_line: str, readers: Mapping[str, Reader]) -> _WorkerReque
     if reader not in readers:
         raise ValueError(f"unknown reader {reader!r}")
 
-    preview = req.get("preview", False)
-    if not isinstance(preview, bool):
-        raise TypeError("preview flag must be a boolean")
-
     settings = _parse_settings(req.get("settings"))
     pages = _parse_pages(req.get("pages"), max_pages_cap=_max_pages_cap(settings.get("max_pages")))
-    if preview and pages is None:
-        raise ValueError("preview requests require a bounded pages list")
 
-    mode = req.get("mode", "legacy")
-    if mode not in ("legacy", "document"):
-        raise ValueError(f"unsupported worker mode {mode!r}")
+    mode = req.get("mode")
     raw_key = req.get("key")
     document_key: DocumentKey | None = None
-    if mode == "document":
-        if protocol_version != PROTOCOL_VERSION:
-            raise ValueError("document mode requires protocol v2")
-        if preview:
-            raise ValueError("preview is not supported in document mode")
+    if require_document:
+        if mode != "document":
+            raise ValueError(f"unsupported worker mode {mode!r}")
         if raw_key is None:
             raise ValueError("document mode requires 'key'")
         document_key = _parse_key(raw_key)
-    elif raw_key is not None:
-        raise ValueError("key is only valid in document mode")
+    elif mode is not None or raw_key is not None:
+        raise ValueError("custom worker handler does not support mode or key")
 
     return _WorkerRequest(
         in_path=Path(in_raw),
@@ -1195,10 +914,8 @@ def _parse_request(raw_line: str, readers: Mapping[str, Reader]) -> _WorkerReque
         ocr_lang=ocr_lang,
         reader=reader,
         pages=pages,
-        preview=preview,
         settings=settings,
         protocol_version=protocol_version,
-        mode=mode,
         document_key=document_key,
     )
 
@@ -1286,10 +1003,9 @@ def _handle(
     *,
     reader: str = DEFAULT_READER,
     pages: list[int] | None = None,
-    preview: bool = False,
     readers: Mapping[str, Reader] | None = None,
     settings: Mapping[str, int] | None = None,
-    mode: str = "legacy",
+    mode: str = "document",
     document_key: DocumentKey | None = None,
 ) -> None:
     global _ACTIVE_MAX_PAGES
@@ -1300,8 +1016,10 @@ def _handle(
     entry = registry[reader]
     if ocr_lang is not None:
         validate_ocr_lang(ocr_lang)
-    if preview and pages is None:
-        raise ValueError("preview requests require a bounded pages list")
+    if mode != "document":
+        raise ValueError(f"unsupported worker mode {mode!r}")
+    if document_key is None:
+        raise ValueError("document mode requires document_key")
 
     if out_path.is_symlink():
         raise ValueError("refusing to write extraction output through a symlink")
@@ -1320,74 +1038,20 @@ def _handle(
 
     prev_max_pages = _ACTIVE_MAX_PAGES
     _ACTIVE_MAX_PAGES = max_pages_override
-    if mode == "document":
-        if document_key is None:
-            raise ValueError("document mode requires document_key")
-        try:
-            _handle_document(
-                in_path,
-                out_path,
-                ocr_lang,
-                on_page,
-                document_key=document_key,
-                reader=reader,
-                entry=entry,
-                pages=pages,
-                max_image_pixels=max_image_pixels,
-            )
-        finally:
-            _ACTIVE_MAX_PAGES = prev_max_pages
-        return
-
-    tmp_frame: Path | None = None
     try:
-        if suffix in PAGED_SUFFIXES:
-            if suffix not in entry.suffixes:
-                raise ValueError(
-                    f"unsupported format {suffix or in_path.name!r} for reader {reader!r}"
-                )
-            read_path = (
-                _first_frame(in_path, max_image_pixels=max_image_pixels)
-                if suffix in IMAGE_SUFFIXES
-                else in_path
-            )
-            if read_path != in_path:
-                tmp_frame = read_path
-            result = chunk_pages(
-                entry.read_pages(read_path, pages, ocr_lang),
-                on_page,
-                expected_pages=pages,
-                include_preview=preview,
-                require_start_at_one=pages is None,
-            )
-        elif entry.read_pages is _docling_page_reader:
-            if suffix in DOCLING_SUFFIXES:
-                result = _extract_docling(in_path, ocr_lang)
-            elif suffix in NOTEBOOK_SUFFIXES:
-                result = _extract_notebook(in_path)
-            else:
-                result = _extract_plain_text(in_path)
-        else:
-            raise ValueError(f"unsupported format {suffix or in_path.name!r} for reader {reader!r}")
+        _handle_document(
+            in_path,
+            out_path,
+            ocr_lang,
+            on_page,
+            document_key=document_key,
+            reader=reader,
+            entry=entry,
+            pages=pages,
+            max_image_pixels=max_image_pixels,
+        )
     finally:
         _ACTIVE_MAX_PAGES = prev_max_pages
-        if tmp_frame is not None:
-            tmp_frame.unlink(missing_ok=True)
-
-    if not preview and not any(c["text"].strip() for c in result["chunks"]):
-        # no readable text even after OCR — nothing to index
-        sys.exit(EXIT_NO_TEXT)
-
-    if preview:
-        payload: dict[str, Any] = {
-            "pages": result["preview_pages"],
-            "text": result["preview_text"],
-            "chunks": result["chunks"],
-            "heading_context_complete": result["heading_context_complete"],
-        }
-    else:
-        payload = {"pages": result["pages"], "chunks": result["chunks"]}
-    out_path.write_text(json.dumps(payload))
 
 
 Handler = Callable[[Path, Path, str | None, Callable[[int], None]], None]
@@ -1416,7 +1080,7 @@ def serve(
         status = "ok"
         reply_v: int | None = None
         try:
-            parsed = _parse_request(line, resolved_readers)
+            parsed = _parse_request(line, resolved_readers, require_document=handle is _handle)
             reply_v = parsed.protocol_version
             if handle is _handle:
                 _handle(
@@ -1426,23 +1090,15 @@ def serve(
                     on_page,
                     reader=parsed.reader,
                     pages=parsed.pages,
-                    preview=parsed.preview,
                     readers=resolved_readers,
                     settings=parsed.settings,
-                    mode=parsed.mode,
+                    mode="document",
                     document_key=parsed.document_key,
                 )
             else:
-                if (
-                    parsed.reader != DEFAULT_READER
-                    or parsed.pages is not None
-                    or parsed.preview
-                    or parsed.settings
-                    or parsed.mode != "legacy"
-                    or parsed.document_key is not None
-                ):
+                if parsed.reader != DEFAULT_READER or parsed.pages is not None or parsed.settings:
                     raise ValueError(
-                        "custom worker handler does not support reader, pages, preview, settings, or document mode"
+                        "custom worker handler does not support reader, pages, or settings"
                     )
                 handle(parsed.in_path, parsed.out_path, parsed.ocr_lang, on_page)
         except SystemExit as exc:
@@ -1478,10 +1134,9 @@ def serve_stdio(
 
 
 def main() -> None:
-    if sys.argv[1] == "--serve":
-        serve_stdio()
-        return
-    _handle(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3] if len(sys.argv) > 3 else None)
+    if len(sys.argv) < 2 or sys.argv[1] != "--serve":
+        sys.exit("extract_worker only supports --serve")
+    serve_stdio()
 
 
 if __name__ == "__main__":

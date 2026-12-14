@@ -579,14 +579,22 @@ def _same_top10(a: dict[int, float], b: dict[int, float], tie: float = 1.1e-3) -
 
 @pytest.mark.slow
 @needs_mlx
-def test_mlx_and_torch_agree_within_tolerance_on_the_fixture_corpus(docling_models):
+def test_mlx_and_torch_agree_within_tolerance_on_the_fixture_corpus(tmp_path, docling_models):
     from FlagEmbedding import BGEM3FlagModel
+    from groundly_rag.pipeline import default_chunker
 
     corpus_files = sorted(p for p in CORPUS.rglob("*") if p.is_file() and p.name != "expected.json")
+    chunker = default_chunker(docling_models)
     texts: list[str] = []
     with SubprocessExtractor(docling=docling_models) as extractor:
-        for path in corpus_files:
-            texts.extend(chunk.text for chunk in extractor.extract(path).chunks)
+        for idx, path in enumerate(corpus_files):
+            fmt = path.suffix.lstrip(".").lower() or "txt"
+            key = _engine_doc_key(path.name, fmt)
+            out = tmp_path / f"{idx}.jsonl.zst"
+            extractor.extract_document(path, key, out)
+            with out.open("rb") as f:
+                for page in read_document(f, expected=key):
+                    texts.extend(chunk.ranking_text for chunk in chunker.chunks(page))
     assert texts
 
     mlx_store = default_store(Path.home() / ".cache" / "groundly-tests")
@@ -673,14 +681,22 @@ def test_mlx_reranker_compute_score_batches_over_32_pairs_dedups_queries_and_pre
 
 @pytest.mark.slow
 @needs_mlx
-def test_mlx_and_torch_rerankers_agree_within_tolerance(docling_models):
+def test_mlx_and_torch_rerankers_agree_within_tolerance(tmp_path, docling_models):
     from FlagEmbedding import FlagReranker
+    from groundly_rag.pipeline import default_chunker
 
     corpus_files = sorted(p for p in CORPUS.rglob("*") if p.is_file() and p.name != "expected.json")
+    chunker = default_chunker(docling_models)
     texts: list[str] = []
     with SubprocessExtractor(docling=docling_models) as extractor:
-        for path in corpus_files:
-            texts.extend(chunk.text for chunk in extractor.extract(path).chunks)
+        for idx, path in enumerate(corpus_files):
+            fmt = path.suffix.lstrip(".").lower() or "txt"
+            key = _engine_doc_key(path.name, fmt)
+            out = tmp_path / f"{idx}.jsonl.zst"
+            extractor.extract_document(path, key, out)
+            with out.open("rb") as f:
+                for page in read_document(f, expected=key):
+                    texts.extend(chunk.ranking_text for chunk in chunker.chunks(page))
     extras = [
         "Semaphores use atomic wait and signal operations to coordinate threads.",
         "A mutex lock grants exclusive ownership to the thread that acquires it.",

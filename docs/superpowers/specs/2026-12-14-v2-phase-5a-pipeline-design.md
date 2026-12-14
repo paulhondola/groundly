@@ -89,13 +89,15 @@ Use the existing CLI → Python client → Core HTTP → Mediary → private RAG
 
 Compare with [Phase 4 at c19f3db](2026-12-13-v2-phase-4-services-on-demand-design.md#acceptance) on the same machine and validated [APD input](../../v2/baseline.md), 200 files and 50 queries. Run the existing control before switching defaults. Hold model pins, engine, retrieval settings and query set fixed. Use isolated homes, install models ahead of timing, record actual hardware and inputs, and use medians of three comparable runs for timing and memory. Report per-query gains, losses and ranking changes. These are engineering limits, not claims of statistical significance.
 
-| Structural default gate | Phase 4 | Required |
-| --- | ---: | ---: |
-| Exact page hit@8 | 0.940 | ≥ 0.920 (46/50) |
-| Within one page hit@8 | 0.980 | ≥ 0.960 (48/50) |
-| MRR within one page@8 | 0.835 | ≥ 0.815 |
-| Cold index wall time | 240.7 s | ≤ 264.77 s |
-| Peak physical footprint | 8,930 MB | ≤ 9,823 MB |
+| Structural default gate | Phase 4 | Required | Structural (5a) |
+| --- | ---: | ---: | ---: |
+| Exact page hit@8 | 0.940 | ≥ 0.920 (46/50) | 0.960 |
+| Within one page hit@8 | 0.980 | ≥ 0.960 (48/50) | 1.000 |
+| MRR within one page@8 | 0.835 | ≥ 0.815 | 0.840 |
+| Cold index wall time | 240.7 s | ≤ 264.77 s | 245.8 s |
+| Peak physical footprint | 8,930 MB | ≤ 9,823 MB | 9,073 MB |
+
+**Gate decision (passed):** On the 200-file, 50-query APD benchmark (`0` failed/missing files), structural chunking (`phase-5a-structural`) passed all quality and performance thresholds against the Phase 4 control (`phase-5a-control`: `0.940` / `0.980` / `0.835`) with `6` improved queries, `7` regressed queries (all within top-5, `0` misses), `3,959 MB` peak RSS, `578.2 ms` p50 and `841.6 ms` p95 search latency. Default indexing switched to `StructuralChunker` and the temporary legacy child mode was removed.
 
 Cold means an empty index and extraction cache. Warm reconstruction rebuilds the same index with valid cached extractions and must be faster than cold. A fixed-size rebuild over those entries must perform zero extraction for every valid hit. Unchanged incremental indexing must perform zero extraction and zero embedding. Report RSS separately from footprint, search p50/p95, chunk counts, token distribution, cache usage and failures. Stress a large document and report peak memory and temporary disk use. For the footprint gate require valid physical-footprint samples covering Core, RAG and live extraction children, including the extraction peak. Record sample coverage and measurement failures. A zero, partial process sum, unavailable peak or RSS fallback is inconclusive and cannot pass. Repeat affected trials with a working sampler.
 

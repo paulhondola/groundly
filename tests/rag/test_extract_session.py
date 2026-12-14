@@ -19,8 +19,17 @@ def _ex(timeout=30):
     return SubprocessExtractor(IngestionSettings(timeout_seconds=timeout), argv=STUB)
 
 
-def _pid(extraction):
-    return extraction.chunks[0].text
+def _extract_doc(ex, path: Path, out_dir: Path | None = None, *, fmt: str | None = None):
+    inferred = fmt or (path.suffix.lstrip(".").lower() or "txt")
+    key = _doc_key(path.name, fmt=inferred)
+    dest = (out_dir or path.parent) / f"{path.name}.out.jsonl.zst"
+    ex.extract_document(path, key, dest)
+    with dest.open("rb") as f:
+        return list(read_document(f, expected=key))
+
+
+def _pid(pages):
+    return pages[0].blocks[0].text
 
 
 def test_one_worker_serves_the_whole_run(tmp_path):
@@ -28,7 +37,7 @@ def test_one_worker_serves_the_whole_run(tmp_path):
     for f in files:
         f.write_text("x")
     with _ex() as ex:
-        assert len({_pid(ex.extract(f)) for f in files}) == 1
+        assert len({_pid(_extract_doc(ex, f, tmp_path)) for f in files}) == 1
 
 
 def test_a_crash_fails_only_that_file_and_a_fresh_worker_takes_the_next(tmp_path):
@@ -36,8 +45,8 @@ def test_a_crash_fails_only_that_file_and_a_fresh_worker_takes_the_next(tmp_path
     (tmp_path / "ok.txt").write_text("x")
     with _ex() as ex:
         with pytest.raises(ExtractionFailure, match="^parser failed: Segmentation fault"):
-            ex.extract(tmp_path / "crash.pdf")
-        assert ex.extract(tmp_path / "ok.txt").chunks
+            _extract_doc(ex, tmp_path / "crash.pdf", tmp_path)
+        assert _extract_doc(ex, tmp_path / "ok.txt", tmp_path)[0].blocks
 
 
 def test_a_timeout_names_the_limit_and_the_next_file_still_indexes(tmp_path):
@@ -47,8 +56,8 @@ def test_a_timeout_names_the_limit_and_the_next_file_still_indexes(tmp_path):
         with pytest.raises(
             ExtractionFailure, match="^extraction timed out — no page finished within 1s$"
         ):
-            ex.extract(tmp_path / "hang.pdf")
-        assert ex.extract(tmp_path / "ok.txt").chunks
+            _extract_doc(ex, tmp_path / "hang.pdf", tmp_path)
+        assert _extract_doc(ex, tmp_path / "ok.txt", tmp_path)[0].blocks
 
 
 def test_no_text_keeps_todays_message(tmp_path):
@@ -57,41 +66,41 @@ def test_no_text_keeps_todays_message(tmp_path):
         _ex() as ex,
         pytest.raises(ExtractionFailure, match="^no readable text — OCR found nothing to extract$"),
     ):
-        ex.extract(tmp_path / "notext.pdf")
+        _extract_doc(ex, tmp_path / "notext.pdf", tmp_path)
 
 
 def test_model_unavailable_raises_with_the_workers_cause(tmp_path):
     (tmp_path / "unavail.pdf").write_text("x")
     with _ex() as ex, pytest.raises(ModelUnavailable, match="^rapidocr model missing$"):
-        ex.extract(tmp_path / "unavail.pdf")
+        _extract_doc(ex, tmp_path / "unavail.pdf", tmp_path)
 
 
 def test_input_too_large_fails_the_file_with_the_workers_cause(tmp_path):
     (tmp_path / "toolarge.png").write_text("x")
     with _ex() as ex, pytest.raises(ExtractionFailure, match="^image exceeds 100 megapixels$"):
-        ex.extract(tmp_path / "toolarge.png")
+        _extract_doc(ex, tmp_path / "toolarge.png", tmp_path)
 
 
 def test_a_worker_that_exits_between_files_is_restarted(tmp_path):
     (tmp_path / "bye.txt").write_text("x")
     (tmp_path / "ok.txt").write_text("x")
     with _ex() as ex:
-        ex.extract(tmp_path / "bye.txt")
-        assert ex.extract(tmp_path / "ok.txt").chunks
+        _extract_doc(ex, tmp_path / "bye.txt", tmp_path)
+        assert _extract_doc(ex, tmp_path / "ok.txt", tmp_path)[0].blocks
 
 
 def test_a_worker_that_dies_between_files_does_not_fail_the_next(tmp_path):
     (tmp_path / "die.txt").write_text("x")
     (tmp_path / "ok.txt").write_text("x")
     with _ex() as ex:
-        ex.extract(tmp_path / "die.txt")
-        assert ex.extract(tmp_path / "ok.txt").chunks
+        _extract_doc(ex, tmp_path / "die.txt", tmp_path)
+        assert _extract_doc(ex, tmp_path / "ok.txt", tmp_path)[0].blocks
 
 
 def test_close_leaves_no_worker_running(tmp_path):
     (tmp_path / "ok.txt").write_text("x")
     ex = _ex()
-    ex.extract(tmp_path / "ok.txt")
+    _extract_doc(ex, tmp_path / "ok.txt", tmp_path)
     proc = ex._proc
     ex.close()
     ex.close()
@@ -101,7 +110,7 @@ def test_close_leaves_no_worker_running(tmp_path):
 def test_pages_that_each_finish_in_time_never_time_out(tmp_path):
     (tmp_path / "slowpages.pdf").write_text("x")
     with _ex(timeout=1) as ex:
-        assert ex.extract(tmp_path / "slowpages.pdf").chunks
+        assert _extract_doc(ex, tmp_path / "slowpages.pdf", tmp_path)[0].blocks
 
 
 def test_a_stalled_page_names_the_per_page_limit_and_the_next_file_indexes(tmp_path):
@@ -111,14 +120,14 @@ def test_a_stalled_page_names_the_per_page_limit_and_the_next_file_indexes(tmp_p
         with pytest.raises(
             ExtractionFailure, match="^extraction timed out — no page finished within 1s$"
         ):
-            ex.extract(tmp_path / "pagehang.pdf")
-        assert ex.extract(tmp_path / "ok.txt").chunks
+            _extract_doc(ex, tmp_path / "pagehang.pdf", tmp_path)
+        assert _extract_doc(ex, tmp_path / "ok.txt", tmp_path)[0].blocks
 
 
 def test_a_worker_that_dies_after_a_page_is_not_resent(tmp_path):
     (tmp_path / "pagedie.pdf").write_text("x")
     with _ex() as ex, pytest.raises(ExtractionFailure, match="^parser failed: exit code 9$"):
-        ex.extract(tmp_path / "pagedie.pdf")
+        _extract_doc(ex, tmp_path / "pagedie.pdf", tmp_path)
     assert len((tmp_path / "pagedie.pdf.seen").read_text().splitlines()) == 1
 
 
@@ -127,13 +136,14 @@ def test_the_page_ceiling_reaches_the_worker(tmp_path):
     f.write_bytes(b"%PDF-")
     extractor = SubprocessExtractor(IngestionSettings(max_pages=7), argv=STUB)
     with extractor:
-        assert extractor.extract(f).chunks[0].text == "7"
+        assert _extract_doc(extractor, f, tmp_path)[0].blocks[0].text == "7"
 
 
-def test_the_scan_reads_the_same_from_groundlys_folder(docling_models):
+def test_the_scan_reads_the_same_from_groundlys_folder(tmp_path, docling_models):
     with SubprocessExtractor(docling=docling_models) as extractor:
-        [chunk] = extractor.extract(CORPUS / "Labs/scan-clock.png").chunks
-    assert chunk.text == "The clock algorithm approximates LRU page replacement."
+        pages = _extract_doc(extractor, CORPUS / "Labs/scan-clock.png", tmp_path, fmt="image")
+    assert [p.physical_page for p in pages] == [1]
+    assert pages[0].blocks[0].text == "The clock algorithm approximates LRU page replacement."
 
 
 def test_subprocess_extractor_sets_offline_docling_env(tmp_path):
@@ -143,20 +153,25 @@ def test_subprocess_extractor_sets_offline_docling_env(tmp_path):
     script.write_text(
         "import json, os, sys\n"
         "from pathlib import Path\n"
+        "from groundly_rag.document import Block, Locator, Page\n"
+        "from groundly_rag.document_io import _parse_key, write_document\n"
         "for line in sys.stdin:\n"
         "    req = json.loads(line)\n"
         "    env = {k: os.environ.get(k) for k in "
         "('HF_HUB_CACHE', 'GROUNDLY_DOCLING', 'HF_HUB_OFFLINE', 'HF_HUB_DISABLE_TELEMETRY')}\n"
-        "    chunk = {'text': json.dumps(env), 'heading_path': None, 'page': 1, 'token_count': 1}\n"
-        "    Path(req['out']).write_text(json.dumps({'pages': 1, 'chunks': [chunk]}))\n"
-        "    sys.stdout.write(json.dumps({'status': 'ok'}) + '\\n')\n"
+        "    text = json.dumps(env)\n"
+        "    key = _parse_key(req['key'])\n"
+        "    page = Page(ordinal=0, physical_page=None, blocks=(Block(kind='text', text=text, heading_path=(), order=0, locator=Locator(page=None, char_start=0, char_end=len(text))),))\n"
+        "    with Path(req['out']).open('wb') as f:\n"
+        "        write_document(f, key, [page])\n"
+        "    sys.stdout.write(json.dumps({'status': 'ok', 'v': req['v']}) + '\\n')\n"
         "    sys.stdout.flush()\n",
         encoding="utf-8",
     )
     f = tmp_path / "note.txt"
     f.write_text("hello")
     with SubprocessExtractor(argv=[sys.executable, str(script)], docling=docling_dir) as ex:
-        seen = json.loads(ex.extract(f).chunks[0].text)
+        seen = json.loads(_extract_doc(ex, f, tmp_path)[0].blocks[0].text)
     assert seen == {
         "HF_HUB_CACHE": str(docling_dir),
         "GROUNDLY_DOCLING": str(docling_dir),
