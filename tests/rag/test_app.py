@@ -1107,3 +1107,113 @@ async def test_install_returns_502_naming_the_model_and_reason_on_failure(tmp_pa
         r = await c.post("/models/install", json={"purpose": "all"})
     assert r.status_code == 502
     assert r.json() == {"detail": "could not install bge-m3: no network"}
+
+
+async def test_staging_cleanup(tmp_path):
+    import fcntl
+    import os
+
+    from groundly_contracts.rag import RagFile
+    from groundly_rag.staging import SnapshotMismatch, snapshot, workspace
+
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    original = corpus / "notes.md"
+    before = b"# Notes\n\nverified bytes\n"
+    original.write_bytes(before)
+    sha = _sha(original)
+    rag_file = RagFile(source="lec", path=str(original), relative_path="notes.md", sha256=sha)
+
+    # 1. Normal exit cleans up the staging workspace and per-file directory.
+    staging_root = tmp_path / "staging"
+    with workspace(staging_root) as work:
+        assert work.is_dir()
+        with snapshot(rag_file, work) as staged:
+            assert staged.exists()
+            assert staged != original
+            assert staged.name == original.name
+            assert staged.read_bytes() == before
+        assert list(work.glob("f-*")) == []
+    assert list(staging_root.iterdir()) == []
+
+    # 2. Cancellation (and arbitrary exception inside extraction) cleans up.
+    with (
+        pytest.raises(asyncio.CancelledError),
+        workspace(staging_root) as work,
+        snapshot(rag_file, work) as staged,
+    ):
+        assert staged.exists()
+        raise asyncio.CancelledError()
+    assert list(staging_root.iterdir()) == []
+
+    # 3. Digest mismatch cleans up and raises SnapshotMismatch.
+    bad_file = RagFile(source="lec", path=str(original), relative_path="notes.md", sha256="0" * 64)
+    with workspace(staging_root) as work:
+        with pytest.raises(SnapshotMismatch), snapshot(bad_file, work):
+            pass
+        assert list(work.glob("f-*")) == []
+    assert list(staging_root.iterdir()) == []
+
+    # 4. Storage failure on staging write fails without falling back to the original path.
+    home_ro = tmp_path / "home_ro"
+    (home_ro / "staging").mkdir(parents=True)
+    app_ro = create_app(
+        token="t",
+        home=home_ro,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=STUB,
+    )
+    (home_ro / "staging").chmod(0o500)
+    try:
+        async with _client(app_ro) as c:
+            out = _outcomes(
+                await c.post(
+                    "/index",
+                    json=_body(
+                        "s", [{"source": "lec", "path": str(original), "relative_path": "notes.md"}]
+                    ),
+                )
+            )
+        assert out[0]["status"] == "failed"
+    finally:
+        (home_ro / "staging").chmod(0o700)
+
+    # 5. Stale abandoned directories are reaped, while a live concurrent owner is preserved.
+    stale_dir = staging_root / "op-stale"
+    stale_dir.mkdir(parents=True)
+    (stale_dir / ".lock").write_text("")
+    (stale_dir / "leftover.md").write_text("stale")
+
+    live_dir = staging_root / "op-live"
+    live_dir.mkdir(parents=True)
+    live_lock = os.open(live_dir / ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(live_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        (live_dir / "active.md").write_text("live")
+        with workspace(staging_root):
+            assert not stale_dir.exists()
+            assert live_dir.exists() and (live_dir / "active.md").exists()
+    finally:
+        fcntl.flock(live_lock, fcntl.LOCK_UN)
+        os.close(live_lock)
+
+    # 6. Unsafe links inside staging root or pointing outside are rejected and never followed.
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+
+    linked_entry = staging_root / "op-link"
+    linked_entry.symlink_to(outside, target_is_directory=True)
+    with workspace(staging_root):
+        assert linked_entry.is_symlink()
+    assert (outside / "keep.txt").read_text() == "keep"
+    linked_entry.unlink()
+
+    linked_root = tmp_path / "linked_staging"
+    linked_root.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(OSError), workspace(linked_root):
+        pass
+    assert (outside / "keep.txt").read_text() == "keep"
+
+    assert original.read_bytes() == before

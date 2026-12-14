@@ -36,7 +36,7 @@ from groundly_contracts.rag import (
 )
 from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware, traced
 
-from groundly_rag import retrieval
+from groundly_rag import retrieval, staging
 from groundly_rag.embedder import BgeM3, Embedder
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
 from groundly_rag.extraction import formats
@@ -48,8 +48,10 @@ from groundly_rag.index_store import (
     IndexTooNew,
     RepresentationMismatch,
 )
+from groundly_rag.models.paths import is_link
 from groundly_rag.models.store import ModelFetchError, ModelMissing, ModelStore, default_store
 from groundly_rag.reranker import BgeReranker, Reranker
+from groundly_rag.staging import SnapshotMismatch, StagingWriteError
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
@@ -187,6 +189,29 @@ def create_app(
             if not in_flight[req.subject]:
                 del in_flight[req.subject]
 
+    def _outcome(
+        store: IndexStore,
+        f: RagFile,
+        status: str,
+        pages: int | None = None,
+        chunks: int = 0,
+        error: str | None = None,
+    ) -> RagFileOutcome:
+        if status != "indexed":
+            # The file's earlier chunks no longer match it: they stop being citable.
+            # best effort: the outcome still names the cause
+            with contextlib.suppress(Exception):
+                store.replace_file(f.source, f.relative_path, None, [], [])
+        return RagFileOutcome(
+            source=f.source,
+            relative_path=f.relative_path,
+            status=status,  # type: ignore[arg-type]
+            pages=pages,
+            chunks=chunks,
+            error=error,
+            sha256=f.sha256 if status == "indexed" else None,
+        )
+
     def _run(
         req: RagIndexRequest,
         store: IndexStore,
@@ -198,12 +223,33 @@ def create_app(
         `stop` is checked before each file, so a cancel never interrupts a file mid-commit."""
         try:
             cancelled = False
-            with SubprocessExtractor(argv=extractor_argv, docling=docling) as extractor:
-                for ordinal, f in enumerate(req.files, 1):
+            try:
+                with (
+                    staging.workspace(home / "staging") as work,
+                    SubprocessExtractor(argv=extractor_argv, docling=docling) as extractor,
+                ):
+                    for ordinal, f in enumerate(req.files, 1):
+                        if stop.is_set():
+                            cancelled = True
+                            break
+                        emit(_index_one(f, extractor, store, work, ordinal))
+            except OSError as exc:
+                for f in req.files:
                     if stop.is_set():
                         cancelled = True
                         break
-                    emit(_index_one(f, extractor, store, ordinal))
+                    reason = formats.skip_reason(Path(f.path))
+                    if reason is not None:
+                        emit(_outcome(store, f, "skipped", error=reason))
+                    else:
+                        emit(
+                            _outcome(
+                                store,
+                                f,
+                                "failed",
+                                error=f"cannot stage the file — {exc.strerror}",
+                            )
+                        )
             emit(RagIndexDone(done=True, cancelled=cancelled))
         finally:
             # The store is closed before the subject is released, so a drop never deletes an
@@ -215,26 +261,17 @@ def create_app(
                 emit(None)
 
     def _index_one(
-        f: RagFile, extractor: SubprocessExtractor, store: IndexStore, ordinal: int = 1
+        f: RagFile,
+        extractor: SubprocessExtractor,
+        store: IndexStore,
+        work: Path,
+        ordinal: int = 1,
     ) -> RagFileOutcome:
         """Indexed only when the bytes read, before extraction and after it, are the revision
         Core scanned: the chunks stored are always those of `f.sha256`."""
 
         def outcome(status, pages=None, chunks=0, error=None) -> RagFileOutcome:
-            if status != "indexed":
-                # The file's earlier chunks no longer match it: they stop being citable.
-                # best effort: the outcome still names the cause
-                with contextlib.suppress(Exception):
-                    store.replace_file(f.source, f.relative_path, None, [], [])
-            return RagFileOutcome(
-                source=f.source,
-                relative_path=f.relative_path,
-                status=status,
-                pages=pages,
-                chunks=chunks,
-                error=error,
-                sha256=f.sha256 if status == "indexed" else None,
-            )
+            return _outcome(store, f, status, pages=pages, chunks=chunks, error=error)
 
         def run_one() -> RagFileOutcome:
             path = Path(f.path)
@@ -245,10 +282,8 @@ def create_app(
             # Isolation is per file: any extraction, embedding, storage or file-system error fails
             # this file only, and the next one indexes.
             try:
-                if _sha256(path) != f.sha256:
-                    return outcome("failed", error=changed)
-                with traced("extract") as extract_span:
-                    extraction = extractor.extract(path)
+                with staging.snapshot(f, work) as staged_path, traced("extract") as extract_span:
+                    extraction = extractor.extract(staged_path)
                     if extraction.pages is not None:
                         extract_span.set_attribute("groundly.pages", extraction.pages)
                     extract_span.set_attribute("groundly.chunks", len(extraction.chunks))
@@ -260,6 +295,10 @@ def create_app(
                     store.replace_file(
                         f.source, f.relative_path, f.sha256, extraction.chunks, encoded
                     )
+            except SnapshotMismatch as exc:
+                return outcome("failed", error=str(exc))
+            except StagingWriteError as exc:
+                return outcome("failed", error=f"cannot stage the file — {exc.strerror}")
             except (ModelUnavailable, ModelMissing) as exc:
                 # The environment, not the file: its earlier chunks, with their own revision, stay
                 # until a retry succeeds.
@@ -291,6 +330,8 @@ def create_app(
     @app.post("/index")
     async def index(req: RagIndexRequest) -> StreamingResponse:
         path = _index_path(home, req.subject, req.representation)
+        if is_link(home / "staging"):
+            raise HTTPException(409, "the staging path contains a symlink or junction")
         stop = threading.Event()
         # Registered before the store is opened (which creates index.db), so a drop that arrives
         # once the run is accepted is refused instead of deleting the folder under it.

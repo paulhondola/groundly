@@ -169,3 +169,105 @@ async def test_index_never_opens_a_redirected_representation(tmp_path, linked_pa
         [event async for event in rag.index(request)]
     assert manifest.read_text() == "[]"
     assert not (target / "index.db").exists()
+
+
+async def test_replace_then_restore_during_parse(tmp_path):
+    import asyncio
+    import json
+    import sys
+
+    scanned_bytes = b"# Original\n\nscanned content\n"
+    tampered_bytes = b"# Tampered\n\nreplaced during parse\n"
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    original = corpus / "notes.md"
+    original.write_bytes(scanned_bytes)
+    scanned_sha = hashlib.sha256(scanned_bytes).hexdigest()
+
+    sync_dir = tmp_path / "sync"
+    sync_dir.mkdir()
+    worker = tmp_path / "sync_worker.py"
+    worker.write_text(
+        "\n".join(
+            [
+                "import json, sys, time",
+                "from pathlib import Path",
+                "from groundly_rag.lifeline import parent_requests",
+                f"sync = Path({str(sync_dir)!r})",
+                "for line in parent_requests(sys.stdin):",
+                "    req = json.loads(line)",
+                "    (sync / 'parser_path.txt').write_text(req['in'])",
+                "    (sync / 'before_read').write_text('1')",
+                "    deadline = time.monotonic() + 10",
+                "    while not (sync / 'ready_to_read').exists():",
+                "        assert time.monotonic() < deadline, 'timed out waiting for swap'",
+                "        time.sleep(0.01)",
+                "    data = Path(req['in']).read_bytes()",
+                "    (sync / 'parsed.bin').write_bytes(data)",
+                "    (sync / 'done_read').write_text('1')",
+                "    deadline = time.monotonic() + 10",
+                "    while not (sync / 'done_restore').exists():",
+                "        assert time.monotonic() < deadline, 'timed out waiting for restore'",
+                "        time.sleep(0.01)",
+                "    chunk = {'text': data.decode(), 'heading_path': None, 'page': 1, 'token_count': 1}",
+                "    Path(req['out']).write_text(json.dumps({'pages': 1, 'chunks': [chunk]}))",
+                "    sys.stdout.write(json.dumps({'status': 'ok'}) + '\\n')",
+                "    sys.stdout.flush()",
+            ]
+        )
+    )
+
+    home = tmp_path / "home"
+    app = create_rag(
+        token="t",
+        home=home,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=[sys.executable, str(worker)],
+    )
+    body = {
+        "subject": "demo",
+        "operation": "op-swap0001",
+        "files": [
+            {
+                "source": "lec",
+                "path": str(original),
+                "relative_path": "notes.md",
+                "sha256": scanned_sha,
+            }
+        ],
+    }
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    ) as client:
+        task = asyncio.create_task(client.post("/index", json=body))
+        for _ in range(1000):
+            if (sync_dir / "before_read").exists():
+                break
+            await asyncio.sleep(0.01)
+        assert (sync_dir / "before_read").exists()
+
+        original.write_bytes(tampered_bytes)
+        (sync_dir / "ready_to_read").write_text("1")
+
+        for _ in range(1000):
+            if (sync_dir / "done_read").exists():
+                break
+            await asyncio.sleep(0.01)
+        assert (sync_dir / "done_read").exists()
+
+        original.write_bytes(scanned_bytes)
+        (sync_dir / "done_restore").write_text("1")
+
+        resp = await task
+
+    *outcomes, done = [json.loads(line) for line in resp.text.splitlines()]
+    assert done == {"done": True, "cancelled": False}
+    assert outcomes[0]["status"] == "indexed"
+    parser_path = Path((sync_dir / "parser_path.txt").read_text())
+    parsed = (sync_dir / "parsed.bin").read_bytes()
+    assert parsed == scanned_bytes
+    assert parser_path != original
