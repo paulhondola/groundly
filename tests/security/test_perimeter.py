@@ -77,3 +77,39 @@ async def test_a_cross_site_api_get_never_starts_rag(tmp_path):
 async def test_own_page_cli_and_relay_requests_pass(core, headers):
     _app, client = core
     assert (await client.get("/api/status", headers=headers)).status_code == 200
+
+
+async def test_cache_perimeter_enforces_origin_json_and_cross_site(core):
+    _app, client = core
+    r = await client.post(
+        "/api/cache/clear",
+        content="subject=demo",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    assert r.status_code == 415
+    r = await client.post(
+        "/api/cache/clear",
+        json={"subject": "demo"},
+        headers={"Origin": "http://evil.example"},
+    )
+    assert r.status_code == 403
+    r = await client.get("/api/cache", headers={"Sec-Fetch-Site": "cross-site"})
+    assert (r.status_code, r.json()["detail"]) == (403, "cross-site request")
+
+
+async def test_rag_cache_routes_require_bearer_token(tmp_path):
+    from groundly_rag.app import create_app
+
+    rag = create_app(token="secret-token", home=tmp_path / "home")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(rag), base_url="http://127.0.0.1"
+    ) as client:
+        for path in ("/cache/list", "/cache/clear"):
+            no_auth = await client.post(path, json={"subjects": []})
+            assert no_auth.status_code == 401
+            bad_auth = await client.post(
+                path,
+                json={"subjects": []},
+                headers={"Authorization": "Bearer wrong-token"},
+            )
+            assert bad_auth.status_code == 401

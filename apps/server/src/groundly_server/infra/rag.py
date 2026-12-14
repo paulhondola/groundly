@@ -9,9 +9,19 @@ from contextlib import AbstractAsyncContextManager
 from typing import Protocol, TypeVar
 
 import httpx
-from groundly_contracts.api import CacheWarning, ModelList
+from groundly_contracts.api import (
+    CacheClearResult,
+    CacheListing,
+    CacheUsage,
+    CacheWarning,
+    ModelList,
+)
 from groundly_contracts.rag import (
     RAG_INDEX_EVENT,
+    RagCacheClearRequest,
+    RagCacheClearResponse,
+    RagCacheListRequest,
+    RagCacheListResponse,
     RagCachePruneRequest,
     RagCachePruneResponse,
     RagCancelResponse,
@@ -279,6 +289,66 @@ class HttpRag:
         if response.status_code != 200:
             raise self._fail(response)
         return _reply(RagCachePruneResponse, response).warnings
+
+    async def list_cache(self, subjects: list[str]) -> CacheListing:
+        response = await self._post(
+            "listing extraction caches",
+            "/cache/list",
+            RagCacheListRequest(subjects=subjects),
+            timeout=60,
+        )
+        if response.status_code != 200:
+            raise self._fail(response)
+        result = _reply(RagCacheListResponse, response)
+        expected = set(subjects)
+        seen: set[str] = set()
+        for item in result.items:
+            if item.subject not in expected or item.subject in seen:
+                raise RagFailed(
+                    "the RAG service returned an unexpected subject during cache listing"
+                )
+            seen.add(item.subject)
+        if seen != expected:
+            raise RagFailed("the RAG service omitted a subject during cache listing")
+        return CacheListing(
+            items=[
+                CacheUsage(subject=item.subject, entries=item.entries, bytes=item.bytes)
+                for item in result.items
+            ]
+        )
+
+    async def clear_cache(self, subjects: list[str]) -> CacheClearResult:
+        response = await self._post(
+            "clearing extraction caches",
+            "/cache/clear",
+            RagCacheClearRequest(subjects=subjects),
+            timeout=60,
+        )
+        if response.status_code != 200:
+            error = self._fail(response)
+            if response.status_code == 409:
+                for subject in subjects:
+                    if str(error) == str(SubjectBeingIndexed(subject)):
+                        raise SubjectBeingIndexed(subject)
+            raise error
+        result = _reply(RagCacheClearResponse, response)
+        expected = set(subjects)
+        seen_cleared: set[str] = set()
+        for item in result.cleared:
+            if item.subject not in expected or item.subject in seen_cleared:
+                raise RagFailed(
+                    "the RAG service returned an unexpected subject during cache clear"
+                )
+            seen_cleared.add(item.subject)
+        if not set(result.failures).issubset(expected):
+            raise RagFailed("the RAG service returned an unexpected failure during cache clear")
+        return CacheClearResult(
+            cleared=[
+                CacheUsage(subject=item.subject, entries=item.entries, bytes=item.bytes)
+                for item in result.cleared
+            ],
+            failures=dict(result.failures),
+        )
 
     async def drop(self, subject: str) -> None:
         response = await self._post(

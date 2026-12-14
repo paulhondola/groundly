@@ -7,6 +7,9 @@ from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from groundly_contracts.api import (
+    CacheClearBody,
+    CacheClearResult,
+    CacheListing,
     CacheStats,
     Empty,
     IndexBody,
@@ -68,8 +71,10 @@ from groundly_server.modules.subjects import (
     SubjectNotFound,
 )
 from groundly_server.modules.system import (
+    ClearCache,
     GetStatus,
     InstallModels,
+    ListCache,
     ListModels,
     UninstallModels,
     UnloadModels,
@@ -191,6 +196,16 @@ async def uninstall_models(_body: Empty, mediator: FromDishka[Mediator]) -> Unin
 @router.post("/models/unload")
 async def unload_models(_body: Empty, mediator: FromDishka[Mediator]) -> Unloaded:
     return Unloaded(stopped=await mediator.send(UnloadModels()))
+
+
+@router.get("/cache")
+async def cache(mediator: FromDishka[Mediator], subject: str | None = None) -> CacheListing:
+    return await mediator.send(ListCache(subject))
+
+
+@router.post("/cache/clear")
+async def clear_cache(body: CacheClearBody, mediator: FromDishka[Mediator]) -> CacheClearResult:
+    return await mediator.send(ClearCache(subject=body.subject, all_subjects=body.all_subjects))
 
 
 @router.api_route(

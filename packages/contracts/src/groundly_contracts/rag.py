@@ -18,6 +18,7 @@ def _relative(value: str) -> str:
 
 RelativePath = Annotated[str, AfterValidator(_relative)]
 SourceName = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")]
+SubjectName = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")]
 
 
 class _Strict(BaseModel):
@@ -152,6 +153,29 @@ class RagCachePruneRequest(_Strict):
 
 class RagCachePruneResponse(_Strict):
     warnings: list[CacheWarning] = Field(default_factory=list)
+
+
+class RagCacheUsage(_Strict):
+    subject: SubjectName
+    entries: int = Field(ge=0)
+    bytes: int = Field(ge=0)
+
+
+class RagCacheListRequest(_Strict):
+    subjects: list[SubjectName]
+
+
+class RagCacheListResponse(_Strict):
+    items: list[RagCacheUsage]
+
+
+class RagCacheClearRequest(_Strict):
+    subjects: list[SubjectName]
+
+
+class RagCacheClearResponse(_Strict):
+    cleared: list[RagCacheUsage]
+    failures: dict[SubjectName, str]
 
 
 class RagIndexedResponse(_Strict):

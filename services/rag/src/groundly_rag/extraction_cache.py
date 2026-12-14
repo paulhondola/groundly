@@ -366,3 +366,186 @@ class ExtractionCache:
                 with contextlib.suppress(OSError):
                     os.close(root_fd)
         return warnings
+
+    def usage(self) -> tuple[int, int]:
+        """Return `(entries, bytes)` for cached `.jsonl.zst` files without loading or reading them."""
+        _check_owned_ancestors(self._root)
+        entries = 0
+        total_bytes = 0
+        root_fd: int | None = None
+        try:
+            try:
+                root_fd = _open_dir(self._root)
+            except FileNotFoundError:
+                return 0, 0
+            except OSError as exc:
+                if _is_unsafe_errno(exc.errno):
+                    raise CacheUnsafePathError(f"unsafe cache root: {exc}") from exc
+                raise CacheReadError(f"cannot open cache root: {exc}") from exc
+
+            try:
+                prefixes = sorted(os.listdir(root_fd))
+            except OSError as exc:
+                raise CacheReadError(f"cannot list cache root: {exc}") from exc
+
+            for prefix in prefixes:
+                if is_link(self._root / prefix):
+                    raise CacheUnsafePathError("cache bucket is a link")
+                if prefix.startswith(".") or len(prefix) != 2:
+                    continue
+                prefix_fd: int | None = None
+                try:
+                    try:
+                        prefix_fd = _open_dir(prefix, dir_fd=root_fd)
+                    except FileNotFoundError:
+                        continue
+                    except OSError as exc:
+                        if _is_unsafe_errno(exc.errno):
+                            raise CacheUnsafePathError(f"unsafe cache bucket: {exc}") from exc
+                        raise CacheReadError(f"cannot open cache bucket: {exc}") from exc
+
+                    try:
+                        filenames = sorted(os.listdir(prefix_fd))
+                    except OSError as exc:
+                        raise CacheReadError(f"cannot list cache bucket: {exc}") from exc
+
+                    for filename in filenames:
+                        if is_link(self._root / prefix / filename):
+                            raise CacheUnsafePathError("cache entry is a link")
+                        if filename.startswith(".") or not filename.endswith(".jsonl.zst"):
+                            continue
+                        try:
+                            st = os.lstat(filename, dir_fd=prefix_fd)
+                        except FileNotFoundError:
+                            continue
+                        except OSError as exc:
+                            if _is_unsafe_errno(exc.errno):
+                                raise CacheUnsafePathError(f"unsafe cache entry: {exc}") from exc
+                            raise CacheReadError(f"cannot stat cache entry: {exc}") from exc
+                        if (
+                            stat.S_ISLNK(st.st_mode)
+                            or not stat.S_ISREG(st.st_mode)
+                            or st.st_nlink != 1
+                        ):
+                            raise CacheUnsafePathError(
+                                "cache entry must be a regular single-link file"
+                            )
+                        entries += 1
+                        total_bytes += st.st_size
+                finally:
+                    if prefix_fd is not None:
+                        with contextlib.suppress(OSError):
+                            os.close(prefix_fd)
+        finally:
+            if root_fd is not None:
+                with contextlib.suppress(OSError):
+                    os.close(root_fd)
+        return entries, total_bytes
+
+    def clear(self) -> tuple[int, int, str | None]:
+        """Delete safe cache entries and report `(entries, bytes, failure_reason)`. Never follows
+        links and continues past per-entry I/O failures."""
+        try:
+            _check_owned_ancestors(self._root)
+        except CacheUnsafePathError as exc:
+            return 0, 0, str(exc)
+
+        cleared_entries = 0
+        cleared_bytes = 0
+        failures: list[str] = []
+        root_fd: int | None = None
+        try:
+            try:
+                root_fd = _open_dir(self._root)
+            except FileNotFoundError:
+                return 0, 0, None
+            except OSError as exc:
+                reason = (
+                    f"unsafe cache root: {exc.strerror or exc}"
+                    if _is_unsafe_errno(exc.errno)
+                    else f"cannot open cache root: {exc.strerror or exc}"
+                )
+                return 0, 0, reason
+
+            try:
+                prefixes = sorted(os.listdir(root_fd))
+            except OSError as exc:
+                return 0, 0, f"cannot list cache root: {exc.strerror or exc}"
+
+            for prefix in prefixes:
+                if is_link(self._root / prefix):
+                    failures.append("refused unsafe link in extraction cache")
+                    continue
+                if prefix.startswith(".") or len(prefix) != 2:
+                    continue
+                prefix_fd: int | None = None
+                try:
+                    try:
+                        prefix_fd = _open_dir(prefix, dir_fd=root_fd)
+                    except FileNotFoundError:
+                        continue
+                    except OSError as exc:
+                        failures.append(
+                            "refused unsafe bucket in extraction cache"
+                            if _is_unsafe_errno(exc.errno)
+                            else f"cannot open cache bucket: {exc.strerror or exc}"
+                        )
+                        continue
+
+                    try:
+                        filenames = sorted(os.listdir(prefix_fd))
+                    except OSError as exc:
+                        failures.append(f"cannot list cache bucket: {exc.strerror or exc}")
+                        continue
+
+                    for filename in filenames:
+                        if is_link(self._root / prefix / filename):
+                            failures.append("refused unsafe link in extraction cache")
+                            continue
+                        try:
+                            st = os.lstat(filename, dir_fd=prefix_fd)
+                        except FileNotFoundError:
+                            continue
+                        except OSError as exc:
+                            failures.append(exc.strerror or str(exc))
+                            continue
+                        if (
+                            stat.S_ISLNK(st.st_mode)
+                            or not stat.S_ISREG(st.st_mode)
+                            or st.st_nlink != 1
+                        ):
+                            failures.append("refused unsafe entry in extraction cache")
+                            continue
+                        if filename.endswith(".jsonl.zst") and not filename.startswith("."):
+                            try:
+                                os.unlink(filename, dir_fd=prefix_fd)
+                            except FileNotFoundError:
+                                continue
+                            except OSError as exc:
+                                failures.append(exc.strerror or str(exc))
+                            else:
+                                cleared_entries += 1
+                                cleared_bytes += st.st_size
+                        elif filename.startswith(".tmp-"):
+                            try:
+                                os.unlink(filename, dir_fd=prefix_fd)
+                            except FileNotFoundError:
+                                continue
+                            except OSError as exc:
+                                failures.append(exc.strerror or str(exc))
+                    with contextlib.suppress(OSError):
+                        os.rmdir(prefix, dir_fd=root_fd)
+                finally:
+                    if prefix_fd is not None:
+                        with contextlib.suppress(OSError):
+                            os.close(prefix_fd)
+        finally:
+            if root_fd is not None:
+                with contextlib.suppress(OSError):
+                    os.close(root_fd)
+
+        if not failures:
+            with contextlib.suppress(OSError):
+                os.rmdir(self._root)
+        error = "; ".join(dict.fromkeys(failures)) if failures else None
+        return cleared_entries, cleared_bytes, error

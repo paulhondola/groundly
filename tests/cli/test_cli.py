@@ -54,6 +54,11 @@ def test_every_verb_names_the_missing_server(tmp_path, monkeypatch):
         ["models", "install"],
         ["models", "uninstall", "-y"],
         ["models", "unload"],
+        ["cache"],
+        ["cache", "demo"],
+        ["cache", "--subject", "clear"],
+        ["cache", "clear", "demo", "-y"],
+        ["cache", "clear", "--all", "-y"],
     ):
         r = CliRunner().invoke(app, argv)
         assert r.exit_code == 1 and NOT_RUNNING in r.output, argv
@@ -972,3 +977,150 @@ def test_models_install_reads_start_once_handles_initial_ctrl_c_and_skips_poll_a
     assert failed.exit_code == 1
     assert "exit code 7" in failed.output
     assert model_calls == 1
+
+
+def test_cache_clear_is_explicit(fake, monkeypatch):
+    from groundly_contracts.api import CacheClearResult, CacheListing, CacheUsage
+
+    deletions = []
+    inspected = []
+
+    def _cache(self, subject=None):
+        inspected.append(subject)
+        items = [
+            CacheUsage(subject="apd", entries=2, bytes=2048),
+            CacheUsage(subject="clear", entries=1, bytes=512),
+        ]
+        if subject is not None:
+            items = [i for i in items if i.subject == subject]
+        return CacheListing(items=items)
+
+    def _clear_cache(self, *, subject=None, all_subjects=False):
+        deletions.append((subject, all_subjects))
+        if all_subjects:
+            return CacheClearResult(
+                cleared=[
+                    CacheUsage(subject="apd", entries=2, bytes=2048),
+                    CacheUsage(subject="clear", entries=1, bytes=512),
+                ],
+                failures={},
+            )
+        return CacheClearResult(
+            cleared=[CacheUsage(subject=subject, entries=2, bytes=2048)],
+            failures={},
+        )
+
+    monkeypatch.setattr(fake, "cache", _cache, raising=False)
+    monkeypatch.setattr(fake, "clear_cache", _clear_cache, raising=False)
+
+    # Inspection commands never delete anything
+    r_all = CliRunner().invoke(app, ["cache"])
+    assert r_all.exit_code == 0, r_all.output
+    assert "apd" in r_all.output and "2" in r_all.output and "2.0 KB" in r_all.output
+    assert "total" in r_all.output.lower()
+
+    r_pos = CliRunner().invoke(app, ["cache", "apd"])
+    assert r_pos.exit_code == 0, r_pos.output
+
+    r_opt = CliRunner().invoke(app, ["cache", "--subject", "apd"])
+    assert r_opt.exit_code == 0, r_opt.output
+
+    r_lit = CliRunner().invoke(app, ["cache", "--subject", "clear"])
+    assert r_lit.exit_code == 0, r_lit.output
+    assert "clear" in r_lit.output and "512 B" in r_lit.output
+    assert inspected == [None, "apd", "apd", "clear"]
+    assert deletions == []
+
+    # Bare `cache clear -y` and conflicting targets refuse without deleting
+    r_bare = CliRunner().invoke(app, ["cache", "clear", "-y"])
+    assert r_bare.exit_code != 0
+    assert deletions == []
+
+    r_conflict = CliRunner().invoke(app, ["cache", "clear", "apd", "--all", "-y"])
+    assert r_conflict.exit_code != 0
+    assert deletions == []
+
+    # Declined prompt refuses without deleting
+    r_declined = CliRunner().invoke(app, ["cache", "clear", "apd"], input="n\n")
+    assert r_declined.exit_code != 0
+    assert deletions == []
+
+    # Confirmed prompt and -y perform the requested clear
+    r_confirm = CliRunner().invoke(app, ["cache", "clear", "apd"], input="y\n")
+    assert r_confirm.exit_code == 0, r_confirm.output
+    r_yes = CliRunner().invoke(app, ["cache", "clear", "--all", "-y"])
+    assert r_yes.exit_code == 0, r_yes.output
+    assert deletions == [("apd", False), (None, True)]
+
+
+def test_cache_clear_reports_failures_and_exits_nonzero(fake, monkeypatch):
+    from groundly_contracts.api import CacheClearResult, CacheUsage
+
+    monkeypatch.setattr(
+        fake,
+        "clear_cache",
+        lambda self, *, subject=None, all_subjects=False: CacheClearResult(
+            cleared=[CacheUsage(subject="apd", entries=1, bytes=500)],
+            failures={"os": "permission denied"},
+        ),
+        raising=False,
+    )
+    r = CliRunner().invoke(app, ["cache", "clear", "--all", "-y"])
+    assert r.exit_code == 1
+    assert "apd" in r.output
+    assert "os" in r.output and "permission denied" in r.output
+
+
+def test_index_prints_job_cache_warnings(fake, monkeypatch):
+    from groundly_contracts.api import FileOutcome, JobDetail, JobInfo
+
+    monkeypatch.setattr(
+        fake,
+        "index",
+        lambda self, subject, path=None, name=None: JobInfo(
+            id=1,
+            kind="index",
+            subject=subject,
+            sources=None,
+            state="queued",
+            created_at="2026-01-01T00:00:00Z",
+            started_at=None,
+            finished_at=None,
+            retry_of=None,
+            error=None,
+            reason=None,
+        ),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        fake,
+        "job",
+        lambda self, job_id: JobDetail(
+            id=job_id,
+            kind="index",
+            subject="apd",
+            sources=None,
+            state="succeeded",
+            created_at="2026-01-01T00:00:00Z",
+            started_at="2026-01-01T00:00:01Z",
+            finished_at="2026-01-01T00:00:02Z",
+            retry_of=None,
+            error=None,
+            reason=None,
+            items=[
+                FileOutcome(
+                    source="s",
+                    relative_path="a.pdf",
+                    status="indexed",
+                    pages=1,
+                    chunks=1,
+                    error=None,
+                )
+            ],
+            cache_warnings=["cache_corrupt"],
+        ),
+        raising=False,
+    )
+    r = CliRunner().invoke(app, ["index", "apd"])
+    assert r.exit_code == 0, r.output
+    assert "cache_corrupt" in r.output

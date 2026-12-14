@@ -15,8 +15,13 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
 from groundly_contracts.api import ModelList
 from groundly_contracts.rag import (
+    RagCacheClearRequest,
+    RagCacheClearResponse,
+    RagCacheListRequest,
+    RagCacheListResponse,
     RagCachePruneRequest,
     RagCachePruneResponse,
+    RagCacheUsage,
     RagCancelResponse,
     RagDropResponse,
     RagIndexedRequest,
@@ -38,7 +43,11 @@ from groundly_rag.chunking import Chunker
 from groundly_rag.embedder import BgeM3, Embedder
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
 from groundly_rag.extraction.extract import SubprocessExtractor
-from groundly_rag.extraction_cache import ExtractionCache
+from groundly_rag.extraction_cache import (
+    CacheUnsafePathError,
+    ExtractionCache,
+    ExtractionCacheError,
+)
 from groundly_rag.index_store import (
     IndexMissing,
     IndexOutdated,
@@ -146,6 +155,7 @@ def create_app(
     # Subjects with an /index run in progress, which a drop must not delete files under, and each
     # running operation's stop flag. Both are held until the run's worker thread has finished.
     in_flight: dict[str, int] = {}
+    clearing: set[str] = set()
     operations: dict[str, threading.Event] = {}
     active_searches = 0
     active_installs = 0
@@ -154,6 +164,7 @@ def create_app(
     def _working_locked() -> list[str]:
         work = [
             *(f"indexing {subject}" for subject, count in in_flight.items() for _ in range(count)),
+            *(f"clearing cache for {subject}" for subject in sorted(clearing)),
             *(["a search"] * active_searches),
         ]
         downloading = [f"downloading {name}" for name in model_store.fetching()]
@@ -212,6 +223,8 @@ def create_app(
         with in_flight_lock:
             if req.operation in operations:
                 raise HTTPException(409, f"operation {req.operation} is already running")
+            if req.subject in clearing:
+                raise HTTPException(409, f"subject {req.subject} cache is being cleared")
             operations[req.operation] = stop
             in_flight[req.subject] = in_flight.get(req.subject, 0) + 1
         docling: Path | None = None
@@ -350,12 +363,69 @@ def create_app(
     async def prune_cache(req: RagCachePruneRequest) -> RagCachePruneResponse:
         return await run_in_threadpool(_prune_cache, req)
 
+    def _list_cache(req: RagCacheListRequest) -> RagCacheListResponse:
+        if len(set(req.subjects)) != len(req.subjects):
+            raise HTTPException(422, "duplicate subject in cache list request")
+        items: list[RagCacheUsage] = []
+        for subject in req.subjects:
+            if not _NAME.fullmatch(subject):
+                raise HTTPException(422, f"invalid name {subject!r}")
+            cache = ExtractionCache(home / "subjects" / subject / "extraction-cache")
+            try:
+                entries, total_bytes = cache.usage()
+            except CacheUnsafePathError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            except ExtractionCacheError as exc:
+                raise HTTPException(500, str(exc)) from exc
+            items.append(RagCacheUsage(subject=subject, entries=entries, bytes=total_bytes))
+        return RagCacheListResponse(items=items)
+
+    @app.post("/cache/list")
+    async def list_cache(req: RagCacheListRequest) -> RagCacheListResponse:
+        return await run_in_threadpool(_list_cache, req)
+
+    def _clear_cache(req: RagCacheClearRequest) -> RagCacheClearResponse:
+        if len(set(req.subjects)) != len(req.subjects):
+            raise HTTPException(422, "duplicate subject in cache clear request")
+        for subject in req.subjects:
+            if not _NAME.fullmatch(subject):
+                raise HTTPException(422, f"invalid name {subject!r}")
+        with in_flight_lock:
+            for subject in req.subjects:
+                if subject in in_flight:
+                    raise HTTPException(409, f"subject {subject} is being indexed")
+                if subject in clearing:
+                    raise HTTPException(409, f"subject {subject} cache is being cleared")
+            clearing.update(req.subjects)
+        try:
+            cleared: list[RagCacheUsage] = []
+            failures: dict[str, str] = {}
+            for subject in req.subjects:
+                cache = ExtractionCache(home / "subjects" / subject / "extraction-cache")
+                entries, total_bytes, error = cache.clear()
+                if entries > 0 or error is None:
+                    cleared.append(
+                        RagCacheUsage(subject=subject, entries=entries, bytes=total_bytes)
+                    )
+                if error is not None:
+                    failures[subject] = error
+            return RagCacheClearResponse(cleared=cleared, failures=failures)
+        finally:
+            with in_flight_lock:
+                clearing.difference_update(req.subjects)
+
+    @app.post("/cache/clear")
+    async def clear_cache(req: RagCacheClearRequest) -> RagCacheClearResponse:
+        return await run_in_threadpool(_clear_cache, req)
+
     def _drop(subject: str) -> RagDropResponse:
         if not _NAME.fullmatch(subject):
             raise HTTPException(422, f"invalid name {subject!r}")
         with in_flight_lock:
             if subject in in_flight:
                 raise HTTPException(409, f"subject {subject} is being indexed")
+            if subject in clearing:
+                raise HTTPException(409, f"subject {subject} cache is being cleared")
             # A symlink anywhere on the way would point the delete outside the home folder.
             for part in (
                 "subjects",

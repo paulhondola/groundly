@@ -21,6 +21,72 @@
         "title": "BrokenSubject",
         "type": "object"
       },
+      "CacheClearBody": {
+        "additionalProperties": false,
+        "description": "Clear one subject's extraction cache, or explicitly every subject's.",
+        "properties": {
+          "all_subjects": {
+            "default": false,
+            "title": "All Subjects",
+            "type": "boolean"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          }
+        },
+        "title": "CacheClearBody",
+        "type": "object"
+      },
+      "CacheClearResult": {
+        "additionalProperties": false,
+        "properties": {
+          "cleared": {
+            "items": {
+              "$ref": "#/components/schemas/CacheUsage"
+            },
+            "title": "Cleared",
+            "type": "array"
+          },
+          "failures": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Failures",
+            "type": "object"
+          }
+        },
+        "required": [
+          "cleared",
+          "failures"
+        ],
+        "title": "CacheClearResult",
+        "type": "object"
+      },
+      "CacheListing": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CacheUsage"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "CacheListing",
+        "type": "object"
+      },
       "CacheStats": {
         "additionalProperties": false,
         "properties": {
@@ -50,6 +116,32 @@
           }
         },
         "title": "CacheStats",
+        "type": "object"
+      },
+      "CacheUsage": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "minimum": 0.0,
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "entries": {
+            "minimum": 0.0,
+            "title": "Entries",
+            "type": "integer"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "entries",
+          "bytes"
+        ],
+        "title": "CacheUsage",
         "type": "object"
       },
       "CoreStatus": {
@@ -1227,6 +1319,90 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/cache": {
+      "get": {
+        "operationId": "cache_api_cache_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Subject"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CacheListing"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cache"
+      }
+    },
+    "/api/cache/clear": {
+      "post": {
+        "operationId": "clear_cache_api_cache_clear_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CacheClearBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CacheClearResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Cache"
+      }
+    },
     "/api/jobs": {
       "get": {
         "operationId": "jobs_api_jobs_get",

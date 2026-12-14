@@ -1,8 +1,8 @@
 """Core's public HTTP DTOs: what the CLI, the page and the relay exchange with Core."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 
 class _Strict(BaseModel):
@@ -235,3 +235,31 @@ class SubjectOutline(_Strict):
     subject: str
     title: str | None
     sources: list[OutlineNode]
+
+
+class CacheUsage(_Strict):
+    subject: str
+    entries: int = Field(ge=0, strict=True)
+    bytes: int = Field(ge=0, strict=True)
+
+
+class CacheListing(_Strict):
+    items: list[CacheUsage]
+
+
+class CacheClearResult(_Strict):
+    cleared: list[CacheUsage]
+    failures: dict[str, str]
+
+
+class CacheClearBody(_Strict):
+    """Clear one subject's extraction cache, or explicitly every subject's."""
+
+    subject: str | None = None
+    all_subjects: bool = False
+
+    @model_validator(mode="after")
+    def _require_one_target(self) -> Self:
+        if (self.subject is not None) == self.all_subjects:
+            raise ValueError("pass either subject or all_subjects=True, never both")
+        return self
