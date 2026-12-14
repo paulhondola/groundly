@@ -53,3 +53,15 @@ def test_retired_reviewer_names():
         assert not (ROOT / f".claude/agents/{old}.md").exists()
         assert not (ROOT / f".codex/agents/{old}.toml").exists()
         assert all(old not in path.read_text() for path in paths)
+
+
+def test_review_entry_points():
+    for host in (".agents", ".claude"):
+        entry = (ROOT / host / "skills/review/SKILL.md").read_text()
+        assert "name: review" in entry.split("---", 2)[1].splitlines()
+        assert "docs/agents/review/orchestrator.md" in entry
+    procedure = (REVIEW / "orchestrator.md").read_text()
+    assert "docs/agents/review/protocol.md" in procedure
+    assert all(role in procedure for role in ROLES)
+    for verdict in ("Block", "Incomplete", "Ready with advice", "Ready"):
+        assert f"**{verdict}**" in procedure

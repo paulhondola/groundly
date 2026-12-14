@@ -47,7 +47,7 @@ uv run --locked --all-packages ruff check src apps packages services tests
 
 - Develop on phase branches and merge main phases directly into `main`. Commit finished, tested work.
 - A decision change updates the v2 architecture spec in the same commit.
-- Run the ten independent reviewers once at the end of a PR using the [shared review protocol](docs/agents/review/protocol.md). Skip per-task reviews.
+- At PR completion run the [project review skill](.agents/skills/review/SKILL.md) once (Codex `$review`, Claude Code `/review`). Dispatch all ten independent reviewers. If a built-in command takes precedence, ask the host to follow `docs/agents/review/orchestrator.md` and dispatch all ten. Skip per-task reviews.
 - Never commit `docs/refactoring-draft.md`, `bench/results/`, `bench/reference/` or course material.
 
 ## Issue tracker
