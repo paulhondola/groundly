@@ -1,0 +1,291 @@
+"""Two-stage indexing pipeline: isolated document extraction followed by page-local chunking."""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import importlib.metadata
+import os
+import re
+import tempfile
+import threading
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+from groundly_contracts.rag import (
+    RagFile,
+    RagFileOutcome,
+    RagIndexDone,
+    RagIndexEvent,
+    RagIndexRequest,
+)
+from groundly_telemetry import traced
+
+from groundly_rag import staging
+from groundly_rag.chunking import Chunker, StructuralChunker, load_tokenizer
+from groundly_rag.document import DOCUMENT_SCHEMA_VERSION, DocumentKey, InvalidDocument
+from groundly_rag.document_io import read_document
+from groundly_rag.embedder import Embedder
+from groundly_rag.extraction import formats
+from groundly_rag.extraction.extract import ExtractionFailure, ModelUnavailable, SubprocessExtractor
+from groundly_rag.index_store import IndexStore
+from groundly_rag.models.store import ModelMissing
+from groundly_rag.pins import (
+    DOCLING_LAYOUT_MODEL,
+    DOCLING_LAYOUT_REVISION,
+    DOCLING_MODELS_MODEL,
+    DOCLING_MODELS_REVISION,
+)
+from groundly_rag.spool import stage_vectors
+from groundly_rag.staging import SnapshotMismatch, StagingWriteError
+
+_TOKEN_RE = re.compile(r"\S+")
+
+
+class OfflineTokenizer:
+    """Deterministic whitespace tokenizer for stub-worker tests where model assets are absent."""
+
+    def count_tokens(self, text: str) -> int:
+        return len(self.token_offsets(text)) + 2
+
+    def token_offsets(self, text: str) -> tuple[tuple[int, int], ...]:
+        return tuple((m.start(), m.end()) for m in _TOKEN_RE.finditer(text.rstrip()))
+
+
+def default_chunker(docling: Path | None = None) -> Chunker:
+    """Build the default structural chunker from `docling`'s tokenizer, or an offline stub."""
+    if docling is None:
+        return StructuralChunker(OfflineTokenizer())
+    return StructuralChunker(load_tokenizer(docling))
+
+
+def _sha256(path: Path) -> str:
+    """The digest of the file's bytes; a symlink is refused, never followed."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "rb") as fh:
+        return hashlib.file_digest(fh, "sha256").hexdigest()
+
+
+def _adapter_version() -> str:
+    try:
+        return importlib.metadata.version("docling")
+    except importlib.metadata.PackageNotFoundError:
+        return "0"
+
+
+def _document_key(file: RagFile, path: Path, extractor: SubprocessExtractor) -> DocumentKey:
+    suffix = path.suffix.lower()
+    fmt = formats.DOCLING_FORMATS.get(suffix) or suffix.lstrip(".") or "txt"
+    return DocumentKey(
+        source=file.source,
+        relative_path=file.relative_path,
+        source_sha256=file.sha256,
+        adapter=extractor.reader,
+        adapter_version=_adapter_version(),
+        model_revisions={
+            DOCLING_LAYOUT_MODEL: DOCLING_LAYOUT_REVISION,
+            DOCLING_MODELS_MODEL: DOCLING_MODELS_REVISION,
+        },
+        format=fmt,
+        settings={
+            "ocr_lang": None,
+            "max_pages": extractor.max_pages,
+            "max_image_pixels": extractor.max_image_pixels,
+        },
+        schema=DOCUMENT_SCHEMA_VERSION,
+    )
+
+
+class IndexPipeline:
+    """Orchestrates verified snapshot staging, document extraction, structural chunking,
+    bounded vector spooling, and atomic index replacement."""
+
+    def __init__(
+        self,
+        *,
+        staging_root: Path,
+        store: IndexStore,
+        embedder: Embedder,
+        chunker: Chunker,
+        extractor_argv: list[str] | None = None,
+        docling: Path | None = None,
+        extractor_factory: Callable[[], SubprocessExtractor] | None = None,
+    ) -> None:
+        self._staging_root = staging_root
+        self._store = store
+        self._embedder = embedder
+        self._chunker = chunker
+        self._extractor_argv = extractor_argv
+        self._docling = docling
+        self._extractor_factory = extractor_factory
+
+    def _make_extractor(self) -> SubprocessExtractor:
+        if self._extractor_factory is not None:
+            return self._extractor_factory()
+        return SubprocessExtractor(argv=self._extractor_argv, docling=self._docling)
+
+    def _outcome(
+        self,
+        file: RagFile,
+        status: str,
+        pages: int | None = None,
+        chunks: int = 0,
+        error: str | None = None,
+    ) -> RagFileOutcome:
+        if status != "indexed":
+            # The file's earlier chunks no longer match it: they stop being citable.
+            # best effort: the outcome still names the cause
+            with contextlib.suppress(Exception):
+                self._store.replace_file(file.source, file.relative_path, None, [], [])
+        return RagFileOutcome(
+            source=file.source,
+            relative_path=file.relative_path,
+            status=status,  # type: ignore[arg-type]
+            pages=pages,
+            chunks=chunks,
+            error=error,
+            sha256=file.sha256 if status == "indexed" else None,
+        )
+
+    def index_one(
+        self,
+        file: RagFile,
+        ordinal: int = 1,
+        *,
+        extractor: SubprocessExtractor | None = None,
+        work: Path | None = None,
+    ) -> RagFileOutcome:
+        """Index one file when the bytes read before extraction and before commit match
+        `file.sha256`. Uses a single validated document stream, rewound for chunking/spooling."""
+
+        def outcome(status: str, pages: int | None = None, chunks: int = 0, error: str | None = None) -> RagFileOutcome:
+            return self._outcome(file, status, pages=pages, chunks=chunks, error=error)
+
+        def run_one(active_extractor: SubprocessExtractor, active_work: Path) -> RagFileOutcome:
+            path = Path(file.path)
+            reason = formats.skip_reason(path)
+            if reason is not None:
+                return outcome("skipped", error=reason)
+            changed = "the file changed after the scan — index the subject again"
+            run_dir: Path | None = None
+            doc_path: Path | None = None
+            spool_path: Path | None = None
+            try:
+                run_dir = Path(tempfile.mkdtemp(prefix=f"r-{ordinal}-", dir=active_work))
+                doc_path = run_dir / "document.jsonl.zst"
+                spool_path = run_dir / "spool.db"
+                key = _document_key(file, path, active_extractor)
+                with traced("extract") as extract_span:
+                    with staging.snapshot(file, active_work) as staged_path:
+                        active_extractor.extract_document(staged_path, key, doc_path)
+                    fd = os.open(doc_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+                    stream = os.fdopen(fd, "rb")
+                    try:
+                        pages_count: int | None = None
+                        for page in read_document(stream, expected=key):
+                            if page.physical_page is not None:
+                                pages_count = (
+                                    page.physical_page
+                                    if pages_count is None
+                                    else max(pages_count, page.physical_page)
+                                )
+                        if pages_count is not None:
+                            extract_span.set_attribute("groundly.pages", pages_count)
+                        stream.seek(0)
+                    except BaseException:
+                        stream.close()
+                        raise
+                with stream, traced("embed") as embed_span:
+                    chunks_count = stage_vectors(
+                        read_document(stream, expected=key),
+                        self._chunker,
+                        self._embedder,
+                        spool_path,
+                    )
+                    embed_span.set_attribute("groundly.chunks", chunks_count)
+                if _sha256(path) != file.sha256:
+                    return outcome("failed", error=changed)
+                with traced("store", chunks=chunks_count):
+                    self._store.replace_staged(file, spool_path)
+            except SnapshotMismatch as exc:
+                return outcome("failed", error=str(exc))
+            except StagingWriteError as exc:
+                return outcome("failed", error=f"cannot stage the file — {exc.strerror}")
+            except (ModelUnavailable, ModelMissing) as exc:
+                # The environment, not the file: its earlier chunks, with their own revision, stay
+                # until a retry succeeds.
+                return RagFileOutcome(
+                    source=file.source,
+                    relative_path=file.relative_path,
+                    status="failed",
+                    pages=None,
+                    chunks=0,
+                    error=str(exc),
+                )
+            except ExtractionFailure as exc:
+                return outcome("failed", error=str(exc))
+            except InvalidDocument as exc:
+                return outcome("failed", error=f"parser failed: {exc}")
+            except OSError as exc:
+                return outcome("failed", error=f"cannot read the file — {exc.strerror}")
+            except Exception as exc:  # noqa: BLE001
+                return outcome("failed", error=f"indexing failed — {exc}")
+            finally:
+                if spool_path is not None:
+                    with contextlib.suppress(OSError):
+                        spool_path.unlink(missing_ok=True)
+                if doc_path is not None:
+                    with contextlib.suppress(OSError):
+                        doc_path.unlink(missing_ok=True)
+                if run_dir is not None:
+                    with contextlib.suppress(OSError):
+                        run_dir.rmdir()
+            return outcome("indexed", pages=pages_count, chunks=chunks_count)
+
+        with traced("file", file=ordinal) as span:
+            with contextlib.ExitStack() as stack:
+                active_work = (
+                    work
+                    if work is not None
+                    else stack.enter_context(staging.workspace(self._staging_root))
+                )
+                active_extractor = (
+                    extractor if extractor is not None else stack.enter_context(self._make_extractor())
+                )
+                res = run_one(active_extractor, active_work)
+            span.set_attribute("groundly.outcome", res.status)
+            if res.pages is not None:
+                span.set_attribute("groundly.pages", res.pages)
+            if res.status == "indexed":
+                span.set_attribute("groundly.chunks", res.chunks)
+            return res
+
+    def run(self, request: RagIndexRequest, stop: threading.Event) -> Iterator[RagIndexEvent]:
+        """Index `request.files` in order, yielding each outcome after commit, then `RagIndexDone`.
+        `stop` is checked before each file so cancellation never interrupts a file mid-commit."""
+        cancelled = False
+        with contextlib.ExitStack() as stack:
+            try:
+                work = stack.enter_context(staging.workspace(self._staging_root))
+            except OSError as exc:
+                for file in request.files:
+                    if stop.is_set():
+                        cancelled = True
+                        break
+                    reason = formats.skip_reason(Path(file.path))
+                    if reason is not None:
+                        yield self._outcome(file, "skipped", error=reason)
+                    else:
+                        yield self._outcome(
+                            file,
+                            "failed",
+                            error=f"cannot stage the file — {exc.strerror}",
+                        )
+            else:
+                with self._make_extractor() as extractor:
+                    for ordinal, file in enumerate(request.files, 1):
+                        if stop.is_set():
+                            cancelled = True
+                            break
+                        yield self.index_one(file, ordinal, extractor=extractor, work=work)
+        yield RagIndexDone(done=True, cancelled=cancelled)

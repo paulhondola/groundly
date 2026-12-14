@@ -390,3 +390,69 @@ async def test_http_search_explain_stays_off_mcp_search(core, tmp_path):
             await mcp.call_tool("search", {"subject": "demo", "query": QUERY})
         ).structured_content["result"]
     assert mcp_hits == explained["hits"]
+
+
+async def test_context_is_never_cited(core, tmp_path):
+    app, client = core
+    folder = corpus(tmp_path)
+    sentences = [
+        f"Sentence {i} explains semaphore invariants and mutex ownership clearly."
+        for i in range(1, 95)
+    ]
+    (folder / "long-headings.md").write_text(
+        "# Section Alpha\n\n## Subsection Beta\n\n" + " ".join(sentences) + "\n",
+        encoding="utf-8",
+    )
+    await indexed(client, "demo", path=str(folder))
+
+    http_search = await client.get(
+        "/api/subjects/demo/search", params={"q": "Sentence 45 semaphore invariants"}
+    )
+    assert http_search.status_code == 200
+    http_hits = http_search.json()["hits"]
+    assert http_hits
+    md_hits = [h for h in http_hits if h["relative_path"] == "long-headings.md"]
+    assert md_hits
+    md_hit = md_hits[0]
+    assert md_hit["heading_path"] == "Section Alpha > Subsection Beta"
+    assert not md_hit["text"].startswith("Section Alpha")
+
+    http_page = await client.get("/api/page", params={"uri": md_hit["uri"]})
+    assert http_page.status_code == 200
+    http_page_chunks = http_page.json()["chunks"]
+    assert md_hit["text"] in [c["text"] for c in http_page_chunks]
+    # Long paragraph splits into overlapping chunks and preserves repeated overlap in order.
+    assert len(http_page_chunks) >= 2
+    overlap_found = any(
+        any(
+            s in http_page_chunks[i]["text"] and s in http_page_chunks[i + 1]["text"]
+            for s in sentences
+        )
+        for i in range(len(http_page_chunks) - 1)
+    )
+    assert overlap_found
+
+    async with Client(app.state.mcp) as mcp:
+        mcp_hits = (
+            await mcp.call_tool(
+                "search", {"subject": "demo", "query": "Sentence 45 semaphore invariants"}
+            )
+        ).structured_content["result"]
+        assert mcp_hits == http_hits
+        mcp_page_chunks = (
+            await mcp.call_tool("get_page", {"uri": md_hit["uri"]})
+        ).structured_content["result"]
+        assert md_hit["text"] in [c["text"] for c in mcp_page_chunks]
+
+        pdf_hits = (await mcp.call_tool("search", {"subject": "demo", "query": QUERY})).structured_content[
+            "result"
+        ]
+        assert pdf_hits
+        pdf_hit = pdf_hits[0]
+        pdf_base_uri = pdf_hit["uri"].partition("#")[0]
+        grouped = json.loads((await mcp.read_resource(pdf_base_uri))[0].text)
+        assert list(grouped) == sorted(grouped, key=int)
+        past_end = (
+            await mcp.call_tool("get_page", {"uri": f"{pdf_base_uri}#page=9999"})
+        ).structured_content["result"]
+        assert past_end == []

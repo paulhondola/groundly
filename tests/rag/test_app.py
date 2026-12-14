@@ -1219,7 +1219,7 @@ async def test_staging_cleanup(tmp_path):
     assert original.read_bytes() == before
 
 
-async def test_staging_flush_failure_and_extractor_oserror(tmp_path, monkeypatch):
+async def test_staging_flush_failure_and_extractor_oserror(tmp_path, monkeypatch, stub_chunker):
     import errno
     import os
 
@@ -1305,19 +1305,37 @@ async def test_staging_flush_failure_and_extractor_oserror(tmp_path, monkeypatch
 
     # An OSError from SubprocessExtractor.__exit__ must not re-emit failed outcomes or drop chunks.
     class _FailingExitExtractor:
+        reader = "docling"
+        max_pages = 2000
+        max_image_pixels = 100_000_000
+
         def __init__(self, **_kwargs):
             pass
 
         def __enter__(self):
             return self
 
-        def extract(self, _path):
-            from groundly_rag.extraction.extract import ChunkData, Extraction
+        def extract_document(self, _path, key, output):
+            from groundly_rag.document import Block, Locator, Page
+            from groundly_rag.document_io import write_document
 
-            return Extraction(
-                pages=1,
-                chunks=[ChunkData(text="small", heading_path=None, page=1, token_count=1)],
-            )
+            pages = [
+                Page(
+                    ordinal=0,
+                    physical_page=1,
+                    blocks=(
+                        Block(
+                            kind="paragraph",
+                            text="small",
+                            heading_path=(),
+                            order=0,
+                            locator=Locator(page=1),
+                        ),
+                    ),
+                )
+            ]
+            with output.open("wb") as fh:
+                write_document(fh, key, pages)
 
         def __exit__(self, *_args):
             raise OSError(errno.EIO, "worker close failed")
@@ -1329,6 +1347,7 @@ async def test_staging_flush_failure_and_extractor_oserror(tmp_path, monkeypatch
         embedder=HashEmbedder(),
         reranker=OverlapReranker(),
         extractor_argv=STUB,
+        chunker=stub_chunker,
     )
     async with _client(app2) as c:
         resp = await c.post(
@@ -1342,3 +1361,93 @@ async def test_staging_flush_failure_and_extractor_oserror(tmp_path, monkeypatch
         assert events[0]["status"] == "indexed"
         indexed = (await c.post("/indexed", json={"subject": "s"})).json()["files"]
         assert len(indexed) == 1
+
+
+def test_cancel_finishes_current_file_only(tmp_path, stub_chunker):
+    from groundly_contracts.rag import RagFile, RagFileOutcome, RagIndexDone, RagIndexRequest
+    from groundly_rag.pipeline import IndexPipeline
+
+    emb = _Blocks()
+    first = tmp_path / "first.txt"
+    second = tmp_path / "second.txt"
+    first.write_text("first file body", encoding="utf-8")
+    second.write_text("second file body", encoding="utf-8")
+
+    files = [
+        RagFile(source="lec", path=str(first), relative_path="first.txt", sha256=_sha(first)),
+        RagFile(source="lec", path=str(second), relative_path="second.txt", sha256=_sha(second)),
+    ]
+    req = RagIndexRequest(subject="demo", operation="op-cancel-pipe", files=files)
+    store = IndexStore(tmp_path / "index.db")
+    stop = threading.Event()
+    pipeline = IndexPipeline(
+        staging_root=tmp_path / "staging",
+        store=store,
+        embedder=emb,
+        chunker=stub_chunker,
+        extractor_argv=STUB,
+    )
+
+    events = []
+    reader_done = threading.Event()
+
+    def _consume():
+        try:
+            events.extend(pipeline.run(req, stop))
+        finally:
+            reader_done.set()
+
+    t = threading.Thread(target=_consume)
+    t.start()
+    assert emb.entered.wait(timeout=5)
+    stop.set()
+    emb.release.set()
+    assert reader_done.wait(timeout=10)
+    t.join(timeout=5)
+    store.close()
+
+    outcomes = [e for e in events if isinstance(e, RagFileOutcome)]
+    done = events[-1]
+    assert isinstance(done, RagIndexDone)
+    committed = [o.relative_path for o in outcomes if o.status == "indexed"]
+    assert committed == ["first.txt"]
+    assert done.cancelled is True
+
+    check_store = IndexStore(tmp_path / "index.db", read_only=True)
+    try:
+        assert [f.relative_path for f in check_store.indexed()] == ["first.txt"]
+    finally:
+        check_store.close()
+
+
+def test_next_file_recovery_after_parser_failure(tmp_path, stub_chunker):
+    from groundly_contracts.rag import RagFile, RagFileOutcome, RagIndexDone, RagIndexRequest
+    from groundly_rag.pipeline import IndexPipeline
+
+    bad = tmp_path / "crash.pdf"
+    good = tmp_path / "ok.txt"
+    bad.write_bytes(b"%PDF-1.4")
+    good.write_text("recovered plain text", encoding="utf-8")
+
+    files = [
+        RagFile(source="lec", path=str(bad), relative_path="crash.pdf", sha256=_sha(bad)),
+        RagFile(source="lec", path=str(good), relative_path="ok.txt", sha256=_sha(good)),
+    ]
+    req = RagIndexRequest(subject="demo", operation="op-recover-1", files=files)
+    store = IndexStore(tmp_path / "index.db")
+    pipeline = IndexPipeline(
+        staging_root=tmp_path / "staging",
+        store=store,
+        embedder=HashEmbedder(),
+        chunker=stub_chunker,
+        extractor_argv=STUB,
+    )
+    events = list(pipeline.run(req, threading.Event()))
+    store.close()
+
+    outcomes = [e for e in events if isinstance(e, RagFileOutcome)]
+    assert [(o.relative_path, o.status) for o in outcomes] == [
+        ("crash.pdf", "failed"),
+        ("ok.txt", "indexed"),
+    ]
+    assert events[-1] == RagIndexDone(done=True, cancelled=False)

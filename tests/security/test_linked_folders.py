@@ -192,6 +192,8 @@ async def test_replace_then_restore_during_parse(tmp_path):
             [
                 "import json, sys, time",
                 "from pathlib import Path",
+                "from groundly_rag.document import Block, Locator, Page",
+                "from groundly_rag.document_io import _parse_key, write_document",
                 "from groundly_rag.lifeline import parent_requests",
                 f"sync = Path({str(sync_dir)!r})",
                 "for line in parent_requests(sys.stdin):",
@@ -209,9 +211,23 @@ async def test_replace_then_restore_during_parse(tmp_path):
                 "    while not (sync / 'done_restore').exists():",
                 "        assert time.monotonic() < deadline, 'timed out waiting for restore'",
                 "        time.sleep(0.01)",
-                "    chunk = {'text': data.decode(), 'heading_path': None, 'page': 1, 'token_count': 1}",
-                "    Path(req['out']).write_text(json.dumps({'pages': 1, 'chunks': [chunk]}))",
-                "    sys.stdout.write(json.dumps({'status': 'ok'}) + '\\n')",
+                "    text = data.decode()",
+                "    if req.get('mode') == 'document':",
+                "        doc_key = _parse_key(req['key'])",
+                (
+                    "        pages = [Page(ordinal=0, physical_page=None, blocks=(Block("
+                    "kind='text', text=text, heading_path=(), order=0, "
+                    "locator=Locator(page=None, char_start=0, char_end=len(text))),))]"
+                ),
+                "        with Path(req['out']).open('wb') as fh:",
+                "            write_document(fh, doc_key, pages)",
+                "    else:",
+                "        chunk = {'text': text, 'heading_path': None, 'page': 1, 'token_count': 1}",
+                "        Path(req['out']).write_text(json.dumps({'pages': 1, 'chunks': [chunk]}))",
+                "    reply = {'status': 'ok'}",
+                "    if 'v' in req:",
+                "        reply['v'] = req['v']",
+                "    sys.stdout.write(json.dumps(reply) + '\\n')",
                 "    sys.stdout.flush()",
             ]
         )

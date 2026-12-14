@@ -110,8 +110,8 @@ async def test_a_job_is_followed_from_its_request_to_its_last_file(core, tmp_pat
         assert fs[4]["groundly.chunks"] >= 1
         children = {r[3]: r for r in in_job if r[2] == fs[1]}
         assert set(children) == {"extract", "embed", "store"}
-        for child in children.values():
-            assert child[4]["groundly.chunks"] == fs[4]["groundly.chunks"]
+        for name in ("embed", "store"):
+            assert children[name][4]["groundly.chunks"] == fs[4]["groundly.chunks"]
 
 
 async def test_a_merged_request_records_the_job_it_joined_and_a_retry_its_origin(gated, tmp_path):

@@ -78,3 +78,30 @@ async def test_no_private_string_reaches_a_trace(core, tmp_path):
         "RetryJob",
     } <= names
     assert "SECRET" not in repr(rows)
+
+
+async def test_pipeline_traces_never_leak_headings_or_parser_failures(core, tmp_path):
+    _app, client = core
+    db = tmp_path / "traces-pipeline.db"
+    folder = tmp_path / "SECRET_course"
+    folder.mkdir()
+    (folder / "SECRET_doc.md").write_text(
+        "# SECRET_h1\n\n## SECRET_h2\n\nSECRET_evidence_word appears in body.\n",
+        encoding="utf-8",
+    )
+    (folder / "SECRET_empty.txt").write_text("", encoding="utf-8")
+
+    setup_tracing("groundly-server", db)
+    try:
+        job = await indexed(client, "course2", path=str(folder))
+        assert job["state"] == "succeeded"
+        r = await client.get("/api/subjects/course2/search", params={"q": "SECRET_evidence_word"})
+        assert r.status_code == 200 and r.json()["hits"]
+    finally:
+        shutdown_tracing()
+
+    with sqlite3.connect(db) as c:
+        rows = c.execute("select * from spans").fetchall()
+    assert rows
+    assert {"file", "extract", "embed", "store"} <= {row[3] for row in rows}
+    assert "SECRET" not in repr(rows)
