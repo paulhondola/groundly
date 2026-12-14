@@ -206,6 +206,21 @@ def test_page_local_splits(tok_kind: str, docling_models: Path) -> None:
     assert "Beta section body." in dup_passages[1].text
     assert "Alpha section body." not in dup_passages[1].text
 
+    # 3b. Heading followed by multiple prose blocks in the same section groups together when fitting.
+    multi_para_page = Page(
+        ordinal=2,
+        physical_page=3,
+        blocks=(
+            Block(kind="heading", text="Overview", heading_path=(), order=0, locator=Locator(page=3)),
+            Block(kind="paragraph", text="First paragraph.", heading_path=("Overview",), order=1, locator=Locator(page=3)),
+            Block(kind="paragraph", text="Second paragraph.", heading_path=("Overview",), order=2, locator=Locator(page=3)),
+        ),
+    )
+    multi_para_passages = list(StructuralChunker(tokenizer, size=128, overlap=16).chunks(multi_para_page))
+    assert len(multi_para_passages) == 1
+    assert multi_para_passages[0].text == "Overview\nFirst paragraph.\nSecond paragraph."
+    assert multi_para_passages[0].heading_path == ("Overview",)
+
     # 4. Long rows in tables: split by row then cell, repeating header_row in ranking_text only.
     header = "ColA\tColB"
     row1 = " ".join([f"r1c1_{i}" for i in range(20)]) + "\t" + " ".join([f"r1c2_{i}" for i in range(20)])

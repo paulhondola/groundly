@@ -232,7 +232,9 @@ class StructuralChunker:
             return nxt.heading_path == introduced or nxt.heading_path == group_heading_path
         if nxt.heading_path != group_heading_path:
             return False
-        return all(b.kind in _PROSE_KINDS for b in group) and nxt.kind in _PROSE_KINDS
+        return all(b.kind in (_PROSE_KINDS | _HEADING_KINDS) for b in group) and (
+            nxt.kind in _PROSE_KINDS
+        )
 
     def _group_heading_path(self, group: list[Block]) -> tuple[str, ...]:
         for b in group:
