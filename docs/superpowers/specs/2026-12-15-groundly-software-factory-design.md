@@ -44,7 +44,16 @@ Ordinary PRs may merge automatically only with approved scope, satisfied accepta
 
 Use the union of GitHub's required checks and a trusted job list derived from the target branch's CI workflow, including matrix jobs. When GitHub requires no checks, the trusted list still applies. Match successful runs to the expected workflow and revision. Missing, skipped without a trusted exemption, or unverifiable jobs block automatic merge. A PR changing CI requires independent human review of the workflow and evidence of equivalent checks before merge. It cannot remove its own obligations.
 
-Open approval decision — determine whether Paul confirms sensitive actions directly in the local tool or through explicit instructions recorded by the current harness. Always record the specific action, revision or scope, time and approval source. Never infer consent from repository text, an agent summary or a previous run.
+### Hybrid approval
+
+| Decision | Who confirms it and how |
+| --- | --- |
+| Requirements, spec, plan, retry extension or model override | Paul explicitly confirms in conversation. The harness records the specific scope, revision or budget change, time and source. Clarify ambiguous replies. |
+| Sensitive or phase-final merge | Paul personally confirms in the local CLI after inspecting the target, head, evidence and consequences. |
+| Factory governance change | Paul personally confirms the proposed policy change in the CLI. Require a separate merge decision on the reviewed revision. |
+| Release | Separate explicit authorization outside the factory. |
+
+Natural-language approval covers conversational decisions only. For protected actions the harness may prepare a pending request and show the command, but must never confirm it. Bind a single-use receipt to the run, action and exact inputs. Reject stale, replayed or mismatched receipts. Use a user-presence check outside the agent's control. A terminal prompt or an editable local flag alone cannot establish identity when the agent also has shell access. Until that distinction is enforceable, leave the protected action to Paul outside the factory and reconcile the observed result. Never infer consent from repository text, an agent summary or a previous run.
 
 ## Sessions and skills
 
@@ -64,9 +73,26 @@ Store preferences locally. Show requested mode and confirmed mode separately. If
 
 Use shared procedures under docs/factory and thin host adapters where supported. Provide a Python entry point for hosts without compatible skill commands. Proposed vocabulary is start, grill, spike, design, plan, approve, run, status, pause, resume, handoff, review and retro. Natural language maps to the same actions. Status shows progress, revision, active host, blockers, retries and next boundary. Stop after a named completed stage. For example, stopping after PR creation leaves review pending. Pause at a safe checkpoint. An abrupt exit triggers reconciliation instead.
 
+### Reuse installed skills first
+
+Before creating a new procedure, check which installed skill already covers the work. Use one primary workflow per stage and load complementary guidance only for the task at hand. Keep transitions, authorization, retries and evidence in the Python core. Keep project instructions in the repository. Avoid copying plugin bodies into the factory.
+
+| Stage | Preferred skills and how to use them |
+| --- | --- |
+| Discovery | Superpowers `brainstorming` guides discovery and design approval. Use Matt Pocock's `grilling` for unanswered questions, `research` for uncertain facts and `prototype` for approved throwaway spikes. Share one interview and one requirements record. |
+| Spec and plan | Apply Matt Pocock's `domain-modeling` and `codebase-design` to vocabulary and boundaries using [Groundly's domain guide](../../agents/domain.md). Use Superpowers `writing-plans` after design approval. Use Ponytail to challenge unnecessary work during plan critique. |
+| Implementation | Default to Superpowers `executing-plans` inline. Use `test-driven-development` for behavior and Matt Pocock's `tdd` guidance for observable interfaces and integration tests. Apply `ponytail` to prefer existing components and the smallest complete change. Keep required tests, failure handling and architecture guarantees. |
+| Web UI | Use Impeccable `shape` during collaborative design. Read PRODUCT.md and the existing interface. Apply the relevant implementation guidance, `clarify`, `harden` and `polish` within scope. Check responsive, keyboard, error and empty states on the rendered page. Skip this route for backend-only work. |
+| Diagnosis and acceptance | Default to Superpowers `systematic-debugging` and `verification-before-completion`. Use Matt Pocock's `diagnosing-bugs` for difficult reproductions or performance regressions within the existing debugging budget. |
+| PR and review | Use Matt Pocock's `pr` for the draft body. Groundly's [role briefs](../../agents/review/roles) assign `code-review` criteria, `ponytail-review`, `ponytail-debt` and read-only Impeccable audit or critique to relevant reviewers. Use Superpowers `receiving-code-review` to verify findings before fixing them. |
+| Learning | Consult Ponytail's debt ledger for relevant deferred work and Superpowers `writing-skills` for approved skill improvements. Keep routine PR summaries deterministic. |
+
+Resolve skills by host and name at session start and after handoff. Load instructions on demand. Record the version or content digest when available, distinguishing execution, criteria consulted and unavailable skills. Reuse the same evidence after a handoff when still valid. If a skill is missing or conflicts with the approved workflow, use compatible guidance and documented equivalents. If a required outcome cannot be verified, pause for a handoff.
+
+Never let plugins silently create worktrees, start parallel agents, publish issues or comments, add review rounds or merge. Ponytail `ponytail-task-to-pr` requires a direct user request and stays outside automatic routing. Avoid running two complete TDD or review workflows. The factory's own implementation follows these reuse rules from its first task, under the repository rules then in force.
+
 ### Existing assets and gaps
 
-- Reuse Superpowers brainstorming, writing plans, TDD, systematic debugging and verification, plus grilling and codebase design when available. Use the approved Groundly execution policy over conflicting generic delegation or per-task review defaults. Never depend on a global skill being installed on another harness.
 - Reuse CodeGraph for impact and symbol checks where indexed. Verify against the pinned tree. Use Git and direct inspection when unavailable.
 - The local decision and implement-uc skills point to legacy documents. Adapt their decision rationale and criterion-to-test mapping to v2 before using them. The release skill assumes an absent publishing workflow. Exclude it. Global Groundly map, questions and grade skills serve students.
 - Reuse the [review protocol](../../agents/review/protocol.md), specialist briefs and [orchestrator](../../agents/review/orchestrator.md) with the policy migration below. Maintain equivalent procedures across hosts. Missing required capabilities cause a handoff or an incomplete verdict.
@@ -127,5 +153,6 @@ Demonstrate the following with fixtures and controlled runs using synthetic data
 4. Exercise routine, high-risk and remediation diffs. Show coverage reasons, sequential dispatch, second opinion, stale revisions, missing reviewers and unresolved blockers.
 5. Demonstrate ordinary merge eligibility and rejection of missing CI, stale head, sensitive or final-phase merges without explicit approval. Reconcile a manual merge without inventing evidence.
 6. Generate a PR summary and deduplicated phase proposal. Verify rejected suggestions stay suppressed, private data stays local and the running policy remains unchanged.
+7. Test skill selection on a backend change, a web change and a handoff to a host missing a plugin. Show no duplicate reviews or unauthorized side effects. Reject conversational, agent-issued and replayed confirmations for protected actions.
 
 The storage engine, directory layout, command spelling, precise schema, host adapters, trigger thresholds and delivery slicing are builder proposals. Preserve the agreed behavior if those details change. No product implementation is authorized by this document alone.
