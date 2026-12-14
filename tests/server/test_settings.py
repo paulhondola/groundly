@@ -93,3 +93,11 @@ def test_main_exits_with_config_error_before_binding_port(
     assert "services.rag.idle_seconds" in str(info.value)
     assert "config.toml" in str(info.value)
     assert "\n" not in str(info.value)
+
+
+def test_non_utf8_config_raises_config_error(tmp_path: Path) -> None:
+    (tmp_path / "config.toml").write_bytes(b"\xff\xfe[services.rag]\n")
+    with pytest.raises(ConfigError) as info:
+        Settings.load(tmp_path)
+    assert "config.toml" in str(info.value)
+    assert "\n" not in str(info.value)

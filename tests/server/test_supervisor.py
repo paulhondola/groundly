@@ -1,6 +1,7 @@
 """Tests for Core's on-demand worker Supervisor against stub_service.py."""
 
 import asyncio
+import gc
 import os
 import signal
 import sys
@@ -124,16 +125,18 @@ async def test_a_failed_start_gives_every_waiter_the_cause_and_the_next_use_trie
 
 
 async def test_a_timed_out_start_cleans_up_the_child_and_tells_every_waiter(make, tmp_path):
-    sup = make(env={"STUB_START_DELAY": "10"}, start_timeout=0.1)
+    sup = make(env={"STUB_START_DELAY": "10"}, start_timeout=0.5)
 
     async def call() -> int:
         async with sup.use("a search") as client:
             return (await client.get("/pid")).json()
 
     t1 = asyncio.create_task(call())
-    while sup.state.pid is None:
+    while sup.state.pid is None and not t1.done():
         await asyncio.sleep(0.01)
+    assert not t1.done()
     child_pid = sup.state.pid
+    assert child_pid is not None
     t2 = asyncio.create_task(call())
 
     results = await asyncio.gather(t1, t2, return_exceptions=True)
@@ -486,3 +489,151 @@ async def test_each_start_has_its_own_token_and_neither_token_nor_port_is_in_arg
     assert token2 != token1
     assert all(token2 not in arg for arg in cmdline2)
     assert all(str(port2) not in arg for arg in cmdline2)
+
+
+async def test_mid_probe_exit_in_stop_if_idle_and_unload_retires_client(make, monkeypatch):
+    timer = FakeTimer()
+    sup = make(idle_seconds=90, call_later=timer.call_later)
+    async with sup.use("a search"):
+        pass
+    client1 = sup._client
+    proc1 = sup._proc
+    assert client1 is not None and proc1 is not None
+
+    async def kill_and_read_state(_client: httpx.AsyncClient) -> WorkerHealth | None:
+        os.kill(proc1.pid, signal.SIGKILL)
+        await asyncio.to_thread(proc1.wait, 2)
+        assert sup.state == WorkerState("stopped", None, "SIGKILL")
+        assert sup._proc is None
+        return None
+
+    monkeypatch.setattr(sup, "_probe_health", kill_and_read_state)
+    assert await sup.stop_if_idle() is False
+    assert sup._client is None
+    assert client1.is_closed
+    assert timer.active == []
+
+    sup2 = make()
+    async with sup2.use("a search"):
+        pass
+    client2 = sup2._client
+    proc2 = sup2._proc
+    assert client2 is not None and proc2 is not None
+
+    async def kill_and_read_state_2(_client: httpx.AsyncClient) -> WorkerHealth | None:
+        os.kill(proc2.pid, signal.SIGKILL)
+        await asyncio.to_thread(proc2.wait, 2)
+        assert sup2.state == WorkerState("stopped", None, "SIGKILL")
+        assert sup2._proc is None
+        return None
+
+    monkeypatch.setattr(sup2, "_probe_health", kill_and_read_state_2)
+    assert await sup2.unload() is False
+    assert sup2._client is None
+    assert client2.is_closed
+
+
+async def test_unwritable_log_dir_raises_rag_start_failed_and_sets_cause(make, tmp_path):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory")
+    sup = make(log_path=blocker / "rag.log")
+
+    with pytest.raises(RagStartFailed) as exc_info:
+        async with sup.use("a search"):
+            pass
+
+    assert sup.state.state == "stopped"
+    assert sup.state.cause is not None
+    assert exc_info.value.cause == sup.state.cause
+
+
+async def test_transport_error_retires_client_even_when_state_already_reaped_proc(make):
+    sup = make()
+    with pytest.raises(RagCrashed, match="SIGKILL"):
+        async with sup.use("a search") as client:
+            pid = (await client.get("/pid")).json()
+            proc = sup._proc
+            assert proc is not None
+            os.kill(pid, signal.SIGKILL)
+            await asyncio.to_thread(proc.wait, 2)
+            assert sup.state == WorkerState("stopped", None, "SIGKILL")
+            assert sup._proc is None
+            raise httpx.ReadError("connection reset")
+
+    assert sup._client is None
+    assert client.is_closed
+
+
+async def test_waiterless_failed_start_retrieves_exception(make):
+    loop = asyncio.get_running_loop()
+    unhandled: list[dict[str, object]] = []
+    prev_handler = loop.get_exception_handler()
+
+    def _capture(cur_loop: asyncio.AbstractEventLoop, context: dict[str, object]) -> None:
+        unhandled.append(context)
+        if prev_handler is not None:
+            prev_handler(cur_loop, context)
+
+    loop.set_exception_handler(_capture)
+    try:
+        sup = make(env={"STUB_START_DELAY": "10"}, start_timeout=0.15)
+
+        async def solo() -> None:
+            async with sup.use("a search"):
+                pass
+
+        task = asyncio.create_task(solo())
+        while sup.state.state != "starting":
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        while sup.state.state != "stopped":
+            await asyncio.sleep(0.01)
+        sup._start_task = None
+        gc.collect()
+        await asyncio.sleep(0)
+        assert unhandled == []
+        assert sup.state.cause is not None and "timed out" in sup.state.cause
+    finally:
+        loop.set_exception_handler(prev_handler)
+
+
+async def test_concurrent_use_reports_crash_cause_when_client_retired_during_startup(
+    make, monkeypatch
+):
+    sup = make(env={"STUB_START_DELAY": "0.1"})
+    orig_await_start = supervisor_mod._await_start
+    second_started = asyncio.Event()
+    crashed = asyncio.Event()
+    waits = 0
+
+    async def delayed_second_wait(start_task):
+        nonlocal waits
+        waits += 1
+        my_call = waits
+        res = await orig_await_start(start_task)
+        if my_call == 2:
+            second_started.set()
+            await crashed.wait()
+        return res
+
+    monkeypatch.setattr(supervisor_mod, "_await_start", delayed_second_wait)
+
+    async def crasher() -> None:
+        async with sup.use("crasher") as client:
+            await second_started.wait()
+            await client.get("/die")
+
+    async def waiter() -> None:
+        async with sup.use("waiter"):
+            pass
+
+    t1 = asyncio.create_task(crasher())
+    t2 = asyncio.create_task(waiter())
+    with pytest.raises(RagCrashed, match="exit code 7"):
+        await t1
+    crashed.set()
+    with pytest.raises(RagCrashed, match="exit code 7"):
+        await t2

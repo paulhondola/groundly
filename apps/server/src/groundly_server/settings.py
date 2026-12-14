@@ -51,7 +51,7 @@ class Settings:
                 data = tomllib.load(fh)
         except FileNotFoundError:
             return cls(home=home, port=port)
-        except (OSError, tomllib.TOMLDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
             raise _error(path, str(exc)) from exc
 
         rag_idle = 900

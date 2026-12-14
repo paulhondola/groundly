@@ -1,5 +1,6 @@
 """Tests for the pinned model catalog and the model fetch process."""
 
+import errno
 import hashlib
 import http.server
 import re
@@ -611,3 +612,47 @@ def test_catalog_mlx_and_torch_finish_behaviors(tmp_path, monkeypatch):
     assert sorted(p.name for p in out3.iterdir()) == sorted(
         f.dest for f in torch_cat["bge-m3"].files
     )
+
+
+def test_local_oserror_during_download_is_reported_as_filesystem_error(
+    server, tmp_path, monkeypatch
+):
+    payload = b"hello-fs-error"
+    spec = _make_tiny_spec(payload)
+    server.files[_route(spec.files[0])] = payload
+
+    orig_open = Path.open
+
+    def fail_on_staged(self: Path, *args: Any, **kwargs: Any):
+        if self.name == spec.files[0].dest and "wb" in args:
+            raise PermissionError(errno.EACCES, "Permission denied", str(self))
+        return orig_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", fail_on_staged)
+    with pytest.raises(FetchFailed) as info:
+        fetch(spec, tmp_path, endpoint=server.url)
+    msg = str(info.value)
+    assert "no network" not in msg
+    assert "Permission denied" in msg or "filesystem" in msg
+
+
+def test_stale_staging_out_is_removed_before_disk_usage_check(server, tmp_path, monkeypatch):
+    payload = b"ok-bytes"
+    spec = _make_tiny_spec(payload)
+    server.files[_route(spec.files[0])] = payload
+
+    stale_out = staging_dir(tmp_path, spec) / "out"
+    stale_out.mkdir(parents=True)
+    (stale_out / "leftover.bin").write_bytes(b"stale-conversion-output")
+
+    orig_disk_usage = shutil.disk_usage
+    saw_out_exists: list[bool] = []
+
+    def check_usage(path: Path):
+        saw_out_exists.append(stale_out.exists())
+        return orig_disk_usage(path)
+
+    monkeypatch.setattr(shutil, "disk_usage", check_usage)
+    final = fetch(spec, tmp_path, endpoint=server.url)
+    assert saw_out_exists == [False]
+    assert (final / "converted.bin").read_bytes() == payload + b":converted"

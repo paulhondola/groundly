@@ -77,6 +77,7 @@ def main() -> None:
                 log_level="warning",
                 log_config=None,
                 timeout_graceful_shutdown=5,
+                proxy_headers=False,
             )
             uvicorn.Server(config).run(sockets=[sock])
         finally:

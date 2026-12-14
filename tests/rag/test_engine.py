@@ -331,6 +331,15 @@ def test_lazy_model_keeps_one_timer_and_never_pins_a_dropped_model():
     timer.cancel()
 
 
+def test_lazy_model_treats_huge_idle_seconds_as_disabled() -> None:
+    model = _CountingModel(idle_seconds=9223372036854775807)
+    with model._use():
+        pass
+    assert model._timer is None
+    assert model.loaded is True
+    model.unload()
+
+
 class _FakeBackend:
     def __init__(self, fn):
         self._fn = fn

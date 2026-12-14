@@ -58,7 +58,13 @@ async def _serve(settings: Settings, sock: socket.socket) -> None:
     try:
         app = build_app(settings, worker)
         server = _server = uvicorn.Server(
-            uvicorn.Config(app, log_level="warning", log_config=None, timeout_graceful_shutdown=5)
+            uvicorn.Config(
+                app,
+                log_level="warning",
+                log_config=None,
+                timeout_graceful_shutdown=5,
+                proxy_headers=False,
+            )
         )
         serving = asyncio.create_task(server.serve(sockets=[sock]))
         while not server.started and not serving.done():

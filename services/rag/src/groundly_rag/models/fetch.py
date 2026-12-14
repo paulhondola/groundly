@@ -169,7 +169,8 @@ def _download_file(
     except OSError as exc:
         if exc.errno == errno.ENOSPC:
             raise FetchFailed("not enough disk space — disk full during download") from exc
-        raise FetchFailed(f"no network — cannot reach {host}") from exc
+        reason = exc.strerror or type(exc).__name__
+        raise FetchFailed(f"filesystem error writing {label} — {reason}") from exc
 
     if not dest.is_file() or dest.stat().st_size != f.size or digest.hexdigest() != f.sha256:
         dest.unlink(missing_ok=True)
@@ -197,6 +198,7 @@ def fetch(spec: ModelSpec, root: Path, endpoint: str = "https://huggingface.co")
     source = staging / "source"
     out = staging / "out"
 
+    shutil.rmtree(out, ignore_errors=True)
     verified, needed = _prepare_staging(spec, source)
     free = shutil.disk_usage(_existing_ancestor(model_dir)).free
     if free < needed:

@@ -156,6 +156,35 @@ async def _cleanup_failed_start(
     _close_pipes(proc)
 
 
+def _consume_task_exception(task: asyncio.Task[object]) -> None:
+    if not task.cancelled():
+        task.exception()
+
+
+async def _await_start(start_task: _StartTask) -> _StartResult:
+    """Wait for a shared start task without cancelling it if this caller cancels."""
+    if start_task.done():
+        return start_task.result()
+
+    waiter: asyncio.Future[_StartResult] = asyncio.get_running_loop().create_future()
+
+    def _on_done(task: _StartTask) -> None:
+        if waiter.done():
+            return
+        if task.cancelled():
+            waiter.cancel()
+        elif (exc := task.exception()) is not None:
+            waiter.set_exception(exc)
+        else:
+            waiter.set_result(task.result())
+
+    start_task.add_done_callback(_on_done)
+    try:
+        return await waiter
+    finally:
+        start_task.remove_done_callback(_on_done)
+
+
 class _StartFailure(Exception):
     def __init__(self, cause: str) -> None:
         super().__init__(cause)
@@ -244,15 +273,20 @@ class Supervisor:
                 client = self._client
             else:
                 self._start_task = asyncio.create_task(self._start_process())
+                self._start_task.add_done_callback(_consume_task_exception)
                 start_task = self._start_task
 
         tracked_client: httpx.AsyncClient | None = None
         try:
             if start_task is not None:
-                proc, client = await asyncio.shield(start_task)
+                proc, client = await _await_start(start_task)
             assert proc is not None and client is not None
-            if self._closed or client is not self._client:
+            if self._closed:
                 raise RagUnavailable("Groundly is stopping")
+            if client is not self._client:
+                if self._cause is not None:
+                    raise RagCrashed(self._cause)
+                raise RagUnavailable()
             tracked_client = client
             self._client_users[tracked_client] = self._client_users.get(tracked_client, 0) + 1
             try:
@@ -302,8 +336,9 @@ class Supervisor:
             if self._proc is None or self._client is None:
                 return False
 
+            proc = self._proc
             health = await self._probe_health(self._client)
-            if self._proc.poll() is not None:
+            if self._proc is None or proc.poll() is not None:
                 await self._reap_dead_locked()
                 return False
             if health is None or health.working:
@@ -328,8 +363,9 @@ class Supervisor:
                     await self._reap_dead_locked()
                     if self._proc is None or self._client is None:
                         return False
+                    proc = self._proc
                     health = await self._probe_health(self._client)
-                    if self._proc.poll() is not None:
+                    if self._proc is None or proc.poll() is not None:
                         await self._reap_dead_locked()
                         return False
                     if health is None:
@@ -476,6 +512,7 @@ class Supervisor:
                 self._proc = None
                 self._cause = cause
                 _close_stdin(proc)
+            if self._proc is None:
                 await self._retire_client_locked()
         return RagCrashed(cause)
 
@@ -488,8 +525,8 @@ class Supervisor:
         token = secrets.token_urlsafe(32)
         spawn_env = {**os.environ, **self._env, "GROUNDLY_RAG_TOKEN": token}
 
-        self._log_path.parent.mkdir(parents=True, exist_ok=True)
         try:
+            self._log_path.parent.mkdir(parents=True, exist_ok=True)
             with open(self._log_path, "ab") as log_file:  # noqa: ASYNC230 - once per worker start
                 proc = subprocess.Popen(  # noqa: ASYNC220 - Popen returns immediately
                     self._argv,

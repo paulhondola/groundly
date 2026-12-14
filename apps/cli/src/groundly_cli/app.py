@@ -91,11 +91,12 @@ def _format_rag_status(rag: RagStatus) -> str:
 def status() -> None:
     """Show whether Groundly and its RAG service are running."""
     info = read_start()
+    if info is None:
+        raise _fail(str(NotRunning()))
     try:
-        s = Client().status()
+        s = Client(info.url).status()
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
-    assert info is not None
     typer.echo(f"Groundly {s.version} at {info.url}")
     core_mem = f"   {s.core.memory_mb} MB" if s.core.memory_mb is not None else ""
     typer.echo(f"Core   running{core_mem}")
@@ -384,9 +385,11 @@ def models(ctx: typer.Context) -> None:
 @models_app.command("install")
 def install_models() -> None:
     """Download and verify every model Groundly needs."""
-    client = Client()
     try:
+        client = Client()
         initial = client.models()
+    except KeyboardInterrupt:
+        raise typer.Exit(130) from None
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
     if all(m.state == "installed" for m in initial.models):
@@ -399,10 +402,11 @@ def install_models() -> None:
     }
     done = threading.Event()
     error: list[BaseException] = []
+    base_url = getattr(client, "base_url", None)
 
     def _run() -> None:
         try:
-            Client().install_models()
+            Client(base_url).install_models()
         except BaseException as exc:  # noqa: BLE001
             error.append(exc)
         finally:
@@ -411,7 +415,7 @@ def install_models() -> None:
     threading.Thread(target=_run, daemon=True).start()
     try:
         while True:
-            finished = done.is_set()
+            finished = done.wait(POLL_SECONDS)
             if finished and error:
                 exc = error[0]
                 if isinstance(exc, GroundlyError):
@@ -426,7 +430,6 @@ def install_models() -> None:
                     typer.echo(_format_model_line(m, width))
             if finished:
                 break
-            done.wait(POLL_SECONDS)
     except KeyboardInterrupt:
         typer.echo("still downloading — see `groundly models`")
         raise typer.Exit(130) from None

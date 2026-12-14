@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import hashlib
 import os
 import re
@@ -916,3 +917,45 @@ async def test_cancelling_during_the_fetch_stops_with_no_outcomes(tmp_path):
     assert run.result.files == []
     assert rag.requests == []
     assert w.store.rows.get("os", {}) == {}
+
+
+async def test_external_cancel_during_prepare_cancels_child_task_and_retrieves_exception(tmp_path):
+    loop = asyncio.get_running_loop()
+    unhandled: list[dict[str, object]] = []
+    prev_handler = loop.get_exception_handler()
+
+    def _capture(cur_loop: asyncio.AbstractEventLoop, context: dict[str, object]) -> None:
+        unhandled.append(context)
+        if prev_handler is not None:
+            prev_handler(cur_loop, context)
+
+    class FailingCancelledPrepareRag(FakeRag):
+        def __init__(self) -> None:
+            super().__init__()
+            self.entered = asyncio.Event()
+            self.cleaned_up = asyncio.Event()
+
+        async def prepare(self) -> None:
+            self.entered.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                self.cleaned_up.set()
+                raise RuntimeError("prepare cleanup boom")
+
+    rag = FailingCancelledPrepareRag()
+    w = World(tmp_path, rag)
+    await w.link("os", _two_files(tmp_path))
+    loop.set_exception_handler(_capture)
+    try:
+        task = asyncio.create_task(_run(w, "os", cancel=asyncio.Event()))
+        await asyncio.wait_for(rag.entered.wait(), timeout=2.0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert rag.cleaned_up.is_set()
+        gc.collect()
+        await asyncio.sleep(0)
+        assert unhandled == []
+    finally:
+        loop.set_exception_handler(prev_handler)

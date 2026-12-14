@@ -314,17 +314,25 @@ class SourceIndexer:
             return False
         prepare_task = asyncio.create_task(self._rag.prepare())
         cancel_task = asyncio.create_task(cancel.wait())
-        done, _ = await asyncio.wait(
-            {prepare_task, cancel_task}, return_when=asyncio.FIRST_COMPLETED
-        )
-        if prepare_task in done:
-            cancel_task.cancel()
-            await asyncio.wait([cancel_task])
-            prepare_task.result()
-            return cancel.is_set()
-        prepare_task.cancel()
-        await asyncio.wait([prepare_task])
-        return True
+        consume_prepare = True
+        try:
+            done, _ = await asyncio.wait(
+                {prepare_task, cancel_task}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if prepare_task in done:
+                cancel_task.cancel()
+                await asyncio.gather(cancel_task, return_exceptions=True)
+                consume_prepare = False
+                prepare_task.result()
+                return cancel.is_set()
+            return True
+        finally:
+            for task in (prepare_task, cancel_task):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(prepare_task, cancel_task, return_exceptions=True)
+            if consume_prepare and prepare_task.done() and not prepare_task.cancelled():
+                prepare_task.exception()
 
     async def _index(
         self,

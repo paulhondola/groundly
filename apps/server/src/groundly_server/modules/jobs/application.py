@@ -276,17 +276,21 @@ class JobRunner:
             stopped = False
             unavailable: list[str] = []
             try:
-                run = await self._executor.run(job.subject, job.sources, record, self._cancel)
-                stopped = run.stopped_on_cancel
-                unavailable = run.result.unavailable_sources
-            except _NAMED_FAILURES as exc:
-                error = str(exc)
-            except Exception as exc:
-                log.exception("job %s failed unexpectedly", job_id)
-                error = f"unexpected error: {exc}"
-
-            async with self._lock:
                 try:
+                    run = await self._executor.run(job.subject, job.sources, record, self._cancel)
+                    stopped = run.stopped_on_cancel
+                    unavailable = run.result.unavailable_sources
+                except _NAMED_FAILURES as exc:
+                    error = str(exc)
+                except asyncio.CancelledError:
+                    if self._stopped:
+                        span.set_attribute("groundly.outcome", "interrupted")
+                    raise
+                except Exception as exc:
+                    log.exception("job %s failed unexpectedly", job_id)
+                    error = f"unexpected error: {exc}"
+
+                async with self._lock:
                     if self._stopped:
                         span.set_attribute("groundly.outcome", "interrupted")
                         return  # shutdown already recorded it interrupted
@@ -300,8 +304,8 @@ class JobRunner:
                         job.fail(self._now(), error)
                     await self._store.save(job)
                     span.set_attribute("groundly.outcome", job.state)
-                finally:
-                    self._current = None
+            finally:
+                self._current = None
 
 
 @dataclass(frozen=True)

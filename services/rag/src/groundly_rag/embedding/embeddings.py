@@ -199,6 +199,8 @@ def _extract_batch_outputs(
 # use of any model. Reentrant: a finalized `encode_stream` generator ends its use under it.
 _lock = threading.RLock()
 _active = 0  # uses in progress across every LazyModel
+# threading.Event.wait overflows C time types on huge 64-bit TOML ints; treat >10y as disabled.
+_MAX_TIMER_SECONDS = 365 * 86400 * 10  # 315_360_000
 
 
 def _expire(ref: "weakref.ref[LazyModel]") -> None:
@@ -238,6 +240,8 @@ class LazyModel:
 
     def _arm(self, delay: float) -> None:
         """Start the one idle timer; the caller holds `_lock`."""
+        if not (0 < delay <= _MAX_TIMER_SECONDS):
+            return
         self._timer = threading.Timer(delay, _expire, (weakref.ref(self),))
         self._timer.daemon = True  # never keeps a one-shot CLI process alive
         self._timer.start()
@@ -264,8 +268,8 @@ class LazyModel:
                 self._users -= 1
                 _active -= 1
                 self._last_end = time.monotonic()
-                if self.idle_seconds > 0 and self._timer is None:
-                    # One timer per model, not one thread per use; 0 never arms a timer.
+                if 0 < self.idle_seconds <= _MAX_TIMER_SECONDS and self._timer is None:
+                    # One timer per model, not one thread per use; 0 or huge values never arm a timer.
                     self._arm(self.idle_seconds)
 
     def _expire(self) -> None:
@@ -274,7 +278,7 @@ class LazyModel:
             if self._timer is not threading.current_thread():
                 return  # a stale timer: the current one decides
             self._timer = None
-            if self._model is None or self.idle_seconds <= 0:
+            if self._model is None or not (0 < self.idle_seconds <= _MAX_TIMER_SECONDS):
                 return
             if self._users:
                 self._arm(self.idle_seconds)
