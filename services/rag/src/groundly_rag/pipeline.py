@@ -5,12 +5,14 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import importlib.metadata
+import logging
 import os
 import re
 import tempfile
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
+from typing import BinaryIO
 
 from groundly_contracts.rag import (
     RagFile,
@@ -23,13 +25,14 @@ from groundly_telemetry import traced
 
 from groundly_rag import staging
 from groundly_rag.chunking import Chunker, StructuralChunker, load_tokenizer
-from groundly_rag.document import DOCUMENT_SCHEMA_VERSION, DocumentKey, InvalidDocument
+from groundly_rag.document import DOCUMENT_SCHEMA_VERSION, DocumentKey, InvalidDocument, Page
 from groundly_rag.document_io import read_document
-from groundly_rag.embedder import Embedder
+from groundly_rag.embedder import BgeM3, Embedder
 from groundly_rag.extraction import formats
 from groundly_rag.extraction.extract import ExtractionFailure, ModelUnavailable, SubprocessExtractor
+from groundly_rag.extraction_cache import ExtractionCache, ExtractionCacheError
 from groundly_rag.index_store import IndexStore
-from groundly_rag.models.store import ModelMissing
+from groundly_rag.models.store import ModelMissing, ModelStore
 from groundly_rag.pins import (
     DOCLING_LAYOUT_MODEL,
     DOCLING_LAYOUT_REVISION,
@@ -40,6 +43,7 @@ from groundly_rag.spool import stage_vectors
 from groundly_rag.staging import SnapshotMismatch, StagingWriteError
 
 _TOKEN_RE = re.compile(r"\S+")
+_logger = logging.getLogger(__name__)
 
 
 class OfflineTokenizer:
@@ -73,7 +77,13 @@ def _adapter_version() -> str:
         return "0"
 
 
-def _document_key(file: RagFile, path: Path, extractor: SubprocessExtractor) -> DocumentKey:
+def _document_key(
+    file: RagFile,
+    path: Path,
+    extractor: SubprocessExtractor,
+    *,
+    ocr_lang: str | None = None,
+) -> DocumentKey:
     suffix = path.suffix.lower()
     fmt = formats.DOCLING_FORMATS.get(suffix) or suffix.lstrip(".") or "txt"
     return DocumentKey(
@@ -88,7 +98,7 @@ def _document_key(file: RagFile, path: Path, extractor: SubprocessExtractor) -> 
         },
         format=fmt,
         settings={
-            "ocr_lang": None,
+            "ocr_lang": ocr_lang,
             "max_pages": extractor.max_pages,
             "max_image_pixels": extractor.max_image_pixels,
         },
@@ -110,6 +120,9 @@ class IndexPipeline:
         extractor_argv: list[str] | None = None,
         docling: Path | None = None,
         extractor_factory: Callable[[], SubprocessExtractor] | None = None,
+        cache: ExtractionCache | None = None,
+        models: ModelStore | None = None,
+        ocr_lang: str | None = None,
     ) -> None:
         self._staging_root = staging_root
         self._store = store
@@ -118,6 +131,20 @@ class IndexPipeline:
         self._extractor_argv = extractor_argv
         self._docling = docling
         self._extractor_factory = extractor_factory
+        self._cache = cache
+        self._models = models
+        self._ocr_lang = ocr_lang
+
+    def _preflight(self, files: Sequence[RagFile]) -> None:
+        if not files:
+            return
+        if self._models is not None:
+            if isinstance(self._embedder, BgeM3):
+                self._models.path("bge-m3")
+            if self._extractor_argv is None:
+                self._models.path("docling")
+        elif isinstance(self._embedder, BgeM3):
+            self._embedder._models.path("bge-m3")
 
     def _make_extractor(self) -> SubprocessExtractor:
         if self._extractor_factory is not None:
@@ -161,6 +188,58 @@ class IndexPipeline:
         def outcome(status: str, pages: int | None = None, chunks: int = 0, error: str | None = None) -> RagFileOutcome:
             return self._outcome(file, status, pages=pages, chunks=chunks, error=error)
 
+        def _extract_and_validate(
+            active_extractor: SubprocessExtractor,
+            active_work: Path,
+            key: DocumentKey,
+            doc_path: Path,
+        ) -> tuple[BinaryIO, int | None]:
+            with staging.snapshot(file, active_work) as staged_path:
+                active_extractor.extract_document(staged_path, key, doc_path)
+            stream = staging.open_regular_readonly(doc_path)
+            try:
+                pages_count: int | None = None
+                for page in read_document(stream, expected=key):
+                    if page.physical_page is not None:
+                        pages_count = (
+                            page.physical_page
+                            if pages_count is None
+                            else max(pages_count, page.physical_page)
+                        )
+                stream.seek(0)
+            except BaseException:
+                stream.close()
+                raise
+            return stream, pages_count
+
+        def _embed_and_count(
+            stream: BinaryIO,
+            key: DocumentKey,
+            spool_path: Path,
+        ) -> tuple[int, int | None]:
+            pages_count: int | None = None
+
+            def _track_pages(pages: Iterable[Page]) -> Iterator[Page]:
+                nonlocal pages_count
+                for page in pages:
+                    if page.physical_page is not None:
+                        pages_count = (
+                            page.physical_page
+                            if pages_count is None
+                            else max(pages_count, page.physical_page)
+                        )
+                    yield page
+
+            with traced("embed") as embed_span:
+                chunks_count = stage_vectors(
+                    _track_pages(read_document(stream, expected=key)),
+                    self._chunker,
+                    self._embedder,
+                    spool_path,
+                )
+                embed_span.set_attribute("groundly.chunks", chunks_count)
+            return chunks_count, pages_count
+
         def run_one(active_extractor: SubprocessExtractor, active_work: Path) -> RagFileOutcome:
             path = Path(file.path)
             reason = formats.skip_reason(path)
@@ -174,35 +253,57 @@ class IndexPipeline:
                 run_dir = Path(tempfile.mkdtemp(prefix=f"r-{ordinal}-", dir=active_work))
                 doc_path = run_dir / "document.jsonl.zst"
                 spool_path = run_dir / "spool.db"
-                key = _document_key(file, path, active_extractor)
+                key = _document_key(file, path, active_extractor, ocr_lang=self._ocr_lang)
+                pages_count: int | None = None
+                chunks_count = 0
+                hit_used = False
+
                 with traced("extract") as extract_span:
-                    with staging.snapshot(file, active_work) as staged_path:
-                        active_extractor.extract_document(staged_path, key, doc_path)
-                    fd = os.open(doc_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-                    stream = os.fdopen(fd, "rb")
-                    try:
-                        pages_count: int | None = None
-                        for page in read_document(stream, expected=key):
-                            if page.physical_page is not None:
-                                pages_count = (
-                                    page.physical_page
-                                    if pages_count is None
-                                    else max(pages_count, page.physical_page)
-                                )
-                        if pages_count is not None:
-                            extract_span.set_attribute("groundly.pages", pages_count)
-                        stream.seek(0)
-                    except BaseException:
-                        stream.close()
-                        raise
-                with stream, traced("embed") as embed_span:
-                    chunks_count = stage_vectors(
-                        read_document(stream, expected=key),
-                        self._chunker,
-                        self._embedder,
-                        spool_path,
-                    )
-                    embed_span.set_attribute("groundly.chunks", chunks_count)
+                    if self._cache is not None:
+                        if _sha256(path) != file.sha256:
+                            return outcome("failed", error=changed)
+                        try:
+                            with self._cache.open(key) as cached_stream:
+                                if cached_stream is not None:
+                                    extract_span.set_attribute("groundly.cache_hit", True)
+                                    try:
+                                        chunks_count, pages_count = _embed_and_count(
+                                            cached_stream, key, spool_path
+                                        )
+                                        hit_used = True
+                                    except InvalidDocument as exc:
+                                        _logger.warning(
+                                            "extraction cache replay invalid (%s); re-extracting",
+                                            type(exc).__name__,
+                                        )
+                                        spool_path.unlink(missing_ok=True)
+                        except ExtractionCacheError as exc:
+                            _logger.warning(
+                                "extraction cache read bypassed (%s); re-extracting",
+                                type(exc).__name__,
+                            )
+                            spool_path.unlink(missing_ok=True)
+
+                    if not hit_used:
+                        extract_span.set_attribute("groundly.cache_hit", False)
+                        stream, pages_count = _extract_and_validate(
+                            active_extractor, active_work, key, doc_path
+                        )
+                        with stream:
+                            if self._cache is not None:
+                                try:
+                                    self._cache.publish(key, stream)
+                                except ExtractionCacheError as exc:
+                                    _logger.warning(
+                                        "extraction cache publish skipped (%s); using staged copy",
+                                        type(exc).__name__,
+                                    )
+                                stream.seek(0)
+                            chunks_count, _ = _embed_and_count(stream, key, spool_path)
+
+                    if pages_count is not None:
+                        extract_span.set_attribute("groundly.pages", pages_count)
+
                 if _sha256(path) != file.sha256:
                     return outcome("failed", error=changed)
                 with traced("store", chunks=chunks_count):
@@ -263,6 +364,7 @@ class IndexPipeline:
     def run(self, request: RagIndexRequest, stop: threading.Event) -> Iterator[RagIndexEvent]:
         """Index `request.files` in order, yielding each outcome after commit, then `RagIndexDone`.
         `stop` is checked before each file so cancellation never interrupts a file mid-commit."""
+        self._preflight(request.files)
         cancelled = False
         with contextlib.ExitStack() as stack:
             try:

@@ -287,3 +287,133 @@ async def test_replace_then_restore_during_parse(tmp_path):
     parsed = (sync_dir / "parsed.bin").read_bytes()
     assert parsed == scanned_bytes
     assert parser_path != original
+
+
+@pytest.mark.parametrize(
+    "linked_part",
+    ["subjects", "demo", "extraction-cache", "prefix", "entry"],
+)
+def test_extraction_cache_never_follows_symlinks(tmp_path: Path, linked_part: str) -> None:
+    import io
+
+    from groundly_rag.document import Block, DocumentKey, Locator, Page
+    from groundly_rag.document_io import write_document
+    from groundly_rag.extraction_cache import CacheUnsafePathError, ExtractionCache
+
+    key = DocumentKey(
+        source="lec",
+        relative_path="notes.md",
+        source_sha256="a" * 64,
+        adapter="docling",
+        adapter_version="1.0.0",
+        model_revisions={"docling-layout": "rev1"},
+        format="md",
+        settings={"ocr_lang": None},
+    )
+    digest = key.digest()
+    prefix = digest[:2]
+    filename = f"{digest}.jsonl.zst"
+
+    buf = io.BytesIO()
+    write_document(
+        buf,
+        key,
+        [
+            Page(
+                ordinal=0,
+                physical_page=1,
+                blocks=(
+                    Block(
+                        kind="text",
+                        text="outside",
+                        heading_path=(),
+                        order=0,
+                        locator=Locator(page=1),
+                    ),
+                ),
+            )
+        ],
+    )
+    valid_bytes = buf.getvalue()
+
+    home = tmp_path / "home"
+    outside = tmp_path / "outside"
+    outside.mkdir(parents=True)
+
+    parts = ["subjects", "demo", "extraction-cache", prefix, filename]
+    idx = {"subjects": 0, "demo": 1, "extraction-cache": 2, "prefix": 3, "entry": 4}[linked_part]
+    link = home.joinpath(*parts[: idx + 1])
+    link.parent.mkdir(parents=True, exist_ok=True)
+
+    if linked_part == "entry":
+        target = outside / filename
+        target.write_bytes(valid_bytes)
+        link.symlink_to(target)
+    else:
+        target_file = outside.joinpath(*parts[idx + 1 :])
+        target_file.parent.mkdir(parents=True, exist_ok=True)
+        target_file.write_bytes(valid_bytes)
+        link.symlink_to(outside, target_is_directory=True)
+
+    cache = ExtractionCache(home / "subjects" / "demo" / "extraction-cache")
+    with pytest.raises(CacheUnsafePathError), cache.open(key):
+        pass
+
+    if linked_part != "entry":
+        # Remove the outside file so we can verify publish never writes into outside.
+        target_file.unlink()
+        with pytest.raises(CacheUnsafePathError):
+            cache.publish(key, io.BytesIO(valid_bytes))
+        assert not target_file.exists()
+
+
+def test_extraction_cache_rejects_hardlinked_entry(tmp_path: Path) -> None:
+    import io
+
+    from groundly_rag.document import Block, DocumentKey, Locator, Page
+    from groundly_rag.document_io import write_document
+    from groundly_rag.extraction_cache import CacheUnsafePathError, ExtractionCache
+
+    key = DocumentKey(
+        source="lec",
+        relative_path="notes.md",
+        source_sha256="b" * 64,
+        adapter="docling",
+        adapter_version="1.0.0",
+        model_revisions={"docling-layout": "rev1"},
+        format="md",
+        settings={"ocr_lang": None},
+    )
+    buf = io.BytesIO()
+    write_document(
+        buf,
+        key,
+        [
+            Page(
+                ordinal=0,
+                physical_page=1,
+                blocks=(
+                    Block(
+                        kind="text",
+                        text="hardlinked",
+                        heading_path=(),
+                        order=0,
+                        locator=Locator(page=1),
+                    ),
+                ),
+            )
+        ],
+    )
+    buf.seek(0)
+
+    cache_root = tmp_path / "subjects" / "demo" / "extraction-cache"
+    cache = ExtractionCache(cache_root)
+    cache.publish(key, buf)
+
+    digest = key.digest()
+    entry = cache_root / digest[:2] / f"{digest}.jsonl.zst"
+    extra = tmp_path / "extra_hardlink"
+    os.link(entry, extra)
+
+    with pytest.raises(CacheUnsafePathError), cache.open(key):
+        pass

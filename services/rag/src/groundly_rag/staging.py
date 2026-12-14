@@ -12,6 +12,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import BinaryIO
 
 from groundly_contracts.rag import RagFile
 
@@ -32,6 +33,20 @@ class SnapshotMismatch(Exception):
 
 class StagingWriteError(OSError):
     """Writing or preparing a private staging path failed."""
+
+
+def open_regular_readonly(path: Path) -> BinaryIO:
+    """Open `path` without following symlinks and verify it is a single-link regular file."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            raise OSError(errno.EINVAL, "not a regular single-link file", str(path))
+    except BaseException:
+        os.close(fd)
+        raise
+    return os.fdopen(fd, "rb")
 
 
 def _safe_basename(path: Path) -> str:
