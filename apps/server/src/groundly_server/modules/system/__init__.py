@@ -9,12 +9,13 @@ from groundly_server.modules.system.application import (
     UninstallModels,
     UnloadModels,
 )
-from groundly_server.modules.system.domain import WorkerState
+from groundly_server.modules.system.domain import InvalidCacheClearTarget, WorkerState
 
 __all__ = [
     "ClearCache",
     "GetStatus",
     "InstallModels",
+    "InvalidCacheClearTarget",
     "ListCache",
     "ListModels",
     "UninstallModels",

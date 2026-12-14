@@ -296,6 +296,15 @@ def test_cache_and_clear_cache_use_their_routes():
     with pytest.raises(GroundlyError):
         client.clear_cache(subject="apd", all_subjects=True)
 
+    no_send_client = Client(
+        "http://127.0.0.1:1",
+        transport=httpx.MockTransport(lambda _req: (_ for _ in ()).throw(AssertionError("sent"))),
+    )
+    with pytest.raises(GroundlyError):
+        no_send_client.clear_cache()
+    with pytest.raises(GroundlyError):
+        no_send_client.clear_cache(subject="apd", all_subjects=True)
+
     assert sent == [
         ("GET", "/api/cache", {}, None),
         ("GET", "/api/cache", {"subject": "apd"}, None),

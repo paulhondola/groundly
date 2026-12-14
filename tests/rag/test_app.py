@@ -550,6 +550,22 @@ async def test_a_symlinked_file_is_never_read(rag, tmp_path):
     [out] = _outcomes(await rag.post("/index", json=body))
     assert out["status"] == "failed" and "cannot read the file" in out["error"]
 
+    secret_txt = tmp_path / "secret.txt"
+    secret_txt.write_text("private plain text")
+    link_txt = tmp_path / "link.txt"
+    link_txt.symlink_to(secret_txt)
+    txt_body = _body("s", [{"source": "x", "path": str(link_txt), "relative_path": "link.txt"}])
+    [txt_out] = _outcomes(await rag.post("/index", json=txt_body))
+    assert txt_out["status"] == "failed" and "cannot read the file" in txt_out["error"]
+
+    hardlink = tmp_path / "hardlink.txt"
+    import os
+
+    os.link(secret_txt, hardlink)
+    hard_body = _body("s", [{"source": "x", "path": str(hardlink), "relative_path": "hardlink.txt"}])
+    [hard_out] = _outcomes(await rag.post("/index", json=hard_body))
+    assert hard_out["status"] == "indexed"
+
 
 async def test_page_reads_what_index_stored(rag):
     pdf = CORPUS / "Lectures/01-processes.pdf"

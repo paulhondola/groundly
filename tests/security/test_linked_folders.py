@@ -417,3 +417,65 @@ def test_extraction_cache_rejects_hardlinked_entry(tmp_path: Path) -> None:
 
     with pytest.raises(CacheUnsafePathError), cache.open(key):
         pass
+
+
+def test_formats_skip_reason_and_sha256_refuse_symlinks_and_fifos(tmp_path: Path) -> None:
+    import errno
+    import threading
+
+    from groundly_rag.extraction import formats
+    from groundly_rag.pipeline import _sha256
+
+    target = tmp_path / "secret.txt"
+    target.write_text("private secret text")
+    link_txt = tmp_path / "link.txt"
+    link_txt.symlink_to(target)
+
+    with pytest.raises(OSError) as link_err:
+        formats.skip_reason(link_txt)
+    assert link_err.value.errno == errno.ELOOP
+
+    with pytest.raises(OSError) as sha_err:
+        _sha256(link_txt)
+    assert sha_err.value.errno == errno.ELOOP
+
+    # Hardlinked regular user source files must continue to work.
+    hardlink = tmp_path / "hardlink.txt"
+    os.link(target, hardlink)
+    assert formats.skip_reason(hardlink) is None
+    assert _sha256(hardlink) == hashlib.sha256(b"private secret text").hexdigest()
+
+    if hasattr(os, "mkfifo"):
+        fifo_txt = tmp_path / "pipe.txt"
+        os.mkfifo(fifo_txt)
+
+        results: list[object] = []
+
+        def run_skip() -> None:
+            try:
+                results.append(formats.skip_reason(fifo_txt))
+            except OSError as exc:  # pragma: no cover - diagnostic
+                results.append(exc)
+
+        def run_sha() -> None:
+            try:
+                results.append(_sha256(fifo_txt))
+            except OSError as exc:
+                results.append(exc)
+
+        t_skip = threading.Thread(target=run_skip, daemon=True)
+        t_skip.start()
+        t_skip.join(timeout=0.5)
+        assert not t_skip.is_alive(), "formats.skip_reason blocked on FIFO"
+        assert results == ["not a regular file"]
+
+        results.clear()
+        t_sha = threading.Thread(target=run_sha, daemon=True)
+        t_sha.start()
+        t_sha.join(timeout=0.5)
+        if t_sha.is_alive():
+            # Unblock a hanging open(FIFO) on RED so the daemon thread exits cleanly.
+            fd = os.open(fifo_txt, os.O_WRONLY | os.O_NONBLOCK)
+            os.close(fd)
+            pytest.fail("_sha256 blocked on FIFO")
+        assert len(results) == 1 and isinstance(results[0], OSError)

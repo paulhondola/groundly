@@ -19,6 +19,7 @@ from mediary.cqrs import Command, Query, command, query
 
 from groundly_server.infra.workers import WorkerBusy
 from groundly_server.modules.subjects import SubjectBusy, SubjectName, SubjectNotFound
+from groundly_server.modules.system.domain import InvalidCacheClearTarget
 from groundly_server.modules.system.ports import (
     CacheAdmin,
     CacheSubjects,
@@ -243,7 +244,7 @@ class ClearCacheHandler:
 
     async def handle(self, cmd: ClearCache) -> CacheClearResult:
         if (cmd.subject is not None) == cmd.all_subjects:
-            raise ValueError("pass either subject or all_subjects=True, never both")
+            raise InvalidCacheClearTarget()
         if cmd.subject is not None:
             subject = SubjectName.parse(cmd.subject)
             async with self._jobs.admission(subject):

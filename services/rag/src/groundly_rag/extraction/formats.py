@@ -3,6 +3,9 @@ Stdlib-only: extract_worker imports this at module load, before it decides wheth
 needs docling — pulling in a heavier module here would defeat that."""
 
 import codecs
+import errno
+import os
+import stat
 from pathlib import Path
 
 DOCLING_FORMATS = {
@@ -53,22 +56,46 @@ _BINARY_BYTES = bytes(set(range(32)) - set(b"\t\n\r\f\v\x1b"))
 
 def skip_reason(path: Path) -> str | None:
     """None when `path` is a known Docling/notebook format or probes as plain text, else
-    why it is skipped, naming the cause."""
-    if not path.is_file():  # a FIFO would block open() forever
-        return "not a regular file"
+    why it is skipped, naming the cause. Refuses symlinks and non-regular files atomically."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    if not getattr(os, "O_NOFOLLOW", 0) and path.is_symlink():
+        raise OSError(errno.ELOOP, "symbolic link not followed", str(path))
     suffix = path.suffix.lower()
-    if suffix in SECRET_SUFFIXES or path.name in SECRET_NAMES:
-        return "looks like a key or credentials file — never indexed, it would ship in exports"
-    if suffix in DOCLING_SUFFIXES or suffix in NOTEBOOK_SUFFIXES:
-        return None
-    if suffix in SKIPPED_TEXT_SUFFIXES:
-        return f"generated file type {suffix!r} — not course text"
-    if path.stat().st_size > PLAIN_TEXT_MAX_BYTES:
-        return (
-            f"text file over {PLAIN_TEXT_MAX_BYTES // 2**20} MB — too large to index as plain text"
-        )
     try:
-        with open(path, "rb") as f:
+        fd = os.open(path, flags)
+    except OSError as e:
+        if e.errno in (errno.ENOENT, errno.ENOTDIR):
+            return "not a regular file"
+        if e.errno == errno.ELOOP:
+            raise
+        if suffix in DOCLING_SUFFIXES or suffix in NOTEBOOK_SUFFIXES:
+            raise
+        return f"cannot read: {e.strerror}"
+
+    fd_owned = True
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return "not a regular file"
+        if suffix in SECRET_SUFFIXES or path.name in SECRET_NAMES:
+            return "looks like a key or credentials file — never indexed, it would ship in exports"
+        if suffix in DOCLING_SUFFIXES or suffix in NOTEBOOK_SUFFIXES:
+            return None
+        if suffix in SKIPPED_TEXT_SUFFIXES:
+            return f"generated file type {suffix!r} — not course text"
+        if st.st_size > PLAIN_TEXT_MAX_BYTES:
+            return (
+                f"text file over {PLAIN_TEXT_MAX_BYTES // 2**20} MB — "
+                "too large to index as plain text"
+            )
+        f = os.fdopen(fd, "rb")
+        fd_owned = False
+    finally:
+        if fd_owned:
+            os.close(fd)
+
+    try:
+        with f:
             chunk = f.read(PLAIN_TEXT_PROBE_BYTES)
     except OSError as e:
         return f"cannot read: {e.strerror}"

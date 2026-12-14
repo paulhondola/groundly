@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import httpx
+import pytest
 from groundly_cli import app as cli_app_mod
 from groundly_cli.app import app as cli_app
 from groundly_rag.app import create_app as create_rag
@@ -427,3 +428,24 @@ async def test_cache_list_and_clear_load_no_models(tmp_path, cached_models, stub
             assert (await client.post("/api/cache/clear", json={"all_subjects": True})).status_code == 200
         finally:
             await rag_client.aclose()
+
+
+async def test_clear_cache_internal_invalid_target_maps_to_422(core):
+    from groundly_server.modules.system import ClearCache, InvalidCacheClearTarget
+    from mediary import Mediator
+
+    app, client = core
+    assert (await client.post("/api/cache/clear", json={})).status_code == 422
+    assert (
+        await client.post("/api/cache/clear", json={"subject": "os", "all_subjects": True})
+    ).status_code == 422
+
+    async with app.state.dishka_container() as req:
+        mediator = await req.get(Mediator)
+        for bad in (ClearCache(), ClearCache(subject="os", all_subjects=True)):
+            with pytest.raises(InvalidCacheClearTarget):
+                await mediator.send(bad)
+
+    from groundly_server.hosts.api import _STATUS
+
+    assert _STATUS[InvalidCacheClearTarget] == 422

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import importlib.metadata
 import logging
 import os
 import re
+import stat
 import tempfile
 import threading
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -70,8 +72,18 @@ def default_chunker(docling: Path | None = None) -> Chunker:
 
 
 def _sha256(path: Path) -> str:
-    """The digest of the file's bytes; a symlink is refused, never followed."""
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    """The digest of the file's bytes; a symlink or non-regular file is refused, never followed."""
+    if not getattr(os, "O_NOFOLLOW", 0) and path.is_symlink():
+        raise OSError(errno.ELOOP, "symbolic link not followed", str(path))
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+    except BaseException:
+        os.close(fd)
+        raise
     with os.fdopen(fd, "rb") as fh:
         return hashlib.file_digest(fh, "sha256").hexdigest()
 
@@ -269,7 +281,10 @@ class IndexPipeline:
 
         def run_one(active_extractor: SubprocessExtractor, active_work: Path) -> RagFileOutcome:
             path = Path(file.path)
-            reason = formats.skip_reason(path)
+            try:
+                reason = formats.skip_reason(path)
+            except OSError as exc:
+                return outcome("failed", error=f"cannot read the file — {exc.strerror}")
             if reason is not None:
                 return outcome("skipped", error=reason)
             changed = "the file changed after the scan — index the subject again"
@@ -463,7 +478,15 @@ class IndexPipeline:
                     if stop.is_set():
                         cancelled = True
                         break
-                    reason = formats.skip_reason(Path(file.path))
+                    try:
+                        reason = formats.skip_reason(Path(file.path))
+                    except OSError as file_exc:
+                        yield self._outcome(
+                            file,
+                            "failed",
+                            error=f"cannot read the file — {file_exc.strerror}",
+                        )
+                        continue
                     if reason is not None:
                         yield self._outcome(file, "skipped", error=reason)
                     else:

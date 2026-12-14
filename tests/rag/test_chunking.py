@@ -483,3 +483,109 @@ def test_fixed_window_progress_and_reset(tok_kind: str, docling_models: Path) ->
     tight_passages = list(tight_chunker.chunks(page2))
     assert len(tight_passages) >= 2
     assert _reconstruct_block_coverage(p2_b0, tight_passages) == p2_b0_text
+
+
+def test_overlap_prefers_unit_boundary_over_mid_unit_token_offset() -> None:
+    tokenizer = StubTokenizer()
+    chunker = StructuralChunker(tokenizer, size=18, overlap=8)
+
+    # 1. Multi-sentence prose: tok_start (8 tokens from end) lands mid-sentence 1,
+    #    while sentence 2 starts cleanly inside [tok_start, prev_end).
+    sentences = [
+        "Alpha zero one two three four.",
+        "Beta five six seven eight nine.",
+        "Gamma ten eleven twelve.",
+        "Delta thirteen fourteen fifteen sixteen.",
+    ]
+    para_text = " ".join(sentences)
+    para_block = Block(
+        kind="paragraph",
+        text=para_text,
+        heading_path=(),
+        order=0,
+        locator=Locator(page=1),
+        split_boundaries=_sentence_boundaries(para_text),
+    )
+    para_passages = list(chunker.chunks(Page(ordinal=0, physical_page=1, blocks=(para_block,))))
+    assert len(para_passages) >= 2
+    assert para_passages[1].text.startswith("Gamma ")
+    assert _reconstruct_block_coverage(para_block, para_passages) == para_text
+
+    # 2. Code block: overlap must start on a line boundary when one falls in [tok_start, prev_end).
+    code_lines = [
+        "def alpha(a, b, c): return a",
+        "def beta(x, y, z): return x",
+        "def gamma(p): return p",
+        "def delta(m, n, k): return m",
+    ]
+    code_text = "\n".join(code_lines)
+    code_block = Block(
+        kind="code",
+        text=code_text,
+        heading_path=(),
+        order=0,
+        locator=Locator(page=2),
+        split_boundaries=_line_boundaries(code_text),
+    )
+    code_passages = list(chunker.chunks(Page(ordinal=1, physical_page=2, blocks=(code_block,))))
+    assert len(code_passages) >= 2
+    assert code_passages[1].text.startswith("def gamma(")
+    assert _reconstruct_block_coverage(code_block, code_passages) == code_text
+
+    # 3. Table block: overlap must start on a row boundary when one falls in [tok_start, prev_end).
+    header = "ColA\tColB"
+    row1 = "r1a r1b r1c r1d\tr1e r1f"
+    row2 = "r2a r2b r2c r2d\tr2e r2f"
+    row3 = "r3a r3b r3c\tr3d r3e"
+    row4 = "r4a r4b r4c r4d\tr4e r4f"
+    table_text = f"{header}\n{row1}\n{row2}\n{row3}\n{row4}"
+    table_bounds: list[SplitBoundary] = []
+    pos = 0
+    for idx, (kind, row_str) in enumerate(
+        [("header_row", header), ("row", row1), ("row", row2), ("row", row3), ("row", row4)]
+    ):
+        if idx > 0:
+            pos += 1
+        r_start = pos
+        c1, c2 = row_str.split("\t")
+        table_bounds.append(SplitBoundary(kind="cell", start=pos, end=pos + len(c1)))
+        pos += len(c1) + 1
+        table_bounds.append(SplitBoundary(kind="cell", start=pos, end=pos + len(c2)))
+        pos += len(c2)
+        table_bounds.append(SplitBoundary(kind=kind, start=r_start, end=pos))
+    table_block = Block(
+        kind="table",
+        text=table_text,
+        heading_path=(),
+        order=0,
+        locator=Locator(page=3),
+        split_boundaries=tuple(table_bounds),
+    )
+    table_passages = list(
+        StructuralChunker(tokenizer, size=22, overlap=8).chunks(
+            Page(ordinal=2, physical_page=3, blocks=(table_block,))
+        )
+    )
+    assert len(table_passages) >= 2
+    assert table_passages[1].text.startswith("r3a ")
+    assert header in table_passages[1].ranking_text
+    assert _reconstruct_block_coverage(table_block, table_passages) == table_text
+
+    # 4. Fallback: a single oversized unit with no internal unit boundaries still overlaps at tok_start.
+    single_sentence = " ".join(f"w{i}" for i in range(30)) + "."
+    single_block = Block(
+        kind="paragraph",
+        text=single_sentence,
+        heading_path=(),
+        order=0,
+        locator=Locator(page=4),
+        split_boundaries=_sentence_boundaries(single_sentence),
+    )
+    single_passages = list(
+        StructuralChunker(tokenizer, size=18, overlap=4).chunks(
+            Page(ordinal=3, physical_page=4, blocks=(single_block,))
+        )
+    )
+    assert len(single_passages) >= 2
+    assert single_passages[1].source_spans[0].start < single_passages[0].source_spans[0].end
+    assert _reconstruct_block_coverage(single_block, single_passages) == single_sentence

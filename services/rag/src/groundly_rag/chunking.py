@@ -537,27 +537,32 @@ class StructuralChunker:
         if len(offsets) <= 1:
             return prev_end
 
-        # Build candidate overlap start positions from most overlap to zero overlap.
-        candidates: list[int] = []
+        # Prefer unit boundaries in [min_unit_start, prev_end) first, then tok_start and
+        # smaller-overlap token positions as fallback.
+        tok_start: int | None = None
         if len(offsets) > self._overlap:
-            tok_start = prev_start + offsets[-self._overlap][0]
-            tok_start = _extend_past_combining(text, tok_start, prev_end)
-            if prev_start < tok_start < prev_end:
-                candidates.append(tok_start)
+            candidate = _extend_past_combining(
+                text, prev_start + offsets[-self._overlap][0], prev_end
+            )
+            if candidate >= prev_end:
+                min_unit_start = prev_end
+            else:
+                min_unit_start = max(candidate, prev_start + 1)
+                if prev_start < candidate < prev_end:
+                    tok_start = candidate
+        else:
+            min_unit_start = prev_start + 1
 
-        # Prefer unit boundaries inside (prev_start, prev_end) that are at or after tok_start.
-        min_unit_start = candidates[0] if candidates else prev_start + 1
-        for u_start, _ in units:
-            if min_unit_start <= u_start < prev_end:
-                candidates.append(u_start)
-
-        # Deduplicate while preserving earliest-first preference, then fall back to stepping forward.
         seen: set[int] = set()
         ordered: list[int] = []
-        for pos in sorted(candidates):
+        for pos in sorted(u_start for u_start, _ in units if min_unit_start <= u_start < prev_end):
             if pos not in seen:
                 seen.add(pos)
                 ordered.append(pos)
+
+        if tok_start is not None and tok_start not in seen:
+            seen.add(tok_start)
+            ordered.append(tok_start)
 
         # Also add progressively smaller token overlaps if needed.
         step = max(1, self._overlap // 2)

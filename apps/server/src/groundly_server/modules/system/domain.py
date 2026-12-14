@@ -12,3 +12,8 @@ class WorkerState:
     state: Literal["stopped", "starting", "running"]
     pid: int | None
     cause: str | None
+
+
+class InvalidCacheClearTarget(ValueError):
+    def __init__(self) -> None:
+        super().__init__("pass either subject or all_subjects=True, never both")
