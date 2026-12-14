@@ -205,6 +205,12 @@ def snapshot(file: RagFile, work: Path) -> Iterator[Path]:
                     raise StagingWriteError(
                         exc.errno or errno.EIO, exc.strerror, str(dest)
                     ) from exc
+            try:
+                dst_fh.flush()
+            except OSError as exc:
+                raise StagingWriteError(
+                    exc.errno or errno.EIO, exc.strerror, str(dest)
+                ) from exc
 
         if digest.hexdigest() != file.sha256:
             raise SnapshotMismatch("the file changed after the scan — index the subject again")

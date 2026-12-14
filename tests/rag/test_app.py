@@ -1217,3 +1217,110 @@ async def test_staging_cleanup(tmp_path):
     assert (outside / "keep.txt").read_text() == "keep"
 
     assert original.read_bytes() == before
+
+
+async def test_staging_flush_failure_and_extractor_oserror(tmp_path, monkeypatch):
+    import errno
+    import os
+
+    from groundly_contracts.rag import RagFile
+    from groundly_rag.staging import StagingWriteError, snapshot, workspace
+
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    original = corpus / "small.md"
+    original.write_bytes(b"small")
+    rag_file = RagFile(source="lec", path=str(original), relative_path="small.md", sha256=_sha(original))
+
+    # Flush-time ENOSPC on a small file raises StagingWriteError (never plain OSError).
+    real_fdopen = os.fdopen
+
+    class _FailingFlushWriter:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def write(self, data):
+            return self._inner.write(data)
+
+        def flush(self):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        def __enter__(self):
+            self._inner.__enter__()
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return self._inner.__exit__(exc_type, exc, tb)
+
+    def fdopen_with_failing_flush(fd, mode="r", *args, **kwargs):
+        fh = real_fdopen(fd, mode, *args, **kwargs)
+        if mode == "wb":
+            return _FailingFlushWriter(fh)
+        return fh
+
+    monkeypatch.setattr(os, "fdopen", fdopen_with_failing_flush)
+    staging_root = tmp_path / "staging"
+    with workspace(staging_root) as work:
+        with pytest.raises(StagingWriteError), snapshot(rag_file, work):
+            pass
+        assert list(work.glob("f-*")) == []
+
+    # Through /index, flush failure reports "cannot stage the file", not "cannot read the file".
+    app = create_app(
+        token="t",
+        home=tmp_path / "home",
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=STUB,
+    )
+    async with _client(app) as c:
+        [out] = _outcomes(
+            await c.post(
+                "/index",
+                json=_body(
+                    "s", [{"source": "lec", "path": str(original), "relative_path": "small.md"}]
+                ),
+            )
+        )
+    assert out["status"] == "failed" and "cannot stage the file" in out["error"]
+    monkeypatch.undo()
+
+    # An OSError from SubprocessExtractor.__exit__ must not re-emit failed outcomes or drop chunks.
+    class _FailingExitExtractor:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def extract(self, _path):
+            from groundly_rag.extraction.extract import ChunkData, Extraction
+
+            return Extraction(
+                pages=1,
+                chunks=[ChunkData(text="small", heading_path=None, page=1, token_count=1)],
+            )
+
+        def __exit__(self, *_args):
+            raise OSError(errno.EIO, "worker close failed")
+
+    monkeypatch.setattr(rag_app, "SubprocessExtractor", _FailingExitExtractor)
+    app2 = create_app(
+        token="t",
+        home=tmp_path / "home2",
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=STUB,
+    )
+    async with _client(app2) as c:
+        resp = await c.post(
+            "/index",
+            json=_body(
+                "s", [{"source": "lec", "path": str(original), "relative_path": "small.md"}]
+            ),
+        )
+        events = _lines(resp)
+        assert len(events) == 1
+        assert events[0]["status"] == "indexed"
+        indexed = (await c.post("/indexed", json={"subject": "s"})).json()["files"]
+        assert len(indexed) == 1

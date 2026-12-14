@@ -223,33 +223,33 @@ def create_app(
         `stop` is checked before each file, so a cancel never interrupts a file mid-commit."""
         try:
             cancelled = False
-            try:
-                with (
-                    staging.workspace(home / "staging") as work,
-                    SubprocessExtractor(argv=extractor_argv, docling=docling) as extractor,
-                ):
-                    for ordinal, f in enumerate(req.files, 1):
+            with contextlib.ExitStack() as stack:
+                try:
+                    work = stack.enter_context(staging.workspace(home / "staging"))
+                except OSError as exc:
+                    for f in req.files:
                         if stop.is_set():
                             cancelled = True
                             break
-                        emit(_index_one(f, extractor, store, work, ordinal))
-            except OSError as exc:
-                for f in req.files:
-                    if stop.is_set():
-                        cancelled = True
-                        break
-                    reason = formats.skip_reason(Path(f.path))
-                    if reason is not None:
-                        emit(_outcome(store, f, "skipped", error=reason))
-                    else:
-                        emit(
-                            _outcome(
-                                store,
-                                f,
-                                "failed",
-                                error=f"cannot stage the file — {exc.strerror}",
+                        reason = formats.skip_reason(Path(f.path))
+                        if reason is not None:
+                            emit(_outcome(store, f, "skipped", error=reason))
+                        else:
+                            emit(
+                                _outcome(
+                                    store,
+                                    f,
+                                    "failed",
+                                    error=f"cannot stage the file — {exc.strerror}",
+                                )
                             )
-                        )
+                else:
+                    with SubprocessExtractor(argv=extractor_argv, docling=docling) as extractor:
+                        for ordinal, f in enumerate(req.files, 1):
+                            if stop.is_set():
+                                cancelled = True
+                                break
+                            emit(_index_one(f, extractor, store, work, ordinal))
             emit(RagIndexDone(done=True, cancelled=cancelled))
         finally:
             # The store is closed before the subject is released, so a drop never deletes an
