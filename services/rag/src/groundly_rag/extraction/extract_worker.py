@@ -30,6 +30,7 @@ from groundly_rag.extraction.formats import (
     IMAGE_SUFFIXES,
     NOTEBOOK_SUFFIXES,
 )
+from groundly_rag.lifeline import parent_requests
 from groundly_rag.pins import DEFAULT_READER, validate_ocr_lang
 
 if TYPE_CHECKING:
@@ -819,7 +820,7 @@ Handler = Callable[[Path, Path, str | None, Callable[[int], None]], None]
 
 
 def serve(
-    stdin: TextIO,
+    stdin: Iterable[str],
     stdout: TextIO,
     handle: Handler = _handle,
     *,
@@ -895,7 +896,7 @@ def serve_stdio(
     reply = os.fdopen(os.dup(1), "w")
     os.dup2(2, 1)
     sys.stdout = sys.stderr
-    serve(sys.stdin, reply, handle, readers=readers)
+    serve(parent_requests(sys.stdin), reply, handle, readers=readers)
 
 
 def main() -> None:

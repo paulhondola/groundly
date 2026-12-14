@@ -15,6 +15,7 @@ import httpx
 
 from groundly_rag.lifeline import exit_at_eof
 from groundly_rag.models.catalog import ModelFile, ModelSpec, catalog
+from groundly_rag.models.paths import check_model, check_tree, is_link
 
 _CHUNK_BYTES = 1024 * 1024
 _CONTENT_RANGE_RE = re.compile(r"^bytes\s+(\d+)-(\d+)/(\d+|\*)$")
@@ -59,12 +60,12 @@ def _hash_file(path: Path):
     return digest
 
 
-def _prepare_staging(spec: ModelSpec, source: Path) -> tuple[set[str], int]:
+def _prepare_staging(spec: ModelSpec, root: Path) -> tuple[set[str], int]:
     """Prune corrupt full/oversize staged files and return (already_verified, bytes_needed)."""
     verified: set[str] = set()
     needed = spec.scratch
     for f in spec.files:
-        dest = source / f.dest
+        dest = _checked_staging(root, spec) / "source" / f.dest
         if not dest.is_file():
             needed += f.size
             continue
@@ -76,6 +77,7 @@ def _prepare_staging(spec: ModelSpec, source: Path) -> tuple[set[str], int]:
             if _hash_file(dest).hexdigest() == f.sha256:
                 verified.add(f.dest)
             else:
+                _checked_staging(root, spec)
                 dest.unlink()
                 needed += f.size
         else:
@@ -91,8 +93,10 @@ def _parse_content_range_start(header: str) -> int | None:
 
 
 def _download_file(
-    client: httpx.Client, endpoint: str, host: str, f: ModelFile, dest: Path
+    client: httpx.Client, endpoint: str, host: str, f: ModelFile, root: Path, spec: ModelSpec
 ) -> None:
+    staging = _checked_staging(root, spec)
+    dest = staging / "source" / f.dest
     label = Path(f.path).name
     existing_size = dest.stat().st_size if dest.is_file() else 0
     if 0 < existing_size < f.size:
@@ -142,11 +146,12 @@ def _download_file(
                 else None
             )
 
+            # The server may have taken a long time to answer.
+            _checked_staging(root, spec)
             dest.parent.mkdir(parents=True, exist_ok=True)
             mode = "ab" if resume else "wb"
             base_offset = offset if resume else 0
             body_read = 0
-            oversize = False
             with dest.open(mode) as fp:
                 for chunk in resp.iter_bytes():
                     if not chunk:
@@ -155,14 +160,13 @@ def _download_file(
                     digest.update(chunk)
                     body_read += len(chunk)
                     if base_offset + body_read > f.size:
-                        oversize = True
                         break
 
-            if oversize:
-                dest.unlink(missing_ok=True)
-                raise FetchFailed(f"{label} failed its check — try again")
-
-            if expected_body is not None and body_read < expected_body:
+            if (
+                base_offset + body_read <= f.size
+                and expected_body is not None
+                and body_read < expected_body
+            ):
                 raise FetchFailed(f"no network — cannot reach {host}")
     except httpx.HTTPError as exc:
         raise FetchFailed(f"no network — cannot reach {host}") from exc
@@ -172,34 +176,49 @@ def _download_file(
         reason = exc.strerror or type(exc).__name__
         raise FetchFailed(f"filesystem error writing {label} — {reason}") from exc
 
+    _checked_staging(root, spec)
     if not dest.is_file() or dest.stat().st_size != f.size or digest.hexdigest() != f.sha256:
         dest.unlink(missing_ok=True)
         raise FetchFailed(f"{label} failed its check — try again")
 
 
+_REVISION = re.compile(r"[a-f0-9]{12}(?:-[a-f0-9]{12})*(?:-mlx|-torch)?")
+
+
 def _cleanup_other_entries(model_dir: Path, final: Path) -> None:
+    """Only retire published revisions and their matching staging directories."""
     for entry in model_dir.iterdir():
-        if entry == final:
+        name = entry.name
+        if name.startswith(".") and name.endswith(".staging"):
+            name = name[1 : -len(".staging")]
+        if entry == final or not _REVISION.fullmatch(name) or is_link(entry):
             continue
-        if entry.is_dir() and not entry.is_symlink():
+        if entry.is_dir():
             shutil.rmtree(entry, ignore_errors=True)
-        else:
-            entry.unlink(missing_ok=True)
+
+
+def _checked_staging(root: Path, spec: ModelSpec) -> Path:
+    staging = staging_dir(root, spec)
+    try:
+        check_model(root, spec.name, spec.folder)
+        check_tree(staging)
+    except OSError as exc:
+        raise FetchFailed(str(exc)) from exc
+    return staging
 
 
 def fetch(spec: ModelSpec, root: Path, endpoint: str = "https://huggingface.co") -> Path:
     """Download, verify, finalize, and atomically install `spec` under `root / spec.name`."""
     model_dir = root / spec.name
     final = model_dir / spec.folder
+    staging = _checked_staging(root, spec)
     if final.is_dir():
         return final
-
-    staging = staging_dir(root, spec)
     source = staging / "source"
     out = staging / "out"
 
     shutil.rmtree(out, ignore_errors=True)
-    verified, needed = _prepare_staging(spec, source)
+    verified, needed = _prepare_staging(spec, root)
     free = shutil.disk_usage(_existing_ancestor(model_dir)).free
     if free < needed:
         raise FetchFailed(
@@ -217,23 +236,24 @@ def fetch(spec: ModelSpec, root: Path, endpoint: str = "https://huggingface.co")
         for f in spec.files:
             if f.dest in verified:
                 continue
-            _download_file(client, endpoint, host, f, source / f.dest)
+            _download_file(client, endpoint, host, f, root, spec)
 
-    shutil.rmtree(out, ignore_errors=True)
-    out.mkdir(parents=True, exist_ok=True)
+    _checked_staging(root, spec)
+    out.mkdir(parents=True)
     try:
         spec.finish(source, out)
     except Exception as exc:
+        _checked_staging(root, spec)
         shutil.rmtree(out, ignore_errors=True)
         raise FetchFailed(f"conversion failed — {type(exc).__name__}") from exc
 
-    final.parent.mkdir(parents=True, exist_ok=True)
+    _checked_staging(root, spec)
     try:
         os.replace(out, final)
     except OSError as exc:
-        if not final.is_dir():
-            raise FetchFailed(f"could not install {spec.name} — {type(exc).__name__}") from exc
+        raise FetchFailed(f"could not install {spec.name} — {type(exc).__name__}") from exc
 
+    _checked_staging(root, spec)
     _cleanup_other_entries(model_dir, final)
     return final
 

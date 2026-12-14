@@ -13,6 +13,7 @@ import psutil
 import pytest
 from groundly_contracts.rag import WorkerHealth
 from groundly_server.infra import supervisor as supervisor_mod
+from groundly_server.infra.rag import RAG_PROTOCOL
 from groundly_server.infra.supervisor import Supervisor
 from groundly_server.infra.workers import (
     RagCrashed,
@@ -69,6 +70,7 @@ async def make(tmp_path: Path):
 
     def _make(**kw: object) -> Supervisor:
         defaults: dict[str, object] = {
+            "protocol": RAG_PROTOCOL,
             "argv": [sys.executable, str(STUB_PATH)],
             "env": {},
             "log_path": tmp_path / "rag.log",
@@ -637,3 +639,22 @@ async def test_concurrent_use_reports_crash_cause_when_client_retired_during_sta
     crashed.set()
     with pytest.raises(RagCrashed, match="exit code 7"):
         await t2
+
+
+async def test_service_supplies_start_and_runtime_health_and_failures(make):
+    from dataclasses import replace
+
+    probes = []
+
+    def parse(data: bytes) -> WorkerHealth:
+        probes.append(data)
+        return WorkerHealth(working=["custom work"], loaded=[])
+
+    protocol = replace(RAG_PROTOCOL, parse_health=parse, busy=lambda work: RuntimeError(work[0]))
+    sup = make(protocol=protocol)
+    async with sup.use("work"):
+        assert len(probes) == 1
+    assert (await sup.health()).working == ["custom work"]
+    with pytest.raises(RuntimeError, match="^custom work$"):
+        await sup.unload()
+    assert len(probes) == 3

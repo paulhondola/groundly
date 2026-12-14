@@ -3,6 +3,7 @@ anything uses it."""
 
 import asyncio
 import logging
+import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from typing import Protocol, TypeVar
@@ -30,9 +31,18 @@ from groundly_contracts.rag import (
 from groundly_telemetry import inject_headers
 from pydantic import BaseModel, ValidationError
 
-from groundly_server.infra.workers import IndexNotBuilt, RagFailed, WorkerBusy
+from groundly_server.infra.supervisor import Supervisor, WorkerProtocol
+from groundly_server.infra.workers import (
+    IndexNotBuilt,
+    RagCrashed,
+    RagFailed,
+    RagStartFailed,
+    RagUnavailable,
+    WorkerBusy,
+)
 from groundly_server.modules.subjects import SubjectBeingIndexed
 from groundly_server.modules.system import WorkerState
+from groundly_server.settings import Settings
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +51,34 @@ _Reply = TypeVar("_Reply", bound=BaseModel)
 
 # First search may download, convert, and load bge-reranker-v2-m3 or bge-m3.
 SEARCH_TIMEOUT = 600
+
+
+RAG_PROTOCOL = WorkerProtocol[WorkerHealth](
+    name="rag",
+    token_env="GROUNDLY_RAG_TOKEN",
+    parse_health=WorkerHealth.model_validate_json,
+    unavailable=RagUnavailable,
+    crashed=RagCrashed,
+    start_failed=RagStartFailed,
+    busy=WorkerBusy,
+)
+
+
+def rag_supervisor(settings: Settings) -> Supervisor[WorkerHealth]:
+    """Supervisor configured to run the RAG child process for `settings`."""
+    return Supervisor(
+        protocol=RAG_PROTOCOL,
+        argv=[sys.executable, "-m", "groundly_rag"],
+        env={
+            "GROUNDLY_HOME": str(settings.home),
+            "GROUNDLY_RAG_EMBEDDER_IDLE": str(settings.embedder_idle_seconds),
+            "GROUNDLY_RAG_RERANKER_IDLE": str(settings.reranker_idle_seconds),
+            "HF_HUB_OFFLINE": "1",
+            "HF_HUB_DISABLE_TELEMETRY": "1",
+        },
+        log_path=settings.home / "logs" / "rag.log",
+        idle_seconds=settings.rag_idle_seconds,
+    )
 
 
 class RagWorker(Protocol):

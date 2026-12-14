@@ -163,15 +163,15 @@ def test_subprocess_extractor_sets_offline_docling_env(tmp_path):
     }
 
 
-def test_bge_m3_tokenizer_reads_from_groundly_docling_without_hub(tmp_path, monkeypatch):
+def test_bge_m3_tokenizer_reads_from_groundly_docling_without_hub(
+    tmp_path, monkeypatch, docling_models
+):
     import builtins
     import shutil
 
     from groundly_rag.extraction import extract_worker
-    from groundly_rag.models.store import default_store
 
-    store = default_store(Path.home() / ".groundly")
-    docling_dir = store.path("docling")
+    docling_dir = docling_models
     copy_dir = tmp_path / "docling"
     copy_dir.mkdir()
     shutil.copy2(docling_dir / "tokenizer.json", copy_dir / "tokenizer.json")

@@ -11,6 +11,7 @@ import pytest
 from groundly_contracts.rag import WorkerHealth
 from groundly_contracts.runtime import VERSION
 from groundly_server.app import build_app
+from groundly_server.infra.rag import RAG_PROTOCOL
 from groundly_server.infra.supervisor import Supervisor
 from groundly_server.infra.workers import WorkerBusy
 from groundly_server.modules.system import GetStatus, UnloadModels, WorkerState
@@ -256,6 +257,7 @@ async def test_the_idle_timer_stops_rag_through_the_mediator(tmp_path: Path) -> 
     setup_tracing("groundly-server", db)
     timer = _FakeTimer()
     sup = Supervisor(
+        protocol=RAG_PROTOCOL,
         argv=[sys.executable, str(STUB_PATH)],
         env={},
         log_path=tmp_path / "rag.log",

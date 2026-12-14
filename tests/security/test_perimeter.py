@@ -7,6 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 from groundly_server.app import build_app
+from groundly_server.infra.rag import RAG_PROTOCOL
 from groundly_server.infra.supervisor import Supervisor
 from groundly_server.settings import Settings
 
@@ -47,6 +48,7 @@ async def test_a_cross_site_api_get_is_refused(core, site):
 async def test_a_cross_site_api_get_never_starts_rag(tmp_path):
     stub = Path(__file__).parents[1] / "server" / "stub_service.py"
     sup = Supervisor(
+        protocol=RAG_PROTOCOL,
         argv=[sys.executable, str(stub)],
         env={},
         log_path=tmp_path / "rag.log",

@@ -6,25 +6,17 @@ import os
 import secrets
 import signal
 import subprocess
-import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Generic, Protocol, TypeVar
 
 import httpx
 import psutil
-from groundly_contracts.rag import WorkerHealth
 from groundly_telemetry import inject_headers, traced
-from pydantic import ValidationError
 
-from groundly_server.infra.workers import (
-    RagCrashed,
-    RagStartFailed,
-    RagUnavailable,
-    WorkerBusy,
-)
 from groundly_server.modules.system import WorkerState
-from groundly_server.settings import Settings
 
 log = logging.getLogger(__name__)
 
@@ -49,20 +41,24 @@ def worker_client(port: int, token: str) -> httpx.AsyncClient:
     )
 
 
-def rag_supervisor(settings: Settings) -> "Supervisor":
-    """Supervisor configured to run the RAG child process for `settings`."""
-    return Supervisor(
-        argv=[sys.executable, "-m", "groundly_rag"],
-        env={
-            "GROUNDLY_HOME": str(settings.home),
-            "GROUNDLY_RAG_EMBEDDER_IDLE": str(settings.embedder_idle_seconds),
-            "GROUNDLY_RAG_RERANKER_IDLE": str(settings.reranker_idle_seconds),
-            "HF_HUB_OFFLINE": "1",
-            "HF_HUB_DISABLE_TELEMETRY": "1",
-        },
-        log_path=settings.home / "logs" / "rag.log",
-        idle_seconds=settings.rag_idle_seconds,
-    )
+class Health(Protocol):
+    working: list[str]
+
+
+_Health = TypeVar("_Health", bound=Health)
+
+
+@dataclass(frozen=True)
+class WorkerProtocol(Generic[_Health]):
+    """The service supplies its health decoder, token key and public failure vocabulary."""
+
+    name: str
+    token_env: str
+    parse_health: Callable[[bytes], _Health]
+    unavailable: type[RuntimeError]
+    crashed: Callable[[str], RuntimeError]
+    start_failed: Callable[[str, Path], RuntimeError]
+    busy: Callable[[list[str]], RuntimeError]
 
 
 def _exit_cause(returncode: int) -> str:
@@ -191,13 +187,14 @@ class _StartFailure(Exception):
         self.cause = cause
 
 
-class Supervisor:
+class Supervisor(Generic[_Health]):
     """Manages one private worker child process: lazy shared start, idle stop, unload, and
     crash translation."""
 
     def __init__(
         self,
         *,
+        protocol: WorkerProtocol[_Health],
         argv: list[str],
         env: dict[str, str],
         log_path: Path,
@@ -205,6 +202,7 @@ class Supervisor:
         start_timeout: float = 60,
         call_later: Callable[[float, Callable[[], None]], asyncio.TimerHandle] | None = None,
     ) -> None:
+        self._protocol = protocol
         self._argv = list(argv)
         self._env = dict(env)
         self._log_path = log_path
@@ -254,7 +252,7 @@ class Supervisor:
         failures against the process this call used."""
         async with self._lock:
             if self._closed:
-                raise RagUnavailable("Groundly is stopping")
+                raise self._protocol.unavailable("Groundly is stopping")
             await self._reap_dead_locked()
             use_id = self._next_use_id
             self._next_use_id += 1
@@ -282,11 +280,11 @@ class Supervisor:
                 proc, client = await _await_start(start_task)
             assert proc is not None and client is not None
             if self._closed:
-                raise RagUnavailable("Groundly is stopping")
+                raise self._protocol.unavailable("Groundly is stopping")
             if client is not self._client:
                 if self._cause is not None:
-                    raise RagCrashed(self._cause)
-                raise RagUnavailable()
+                    raise self._protocol.crashed(self._cause)
+                raise self._protocol.unavailable()
             tracked_client = client
             self._client_users[tracked_client] = self._client_users.get(tracked_client, 0) + 1
             try:
@@ -314,7 +312,7 @@ class Supervisor:
                 else:
                     self._client_users[tracked_client] = remaining
 
-    async def health(self) -> WorkerHealth | None:
+    async def health(self) -> _Health | None:
         """Probe /health with a 0.5 s limit without starting the worker or counting as a use."""
         if self._start_task is not None and not self._start_task.done():
             return None
@@ -349,14 +347,14 @@ class Supervisor:
             return True
 
     async def unload(self) -> bool:
-        """Stop the worker immediately if idle; raise WorkerBusy or RagUnavailable otherwise."""
+        """Stop immediately if idle, refusing a busy or unresponsive worker."""
         while True:
             start_task: _StartTask | None = None
             async with self._lock:
                 if self._closed:
                     return False
                 if self._uses:
-                    raise WorkerBusy(list(dict.fromkeys(self._uses.values())))
+                    raise self._protocol.busy(list(dict.fromkeys(self._uses.values())))
                 if self._start_task is not None and not self._start_task.done():
                     start_task = self._start_task
                 else:
@@ -369,9 +367,9 @@ class Supervisor:
                         await self._reap_dead_locked()
                         return False
                     if health is None:
-                        raise RagUnavailable()
+                        raise self._protocol.unavailable()
                     if health.working:
-                        raise WorkerBusy(health.working)
+                        raise self._protocol.busy(health.working)
                     self._cancel_timer()
                     await self._stop_locked("unloaded")
                     return True
@@ -449,7 +447,7 @@ class Supervisor:
         except Exception:
             log.exception("idle stop failed")
 
-    async def _probe_health(self, client: httpx.AsyncClient) -> WorkerHealth | None:
+    async def _probe_health(self, client: httpx.AsyncClient) -> _Health | None:
         try:
             response = await client.get(
                 "/health",
@@ -461,8 +459,8 @@ class Supervisor:
         if response.status_code != 200:
             return None
         try:
-            return WorkerHealth.model_validate_json(response.content)
-        except ValidationError:
+            return self._protocol.parse_health(response.content)
+        except ValueError:
             return None
 
     async def _retire_client_locked(self) -> None:
@@ -487,7 +485,7 @@ class Supervisor:
         self._cause = cause
         await self._retire_client_locked()
         if proc is not None:
-            with traced("rag stop"):
+            with traced(f"{self._protocol.name} stop"):
                 try:
                     await _terminate_tree(proc, _STOP_TIMEOUT)
                 finally:
@@ -496,7 +494,7 @@ class Supervisor:
                     else:
                         _close_stdin(proc)
 
-    async def _translate_transport_error(self, proc: subprocess.Popen[bytes]) -> RagUnavailable:
+    async def _translate_transport_error(self, proc: subprocess.Popen[bytes]) -> RuntimeError:
         rc = proc.poll()
         if rc is None:
             try:
@@ -504,7 +502,7 @@ class Supervisor:
             except subprocess.TimeoutExpired:
                 rc = None
         if rc is None:
-            return RagUnavailable()
+            return self._protocol.unavailable()
 
         cause = _exit_cause(rc)
         async with self._lock:
@@ -514,16 +512,16 @@ class Supervisor:
                 _close_stdin(proc)
             if self._proc is None:
                 await self._retire_client_locked()
-        return RagCrashed(cause)
+        return self._protocol.crashed(cause)
 
     async def _start_process(self) -> _StartResult:
-        with traced("rag start"):
+        with traced(f"{self._protocol.name} start"):
             return await self._start_process_traced()
 
     async def _start_process_traced(self) -> _StartResult:
         current_task = asyncio.current_task()
         token = secrets.token_urlsafe(32)
-        spawn_env = {**os.environ, **self._env, "GROUNDLY_RAG_TOKEN": token}
+        spawn_env = {**os.environ, **self._env, self._protocol.token_env: token}
 
         try:
             self._log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -543,7 +541,7 @@ class Supervisor:
                     self._proc = None
                     self._start_task = None
                     self._cause = cause
-            raise RagStartFailed(cause, self._log_path) from exc
+            raise self._protocol.start_failed(cause, self._log_path) from exc
 
         # Stored before any await so shutdown() can kill the child and descendants mid-start.
         self._proc = proc
@@ -603,8 +601,8 @@ class Supervisor:
                     raise _StartFailure("rejected worker token")
                 if response.status_code == 200:
                     try:
-                        WorkerHealth.model_validate_json(response.content)
-                    except ValidationError as exc:
+                        self._protocol.parse_health(response.content)
+                    except ValueError as exc:
                         raise _StartFailure("invalid /health reply") from exc
                     break
                 await asyncio.sleep(min(0.05, max(0.0, deadline - loop.time())))
@@ -626,7 +624,7 @@ class Supervisor:
                     self._proc = None
                     self._start_task = None
                     self._cause = fail.cause
-            raise RagStartFailed(fail.cause, self._log_path) from fail
+            raise self._protocol.start_failed(fail.cause, self._log_path) from fail
 
         except BaseException:
             await _cleanup_failed_start(proc, client, read_task, terminate=not self._closed)

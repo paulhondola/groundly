@@ -12,6 +12,7 @@ import threading
 from collections.abc import Iterable
 from concurrent.futures import FIRST_EXCEPTION, Future, wait
 from pathlib import Path
+from uuid import uuid4
 
 from groundly_contracts.api import ModelInfo, ModelList
 from groundly_telemetry import traced
@@ -19,6 +20,7 @@ from groundly_telemetry import traced
 from groundly_rag.embedding.mlx_xlmr import mlx_available
 from groundly_rag.models.catalog import ModelSpec, catalog
 from groundly_rag.models.fetch import staging_dir
+from groundly_rag.models.paths import check_directory, check_model, is_link
 
 _FETCH_ENV_KEYS: tuple[str, ...] = (
     "PATH",
@@ -55,9 +57,13 @@ class ModelFetchError(RuntimeError):
 class ModelMissing(RuntimeError):
     """A required model folder is not installed under Groundly's model root."""
 
-    def __init__(self, name: str) -> None:
+    def __init__(self, name: str, reason: str | None = None) -> None:
         self.name = name
-        super().__init__(f"{name} is not installed — run `groundly models install`")
+        super().__init__(
+            f"{name}: {reason}"
+            if reason
+            else f"{name} is not installed — run `groundly models install`"
+        )
 
 
 def _fetch_env() -> dict[str, str]:
@@ -65,16 +71,13 @@ def _fetch_env() -> dict[str, str]:
     return {k: v for k in _FETCH_ENV_KEYS if (v := os.environ.get(k)) is not None}
 
 
-def _is_link(path: Path) -> bool:
-    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
-
-
 def _tree_bytes(root: Path) -> int:
-    if not root.is_dir() or _is_link(root):
+    if is_link(root) or not root.is_dir():
         return 0
     total = 0
-    for dirpath, _dirnames, filenames in os.walk(root, followlinks=False):
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         here = Path(dirpath)
+        dirnames[:] = [name for name in dirnames if not is_link(here / name)]
         for name in filenames:
             with contextlib.suppress(OSError):
                 st = (here / name).lstat()
@@ -130,6 +133,10 @@ class ModelStore:
     def path(self, name: str) -> Path:
         """Return the installed folder for `name`, or raise ModelMissing."""
         folder = self._folder(name)
+        try:
+            check_model(self._root, name, folder.name)
+        except OSError as exc:
+            raise ModelMissing(name, str(exc)) from exc
         if not folder.is_dir():
             raise ModelMissing(name)
         return folder
@@ -145,8 +152,11 @@ class ModelStore:
             fetching = set(self._in_flight)
         models: list[ModelInfo] = []
         for spec in self._specs.values():
-            final = self._folder(spec.name)
-            if final.is_dir():
+            try:
+                final = self.path(spec.name)
+            except ModelMissing:
+                final = None
+            if final is not None:
                 models.append(
                     ModelInfo(
                         name=spec.name,
@@ -183,20 +193,18 @@ class ModelStore:
 
     def uninstall(self) -> int:
         """Delete everything under `models/` and return bytes freed; refuses a symlinked root."""
-        if _is_link(self._root):
-            raise OSError(
-                f"{self._root} is a symlink — Groundly deletes only its own folders; "
-                "remove the link by hand"
-            )
         with self._lock:
+            check_directory(self._root)
             if not self._root.exists():
                 return 0
             if not self._root.is_dir():
                 raise OSError(f"{self._root} is not a directory")
             freed = _tree_bytes(self._root)
             for entry in list(self._root.iterdir()):
-                if entry.is_dir() and not _is_link(entry):
-                    shutil.rmtree(entry)
+                if not is_link(entry) and entry.is_dir():
+                    # A published revision must disappear before its first file does.
+                    retired = entry.rename(self._root / f".removing-{uuid4().hex}")
+                    shutil.rmtree(retired)
                 else:
                     entry.unlink()
             return freed
@@ -214,7 +222,12 @@ class ModelStore:
                 if existing is not None:
                     futures.append(existing)
                     continue
-                if self._folder(name).is_dir():
+                folder = self._folder(name)
+                try:
+                    check_model(self._root, name, folder.name)
+                except OSError as exc:
+                    raise ModelFetchError(name, str(exc)) from exc
+                if folder.is_dir():
                     continue
                 fut: Future[Path] = Future()
                 self._in_flight[name] = fut
@@ -294,7 +307,7 @@ class ModelStore:
 
 
 def default_store(home: Path) -> ModelStore:
-    """Build the ModelStore for `home` (or `GROUNDLY_MODELS_DIR`), selecting MLX or torch once."""
+    """Build the ModelStore for `home`, selecting MLX or torch once."""
     use_mlx = mlx_available()
     specs = catalog(mlx=use_mlx)
     stub = os.environ.get("GROUNDLY_RAG_FETCHER")
@@ -309,6 +322,4 @@ def default_store(home: Path) -> ModelStore:
             "mlx" if use_mlx else "torch",
         ]
     )
-    models_dir = os.environ.get("GROUNDLY_MODELS_DIR")
-    root = Path(models_dir) if models_dir else home / "models"
-    return ModelStore(root=root, specs=specs, fetcher=fetcher)
+    return ModelStore(root=home / "models", specs=specs, fetcher=fetcher)

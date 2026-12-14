@@ -47,3 +47,31 @@ def test_exit_at_eof_grace_zero_kills_process_and_descendants():
 
 def test_exit_at_eof_after_grace_kills_process_and_descendants():
     _run_lifeline(0.3, ignore_term=True)
+
+
+def test_extractor_observes_parent_eof_while_processing_a_request():
+    code = textwrap.dedent(
+        """
+        import time
+        from groundly_rag.extraction.extract_worker import serve_stdio
+
+        def busy(path, output, lang, on_page):
+            on_page(1)
+            time.sleep(60)
+
+        serve_stdio(busy)
+        """
+    )
+    with subprocess.Popen(
+        [sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    ) as proc:
+        try:
+            assert proc.stdin and proc.stdout
+            proc.stdin.write('{"in":"example.txt","out":"result","ocr_lang":null}\n')
+            proc.stdin.flush()
+            assert '"page": 1' in proc.stdout.readline()
+            proc.stdin.close()
+            proc.wait(timeout=5)
+        finally:
+            if proc.poll() is None:
+                proc.kill()

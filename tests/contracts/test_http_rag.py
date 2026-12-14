@@ -45,9 +45,15 @@ async def test_a_cancel_the_service_does_not_know_is_logged(caplog):
     assert "op-00001" in caplog.text and "no running operation" in caplog.text
 
 
-async def test_the_adapter_round_trips_against_the_rag_app(tmp_path, docling_models):
+async def test_the_adapter_round_trips_against_the_rag_app(tmp_path, cached_models):
     pdf = Path(__file__).parents[1] / "fixtures/corpus/Lectures/02-memory.pdf"
-    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), reranker=OverlapReranker())
+    app = create_app(
+        models=cached_models,
+        token="t",
+        home=tmp_path,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+    )
     rag = _rag(
         httpx.AsyncClient(
             transport=httpx.ASGITransport(app),
@@ -204,7 +210,7 @@ async def test_a_subject_with_no_index_is_named_so_not_as_missing(tmp_path):
         )
 
 
-async def test_page_validates_against_the_contract_and_round_trips(tmp_path, docling_models):
+async def test_page_validates_against_the_contract_and_round_trips(tmp_path, cached_models):
     def bad_reply(request):
         return httpx.Response(200, json={"chunks": [{"page": "one"}]})
 
@@ -213,7 +219,13 @@ async def test_page_validates_against_the_contract_and_round_trips(tmp_path, doc
         await bad.page(RagPageRequest(subject="s", source="src", relative_path="a.pdf", page=1))
 
     pdf = Path(__file__).parents[1] / "fixtures/corpus/Lectures/02-memory.pdf"
-    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), reranker=OverlapReranker())
+    app = create_app(
+        models=cached_models,
+        token="t",
+        home=tmp_path,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+    )
     rag = _rag(
         httpx.AsyncClient(
             transport=httpx.ASGITransport(app),
@@ -248,7 +260,7 @@ async def test_page_validates_against_the_contract_and_round_trips(tmp_path, doc
     ],
 )
 async def test_http_rag_search_surfaces_model_errors_with_exact_cause(
-    tmp_path, docling_models, stage, exc, expected_message
+    tmp_path, cached_models, stage, exc, expected_message
 ):
     class _SwitchEmbedder(HashEmbedder):
         def __init__(self) -> None:
@@ -274,7 +286,7 @@ async def test_http_rag_search_surfaces_model_errors_with_exact_cause(
     sha = hashlib.sha256(note.read_bytes()).hexdigest()
     emb = _SwitchEmbedder()
     rer = _SwitchReranker()
-    app = create_app(token="t", home=tmp_path, embedder=emb, reranker=rer)
+    app = create_app(models=cached_models, token="t", home=tmp_path, embedder=emb, reranker=rer)
     rag = _rag(
         httpx.AsyncClient(
             transport=httpx.ASGITransport(app, raise_app_exceptions=False),

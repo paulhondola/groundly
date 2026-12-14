@@ -1,4 +1,5 @@
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -18,6 +19,7 @@ def free_port() -> int:
 def core_home(tmp_path_factory, docling_models):
     """A real Core process (stub embedder) on a free port, with its own GROUNDLY_HOME."""
     home = tmp_path_factory.mktemp("home")
+    shutil.copytree(docling_models, home / "models" / "docling" / docling_models.name)
     port = free_port()
     env = {
         **os.environ,

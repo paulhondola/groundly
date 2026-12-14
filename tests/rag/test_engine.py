@@ -587,7 +587,7 @@ def test_mlx_and_torch_agree_within_tolerance_on_the_fixture_corpus(docling_mode
             texts.extend(chunk.text for chunk in extractor.extract(path).chunks)
     assert texts
 
-    mlx_store = default_store(Path.home() / ".groundly")
+    mlx_store = default_store(Path.home() / ".cache" / "groundly-tests")
     mlx_store.ensure(["bge-m3"])
     mlx_dir = mlx_store.path("bge-m3")
 
@@ -693,7 +693,7 @@ def test_mlx_and_torch_rerankers_agree_within_tolerance(docling_models):
     query = "circular wait deadlock conditions"
     pairs = [(query, p) for p in passages]
 
-    mlx_store = default_store(Path.home() / ".groundly")
+    mlx_store = default_store(Path.home() / ".cache" / "groundly-tests")
     mlx_store.ensure(["bge-reranker-v2-m3"])
     mlx_dir = mlx_store.path("bge-reranker-v2-m3")
 

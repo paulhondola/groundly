@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -38,8 +39,12 @@ def notes(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def started(tmp_path_factory, docling_models):
+def started(tmp_path_factory, cached_models):
     home = tmp_path_factory.mktemp("home")
+    cached_models.ensure(cached_models.specs)
+    for name in cached_models.specs:
+        folder = cached_models.path(name)
+        shutil.copytree(folder, home / "models" / name / folder.name)
     env = {**os.environ, "GROUNDLY_HOME": str(home)}
     env.pop("GROUNDLY_RAG_EMBEDDER", None)  # the real bge-m3, never the hash stub
 

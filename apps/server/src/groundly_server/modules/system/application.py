@@ -116,16 +116,20 @@ class UnloadModels(Command[bool]):
     pass
 
 
+def _require_idle_jobs(jobs: JobActivity) -> None:
+    running = jobs.running()
+    if running is not None:
+        job_id, subject = running
+        raise WorkerBusy([f"job {job_id} is indexing {subject}"])
+
+
 class UnloadModelsHandler:
     def __init__(self, worker: WorkerControl, jobs: JobActivity) -> None:
         self._worker = worker
         self._jobs = jobs
 
     async def handle(self, _cmd: UnloadModels) -> bool:
-        running = self._jobs.running()
-        if running is not None:
-            job_id, subject = running
-            raise WorkerBusy([f"job {job_id} is indexing {subject}"])
+        _require_idle_jobs(self._jobs)
         return await self._worker.unload()
 
 
@@ -183,8 +187,5 @@ class UninstallModelsHandler:
         self._jobs = jobs
 
     async def handle(self, _cmd: UninstallModels) -> int:
-        running = self._jobs.running()
-        if running is not None:
-            job_id, subject = running
-            raise WorkerBusy([f"job {job_id} is indexing {subject}"])
+        _require_idle_jobs(self._jobs)
         return await self._models.uninstall()

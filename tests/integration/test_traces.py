@@ -15,6 +15,7 @@ from groundly_rag.models.catalog import ModelSpec
 from groundly_rag.models.store import ModelStore
 from groundly_rag.reranker import BgeReranker, OverlapReranker
 from groundly_server.app import build_app
+from groundly_server.infra.rag import RAG_PROTOCOL
 from groundly_server.infra.supervisor import Supervisor
 from groundly_server.settings import Settings
 from groundly_telemetry import setup_tracing, shutdown_tracing, traced
@@ -28,10 +29,14 @@ STUB_FETCHER = Path(__file__).parents[1] / "rag" / "stub_fetcher.py"
 
 
 @pytest.fixture
-async def gated(tmp_path, docling_models):
+async def gated(tmp_path, cached_models):
     gate = asyncio.Event()
     rag_app = create_rag(
-        token="t", home=tmp_path / "home", embedder=HashEmbedder(), reranker=OverlapReranker()
+        models=cached_models,
+        token="t",
+        home=tmp_path / "home",
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
     )
     rag_client = httpx.AsyncClient(
         transport=GatedRag(rag_app, gate),
@@ -198,6 +203,7 @@ async def test_supervisor_fetch_and_lazy_model_spans(tmp_path, monkeypatch):
     db = tmp_path / "traces.db"
     setup_tracing("groundly-server", db)
     sup = Supervisor(
+        protocol=RAG_PROTOCOL,
         argv=[sys.executable, str(STUB_SERVICE)],
         env={},
         log_path=tmp_path / "rag.log",

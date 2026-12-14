@@ -204,7 +204,7 @@ def test_groundly_rag_engine_torch_forces_mlx_available_false(monkeypatch):
         mlx_available.cache_clear()
 
 
-def test_default_store_respects_models_dir_and_fetcher_env(tmp_path, monkeypatch):
+def test_default_store_never_redirects_model_deletion(tmp_path, monkeypatch):
     from groundly_rag.models.store import default_store
 
     home = tmp_path / "home"
@@ -215,7 +215,12 @@ def test_default_store_respects_models_dir_and_fetcher_env(tmp_path, monkeypatch
     monkeypatch.setenv("GROUNDLY_MODELS_DIR", str(custom_models))
     monkeypatch.setenv("GROUNDLY_RAG_FETCHER", str(stub_path))
     store = default_store(home)
-    assert store.root == custom_models
+    custom_models.mkdir()
+    note = custom_models / "keep.txt"
+    note.write_text("course")
+    assert store.root == home / "models"
+    assert store.uninstall() == 0
+    assert note.read_text() == "course"
     assert store._fetcher == [sys.executable, str(stub_path)]
     assert store.specs["bge-m3"].form == "torch"
 
@@ -330,3 +335,44 @@ def test_a_download_in_progress_shows_its_bytes(tmp_path):
     assert not errors
     [installed] = store.listing().models
     assert installed.state == "installed"
+
+
+def test_interrupted_uninstall_unpublishes_before_deleting(tmp_path, monkeypatch):
+    store = _store(tmp_path, "ok")
+    store.ensure(["ok"])
+
+    import shutil
+
+    remove = shutil.rmtree
+
+    def interrupt(folder):
+        marker = next(folder.rglob("marker.txt"), None)
+        if marker is None:
+            return remove(folder)
+        marker.unlink()
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("shutil.rmtree", interrupt)
+        with pytest.raises(OSError, match="interrupted"):
+            store.uninstall()
+    assert store.listing().models[0].state == "missing"
+    store.ensure(["ok"])
+    assert (store.path("ok") / "marker.txt").exists()
+    store.uninstall()
+    assert not list(tmp_path.iterdir())
+
+
+def test_store_never_uses_a_redirected_revision(tmp_path):
+    store = _store(tmp_path / "models", "ok")
+    external = tmp_path / "outside"
+    external.mkdir()
+    link = store.root / "ok" / REVISION
+    link.parent.mkdir(parents=True)
+    link.symlink_to(external, target_is_directory=True)
+    assert store.listing().models[0].state == "missing"
+    with pytest.raises(ModelMissing):
+        store.path("ok")
+    with pytest.raises(ModelFetchError, match="link"):
+        store.ensure(["ok"])
+    assert not list(external.iterdir())

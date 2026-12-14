@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from groundly_server.app import build_app, openapi_document
-from groundly_server.infra.supervisor import rag_supervisor
+from groundly_server.infra.rag import rag_supervisor
 from groundly_server.settings import Settings
 
 

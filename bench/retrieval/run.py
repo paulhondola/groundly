@@ -341,7 +341,7 @@ def run_bench(
                 _dump_logs(home)
                 raise SystemExit("Core started but start.json is missing or unreadable")
 
-            # Pre-install models (or honor GROUNDLY_MODELS_DIR) before timing indexing.
+            # Pre-install models before timing indexing.
             installed = subprocess.run([groundly_bin, "models", "install"], env=env, check=False)
             if installed.returncode != 0:
                 _dump_logs(home)

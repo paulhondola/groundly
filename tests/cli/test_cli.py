@@ -227,14 +227,18 @@ class LoopTransport(httpx.BaseTransport):
 
 
 @pytest.fixture
-def inprocess(tmp_path, monkeypatch, docling_models):
+def inprocess(tmp_path, monkeypatch, cached_models):
     """The CLI's client against an in-process Core (stub embedder) whose lifespan and job worker
     run on a loop of their own."""
     loop = asyncio.new_event_loop()
     thread = threading.Thread(target=loop.run_forever, daemon=True)
     thread.start()
     rag_app = create_rag(
-        token="t", home=tmp_path / "home", embedder=HashEmbedder(), reranker=OverlapReranker()
+        models=cached_models,
+        token="t",
+        home=tmp_path / "home",
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
     )
     rag_client = httpx.AsyncClient(
         transport=httpx.ASGITransport(rag_app),

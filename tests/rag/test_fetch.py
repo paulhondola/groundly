@@ -656,3 +656,93 @@ def test_stale_staging_out_is_removed_before_disk_usage_check(server, tmp_path, 
     final = fetch(spec, tmp_path, endpoint=server.url)
     assert saw_out_exists == [False]
     assert (final / "converted.bin").read_bytes() == payload + b":converted"
+
+
+def test_fetch_preserves_unrelated_siblings(server, tmp_path):
+    spec = _make_tiny_spec(b"model")
+    server.files[_route(spec.files[0])] = b"model"
+    note = tmp_path / spec.name / "notes" / "keep.txt"
+    note.parent.mkdir(parents=True)
+    note.write_text("course")
+    fetch(spec, tmp_path, endpoint=server.url)
+    assert note.read_text() == "course"
+
+
+@pytest.mark.parametrize("part", ["root", "model", "revision", "staging", "source", "file", "out"])
+def test_fetch_refuses_redirected_paths_before_writing(server, tmp_path, part):
+    root = tmp_path / "models"
+    spec = _make_tiny_spec(b"model")
+    server.files[_route(spec.files[0])] = b"model"
+    staging = staging_dir(root, spec)
+    paths = {
+        "root": root,
+        "model": root / spec.name,
+        "revision": root / spec.name / spec.folder,
+        "staging": staging,
+        "source": staging / "source",
+        "file": staging / "source" / spec.files[0].dest,
+        "out": staging / "out",
+    }
+    external = tmp_path / "course"
+    external.mkdir()
+    note = external / "keep.txt"
+    note.write_text("x")
+    link = paths[part]
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(note if part == "file" else external, target_is_directory=part != "file")
+    with pytest.raises(FetchFailed, match="link"):
+        fetch(spec, root, endpoint=server.url)
+    assert not server.requests
+    assert list(external.iterdir()) == [note]
+    assert note.read_text() == "x"
+
+
+def test_fetch_rejects_a_revision_redirected_during_conversion(server, tmp_path):
+    outside = tmp_path / "course"
+    outside.mkdir()
+
+    def redirect(source, out):
+        (out / "weights.bin").write_bytes(b"model")
+        (out.parent.parent / spec.folder).symlink_to(outside, target_is_directory=True)
+
+    spec = _make_tiny_spec(b"model", finish=redirect)
+    server.files[_route(spec.files[0])] = b"model"
+    older = tmp_path / spec.name / ("0" * 12)
+    older.mkdir(parents=True)
+    with pytest.raises(FetchFailed, match="link"):
+        fetch(spec, tmp_path, endpoint=server.url)
+    assert older.is_dir()
+    assert not list(outside.iterdir())
+
+
+@pytest.mark.parametrize("response", [b"wrong", b"oversized"])
+def test_failed_download_never_unlinks_a_redirected_destination(
+    server, tmp_path, monkeypatch, response
+):
+    from contextlib import contextmanager
+
+    spec = _make_tiny_spec(b"model")
+    server.files[_route(spec.files[0])] = response
+    source = staging_dir(tmp_path, spec) / "source"
+    outside = tmp_path / "course"
+    outside.mkdir()
+    note = outside / spec.files[0].dest
+    note.write_text("course")
+    original_open = Path.open
+
+    @contextmanager
+    def redirect_after_write(path, *args, **kwargs):
+        with original_open(path, *args, **kwargs) as fp:
+            yield fp
+        source.rename(source.with_name("original"))
+        source.symlink_to(outside, target_is_directory=True)
+
+    def open_file(path, *args, **kwargs):
+        if path == source / spec.files[0].dest:
+            return redirect_after_write(path, *args, **kwargs)
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_file)
+    with pytest.raises(FetchFailed, match="link"):
+        fetch(spec, tmp_path, endpoint=server.url)
+    assert note.read_text() == "course"

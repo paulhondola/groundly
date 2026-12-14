@@ -224,7 +224,13 @@ def test_killing_rag_mid_index_fails_the_job_and_keeps_committed_files(slow_core
     info = runtime.read_start()
     assert info is not None
     rag = next(p for p in psutil.Process(info.pid).children() if "groundly_rag" in _cmdline(p))
-    rag.send_signal(signal.SIGKILL)
+    extractor = next(p for p in rag.children() if "stub_worker" in _cmdline(p))
+    rag.kill()
+    try:
+        extractor.wait(timeout=5)
+    finally:
+        if extractor.is_running():
+            extractor.kill()
 
     failed = _until(
         lambda: j if (j := _client().job(job_id)).state == "failed" else None,
@@ -244,7 +250,8 @@ def test_killing_rag_mid_index_fails_the_job_and_keeps_committed_files(slow_core
     }
 
 
-def test_killing_core_during_extraction_leaves_no_process(slow_core):
+@pytest.mark.parametrize("victim", ["core", "rag"])
+def test_killing_parent_during_extraction_leaves_no_process(slow_core, victim):
     _groundly, course = slow_core
     hang_dir = course.parent / "hang"
     hang_dir.mkdir()
@@ -262,8 +269,11 @@ def test_killing_core_during_extraction_leaves_no_process(slow_core):
         return None
 
     descendants = _until(_rag_and_worker, f"job {job.id} to spawn RAG and extractor")
-    os.kill(info.pid, signal.SIGKILL)
+    rag = next(p for p in descendants if "groundly_rag" in _cmdline(p))
+    (core_proc if victim == "core" else rag).kill()
     _gone, alive = psutil.wait_procs(descendants, timeout=12)
+    for process in alive:
+        process.kill()
     assert alive == []
 
 

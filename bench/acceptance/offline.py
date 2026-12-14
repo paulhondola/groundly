@@ -195,7 +195,6 @@ def run_offline(*, engine: str) -> None:
 
         base_env = dict(os.environ)
         base_env["GROUNDLY_HOME"] = str(home)
-        base_env.pop("GROUNDLY_MODELS_DIR", None)
         base_env.pop("GROUNDLY_RAG_EMBEDDER", None)
         if engine == "torch":
             base_env["GROUNDLY_RAG_ENGINE"] = "torch"

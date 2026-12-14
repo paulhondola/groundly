@@ -41,12 +41,10 @@ def models_core(tmp_path, monkeypatch):
         **os.environ,
         "GROUNDLY_HOME": str(home),
         "GROUNDLY_PORT": str(port),
-        "GROUNDLY_MODELS_DIR": str(models_dir),
         "GROUNDLY_RAG_EMBEDDER": "hash",
         "GROUNDLY_RAG_FETCHER": str(STUB_FETCHER),
     }
     monkeypatch.setenv("GROUNDLY_HOME", str(home))
-    monkeypatch.setenv("GROUNDLY_MODELS_DIR", str(models_dir))
 
     def groundly(*argv: str):
         return subprocess.run(

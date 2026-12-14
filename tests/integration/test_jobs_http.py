@@ -38,10 +38,14 @@ class GatedRag(httpx.AsyncBaseTransport):
 
 
 @pytest.fixture
-async def gated(tmp_path, docling_models):
+async def gated(tmp_path, cached_models):
     gate = asyncio.Event()
     rag_app = create_rag(
-        token="t", home=tmp_path / "home", embedder=HashEmbedder(), reranker=OverlapReranker()
+        models=cached_models,
+        token="t",
+        home=tmp_path / "home",
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
     )
     rag_client = httpx.AsyncClient(
         transport=GatedRag(rag_app, gate),

@@ -11,7 +11,7 @@ from groundly_contracts.runtime import read_start, remove_start, write_start
 from groundly_telemetry import setup_logging, setup_tracing, shutdown_tracing
 
 from groundly_server.app import build_app
-from groundly_server.infra.supervisor import rag_supervisor
+from groundly_server.infra.rag import rag_supervisor
 from groundly_server.settings import ConfigError, Settings
 
 

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from groundly_server import __main__ as server_main
-from groundly_server.infra.supervisor import rag_supervisor
+from groundly_server.infra.rag import rag_supervisor
 from groundly_server.settings import ConfigError, Settings
 
 

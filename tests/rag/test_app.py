@@ -45,8 +45,14 @@ def _outcomes(response):
 
 
 @pytest.fixture
-def rag(tmp_path):
-    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), reranker=OverlapReranker())
+def rag(tmp_path, cached_models):
+    app = create_app(
+        models=cached_models,
+        token="t",
+        home=tmp_path,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+    )
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app),
         base_url="http://rag",
