@@ -6,7 +6,7 @@ Map: [architecture-map.md](../../v2/architecture-map.md) draws these decisions w
 
 ## 1. Intent
 
-Groundly v2 rebuilds the application from a clean workspace on `v2-rebuild` and replaces v1 on `main` before the bachelor thesis is submitted (defense June/July 2027, `docs/v1/groundly-spec.md` §12).
+The initial rebuild replaced v1 on `main`. Subsequent main phases merge directly into `main` from phase branches. The target is full study-loop parity before thesis submission (defense June/July 2027, `docs/v1/groundly-spec.md` §12).
 
 Two things drive it:
 
@@ -94,13 +94,14 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 ### Group 4 — Knowledge and retrieval
 
 - **A subject can hold several representations.** Each declares capabilities: `RepresentationBuilder`, `EvidenceSearcher`, `KnowledgeRecaller`, `CitationResolver`, `IncrementalUpdater`, `RepresentationInspector`. Classic RAG implements all but `KnowledgeRecaller`.
-- **Revisions cross the worker boundary.** Core sends each file with the sha256 it scanned; the RAG service indexes it only while its bytes still have that digest, stores that revision with its chunks and returns it on every outcome and hit. Before planning a run Core asks which revision the representation holds for each file (classic RAG's `RepresentationInspector`) and indexes again any file it lacks, so a lost index is rebuilt by an ordinary run. A writable open of an index from an earlier schema or another embedding model or `hf_revision` starts it again from empty; searching one is refused by name. A hit from an earlier revision than the file on disk is returned marked `stale`; a hit for a file Core does not know is never returned. The worker contract rejects hits with no source, an escaping path, a page below 1, empty text or a non-finite score. A run that finds a source's indexed files missing from the representation (an index rebuilt for a new schema or model) indexes that source too, whichever sources were chosen.
+- **Revisions cross the worker boundary.** Core sends each file with the sha256 it scanned; the RAG service indexes it only while its bytes still have that digest, stores that revision with its chunks and returns it on every outcome and hit. Before planning a run Core asks which revision the representation holds for each file (classic RAG's `RepresentationInspector`) and indexes again any file it lacks, so a lost index is rebuilt by an ordinary run. A writable open of an index from an earlier schema or another embedding model or `hf_revision` starts it again from empty; searching one is refused by name. Through Phase 5a, a hit from a revision older than the last scan is marked `stale`. From 5b an outdated active representation refuses searches and failed current files contribute no old passages. In all phases, a hit for a file Core does not know is never returned. The worker contract rejects hits with no source, an escaping path, a page below 1, empty text or a non-finite score. A run that finds a source's indexed files missing from the representation (an index rebuilt for a new schema or model) indexes that source too, whichever sources were chosen.
 - **Representation ownership and read consistency.** The classic RAG worker refuses a manifest that identifies a different representation ID or provider, including on writable opens. For a representation it owns, schema and embedding compatibility determine whether to rebuild. A search reads channel rankings and the corresponding passages in one SQLite snapshot, released before reranking. Core checks that each file in a response has a single revision, that pages are ordered and match the requested page, and that reported scores agree with the requested ranking mode when explanations are requested.
-- **Inline material reads.** Core checks the material against the subject catalog and walks the canonical path from the filesystem root without following symlinks. When the platform cannot enforce this, the material route returns the same 404 as any unreadable file and the rest of Core remains available.
+- **Inline material reads.** Core checks the material against the subject catalog, checks eligibility even for previously issued URLs from 5b, and walks the canonical path from the filesystem root without following symlinks. When the platform cannot enforce this, the material route returns the same 404 as any unreadable file and the rest of Core remains available.
 - **MCP surface by capability.** `search` always returns cited evidence from the subject's active evidence representation, which the student chooses on the page.
+- **Build and search selection (5b).** A subject stores per-representation processing outcomes and one active selection once usable. The first usable build activates automatically. Later switches are explicit and atomic. Only the active representation serves search. Ordinary indexing always targets standard Docling. Other engines require explicit selection. Representations snapshot global build presets. Global retrieval profiles are live across subjects, with incompatible edits rejected. A current partial index reports its coverage. Removed and ignored files are excluded before candidate selection in every channel. See the [selection and freshness rules](2026-12-14-v2-phase-5-extension-proofs-design.md#indexing-activation-and-search-in-5b).
 - **The RAG pipeline is composable:** typed strategy interfaces (extraction, chunking, channels, fusion, reranking) composed by declarative profiles with named presets. Profile changes that keep the index compatible (channels already indexed, fusion, RRF parameters, candidate pool, reranker, top-k, filters) never require reindexing; changes to OCR, chunking or the embedding model do.
 - **Strategies are preinstalled and registered explicitly** in a registry, and initialized lazily.
-- **The RAG service is a lean pipeline:** no Mediary and no layers; its extension points are protocols (embedder, channel, reranker; later extractor, chunker, fusion).
+- **The RAG service is a lean pipeline.** It uses neither Mediary nor Core’s module layers. Protocols cover embedder, channel and reranker, then extractor and chunker in 5a and fusion in 5c. In [5a](2026-12-14-v2-phase-5a-pipeline-design.md) the isolated child parses a verified private snapshot on cache misses. RAG consumes validated, page-oriented records in bounded batches and owns structural and fixed-size chunking. Verbatim evidence stays page-local and separate from embedding context. Keep the existing chunker if the replacement misses its acceptance gate. Experimental semantic chunking in 5e reuses the local embedder.
 - **Verification is independent.** The question gate uses its own fixed retrieval profile, so an experimental profile cannot loosen the gate. Knowledge systems may help write questions; only original-source evidence admits one.
 - **OCR adapters:** docling+RapidOCR (default) and granite-docling ship in the student install; MinerU2.5 is an adapter in the same workspace behind the `groundly[research]` extra and registers the same way. The extra is for install size, not licensing: the adapter uses `mineru-vl-utils` (Apache-2.0) and the `MinerU2.5-Pro` weights (Apache-2.0 model card), never the `mineru` package, whose MinerU Open Source License adds scale thresholds and an attribution duty for online services (checked 2026-12-09). Phase 5 rechecks the licenses of `mlx-vlm` and the non-Apple backend before shipping.
 - **Fusion:** RRF (ported from v1) plus at least one more strategy (choice left to Phase 5).
@@ -109,7 +110,7 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 ### Group 5 — Sources and storage
 
 - **Linked indexing by default.** A subject's sources are folders indexed in place; `--copy` makes a managed copy (Phase 9, with import). Groundly never modifies or deletes linked files.
-- **Configuration:** `~/.groundly/subjects/<name>/sources.toml` lists the subject's sources (local absolute paths, never exported). A source folder may contain an optional, declarative, validated `.groundly/config.toml` and `.groundly/ignore`; it can never install models, run scripts or reach outside its folder.
+- **Configuration:** `~/.groundly/subjects/<name>/sources.toml` lists the subject's sources (local absolute paths, never exported). A source folder may contain an optional, declarative, validated `.groundly/config.toml` and `.groundly/ignore`; it can never install models, run scripts or reach outside its folder. From 5b only OCR languages and ignore patterns are configurable there. Collect all selected configuration errors and abort the entire job before applying scans or processing materials.
 - **Folder hierarchy is first-class.** Source identity is the source's name + relative path; a source's name is strict (the subject-name charset), unique in its subject and never renamed, and citations carry it: `groundly://<subject>/<source>/<relative-path>#page=N`; content revision is a sha256 digest. The source tree is preserved through ingestion, retrieval metadata, MCP access, export and import, and is independent of the topic tree.
 - **Layout:**
 
@@ -120,10 +121,12 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 └── subjects/<name>/
     ├── manifest.json   sources.toml   subject.db   progress.db
     ├── materials/                      # managed copies only
+    ├── extraction-cache/               # RAG, shared within this subject from 5a
     └── representations/<id>/{manifest.json, index.db}
 ```
 
 - `subject.db` (Core): materials, revisions, topics, questions, evidence snapshots, representation catalog. A subject's sources live in `sources.toml`, never in `subject.db`. `index.db` (RAG service): extracted text, chunks, vectors, lexical index.
+- **Extraction reuse (5a).** The local RAG cache keys compressed JSON Lines by source identity, revision, extraction settings, engine and schema versions. It is disposable and shared across compatible RAG builds. Evict obsolete revisions and explicit removals, retain current variants across representation deletion, and offer inspection and clearing through `groundly cache`. Exclude cache and staging from exports and backups. An optional cache failure cannot invalidate usable evidence.
 - **The index stays in the home,** never in a linked folder: an unplugged source stays searchable, SQLite never runs on a synced or network filesystem, and Groundly never writes into the student's folders.
 - **Evidence snapshots replace chunk foreign keys.** An accepted citation stores source identity and revision, relative path, locator (page, heading, line range), the exact verified passage and retrieval provenance (representation, profile). Identical evidence is shared. Questions and topics reference snapshots through SQLite foreign keys inside `subject.db`, so "no dangling citation" stays a database guarantee. A changed source marks its evidence historical until revalidated; removing a representation never removes verified material. From Phase 6 every search hit carries a passage handle, a digest of source, relative path, revision and chunk, which agents cite and the question gate matches; a handle from an earlier revision never comes back from re-retrieval.
 - **No `vec0` partition column until filters arrive.** `vectors` keeps `(chunk_id, embedding)` without a `material_id` partition; `index.db` is derived data and rebuilds cleanly on a schema bump when filtered search lands.
@@ -165,19 +168,19 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 
 ## 7. Phases
 
-Each phase leaves a running system, built as small increments that are each checked end to end against v1's behavior where v1 had it; a piece with no v1 counterpart moves to the phase whose feature needs it. Phases 0–4 have full specs; each later phase gets its own spec when it starts.
+Each phase leaves a running system, built as small increments that are each checked end to end against v1's behavior where v1 had it; a piece with no v1 counterpart moves to the phase whose feature needs it. Phases 0–4 have full specs. Phase 5 has an overview and a separate design, plan, acceptance record and PR for each subphase.
 
 0. **Baseline** — parity matrix, v1 baseline measurements, the v2 agent instructions. [spec](2026-12-09-v2-phase-0-baseline-design.md)
 1. **End-to-end path** — index one fixture PDF and `search` it through every layer and host. [spec](2026-12-09-v2-phase-1-end-to-end-path-design.md)
 2. **Subjects, sources and jobs** — subject registry, linked sources with folder trees, revisions, the job manager. [spec](2026-12-09-v2-phase-2-subjects-sources-jobs-design.md)
 3. **Hybrid retrieval and reading** — v1's search ported in increments, each checked against v1: channel interface, dense, sparse and BM25 channels, RRF, reranking, `groundly search --explain`, `get_page` and the `groundly://` resource, the page's source-tree and material views, MLX/torch engine tolerance tests ported, the apd bench recorded against v1. [spec](2026-12-11-v2-phase-3-hybrid-retrieval-design.md) Narrow module ports land with `get_page`.
 4. **Services on demand and the model lifecycle** — the supervisor (on-demand start, idle stop, unload), idle settings in `config.toml`, `groundly models`, offline use once installed, the status tree, linked job spans, stage spans and trace retention, lifecycle measurements. [spec](2026-12-13-v2-phase-4-services-on-demand-design.md)
-5. **Extension proofs** — the extraction/chunking split, named profiles and presets with index reuse across compatible profile changes, `<folder>/.groundly/` configuration, second fusion strategy, granite adapter, MinerU adapter behind `groundly[research]`, the extensibility check recorded for each, `bench/` driving the product's ports.
+5. **[Extension proofs](2026-12-14-v2-phase-5-extension-proofs-design.md)** — [5a pipeline decomposition and extraction reuse](2026-12-14-v2-phase-5a-pipeline-design.md), 5b representations, profiles and folder settings, 5c second fusion strategy, 5d Granite and optional MinerU OCR, 5e experimental semantic chunking. Record extension diffs and benchmark through the product ports.
 6. **Grounded knowledge** — topic gate (`submit_tree`, `topic`), evidence snapshots, question gate (`submit_questions`, `remove_questions`), `groundly skill`.
 7. **Assessments** — question bank, tests on the page, grading (`review_answers`), `progress`, mastery.
 8. **Agent runs** — the ACP bridge and Sandbox services, runs as jobs in the run lane, per-run tokens held by the bridge, `/api/events`, provider discovery and quota.
 9. **Sharing and operations** — export/import (folder tree preserved), managed copies (`--copy`), backup/restore, Tailscale pairing, activity and devices view, minimal trace view, general configuration commands.
-10. **Release** — parity review against the matrix, security review, performance against the Phase 0 baseline, cross-platform install smoke tests, docs, merge into `main`, Groundly 2.0.
+10. **Release** — parity review against the matrix, security review, performance against the Phase 0 baseline, cross-platform install smoke tests, docs, Groundly 2.0.
 
 ## 8. Calls made while writing this down
 
@@ -188,5 +191,5 @@ Each phase leaves a running system, built as small increments that are each chec
 
 - Module names inside `apps/server` beyond those named in the phase specs.
 - Exact HTTP routes and DTO field names, within the contracts rules above.
-- Which second fusion strategy (Phase 5).
+- Which second fusion strategy (Phase 5c).
 - Future tuning of the Phase 4 idle defaults using lifecycle measurements.
