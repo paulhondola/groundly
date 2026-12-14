@@ -7,6 +7,8 @@ import sys
 import time
 from pathlib import Path
 
+from groundly_rag.document import Block, Locator, Page
+from groundly_rag.document_io import _parse_key, write_document
 from groundly_rag.lifeline import parent_requests
 
 
@@ -20,6 +22,7 @@ for line in parent_requests(sys.stdin):
     name = Path(req["in"]).name
     reader = req.get("reader", "docling")
     is_preview = bool(req.get("preview"))
+    is_document = req.get("mode") == "document"
     pages = req.get("pages")
     out_path = Path(req["out"])
 
@@ -106,6 +109,98 @@ for line in parent_requests(sys.stdin):
                     "chunks": [{"text": "x", "heading_path": None, "page": 0, "token_count": -1}],
                 }
             out_path.write_text(json.dumps(bad_payload))
+            status = "ok"
+        elif is_document:
+            doc_key = _parse_key(req["key"])
+            if name.startswith("emptymiddle"):
+                doc_pages = [
+                    Page(
+                        ordinal=0,
+                        physical_page=1,
+                        blocks=(
+                            Block(
+                                kind="paragraph",
+                                text=f"page 1 ({os.getpid()})",
+                                heading_path=(),
+                                order=0,
+                                locator=Locator(page=1),
+                            ),
+                        ),
+                    ),
+                    Page(ordinal=1, physical_page=2, blocks=()),
+                    Page(
+                        ordinal=2,
+                        physical_page=3,
+                        blocks=(
+                            Block(
+                                kind="paragraph",
+                                text=f"page 3 ({os.getpid()})",
+                                heading_path=(),
+                                order=0,
+                                locator=Locator(page=3),
+                            ),
+                        ),
+                    ),
+                ]
+                for p in doc_pages:
+                    page(p.physical_page)
+            elif name.startswith("slowpages"):
+                doc_pages = [
+                    Page(
+                        ordinal=idx,
+                        physical_page=n,
+                        blocks=(
+                            Block(
+                                kind="paragraph",
+                                text=str(os.getpid()),
+                                heading_path=(),
+                                order=0,
+                                locator=Locator(page=n),
+                            ),
+                        ),
+                    )
+                    for idx, n in enumerate(pages or (1, 2, 3))
+                ]
+            elif Path(req["in"]).suffix.lower() in {".pdf", ".png", ".jpg", ".tif"}:
+                page(1)
+                doc_pages = [
+                    Page(
+                        ordinal=0,
+                        physical_page=1,
+                        blocks=(
+                            Block(
+                                kind="paragraph",
+                                text=str(os.getpid()),
+                                heading_path=(),
+                                order=0,
+                                locator=Locator(page=1),
+                            ),
+                        ),
+                    )
+                ]
+            else:
+                text = (
+                    os.environ.get("GROUNDLY_MAX_PAGES", "")
+                    if name.startswith("env")
+                    else str(os.getpid())
+                )
+                doc_pages = [
+                    Page(
+                        ordinal=0,
+                        physical_page=None,
+                        blocks=(
+                            Block(
+                                kind="text",
+                                text=text,
+                                heading_path=(),
+                                order=0,
+                                locator=Locator(page=None, char_start=0, char_end=len(text)),
+                            ),
+                        ),
+                    )
+                ]
+            with out_path.open("wb") as f:
+                write_document(f, doc_key, doc_pages)
             status = "ok"
         elif is_preview:
             assert isinstance(pages, list) and pages

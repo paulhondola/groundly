@@ -12,6 +12,8 @@ from pathlib import Path
 import groundly_rag.embedding.embeddings as embeddings_mod
 import numpy as np
 import pytest
+from groundly_rag.document import DOCUMENT_SCHEMA_VERSION, DocumentKey
+from groundly_rag.document_io import read_document
 from groundly_rag.embedding import mlx_xlmr
 from groundly_rag.embedding.embeddings import (
     BgeM3Embedder,
@@ -721,3 +723,197 @@ def test_mlx_and_torch_rerankers_agree_within_tolerance(docling_models):
         idx for idx, _ in sorted(enumerate(torch_scores), key=lambda kv: kv[1], reverse=True)[:5]
     }
     assert mlx_top5 == torch_top5
+
+
+def _engine_doc_key(relative_path: str, fmt: str) -> DocumentKey:
+    return DocumentKey(
+        source="corpus",
+        relative_path=relative_path,
+        source_sha256="b" * 64,
+        adapter="docling",
+        adapter_version="2.0",
+        model_revisions={"docling-layout": "8f39ad3c"},
+        format=fmt,
+        settings={"ocr_lang": None, "max_pages": 2000, "max_image_pixels": 100_000_000},
+        schema=DOCUMENT_SCHEMA_VERSION,
+    )
+
+
+def test_document_preserves_supported_formats(tmp_path, docling_models):
+    import json
+
+    from PIL import Image, ImageDraw
+
+    # 1. Markdown with title, paragraph, table cells, list, equation, code
+    md_file = tmp_path / "notes.md"
+    md_file.write_text(
+        "# Main Title\n\n"
+        "Paragraph with\ttabs and  spaces.\n\n"
+        "- first item\n"
+        "- second item\n\n"
+        "```python\n"
+        "def add(a, b):\n"
+        "\treturn a + b\n"
+        "```\n\n"
+        "| Col A | Col B |\n"
+        "| --- | --- |\n"
+        "| cell1 | cell2 |\n\n"
+        "$$E = mc^2$$\n",
+        encoding="utf-8",
+    )
+
+    # 2. Notebook with markdown + code cells and dropped output
+    nb_file = tmp_path / "lab.ipynb"
+    nb_file.write_text(
+        json.dumps(
+            {
+                "nbformat": 4,
+                "nbformat_minor": 5,
+                "metadata": {},
+                "cells": [
+                    {"cell_type": "markdown", "source": ["# Lab Header\n\nExplain step."]},
+                    {
+                        "cell_type": "code",
+                        "source": ["x = 1\n", "print(x)"],
+                        "outputs": [{"output_type": "stream", "text": ["DROP_ME_OUTPUT"]}],
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # 3. Plain text preserving tabs and whitespace, never synthesizing page numbers
+    txt_expected = "line 1\n\tindented\twith\ttabs\n  trailing  \n"
+    txt_file = tmp_path / "plain.txt"
+    txt_file.write_text(txt_expected, encoding="utf-8")
+
+    # 4. Multi-frame image: frame 0 has scan-clock.png, frame 1 is different
+    frame0 = Image.open(CORPUS / "Labs/scan-clock.png").convert("RGB")
+    frame1 = Image.new("RGB", frame0.size, color=(255, 255, 255))
+    ImageDraw.Draw(frame1).text((10, 10), "SECOND_FRAME_IGNORED", fill=(0, 0, 0))
+    tif_file = tmp_path / "multi.tif"
+    frame0.save(tif_file, save_all=True, append_images=[frame1])
+    frame0.close()
+    frame1.close()
+
+    with SubprocessExtractor(docling=docling_models) as extractor:
+        # Markdown
+        md_out = tmp_path / "md.jsonl.zst"
+        md_key = _engine_doc_key("notes.md", "md")
+        extractor.extract_document(md_file, md_key, md_out)
+        with md_out.open("rb") as f:
+            md_pages = list(read_document(f, expected=md_key))
+        assert all(p.physical_page is None for p in md_pages)
+        md_blocks = [b for p in md_pages for b in p.blocks]
+        md_text = "\n".join(b.text for b in md_blocks)
+        for expected_fragment in (
+            "Main Title",
+            "Paragraph with\ttabs and  spaces.",
+            "first item",
+            "second item",
+            "def add(a, b):\n\treturn a + b",
+            "Col A",
+            "cell1",
+            "cell2",
+            "E = mc^2",
+        ):
+            assert expected_fragment in md_text
+
+        # Notebook
+        nb_out = tmp_path / "nb.jsonl.zst"
+        nb_key = _engine_doc_key("lab.ipynb", "ipynb")
+        extractor.extract_document(nb_file, nb_key, nb_out)
+        with nb_out.open("rb") as f:
+            nb_pages = list(read_document(f, expected=nb_key))
+        nb_text = "\n".join(b.text for p in nb_pages for b in p.blocks)
+        assert "Lab Header" in nb_text
+        assert "Explain step." in nb_text
+        assert "print(x)" in nb_text
+        assert "DROP_ME_OUTPUT" not in nb_text
+
+        # Plain text
+        txt_out = tmp_path / "txt.jsonl.zst"
+        txt_key = _engine_doc_key("plain.txt", "txt")
+        extractor.extract_document(txt_file, txt_key, txt_out)
+        with txt_out.open("rb") as f:
+            txt_pages = list(read_document(f, expected=txt_key))
+        assert [p.physical_page for p in txt_pages] == [None]
+        recovered = "".join(b.text for p in txt_pages for b in p.blocks)
+        expected_text = txt_expected
+        assert recovered == expected_text
+
+        # Scan & first-frame image
+        scan_out = tmp_path / "scan.jsonl.zst"
+        scan_key = _engine_doc_key("scan-clock.png", "image")
+        extractor.extract_document(CORPUS / "Labs/scan-clock.png", scan_key, scan_out)
+        with scan_out.open("rb") as f:
+            scan_pages = list(read_document(f, expected=scan_key))
+        assert [p.physical_page for p in scan_pages] == [1]
+        assert scan_pages[0].blocks[0].text == "The clock algorithm approximates LRU page replacement."
+
+        tif_out = tmp_path / "tif.jsonl.zst"
+        tif_key = _engine_doc_key("multi.tif", "image")
+        extractor.extract_document(tif_file, tif_key, tif_out)
+        with tif_out.open("rb") as f:
+            tif_pages = list(read_document(f, expected=tif_key))
+        assert [p.physical_page for p in tif_pages] == [1]
+        tif_text = "\n".join(b.text for b in tif_pages[0].blocks)
+        assert "clock algorithm" in tif_text
+        assert "SECOND_FRAME_IGNORED" not in tif_text
+
+        # Multi-page PDF
+        pdf_out = tmp_path / "pdf.jsonl.zst"
+        pdf_key = _engine_doc_key("01-processes.pdf", "pdf")
+        extractor.extract_document(CORPUS / "Lectures/01-processes.pdf", pdf_key, pdf_out)
+        with pdf_out.open("rb") as f:
+            pdf_pages = list(read_document(f, expected=pdf_key))
+        assert [p.physical_page for p in pdf_pages] == [1, 2, 3]
+
+
+def test_extract_pages_title_only_heading_carry_and_cross_page_rejection(tmp_path, monkeypatch):
+    from docling_core.types.doc import (
+        BoundingBox,
+        CoordOrigin,
+        DocItemLabel,
+        DoclingDocument,
+        ProvenanceItem,
+    )
+    from groundly_rag.extraction import extract_worker
+
+    bbox = BoundingBox(l=0, t=100, r=100, b=80, coord_origin=CoordOrigin.BOTTOMLEFT)
+
+    # 1. Title-only page + empty middle page + body page carrying the title/heading
+    d1 = DoclingDocument(name="p1")
+    d1.add_title(text="Carried Section Title", prov=ProvenanceItem(page_no=1, bbox=bbox, charspan=(0, 21)))
+    d2 = DoclingDocument(name="p2")
+    d3 = DoclingDocument(name="p3")
+    d3.add_text(
+        label=DocItemLabel.PARAGRAPH,
+        text="Body on page three.",
+        prov=ProvenanceItem(page_no=3, bbox=bbox, charspan=(0, 19)),
+    )
+
+    dummy_pdf = tmp_path / "sample.pdf"
+    dummy_pdf.write_bytes(b"%PDF-1.4")
+
+    monkeypatch.setattr(extract_worker, "docling_pages", lambda p, pages, lang: [(1, d1), (2, d2), (3, d3)])
+    pages = list(extract_worker.extract_pages(dummy_pdf, None))
+    assert [p.physical_page for p in pages] == [1, 2, 3]
+    assert pages[0].blocks[0].kind == "title"
+    assert pages[0].blocks[0].text == "Carried Section Title"
+    assert pages[1].blocks == ()
+    assert pages[2].blocks[0].text == "Body on page three."
+    assert pages[2].blocks[0].heading_path == ("Carried Section Title",)
+
+    # 2. Ambiguous cross-page attribution must be rejected
+    bad_doc = DoclingDocument(name="bad")
+    bad_doc.add_text(
+        label=DocItemLabel.PARAGRAPH,
+        text="Spans two pages",
+        prov=ProvenanceItem(page_no=1, bbox=bbox, charspan=(0, 5)),
+    )
+    bad_doc.texts[0].prov.append(ProvenanceItem(page_no=2, bbox=bbox, charspan=(5, 15)))
+    monkeypatch.setattr(extract_worker, "docling_pages", lambda p, pages, lang: [(1, bad_doc)])
+    with pytest.raises(ValueError, match="ambiguous cross-page attribution"):
+        list(extract_worker.extract_pages(dummy_pdf, None))

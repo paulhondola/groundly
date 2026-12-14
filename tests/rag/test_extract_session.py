@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 
 import pytest
+from groundly_rag.document import DOCUMENT_SCHEMA_VERSION, DocumentKey
+from groundly_rag.document_io import read_document
 from groundly_rag.extraction.extract import ExtractionFailure, ModelUnavailable, SubprocessExtractor
 from groundly_rag.pins import IngestionSettings
 
@@ -200,3 +202,64 @@ def test_bge_m3_tokenizer_reads_from_groundly_docling_without_hub(
             extract_worker._bge_m3_tokenizer()
     finally:
         extract_worker._bge_m3_tokenizer.cache_clear()
+
+
+def _doc_key(relative_path: str, *, fmt: str = "pdf", sha: str = "a" * 64) -> DocumentKey:
+    return DocumentKey(
+        source="lectures",
+        relative_path=relative_path,
+        source_sha256=sha,
+        adapter="docling",
+        adapter_version="test",
+        model_revisions={"docling-layout": "r1"},
+        format=fmt,
+        settings={"ocr_lang": None, "max_pages": 2000, "max_image_pixels": 100_000_000},
+        schema=DOCUMENT_SCHEMA_VERSION,
+    )
+
+
+def test_document_session_reports_progress_and_recovers(tmp_path):
+    empty_mid = tmp_path / "emptymiddle.pdf"
+    empty_mid.write_bytes(b"%PDF-1.4")
+    slow = tmp_path / "slowpages.pdf"
+    slow.write_bytes(b"%PDF-1.4")
+    hang = tmp_path / "pagehang.pdf"
+    hang.write_bytes(b"%PDF-1.4")
+    ok = tmp_path / "ok.txt"
+    ok.write_text("hello\tworld\n", encoding="utf-8")
+
+    out_empty = tmp_path / "out_empty.jsonl.zst"
+    out_slow = tmp_path / "out_slow.jsonl.zst"
+    out_hang = tmp_path / "out_hang.jsonl.zst"
+    out_ok = tmp_path / "out_ok.jsonl.zst"
+
+    k_empty = _doc_key("emptymiddle.pdf")
+    k_slow = _doc_key("slowpages.pdf")
+    k_hang = _doc_key("pagehang.pdf")
+    k_ok = _doc_key("ok.txt", fmt="txt")
+
+    with _ex(timeout=1) as ex:
+        ex.extract_document(empty_mid, k_empty, out_empty)
+        with out_empty.open("rb") as f:
+            pages = list(read_document(f, expected=k_empty))
+        assert [p.physical_page for p in pages] == [1, 2, 3]
+        assert pages[1].blocks == ()
+
+        ex.extract_document(slow, k_slow, out_slow)
+        with out_slow.open("rb") as f:
+            slow_pages = list(read_document(f, expected=k_slow))
+        assert [p.physical_page for p in slow_pages] == [1, 2, 3]
+        pid_before = slow_pages[0].blocks[0].text
+
+        with pytest.raises(
+            ExtractionFailure, match="^extraction timed out — no page finished within 1s$"
+        ):
+            ex.extract_document(hang, k_hang, out_hang)
+        assert not out_hang.exists()
+
+        ex.extract_document(ok, k_ok, out_ok)
+        with out_ok.open("rb") as f:
+            ok_pages = list(read_document(f, expected=k_ok))
+        assert len(ok_pages) == 1
+        assert ok_pages[0].physical_page is None
+        assert ok_pages[0].blocks[0].text != pid_before

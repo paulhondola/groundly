@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any, Self, TypeGuard
 
+from groundly_rag.document import DocumentKey, InvalidDocument
+from groundly_rag.document_io import MAX_COMPRESSED_BYTES, read_document
 from groundly_rag.extraction.extract_worker import (
     PROTOCOL_VERSION,
     validate_reader_id,
@@ -225,17 +227,18 @@ class SubprocessExtractor:
     def _build_request(
         self,
         in_path: str,
-        out_json: Path,
+        out_path: Path,
         ocr_lang: str | None,
         *,
         reader: str,
         pages: list[int] | None,
         preview: bool,
+        document_key: DocumentKey | None = None,
     ) -> tuple[dict[str, Any], bool]:
-        use_v2 = preview or pages is not None or reader != DEFAULT_READER
+        use_v2 = preview or pages is not None or reader != DEFAULT_READER or document_key is not None
         request: dict[str, Any] = {
             "in": in_path,
-            "out": str(out_json),
+            "out": str(out_path),
             "ocr_lang": ocr_lang,
         }
         if use_v2:
@@ -249,6 +252,9 @@ class SubprocessExtractor:
                 request["pages"] = pages
             if preview:
                 request["preview"] = True
+            if document_key is not None:
+                request["mode"] = "document"
+                request["key"] = document_key.to_dict()
         return request, use_v2
 
     @staticmethod
@@ -269,6 +275,8 @@ class SubprocessExtractor:
         reader: str = DEFAULT_READER,
         pages: list[int] | None = None,
         preview: bool = False,
+        out_path: Path | None = None,
+        document_key: DocumentKey | None = None,
     ) -> tuple[str, Path, int]:
         """Send one request; return the status, the worker's temp dir and the stderr
         offset the request started at. A dead, timed-out, or interrupted worker is reaped
@@ -281,11 +289,17 @@ class SubprocessExtractor:
             proc, tmpdir = self._proc, self._tmp
             assert proc is not None and proc.stdin is not None and tmpdir is not None
             tmp = Path(tmpdir.name)
-            out_json = tmp / "extraction.json"
-            out_json.unlink(missing_ok=True)
+            dest = out_path if out_path is not None else (tmp / "extraction.json")
+            dest.unlink(missing_ok=True)
             start = (tmp / "stderr.log").stat().st_size
             request, use_v2 = self._build_request(
-                in_path, out_json, ocr_lang, reader=reader, pages=pages, preview=preview
+                in_path,
+                dest,
+                ocr_lang,
+                reader=reader,
+                pages=pages,
+                preview=preview,
+                document_key=document_key,
             )
             paged = False  # a page line proves the worker read this request
             reply_msg: dict[str, Any] | None = None
@@ -352,6 +366,19 @@ class SubprocessExtractor:
                     "limit (raise it with: groundly config set ingestion.max_file_size_mb <MB>)"
                 )
 
+    @staticmethod
+    def _raise_for_status(status: str, path: Path, tail: str) -> None:
+        if status == "model_unavailable":
+            raise ModelUnavailable(tail or "extractor model unavailable")
+        if status == "input_too_large":
+            raise ExtractionFailure(tail or "image too large to process")
+        if status == "no_text":
+            if path.suffix.lower() == ".pdf" or path.suffix.lower() in IMAGE_SUFFIXES:
+                raise ExtractionFailure("no readable text — OCR found nothing to extract")
+            raise ExtractionFailure("no extractable text")
+        if status != "ok":
+            raise ExtractionFailure(f"parser failed: {tail or 'the worker reported no cause'}")
+
     def _run_worker(
         self,
         path: Path,
@@ -374,16 +401,7 @@ class SubprocessExtractor:
         tail = _stderr_tail(tmp / "stderr.log", start)
         if status != "ok":
             out_json.unlink(missing_ok=True)
-        if status == "model_unavailable":
-            raise ModelUnavailable(tail or "extractor model unavailable")
-        if status == "input_too_large":
-            raise ExtractionFailure(tail or "image too large to process")
-        if status == "no_text":
-            if path.suffix.lower() == ".pdf" or path.suffix.lower() in IMAGE_SUFFIXES:
-                raise ExtractionFailure("no readable text — OCR found nothing to extract")
-            raise ExtractionFailure("no extractable text")
-        if status != "ok":
-            raise ExtractionFailure(f"parser failed: {tail or 'the worker reported no cause'}")
+        self._raise_for_status(status, path, tail)
 
         try:
             return _read_json_output(out_json)
@@ -392,6 +410,51 @@ class SubprocessExtractor:
             raise
         finally:
             out_json.unlink(missing_ok=True)
+
+    def extract_document(self, path: Path, key: DocumentKey, output: Path) -> None:
+        """Extract `path` in the isolated child into the compressed document stream at `output`."""
+        if output.is_symlink():
+            raise ExtractionFailure("refusing to write extraction output through a symlink")
+        active_reader = validate_reader_id(key.adapter)
+        raw_lang = key.settings.get("ocr_lang")
+        if raw_lang is not None:
+            if not isinstance(raw_lang, str):
+                raise ValueError("ocr_lang must be a string or null")
+            validate_ocr_lang(raw_lang)
+        self._check_file_size(path)
+        dest = output.resolve()
+        try:
+            status, tmp, start = self._exchange(
+                str(path.resolve()),
+                raw_lang,
+                reader=active_reader,
+                out_path=dest,
+                document_key=key,
+            )
+        except BaseException:
+            dest.unlink(missing_ok=True)
+            raise
+        tail = _stderr_tail(tmp / "stderr.log", start)
+        if status != "ok":
+            dest.unlink(missing_ok=True)
+        self._raise_for_status(status, path, tail)
+
+        if dest.is_symlink() or not dest.is_file():
+            dest.unlink(missing_ok=True)
+            self.close()
+            raise ExtractionFailure("parser failed: worker produced no valid output")
+        if dest.stat().st_size > MAX_COMPRESSED_BYTES:
+            dest.unlink(missing_ok=True)
+            self.close()
+            raise ExtractionFailure("extraction output too large")
+        try:
+            with dest.open("rb") as f:
+                for _ in read_document(f, expected=key):
+                    pass
+        except InvalidDocument as exc:
+            dest.unlink(missing_ok=True)
+            self.close()
+            raise ExtractionFailure(f"parser failed: {exc}") from None
 
     def extract(
         self,

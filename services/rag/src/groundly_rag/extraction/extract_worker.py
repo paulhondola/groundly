@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO, TypeGuard
 
+from groundly_rag.document import Block, DocumentKey, Locator, Page, SplitBoundary
+from groundly_rag.document_io import _parse_key, write_document
 from groundly_rag.extraction.formats import (
     DOCLING_FORMATS,
     DOCLING_SUFFIXES,
@@ -62,7 +64,7 @@ PROTOCOL_VERSION = 2
 _READER_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 ALLOWED_SETTINGS: frozenset[str] = frozenset({"max_image_pixels", "max_pages"})
 ALLOWED_REQUEST_KEYS: frozenset[str] = frozenset(
-    {"in", "out", "ocr_lang", "v", "reader", "pages", "preview", "settings"}
+    {"in", "out", "ocr_lang", "v", "reader", "pages", "preview", "settings", "mode", "key"}
 )
 _ACTIVE_MAX_PAGES: int | None = None
 
@@ -578,6 +580,354 @@ def _extract_notebook(path: Path) -> dict:
         return _extract_docling(rendered)
 
 
+_PLAIN_TEXT_SEGMENT_CHARS = 1_000_000
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
+
+
+def _line_split_boundaries(text: str) -> tuple[SplitBoundary, ...]:
+    """Return character-offset line boundaries covering `text`."""
+    boundaries: list[SplitBoundary] = []
+    pos = 0
+    for line in text.splitlines(keepends=True):
+        end = pos + len(line)
+        boundaries.append(SplitBoundary(kind="line", start=pos, end=end))
+        pos = end
+    if not boundaries and text:
+        boundaries.append(SplitBoundary(kind="line", start=0, end=len(text)))
+    return tuple(boundaries)
+
+
+def _sentence_split_boundaries(text: str) -> tuple[SplitBoundary, ...]:
+    """Return non-overlapping sentence boundaries within `text`."""
+    if not text:
+        return ()
+    boundaries: list[SplitBoundary] = []
+    start = 0
+    for match in _SENTENCE_BREAK.finditer(text):
+        end = match.start()
+        if end > start:
+            boundaries.append(SplitBoundary(kind="sentence", start=start, end=end))
+        start = match.end()
+    if start < len(text):
+        boundaries.append(SplitBoundary(kind="sentence", start=start, end=len(text)))
+    return tuple(boundaries)
+
+
+def _table_text_and_boundaries(item: Any) -> tuple[str, tuple[SplitBoundary, ...]]:
+    """Serialize a Docling TableItem grid into tab/newline text with row and cell spans."""
+    grid = getattr(getattr(item, "data", None), "grid", None) or []
+    if not any(getattr(cell, "text", "").strip() for row in grid for cell in row):
+        return "", ()
+
+    parts: list[str] = []
+    boundaries: list[SplitBoundary] = []
+    pos = 0
+    for r_idx, row in enumerate(grid):
+        if r_idx > 0:
+            parts.append("\n")
+            pos += 1
+        row_start = pos
+        for c_idx, cell in enumerate(row):
+            if c_idx > 0:
+                parts.append("\t")
+                pos += 1
+            cell_text = getattr(cell, "text", "") or ""
+            cell_start = pos
+            parts.append(cell_text)
+            pos += len(cell_text)
+            if pos > cell_start:
+                boundaries.append(SplitBoundary(kind="cell", start=cell_start, end=pos))
+        row_end = pos
+        row_kind = (
+            "header_row"
+            if row and all(bool(getattr(c, "column_header", False)) for c in row)
+            else "row"
+        )
+        if row_end > row_start:
+            boundaries.append(SplitBoundary(kind=row_kind, start=row_start, end=row_end))
+    return "".join(parts), tuple(boundaries)
+
+
+def _item_provenance(
+    item: Any, *, expected_page: int | None
+) -> tuple[int | None, int | None, int | None]:
+    """Validate and extract single-page provenance and source charspan from a Docling item."""
+    prov = getattr(item, "prov", None) or []
+    if not prov:
+        return expected_page, None, None
+    pages_in_prov = {p.page_no for p in prov}
+    if len(pages_in_prov) > 1:
+        raise ValueError(f"ambiguous cross-page attribution: {sorted(pages_in_prov)}")
+    prov_page = next(iter(pages_in_prov))
+    if expected_page is not None and prov_page != expected_page:
+        raise ValueError(
+            f"item page provenance {prov_page} does not match expected page {expected_page}"
+        )
+    spans = [
+        p.charspan
+        for p in prov
+        if getattr(p, "charspan", None) is not None
+        and len(p.charspan) == 2
+        and _is_strict_int(p.charspan[0])
+        and _is_strict_int(p.charspan[1])
+        and 0 <= p.charspan[0] <= p.charspan[1]
+    ]
+    if spans and len(spans) == len(prov):
+        return prov_page, min(s[0] for s in spans), max(s[1] for s in spans)
+    return prov_page, None, None
+
+
+def _docling_doc_to_blocks(
+    doc: "DoclingDocument",
+    *,
+    physical_page: int | None,
+    heading_stack: list[tuple[int, str]],
+    char_cursor: int = 0,
+) -> tuple[tuple[Block, ...], int]:
+    """Convert a DoclingDocument's body layer into ordered intermediate Blocks."""
+    from docling_core.types.doc import ContentLayer, DocItemLabel
+
+    blocks: list[Block] = []
+    order = 0
+    for item, _ in doc.iterate_items():
+        if getattr(item, "content_layer", ContentLayer.BODY) != ContentLayer.BODY:
+            continue
+        label = getattr(item, "label", None)
+        if label in (DocItemLabel.PAGE_HEADER, DocItemLabel.PAGE_FOOTER):
+            continue
+
+        _, char_start, char_end = _item_provenance(item, expected_page=physical_page)
+
+        heading_level: int | None = None
+        split_boundaries: tuple[SplitBoundary, ...] = ()
+        if hasattr(item, "data") and hasattr(item.data, "grid"):
+            block_text, split_boundaries = _table_text_and_boundaries(item)
+            if not block_text:
+                continue
+            kind = "table"
+        else:
+            raw_text = getattr(item, "text", None)
+            if not isinstance(raw_text, str) or not raw_text.strip():
+                continue
+            block_text = raw_text
+            if label == DocItemLabel.TITLE:
+                kind = "title"
+                heading_level = 0
+            elif label == DocItemLabel.SECTION_HEADER:
+                kind = "heading"
+                raw_level = getattr(item, "level", 1)
+                heading_level = max(1, int(raw_level)) if _is_strict_int(raw_level) else 1
+            elif label == DocItemLabel.LIST_ITEM:
+                kind = "list_item"
+                split_boundaries = _sentence_split_boundaries(block_text)
+            elif label == DocItemLabel.CODE:
+                kind = "code"
+                split_boundaries = _line_split_boundaries(block_text)
+            elif label == DocItemLabel.FORMULA:
+                kind = "equation"
+            elif label in (DocItemLabel.PARAGRAPH, DocItemLabel.TEXT):
+                kind = "paragraph"
+                split_boundaries = _sentence_split_boundaries(block_text)
+            else:
+                kind = "text"
+                split_boundaries = _sentence_split_boundaries(block_text)
+
+        if heading_level is not None:
+            while heading_stack and heading_stack[-1][0] >= heading_level:
+                heading_stack.pop()
+            heading_path = tuple(h_text for _, h_text in heading_stack)
+            heading_stack.append((heading_level, block_text.strip()))
+        else:
+            heading_path = tuple(h_text for _, h_text in heading_stack)
+
+        if physical_page is not None:
+            locator = Locator(page=physical_page, char_start=char_start, char_end=char_end)
+        else:
+            c_start = char_cursor
+            c_end = c_start + len(block_text)
+            char_cursor = c_end + 1
+            locator = Locator(page=None, char_start=c_start, char_end=c_end)
+
+        blocks.append(
+            Block(
+                kind=kind,
+                text=block_text,
+                heading_path=heading_path,
+                order=order,
+                locator=locator,
+                split_boundaries=split_boundaries,
+            )
+        )
+        order += 1
+
+    return tuple(blocks), char_cursor
+
+
+def _iter_paged_document_pages(
+    pages: "Iterable[tuple[int, DoclingDocument]]",
+    *,
+    expected_pages: Sequence[int] | None = None,
+    require_start_at_one: bool = False,
+) -> Iterator[Page]:
+    """Convert per-page DoclingDocuments into ordered Page records with carried headings."""
+    expected, expected_set = _validate_expected_pages(expected_pages)
+    carried_stack: list[tuple[int, str]] = []
+    prev_page: int | None = None
+    seen: list[int] = []
+
+    for ordinal, (n, doc) in enumerate(pages):
+        if not _is_strict_int(n) or n <= 0:
+            raise ValueError(f"invalid page number {n!r}")
+        if prev_page is not None:
+            if n == prev_page:
+                raise ValueError(f"duplicate page {n}")
+            if n < prev_page:
+                raise ValueError(f"out-of-order page {n} after {prev_page}")
+            if expected is None and n != prev_page + 1:
+                raise ValueError(f"missing page(s) between {prev_page} and {n}")
+        elif require_start_at_one and expected is None and n != 1:
+            raise ValueError(f"missing expected page 1 before page {n}")
+        if expected_set is not None and n not in expected_set:
+            raise ValueError(f"unexpected page {n} outside requested range {expected}")
+
+        if prev_page is not None and n != prev_page + 1:
+            carried_stack = []
+
+        page_stack = list(carried_stack)
+        blocks, _ = _docling_doc_to_blocks(doc, physical_page=n, heading_stack=page_stack)
+        if blocks:
+            carried_stack = page_stack
+
+        yield Page(ordinal=ordinal, physical_page=n, blocks=blocks)
+        seen.append(n)
+        prev_page = n
+
+    if expected is not None and seen != expected:
+        missing = [p for p in expected if p not in set(seen)]
+        raise ValueError(f"missing expected page(s): {missing}")
+    if require_start_at_one and expected is None and not seen:
+        raise ValueError("missing expected page(s): reader yielded no pages")
+
+
+def _extract_docling_pages(path: Path, ocr_lang: str | None = None) -> Iterator[Page]:
+    from docling.datamodel.base_models import InputFormat
+
+    input_format = InputFormat(DOCLING_FORMATS[path.suffix.lower()])
+    converter = _converter(ocr_lang)
+    _model_step(lambda: converter.initialize_pipeline(input_format))
+    doc = converter.convert(path).document
+    blocks, _ = _docling_doc_to_blocks(doc, physical_page=None, heading_stack=[])
+    if blocks:
+        yield Page(ordinal=0, physical_page=None, blocks=blocks)
+
+
+def _extract_plain_text_pages(path: Path) -> Iterator[Page]:
+    """Emit unpaginated Page record(s) from plain text with exact character offsets."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if not text.strip():
+        return
+    if len(text) <= _PLAIN_TEXT_SEGMENT_CHARS:
+        yield Page(
+            ordinal=0,
+            physical_page=None,
+            blocks=(
+                Block(
+                    kind="text",
+                    text=text,
+                    heading_path=(),
+                    order=0,
+                    locator=Locator(page=None, char_start=0, char_end=len(text)),
+                    split_boundaries=_line_split_boundaries(text),
+                ),
+            ),
+        )
+        return
+
+    pos = 0
+    ordinal = 0
+    buf: list[str] = []
+    buf_len = 0
+    seg_start = 0
+    for line in text.splitlines(keepends=True):
+        buf.append(line)
+        buf_len += len(line)
+        pos += len(line)
+        if buf_len >= _PLAIN_TEXT_SEGMENT_CHARS:
+            segment = "".join(buf)
+            yield Page(
+                ordinal=ordinal,
+                physical_page=None,
+                blocks=(
+                    Block(
+                        kind="text",
+                        text=segment,
+                        heading_path=(),
+                        order=0,
+                        locator=Locator(page=None, char_start=seg_start, char_end=pos),
+                        split_boundaries=_line_split_boundaries(segment),
+                    ),
+                ),
+            )
+            ordinal += 1
+            seg_start = pos
+            buf.clear()
+            buf_len = 0
+    if buf:
+        segment = "".join(buf)
+        yield Page(
+            ordinal=ordinal,
+            physical_page=None,
+            blocks=(
+                Block(
+                    kind="text",
+                    text=segment,
+                    heading_path=(),
+                    order=0,
+                    locator=Locator(page=None, char_start=seg_start, char_end=pos),
+                    split_boundaries=_line_split_boundaries(segment),
+                ),
+            ),
+        )
+
+
+def _extract_notebook_pages(path: Path) -> Iterator[Page]:
+    markdown = _notebook_markdown(path)
+    if not markdown:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        rendered = Path(tmp) / "notebook.md"
+        rendered.write_text(markdown, encoding="utf-8")
+        yield from _extract_docling_pages(rendered)
+
+
+def extract_pages(path: Path, ocr_lang: str | None = None) -> Iterator[Page]:
+    """Extract ordered structured Pages from a supported file in the isolated worker."""
+    if ocr_lang is not None:
+        validate_ocr_lang(ocr_lang)
+    suffix = path.suffix.lower()
+    if suffix in PAGED_SUFFIXES:
+        tmp_frame: Path | None = None
+        try:
+            read_path = _first_frame(path) if suffix in IMAGE_SUFFIXES else path
+            if read_path != path:
+                tmp_frame = read_path
+            yield from _iter_paged_document_pages(
+                _docling_page_reader(read_path, None, ocr_lang),
+                require_start_at_one=True,
+            )
+        finally:
+            if tmp_frame is not None:
+                tmp_frame.unlink(missing_ok=True)
+        return
+    if suffix in DOCLING_SUFFIXES:
+        yield from _extract_docling_pages(path, ocr_lang)
+        return
+    if suffix in NOTEBOOK_SUFFIXES:
+        yield from _extract_notebook_pages(path)
+        return
+    yield from _extract_plain_text_pages(path)
+
+
 _SERVE_STATUS = {
     EXIT_NO_TEXT: "no_text",
     EXIT_MODEL_UNAVAILABLE: "model_unavailable",
@@ -637,6 +987,8 @@ class _WorkerRequest:
     preview: bool
     settings: dict[str, int]
     protocol_version: int | None
+    mode: str = "legacy"
+    document_key: DocumentKey | None = None
 
 
 def _parse_settings(raw: object) -> dict[str, int]:
@@ -713,6 +1065,22 @@ def _parse_request(raw_line: str, readers: Mapping[str, Reader]) -> _WorkerReque
     if preview and pages is None:
         raise ValueError("preview requests require a bounded pages list")
 
+    mode = req.get("mode", "legacy")
+    if mode not in ("legacy", "document"):
+        raise ValueError(f"unsupported worker mode {mode!r}")
+    raw_key = req.get("key")
+    document_key: DocumentKey | None = None
+    if mode == "document":
+        if protocol_version != PROTOCOL_VERSION:
+            raise ValueError("document mode requires protocol v2")
+        if preview:
+            raise ValueError("preview is not supported in document mode")
+        if raw_key is None:
+            raise ValueError("document mode requires 'key'")
+        document_key = _parse_key(raw_key)
+    elif raw_key is not None:
+        raise ValueError("key is only valid in document mode")
+
     return _WorkerRequest(
         in_path=Path(in_raw),
         out_path=Path(out_raw),
@@ -722,7 +1090,76 @@ def _parse_request(raw_line: str, readers: Mapping[str, Reader]) -> _WorkerReque
         preview=preview,
         settings=settings,
         protocol_version=protocol_version,
+        mode=mode,
+        document_key=document_key,
     )
+
+
+def _handle_document(
+    in_path: Path,
+    out_path: Path,
+    ocr_lang: str | None,
+    on_page: Callable[[int], None],
+    *,
+    document_key: DocumentKey,
+    reader: str,
+    entry: Reader,
+    pages: list[int] | None,
+    max_image_pixels: int | None,
+) -> None:
+    suffix = in_path.suffix.lower()
+    tmp_frame: Path | None = None
+    has_text = False
+
+    def _iter_pages() -> Iterator[Page]:
+        nonlocal tmp_frame, has_text
+        if suffix in PAGED_SUFFIXES:
+            if suffix not in entry.suffixes:
+                raise ValueError(
+                    f"unsupported format {suffix or in_path.name!r} for reader {reader!r}"
+                )
+            read_path = (
+                _first_frame(in_path, max_image_pixels=max_image_pixels)
+                if suffix in IMAGE_SUFFIXES
+                else in_path
+            )
+            if read_path != in_path:
+                tmp_frame = read_path
+            page_stream = _iter_paged_document_pages(
+                entry.read_pages(read_path, pages, ocr_lang),
+                expected_pages=pages,
+                require_start_at_one=pages is None,
+            )
+        elif entry.read_pages is _docling_page_reader:
+            if suffix in DOCLING_SUFFIXES:
+                page_stream = _extract_docling_pages(in_path, ocr_lang)
+            elif suffix in NOTEBOOK_SUFFIXES:
+                page_stream = _extract_notebook_pages(in_path)
+            else:
+                page_stream = _extract_plain_text_pages(in_path)
+        else:
+            raise ValueError(f"unsupported format {suffix or in_path.name!r} for reader {reader!r}")
+
+        for page in page_stream:
+            if any(b.text.strip() for b in page.blocks):
+                has_text = True
+            yield page
+            if page.physical_page is not None:
+                on_page(page.physical_page)
+
+    try:
+        with out_path.open("wb") as f:
+            write_document(f, document_key, _iter_pages())
+    except BaseException:
+        out_path.unlink(missing_ok=True)
+        raise
+    finally:
+        if tmp_frame is not None:
+            tmp_frame.unlink(missing_ok=True)
+
+    if not has_text:
+        out_path.unlink(missing_ok=True)
+        sys.exit(EXIT_NO_TEXT)
 
 
 def _handle(
@@ -736,6 +1173,8 @@ def _handle(
     preview: bool = False,
     readers: Mapping[str, Reader] | None = None,
     settings: Mapping[str, int] | None = None,
+    mode: str = "legacy",
+    document_key: DocumentKey | None = None,
 ) -> None:
     global _ACTIVE_MAX_PAGES
     registry = readers if readers is not None else _default_readers()
@@ -765,6 +1204,25 @@ def _handle(
 
     prev_max_pages = _ACTIVE_MAX_PAGES
     _ACTIVE_MAX_PAGES = max_pages_override
+    if mode == "document":
+        if document_key is None:
+            raise ValueError("document mode requires document_key")
+        try:
+            _handle_document(
+                in_path,
+                out_path,
+                ocr_lang,
+                on_page,
+                document_key=document_key,
+                reader=reader,
+                entry=entry,
+                pages=pages,
+                max_image_pixels=max_image_pixels,
+            )
+        finally:
+            _ACTIVE_MAX_PAGES = prev_max_pages
+        return
+
     tmp_frame: Path | None = None
     try:
         if suffix in PAGED_SUFFIXES:
@@ -855,6 +1313,8 @@ def serve(
                     preview=parsed.preview,
                     readers=resolved_readers,
                     settings=parsed.settings,
+                    mode=parsed.mode,
+                    document_key=parsed.document_key,
                 )
             else:
                 if (
@@ -862,9 +1322,11 @@ def serve(
                     or parsed.pages is not None
                     or parsed.preview
                     or parsed.settings
+                    or parsed.mode != "legacy"
+                    or parsed.document_key is not None
                 ):
                     raise ValueError(
-                        "custom worker handler does not support reader, pages, preview, or settings"
+                        "custom worker handler does not support reader, pages, preview, settings, or document mode"
                     )
                 handle(parsed.in_path, parsed.out_path, parsed.ocr_lang, on_page)
         except SystemExit as exc:
