@@ -304,15 +304,10 @@ def _page_runs(pages: list[int]) -> list[tuple[int, int]]:
     return runs
 
 
-def docling_pages(
+def _docling_batches(
     path: Path, pages: list[int] | None, ocr_lang: str | None
-) -> "Iterator[tuple[int, DoclingDocument]]":
-    """The product's page reader: docling + RapidOCR, PAGE_BATCH pages per conversion.
-
-    Yields (page_no, one-page document) for every requested page (every page when `pages`
-    is None) in ascending order, pages with no text included, as each batch finishes. No
-    conversion ever starts past the last page: docling rejects that range. A whole-document
-    read over the page ceiling is refused after its first batch, before any page is yielded."""
+) -> "Iterator[tuple[int, int, DoclingDocument]]":
+    """Convert `path` with docling + RapidOCR in PAGE_BATCH runs without filtering pages."""
     from docling.datamodel.base_models import InputFormat
 
     input_format = InputFormat(DOCLING_FORMATS[path.suffix.lower()])
@@ -321,18 +316,12 @@ def docling_pages(
     # document's parse failure
     _model_step(lambda: converter.initialize_pipeline(input_format))
 
-    def split(result, start: int, end: int):
-        doc = result.document
-        for n in range(start, end + 1):
-            if n in doc.pages:
-                yield n, doc.filter(page_nrs={n})
-
     def convert(start: int, end: int):
         return converter.convert(path, page_range=(start, end))
 
     if pages is not None:
         for start, end in _page_runs(pages):
-            yield from split(convert(start, end), start, end)
+            yield start, end, convert(start, end).document
         return
     first = convert(1, PAGE_BATCH)
     total = first.input.page_count
@@ -344,11 +333,41 @@ def docling_pages(
             file=sys.stderr,
         )
         sys.exit(EXIT_INPUT_TOO_LARGE)
-    yield from split(first, 1, PAGE_BATCH)
+    yield 1, PAGE_BATCH, first.document
     del first
     for start in range(PAGE_BATCH + 1, total + 1, PAGE_BATCH):
         end = min(start + PAGE_BATCH - 1, total)
-        yield from split(convert(start, end), start, end)
+        yield start, end, convert(start, end).document
+
+
+def _docling_batch_pages(
+    path: Path, pages: list[int] | None, ocr_lang: str | None
+) -> "Iterator[tuple[int, DoclingDocument]]":
+    """Yield `(page_no, batch_doc)` using un-filtered batch documents so `prov.page_no` stays exact."""
+    wanted = set(pages) if pages is not None else None
+    for start, end, doc in _docling_batches(path, pages, ocr_lang):
+        for n in range(start, end + 1):
+            if n in doc.pages and (wanted is None or n in wanted):
+                yield n, doc
+
+
+def docling_pages(
+    path: Path, pages: list[int] | None, ocr_lang: str | None
+) -> "Iterator[tuple[int, DoclingDocument]]":
+    """The product's page reader: docling + RapidOCR, PAGE_BATCH pages per conversion.
+
+    Yields (page_no, one-page document) for every requested page (every page when `pages`
+    is None) in ascending order, pages with no text included, as each batch finishes. No
+    conversion ever starts past the last page: docling rejects that range. A whole-document
+    read over the page ceiling is refused after its first batch, before any page is yielded."""
+    wanted = set(pages) if pages is not None else None
+    for start, end, doc in _docling_batches(path, pages, ocr_lang):
+        for n in range(start, end + 1):
+            if n in doc.pages and (wanted is None or n in wanted):
+                yield n, doc.filter(page_nrs={n})
+
+
+_REAL_DOCLING_PAGES = docling_pages
 
 
 def _no_progress(n: int) -> None:
@@ -648,30 +667,70 @@ def _table_text_and_boundaries(item: Any) -> tuple[str, tuple[SplitBoundary, ...
     return "".join(parts), tuple(boundaries)
 
 
+def _iterate_docling_items(doc: "DoclingDocument"):
+    """Iterate Docling items including text inside PictureItems, with fallback for stub docs."""
+    try:
+        return doc.iterate_items(traverse_pictures=True)
+    except TypeError:
+        return doc.iterate_items()
+
+
+def _valid_charspan(prov_item: Any, *, max_len: int | None = None) -> tuple[int, int] | None:
+    cs = getattr(prov_item, "charspan", None)
+    if (
+        cs is not None
+        and len(cs) == 2
+        and _is_strict_int(cs[0])
+        and _is_strict_int(cs[1])
+        and 0 <= cs[0] <= cs[1]
+        and (max_len is None or cs[1] <= max_len)
+    ):
+        return (cs[0], cs[1])
+    return None
+
+
 def _item_provenance(
-    item: Any, *, expected_page: int | None
+    item: Any,
+    *,
+    expected_page: int | None,
+    target_prov_page: int | None = None,
+    is_table: bool = False,
+    text_len: int | None = None,
 ) -> tuple[int | None, int | None, int | None]:
     """Validate and extract single-page provenance and source charspan from a Docling item."""
     prov = getattr(item, "prov", None) or []
     if not prov:
         return expected_page, None, None
+    target_page = expected_page if target_prov_page is None else target_prov_page
     pages_in_prov = {p.page_no for p in prov}
     if len(pages_in_prov) > 1:
-        raise ValueError(f"ambiguous cross-page attribution: {sorted(pages_in_prov)}")
+        if is_table or expected_page is None or target_page is None or text_len is None:
+            raise ValueError(f"ambiguous cross-page attribution: {sorted(pages_in_prov)}")
+        if target_page not in pages_in_prov:
+            raise ValueError(
+                f"item page provenance {sorted(pages_in_prov)} does not match expected page {expected_page}"
+            )
+        target_provs = [p for p in prov if p.page_no == target_page]
+        other_provs = [p for p in prov if p.page_no != target_page]
+        target_spans = [
+            s for p in target_provs if (s := _valid_charspan(p, max_len=text_len)) is not None
+        ]
+        other_spans = [
+            s for p in other_provs if (s := _valid_charspan(p, max_len=text_len)) is not None
+        ]
+        if len(target_spans) != len(target_provs) or len(other_spans) != len(other_provs) or not target_spans:
+            raise ValueError(f"ambiguous cross-page attribution: {sorted(pages_in_prov)}")
+        char_start = min(s[0] for s in target_spans)
+        char_end = max(s[1] for s in target_spans)
+        if any(s[0] < char_end and char_start < s[1] for s in other_spans):
+            raise ValueError(f"ambiguous cross-page attribution: {sorted(pages_in_prov)}")
+        return target_page, char_start, char_end
     prov_page = next(iter(pages_in_prov))
-    if expected_page is not None and prov_page != expected_page:
+    if target_page is not None and prov_page != target_page:
         raise ValueError(
             f"item page provenance {prov_page} does not match expected page {expected_page}"
         )
-    spans = [
-        p.charspan
-        for p in prov
-        if getattr(p, "charspan", None) is not None
-        and len(p.charspan) == 2
-        and _is_strict_int(p.charspan[0])
-        and _is_strict_int(p.charspan[1])
-        and 0 <= p.charspan[0] <= p.charspan[1]
-    ]
+    spans = [s for p in prov if (s := _valid_charspan(p, max_len=text_len)) is not None]
     if spans and len(spans) == len(prov):
         return prov_page, min(s[0] for s in spans), max(s[1] for s in spans)
     return prov_page, None, None
@@ -683,24 +742,48 @@ def _docling_doc_to_blocks(
     physical_page: int | None,
     heading_stack: list[tuple[int, str]],
     char_cursor: int = 0,
+    page_filter: int | None = None,
 ) -> tuple[tuple[Block, ...], int]:
     """Convert a DoclingDocument's body layer into ordered intermediate Blocks."""
     from docling_core.types.doc import ContentLayer, DocItemLabel
 
+    prov_target_page = physical_page
+    if page_filter is not None:
+        prov_target_page = page_filter
+    elif physical_page is not None:
+        doc_pages = getattr(doc, "pages", None)
+        if (
+            isinstance(doc_pages, Mapping)
+            and len(doc_pages) == 1
+            and 1 in doc_pages
+            and physical_page not in doc_pages
+        ):
+            # doc.filter(page_nrs={n}) renumbers the single retained page to 1.
+            prov_target_page = 1
+
     blocks: list[Block] = []
     order = 0
-    for item, _ in doc.iterate_items():
+    for item, _ in _iterate_docling_items(doc):
         if getattr(item, "content_layer", ContentLayer.BODY) != ContentLayer.BODY:
             continue
         label = getattr(item, "label", None)
         if label in (DocItemLabel.PAGE_HEADER, DocItemLabel.PAGE_FOOTER):
             continue
 
-        _, char_start, char_end = _item_provenance(item, expected_page=physical_page)
+        prov = getattr(item, "prov", None) or []
+        if page_filter is not None and not any(p.page_no == page_filter for p in prov):
+            continue
 
+        is_table = hasattr(item, "data") and hasattr(item.data, "grid")
         heading_level: int | None = None
         split_boundaries: tuple[SplitBoundary, ...] = ()
-        if hasattr(item, "data") and hasattr(item.data, "grid"):
+        if is_table:
+            _, char_start, char_end = _item_provenance(
+                item,
+                expected_page=physical_page,
+                target_prov_page=prov_target_page,
+                is_table=True,
+            )
             block_text, split_boundaries = _table_text_and_boundaries(item)
             if not block_text:
                 continue
@@ -709,7 +792,19 @@ def _docling_doc_to_blocks(
             raw_text = getattr(item, "text", None)
             if not isinstance(raw_text, str) or not raw_text.strip():
                 continue
-            block_text = raw_text
+            _, char_start, char_end = _item_provenance(
+                item,
+                expected_page=physical_page,
+                target_prov_page=prov_target_page,
+                is_table=False,
+                text_len=len(raw_text),
+            )
+            if len({p.page_no for p in prov}) > 1 and char_start is not None and char_end is not None:
+                block_text = raw_text[char_start:char_end]
+                if not block_text.strip():
+                    continue
+            else:
+                block_text = raw_text
             if label == DocItemLabel.TITLE:
                 kind = "title"
                 heading_level = 0
@@ -768,6 +863,7 @@ def _iter_paged_document_pages(
     *,
     expected_pages: Sequence[int] | None = None,
     require_start_at_one: bool = False,
+    filter_by_page: bool = False,
 ) -> Iterator[Page]:
     """Convert per-page DoclingDocuments into ordered Page records with carried headings."""
     expected, expected_set = _validate_expected_pages(expected_pages)
@@ -794,7 +890,12 @@ def _iter_paged_document_pages(
             carried_stack = []
 
         page_stack = list(carried_stack)
-        blocks, _ = _docling_doc_to_blocks(doc, physical_page=n, heading_stack=page_stack)
+        blocks, _ = _docling_doc_to_blocks(
+            doc,
+            physical_page=n,
+            heading_stack=page_stack,
+            page_filter=n if filter_by_page else None,
+        )
         if blocks:
             carried_stack = page_stack
 
@@ -911,10 +1012,17 @@ def extract_pages(path: Path, ocr_lang: str | None = None) -> Iterator[Page]:
             read_path = _first_frame(path) if suffix in IMAGE_SUFFIXES else path
             if read_path != path:
                 tmp_frame = read_path
-            yield from _iter_paged_document_pages(
-                _docling_page_reader(read_path, None, ocr_lang),
-                require_start_at_one=True,
-            )
+            if docling_pages is _REAL_DOCLING_PAGES:
+                yield from _iter_paged_document_pages(
+                    _docling_batch_pages(read_path, None, ocr_lang),
+                    require_start_at_one=True,
+                    filter_by_page=True,
+                )
+            else:
+                yield from _iter_paged_document_pages(
+                    _docling_page_reader(read_path, None, ocr_lang),
+                    require_start_at_one=True,
+                )
         finally:
             if tmp_frame is not None:
                 tmp_frame.unlink(missing_ok=True)
@@ -1125,11 +1233,19 @@ def _handle_document(
             )
             if read_path != in_path:
                 tmp_frame = read_path
-            page_stream = _iter_paged_document_pages(
-                entry.read_pages(read_path, pages, ocr_lang),
-                expected_pages=pages,
-                require_start_at_one=pages is None,
-            )
+            if entry.read_pages is _docling_page_reader and docling_pages is _REAL_DOCLING_PAGES:
+                page_stream = _iter_paged_document_pages(
+                    _docling_batch_pages(read_path, pages, ocr_lang),
+                    expected_pages=pages,
+                    require_start_at_one=pages is None,
+                    filter_by_page=True,
+                )
+            else:
+                page_stream = _iter_paged_document_pages(
+                    entry.read_pages(read_path, pages, ocr_lang),
+                    expected_pages=pages,
+                    require_start_at_one=pages is None,
+                )
         elif entry.read_pages is _docling_page_reader:
             if suffix in DOCLING_SUFFIXES:
                 page_stream = _extract_docling_pages(in_path, ocr_lang)

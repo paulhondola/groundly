@@ -906,14 +906,148 @@ def test_extract_pages_title_only_heading_carry_and_cross_page_rejection(tmp_pat
     assert pages[2].blocks[0].text == "Body on page three."
     assert pages[2].blocks[0].heading_path == ("Carried Section Title",)
 
-    # 2. Ambiguous cross-page attribution must be rejected
+    # 2. Ambiguous cross-page attribution (overlapping charspans) must be rejected
     bad_doc = DoclingDocument(name="bad")
     bad_doc.add_text(
         label=DocItemLabel.PARAGRAPH,
         text="Spans two pages",
-        prov=ProvenanceItem(page_no=1, bbox=bbox, charspan=(0, 5)),
+        prov=ProvenanceItem(page_no=1, bbox=bbox, charspan=(0, 10)),
     )
     bad_doc.texts[0].prov.append(ProvenanceItem(page_no=2, bbox=bbox, charspan=(5, 15)))
     monkeypatch.setattr(extract_worker, "docling_pages", lambda p, pages, lang: [(1, bad_doc)])
     with pytest.raises(ValueError, match="ambiguous cross-page attribution"):
         list(extract_worker.extract_pages(dummy_pdf, None))
+
+
+def test_docling_doc_to_blocks_extracts_picture_text_batch_pages_and_charspans():
+    from docling_core.types.doc import (
+        BoundingBox,
+        CoordOrigin,
+        DocItemLabel,
+        DoclingDocument,
+        PageItem,
+        ProvenanceItem,
+        Size,
+        TableCell,
+        TableData,
+    )
+    from groundly_rag.document import Locator
+    from groundly_rag.extraction.extract_worker import _docling_doc_to_blocks
+
+    bbox = BoundingBox(l=0, t=100, r=100, b=80, coord_origin=CoordOrigin.BOTTOMLEFT)
+
+    # 1. PictureItem child text is extracted via traverse_pictures=True
+    pic_doc = DoclingDocument(name="pic")
+    pic = pic_doc.add_picture(prov=ProvenanceItem(page_no=1, bbox=bbox, charspan=(0, 0)))
+    pic_doc.add_text(
+        label=DocItemLabel.TEXT,
+        text="Diagram label inside picture",
+        parent=pic,
+        prov=ProvenanceItem(page_no=1, bbox=bbox, charspan=(0, 28)),
+    )
+    assert [
+        getattr(item, "text", None)
+        for item, _ in pic_doc.iterate_items()
+        if getattr(item, "text", None)
+    ] == []
+    pic_blocks, _ = _docling_doc_to_blocks(pic_doc, physical_page=1, heading_stack=[])
+    assert [b.text for b in pic_blocks] == ["Diagram label inside picture"]
+
+    # 2. 1-page doc.filter-renumbered doc at page 33 (pages={1: ...}, prov.page_no=1)
+    filtered_33 = DoclingDocument(name="p33")
+    filtered_33.pages[1] = PageItem(page_no=1, size=Size(width=100, height=100))
+    filtered_33.add_text(
+        label=DocItemLabel.PARAGRAPH,
+        text="Page thirty-three content.",
+        prov=ProvenanceItem(page_no=1, bbox=bbox, charspan=(0, 26)),
+    )
+    blocks_33, _ = _docling_doc_to_blocks(filtered_33, physical_page=33, heading_stack=[])
+    assert len(blocks_33) == 1
+    assert blocks_33[0].locator == Locator(page=33, char_start=0, char_end=26)
+
+    # Wrong page_no=99 on that 1-page filtered doc is still rejected
+    bad_filtered = DoclingDocument(name="bad33")
+    bad_filtered.pages[1] = PageItem(page_no=1, size=Size(width=100, height=100))
+    bad_filtered.add_text(
+        label=DocItemLabel.PARAGRAPH,
+        text="Wrong page.",
+        prov=ProvenanceItem(page_no=99, bbox=bbox, charspan=(0, 11)),
+    )
+    with pytest.raises(ValueError, match="item page provenance 99 does not match expected page 33"):
+        _docling_doc_to_blocks(bad_filtered, physical_page=33, heading_stack=[])
+
+    # 3. Unfiltered batch DoclingDocument with page_filter and multi-page charspan slicing
+    batch_doc = DoclingDocument(name="batch")
+    batch_doc.pages[19] = PageItem(page_no=19, size=Size(width=100, height=100))
+    batch_doc.pages[20] = PageItem(page_no=20, size=Size(width=100, height=100))
+    batch_doc.pages[33] = PageItem(page_no=33, size=Size(width=100, height=100))
+    full_text = "First page twenty-eight char Second part"
+    assert len(full_text) == 40
+    batch_doc.add_text(
+        label=DocItemLabel.PARAGRAPH,
+        text=full_text,
+        prov=ProvenanceItem(page_no=19, bbox=bbox, charspan=(0, 28)),
+    )
+    batch_doc.texts[0].prov.append(ProvenanceItem(page_no=20, bbox=bbox, charspan=(29, 40)))
+    batch_doc.add_text(
+        label=DocItemLabel.PARAGRAPH,
+        text="Only on page 33.",
+        prov=ProvenanceItem(page_no=33, bbox=bbox, charspan=(0, 16)),
+    )
+
+    p19_blocks, _ = _docling_doc_to_blocks(
+        batch_doc, physical_page=19, heading_stack=[], page_filter=19
+    )
+    assert [(b.text, b.locator) for b in p19_blocks] == [
+        (full_text[0:28], Locator(page=19, char_start=0, char_end=28))
+    ]
+    p20_blocks, _ = _docling_doc_to_blocks(
+        batch_doc, physical_page=20, heading_stack=[], page_filter=20
+    )
+    assert [(b.text, b.locator) for b in p20_blocks] == [
+        (full_text[29:40], Locator(page=20, char_start=29, char_end=40))
+    ]
+    p33_blocks, _ = _docling_doc_to_blocks(
+        batch_doc, physical_page=33, heading_stack=[], page_filter=33
+    )
+    assert [(b.text, b.locator) for b in p33_blocks] == [
+        ("Only on page 33.", Locator(page=33, char_start=0, char_end=16))
+    ]
+
+    # 4. Multi-page prov on a TableItem still raises ambiguous cross-page attribution
+    table_doc = DoclingDocument(name="tbl")
+    table_doc.pages[19] = PageItem(page_no=19, size=Size(width=100, height=100))
+    table_doc.pages[20] = PageItem(page_no=20, size=Size(width=100, height=100))
+    table_data = TableData(
+        num_rows=1,
+        num_cols=1,
+        table_cells=[
+            TableCell(
+                text="cell",
+                start_row_offset_idx=0,
+                end_row_offset_idx=1,
+                start_col_offset_idx=0,
+                end_col_offset_idx=1,
+            )
+        ],
+    )
+    table_item = table_doc.add_table(
+        data=table_data,
+        prov=ProvenanceItem(page_no=19, bbox=bbox, charspan=(0, 4)),
+    )
+    table_item.prov.append(ProvenanceItem(page_no=20, bbox=bbox, charspan=(5, 9)))
+    with pytest.raises(ValueError, match="ambiguous cross-page attribution"):
+        _docling_doc_to_blocks(table_doc, physical_page=19, heading_stack=[], page_filter=19)
+
+    # 5. Multi-page prov with out-of-bounds charspan raises ambiguous cross-page attribution
+    oob_doc = DoclingDocument(name="oob")
+    oob_doc.pages[19] = PageItem(page_no=19, size=Size(width=100, height=100))
+    oob_doc.pages[20] = PageItem(page_no=20, size=Size(width=100, height=100))
+    oob_doc.add_text(
+        label=DocItemLabel.PARAGRAPH,
+        text="short",
+        prov=ProvenanceItem(page_no=19, bbox=bbox, charspan=(0, 5)),
+    )
+    oob_doc.texts[0].prov.append(ProvenanceItem(page_no=20, bbox=bbox, charspan=(6, 999)))
+    with pytest.raises(ValueError, match="ambiguous cross-page attribution"):
+        _docling_doc_to_blocks(oob_doc, physical_page=19, heading_stack=[], page_filter=19)

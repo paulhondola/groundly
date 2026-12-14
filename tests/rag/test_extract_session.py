@@ -263,3 +263,72 @@ def test_document_session_reports_progress_and_recovers(tmp_path):
         assert len(ok_pages) == 1
         assert ok_pages[0].physical_page is None
         assert ok_pages[0].blocks[0].text != pid_before
+
+
+def test_handle_document_uses_unfiltered_batches_for_real_docling_reader(tmp_path, monkeypatch):
+    from docling_core.types.doc import (
+        BoundingBox,
+        CoordOrigin,
+        DocItemLabel,
+        DoclingDocument,
+        PageItem,
+        ProvenanceItem,
+        Size,
+    )
+    from groundly_rag.document import Locator
+    from groundly_rag.extraction import extract_worker
+
+    bbox = BoundingBox(l=0, t=100, r=100, b=80, coord_origin=CoordOrigin.BOTTOMLEFT)
+    batch_doc = DoclingDocument(name="batch")
+    batch_doc.pages[33] = PageItem(page_no=33, size=Size(width=100, height=100))
+    batch_doc.pages[34] = PageItem(page_no=34, size=Size(width=100, height=100))
+
+    pic = batch_doc.add_picture(prov=ProvenanceItem(page_no=33, bbox=bbox, charspan=(0, 0)))
+    batch_doc.add_text(
+        label=DocItemLabel.TEXT,
+        text="Chart text on p33",
+        parent=pic,
+        prov=ProvenanceItem(page_no=33, bbox=bbox, charspan=(0, 17)),
+    )
+    shared = "Page 33 prefix.... Page 34 suffix.."
+    assert len(shared) == 35
+    batch_doc.add_text(
+        label=DocItemLabel.PARAGRAPH,
+        text=shared,
+        prov=ProvenanceItem(page_no=33, bbox=bbox, charspan=(0, 18)),
+    )
+    batch_doc.texts[-1].prov.append(ProvenanceItem(page_no=34, bbox=bbox, charspan=(19, 35)))
+
+    monkeypatch.setattr(
+        extract_worker,
+        "_docling_batches",
+        lambda path, pages, ocr_lang: [(33, 34, batch_doc)],
+    )
+
+    pdf_path = tmp_path / "long.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4")
+    out_path = tmp_path / "long.jsonl.zst"
+    key = _doc_key("long.pdf")
+    seen_pages: list[int] = []
+
+    extract_worker._handle(
+        pdf_path,
+        out_path,
+        None,
+        seen_pages.append,
+        pages=[33, 34],
+        mode="document",
+        document_key=key,
+    )
+
+    assert seen_pages == [33, 34]
+    with out_path.open("rb") as f:
+        pages = list(read_document(f, expected=key))
+    assert [p.physical_page for p in pages] == [33, 34]
+    assert [(b.text, b.locator) for b in pages[0].blocks] == [
+        ("Chart text on p33", Locator(page=33, char_start=0, char_end=17)),
+        (shared[0:18], Locator(page=33, char_start=0, char_end=18)),
+    ]
+    assert [(b.text, b.locator) for b in pages[1].blocks] == [
+        (shared[19:35], Locator(page=34, char_start=19, char_end=35)),
+    ]
