@@ -1,6 +1,6 @@
 # Groundly software factory
 
-15 December 2026 · Proposed for approval · Development tooling
+Approved 15 December 2026 · Development tooling · [First implementation plan](../plans/2026-12-15-groundly-factory-1-local.md)
 
 ## Purpose
 
