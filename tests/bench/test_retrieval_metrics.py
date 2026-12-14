@@ -1,9 +1,11 @@
 import math
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
 
 from bench.retrieval.comparison import (
+    compare,
     complete_footprint_mb,
     footprint_conclusive,
     quality_passes,
@@ -199,3 +201,104 @@ def test_temporary_groundly_home_sets_isolated_home_and_free_port(
         assert os.environ["GROUNDLY_PORT"] == str(port)
     assert os.environ["GROUNDLY_HOME"] == "/tmp/original-home"
     assert os.environ["GROUNDLY_PORT"] == "8765"
+
+
+def _make_report(
+    path: Path,
+    *,
+    label: str = "run",
+    corpus_digest: str = "digest-corpus-1",
+    queries_digest: str = "digest-queries-1",
+    pins: Mapping[str, object] | None = None,
+    metrics_dict: Mapping[str, float] | None = None,
+    ranks: Sequence[Mapping[str, object]] | None = None,
+    extra: Mapping[str, object] | None = None,
+) -> Path:
+    import json
+
+    default_pins = {
+        "default_reader": "docling",
+        "embedding_model": "BAAI/bge-m3",
+        "embedding_revision": "rev1",
+        "reranker_model": "BAAI/bge-reranker-v2-m3",
+        "reranker_revision": "rev2",
+        "chunk_max_tokens": 512,
+    }
+    default_ranks = [
+        {"index": i, "file": f"f{i}.pdf", "page": i + 1, "exact_rank": 1, "within1_rank": 1}
+        for i in range(10)
+    ]
+    payload: dict[str, object] = {
+        "label": label,
+        "corpus_digest": corpus_digest,
+        "queries_digest": queries_digest,
+        "query_count": len(ranks) if ranks is not None else len(default_ranks),
+        "k": 8,
+        "rerank": True,
+        "pins": pins if pins is not None else default_pins,
+        "metrics": metrics_dict
+        if metrics_dict is not None
+        else {"hit_exact@8": 0.94, "hit_within1@8": 0.98, "mrr_within1@8": 0.835},
+        "per_query_ranks": ranks if ranks is not None else default_ranks,
+        "job_counts": {"active": {"running": 0, "queued": 0}, "total": 1, "by_state": {"succeeded": 1}},
+    }
+    if extra:
+        payload.update(extra)
+    path.write_text(json.dumps(payload))
+    return path
+
+
+def test_compare_rejects_mismatched_corpora_and_lost_files(tmp_path: Path) -> None:
+    control = _make_report(tmp_path / "control.json", label="control")
+
+    # 1. Valid candidate with single ranking regression at index 7 still passes gate.
+    regressed_ranks = [
+        {
+            "index": i,
+            "file": f"f{i}.pdf",
+            "page": i + 1,
+            "exact_rank": 3 if i == 7 else 1,
+            "within1_rank": 2 if i == 7 else 1,
+        }
+        for i in range(10)
+    ]
+    passing_candidate = _make_report(
+        tmp_path / "passing.json",
+        label="candidate",
+        ranks=regressed_ranks,
+    )
+    ok_report = compare(control, passing_candidate)
+    assert ok_report["accepted"] is True
+    assert ok_report["regressed_queries"] == [7]
+
+    # 2. Lost content / missing files rejects even with improved metrics.
+    lost_files_candidate = _make_report(
+        tmp_path / "lost.json",
+        metrics_dict={"hit_exact@8": 1.0, "hit_within1@8": 1.0, "mrr_within1@8": 1.0},
+        extra={"missing_files": 1},
+    )
+    lost_report = compare(control, lost_files_candidate)
+    assert lost_report["accepted"] is False
+
+    # 3. Mismatched corpus digest rejects.
+    bad_corpus = _make_report(tmp_path / "bad_corpus.json", corpus_digest="other-corpus")
+    assert compare(control, bad_corpus)["accepted"] is False
+
+    # 4. Mismatched query digest rejects.
+    bad_queries = _make_report(tmp_path / "bad_queries.json", queries_digest="other-queries")
+    assert compare(control, bad_queries)["accepted"] is False
+
+    # 5. Mismatched model pins rejects.
+    bad_pins = _make_report(
+        tmp_path / "bad_pins.json",
+        pins={"default_reader": "docling", "embedding_model": "other", "chunk_max_tokens": 512},
+    )
+    assert compare(control, bad_pins)["accepted"] is False
+
+    # 6. Mismatched query order rejects.
+    reordered_ranks = [
+        {"index": i, "file": f"f{9 - i}.pdf", "page": 10 - i, "exact_rank": 1, "within1_rank": 1}
+        for i in range(10)
+    ]
+    bad_order = _make_report(tmp_path / "bad_order.json", ranks=reordered_ranks)
+    assert compare(control, bad_order)["accepted"] is False
