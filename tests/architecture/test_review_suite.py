@@ -65,3 +65,9 @@ def test_review_entry_points():
     assert all(role in procedure for role in ROLES)
     for verdict in ("Block", "Incomplete", "Ready with advice", "Ready"):
         assert f"**{verdict}**" in procedure
+
+
+def test_shadowed_command_fallback():
+    fallback = "follow `docs/agents/review/orchestrator.md` and dispatch all ten"
+    for path in (ROOT / "AGENTS.md", REVIEW / "smoke.md"):
+        assert fallback in path.read_text()
