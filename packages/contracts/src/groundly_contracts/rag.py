@@ -4,6 +4,8 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter
 
+from groundly_contracts.api import CacheStats, CacheWarning
+
 # A content revision: the sha256 of the file's bytes, lowercase hex.
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
@@ -50,6 +52,8 @@ class RagFileOutcome(_Strict):
     chunks: int = Field(ge=0)
     error: str | None
     sha256: Sha256 | None = None
+    cache: CacheStats = Field(default_factory=CacheStats)
+    cache_warnings: list[CacheWarning] = Field(default_factory=list)
 
 
 class RagIndexDone(_Strict):
@@ -133,6 +137,21 @@ class RagIndexedFile(_Strict):
     source: SourceName
     relative_path: RelativePath
     sha256: Sha256
+
+
+class RelativeFile(_Strict):
+    source: SourceName
+    relative_path: RelativePath
+
+
+class RagCachePruneRequest(_Strict):
+    subject: str
+    current: list[RagIndexedFile]
+    removed: list[RelativeFile]
+
+
+class RagCachePruneResponse(_Strict):
+    warnings: list[CacheWarning] = Field(default_factory=list)
 
 
 class RagIndexedResponse(_Strict):

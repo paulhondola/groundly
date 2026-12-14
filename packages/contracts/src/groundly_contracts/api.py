@@ -16,6 +16,22 @@ class IndexBody(_Strict):
     name: str | None = None
 
 
+CacheWarning = Literal[
+    "cache_read_failed",
+    "cache_corrupt",
+    "cache_write_failed",
+    "cache_unsafe_path",
+    "prune_failed",
+]
+
+
+class CacheStats(_Strict):
+    hits: int = Field(default=0, ge=0, strict=True)
+    misses: int = Field(default=0, ge=0, strict=True)
+    corrupt: int = Field(default=0, ge=0, strict=True)
+    write_failures: int = Field(default=0, ge=0, strict=True)
+
+
 class FileOutcome(_Strict):
     source: str
     relative_path: str
@@ -23,6 +39,8 @@ class FileOutcome(_Strict):
     pages: int | None
     chunks: int
     error: str | None
+    cache: CacheStats = Field(default_factory=CacheStats)
+    cache_warnings: list[CacheWarning] = Field(default_factory=list)
 
 
 class IndexResult(_Strict):
@@ -65,6 +83,8 @@ class JobDetail(JobInfo):
     """The job with its per-file outcomes in the order recorded."""
 
     items: list[FileOutcome]
+    cache: CacheStats = Field(default_factory=CacheStats)
+    cache_warnings: list[CacheWarning] = Field(default_factory=list)
 
 
 class JobList(_Strict):

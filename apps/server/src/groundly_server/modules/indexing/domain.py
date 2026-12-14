@@ -57,6 +57,7 @@ class SourcePlan:
     source: str
     available: bool
     files: list[PlannedFile]
+    unlisted: tuple[str, ...] = ()
 
     def to_index(self) -> list[PlannedFile]:
         wanted = (FileClass.NEW, FileClass.MODIFIED, FileClass.RETRY)
@@ -115,4 +116,9 @@ def plan_source(
             planned.append(
                 PlannedFile(source, rel, FileClass.MISSING, None, r.sha256, r.size, r.mtime_ns)
             )
-    return SourcePlan(source, available=True, files=sorted(planned, key=lambda p: p.relative_path))
+    return SourcePlan(
+        source,
+        available=True,
+        files=sorted(planned, key=lambda p: p.relative_path),
+        unlisted=tuple(unlisted),
+    )

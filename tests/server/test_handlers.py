@@ -100,6 +100,9 @@ class FakeRag:
             for (src, rel), sha in self.held.items()
         ]
 
+    async def prune_cache(self, subject, current, removed):
+        return []
+
     async def search(self, request):
         return RagSearchResponse(
             hits=[
@@ -959,3 +962,43 @@ async def test_external_cancel_during_prepare_cancels_child_task_and_retrieves_e
         assert unhandled == []
     finally:
         loop.set_exception_handler(prev_handler)
+
+
+async def test_prune_cache_skips_on_cancel_and_preserves_offline_and_unselected_sources(tmp_path):
+    class RecordingRag(FakeRag):
+        def __init__(self):
+            super().__init__()
+            self.prune_calls = []
+
+        async def prune_cache(self, subject, current, removed):
+            self.prune_calls.append((subject, current, removed))
+            return []
+
+    rag = RecordingRag()
+    w = World(tmp_path, rag)
+    s1 = tmp_path / "s1"
+    s1.mkdir()
+    (s1 / "a.md").write_text("a")
+    s2 = tmp_path / "s2"
+    s2.mkdir()
+    (s2 / "b.md").write_text("b")
+    await w.link("os", s1, "s1")
+    await w.link("os", s2, "s2")
+    await w.index("os")
+    assert len(rag.prune_calls) == 1
+
+    # Cancelled run must not prune.
+    rag.prune_calls.clear()
+    (s1 / "a.md").write_text("a2")
+    cancel = asyncio.Event()
+    cancel.set()
+    await SourceIndexer(w.catalog, rag).run("os", ["s1"], cancel=cancel)
+    assert rag.prune_calls == []
+
+    # Offline s1 + unselected s2: neither appears in current or removed.
+    rag.prune_calls.clear()
+    shutil.rmtree(s1)
+    await w.index("os", ["s1"])
+    assert len(rag.prune_calls) == 1
+    _, current, removed = rag.prune_calls[0]
+    assert current == [] and removed == []

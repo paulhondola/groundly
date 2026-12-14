@@ -342,6 +342,34 @@ def _iter_decompressed_lines(reader: Any) -> Iterator[bytes]:
         raise InvalidDocument("truncated record at end of document stream")
 
 
+def read_document_key(src: BinaryIO) -> DocumentKey:
+    """Validate and return only the DocumentKey from the header of a compressed document stream."""
+    bounded_src = _BoundedReader(src, MAX_COMPRESSED_BYTES)
+    dctx = zstd.ZstdDecompressor(max_window_size=MAX_WINDOW_BYTES)
+    try:
+        with dctx.stream_reader(
+            bounded_src,
+            read_size=_IO_CHUNK_BYTES,
+            read_across_frames=True,
+            closefd=False,
+        ) as reader:
+            lines = _iter_decompressed_lines(reader)
+            header_raw = next(lines, None)
+            if header_raw is None:
+                raise InvalidDocument("empty document stream: missing header")
+            header = _parse_json_line(header_raw)
+            if set(header) != _HEADER_KEYS or header["type"] != "header":
+                raise InvalidDocument("invalid document header")
+            if not is_strict_int(header["version"]) or header["version"] != STREAM_VERSION:
+                raise InvalidDocument(f"unsupported stream version: {header['version']!r}")
+            parsed_key = _parse_key(header["key"])
+            if header["key_digest"] != parsed_key.digest():
+                raise InvalidDocument("document header key_digest mismatch")
+            return parsed_key
+    except zstd.ZstdError as exc:
+        raise InvalidDocument(f"corrupt zstd stream: {exc}") from exc
+
+
 def read_document(
     src: BinaryIO,
     expected: DocumentKey,

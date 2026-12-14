@@ -54,6 +54,7 @@ class Job:
     reason: str | None = None
     # The sources whose folder the run could not reach; None until the job finishes.
     unavailable_sources: list[str] | None = None
+    cache_warnings: list[str] | None = None
     id: int | None = None
 
     def _require(self, action: str, *allowed: str) -> None:
@@ -73,11 +74,19 @@ class Job:
             return True
         return False
 
-    def finish(self, now: str, *, stopped_on_cancel: bool, unavailable_sources: list[str]) -> None:
+    def finish(
+        self,
+        now: str,
+        *,
+        stopped_on_cancel: bool,
+        unavailable_sources: list[str],
+        cache_warnings: list[str] | None = None,
+    ) -> None:
         self._require("finish", "running", "cancelling")
         self.state = "cancelled" if stopped_on_cancel else "succeeded"
         self.finished_at = now
         self.unavailable_sources = unavailable_sources
+        self.cache_warnings = list(cache_warnings) if cache_warnings else None
 
     def fail(self, now: str, error: str) -> None:
         self._require("fail", "running", "cancelling")

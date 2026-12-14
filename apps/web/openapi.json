@@ -21,6 +21,37 @@
         "title": "BrokenSubject",
         "type": "object"
       },
+      "CacheStats": {
+        "additionalProperties": false,
+        "properties": {
+          "corrupt": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Corrupt",
+            "type": "integer"
+          },
+          "hits": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Hits",
+            "type": "integer"
+          },
+          "misses": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Misses",
+            "type": "integer"
+          },
+          "write_failures": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Write Failures",
+            "type": "integer"
+          }
+        },
+        "title": "CacheStats",
+        "type": "object"
+      },
       "CoreStatus": {
         "additionalProperties": false,
         "properties": {
@@ -52,6 +83,23 @@
       "FileOutcome": {
         "additionalProperties": false,
         "properties": {
+          "cache": {
+            "$ref": "#/components/schemas/CacheStats"
+          },
+          "cache_warnings": {
+            "items": {
+              "enum": [
+                "cache_read_failed",
+                "cache_corrupt",
+                "cache_write_failed",
+                "cache_unsafe_path",
+                "prune_failed"
+              ],
+              "type": "string"
+            },
+            "title": "Cache Warnings",
+            "type": "array"
+          },
           "chunks": {
             "title": "Chunks",
             "type": "integer"
@@ -223,6 +271,23 @@
         "additionalProperties": false,
         "description": "The job with its per-file outcomes in the order recorded.",
         "properties": {
+          "cache": {
+            "$ref": "#/components/schemas/CacheStats"
+          },
+          "cache_warnings": {
+            "items": {
+              "enum": [
+                "cache_read_failed",
+                "cache_corrupt",
+                "cache_write_failed",
+                "cache_unsafe_path",
+                "prune_failed"
+              ],
+              "type": "string"
+            },
+            "title": "Cache Warnings",
+            "type": "array"
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"

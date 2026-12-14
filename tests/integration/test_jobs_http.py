@@ -163,3 +163,267 @@ async def test_index_refusals_come_before_any_job(core, tmp_path):
     assert r.status_code == 422 and "not an absolute path" in r.json()["detail"]
     assert (await client.get("/api/jobs")).json()["jobs"] == []
     assert not (tmp_path / "home/subjects/demo").exists()
+
+
+async def test_cache_totals_survive_restart(tmp_path, cached_models, monkeypatch):
+    from groundly_contracts.api import JobDetail
+    from groundly_rag.extraction_cache import CacheWriteError, ExtractionCache
+
+    home = tmp_path / "home"
+    src = tmp_path / "notes"
+    src.mkdir()
+    (src / "hit.md").write_text("# Hit\n\nCached content.")
+    (src / "corrupt.md").write_text("# Corrupt\n\nWill be corrupted.")
+    (src / "unchanged.md").write_text("# Unchanged\n\nStays the same.")
+
+    rag_app = create_rag(
+        models=cached_models,
+        token="t",
+        home=home,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+    )
+    rag_client = httpx.AsyncClient(
+        transport=httpx.ASGITransport(rag_app),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    )
+    app1 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client))
+    async with (
+        running(app1),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app1), base_url="http://127.0.0.1:8765"
+        ) as client,
+    ):
+        r = await client.post("/api/subjects/demo/index", json={"path": str(src)})
+        assert r.status_code == 202
+        await wait_job(client, r.json()["id"])
+
+    # Corrupt corrupt.md's cache entry, drop hit.md/corrupt.md from index.db? No:
+    # Modify write_fail.md (new file), corrupt corrupt.md's cache file, and make hit.md
+    # re-index (by removing hit.md and corrupt.md from index.db or by dropping index.db?
+    # If we drop index.db, unchanged.md would also re-index! Instead, mark hit.md and
+    # corrupt.md as failed in subject.db or delete their rows from index.db).
+    cache_files = sorted((home / "subjects/demo/extraction-cache").rglob("*.jsonl.zst"))
+    assert len(cache_files) == 3
+
+    import sqlite3
+
+    from groundly_rag.document_io import read_document_key
+
+    # Find which cache file belongs to corrupt.md and corrupt it; keep hit.md's cache intact.
+    for cf in cache_files:
+        with cf.open("rb") as fh:
+            key = read_document_key(fh)
+        if key.relative_path == "corrupt.md":
+            cf.write_bytes(b"not-a-valid-zstd-stream")
+
+    # Delete hit.md and corrupt.md from index.db so Core sends them for indexing while
+    # unchanged.md stays unchanged.
+    idx_db = home / "subjects/demo/representations/default/index.db"
+    with sqlite3.connect(idx_db) as conn:
+        conn.execute("DELETE FROM files WHERE relative_path IN ('hit.md', 'corrupt.md')")
+
+    (src / "write_fail.md").write_text("# Write fail\n\nPublish fails.")
+    orig_publish = ExtractionCache.publish
+
+    def fail_write_fail(self, key, validated):
+        if key.relative_path == "write_fail.md":
+            raise CacheWriteError("simulated disk full")
+        return orig_publish(self, key, validated)
+
+    monkeypatch.setattr(ExtractionCache, "publish", fail_write_fail)
+
+    app2 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client))
+    async with (
+        running(app2),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app2), base_url="http://127.0.0.1:8765"
+        ) as client,
+    ):
+        r = await client.post("/api/subjects/demo/index", json={})
+        assert r.status_code == 202
+        job_id = r.json()["id"]
+        done = await wait_job(client, job_id)
+        assert done["state"] == "succeeded"
+
+    # Restart Core and check persisted JobDetail cache totals.
+    app3 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client))
+    async with (
+        running(app3),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app3), base_url="http://127.0.0.1:8765"
+        ) as client,
+    ):
+        reloaded = JobDetail.model_validate((await client.get(f"/api/jobs/{job_id}")).json())
+        s = reloaded.cache
+        assert (s.hits, s.misses, s.corrupt, s.write_failures) == (1, 2, 1, 1)
+
+
+async def test_empty_scan_prunes_only_confirmed_obsolete_revisions(tmp_path, cached_models):
+    import hashlib
+
+    from groundly_rag.document import DocumentKey, Page
+    from groundly_rag.document_io import write_document
+    from groundly_rag.extraction_cache import ExtractionCache
+
+    home = tmp_path / "home"
+    s_main = tmp_path / "main"
+    s_offline = tmp_path / "offline"
+    s_unselected = tmp_path / "unselected"
+    for d in (s_main, s_offline, s_unselected):
+        d.mkdir()
+    (s_main / "keep.md").write_text("# Keep\n\nCurrent.")
+    (s_main / "gone.md").write_text("# Gone\n\nWill be removed.")
+    (s_offline / "off.md").write_text("# Offline\n\nOffline source.")
+    (s_unselected / "unsel.md").write_text("# Unselected\n\nUnselected source.")
+
+    rag_app = create_rag(
+        models=cached_models,
+        token="t",
+        home=home,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+    )
+    rag_client = httpx.AsyncClient(
+        transport=httpx.ASGITransport(rag_app),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    )
+    app = build_app(Settings(home=home, port=8765), FixedWorker(rag_client))
+    async with (
+        running(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://127.0.0.1:8765"
+        ) as client,
+    ):
+        for name, folder in (("main", s_main), ("offline", s_offline), ("unselected", s_unselected)):
+            r = await client.post(
+                "/api/subjects/demo/index", json={"path": str(folder), "name": name}
+            )
+            assert (await wait_job(client, r.json()["id"]))["state"] == "succeeded"
+
+        cache_root = home / "subjects/demo/extraction-cache"
+        cache = ExtractionCache(cache_root)
+
+        def _write_variant(source: str, rel: str, sha: str, ocr: str | None) -> str:
+            key = DocumentKey(
+                source=source,
+                relative_path=rel,
+                source_sha256=sha,
+                adapter="docling",
+                adapter_version="1",
+                model_revisions={"m": "r1"},
+                format="md",
+                settings={"ocr_lang": ocr},
+            )
+            tmp_doc = tmp_path / f"{key.digest()}.jsonl.zst"
+            with tmp_doc.open("wb") as fh:
+                write_document(fh, key, [Page(ordinal=0, physical_page=None, blocks=())])
+            with tmp_doc.open("rb") as fh:
+                cache.publish(key, fh)
+            return f"{key.digest()[:2]}/{key.digest()}.jsonl.zst"
+
+        from groundly_rag.document_io import read_document_key
+
+        by_rel: dict[tuple[str, str, str], str] = {}
+        for p in cache_root.rglob("*.jsonl.zst"):
+            rel_cache = p.relative_to(cache_root).as_posix()
+            with p.open("rb") as fh:
+                k = read_document_key(fh)
+            by_rel[(k.source, k.relative_path, k.source_sha256)] = rel_cache
+
+        keep_sha = hashlib.sha256((s_main / "keep.md").read_bytes()).hexdigest()
+        other_variant = _write_variant("main", "keep.md", keep_sha, "ron")
+        obsolete = _write_variant("main", "keep.md", "0" * 64, None)
+
+        current = by_rel[("main", "keep.md", keep_sha)]
+        offline_sha = hashlib.sha256((s_offline / "off.md").read_bytes()).hexdigest()
+        offline = by_rel[("offline", "off.md", offline_sha)]
+        unsel_sha = hashlib.sha256((s_unselected / "unsel.md").read_bytes()).hexdigest()
+        unselected = by_rel[("unselected", "unsel.md", unsel_sha)]
+        gone_sha = hashlib.sha256((s_main / "gone.md").read_bytes()).hexdigest()
+        removed = by_rel[("main", "gone.md", gone_sha)]
+        assert {obsolete, removed}.issubset({p.relative_to(cache_root).as_posix() for p in cache_root.rglob("*.jsonl.zst")})
+
+        # Remove gone.md and make offline folder unavailable; scan only "main" (empty extraction work).
+        (s_main / "gone.md").unlink()
+        s_offline.rename(tmp_path / "offline-unplugged")
+
+        # Note: gone.md is MISSING, so 0 files are sent to /index (empty scan).
+        # With path=str(s_main), only "main" is scanned, leaving "unselected" unselected.
+        r = await client.post("/api/subjects/demo/index", json={"path": str(s_main)})
+        assert (await wait_job(client, r.json()["id"]))["state"] == "succeeded"
+
+        remaining = {p.relative_to(cache_root).as_posix() for p in cache_root.rglob("*.jsonl.zst")}
+        assert remaining == {current, other_variant, offline, unselected}
+
+
+async def test_prune_warning_survives_empty_job_restart(tmp_path, cached_models):
+    from groundly_contracts.api import JobDetail
+
+    home = tmp_path / "home"
+    src = tmp_path / "notes"
+    src.mkdir()
+    (src / "a.md").write_text("# A\n\nContent.")
+
+    rag_app = create_rag(
+        models=cached_models,
+        token="t",
+        home=home,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+    )
+
+    class FailPruneTransport(httpx.AsyncBaseTransport):
+        def __init__(self, inner):
+            self._inner = inner
+            self.fail = True
+
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            if self.fail and request.url.path == "/cache/prune":
+                return httpx.Response(500, json={"detail": "prune boom"})
+            return await self._inner.handle_async_request(request)
+
+    transport = FailPruneTransport(httpx.ASGITransport(rag_app))
+    rag_client = httpx.AsyncClient(
+        transport=transport,
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    )
+    app1 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client))
+    async with (
+        running(app1),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app1), base_url="http://127.0.0.1:8765"
+        ) as client,
+    ):
+        r = await client.post("/api/subjects/demo/index", json={"path": str(src)})
+        assert (await wait_job(client, r.json()["id"]))["state"] == "succeeded"
+        # Remove file and run empty scan? Or even without removing, run empty scan with no changes?
+        # Wait: if no files changed and a.md is unchanged, items has a.md ("unchanged").
+        # For items == [], source must have 0 files (or be an empty folder)!
+        (src / "a.md").unlink()
+        r1 = await client.post("/api/subjects/demo/index", json={})
+        await wait_job(client, r1.json()["id"])
+        # Now a.md is already marked missing in subject.db, so a second scan has items == []!
+        r2 = await client.post("/api/subjects/demo/index", json={})
+        job_id = r2.json()["id"]
+        assert (await wait_job(client, job_id))["state"] == "succeeded"
+
+    app2 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client))
+    async with (
+        running(app2),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app2), base_url="http://127.0.0.1:8765"
+        ) as client,
+    ):
+        reloaded = JobDetail.model_validate((await client.get(f"/api/jobs/{job_id}")).json())
+        assert reloaded.items == [] and reloaded.cache_warnings == ["prune_failed"]
+        # Recovery: once prune succeeds on a later empty scan, the removed file's cache is pruned.
+        assert list((home / "subjects/demo/extraction-cache").rglob("*.jsonl.zst")) != []
+        transport.fail = False
+        r3 = await client.post("/api/subjects/demo/index", json={})
+        recovered = JobDetail.model_validate(await wait_job(client, r3.json()["id"]))
+        assert recovered.cache_warnings == []
+        assert list((home / "subjects/demo/extraction-cache").rglob("*.jsonl.zst")) == []

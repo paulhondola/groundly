@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import BinaryIO
 
+from groundly_contracts.api import CacheStats, CacheWarning
 from groundly_contracts.rag import (
     RagFile,
     RagFileOutcome,
@@ -30,7 +31,12 @@ from groundly_rag.document_io import read_document
 from groundly_rag.embedder import BgeM3, Embedder
 from groundly_rag.extraction import formats
 from groundly_rag.extraction.extract import ExtractionFailure, ModelUnavailable, SubprocessExtractor
-from groundly_rag.extraction_cache import ExtractionCache, ExtractionCacheError
+from groundly_rag.extraction_cache import (
+    CacheCorruptionError,
+    CacheUnsafePathError,
+    ExtractionCache,
+    ExtractionCacheError,
+)
 from groundly_rag.index_store import IndexStore
 from groundly_rag.models.store import ModelMissing, ModelStore
 from groundly_rag.pins import (
@@ -158,6 +164,8 @@ class IndexPipeline:
         pages: int | None = None,
         chunks: int = 0,
         error: str | None = None,
+        cache: CacheStats | None = None,
+        cache_warnings: list[CacheWarning] | None = None,
     ) -> RagFileOutcome:
         if status != "indexed":
             # The file's earlier chunks no longer match it: they stop being citable.
@@ -172,6 +180,8 @@ class IndexPipeline:
             chunks=chunks,
             error=error,
             sha256=file.sha256 if status == "indexed" else None,
+            cache=cache if cache is not None else CacheStats(),
+            cache_warnings=list(cache_warnings) if cache_warnings else [],
         )
 
     def index_one(
@@ -185,8 +195,25 @@ class IndexPipeline:
         """Index one file when the bytes read before extraction and before commit match
         `file.sha256`. Uses a single validated document stream, rewound for chunking/spooling."""
 
-        def outcome(status: str, pages: int | None = None, chunks: int = 0, error: str | None = None) -> RagFileOutcome:
-            return self._outcome(file, status, pages=pages, chunks=chunks, error=error)
+        cache_counts = {"hits": 0, "misses": 0, "corrupt": 0, "write_failures": 0}
+        warnings: list[CacheWarning] = []
+
+        def _warn(code: CacheWarning) -> None:
+            if code not in warnings:
+                warnings.append(code)
+
+        def outcome(
+            status: str, pages: int | None = None, chunks: int = 0, error: str | None = None
+        ) -> RagFileOutcome:
+            return self._outcome(
+                file,
+                status,
+                pages=pages,
+                chunks=chunks,
+                error=error,
+                cache=CacheStats(**cache_counts),
+                cache_warnings=warnings,
+            )
 
         def _extract_and_validate(
             active_extractor: SubprocessExtractor,
@@ -271,21 +298,42 @@ class IndexPipeline:
                                             cached_stream, key, spool_path
                                         )
                                         hit_used = True
+                                        cache_counts["hits"] += 1
                                     except InvalidDocument as exc:
                                         _logger.warning(
                                             "extraction cache replay invalid (%s); re-extracting",
                                             type(exc).__name__,
                                         )
+                                        cache_counts["corrupt"] += 1
+                                        _warn("cache_corrupt")
                                         spool_path.unlink(missing_ok=True)
+                        except CacheCorruptionError as exc:
+                            _logger.warning(
+                                "extraction cache corrupt (%s); re-extracting",
+                                type(exc).__name__,
+                            )
+                            cache_counts["corrupt"] += 1
+                            _warn("cache_corrupt")
+                            spool_path.unlink(missing_ok=True)
+                        except CacheUnsafePathError as exc:
+                            _logger.warning(
+                                "extraction cache unsafe (%s); re-extracting",
+                                type(exc).__name__,
+                            )
+                            _warn("cache_unsafe_path")
+                            spool_path.unlink(missing_ok=True)
                         except ExtractionCacheError as exc:
                             _logger.warning(
                                 "extraction cache read bypassed (%s); re-extracting",
                                 type(exc).__name__,
                             )
+                            _warn("cache_read_failed")
                             spool_path.unlink(missing_ok=True)
 
                     if not hit_used:
                         extract_span.set_attribute("groundly.cache_hit", False)
+                        if self._cache is not None:
+                            cache_counts["misses"] += 1
                         stream, pages_count = _extract_and_validate(
                             active_extractor, active_work, key, doc_path
                         )
@@ -293,11 +341,20 @@ class IndexPipeline:
                             if self._cache is not None:
                                 try:
                                     self._cache.publish(key, stream)
+                                except CacheUnsafePathError as exc:
+                                    _logger.warning(
+                                        "extraction cache publish skipped (%s); using staged copy",
+                                        type(exc).__name__,
+                                    )
+                                    cache_counts["write_failures"] += 1
+                                    _warn("cache_unsafe_path")
                                 except ExtractionCacheError as exc:
                                     _logger.warning(
                                         "extraction cache publish skipped (%s); using staged copy",
                                         type(exc).__name__,
                                     )
+                                    cache_counts["write_failures"] += 1
+                                    _warn("cache_write_failed")
                                 stream.seek(0)
                             chunks_count, _ = _embed_and_count(stream, key, spool_path)
 

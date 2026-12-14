@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from groundly_contracts.api import FileOutcome
+from groundly_contracts.api import CacheStats, FileOutcome
 from sqlalchemy import (
     JSON,
     Column,
@@ -23,7 +23,8 @@ from groundly_server.modules.jobs.domain import FINISHED, Job
 from groundly_server.modules.subjects import StoreTooNew
 
 # 2: jobs.unavailable_sources, added in place.
-SCHEMA_VERSION = 2
+# 3: jobs.cache_warnings, job_items.cache_stats, job_items.cache_warnings, added in place.
+SCHEMA_VERSION = 3
 
 metadata = MetaData()
 jobs_table = Table(
@@ -41,6 +42,7 @@ jobs_table = Table(
     Column("error", Text),
     Column("reason", Text),
     Column("unavailable_sources", JSON(none_as_null=True)),
+    Column("cache_warnings", JSON(none_as_null=True)),
 )
 items_table = Table(
     "job_items",
@@ -54,12 +56,14 @@ items_table = Table(
     Column("chunks", Integer, nullable=False),
     Column("error", Text),
     Column("at", Text, nullable=False),
+    Column("cache_stats", JSON(none_as_null=True)),
+    Column("cache_warnings", JSON(none_as_null=True)),
 )
 registry().map_imperatively(Job, jobs_table)
 
 
-def _columns(conn) -> set[str]:
-    return {row[1] for row in conn.execute(text("PRAGMA table_info(jobs)"))}
+def _columns(conn, table: str = "jobs") -> set[str]:
+    return {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})"))}
 
 
 class SqlJobStore:
@@ -77,9 +81,23 @@ class SqlJobStore:
                 raise StoreTooNew(self._path.name, version)
             if version == 0:
                 metadata.create_all(conn)
-            elif version == 1 and "unavailable_sources" not in _columns(conn):
-                # DDL commits on its own: a crash before user_version leaves the column added
-                conn.execute(text("ALTER TABLE jobs ADD COLUMN unavailable_sources JSON"))
+            else:
+                if version < 2 and "unavailable_sources" not in _columns(conn, "jobs"):
+                    # DDL commits on its own: a crash before user_version leaves the column added
+                    conn.execute(text("ALTER TABLE jobs ADD COLUMN unavailable_sources JSON"))
+                if version < 3:
+                    if "cache_warnings" not in _columns(conn, "jobs"):
+                        conn.execute(text("ALTER TABLE jobs ADD COLUMN cache_warnings JSON"))
+                    item_cols = _columns(conn, "job_items")
+                    if not item_cols:
+                        items_table.create(conn)
+                    else:
+                        if "cache_stats" not in item_cols:
+                            conn.execute(text("ALTER TABLE job_items ADD COLUMN cache_stats JSON"))
+                        if "cache_warnings" not in item_cols:
+                            conn.execute(
+                                text("ALTER TABLE job_items ADD COLUMN cache_warnings JSON")
+                            )
             if version < SCHEMA_VERSION:
                 conn.execute(text(f"PRAGMA user_version = {SCHEMA_VERSION}"))
         self._engine_ = engine
@@ -157,6 +175,8 @@ class SqlJobStore:
                         chunks=outcome.chunks,
                         error=outcome.error,
                         at=at,
+                        cache_stats=outcome.cache.model_dump(),
+                        cache_warnings=list(outcome.cache_warnings),
                     )
                 )
                 check()
@@ -179,6 +199,10 @@ class SqlJobStore:
                         pages=r.pages,
                         chunks=r.chunks,
                         error=r.error,
+                        cache=CacheStats()
+                        if r.cache_stats is None
+                        else CacheStats.model_validate(r.cache_stats),
+                        cache_warnings=[] if r.cache_warnings is None else r.cache_warnings,
                     )
                     for r in rows
                 ]

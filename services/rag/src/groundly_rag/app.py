@@ -15,6 +15,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
 from groundly_contracts.api import ModelList
 from groundly_contracts.rag import (
+    RagCachePruneRequest,
+    RagCachePruneResponse,
     RagCancelResponse,
     RagDropResponse,
     RagIndexedRequest,
@@ -36,6 +38,7 @@ from groundly_rag.chunking import Chunker
 from groundly_rag.embedder import BgeM3, Embedder
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
 from groundly_rag.extraction.extract import SubprocessExtractor
+from groundly_rag.extraction_cache import ExtractionCache
 from groundly_rag.index_store import (
     IndexMissing,
     IndexOutdated,
@@ -231,6 +234,8 @@ def create_app(
             extractor_argv=extractor_argv,
             docling=docling,
             extractor_factory=lambda: SubprocessExtractor(argv=extractor_argv, docling=docling),
+            cache=ExtractionCache(home / "subjects" / req.subject / "extraction-cache"),
+            models=model_store,
         )
         loop = asyncio.get_running_loop()
         lines: asyncio.Queue[str | None] = asyncio.Queue()
@@ -335,6 +340,16 @@ def create_app(
     async def page(req: RagPageRequest) -> RagPageResponse:
         return await run_in_threadpool(_page, req)
 
+    def _prune_cache(req: RagCachePruneRequest) -> RagCachePruneResponse:
+        if not _NAME.fullmatch(req.subject):
+            raise HTTPException(422, f"invalid name {req.subject!r}")
+        cache = ExtractionCache(home / "subjects" / req.subject / "extraction-cache")
+        return RagCachePruneResponse(warnings=cache.prune(req.current, req.removed))
+
+    @app.post("/cache/prune")
+    async def prune_cache(req: RagCachePruneRequest) -> RagCachePruneResponse:
+        return await run_in_threadpool(_prune_cache, req)
+
     def _drop(subject: str) -> RagDropResponse:
         if not _NAME.fullmatch(subject):
             raise HTTPException(422, f"invalid name {subject!r}")
@@ -342,23 +357,30 @@ def create_app(
             if subject in in_flight:
                 raise HTTPException(409, f"subject {subject} is being indexed")
             # A symlink anywhere on the way would point the delete outside the home folder.
-            for part in ("subjects", f"subjects/{subject}", f"subjects/{subject}/representations"):
-                if (home / part).is_symlink():
+            for part in (
+                "subjects",
+                f"subjects/{subject}",
+                f"subjects/{subject}/representations",
+                f"subjects/{subject}/extraction-cache",
+            ):
+                if is_link(home / part):
                     raise HTTPException(
                         409,
                         f"{part} is a symlink — Groundly deletes only its "
                         "own folders; remove the link by hand",
                     )
-            target = home / "subjects" / subject / "representations"
-            removed = target.is_dir()
-            if removed:
-                try:
-                    shutil.rmtree(target)
-                except OSError as exc:
-                    raise HTTPException(
-                        500,
-                        f"could not delete the index of {subject} — {exc.strerror}: {exc.filename}",
-                    ) from exc
+            removed = False
+            for folder in ("representations", "extraction-cache"):
+                target = home / "subjects" / subject / folder
+                if target.is_dir():
+                    removed = True
+                    try:
+                        shutil.rmtree(target)
+                    except OSError as exc:
+                        raise HTTPException(
+                            500,
+                            f"could not delete the index of {subject} — {exc.strerror}: {exc.filename}",
+                        ) from exc
         return RagDropResponse(subject=subject, removed=removed)
 
     @app.post("/subjects/{subject}/drop")

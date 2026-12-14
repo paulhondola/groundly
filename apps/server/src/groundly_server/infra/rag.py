@@ -9,9 +9,11 @@ from contextlib import AbstractAsyncContextManager
 from typing import Protocol, TypeVar
 
 import httpx
-from groundly_contracts.api import ModelList
+from groundly_contracts.api import CacheWarning, ModelList
 from groundly_contracts.rag import (
     RAG_INDEX_EVENT,
+    RagCachePruneRequest,
+    RagCachePruneResponse,
     RagCancelResponse,
     RagDropResponse,
     RagFileOutcome,
@@ -26,6 +28,7 @@ from groundly_contracts.rag import (
     RagSearchRequest,
     RagSearchResponse,
     RagUninstallResponse,
+    RelativeFile,
     WorkerHealth,
 )
 from groundly_telemetry import inject_headers
@@ -263,6 +266,19 @@ class HttpRag:
         if len({(f.source, f.relative_path) for f in files}) != len(files):
             raise RagFailed("the RAG service returned duplicate files during index inspection")
         return files
+
+    async def prune_cache(
+        self, subject: str, current: list[RagIndexedFile], removed: list[RelativeFile]
+    ) -> list[CacheWarning]:
+        response = await self._post(
+            "pruning the extraction cache",
+            "/cache/prune",
+            RagCachePruneRequest(subject=subject, current=current, removed=removed),
+            timeout=60,
+        )
+        if response.status_code != 200:
+            raise self._fail(response)
+        return _reply(RagCachePruneResponse, response).warnings
 
     async def drop(self, subject: str) -> None:
         response = await self._post(

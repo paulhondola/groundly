@@ -303,6 +303,29 @@ export interface components {
       /** Name */
       name: string;
     };
+    /** CacheStats */
+    CacheStats: {
+      /**
+       * Corrupt
+       * @default 0
+       */
+      corrupt: number;
+      /**
+       * Hits
+       * @default 0
+       */
+      hits: number;
+      /**
+       * Misses
+       * @default 0
+       */
+      misses: number;
+      /**
+       * Write Failures
+       * @default 0
+       */
+      write_failures: number;
+    };
     /** CoreStatus */
     CoreStatus: {
       /** Memory Mb */
@@ -315,6 +338,15 @@ export interface components {
     Empty: Record<string, never>;
     /** FileOutcome */
     FileOutcome: {
+      cache?: components["schemas"]["CacheStats"];
+      /** Cache Warnings */
+      cache_warnings?: (
+        | "cache_read_failed"
+        | "cache_corrupt"
+        | "cache_write_failed"
+        | "cache_unsafe_path"
+        | "prune_failed"
+      )[];
       /** Chunks */
       chunks: number;
       /** Error */
@@ -374,6 +406,15 @@ export interface components {
      * @description The job with its per-file outcomes in the order recorded.
      */
     JobDetail: {
+      cache?: components["schemas"]["CacheStats"];
+      /** Cache Warnings */
+      cache_warnings?: (
+        | "cache_read_failed"
+        | "cache_corrupt"
+        | "cache_write_failed"
+        | "cache_unsafe_path"
+        | "prune_failed"
+      )[];
       /** Created At */
       created_at: string;
       /** Error */

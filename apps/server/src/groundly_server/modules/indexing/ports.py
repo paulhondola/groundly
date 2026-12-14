@@ -2,7 +2,14 @@ import asyncio
 from collections.abc import AsyncGenerator
 from typing import Protocol
 
-from groundly_contracts.rag import RagFileOutcome, RagIndexDone, RagIndexedFile, RagIndexRequest
+from groundly_contracts.api import CacheWarning
+from groundly_contracts.rag import (
+    RagFileOutcome,
+    RagIndexDone,
+    RagIndexedFile,
+    RagIndexRequest,
+    RelativeFile,
+)
 
 from groundly_server.modules.subjects import Material, Source
 
@@ -38,4 +45,10 @@ class RagIndexer(Protocol):
     async def indexed(self, subject: str) -> list[RagIndexedFile]:
         """Each file the subject's representation holds, with its revision; empty when it has
         no usable index."""
+        ...
+
+    async def prune_cache(
+        self, subject: str, current: list[RagIndexedFile], removed: list[RelativeFile]
+    ) -> list[CacheWarning]:
+        """Prune obsolete cache revisions and explicitly removed files for `subject`."""
         ...

@@ -7,13 +7,16 @@ import errno
 import os
 import stat
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
+from groundly_contracts.api import CacheWarning
+from groundly_contracts.rag import RagIndexedFile, RelativeFile
+
 from groundly_rag.document import DocumentKey, InvalidDocument
-from groundly_rag.document_io import read_document
+from groundly_rag.document_io import read_document, read_document_key
 from groundly_rag.models.paths import is_link
 
 _COPY_CHUNK_BYTES = 64 * 1024
@@ -240,3 +243,126 @@ class ExtractionCache:
             if root_fd is not None:
                 with contextlib.suppress(OSError):
                     os.close(root_fd)
+
+    def prune(
+        self,
+        current: Sequence[RagIndexedFile],
+        removed: Sequence[RelativeFile],
+    ) -> list[CacheWarning]:
+        """Evict only confirmed obsolete revisions for `current` files and explicit `removed`
+        entries. Never deletes entries for unmentioned sources or unreadable/unsafe paths."""
+        warnings: list[CacheWarning] = []
+
+        def warn(code: CacheWarning) -> None:
+            if code not in warnings:
+                warnings.append(code)
+
+        try:
+            _check_owned_ancestors(self._root)
+        except CacheUnsafePathError:
+            warn("cache_unsafe_path")
+            return warnings
+
+        current_map = {(f.source, f.relative_path): f.sha256 for f in current}
+        removed_set = {(f.source, f.relative_path) for f in removed}
+
+        root_fd: int | None = None
+        try:
+            try:
+                root_fd = _open_dir(self._root)
+            except FileNotFoundError:
+                return warnings
+            except OSError as exc:
+                warn("cache_unsafe_path" if _is_unsafe_errno(exc.errno) else "prune_failed")
+                return warnings
+
+            try:
+                prefixes = sorted(os.listdir(root_fd))
+            except OSError:
+                warn("prune_failed")
+                return warnings
+
+            for prefix in prefixes:
+                if prefix.startswith(".") or len(prefix) != 2:
+                    continue
+                if is_link(self._root / prefix):
+                    warn("cache_unsafe_path")
+                    continue
+                prefix_fd: int | None = None
+                try:
+                    try:
+                        prefix_fd = _open_dir(prefix, dir_fd=root_fd)
+                    except FileNotFoundError:
+                        continue
+                    except OSError as exc:
+                        warn("cache_unsafe_path" if _is_unsafe_errno(exc.errno) else "prune_failed")
+                        continue
+
+                    try:
+                        filenames = sorted(os.listdir(prefix_fd))
+                    except OSError:
+                        warn("prune_failed")
+                        continue
+
+                    for filename in filenames:
+                        if filename.startswith(".") or not filename.endswith(".jsonl.zst"):
+                            continue
+                        if is_link(self._root / prefix / filename):
+                            warn("cache_unsafe_path")
+                            continue
+                        file_fd: int | None = None
+                        fh: BinaryIO | None = None
+                        key: DocumentKey | None = None
+                        try:
+                            file_fd = os.open(filename, _READ_FLAGS, dir_fd=prefix_fd)
+                            st = os.fstat(file_fd)
+                            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                                warn("cache_unsafe_path")
+                                continue
+                            fh = os.fdopen(file_fd, "rb")
+                            file_fd = None
+                            key = read_document_key(fh)
+                        except InvalidDocument:
+                            warn("cache_corrupt")
+                            continue
+                        except OSError as exc:
+                            warn(
+                                "cache_unsafe_path"
+                                if _is_unsafe_errno(exc.errno)
+                                else "prune_failed"
+                            )
+                            continue
+                        finally:
+                            if fh is not None:
+                                with contextlib.suppress(OSError):
+                                    fh.close()
+                            if file_fd is not None:
+                                with contextlib.suppress(OSError):
+                                    os.close(file_fd)
+
+                        identity = (key.source, key.relative_path)
+                        should_delete = (
+                            identity in current_map and key.source_sha256 != current_map[identity]
+                        ) or identity in removed_set
+                        if should_delete:
+                            try:
+                                os.unlink(filename, dir_fd=prefix_fd)
+                            except FileNotFoundError:
+                                pass
+                            except OSError as exc:
+                                warn(
+                                    "cache_unsafe_path"
+                                    if _is_unsafe_errno(exc.errno)
+                                    else "prune_failed"
+                                )
+                    with contextlib.suppress(OSError):
+                        os.rmdir(prefix, dir_fd=root_fd)
+                finally:
+                    if prefix_fd is not None:
+                        with contextlib.suppress(OSError):
+                            os.close(prefix_fd)
+        finally:
+            if root_fd is not None:
+                with contextlib.suppress(OSError):
+                    os.close(root_fd)
+        return warnings
