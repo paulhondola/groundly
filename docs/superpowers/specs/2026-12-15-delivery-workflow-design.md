@@ -1,6 +1,6 @@
 # Delivery workflow
 
-Draft, 15 December 2026. Awaiting Paul's approval. Once approved, it replaces the [software factory design](2026-12-15-groundly-software-factory-design.md) and its four plans, which are deleted in the first implementation commit. Git keeps them.
+Draft, 15 December 2026. Awaiting Paul's approval. If approved, this workflow supersedes the delivery portion of the [software factory design](2026-12-15-groundly-software-factory-design.md). Retain the earlier design and four plans as historical references and mark them superseded when adopting this workflow.
 
 ## Why
 
@@ -22,7 +22,7 @@ The earlier factory design recorded and guarded those steps but never started an
 
 - Grilling, specs and plans. They stay conversations in whichever app Paul prefers.
 - Merging, releasing, or chaining several PRs. Each PR is its own run, because the next one starts from what Paul merged.
-- Switching models automatically, parallel agents, worktrees, metrics and retrospectives.
+- Switching models automatically, parallel agents, worktrees, a metrics service and automated retrospectives. Use existing per-turn usage for the pilot.
 - Choosing fewer reviewers for small PRs. That changes the review policy and is a separate change.
 
 **It has failed if** Paul has to watch it, if it costs noticeably more usage than working by hand, or if maintaining it becomes a project.
@@ -59,21 +59,23 @@ CI comes before review so the expensive step sees a working change.
 
 The script then checks the result itself: same branch, clean tree, new commits, and no unticked boxes. If boxes remain, it counts as unfinished. Ticked boxes plus commits are the only progress record, which is what lets a fresh agent or a different model take over.
 
+Use Superpowers `executing-plans` inline with one task at a time and no per-task review. Use the approved plan as the baseline and compare it with the current plan after normalizing checkbox marks. Stop if requirements or tasks changed. Reuse Matt Pocock's TDD guidance and Ponytail's simplicity checks where applicable. Use Impeccable for web work. Keep plugin publishing, merging and extra review loops out of the workflow.
+
 **2. Publish.** Push without force. Reuse the branch's open PR, or create a draft targeting `main` with the agent's summary. Looking for an existing PR first keeps a repeated step from opening a second one.
 
 **3. CI.** Wait until the checks for the commit just pushed have settled. GitHub can report no checks for a short while after a push, so allow for that delay. Only `passing` continues. Still having none, or a timeout, becomes a question. On failure, the fix agent gets the PR URL and reads the failing logs itself.
 
-**4. Review.** The agent follows `docs/agents/review/orchestrator.md` against the PR. It returns the reviewed commit, the verdict, and findings marked blocker or advice. A verdict for any commit other than the PR's current head does not count.
+**4. Review.** The agent follows `docs/agents/review/orchestrator.md` against the PR. Run all ten roles sequentially. Return the target, merge base, reviewed commit, verdict, coverage and findings marked blocker or advice. Recheck target, merge base and head before reporting and before leaving draft. Changed or unverifiable scope invalidates readiness.
 
 | Verdict | Next |
 | --- | --- |
 | Ready, Ready with advice | Stage 6 |
 | Block | Stage 5 |
-| Incomplete | Ask Paul: review again, continue anyway, or stop |
+| Incomplete | Ask Paul to retry, switch review harness or stop. Keep the PR in draft. |
 
-**5. Fix and recheck.** The fix agent verifies each blocker against the code before changing anything, and reports any it disputes. After CI is green again, the original review thread checks that each blocker is resolved and reviews only the new commits. The full suite is not repeated, in line with the once-per-PR rule in `AGENTS.md`. A disputed blocker goes to Paul.
+**5. Fix and recheck.** The fix agent verifies each blocker against the code before changing anything, and reports any it disputes. After CI is green again, the original review thread checks that each blocker is resolved and examines the new commits. This is remediation evidence only. A changed head invalidates the previous verdict. Until the repository explicitly defines how to refresh coverage after fixes, pause in draft for a fresh authorized review. A disputed blocker goes to Paul.
 
-**6. Ready.** If the PR conflicts with `main`, ask Paul instead of resolving it. Otherwise take the PR out of draft and ask Paul a final question showing the PR link, verdict, remaining advice and rounds used. He can finish, or ask for the advice to be fixed, which gets one more fix, CI and recheck pass. He merges on GitHub.
+**6. Ready.** If the PR conflicts with `main`, ask Paul instead of resolving it. Otherwise verify fresh CI and review evidence, take the PR out of draft and ask Paul a final question showing the PR link, verdict, remaining advice and rounds used. He can finish, or ask for the advice to be fixed. In that case return to draft before edits and apply the same CI and review rules as stage 5. He merges on GitHub.
 
 ## When something goes wrong
 
@@ -92,10 +94,19 @@ Paul names one model per stage at start. Anything he leaves out uses the default
 
 | Stage | Default | Reason |
 | --- | --- | --- |
-| Implement, fix | Gemini 4 Neon, high | In the test, Orchestrator (Neon) reported running `gemini-flash-worker-agy`, so it is unclear whether Neon led. It also read about 607,000 input tokens in one short turn. |
+| Implement, fix | Gemini 4 Neon, high | Provisional baseline until a matched comparison with Neon + Hydrogen. No cost advantage established. |
 | Review | Astra (`gpt-6.3-astra`), high | Paul's current choice for code review |
 
-Also selectable: the Neon orchestrator, Claude Sonnet and Claude Opus. T3 exposes no setting for Claude's advisor, so "Sonnet with Opus Advisor" is not offered.
+Also selectable are Neon + Hydrogen via `gemini-pro-orchestrator-neon`, Claude Sonnet and Claude Opus. Use the actual provider instance ID. This installation uses `claudeAgent`. Keep Sonnet + Opus Advisor experimental until isolated configuration and a real consultation are verified.
+
+### Capability probes, 15 December 2026
+
+These observations apply to T3 Code 0.1.16 on this machine. Use supported workflow results at runtime. Do not couple the workflow to private provider databases.
+
+- **Antigravity.** The original scratch implementation's generation records identify 10 Orchestrator (Neon) and 22 Gemini 4 Hydrogen (Orchestrator) entries. The latter corresponds to `gemini-flash-worker-agy`. T3 reported 607,250 input tokens including 492,263 cached (81.1%), 114,987 uncached by subtraction, and 7,276 output on the final turn. The cancelled and preceding completed turns lacked complete usage. These figures cannot establish total run cost or quota savings. No extra Gemini call was needed to identify the pair.
+- **Claude Code 2.1.339.** In a Sonnet thread, a standalone `/advisor opus` brief returned “Advisor set to Opus 5.5”. A second step with `thread: first.thread` and only `/advisor` confirmed Opus 5.5. Send commands separately from the work brief, without a structured result schema. The command persisted `advisorModel` in the user's global settings. The probe restored the original file and verified its checksum. Never issue the setter against a shared profile in routine automation. Prefer a dedicated preconfigured provider profile and a status-only check. If unavailable, ask before using plain Sonnet. Recheck after a restart or model change.
+- **Real usage limit.** The first substantive Sonnet request hit the weekly Claude limit. T3 attempted it twice and paused with a generic failure. The thread contained the actual quota message. Cancelled the probe to prevent retries. No Opus consultation was demonstrated. On a stage failure inspect the thread reason through supported T3 facilities, surface a redacted cause and ask before further spending. Do not count quota failures as code remediation.
+- **Microsoft TokenEconomizer.** The T3 Claude session produced a plugin session record. The Codex scratch turn returned the correct short SHA and exposed all five plugin skills, but produced no matching plugin session record. Hook execution remains unverified on Codex. Check hook trust before relying on it. Antigravity has no installed TokenEconomizer plugin here. Keep optimization optional. Do not auto-enable hooks, pruning or paid side calls. A missing plugin must never remove required review coverage.
 
 ## Permissions and limits
 
@@ -112,7 +123,7 @@ The file is **copied** to `~/.t3/workflows/`, not linked. T3 reloads that folder
 
 ## Not yet proven
 
-The test did not cover a real usage limit, pushing and opening a PR, waiting for CI, or a job lasting hours. Long tests can also end a turn early, so agent stages need T3's `quiet` allowance as well as a time limit.
+The probes did not cover recovering from a quota failure through a model switch, pushing and opening a PR, waiting for CI, or a job lasting hours. Long tests can also end a turn early, so agent stages need T3's `quiet` allowance as well as a time limit.
 
 ## Acceptance
 
@@ -121,7 +132,8 @@ The test did not cover a real usage limit, pushing and opening a PR, waiting for
 3. Quitting T3 during implementation and during the CI wait resumes the run with no duplicate commit or PR.
 4. One small real Groundly change goes from approved plan to ready PR, and Paul merges it. Record his prompts, the questions asked and the usage reported by T3.
 5. On that PR or a deliberate test PR, a CI failure and a review blocker are each fixed and rechecked, and an exhausted budget asks instead of looping.
-6. The first real usage limit is recorded here with what T3 actually did. This does not hold up the other items.
+6. The real Claude quota failure is recorded above. Verify the delivery workflow turns that failure into a question without replaying completed work. Use a fixture rather than exhausting a subscription.
+7. Before promoting Advisor, demonstrate one actual advisor call in an isolated profile, verify status after resume and confirm the shared settings file is unchanged. Before preferring either Gemini mode on cost, compare the same task from the same commit, recording fresh and cached input, output, retries, acceptance and any observable quota delta. Record unknowns explicitly.
 
 ## Left to the builder
 
