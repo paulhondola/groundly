@@ -175,7 +175,5 @@ class Client:
         try:
             body = CacheClearBody(subject=subject, all_subjects=all_subjects).model_dump()
         except ValidationError as exc:
-            raise GroundlyError(
-                "pass either a subject or all_subjects=True, never both"
-            ) from exc
+            raise GroundlyError("pass either a subject or all_subjects=True, never both") from exc
         return self._call(CacheClearResult, "POST", "/api/cache/clear", json=body)

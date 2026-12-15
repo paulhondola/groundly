@@ -297,7 +297,11 @@ async def test_empty_scan_prunes_only_confirmed_obsolete_revisions(tmp_path, cac
             transport=httpx.ASGITransport(app), base_url="http://127.0.0.1:8765"
         ) as client,
     ):
-        for name, folder in (("main", s_main), ("offline", s_offline), ("unselected", s_unselected)):
+        for name, folder in (
+            ("main", s_main),
+            ("offline", s_offline),
+            ("unselected", s_unselected),
+        ):
             r = await client.post(
                 "/api/subjects/demo/index", json={"path": str(folder), "name": name}
             )
@@ -344,7 +348,9 @@ async def test_empty_scan_prunes_only_confirmed_obsolete_revisions(tmp_path, cac
         unselected = by_rel[("unselected", "unsel.md", unsel_sha)]
         gone_sha = hashlib.sha256((s_main / "gone.md").read_bytes()).hexdigest()
         removed = by_rel[("main", "gone.md", gone_sha)]
-        assert {obsolete, removed}.issubset({p.relative_to(cache_root).as_posix() for p in cache_root.rglob("*.jsonl.zst")})
+        assert {obsolete, removed}.issubset(
+            {p.relative_to(cache_root).as_posix() for p in cache_root.rglob("*.jsonl.zst")}
+        )
 
         # Remove gone.md and make offline folder unavailable; scan only "main" (empty extraction work).
         (s_main / "gone.md").unlink()

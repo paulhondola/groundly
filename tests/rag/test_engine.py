@@ -866,7 +866,9 @@ def test_document_preserves_supported_formats(tmp_path, docling_models):
         with scan_out.open("rb") as f:
             scan_pages = list(read_document(f, expected=scan_key))
         assert [p.physical_page for p in scan_pages] == [1]
-        assert scan_pages[0].blocks[0].text == "The clock algorithm approximates LRU page replacement."
+        assert (
+            scan_pages[0].blocks[0].text == "The clock algorithm approximates LRU page replacement."
+        )
 
         tif_out = tmp_path / "tif.jsonl.zst"
         tif_key = _engine_doc_key("multi.tif", "image")
@@ -887,6 +889,38 @@ def test_document_preserves_supported_formats(tmp_path, docling_models):
         assert [p.physical_page for p in pdf_pages] == [1, 2, 3]
 
 
+@pytest.mark.parametrize("shape", ["dense-lines", "long-line"])
+def test_plain_text_extraction_preserves_offsets_under_record_cap(tmp_path, shape):
+    from groundly_rag.extraction.formats import PLAIN_TEXT_MAX_BYTES
+
+    raw = (
+        b"x\r\n" * 600_000
+        if shape == "dense-lines"
+        else b"x" + b"\x00" * (PLAIN_TEXT_MAX_BYTES - 1)
+    )
+    expected = raw.decode("utf-8")
+    source = tmp_path / "plain.txt"
+    source.write_bytes(raw)
+    out = tmp_path / "plain.jsonl.zst"
+    key = _engine_doc_key("plain.txt", "txt")
+    with SubprocessExtractor() as extractor:
+        extractor.extract_document(source, key, out)
+    with out.open("rb") as stream:
+        pages = list(read_document(stream, expected=key))
+
+    assert len(pages) > 1
+    cursor = 0
+    for page in pages:
+        assert page.physical_page is None
+        (block,) = page.blocks
+        end = cursor + len(block.text)
+        assert block.locator.page is None
+        assert (block.locator.char_start, block.locator.char_end) == (cursor, end)
+        assert block.text == expected[cursor:end]
+        cursor = end
+    assert cursor == len(expected)
+
+
 def test_extract_pages_title_only_heading_carry_and_cross_page_rejection(tmp_path, monkeypatch):
     from docling_core.types.doc import (
         BoundingBox,
@@ -901,7 +935,9 @@ def test_extract_pages_title_only_heading_carry_and_cross_page_rejection(tmp_pat
 
     # 1. Title-only page + empty middle page + body page carrying the title/heading
     d1 = DoclingDocument(name="p1")
-    d1.add_title(text="Carried Section Title", prov=ProvenanceItem(page_no=1, bbox=bbox, charspan=(0, 21)))
+    d1.add_title(
+        text="Carried Section Title", prov=ProvenanceItem(page_no=1, bbox=bbox, charspan=(0, 21))
+    )
     d2 = DoclingDocument(name="p2")
     d3 = DoclingDocument(name="p3")
     d3.add_text(
@@ -913,7 +949,9 @@ def test_extract_pages_title_only_heading_carry_and_cross_page_rejection(tmp_pat
     dummy_pdf = tmp_path / "sample.pdf"
     dummy_pdf.write_bytes(b"%PDF-1.4")
 
-    monkeypatch.setattr(extract_worker, "docling_pages", lambda p, pages, lang: [(1, d1), (2, d2), (3, d3)])
+    monkeypatch.setattr(
+        extract_worker, "docling_pages", lambda p, pages, lang: [(1, d1), (2, d2), (3, d3)]
+    )
     pages = list(extract_worker.extract_pages(dummy_pdf, None))
     assert [p.physical_page for p in pages] == [1, 2, 3]
     assert pages[0].blocks[0].kind == "title"
@@ -1067,3 +1105,96 @@ def test_docling_doc_to_blocks_extracts_picture_text_batch_pages_and_charspans()
     oob_doc.texts[0].prov.append(ProvenanceItem(page_no=20, bbox=bbox, charspan=(6, 999)))
     with pytest.raises(ValueError, match="ambiguous cross-page attribution"):
         _docling_doc_to_blocks(oob_doc, physical_page=19, heading_stack=[], page_filter=19)
+
+
+def test_docling_table_serializes_merged_cells_at_their_origin():
+    from types import SimpleNamespace
+
+    from docling_core.types.doc import TableCell, TableData
+    from groundly_rag.extraction.extract_worker import _table_text_and_boundaries
+
+    data = TableData(
+        num_rows=2,
+        num_cols=3,
+        table_cells=[
+            TableCell(
+                text="Combined",
+                col_span=2,
+                start_row_offset_idx=0,
+                end_row_offset_idx=1,
+                start_col_offset_idx=0,
+                end_col_offset_idx=2,
+                column_header=True,
+            ),
+            TableCell(
+                text="Right",
+                row_span=2,
+                start_row_offset_idx=0,
+                end_row_offset_idx=2,
+                start_col_offset_idx=2,
+                end_col_offset_idx=3,
+                column_header=True,
+            ),
+            TableCell(
+                text="Body",
+                start_row_offset_idx=1,
+                end_row_offset_idx=2,
+                start_col_offset_idx=1,
+                end_col_offset_idx=2,
+            ),
+        ],
+    )
+    text, boundaries = _table_text_and_boundaries(SimpleNamespace(data=data))
+    assert text == "Combined\t\tRight\n\tBody\t"
+    assert [(b.kind, text[b.start : b.end]) for b in boundaries] == [
+        ("cell", "Combined"),
+        ("cell", "Right"),
+        ("header_row", "Combined\t\tRight"),
+        ("cell", "Body"),
+        ("row", "\tBody\t"),
+    ]
+
+    # Stub cells have no offsets and two independent cells may have identical text.
+    stub = SimpleNamespace(text="same")
+    stub_item = SimpleNamespace(data=SimpleNamespace(grid=[[stub, stub]]))
+    assert _table_text_and_boundaries(stub_item)[0] == "same\tsame"
+
+
+@pytest.mark.parametrize(
+    "spans",
+    [
+        [(19, 1, 5), (20, 6, 11)],  # missing prefix
+        [(19, 0, 5), (20, 6, 10)],  # missing suffix
+        [(19, 0, 2), (19, 3, 5), (20, 6, 11)],  # missing text inside page 19's extent
+        [(19, 0, 4), (20, 6, 11)],  # missing text at the page transition
+    ],
+)
+def test_docling_merged_text_requires_covering_provenance(tmp_path, monkeypatch, spans):
+    from docling_core.types.doc import (
+        BoundingBox,
+        CoordOrigin,
+        DocItemLabel,
+        DoclingDocument,
+        PageItem,
+        ProvenanceItem,
+        Size,
+    )
+    from groundly_rag.extraction import extract_worker
+
+    bbox = BoundingBox(l=0, t=100, r=100, b=80, coord_origin=CoordOrigin.BOTTOMLEFT)
+    doc = DoclingDocument(name="incomplete merged item")
+    for page in (19, 20):
+        doc.pages[page] = PageItem(page_no=page, size=Size(width=100, height=100))
+    provenance = [
+        ProvenanceItem(page_no=page, bbox=bbox, charspan=(start, end)) for page, start, end in spans
+    ]
+    item = doc.add_text(label=DocItemLabel.PARAGRAPH, text="first other", prov=provenance[0])
+    item.prov.extend(provenance[1:])
+    monkeypatch.setattr(extract_worker, "_docling_batches", lambda *args: [(19, 20, doc)])
+    batch = extract_worker._docling_batch_pages(tmp_path / "batch.pdf", [19, 20], None)
+    with pytest.raises(ValueError, match="ambiguous cross-page attribution"):
+        list(
+            extract_worker._iter_paged_document_pages(
+                batch, expected_pages=[19, 20], filter_by_page=True
+            )
+        )

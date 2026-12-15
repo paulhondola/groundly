@@ -132,7 +132,11 @@ def _check_integrity(report: dict[str, Any], role: str, reasons: list[str]) -> N
 
     file_count = report.get("file_count") or report.get("input_files")
     indexed_files = report.get("indexed_files")
-    if isinstance(file_count, int) and isinstance(indexed_files, int) and indexed_files < file_count:
+    if (
+        isinstance(file_count, int)
+        and isinstance(indexed_files, int)
+        and indexed_files < file_count
+    ):
         reasons.append(f"{role} indexed {indexed_files}/{file_count} files")
 
     job_counts = report.get("job_counts")
@@ -165,7 +169,9 @@ def compare_dicts(ctrl: Mapping[str, Any], cand: Mapping[str, Any]) -> dict[str,
     ctrl_qdigest = _query_digest(dict(ctrl))
     cand_qdigest = _query_digest(dict(cand))
     if not ctrl_qdigest or not cand_qdigest or ctrl_qdigest != cand_qdigest:
-        reasons.append(f"queries digest mismatch: control={ctrl_qdigest!r} candidate={cand_qdigest!r}")
+        reasons.append(
+            f"queries digest mismatch: control={ctrl_qdigest!r} candidate={cand_qdigest!r}"
+        )
 
     if ctrl.get("pins") != cand.get("pins"):
         reasons.append("model pins mismatch between control and candidate")
@@ -193,7 +199,9 @@ def compare_dicts(ctrl: Mapping[str, Any], cand: Mapping[str, Any]) -> dict[str,
         ctrl_order = [(r.get("index"), r.get("file"), r.get("page")) for r in ctrl_ranks]
         cand_order = [(r.get("index"), r.get("file"), r.get("page")) for r in cand_ranks]
         if ctrl_order != cand_order:
-            reasons.append("query order or target (file, page) mismatch between control and candidate")
+            reasons.append(
+                "query order or target (file, page) mismatch between control and candidate"
+            )
 
     ctrl_metrics: dict[str, float] = dict(ctrl.get("metrics", {}))
     cand_metrics: dict[str, float] = dict(cand.get("metrics", {}))
@@ -219,10 +227,9 @@ def compare_dicts(ctrl: Mapping[str, Any], cand: Mapping[str, Any]) -> dict[str,
                 regressed_queries.append(idx)
             elif n_key < c_key:
                 improved_queries.append(idx)
-            if (
-                c_item.get("exact_rank") != n_item.get("exact_rank")
-                or c_item.get("within1_rank") != n_item.get("within1_rank")
-            ):
+            if c_item.get("exact_rank") != n_item.get("exact_rank") or c_item.get(
+                "within1_rank"
+            ) != n_item.get("within1_rank"):
                 changed_queries.append(
                     {
                         "index": idx,
@@ -448,9 +455,7 @@ def evaluate_trials(trials: list[dict[str, object]]) -> dict[str, object]:
             else:
                 warm_times.append(warm_s)
                 if cold_s is not None and warm_s >= cold_s:
-                    reasons.append(
-                        f"{role} warm time {warm_s:.2f}s >= cold time {cold_s:.2f}s"
-                    )
+                    reasons.append(f"{role} warm time {warm_s:.2f}s >= cold time {cold_s:.2f}s")
                     warm_faster_all_ok = False
             if not _check_zero_extraction_hits(warm, f"{role}.warm", reasons):
                 warm_reuse_all_ok = False
@@ -462,9 +467,7 @@ def evaluate_trials(trials: list[dict[str, object]]) -> dict[str, object]:
                 quality_all_ok = False
             for w_key in ("p50_ms", "p95_ms", "peak_rss_mb"):
                 if _finite_positive(warm.get(w_key)) is None:
-                    reasons.append(
-                        f"{role}.warm missing or invalid {w_key}={warm.get(w_key)!r}"
-                    )
+                    reasons.append(f"{role}.warm missing or invalid {w_key}={warm.get(w_key)!r}")
 
         unchanged = trial.get("unchanged")
         if not isinstance(unchanged, Mapping):
@@ -491,8 +494,14 @@ def evaluate_trials(trials: list[dict[str, object]]) -> dict[str, object]:
                     f"{role}.unchanged performed embeddings={unchanged.get('embeddings')!r}"
                 )
                 unchanged_zero_all_ok = False
-            expected_fc = ref_fc if isinstance(ref_fc, int) and not isinstance(ref_fc, bool) else None
-            if u_files is None or u_files <= 0 or (expected_fc is not None and u_files != expected_fc):
+            expected_fc = (
+                ref_fc if isinstance(ref_fc, int) and not isinstance(ref_fc, bool) else None
+            )
+            if (
+                u_files is None
+                or u_files <= 0
+                or (expected_fc is not None and u_files != expected_fc)
+            ):
                 reasons.append(
                     f"{role}.unchanged recorded unchanged_files={unchanged.get('unchanged_files')!r}"
                     + (f" (expected {expected_fc})" if expected_fc is not None else "")
@@ -523,7 +532,9 @@ def evaluate_trials(trials: list[dict[str, object]]) -> dict[str, object]:
             f_failed = _strict_nonneg_int(fixed.get("failed_files"))
             f_skipped = _strict_nonneg_int(fixed.get("skipped_files"))
             f_indexed = _strict_nonneg_int(fixed.get("indexed_files"))
-            expected_fc = ref_fc if isinstance(ref_fc, int) and not isinstance(ref_fc, bool) else None
+            expected_fc = (
+                ref_fc if isinstance(ref_fc, int) and not isinstance(ref_fc, bool) else None
+            )
             if f_failed is None or f_failed != 0:
                 reasons.append(
                     f"{role}.fixed_rebuild had failed_files={fixed.get('failed_files')!r}"
@@ -555,9 +566,7 @@ def evaluate_trials(trials: list[dict[str, object]]) -> dict[str, object]:
     rss_median = statistics.median(rss_values) if rss_values else None
     p50_median = statistics.median(p50_values) if p50_values else None
     p95_median = statistics.median(p95_values) if p95_values else None
-    metric_medians = {
-        name: statistics.median(vals) for name, vals in metric_lists.items() if vals
-    }
+    metric_medians = {name: statistics.median(vals) for name, vals in metric_lists.items() if vals}
 
     cold_time_ok = (
         len(cold_times) == len(trials)
@@ -565,9 +574,7 @@ def evaluate_trials(trials: list[dict[str, object]]) -> dict[str, object]:
         and cold_median <= COLD_INDEX_S_LIMIT
     )
     if cold_median is None or cold_median > COLD_INDEX_S_LIMIT:
-        reasons.append(
-            f"cold index median {cold_median} s exceeds limit {COLD_INDEX_S_LIMIT} s"
-        )
+        reasons.append(f"cold index median {cold_median} s exceeds limit {COLD_INDEX_S_LIMIT} s")
 
     footprint_limit_ok = (
         footprint_all_ok
@@ -587,9 +594,7 @@ def evaluate_trials(trials: list[dict[str, object]]) -> dict[str, object]:
         and warm_median < cold_median
     )
     if cold_median is not None and warm_median is not None and warm_median >= cold_median:
-        reasons.append(
-            f"warm median {warm_median:.2f}s >= cold median {cold_median:.2f}s"
-        )
+        reasons.append(f"warm median {warm_median:.2f}s >= cold median {cold_median:.2f}s")
 
     quality_median_ok = quality_all_ok and quality_passes(metric_medians)
 

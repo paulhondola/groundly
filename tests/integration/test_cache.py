@@ -237,9 +237,7 @@ async def test_cache_clear_preserves_sources_index_and_models_and_unknown_subjec
 
     # Unknown subject -> 404
     assert (await client.get("/api/cache", params={"subject": "missing"})).status_code == 404
-    assert (
-        await client.post("/api/cache/clear", json={"subject": "missing"})
-    ).status_code == 404
+    assert (await client.post("/api/cache/clear", json={"subject": "missing"})).status_code == 404
 
     # Snapshot source files, index.db, subject.db, models/
     index_db = home / "subjects" / "os" / "representations" / "default" / "index.db"
@@ -425,7 +423,9 @@ async def test_cache_list_and_clear_load_no_models(tmp_path, cached_models, stub
     ):
         try:
             assert (await client.get("/api/cache")).status_code == 200
-            assert (await client.post("/api/cache/clear", json={"all_subjects": True})).status_code == 200
+            assert (
+                await client.post("/api/cache/clear", json={"all_subjects": True})
+            ).status_code == 200
         finally:
             await rag_client.aclose()
 

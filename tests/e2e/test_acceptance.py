@@ -324,9 +324,7 @@ async def test_cache_clear_preserves_search_and_page(started, monkeypatch):
             search_mcp = (
                 await relay.call_tool("search", {"subject": "demo", "query": MEMORY_QUERY})
             ).structured_content
-            page_mcp = (
-                await relay.call_tool("get_page", {"uri": uri})
-            ).structured_content
+            page_mcp = (await relay.call_tool("get_page", {"uri": uri})).structured_content
         return search_http, page_http, search_mcp, page_mcp
 
     before = await snapshot_evidence()

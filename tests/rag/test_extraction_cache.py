@@ -6,6 +6,7 @@ import hashlib
 import io
 import os
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -182,6 +183,65 @@ def test_extraction_cache_open_miss_hit_and_corruption(tmp_path: Path) -> None:
         pass
 
 
+def test_maintenance_reaps_abandoned_publications_without_touching_other_data(tmp_path: Path):
+    cache = ExtractionCache(tmp_path / "subjects/os/extraction-cache")
+    key = _make_key()
+    cache.publish(key, _sample_stream(key))
+    digest = key.digest()
+    bucket = cache.root / digest[:2]
+    live = bucket / f"{digest}.jsonl.zst"
+    abandoned = bucket / (".tmp-" + "a" * 32 + ".jsonl.zst")
+    abandoned.touch(mode=0o600)
+    foreign = bucket / ".tmp-user-data"
+    foreign.write_bytes(b"keep")
+    foreign_document = bucket / "foreign.jsonl.zst"
+    foreign_document.write_bytes(b"keep")
+    foreign_bucket = cache.root / "zz"
+    foreign_bucket.mkdir()
+    foreign_temp = foreign_bucket / abandoned.name
+    foreign_temp.touch(mode=0o600)
+
+    assert cache.prune([], []) == []
+    assert not abandoned.exists()
+    assert live.exists()
+    assert foreign.read_bytes() == b"keep"
+    assert foreign_temp.exists()
+
+    abandoned.touch(mode=0o600)
+    live_size = live.stat().st_size
+    assert cache.clear() == (1, live_size, None)
+    assert not abandoned.exists()
+    assert foreign.read_bytes() == b"keep"
+    assert foreign_document.read_bytes() == b"keep"
+    assert foreign_temp.exists()
+
+
+def test_maintenance_does_not_remove_temporary_file_during_publication(tmp_path: Path):
+    cache = ExtractionCache(tmp_path / "subjects/os/extraction-cache")
+    key = _make_key()
+    writing, release = threading.Event(), threading.Event()
+
+    class _PausedStream(io.BytesIO):
+        def read(self, size: int = -1) -> bytes:
+            writing.set()
+            assert release.wait(5)
+            return super().read(size)
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        publish = executor.submit(cache.publish, key, _PausedStream(_sample_stream(key).getvalue()))
+        try:
+            assert writing.wait(5)
+            [temp] = cache.root.glob("*/.tmp-*.jsonl.zst")
+            assert cache.prune([], []) == []
+            assert cache.clear()[2] == "cache publication is in progress"
+            assert temp.exists()
+        finally:
+            release.set()
+        publish.result(timeout=5)
+    with cache.open(key) as hit:
+        assert hit is not None
+
+
 def test_hit_rebuild_does_not_parse(tmp_path: Path) -> None:
     home = tmp_path / "home"
     models = _make_installed_models(home / "models")
@@ -222,9 +282,7 @@ def test_hit_rebuild_does_not_parse(tmp_path: Path) -> None:
         cache=cache,
         models=models,
     )
-    outcomes1 = [
-        e for e in pipeline1.run(req, threading.Event()) if isinstance(e, RagFileOutcome)
-    ]
+    outcomes1 = [e for e in pipeline1.run(req, threading.Event()) if isinstance(e, RagFileOutcome)]
     store1.close()
     assert len(outcomes1) == 1
     assert outcomes1[0].status == "indexed"
@@ -248,9 +306,7 @@ def test_hit_rebuild_does_not_parse(tmp_path: Path) -> None:
         cache=cache,
         models=models,
     )
-    outcomes2 = [
-        e for e in pipeline2.run(req2, threading.Event()) if isinstance(e, RagFileOutcome)
-    ]
+    outcomes2 = [e for e in pipeline2.run(req2, threading.Event()) if isinstance(e, RagFileOutcome)]
     store2.close()
     assert len(outcomes2) == 1
     assert outcomes2[0].status == "indexed"
@@ -289,7 +345,12 @@ def test_preflight_checks_models_before_nonempty_work_even_on_hits(
         extractor_argv=STUB_WORKER,
         cache=cache,
     )
-    list(p1.run(RagIndexRequest(subject="os", operation="op-warm001", files=[file_item]), threading.Event()))
+    list(
+        p1.run(
+            RagIndexRequest(subject="os", operation="op-warm001", files=[file_item]),
+            threading.Event(),
+        )
+    )
     store1.close()
 
     # Remove the required model folder.
@@ -319,7 +380,11 @@ def test_preflight_checks_models_before_nonempty_work_even_on_hits(
     )
     try:
         # Empty work list must not fail preflight.
-        list(p2.run(RagIndexRequest(subject="os", operation="op-empty01", files=[]), threading.Event()))
+        list(
+            p2.run(
+                RagIndexRequest(subject="os", operation="op-empty01", files=[]), threading.Event()
+            )
+        )
         # Nonempty work list must fail before any file outcome even on a cache hit.
         with pytest.raises(ModelMissing, match=missing_model):
             list(
@@ -373,7 +438,12 @@ def test_corruption_or_replacement(tmp_path: Path, mode: str) -> None:
         extractor_factory=counting_factory,
         cache=cache,
     )
-    list(p1.run(RagIndexRequest(subject="os", operation="op-corr001", files=[file_item]), threading.Event()))
+    list(
+        p1.run(
+            RagIndexRequest(subject="os", operation="op-corr001", files=[file_item]),
+            threading.Event(),
+        )
+    )
     original = "\n".join(
         r[0] for r in store1._conn.execute("SELECT text FROM chunks ORDER BY id").fetchall()
     )
@@ -500,7 +570,9 @@ def test_cache_key_isolation_and_invalidation(tmp_path: Path) -> None:
         _make_key(source="lec", relative_path="notes.md", source_sha256="b" * 64),
         _make_key(source="lec", relative_path="notes.md", source_sha256=sha, ocr_lang="deu"),
         _make_key(source="lec", relative_path="notes.md", source_sha256=sha, adapter="mineru"),
-        _make_key(source="lec", relative_path="notes.md", source_sha256=sha, adapter_version="2.0.0"),
+        _make_key(
+            source="lec", relative_path="notes.md", source_sha256=sha, adapter_version="2.0.0"
+        ),
         _make_key(
             source="lec",
             relative_path="notes.md",
@@ -594,7 +666,12 @@ def test_final_source_mismatch_on_cache_hit(tmp_path: Path) -> None:
         extractor_argv=STUB_WORKER,
         cache=cache,
     )
-    list(p1.run(RagIndexRequest(subject="os", operation="op-mism001", files=[file_item]), threading.Event()))
+    list(
+        p1.run(
+            RagIndexRequest(subject="os", operation="op-mism001", files=[file_item]),
+            threading.Event(),
+        )
+    )
     store1.close()
 
     # Mutate source file after scan, then rebuild from cache.

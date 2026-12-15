@@ -102,9 +102,7 @@ def deserialize_dense_blob(blob: object) -> np.ndarray:
         raise TypeError("staged dense vector must be bytes")
     raw = bytes(blob)
     if len(raw) != DENSE_BLOB_BYTES:
-        raise ValueError(
-            f"staged dense vector has {len(raw)} bytes, expected {DENSE_BLOB_BYTES}"
-        )
+        raise ValueError(f"staged dense vector has {len(raw)} bytes, expected {DENSE_BLOB_BYTES}")
     vec = np.frombuffer(raw, dtype="<f4")
     if not np.isfinite(vec).all():
         raise ValueError("staged dense vector contains non-finite values")
@@ -119,9 +117,7 @@ def _flush_batch(
 ) -> int:
     encoded = embedder.encode([p.ranking_text for p in batch])
     if len(encoded) != len(batch):
-        raise ModelOutputError(
-            f"embedder returned {len(encoded)} rows for {len(batch)} passages"
-        )
+        raise ModelOutputError(f"embedder returned {len(encoded)} rows for {len(batch)} passages")
     rows: list[tuple[object, ...]] = []
     for offset, (passage, (dense, sparse)) in enumerate(zip(batch, encoded, strict=True)):
         dense_arr = validate_dense_row(dense, expected_dim=EMBEDDING_DIM, as_numpy=True)

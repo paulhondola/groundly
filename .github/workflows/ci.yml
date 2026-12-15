@@ -83,3 +83,26 @@ jobs:
           restore-keys: |
             models-${{ runner.os }}-
       - run: uv run --locked pytest -m slow -q
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/groundly-tests
+          key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
+          restore-keys: |
+            models-${{ runner.os }}-
+      - name: Test staging, cache reuse, and cache clearing
+        run: >-
+          uv run --locked pytest -q
+          tests/rag/test_staging.py
+          tests/rag/test_app.py::test_staging_flush_failure_and_extractor_oserror
+          tests/rag/test_extraction_cache.py::test_extraction_cache_open_miss_hit_and_corruption
+          tests/rag/test_extraction_cache.py::test_hit_rebuild_does_not_parse
+          tests/integration/test_cache.py::test_cache_clear_preserves_sources_index_and_models_and_unknown_subject_404

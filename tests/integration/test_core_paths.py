@@ -444,9 +444,9 @@ async def test_context_is_never_cited(core, tmp_path):
         ).structured_content["result"]
         assert md_hit["text"] in [c["text"] for c in mcp_page_chunks]
 
-        pdf_hits = (await mcp.call_tool("search", {"subject": "demo", "query": QUERY})).structured_content[
-            "result"
-        ]
+        pdf_hits = (
+            await mcp.call_tool("search", {"subject": "demo", "query": QUERY})
+        ).structured_content["result"]
         assert pdf_hits
         pdf_hit = pdf_hits[0]
         pdf_base_uri = pdf_hit["uri"].partition("#")[0]

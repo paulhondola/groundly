@@ -142,7 +142,9 @@ async def test_cache_outcomes_and_warnings_persist_atomically_and_reject_malform
         ),
         "t2",
     )
-    job.finish("t3", stopped_on_cancel=False, unavailable_sources=[], cache_warnings=["prune_failed"])
+    job.finish(
+        "t3", stopped_on_cancel=False, unavailable_sources=[], cache_warnings=["prune_failed"]
+    )
     await store.save(job)
 
     reloaded_job = await store.get(job.id)

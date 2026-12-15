@@ -235,9 +235,7 @@ class ClearCache(Command[CacheClearResult]):
 
 
 class ClearCacheHandler:
-    def __init__(
-        self, cache: CacheAdmin, subjects: CacheSubjects, jobs: SubjectJobs
-    ) -> None:
+    def __init__(self, cache: CacheAdmin, subjects: CacheSubjects, jobs: SubjectJobs) -> None:
         self._cache = cache
         self._subjects = subjects
         self._jobs = jobs

@@ -36,6 +36,29 @@ async def test_a_reply_that_breaks_the_contract_is_refused():
         await rag.search(RagSearchRequest(subject="s", query="q"))
 
 
+async def test_cache_clear_receipt_covers_every_target_and_allows_partial_success():
+    def handler(request):
+        assert request.url.path == "/cache/clear"
+        return httpx.Response(
+            200,
+            json={
+                "cleared": [{"subject": "a", "entries": 1, "bytes": 12}],
+                "failures": {"a": "cache file is busy"},
+            },
+        )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://rag"
+    ) as client:
+        rag = _rag(client)
+        with pytest.raises(RagFailed, match="omitted a subject during cache clear"):
+            await rag.clear_cache(["a", "b"])
+
+        result = await rag.clear_cache(["a"])
+        assert [(entry.subject, entry.entries) for entry in result.cleared] == [("a", 1)]
+        assert result.failures == {"a": "cache file is busy"}
+
+
 async def test_a_cancel_the_service_does_not_know_is_logged(caplog):
     def handler(request):
         return httpx.Response(200, json={"found": False})
@@ -569,9 +592,7 @@ async def test_prune_cache_round_trips_and_validates_contract(tmp_path):
 
     app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), reranker=OverlapReranker())
     unauth = httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://rag")
-    res = await unauth.post(
-        "/cache/prune", json={"subject": "s", "current": [], "removed": []}
-    )
+    res = await unauth.post("/cache/prune", json={"subject": "s", "current": [], "removed": []})
     assert res.status_code == 401
 
     client = httpx.AsyncClient(
