@@ -57,3 +57,31 @@ test('route: only confirmed future reset, no duplicate wakeup',()=>{
  for(const x of [undefined, 'tomorrow',when])assert.equal(d.delay(x,now,now+86400000),0)
  assert.equal(d.delay(when,now+86400001,0),0)
 })
+function task(r,plan,work=true){
+ r.put('plan.md',plan)
+ if(work)r.put('README',plan)
+ r.git('commit','-qam','task')
+ return r.git('rev-parse','HEAD')
+}
+test('work: resume after first commit and reject foreign changes',t=>{
+ const r=repo(t), b=d.preflight(r.root,r.item)
+ const commits=[task(r,r.plan.replace('[ ]','[x]'))]
+ const work={status:'done',summary:'ok',commits}
+ assert.throws(()=>d.verifyWork(b,work),/unfinished/)
+ commits.push(task(r,r.plan.replaceAll('[ ]','[x]')))
+ assert.equal(d.verifyWork(b,work).head,commits[1])
+ assert.throws(()=>d.verifyWork(b,{...work,commits:commits.slice(1)}))
+ assert.throws(()=>d.verifyWork(b,{...work,status:'blocked'}))
+})
+test('work: reject edited requirements, fake completion or reverted ticks',t=>{
+ for(const change of ['different','removed','empty','reverted']){
+  const r=repo(t),b=d.preflight(r.root,r.item)
+  const commits=[task(r,r.plan.replace('[ ]','[x]'))]
+  let text=r.plan.replaceAll('[ ]','[x]')
+  if(change==='different')text+='new rule'
+  if(change==='removed')text=text.split('\n')[0]
+  if(change==='reverted')text=r.plan
+  commits.push(task(r,text,change!=='empty'))
+  assert.throws(()=>d.verifyWork(b,{commits,status:'done',summary:'ok'}))
+ }
+})

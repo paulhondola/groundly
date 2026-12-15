@@ -144,3 +144,48 @@ function* runStage(key,input,initial,brief,returns,existing=null){
     answer+="\nInspect interrupted work and existing commits first. Never reset, stash or repeat verified work."
   }
 }
+
+function verifyCheckout(b,expected){
+  clean(b.root)
+  ensure(branch(b.root)===b.branch && head(b.root)===expected,"Branch or head changed")
+}
+function verifyCommits(b,from,commits){
+  const current=head(b.root)
+  verifyCheckout(b,current)
+  git(b.root,"merge-base","--is-ancestor",from,current)
+  const ids=git(b.root,"rev-list","--reverse",from+".."+current).split("\n")
+  ensure(current!==from && JSON.stringify(ids)===JSON.stringify(commits),"Unreported or missing commits")
+  ensure(!git(b.root,"rev-list","--merges",from+".."+current),"Unexpected merge")
+  return current
+}
+export function verifyWork(b,result){
+  ensure(result.status==="done","Gate blocked")
+  const current=verifyCommits(b,b.start,result.commits)
+  let previous=boxes(b.text)
+  for(const id of result.commits){
+    const next=boxes(git(b.root,"show",id+":"+b.plan)+"\n")
+    ensure(previous.body.trimEnd()===next.body.trimEnd(),"Plan changed")
+    ensure(previous.marks.every((v,i)=>!v||next.marks[i]),"Progress reverted")
+    ensure(next.marks.some((v,i)=>v&&!previous.marks[i]),"Commit without task ticks")
+    const files=git(b.root,"diff-tree","--no-commit-id","-r","--name-only",id)
+    ensure(files.split("\n").some(path=>path!==b.plan),"Checkbox-only commit")
+    previous=next
+  }
+  ensure(previous.marks.every(Boolean),"Plan unfinished")
+  return {head:current,summary:result.summary}
+}
+const workSchema=Schema.Struct({status:Schema.Literals(["done","blocked"]),summary:Schema.String,
+  question:Schema.String,commits:Schema.Array(Schema.String)})
+const rules="Read AGENTS.md and the three binding rules. Use CodeGraph first if indexed. "+
+  "One task at a time. Never publish, push, merge, switch branches, stash, reset or change settings. "+
+  "Run required repository checks. Stop on failed gates. Return done or blocked, question (empty if none), "+
+  "a short public-safe summary without personal data, credentials, raw logs or course content, "+
+  "and every full commit SHA in chronological order since the specified baseline, including resumed work."
+function* implement(id,input,b){
+  const brief=rules+"\nBaseline "+b.start+". Read git log and "+b.plan+
+    ". Use Superpowers executing-plans inline, TDD and Ponytail simplicity. Use Impeccable for web work. "+
+    "Skip task reviews. Only remaining tasks, in order. Commit each with its checked boxes and actual work. "+
+    "Never change any other plan text. Recheck intermediate acceptance gates."
+  const result=yield* runStage(id+"-implement",input,input.implement??"sonnet-advisor",brief,workSchema)
+  return yield* step(id+"-verify",()=>verifyWork(b,result.value))
+}

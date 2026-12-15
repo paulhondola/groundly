@@ -69,12 +69,12 @@ For each task below, first write the indicated failing cases in `tests/integrati
 
 **Files:** `tooling/factory/deliver.ts`. **Consumes:** Baseline and runStage. **Produces:** `verifyWork(base: Baseline, result: Work): Verified` with verified head and sanitized summary.
 
-- [ ] Write `work` cases for interrupted task two, switch after task one, all boxes ticked without work, changed criteria, a removed task, reverted ticks, foreign commits and a failed intermediate gate. Assert no publication on mismatch.
-- [ ] Run `node --test --test-name-pattern=work tests/integration/t3_delivery.test.mjs` and observe red.
-- [ ] Give one thread the committed plan, current progress and instructions from spec stage 1. Require `{status: "done" | "blocked", summary: string, question: string, commits: string[]}`. Require each completed task's commit to include its ticks and work. Include repository checks and plan-specific gates. Reuse existing skills on demand. No task reviewers, push or merge.
-- [ ] Verify branch, ancestry, expected commit list, per-task changes, clean tree and completed checkboxes. Compare the entire original plan after normalizing only checkbox marks. For interrupted work, inspect dirty changes before resuming, reconcile prior commits and do only outstanding tasks. Ask on ambiguous ownership or a missing completion report. Never stash or reset.
-- [ ] Repeat work tests. Interrupt a disposable T3 run between commits and resume with a different chosen route. Assert exactly one commit per completed task.
-- [ ] Commit `feat(tooling): execute and verify approved tasks in order`.
+- [x] Write `work` cases for interrupted task two, switch after task one, all boxes ticked without work, changed criteria, a removed task, reverted ticks, foreign commits and a failed intermediate gate. Assert no publication on mismatch.
+- [x] Run `node --test --test-name-pattern=work tests/integration/t3_delivery.test.mjs` and observe red.
+- [x] Give one thread the committed plan, current progress and instructions from spec stage 1. Require `{status: "done" | "blocked", summary: string, question: string, commits: string[]}`. Require each completed task's commit to include its ticks and work. Include repository checks and plan-specific gates. Reuse existing skills on demand. No task reviewers, push or merge.
+- [x] Verify branch, ancestry, expected commit list, per-task changes, clean tree and completed checkboxes. Compare the entire original plan after normalizing only checkbox marks. For interrupted work, inspect dirty changes before resuming, reconcile prior commits and do only outstanding tasks. Ask on ambiguous ownership or a missing completion report. Never stash or reset.
+- [x] Repeat work tests. Interrupt a disposable T3 run between commits and resume with a different chosen route. Assert exactly one commit per completed task.
+- [x] Commit `feat(tooling): execute and verify approved tasks in order`.
 
 ### Task 4 — Reconcile draft publication and CI
 
