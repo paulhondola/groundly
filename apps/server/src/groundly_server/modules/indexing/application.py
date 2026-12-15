@@ -356,14 +356,16 @@ class SourceIndexer:
             await self._catalog.save(subject, [_material(f, o, now)])
             await report(FileOutcome(**o.model_dump(exclude={"sha256"})))
 
-        # A cancelled scan cannot start extraction or cache maintenance.
-        stopped = cancel is not None and cancel.is_set()
-        if sent and not stopped:
-            stopped = await self._prepare(cancel)
+        stopped = False
+        if sent:
+            stopped = cancel is not None and cancel.is_set()
+            if not stopped:
+                stopped = await self._prepare(cancel)
             if not stopped:
                 stopped = await self._index(subject, sent, commit, cancel)
 
         cache_warnings: list[CacheWarning] = []
+        # A completed scan keeps its outcome, but cancellation skips optional maintenance.
         if not stopped and (cancel is None or not cancel.is_set()):
             current, removed = _reconciliation_targets(
                 plans, rows, committed_indexed, newly_skipped, recorded

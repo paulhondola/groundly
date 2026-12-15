@@ -95,13 +95,18 @@ class _CacheDirectory:
     """Keep the directory pinned while operating on names relative to it."""
 
     def __init__(
-        self, path: Path | str, *, parent: _CacheDirectory | None = None, create: bool = False
+        self,
+        path: Path | str,
+        *,
+        parent: _CacheDirectory | None = None,
+        create: bool = False,
+        private: bool = False,
     ) -> None:
         self._windows: windows.WindowsDirectory | None = None
         self._fd: int | None = None
         if _WINDOWS:
             self._windows = windows.open_dir(
-                path, parent=parent._windows if parent else None, create=create
+                path, parent=parent._windows if parent else None, create=create, private=private
             )
         else:
             self._fd = os.open(path, _DIR_FLAGS, dir_fd=parent._fd if parent else None)
@@ -122,7 +127,10 @@ class _CacheDirectory:
         return self._windows.path / name if self._windows is not None else name
 
     def mkdir(self, name: str) -> None:
-        os.mkdir(self._target(name), 0o700, dir_fd=self._fd)
+        if self._windows is not None:
+            windows.create_private_dir(self._windows.path / name)
+        else:
+            os.mkdir(name, 0o700, dir_fd=self._fd)
 
     def rmdir(self, name: str) -> None:
         os.rmdir(self._target(name), dir_fd=self._fd)
@@ -210,7 +218,7 @@ class ExtractionCache:
         fh: BinaryIO | None = None
         try:
             try:
-                root = _CacheDirectory(self._root)
+                root = _CacheDirectory(self._root, private=True)
             except FileNotFoundError:
                 yield None
                 return
@@ -220,7 +228,7 @@ class ExtractionCache:
                 raise CacheReadError(f"cannot open cache root: {exc}") from exc
 
             try:
-                bucket = _CacheDirectory(prefix, parent=root)
+                bucket = _CacheDirectory(prefix, parent=root, private=True)
             except FileNotFoundError:
                 yield None
                 return
@@ -294,7 +302,7 @@ class ExtractionCache:
                 if not _WINDOWS:
                     self._root.mkdir(mode=0o700, parents=True, exist_ok=True)
                     _check_owned_ancestors(self._root)
-                root = _CacheDirectory(self._root, create=True)
+                root = _CacheDirectory(self._root, create=True, private=True)
             except CacheUnsafePathError:
                 raise
             except OSError as exc:
@@ -307,7 +315,7 @@ class ExtractionCache:
                     root.mkdir(prefix)
                 except FileExistsError:
                     pass
-                bucket = _CacheDirectory(prefix, parent=root)
+                bucket = _CacheDirectory(prefix, parent=root, private=True)
             except OSError as exc:
                 if _is_unsafe_errno(exc.errno):
                     raise CacheUnsafePathError(f"unsafe cache bucket: {exc}") from exc
@@ -610,8 +618,9 @@ class ExtractionCache:
                 if is_link(self._root / prefix):
                     failures.append("refused unsafe link in extraction cache")
                     continue
-                if not _BUCKET_NAME.fullmatch(prefix):
+                if prefix.startswith(".") or len(prefix) != 2:
                     continue
+                owned_bucket = _BUCKET_NAME.fullmatch(prefix) is not None
                 bucket: _CacheDirectory | None = None
                 try:
                     try:
@@ -627,7 +636,8 @@ class ExtractionCache:
                         continue
 
                     try:
-                        bucket.lock(publishing=False)
+                        if owned_bucket:
+                            bucket.lock(publishing=False)
                         filenames = sorted(bucket.listdir())
                     except BlockingIOError:
                         failures.append("cache publication is in progress")
@@ -650,6 +660,8 @@ class ExtractionCache:
                         if not _is_regular_entry(st):
                             failures.append("refused unsafe entry in extraction cache")
                             continue
+                        if not owned_bucket:
+                            continue
                         if _is_cache_entry(filename, prefix):
                             try:
                                 bucket.unlink(filename)
@@ -667,7 +679,7 @@ class ExtractionCache:
                                 continue
                             except OSError as exc:
                                 failures.append(exc.strerror or str(exc))
-                    if not _WINDOWS:
+                    if owned_bucket and not _WINDOWS:
                         with contextlib.suppress(OSError):
                             root.rmdir(prefix)
                 finally:

@@ -1,4 +1,4 @@
-"""Pin Windows cache directories and open entries without following reparse points."""
+"""Pin Windows private storage directories and open files without following reparse points."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ _SHARE_WRITE = 2
 _SHARE_DELETE = 4
 _OPEN_EXISTING = 3
 _OPEN_ALWAYS = 4
+_READ_CONTROL = 0x20000
 _READ_ATTRIBUTES = 0x80
 _DIRECTORY = 0x10
 _REPARSE_POINT = 0x400
@@ -30,6 +31,24 @@ _BACKUP_SEMANTICS = 0x02000000
 _INVALID_HANDLE = ctypes.c_void_p(-1).value
 _BINARY = getattr(os, "O_BINARY", 0)
 _NO_INHERIT = getattr(os, "O_NOINHERIT", 0)
+_OWNER_SECURITY_INFORMATION = 1
+_DACL_SECURITY_INFORMATION = 4
+_SE_FILE_OBJECT = 1
+_SDDL_REVISION = 1
+_TOKEN_USER = 1
+_INSUFFICIENT_BUFFER = 122
+# Owner Rights, Local System and built-in Administrators. Child files and directories inherit
+# these grants. Protect the directory itself from inheriting grants from arbitrary parents.
+_PRIVATE_ACES = ("A;OICI;FA;;;SY)", "A;OICI;FA;;;BA)", "A;OICI;FA;;;OW)")
+_PRIVATE_DACL = "D:P" + "".join(f"({ace}" for ace in _PRIVATE_ACES)
+
+
+class _SecurityAttributes(ctypes.Structure):
+    _fields_ = [
+        ("length", wintypes.DWORD),
+        ("descriptor", ctypes.c_void_p),
+        ("inherit_handle", wintypes.BOOL),
+    ]
 
 
 class _FileInformation(ctypes.Structure):
@@ -62,6 +81,8 @@ def _kernel() -> Any:
         wintypes.HANDLE,
     ]
     kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CreateDirectoryW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(_SecurityAttributes)]
+    kernel.CreateDirectoryW.restype = wintypes.BOOL
     kernel.GetFileInformationByHandle.argtypes = [
         wintypes.HANDLE,
         ctypes.POINTER(_FileInformation),
@@ -69,13 +90,133 @@ def _kernel() -> Any:
     kernel.GetFileInformationByHandle.restype = wintypes.BOOL
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel.CloseHandle.restype = wintypes.BOOL
+    kernel.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel.LocalFree.restype = ctypes.c_void_p
     return kernel
 
 
-def _win_error() -> OSError:
+@cache
+def _security() -> Any:
+    if sys.platform != "win32":
+        raise OSError(errno.ENOSYS, "Windows storage operations are unavailable")
+    security = ctypes.WinDLL("advapi32", use_last_error=True)  # pyrefly: ignore [missing-attribute]
+    pointer = ctypes.c_void_p
+    security.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(pointer),
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    security.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = wintypes.BOOL
+    security.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = [
+        pointer,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(pointer),
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    security.ConvertSecurityDescriptorToStringSecurityDescriptorW.restype = wintypes.BOOL
+    security.GetSecurityInfo.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        pointer,
+        pointer,
+        pointer,
+        pointer,
+        ctypes.POINTER(pointer),
+    ]
+    security.GetSecurityInfo.restype = wintypes.DWORD
+    security.GetTokenInformation.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        pointer,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    security.GetTokenInformation.restype = wintypes.BOOL
+    security.ConvertSidToStringSidW.argtypes = [pointer, ctypes.POINTER(pointer)]
+    security.ConvertSidToStringSidW.restype = wintypes.BOOL
+    return security
+
+
+def _win_error(code: int | None = None) -> OSError:
     if sys.platform == "win32":
-        return ctypes.WinError()
+        return ctypes.WinError(ctypes.get_last_error() if code is None else code)
     return OSError(errno.ENOSYS, "Windows cache operations are unavailable")
+
+
+def create_private_dir(path: Path) -> None:
+    """Create a new directory with a protected Windows DACL, independent of Python's mkdir."""
+    kernel = _kernel()
+    security = _security()
+    descriptor = ctypes.c_void_p()
+    if not security.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        _PRIVATE_DACL, _SDDL_REVISION, ctypes.byref(descriptor), None
+    ):
+        raise _win_error()
+    try:
+        attributes = _SecurityAttributes(ctypes.sizeof(_SecurityAttributes), descriptor, False)
+        if not kernel.CreateDirectoryW(str(path), ctypes.byref(attributes)):
+            raise _win_error()
+    finally:
+        kernel.LocalFree(descriptor)
+
+
+@cache
+def _process_user_sid() -> str:
+    security = _security()
+    # GetCurrentProcessToken returns the pseudo-handle (HANDLE)-4. TOKEN_USER is a
+    # SID_AND_ATTRIBUTES structure whose first field points to the user's SID.
+    token = wintypes.HANDLE(-4)
+    size = wintypes.DWORD()
+    if (
+        not security.GetTokenInformation(token, _TOKEN_USER, None, 0, ctypes.byref(size))
+        and ctypes.get_last_error() != _INSUFFICIENT_BUFFER
+    ):
+        raise _win_error()
+    user = ctypes.create_string_buffer(size.value)
+    if not security.GetTokenInformation(token, _TOKEN_USER, user, size, ctypes.byref(size)):
+        raise _win_error()
+    sid = ctypes.c_void_p.from_buffer(user)
+    sid_text = ctypes.c_void_p()
+    if not security.ConvertSidToStringSidW(sid, ctypes.byref(sid_text)):
+        raise _win_error()
+    try:
+        return ctypes.wstring_at(sid_text)
+    finally:
+        _kernel().LocalFree(sid_text)
+
+
+def _verify_private_dir(handle: int, directory: Path) -> None:
+    kernel = _kernel()
+    security = _security()
+    descriptor = ctypes.c_void_p()
+    flags = _OWNER_SECURITY_INFORMATION | _DACL_SECURITY_INFORMATION
+    code = security.GetSecurityInfo(
+        handle, _SE_FILE_OBJECT, flags, None, None, None, None, ctypes.byref(descriptor)
+    )
+    if code:
+        raise _win_error(code)
+    try:
+        sddl = ctypes.c_void_p()
+        if not security.ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            descriptor, _SDDL_REVISION, flags, ctypes.byref(sddl), None
+        ):
+            raise _win_error()
+        try:
+            owner, _, dacl = ctypes.wstring_at(sddl).partition("D:")
+        finally:
+            kernel.LocalFree(sddl)
+    finally:
+        kernel.LocalFree(descriptor)
+    control, *aces = dacl.split("(")
+    if (
+        owner not in ("O:BA", "O:SY", f"O:{_process_user_sid()}")
+        or control not in ("P", "PAI", "PAR", "PARAI")
+        or sorted(aces) != sorted(_PRIVATE_ACES)
+    ):
+        raise PermissionError(errno.EACCES, "storage directory is not private", str(directory))
 
 
 def _checked_handle(
@@ -96,13 +237,13 @@ def _checked_handle(
         if not kernel.GetFileInformationByHandle(handle, ctypes.byref(info)):
             raise _win_error()
         if info.attributes & _REPARSE_POINT:
-            raise OSError(errno.ELOOP, "cache refuses reparse points", str(path))
+            raise OSError(errno.ELOOP, "private storage refuses reparse points", str(path))
         if bool(info.attributes & _DIRECTORY) != directory:
             raise OSError(
-                errno.ENOTDIR if directory else errno.EISDIR, "unexpected cache entry", str(path)
+                errno.ENOTDIR if directory else errno.EISDIR, "unexpected storage entry", str(path)
             )
         if not directory and info.links != 1:
-            raise OSError(errno.ELOOP, "cache refuses hard links", str(path))
+            raise OSError(errno.ELOOP, "private storage refuses hard links", str(path))
     except BaseException:
         kernel.CloseHandle(handle)
         raise
@@ -163,7 +304,11 @@ class WindowsDirectory:
 
 
 def open_dir(
-    path: str | Path, *, parent: WindowsDirectory | None = None, create: bool = False
+    path: str | Path,
+    *,
+    parent: WindowsDirectory | None = None,
+    create: bool = False,
+    private: bool = False,
 ) -> WindowsDirectory:
     if parent is None:
         full = Path(path).absolute()
@@ -175,18 +320,22 @@ def open_dir(
     handles: list[int] = []
     try:
         for directory in directories:
-            if create:
-                with contextlib.suppress(FileExistsError):
-                    directory.mkdir(mode=0o700)
+            needs_private_acl = private and directory == full
             # Suppressing delete sharing prevents every pinned ancestor from being renamed
             # or replaced while later operations address its children by path.
-            handle = _checked_handle(
-                directory,
-                access=_READ_ATTRIBUTES,
-                share=_SHARE_READ | _SHARE_WRITE,
-                directory=True,
-            )
+            access = _READ_ATTRIBUTES | (_READ_CONTROL if needs_private_acl else 0)
+            share = _SHARE_READ | _SHARE_WRITE
+            try:
+                handle = _checked_handle(directory, access=access, share=share, directory=True)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                with contextlib.suppress(FileExistsError):
+                    create_private_dir(directory)
+                handle = _checked_handle(directory, access=access, share=share, directory=True)
             handles.append(handle)
+            if needs_private_acl:
+                _verify_private_dir(handle, directory)
     except BaseException:
         for handle in reversed(handles):
             _kernel().CloseHandle(handle)

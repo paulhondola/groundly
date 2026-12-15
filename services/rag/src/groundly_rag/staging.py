@@ -17,7 +17,14 @@ from typing import BinaryIO
 
 from groundly_contracts.rag import RagFile
 
-from groundly_rag.extraction_cache_windows import lock_byte, open_lock_file
+from groundly_rag.extraction_cache_windows import (
+    WindowsDirectory,
+    create_private_dir,
+    lock_byte,
+    open_dir,
+    open_lock_file,
+    open_read,
+)
 from groundly_rag.models.paths import is_link
 
 try:
@@ -42,8 +49,15 @@ class StagingWriteError(OSError):
 
 def open_regular_readonly(path: Path) -> BinaryIO:
     """Open `path` without following symlinks and verify it is a single-link regular file."""
-    flags = os.O_RDONLY | _BINARY | _NO_FOLLOW | getattr(os, "O_NONBLOCK", 0)
-    fd = os.open(path, flags)
+    if _WINDOWS:
+        parent = open_dir(path.parent, private=True)
+        try:
+            fd = open_read(parent.path / path.name)
+        finally:
+            parent.close()
+    else:
+        flags = os.O_RDONLY | _BINARY | _NO_FOLLOW | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(path, flags)
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
@@ -156,15 +170,26 @@ def _reap_abandoned(root: Path) -> None:
 def workspace(root: Path) -> Iterator[Path]:
     """Create a private, exclusively locked per-operation staging directory under `root`,
     reap any abandoned staging directories whose lock can be claimed, and clean up on exit."""
-    _check_owned_dir(root)
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _check_owned_dir(root)
+    with contextlib.ExitStack() as stack:
+        if _WINDOWS:
+            pin = open_dir(root, create=True, private=True)
+            stack.callback(pin.close)
+            root = pin.path
+        else:
+            _check_owned_dir(root)
+            root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            _check_owned_dir(root)
+        yield stack.enter_context(_locked_workspace(root))
 
+
+@contextmanager
+def _locked_workspace(root: Path) -> Iterator[Path]:
     candidate = root / f"op-{uuid.uuid4().hex}"
     init_dir: Path | None = None
     lock_fd: int | None = None
     published = False
     lock_path: Path | None = None
+    work_pin: WindowsDirectory | None = None
     try:
         if not _WINDOWS:
             init_dir = Path(tempfile.mkdtemp(prefix=".init-", dir=root))
@@ -174,15 +199,19 @@ def workspace(root: Path) -> Iterator[Path]:
         if not _try_lock_nonblocking(lock_fd):
             raise StagingWriteError(errno.EBUSY, "could not lock new staging workspace", str(root))
         if init_dir is None:
-            candidate.mkdir(mode=0o700)
+            create_private_dir(candidate)
+            published = True
+            work_pin = open_dir(candidate, private=True)
         else:
             os.rename(init_dir, candidate)
-        published = True
+            published = True
         _reap_abandoned(root)
         yield candidate
     finally:
         target = candidate if published else init_dir
         try:
+            if work_pin is not None:
+                work_pin.close()
             if target is not None:
                 with contextlib.suppress(OSError):
                     _safe_rmtree(target, root)
@@ -207,9 +236,20 @@ def snapshot(file: RagFile, work: Path) -> Iterator[Path]:
     source = Path(file.path)
     name = _safe_basename(source)
 
+    stage_pin: WindowsDirectory | None = None
+    stage_dir: Path | None = None
     try:
-        stage_dir = Path(tempfile.mkdtemp(prefix="f-", dir=work))
+        if _WINDOWS:
+            candidate = work / f"f-{uuid.uuid4().hex}"
+            create_private_dir(candidate)
+            stage_dir = candidate
+            stage_pin = open_dir(stage_dir, private=True)
+        else:
+            stage_dir = Path(tempfile.mkdtemp(prefix="f-", dir=work))
     except OSError as exc:
+        if stage_dir is not None:
+            with contextlib.suppress(OSError):
+                _safe_rmtree(stage_dir, work)
         raise StagingWriteError(exc.errno or errno.EIO, exc.strerror, str(work)) from exc
 
     try:
@@ -265,5 +305,7 @@ def snapshot(file: RagFile, work: Path) -> Iterator[Path]:
 
         yield dest
     finally:
+        if stage_pin is not None:
+            stage_pin.close()
         with contextlib.suppress(OSError):
             _safe_rmtree(stage_dir, work)

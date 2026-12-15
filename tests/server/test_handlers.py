@@ -997,7 +997,7 @@ async def test_prune_cache_skips_on_cancel_and_preserves_offline_and_unselected_
     run = await SourceIndexer(w.catalog, rag).run(
         "os", ["s1"], on_outcome=cancel_after_scan, cancel=cancel
     )
-    assert run.stopped_on_cancel
+    assert not run.stopped_on_cancel
     assert rag.prune_calls == []
 
     # Cancelled run must not prune.

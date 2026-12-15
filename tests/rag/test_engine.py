@@ -921,6 +921,16 @@ def test_plain_text_extraction_preserves_offsets_under_record_cap(tmp_path, shap
     assert cursor == len(expected)
 
 
+def test_plain_text_segment_keeps_combining_marks_with_their_base(tmp_path, monkeypatch):
+    from groundly_rag.extraction import extract_worker
+
+    monkeypatch.setattr(extract_worker, "_PLAIN_TEXT_SEGMENT_CHARS", 4)
+    source = tmp_path / "plain.txt"
+    source.write_text("abcx\u0301y", encoding="utf-8")
+    pages = list(extract_worker.extract_pages(source))
+    assert [page.blocks[0].text for page in pages] == ["abc", "x\u0301y"]
+
+
 def test_extract_pages_title_only_heading_carry_and_cross_page_rejection(tmp_path, monkeypatch):
     from docling_core.types.doc import (
         BoundingBox,

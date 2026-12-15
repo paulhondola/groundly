@@ -17,6 +17,7 @@ import re
 import sys
 import tempfile
 import traceback
+import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -677,21 +678,30 @@ def _extract_plain_text_pages(path: Path) -> Iterator[Page]:
         text = source.read()
     if not text.strip():
         return
-    for ordinal, start in enumerate(range(0, len(text), _PLAIN_TEXT_SEGMENT_CHARS)):
-        segment = text[start : start + _PLAIN_TEXT_SEGMENT_CHARS]
+    start = ordinal = 0
+    while start < len(text):
+        limit = min(start + _PLAIN_TEXT_SEGMENT_CHARS, len(text))
+        end = limit
+        while end < len(text) and end > start and unicodedata.category(text[end]).startswith("M"):
+            end -= 1
+        # A run of marks can itself exceed a record. Preserve the cap and make progress.
+        if end == start:
+            end = limit
         yield Page(
             ordinal=ordinal,
             physical_page=None,
             blocks=(
                 Block(
                     kind="text",
-                    text=segment,
+                    text=text[start:end],
                     heading_path=(),
                     order=0,
-                    locator=Locator(page=None, char_start=start, char_end=start + len(segment)),
+                    locator=Locator(page=None, char_start=start, char_end=end),
                 ),
             ),
         )
+        start = end
+        ordinal += 1
 
 
 def _extract_notebook_pages(path: Path) -> Iterator[Page]:
