@@ -145,8 +145,6 @@ test("delivery: reconcile interrupted pushes and creates without duplicates", ()
       throw Error("interrupted");
     },
   };
-  assert.throws(() => d.publish(b, { head: sha }, port));
-  assert.throws(() => d.publish(b, { head: sha }, port));
   assert.equal(d.publish(b, { head: sha }, port), 8);
   prs.push(prs[0]);
   assert.throws(() => d.publish(b, { head: sha }, port));
@@ -322,6 +320,7 @@ function rehearsal(t, mode) {
       }
       if (args[0] === "push") {
         pushed[active] = git("rev-parse", "HEAD");
+        if (mode === "ambiguous") throw Error("lost push response");
         return "";
       }
       return raw(cmd, args, opts);
@@ -336,7 +335,7 @@ function rehearsal(t, mode) {
       const jobs = ["cli", "mcp", "server", "client", "contracts", "telemetry", "rag"]
         .map((x) => "py (" + x + ")")
         .concat("workspace", "web", "macos");
-      const failed = failOnce;
+      const failed = failOnce || (mode === "rerun" && polls > 0);
       failOnce = false;
       polls++;
       return JSON.stringify({
@@ -364,6 +363,7 @@ function rehearsal(t, mode) {
         mergeable: "MERGEABLE",
         statusCheckRollup: [{ conclusion: "SUCCESS" }],
       });
+      if (mode === "ambiguous") throw Error("lost create response");
       return "";
     }
     const pr = prs[Number(args[2]) - 1];
@@ -383,6 +383,10 @@ function rehearsal(t, mode) {
     step: {
       *try(k, opts, fn) {
         once(k);
+        if (mode === "stale" && k.endsWith("-ready")) {
+          prs[0].isDraft = false;
+          pushed[active] = "0".repeat(40);
+        }
         return { outcome: "done", value: fn.try() };
       },
     },
@@ -401,7 +405,16 @@ function rehearsal(t, mode) {
         once(k);
         calls.push(k);
         active = git("branch", "--show-current");
-        const done = (value) => ({ outcome: "done", value, thread: { threadId: k } });
+        const done = (value) => ({
+          outcome: "done",
+          value,
+          thread:
+            mode === "lost"
+              ? undefined
+              : mode === "replaced"
+                ? { threadId: k }
+                : (opts.thread ?? { threadId: k }),
+        });
         if (opts.brief === "/advisor") return done("Advisor: Opus 5.5");
         if (k.includes("implement")) {
           if (mode === "quota" && !reset)
@@ -563,4 +576,33 @@ test("delivery: missing advisor cannot start paid work", (t) => {
   };
   assert.throws(lab.run, /unverified/);
   assert.equal(lab.prs.length, 0);
+});
+for (const mode of ["lost", "replaced"])
+  test("regression: " + mode + " Advisor thread cannot publish", (t) => {
+    const lab = rehearsal(t, mode);
+    lab.input.items.length = 1;
+    assert.throws(lab.run, /thread/i);
+    assert.equal(lab.prs.length, 0);
+  });
+test("regression: a failing rerun after green prevents review", (t) => {
+  const lab = rehearsal(t, "rerun");
+  lab.input.items.length = 1;
+  try {
+    lab.run();
+  } catch (e) {
+    assert.match(e.message, /CI/);
+  }
+  assert.ok(!lab.calls.some((k) => k.includes("review")));
+});
+test("regression: ready write replay with changed remote HEAD restores draft", (t) => {
+  const lab = rehearsal(t, "stale");
+  lab.input.items.length = 1;
+  assert.throws(lab.run, /stale|uncertain/i);
+  assert.ok(lab.prs[0].isDraft);
+});
+test("regression: lost push and create replies reconcile within the durable step", (t) => {
+  const lab = rehearsal(t, "ambiguous");
+  lab.input.items.length = 1;
+  assert.equal(lab.run().results[0].status, "ready");
+  assert.equal(lab.prs.length, 1);
 });

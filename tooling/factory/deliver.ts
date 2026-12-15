@@ -153,7 +153,7 @@ function failure(thread, reason) {
   }
   return { quota, at, now: Date.now() };
 }
-function* runStage(key, input, initial, brief, returns, existing = null) {
+function* runStage(key, input, initial, brief, returns, beforeDispatch = null) {
   let selected = initial,
     answer = "",
     lastReset = 0;
@@ -161,8 +161,7 @@ function* runStage(key, input, initial, brief, returns, existing = null) {
     const id = key + "-" + n;
     const model = route(selected, input);
     const start = { project: input.project, model, runtimeMode: "auto" };
-    let thread = existing,
-      result;
+    let thread, result;
     if (selected === "sonnet-advisor") {
       const check = yield* T3.agent.try(id + "-advisor", {
         ...(thread ? { thread } : start),
@@ -172,8 +171,10 @@ function* runStage(key, input, initial, brief, returns, existing = null) {
       if (check.outcome !== "done") result = check;
       else if (!opus(check.value))
         return yield* T3.stop("Opus Advisor unverified. Check the isolated profile.");
+      else if (!check.thread?.threadId) return yield* T3.stop("Missing verified Advisor thread");
       else thread = check.thread;
     }
+    if (!result && beforeDispatch) yield* step(id + "-check-scope", beforeDispatch);
     if (!result)
       result = yield* T3.agent.try(id + "-work", {
         ...(thread ? { thread } : start),
@@ -182,6 +183,13 @@ function* runStage(key, input, initial, brief, returns, existing = null) {
         brief: brief + answer,
         returns,
       });
+    if (
+      result.outcome === "done" &&
+      thread &&
+      (thread.threadId !== result.thread?.threadId ||
+        thread.environment !== result.thread?.environment)
+    )
+      return yield* T3.stop("Advisor thread changed. Reverify before continuing.");
     if (result.outcome === "done" && result.value.status !== "blocked") return result;
     if (result.outcome === "done" && input.items) return result;
     const reason = result.reason || result.value?.question || "Blocked";
@@ -214,7 +222,6 @@ function* runStage(key, input, initial, brief, returns, existing = null) {
       if (choices.includes(action.choice)) selected = action.choice;
       if (action.choice === "answer") answer += "\nPaul replied: " + action.reason;
     }
-    existing = null;
     answer +=
       "\nInspect interrupted work and existing commits first. Never reset, stash or repeat verified work.";
   }
@@ -359,6 +366,13 @@ function remote(b) {
       ),
   };
 }
+function pushVerified(port, revision) {
+  try {
+    port.push();
+  } catch {
+    ensure(port.remote() === revision, "Unconfirmed push. Inspect the remote before retrying.");
+  }
+}
 export function publish(b, work, port) {
   const initial = port.list();
   const matching = (pr) =>
@@ -367,9 +381,16 @@ export function publish(b, work, port) {
     initial.length === 0 || (initial.length === 1 && matching(initial[0])),
     "Ambiguous or non-draft PR",
   );
-  if (port.remote() !== work.head) port.push();
+  if (port.remote() !== work.head) pushVerified(port, work.head);
   ensure(port.remote() === work.head, "Unexpected remote revision");
-  if (!initial.length) port.create(work.summary);
+  if (!initial.length) {
+    try {
+      port.create(work.summary);
+    } catch {
+      // The response can be lost after GitHub accepted the write.
+      ensure(port.list().length === 1, "PR creation uncertain. Check GitHub before retrying.");
+    }
+  }
   const prs = port.list();
   ensure(
     prs.length === 1 && matching(prs[0]) && prs[0].headRefOid === work.head,
@@ -452,7 +473,7 @@ function* repair(id, input, b, number, revision, reason, ciFix) {
     const pr = view(b, number);
     ensure(pr.isDraft && [revision, current].includes(pr.headRefOid), "Unexpected PR revision");
     const port = remote(b);
-    if (port.remote() === revision) port.push();
+    if (port.remote() === revision) pushVerified(port, current);
     ensure(port.remote() === current, "Fix push not verified");
     return current;
   });
@@ -586,6 +607,16 @@ function* review(id, input, b, number, revision) {
     input.review ?? "opus",
     brief,
     reviewSchema,
+    () => {
+      const pr = view(b, number);
+      ensure(
+        pr.isDraft &&
+          fresh(scope(b, pr, revision), before) &&
+          checkStatus(b, pr, revision) === "passing",
+        "CI or review scope changed before dispatch",
+      );
+      return true;
+    },
   );
   if (result.value.status === "blocked") return { disposition: "incomplete" };
   const after = yield* step(id + "-refresh", () => scope(b, view(b, number), revision));
@@ -650,14 +681,14 @@ function* reviewed(id, input, b, number, revision, rounds) {
 
 export function ready(report, port) {
   const valid = (s) => s.passing && s.mergeable === "MERGEABLE" && canReady(s.scope, report);
-  const before = port.inspect();
-  if (!valid(before)) {
-    if (!before.draft) port.setDraft(true);
-    return false;
-  }
-  if (!before.draft) return true;
   try {
-    port.setDraft(false);
+    const before = port.inspect();
+    if (!valid(before)) {
+      if (!before.draft) port.setDraft(true);
+      return false;
+    }
+    if (!before.draft) return true;
+    port.setDraft(false, valid);
     const after = port.inspect();
     if (valid(after) && !after.draft) return true;
   } catch {
@@ -679,9 +710,12 @@ function readyPort(b, number, revision) {
         draft: pr.isDraft,
       };
     },
-    setDraft(draft) {
-      if (view(b, number).isDraft !== draft)
-        gh(b, "ready", String(number), ...(draft ? ["--undo"] : []));
+    setDraft(draft, valid = null) {
+      if (!draft) {
+        const current = this.inspect();
+        ensure(current.draft && valid(current), "Stale readiness evidence");
+      } else if (view(b, number).isDraft) return;
+      gh(b, "ready", String(number), ...(draft ? ["--undo"] : []));
     },
   };
 }
