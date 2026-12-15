@@ -46,12 +46,12 @@ For each task below, first write the indicated failing cases in `tests/integrati
 
 **Files:** Create both deliverables and the test file. **Produces:** `preflight(input: Input): Baseline` with root, branch, origin, start SHA, tracked plan path, original content and ordered checkbox positions.
 
-- [ ] Write `preflight` cases for main, branch mismatch, dirty and untracked files, external symlinks, uncommitted or empty plans, no unticked tasks and a valid clean branch. Assert zero agent calls for every refusal.
-- [ ] Run `node --test --test-name-pattern=preflight tests/integration/t3_delivery.test.mjs` and observe red.
-- [ ] Prove T3 can import the chosen Node process API and execute a read-only Git step in a disposable copy. Use `t3 workflow start groundly-deliver --key <unique-key> --input '<payload>'` with a scratch project. Confirm a second run cannot concurrently enter the checkout. Stop for design review if unsupported.
-- [ ] Implement the schema and preflight. Compare canonical paths, validate branch names, reject detached HEAD and confirm the working plan matches its committed blob. Parse task boxes outside fenced examples. Reject an unexpected repository before any remote write. Use `paulhondola/groundly` as the allowed live remote. Test against a substituted local origin only in the harness. Document fixtures, install and start.
-- [ ] Repeat the preflight command and verify green. Confirm the valid scratch run ends at the planned boundary without invoking a real agent.
-- [ ] Commit `feat(tooling): validate T3 delivery inputs and pin the approved plan`.
+- [x] Write `preflight` cases for main, branch mismatch, dirty and untracked files, external symlinks, uncommitted or empty plans, no unticked tasks and a valid clean branch. Assert zero agent calls for every refusal.
+- [x] Run `node --test --test-name-pattern=preflight tests/integration/t3_delivery.test.mjs` and observe red.
+- [x] Prove T3 can import the chosen Node process API and execute a read-only Git step in a disposable copy. Use `t3 workflow start groundly-deliver --key <unique-key> --input '<payload>'` with a scratch project. Confirm a second run cannot concurrently enter the checkout. Stop for design review if unsupported.
+- [x] Implement the schema and preflight. Compare canonical paths, validate branch names, reject detached HEAD and confirm the working plan matches its committed blob. Parse task boxes outside fenced examples. Reject an unexpected repository before any remote write. Use `paulhondola/groundly` as the allowed live remote. Test against a substituted local origin only in the harness. Document fixtures, install and start.
+- [x] Repeat the preflight command and verify green. Confirm the valid scratch run ends at the planned boundary without invoking a real agent.
+- [x] Commit `feat(tooling): validate T3 delivery inputs and pin the approved plan`.
 
 ### Task 2 — Verify model selection and recover failed turns
 
