@@ -1,5 +1,7 @@
 # Groundly Factory 4 — Merge safeguards and governed learning Implementation Plan
 
+> Historical reference. The [T3 delivery workflow](../specs/2026-12-15-delivery-workflow-design.md) supersedes this delivery plan. Do not execute the old factory tasks.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Allow verified ordinary PRs to advance and turn recurring failures into separately approved improvements.

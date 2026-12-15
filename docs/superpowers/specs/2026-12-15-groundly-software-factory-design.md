@@ -1,5 +1,7 @@
 # Groundly software factory
 
+> Historical reference. The [T3 delivery workflow](../specs/2026-12-15-delivery-workflow-design.md) supersedes this delivery plan. Do not execute the old factory tasks.
+
 Approved 15 December 2026 · Development tooling · [First implementation plan](../plans/2026-12-15-groundly-factory-1-local.md)
 
 ## Purpose

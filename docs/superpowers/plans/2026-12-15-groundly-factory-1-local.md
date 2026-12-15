@@ -1,5 +1,7 @@
 # Groundly Factory 1 — Local execution and recovery Implementation Plan
 
+> Historical reference. The [T3 delivery workflow](../specs/2026-12-15-delivery-workflow-design.md) supersedes this delivery plan. Do not execute the old factory tasks.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Resume an approved task in a fresh harness without repeating verified work or losing edits.

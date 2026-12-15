@@ -1,6 +1,6 @@
 # Delivery workflow
 
-Draft, 15 December 2026. Awaiting Paul's approval. If approved, this workflow supersedes the delivery portion of the [software factory design](2026-12-15-groundly-software-factory-design.md). Retain the earlier design and four plans as historical references and mark them superseded when adopting this workflow.
+Approved 15 December 2026. This [implementation plan](../plans/2026-12-15-t3-delivery-workflow.md) supersedes the delivery portion of the [software factory design](2026-12-15-groundly-software-factory-design.md) and its four plans. Keep the earlier documents for historical context.
 
 ## Why
 
@@ -94,10 +94,11 @@ Paul names one model per stage at start. Anything he leaves out uses the default
 
 | Stage | Default | Reason |
 | --- | --- | --- |
-| Implement, fix | Gemini 4 Neon, high | Provisional baseline until a matched comparison with Neon + Hydrogen. No cost advantage established. |
+| Implement | Sonnet 5.5 with Opus Advisor | Paul's preferred default. Require an isolated profile and the verification below before work starts. |
+| Fix | Gemini 4 Neon, high | Existing provisional default for CI and review fixes, independently selectable. |
 | Review | Astra (`gpt-6.3-astra`), high | Paul's current choice for code review |
 
-Also selectable are Neon + Hydrogen via `gemini-pro-orchestrator-neon`, Claude Sonnet and Claude Opus. Use the actual provider instance ID. This installation uses `claudeAgent`. Keep Sonnet + Opus Advisor experimental until isolated configuration and a real consultation are verified.
+Also selectable are Neon + Hydrogen via `gemini-pro-orchestrator-neon`, standalone Neon High, plain Claude Sonnet and Claude Opus. Use the actual provider instance ID. This installation's shared Claude instance is `claudeAgent`. The default requests Sonnet with Opus Advisor. A missing or unverified isolated profile leads to a question before coding. Never silently substitute plain Sonnet or modify the shared profile.
 
 ### Capability probes, 15 December 2026
 
@@ -133,7 +134,7 @@ The probes did not cover recovering from a quota failure through a model switch,
 4. One small real Groundly change goes from approved plan to ready PR, and Paul merges it. Record his prompts, the questions asked and the usage reported by T3.
 5. On that PR or a deliberate test PR, a CI failure and a review blocker are each fixed and rechecked, and an exhausted budget asks instead of looping.
 6. The real Claude quota failure is recorded above. Verify the delivery workflow turns that failure into a question without replaying completed work. Use a fixture rather than exhausting a subscription.
-7. Before promoting Advisor, demonstrate one actual advisor call in an isolated profile, verify status after resume and confirm the shared settings file is unchanged. Before preferring either Gemini mode on cost, compare the same task from the same commit, recording fresh and cached input, output, retries, acceptance and any observable quota delta. Record unknowns explicitly.
+7. Before accepting the default implementation route, demonstrate one actual advisor call in an isolated profile, verify status after resume and confirm the shared settings file is unchanged. Before preferring either Gemini mode on cost, compare the same task from the same commit, recording fresh and cached input, output, retries, acceptance and any observable quota delta. Record unknowns explicitly.
 
 ## Left to the builder
 
