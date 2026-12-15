@@ -41,3 +41,19 @@ test('preflight: clean and pinned, no main, dirty or escaped plans',t=>{
  put('plan.md','- [x] all');assert.throws(()=>check())
  git('commit','-qam','done');assert.throws(()=>check())
 })
+test('route: isolated advisor and explicit Claude choices only',()=>{
+ assert.throws(()=>d.route('sonnet-advisor',{}))
+ assert.throws(()=>d.route('sonnet-advisor',{advisorInstance:'claudeAgent',advisorVerified:true}))
+ assert.throws(()=>d.route('codex',{}))
+ assert.equal(d.route('sonnet',{}).model,'claude-sonnet-5-5')
+ assert.equal(d.route('sonnet-advisor',{advisorInstance:'isolated',advisorVerified:true}).instanceId,'isolated')
+ assert.ok(d.opus('Advisor: Opus 5.5\nUsage: ...'))
+ assert.ok(!d.opus('Advisor: off\nUsage: /advisor opus'))
+})
+test('route: only confirmed future reset, no duplicate wakeup',()=>{
+ const now=Date.parse('2026-12-15T00:00:00Z')
+ const when='2026-12-16T00:00:00Z'
+ assert.equal(d.delay(when,now,0),86400000)
+ for(const x of [undefined, 'tomorrow',when])assert.equal(d.delay(x,now,now+86400000),0)
+ assert.equal(d.delay(when,now+86400001,0),0)
+})

@@ -59,3 +59,88 @@ export function preflight(root,item){
   ensure(boxes(text).marks.includes(false),"No remaining tasks")
   return {...item,root,start:head(root),text}
 }
+
+const choices = ["sonnet-advisor","sonnet","opus"]
+export function route(name,input){
+  ensure(choices.includes(name),"Unknown Claude route")
+  const instanceId=name==="sonnet-advisor"?input.advisorInstance:"claudeAgent"
+  ensure(instanceId && (name!=="sonnet-advisor" ||
+    (input.advisorVerified===true && instanceId!=="claudeAgent")),"Verify isolated Opus Advisor first")
+  return {instanceId,model:name==="opus"?"claude-opus-5-5":"claude-sonnet-5-5"}
+}
+export const opus = text=>/^Advisor: (?:Claude )?Opus(?: [\d.]+)?$/i.test(String(text).trim().split("\n")[0])
+export function delay(at,now,previous){
+  const time=Date.parse(at)
+  return /(?:Z|[+-]\d\d:\d\d)$/.test(at)&&time>now&&time>previous?time-now:0
+}
+
+// Scope every durable name to the queue item and attempt. Never store raw CLI logs.
+function* step(key,fn){
+  const r=yield* T3.step.try(key,{returns:Schema.Unknown,retry:{times:0}},
+    Effect.try({try:fn,catch:e=>new Error(e.message)}))
+  if(r.outcome!=="done")return yield* T3.stop(key+" failed. Inspect the checkout and run history. "+r.reason)
+  return r.value
+}
+function* question(key,title,options){
+  const answer=yield* T3.ask(key,{title,choices:options})
+  if(Option.isNone(answer)||answer.value.choice==="stop")return yield* T3.stop("Stopped at "+key)
+  return answer.value
+}
+function failure(thread,reason){
+  let at=null,quota=/weekly limit|usage limit|rate limit|out of usage credits/i.test(reason)
+  if(thread?.threadId){
+    try{
+      const data=JSON.parse(command(process.cwd(),"t3",["thread","show",thread.threadId,"--json","--messages","2"]))
+      const last=data.messages?.at(-1)
+      const msg=last?.role==="assistant"?last.text:""
+      quota ||= /usage limit|weekly limit|rate limit|out of usage credits/i.test(data.error||"") ||
+        /^you.ve hit your (weekly|usage|session) limit/i.test(msg)
+      if(data.thread.activeRunId || data.thread.pendingRequestCount)return {unsafe:true}
+      if(quota && data.thread.status==="failed")at=data.thread.usageLimitResetAt??null
+    }catch{return {unsafe:true}}
+  }
+  return {quota,at,now:Date.now()}
+}
+function* runStage(key,input,initial,brief,returns,existing=null){
+  let selected=initial,answer="",lastReset=0
+  for(let n=0;;n++){
+    const id=key+"-"+n
+    const model=route(selected,input)
+    const start={project:input.project,model,runtimeMode:"auto"}
+    let thread=existing, result
+    if(selected==="sonnet-advisor"){
+      const check=yield* T3.agent.try(id+"-advisor",{...(thread?{thread}:start),brief:"/advisor",timeout:"90 seconds"})
+      if(check.outcome!=="done")result=check
+      else if(!opus(check.value))return yield* T3.stop("Opus Advisor unverified. Check the isolated profile.")
+      else thread=check.thread
+    }
+    if(!result)result=yield* T3.agent.try(id+"-work",{
+      ...(thread?{thread}:start),timeout:key.includes("implement")?"90 minutes":"45 minutes",
+      quiet:"15 minutes",brief:brief+answer,returns
+    })
+    if(result.outcome==="done" && result.value.status!=="blocked")return result
+    const reason=result.reason||result.value?.question||"Blocked"
+    const state=yield* step(id+"-failure",()=>failure(result.thread,reason))
+    if(state.unsafe || /still be at work|could not be stopped/i.test(reason))
+      return yield* T3.stop("Check for a running or interrupted turn before resuming.")
+    const ms=delay(state.at,state.now,lastReset)
+    if(state.quota && ms && input.workflowOwnsResume===true){
+      lastReset=state.now+ms
+      yield* T3.sleep(id+"-reset",ms+" millis")
+      yield* step(id+"-check",()=>{
+        ensure(Date.now()>=lastReset,"Reset time not reached")
+        const s=failure(result.thread,reason)
+        ensure(!s.unsafe,"Original thread still active")
+        return true
+      })
+    }else{
+      const action=yield* question(id+"-decision",state.quota?"Claude usage limit. Resume only after reset.":String(reason).slice(0,250),
+        ["retry",...choices.filter(x=>x!==selected&&(x!=="sonnet-advisor"||input.advisorVerified)),
+         {value:"answer",requireReason:true},"stop"])
+      if(choices.includes(action.choice))selected=action.choice
+      if(action.choice==="answer")answer+="\nPaul replied: "+action.reason
+    }
+    existing=null
+    answer+="\nInspect interrupted work and existing commits first. Never reset, stash or repeat verified work."
+  }
+}

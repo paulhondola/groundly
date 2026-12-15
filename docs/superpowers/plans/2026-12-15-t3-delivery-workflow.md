@@ -57,13 +57,13 @@ For each task below, first write the indicated failing cases in `tests/integrati
 
 **Files:** Both deliverables. **Consumes:** Baseline. **Produces:** `runStage(stage: Stage, request: Request)` as an Effect yielding structured output and thread or an explicit stop.
 
-- [ ] Write `route` cases for omitted overrides, unknown route, missing isolated profile, plain Sonnet, non-Opus response, lost thread after resume, quota failure and explicit switch. Assert no setter, unrequested spend or model fallback.
-- [ ] Run `node --test --test-name-pattern=route tests/integration/t3_delivery.test.mjs` and observe red.
-- [ ] Use only Claude Code instances with Sonnet or Opus. Require independent confirmation of Advisor isolation. Test quota waits without consuming subscription usage.
-- [ ] Start the isolated Sonnet thread with a standalone `/advisor` status brief, no output schema. Require an unambiguous active Opus response. Continue via `thread` alone plus brief, output schema and limits. Never pass model or project again on continuation. Recheck on new or recovered sessions. Never send the setter to a shared profile. If T3 cannot establish persistence, pause for confirmation.
-- [ ] Use `agent.try` for recoverable turns. Start with 90 minutes for implementation, 45 for review or fixes, 15 minutes quiet for structured work and 90 seconds for Advisor status. Follow failures with an untimed `ask` offering retry, switch, answer or stop. On failure check the supported thread result for a redacted cause. Do not retry a still-running turn. Record unknowns and distinguish T3's own internal attempts from workflow retries. Keep interrupted edits.
-- [ ] Repeat route tests. Separately verify an actual native Opus consultation on synthetic input, a resumed status and unchanged shared settings checksum in the isolated profile. Mark this route unavailable if real verification is blocked. Continue other tasks using fixtures.
-- [ ] Commit `feat(tooling): verify Sonnet Advisor and handle manual route changes`.
+- [x] Write `route` cases for omitted overrides, unknown route, missing isolated profile, plain Sonnet, non-Opus response, lost thread after resume, quota failure and explicit switch. Assert no setter, unrequested spend or model fallback.
+- [x] Run `node --test --test-name-pattern=route tests/integration/t3_delivery.test.mjs` and observe red.
+- [x] Use only Claude Code instances with Sonnet or Opus. Require independent confirmation of Advisor isolation. Test quota waits without consuming subscription usage.
+- [x] Start the isolated Sonnet thread with a standalone `/advisor` status brief, no output schema. Require an unambiguous active Opus response. Continue via `thread` alone plus brief, output schema and limits. Never pass model or project again on continuation. Recheck on new or recovered sessions. Never send the setter to a shared profile. If T3 cannot establish persistence, pause for confirmation.
+- [x] Use `agent.try` for recoverable turns. Start with 90 minutes for implementation, 45 for review or fixes, 15 minutes quiet for structured work and 90 seconds for Advisor status. Follow failures with an untimed `ask` offering retry, switch, answer or stop. On failure check the supported thread result for a redacted cause. Do not retry a still-running turn. Record unknowns and distinguish T3's own internal attempts from workflow retries. Keep interrupted edits.
+- [x] Repeat route tests. Separately verify an actual native Opus consultation on synthetic input, a resumed status and unchanged shared settings checksum in the isolated profile. Mark this route unavailable if real verification is blocked. Continue other tasks using fixtures.
+- [x] Commit `feat(tooling): verify Sonnet Advisor and handle manual route changes`.
 
 ### Task 3 — Implement one committed plan sequentially
 
