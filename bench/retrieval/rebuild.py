@@ -182,10 +182,12 @@ def measure_fixed_rebuild(
             child_spawns += 1
             super()._start()
 
-        def extract_document(self, path: Path, key: DocumentKey, output: Path) -> None:
+        def extract_document(
+            self, path: Path, key: DocumentKey, output: Path, *, validate: bool = True
+        ) -> None:
             nonlocal child_calls
             child_calls += 1
-            super().extract_document(path, key, output)
+            super().extract_document(path, key, output, validate=validate)
 
     staging_dir = home / "staging"
     peak_staging_bytes = 0

@@ -1333,7 +1333,7 @@ async def test_staging_flush_failure_and_extractor_oserror(tmp_path, monkeypatch
         def __enter__(self):
             return self
 
-        def extract_document(self, _path, key, output):
+        def extract_document(self, _path, key, output, *, validate: bool = True):
             from groundly_rag.document import Block, Locator, Page
             from groundly_rag.document_io import write_document
 
@@ -1469,3 +1469,147 @@ def test_next_file_recovery_after_parser_failure(tmp_path, stub_chunker):
         ("ok.txt", "indexed"),
     ]
     assert events[-1] == RagIndexDone(done=True, cancelled=False)
+
+
+def test_pipeline_validates_once_and_closes_extractor_on_invalid_document(
+    tmp_path, monkeypatch, stub_chunker
+):
+    from groundly_contracts.rag import RagFile, RagIndexRequest
+    from groundly_rag import pipeline as rag_pipeline
+    from groundly_rag import staging
+    from groundly_rag.extraction import extract as rag_extract
+    from groundly_rag.extraction.extract import SubprocessExtractor
+    from groundly_rag.extraction_cache import ExtractionCache
+    from groundly_rag.pipeline import IndexPipeline
+
+    note = tmp_path / "note.txt"
+    note.write_text("cold miss single validation pass", encoding="utf-8")
+    rag_file = RagFile(
+        source="lec", path=str(note), relative_path="note.txt", sha256=_sha(note)
+    )
+
+    extract_read_calls = 0
+    pipeline_read_calls = 0
+    real_extract_read = rag_extract.read_document
+    real_pipeline_read = rag_pipeline.read_document
+
+    def _count_extract_read(*args, **kwargs):
+        nonlocal extract_read_calls
+        extract_read_calls += 1
+        return real_extract_read(*args, **kwargs)
+
+    def _count_pipeline_read(*args, **kwargs):
+        nonlocal pipeline_read_calls
+        pipeline_read_calls += 1
+        return real_pipeline_read(*args, **kwargs)
+
+    monkeypatch.setattr(rag_extract, "read_document", _count_extract_read)
+    monkeypatch.setattr(rag_pipeline, "read_document", _count_pipeline_read)
+
+    seen_validate_args: list[object] = []
+
+    class _RecordingExtractor(SubprocessExtractor):
+        def __init__(self, *args, **kwargs) -> None:
+            super().__init__(*args, **kwargs)
+            self.close_calls = 0
+
+        def extract_document(self, path: Path, key, output: Path, **kwargs) -> None:
+            seen_validate_args.append(kwargs.get("validate", "<missing>"))
+            super().extract_document(path, key, output, **kwargs)
+
+        def close(self) -> None:
+            self.close_calls += 1
+            super().close()
+
+    cache = ExtractionCache(tmp_path / "subjects" / "demo" / "extraction-cache")
+    store = IndexStore(tmp_path / "index.db")
+    try:
+        pipeline = IndexPipeline(
+            staging_root=tmp_path / "staging",
+            store=store,
+            embedder=HashEmbedder(),
+            chunker=stub_chunker,
+            extractor_argv=STUB,
+            extractor_factory=lambda: _RecordingExtractor(argv=STUB),
+            cache=cache,
+        )
+        events = list(
+            pipeline.run(
+                RagIndexRequest(subject="demo", operation="op-single-val", files=[rag_file]),
+                threading.Event(),
+            )
+        )
+        assert events[0].status == "indexed"
+        assert seen_validate_args == [False]
+        assert extract_read_calls == 0
+        assert pipeline_read_calls == 2
+
+        # When extract_document with validate=False emits an invalid stream,
+        # _extract_and_validate catches InvalidDocument and closes the active extractor.
+        bad_worker = tmp_path / "bad_worker.py"
+        bad_worker.write_text(
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "from groundly_rag.lifeline import parent_requests\n"
+            "for line in parent_requests(sys.stdin):\n"
+            "    req = json.loads(line)\n"
+            "    Path(req['out']).write_bytes(b'corrupt-stream')\n"
+            "    sys.stdout.write(json.dumps({'status': 'ok', 'v': req.get('v')}) + '\\n')\n"
+            "    sys.stdout.flush()\n",
+            encoding="utf-8",
+        )
+        bad_note = tmp_path / "bad_note.txt"
+        bad_note.write_text("corrupt extraction output", encoding="utf-8")
+        bad_file = RagFile(
+            source="lec", path=str(bad_note), relative_path="bad_note.txt", sha256=_sha(bad_note)
+        )
+        bad_extractor = _RecordingExtractor(argv=[sys.executable, str(bad_worker)])
+        try:
+            with staging.workspace(tmp_path / "staging") as work:
+                out = pipeline.index_one(bad_file, 1, extractor=bad_extractor, work=work)
+        finally:
+            bad_extractor.close()
+        assert out.status == "failed"
+        assert out.error is not None and out.error.startswith("parser failed:")
+        # Once inside _extract_and_validate on InvalidDocument, once in finally above.
+        assert bad_extractor.close_calls == 2
+    finally:
+        store.close()
+
+
+async def test_index_loads_docling_path_and_chunker_off_event_loop(
+    tmp_path, monkeypatch, stub_chunker
+):
+    loop_thread = threading.current_thread()
+    path_threads: list[threading.Thread] = []
+    chunker_threads: list[threading.Thread] = []
+
+    docling_dir = tmp_path / "models" / "docling"
+    docling_dir.mkdir(parents=True)
+
+    def _fake_path(self, name: str) -> Path:
+        path_threads.append(threading.current_thread())
+        assert name == "docling"
+        return docling_dir
+
+    def _fake_default_chunker(docling: Path | None = None):
+        chunker_threads.append(threading.current_thread())
+        assert docling == docling_dir
+        return stub_chunker
+
+    monkeypatch.setattr(ModelStore, "path", _fake_path)
+    monkeypatch.setattr(rag_app, "default_chunker", _fake_default_chunker)
+
+    store = ModelStore(tmp_path / "models", catalog(mlx=False), [])
+    app = create_app(
+        token="t",
+        home=tmp_path,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        models=store,
+    )
+    async with _client(app) as c:
+        r = await c.post("/index", json=_body("demo", [], operation="op-threadpool1"))
+    assert r.status_code == 200
+    assert path_threads and all(t is not loop_thread for t in path_threads)
+    assert chunker_threads and all(t is not loop_thread for t in chunker_threads)

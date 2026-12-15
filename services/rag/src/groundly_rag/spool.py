@@ -182,7 +182,8 @@ def stage_vectors(
     try:
         conn = sqlite3.connect(path, check_same_thread=False)
         conn.execute("PRAGMA busy_timeout=5000")
-        conn.execute("PRAGMA journal_mode=DELETE")
+        conn.execute("PRAGMA journal_mode=MEMORY")
+        conn.execute("PRAGMA synchronous=OFF")
         with conn:
             for ddl in _SPOOL_DDL:
                 conn.execute(ddl)

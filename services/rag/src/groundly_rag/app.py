@@ -227,12 +227,13 @@ def create_app(
                 raise HTTPException(409, f"subject {req.subject} cache is being cleared")
             operations[req.operation] = stop
             in_flight[req.subject] = in_flight.get(req.subject, 0) + 1
-        docling: Path | None = None
+        def _prepare() -> tuple[Path | None, Chunker, IndexStore]:
+            docling_path = model_store.path("docling") if own_extractor else None
+            active = chunker if chunker is not None else default_chunker(docling_path)
+            return docling_path, active, _open(path)
+
         try:
-            if own_extractor:
-                docling = model_store.path("docling")
-            active_chunker = chunker if chunker is not None else default_chunker(docling)
-            store = await run_in_threadpool(_open, path)
+            docling, active_chunker, store = await run_in_threadpool(_prepare)
         except ModelMissing as exc:
             _release(req)
             raise HTTPException(502, str(exc)) from exc

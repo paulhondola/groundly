@@ -304,7 +304,9 @@ class SubprocessExtractor:
         if status != "ok":
             raise ExtractionFailure(f"parser failed: {tail or 'the worker reported no cause'}")
 
-    def extract_document(self, path: Path, key: DocumentKey, output: Path) -> None:
+    def extract_document(
+        self, path: Path, key: DocumentKey, output: Path, *, validate: bool = True
+    ) -> None:
         """Extract `path` in the isolated child into the compressed document stream at `output`."""
         if output.is_symlink():
             raise ExtractionFailure("refusing to write extraction output through a symlink")
@@ -341,11 +343,12 @@ class SubprocessExtractor:
             dest.unlink(missing_ok=True)
             self.close()
             raise ExtractionFailure("extraction output too large")
-        try:
-            with dest.open("rb") as f:
-                for _ in read_document(f, expected=key):
-                    pass
-        except InvalidDocument as exc:
-            dest.unlink(missing_ok=True)
-            self.close()
-            raise ExtractionFailure(f"parser failed: {exc}") from None
+        if validate:
+            try:
+                with dest.open("rb") as f:
+                    for _ in read_document(f, expected=key):
+                        pass
+            except InvalidDocument as exc:
+                dest.unlink(missing_ok=True)
+                self.close()
+                raise ExtractionFailure(f"parser failed: {exc}") from None

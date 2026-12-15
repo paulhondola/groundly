@@ -23,6 +23,7 @@ from groundly_rag.document_io import (
     MAX_JSON_DEPTH,
     MAX_RECORD_BYTES,
     MAX_WINDOW_BYTES,
+    _check_json_depth,
     read_document,
     write_document,
 )
@@ -474,3 +475,30 @@ def test_bad_frame_never_validates(monkeypatch: pytest.MonkeyPatch) -> None:
     assert MAX_RECORD_BYTES == 16 * 1024 * 1024
     assert MAX_WINDOW_BYTES == 16 * 1024 * 1024
     assert MAX_JSON_DEPTH == 32
+
+
+def test_check_json_depth_handles_strings_escapes_and_nesting() -> None:
+    # Brackets inside strings do not count toward depth.
+    _check_json_depth('{"s":"{[[[[[[[[["}', max_depth=1)
+
+    # Escaped quotes keep the string open so enclosed brackets are ignored.
+    _check_json_depth(r'{"s":"\"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[["}', max_depth=1)
+
+    # An escaped backslash before a quote closes the string, so subsequent brackets count.
+    _check_json_depth(r'{"s":"trail\\","arr":[[[]]]}', max_depth=4)
+    with pytest.raises(InvalidDocument, match="depth"):
+        _check_json_depth(r'{"s":"trail\\","arr":[[[]]]}', max_depth=3)
+
+    # Escaped backslash followed by escaped quote stays inside the string.
+    _check_json_depth(r'{"s":"trail\\\"[[[["}', max_depth=1)
+
+    # Adjacent strings and sibling containers track depth accurately.
+    _check_json_depth('{"a":"","b":"\\"","c":"\\\\","d":[1]}', max_depth=2)
+    with pytest.raises(InvalidDocument, match="depth"):
+        _check_json_depth('{"a":"","b":"\\"","c":"\\\\","d":[1]}', max_depth=1)
+
+    # Nesting deeper than MAX_JSON_DEPTH (32) raises InvalidDocument.
+    at_limit = ("[" * MAX_JSON_DEPTH) + "1" + ("]" * MAX_JSON_DEPTH)
+    _check_json_depth(at_limit, max_depth=MAX_JSON_DEPTH)
+    with pytest.raises(InvalidDocument, match="depth"):
+        _check_json_depth("[" + at_limit + "]", max_depth=MAX_JSON_DEPTH)

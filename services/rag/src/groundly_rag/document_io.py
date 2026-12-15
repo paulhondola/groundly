@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Iterable, Iterator
 from typing import Any, BinaryIO, NoReturn
 
@@ -95,26 +96,20 @@ def _reject_nonfinite(token: str) -> NoReturn:
     raise InvalidDocument(f"non-finite JSON constant not allowed: {token!r}")
 
 
+_JSON_STRUCT_RE = re.compile(r'"(?:\\.|[^"\\])*"|[\[\]{}]')
+
+
 def _check_json_depth(text: str, max_depth: int) -> None:
     depth = 0
-    in_string = False
-    escaped = False
-    for ch in text:
-        if in_string:
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == '"':
-                in_string = False
+    for match in _JSON_STRUCT_RE.finditer(text):
+        tok = match.group(0)
+        if tok[0] == '"':
             continue
-        if ch == '"':
-            in_string = True
-        elif ch == "{" or ch == "[":
+        if tok == "{" or tok == "[":
             depth += 1
             if depth > max_depth:
                 raise InvalidDocument(f"JSON nesting depth exceeds {max_depth}")
-        elif ch == "}" or ch == "]":
+        else:
             depth -= 1
 
 

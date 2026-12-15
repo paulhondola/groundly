@@ -234,7 +234,7 @@ class IndexPipeline:
             doc_path: Path,
         ) -> tuple[BinaryIO, int | None]:
             with staging.snapshot(file, active_work) as staged_path:
-                active_extractor.extract_document(staged_path, key, doc_path)
+                active_extractor.extract_document(staged_path, key, doc_path, validate=False)
             stream = staging.open_regular_readonly(doc_path)
             try:
                 pages_count: int | None = None
@@ -246,6 +246,10 @@ class IndexPipeline:
                             else max(pages_count, page.physical_page)
                         )
                 stream.seek(0)
+            except InvalidDocument:
+                stream.close()
+                active_extractor.close()
+                raise
             except BaseException:
                 stream.close()
                 raise
