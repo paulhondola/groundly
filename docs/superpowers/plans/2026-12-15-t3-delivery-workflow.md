@@ -2,17 +2,17 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Take one approved, committed plan through implementation, draft publication, CI, review and fixes to a ready PR for Paul to merge.
+**Goal:** Take a sequential queue of independently approved, committed plans through implementation, draft publication, CI, review and fixes to a ready PR for Paul to merge.
 
 **Architecture:** T3 owns durable steps, waiting and agent threads. A single TypeScript workflow runs Git and gh and checks their results. Keep Groundly policy together so a second repository can later show which parts should be shared.
 
 **Tech Stack:** T3 Code 0.1.16 Labs, TypeScript, T3's Effect and Schema, Node built-ins, Git and gh.
 
-**Spec:** [Approved delivery workflow](../specs/2026-12-15-delivery-workflow-design.md). The previous Python factory plans are historical.
+**Spec:** [Approved Claude-only queue amendment](../specs/2026-12-15-claude-delivery-queue-design.md) takes precedence over the [Approved delivery workflow](../specs/2026-12-15-delivery-workflow-design.md). The previous Python factory plans are historical.
 
 ## Global constraints
 
-- Bootstrap manually on a dedicated branch from main containing the approved documents. If absent, bring over just the relevant documentation. Use inline `superpowers:executing-plans` after plan critique and approval. One task, harness and reviewer at a time. No per-task review.
+- Bootstrap on a dedicated branch containing the approved documents and review suite. If absent, bring over just the relevant documentation. Use inline `superpowers:executing-plans` after plan critique and approval. One task, harness and reviewer at a time. No per-task review.
 - Use Auto mode, one checkout, no parallel edits, no worktree creation, automatic provider fallback, merge, release or persistent state outside T3 and Git. No custom daemon, plugin installation or global configuration changes.
 - All implementation commits include the corresponding task ticks in this plan. Keep all other plan text immutable. Run from repository root. Read AGENTS.md and the three binding rules. Apply CodeGraph first when indexed.
 - Use isolated temporary Git repositories, a local bare origin and stub gh for rehearsals. Never push fixtures to Groundly. A live pilot needs its own approved plan and chosen branch. No course material, private logs, credentials or benchmark dumps in commits, workflow results or PR text.
@@ -36,7 +36,7 @@
 
 ## Shared contracts
 
-Use a versioned `T3.workflow` with `concurrency: 1`. Payload fields are `project` (absolute checkout), `branch`, `plan` (tracked relative Markdown), `implement`, `fix`, `review` (optional route names) and `advisorInstance` (optional isolated provider ID). Reject unknown routes. Default to `sonnet-advisor`, `neon-high` and `astra-high` respectively. A fresh run key approves only the initial branch, plan and scope captured by preflight.
+Use a versioned `T3.workflow` with `concurrency: 1`. Supply a project root, approved branch, tracked plan and base, or an ordered items array. Require included-only billing confirmation. Use Sonnet with Opus Advisor, Sonnet CI fixes, Advisor review fixes and Opus review. Require verified isolated Advisor configuration. Use durable waits for known resets and no subscription reserve. Never launch another provider. A fresh run key approves only the initial branch, plan and scope captured by preflight.
 
 Use named durable steps for reads and effects. Include stage, cycle and attempt in every repeated step name. No blind write retries. Capture the original baseline once. Use `step.try` with zero automatic retries for writes, and `sleep` for polling. Require the registered project path to match the verified checkout. Use live reads in new steps before acting on a resumed run. Shell out via argument arrays with fixed executables, explicit cwd, bounded output and timeouts. Never evaluate interpolation from plan text or agent responses.
 
@@ -59,7 +59,7 @@ For each task below, first write the indicated failing cases in `tests/integrati
 
 - [ ] Write `route` cases for omitted overrides, unknown route, missing isolated profile, plain Sonnet, non-Opus response, lost thread after resume, quota failure and explicit switch. Assert no setter, unrequested spend or model fallback.
 - [ ] Run `node --test --test-name-pattern=route tests/integration/t3_delivery.test.mjs` and observe red.
-- [ ] Map Sonnet and Opus to the installed Claude instance, Neon High to `gemini-4-neon-high`, Neon + Hydrogen to `gemini-pro-orchestrator-neon` and Astra to `gpt-6.3-astra` with high reasoning. Keep provider IDs overridable for the user's installation. Require an independently verified, isolated Claude instance for `sonnet-advisor`. Reject the shared instance for that route.
+- [ ] Use only Claude Code instances with Sonnet or Opus. Require independent confirmation of Advisor isolation. Test quota waits without consuming subscription usage.
 - [ ] Start the isolated Sonnet thread with a standalone `/advisor` status brief, no output schema. Require an unambiguous active Opus response. Continue via `thread` alone plus brief, output schema and limits. Never pass model or project again on continuation. Recheck on new or recovered sessions. Never send the setter to a shared profile. If T3 cannot establish persistence, pause for confirmation.
 - [ ] Use `agent.try` for recoverable turns. Start with 90 minutes for implementation, 45 for review or fixes, 15 minutes quiet for structured work and 90 seconds for Advisor status. Follow failures with an untimed `ask` offering retry, switch, answer or stop. On failure check the supported thread result for a redacted cause. Do not retry a still-running turn. Record unknowns and distinguish T3's own internal attempts from workflow retries. Keep interrupted edits.
 - [ ] Repeat route tests. Separately verify an actual native Opus consultation on synthetic input, a resumed status and unchanged shared settings checksum in the isolated profile. Mark this route unavailable if real verification is blocked. Continue other tasks using fixtures.
@@ -100,6 +100,8 @@ For each task below, first write the indicated failing cases in `tests/integrati
 - [ ] Commit `feat(tooling): enforce the Groundly review and remediation rules`.
 
 ### Task 6 — Finish delivery and validate the pilot
+
+- [ ] Skip unmet dependencies. Collect ready and deferred outcomes without waiting at each finished PR. Stop on dirty checkout or global blockers. Test queue restart, isolation and manual merge.
 
 **Files:** Both deliverables and `docs/superpowers/specs/2026-12-15-delivery-workflow-design.md` for evidence. **Consumes:** canReady and current checks. **Produces:** final T3 question with URL, verdict, advice and rounds used.
 
