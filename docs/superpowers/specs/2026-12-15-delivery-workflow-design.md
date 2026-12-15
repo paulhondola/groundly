@@ -139,3 +139,13 @@ The probes did not cover recovering from a quota failure through a model switch,
 ## Left to the builder
 
 Time limits and `quiet` values, exact wording of the instructions, result schemas, step names, and how the script runs `git` and `gh`. Keep it to one workflow file. If it needs a second module or its own saved state, stop and revisit this design.
+
+## Pilot evidence, 15 December 2026
+
+1. Real disposable Git repositories rejected dirty, uncommitted, wrong-branch and unsafe plan inputs. The installed T3 workflow rejected main and unconfirmed billing without dispatching a model. A separate local runtime probe executed Git and serialized two concurrent submissions.
+2. Fixture commits prove partially completed work cannot publish and a successor can finish without repeating a task. A real Claude-to-Claude switch remains pending.
+3. Simulated interruption after push or creation recovered one draft. Replaying durable step results issued no second turn. A live T3 restart during CI remains pending.
+4. The real Groundly publication and human merge pilot is pending a separately approved deliverable. No usage savings claimed.
+5. The simulated queue handled a CI fix and held a new review revision in draft. Retry limits were checked with synthetic counters. A live CI and blocker rehearsal remains pending.
+6. A synthetic quota event waited for a known reset, rechecked Advisor and continued without a CI charge. Whether the installed T3 CLI exposes a usable provider reset timestamp remains unverified. When missing, the workflow asks.
+7. Actual consultation on an isolated profile, persistence across restart and comparative quota measurements remain pending. The default route requires explicit verification before use.

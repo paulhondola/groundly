@@ -101,16 +101,16 @@ For each task below, first write the indicated failing cases in `tests/integrati
 
 ### Task 6 — Finish delivery and validate the pilot
 
-- [ ] Skip unmet dependencies. Collect ready and deferred outcomes without waiting at each finished PR. Stop on dirty checkout or global blockers. Test queue restart, isolation and manual merge.
+- [x] Skip unmet dependencies. Collect ready and deferred outcomes without waiting at each finished PR. Stop on dirty checkout or global blockers. Test queue restart, isolation and manual merge.
 
 **Files:** Both deliverables and `docs/superpowers/specs/2026-12-15-delivery-workflow-design.md` for evidence. **Consumes:** canReady and current checks. **Produces:** final T3 question with URL, verdict, advice and rounds used.
 
-- [ ] Write `finish` cases for conflicts, unknown mergeability, late pushes, ready already applied, advice revisions, lost quota and withdrawn questions. Assert no merge or release action is possible.
-- [ ] Run `node --test --test-name-pattern=finish tests/integration/t3_delivery.test.mjs` and observe red.
-- [ ] Immediately before `gh pr ready` re-read scope, CI, mergeability and verdict. Verify after the write and return to draft on a race. Offer finish or one advice pass. Convert to draft first, then use the same fix, CI and review gates. Withdrawal stops safely. Document manual merge, recovery controls and how to identify remaining edits.
-- [ ] Repeat finish tests and run `node --test tests/integration/t3_delivery.test.mjs`. Expect every group green. Run the five repository checks in AGENTS.md. Record failures separately from unavailable tests.
-- [ ] Run a disposable end-to-end rehearsal with simulated CI failure, blocker, interruption and exhausted budget. Document results for all seven spec criteria. Track the independent real Groundly pilot as pending until an approved small change is available. After the pilot record actual prompts, questions, reported usage and Paul's merge separately. Do not claim a cost winner without comparable evidence.
-- [ ] Commit `feat(tooling): guard the ready transition and document the pilot`. Run the repository's full review once at PR completion. Paul merges.
+- [x] Write `finish` cases for conflicts, unknown mergeability, late pushes, ready already applied, advice revisions, lost quota and withdrawn questions. Assert no merge or release action is possible.
+- [x] Run `node --test --test-name-pattern=finish tests/integration/t3_delivery.test.mjs` and observe red.
+- [x] Immediately before `gh pr ready` re-read scope, CI, mergeability and verdict. Verify after the write and return to draft on a race. Offer finish or one advice pass. Convert to draft first, then use the same fix, CI and review gates. Withdrawal stops safely. Document manual merge, recovery controls and how to identify remaining edits.
+- [x] Repeat finish tests and run `node --test tests/integration/t3_delivery.test.mjs`. Expect every group green. Run the five repository checks in AGENTS.md. Record failures separately from unavailable tests.
+- [x] Run a disposable end-to-end rehearsal with simulated CI failure, blocker, interruption and exhausted budget. Document results for all seven spec criteria. Track the independent real Groundly pilot as pending until an approved small change is available. After the pilot record actual prompts, questions, reported usage and Paul's merge separately. Do not claim a cost winner without comparable evidence.
+- [x] Commit `feat(tooling): guard the ready transition and document the pilot`. Run the repository's full review once at PR completion. Paul merges.
 
 ## Acceptance boundaries
 
