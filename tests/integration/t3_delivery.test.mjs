@@ -117,3 +117,20 @@ test('delivery: timeout and two-round budget then explicit extension',()=>{
  assert.equal(d.budget(2,1),true)
  assert.equal(d.budget(3,1),false)
 })
+function reviewed(){
+ const scope={head:'a',target:'main',mergeBase:'b'}
+ const roles=['correctness','architecture','security','simplicity','testing','reliability','performance','grounding','usability','requirements']
+ const report={...scope,verdict:'Ready',findings:[],coverage:roles.map(role=>({role:role+'-reviewer',status:'reviewed',head:'a',evidence:'verified'}))}
+ return {scope,report}
+}
+test('review: only ten distinct completed roles with fresh evidence can pass',()=>{
+ const {scope,report}=reviewed()
+ assert.ok(d.canReady(scope,report))
+ for(const patch of [{target:'other'},{mergeBase:'c'},{head:'b'}])assert.ok(!d.canReady({...scope,...patch},report))
+ for(const patch of [{coverage:report.coverage.slice(1)},{verdict:'Incomplete'},{verdict:'Block'},
+  {findings:[{severity:'blocker'}]}])assert.ok(!d.canReady(scope,{...report,...patch}))
+ for(const patch of [{status:'failed'},{role:'testing-reviewer'},{head:'b'},{evidence:''}]){
+  const copy=structuredClone(report);Object.assign(copy.coverage[0],patch)
+  assert.ok(!d.canReady(scope,copy))
+ }
+})

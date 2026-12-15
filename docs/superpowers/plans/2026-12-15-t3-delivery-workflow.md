@@ -92,12 +92,12 @@ For each task below, first write the indicated failing cases in `tests/integrati
 
 **Files:** `tooling/factory/deliver.ts`. **Consumes:** PR and passing head. **Produces:** `review(pr: PR)` yielding Review and thread, and `canReady(scope: Scope, report: Review): boolean`.
 
-- [ ] Write `review` cases for nine roles, duplicate role, unavailable reviewer, disputed blocker, stale head, changed target, changed merge base, blocked fixes and a complete ready verdict. Assert no stale or incomplete path reaches ready.
-- [ ] Run `node --test --test-name-pattern=review tests/integration/t3_delivery.test.mjs` and observe red.
-- [ ] Run the trusted [orchestrator](../../agents/review/orchestrator.md) once with all ten distinct roles sequentially. Verify trusted instructions against the base before loading a review context. Return target, base SHA, merge base, head, role statuses, verdict and evidence-backed findings with severity. Keep review read-only. Missing isolation or unsupported delegation means Incomplete.
-- [ ] Validate the evidence against the current PR and unique merge base. For Block, verify blockers before editing. Escalate disputes. Allow two review remediation rounds independently of the CI budget. Verify commits, push, repeat CI and use the original review thread to inspect fixes. Pause for fresh authorized review of the revised head. Never turn a narrow recheck into a full verdict.
-- [ ] Repeat review tests. Confirm that Incomplete offers retry, switch or stop only. Confirm a third remediation round requires an explicit grant.
-- [ ] Commit `feat(tooling): enforce the Groundly review and remediation rules`.
+- [x] Write `review` cases for nine roles, duplicate role, unavailable reviewer, disputed blocker, stale head, changed target, changed merge base, blocked fixes and a complete ready verdict. Assert no stale or incomplete path reaches ready.
+- [x] Run `node --test --test-name-pattern=review tests/integration/t3_delivery.test.mjs` and observe red.
+- [x] Run the trusted [orchestrator](../../agents/review/orchestrator.md) once with all ten distinct roles sequentially. Verify trusted instructions against the base before loading a review context. Return target, base SHA, merge base, head, role statuses, verdict and evidence-backed findings with severity. Keep review read-only. Missing isolation or unsupported delegation means Incomplete.
+- [x] Validate the evidence against the current PR and unique merge base. For Block, verify blockers before editing. Escalate disputes. Allow two review remediation rounds independently of the CI budget. Verify commits, push, repeat CI and use the original review thread to inspect fixes. Pause for fresh authorized review of the revised head. Never turn a narrow recheck into a full verdict.
+- [x] Repeat review tests. Confirm that Incomplete offers retry, switch or stop only. Confirm a third remediation round requires an explicit grant.
+- [x] Commit `feat(tooling): enforce the Groundly review and remediation rules`.
 
 ### Task 6 — Finish delivery and validate the pilot
 

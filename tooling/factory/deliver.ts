@@ -294,3 +294,73 @@ function* green(id,input,b,number,revision,rounds){
     revision=yield* repair(key+"-fix",input,b,number,revision,"Inspect failed CI logs with gh.",true)
   }
 }
+
+const roles=["correctness","architecture","security","simplicity","testing","reliability",
+  "performance","grounding","usability","requirements"].map(r=>r+"-reviewer")
+const reviewSchema=Schema.Struct({
+  status:Schema.Literals(["done","blocked"]),question:Schema.String,
+  target:Schema.String,head:Schema.String,mergeBase:Schema.String,
+  verdict:Schema.Literals(["Ready","Ready with advice","Block","Incomplete"]),
+  coverage:Schema.Array(Schema.Struct({role:Schema.String,status:Schema.String,head:Schema.String,evidence:Schema.String})),
+  findings:Schema.Array(Schema.Struct({severity:Schema.Literals(["blocker","advice"]),detail:Schema.String}))
+})
+const fresh=(s,r)=>s.head===r.head&&s.mergeBase===r.mergeBase&&s.target===r.target
+export function canReady(s,r){
+  return fresh(s,r)&&["Ready","Ready with advice"].includes(r.verdict)&&
+    r.findings.every(x=>x.severity==="advice")&&r.coverage.length===roles.length&&
+    roles.every(name=>r.coverage.some(c=>c.role===name&&c.head===s.head&&c.evidence.trim()&&
+      ["reviewed","no applicable change"].includes(c.status)))
+}
+function scope(b,pr,revision){
+  verifyCheckout(b,revision)
+  ensure(pr.headRefOid===revision&&sha.test(pr.baseRefOid),"Stale PR")
+  git(b.root,"fetch","--no-tags","origin","main")
+  const mergeBase=git(b.root,"merge-base","--all",pr.baseRefOid,revision)
+  ensure(sha.test(mergeBase),"Ambiguous merge base")
+  const files=["AGENTS.md","CLAUDE.md",".claude",".agents",".codex","docs/agents/review",".github/workflows"]
+  ensure(!git(b.root,"diff","--name-only",pr.baseRefOid,revision,"--",...files),
+    "Review instructions or CI differ from trusted base. Use a clean trusted review session.")
+  git(b.root,"cat-file","-e",pr.baseRefOid+":docs/agents/review/orchestrator.md")
+  return {head:revision,target:pr.baseRefName,mergeBase}
+}
+function* review(id,input,b,number,revision){
+  const before=yield* step(id+"-pin",()=>scope(b,view(b,number),revision))
+  const brief="Read only. Follow docs/agents/review/orchestrator.md on PR #"+number+
+    ". Run each of the ten registered roles sequentially in independent contexts. Never publish or edit. "+
+    "If unavailable return Incomplete. Use exact role names with -reviewer suffix, protocol statuses, full SHAs, "+
+    "concrete evidence and criteria. Pinned scope "+JSON.stringify(before)
+  const result=yield* runStage(id+"-review",input,input.review??"opus",brief,reviewSchema)
+  const after=yield* step(id+"-refresh",()=>scope(b,view(b,number),revision))
+  const report=result.value
+  const disposition=canReady(after,report)?"pass":
+    fresh(after,report)&&report.verdict==="Block"&&report.findings.some(f=>f.severity==="blocker")?"fix":"incomplete"
+  return {report,thread:result.thread,disposition}
+}
+function* recheck(key,thread,revision){
+  return yield* T3.agent.try(key,{thread,timeout:"45 minutes",quiet:"15 minutes",
+    brief:"Read-only remediation check for "+revision+". Inspect changed commits and previous findings. "+
+      "Return a short evidence summary. Do not publish, dispatch new reviewers or declare the PR ready.",
+    returns:Schema.Struct({summary:Schema.String})})
+}
+function* reviewed(id,input,b,number,revision,rounds){
+  let reviewer=input.review
+  for(let n=0;;n++){
+    const key=id+"-review-cycle-"+n
+    const result=yield* review(key,{...input,review:reviewer},b,number,revision)
+    if(result.disposition==="pass")return result
+    if(result.disposition==="fix"){
+      if(!(yield* allowFix(key,rounds,"review")))return null
+      const blockers=result.report.findings.filter(f=>f.severity==="blocker")
+      revision=yield* repair(key+"-remediate",input,b,number,revision,JSON.stringify(blockers),false)
+      revision=yield* green(key,input,b,number,revision,rounds)
+      if(!revision)return null
+      const r=yield* recheck(key+"-recheck",result.thread,revision)
+      if(r.outcome!=="done")return yield* T3.stop("Recheck interrupted. Inspect the review thread.")
+    }
+    if(input.items)return null
+    const action=yield* question(key+"-authorize","Incomplete or changed review. Authorize fresh full review?",
+      ["retry","opus","sonnet","defer","stop"])
+    if(action.choice==="defer")return null
+    if(choices.includes(action.choice))reviewer=action.choice
+  }
+}
