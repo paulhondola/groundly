@@ -85,3 +85,35 @@ test('work: reject edited requirements, fake completion or reverted ticks',t=>{
   assert.throws(()=>d.verifyWork(b,{commits,status:'done',summary:'ok'}))
  }
 })
+test('delivery: reconcile interrupted pushes and creates without duplicates',()=>{
+ const sha='a'.repeat(40)
+ const b={branch:'feature'}
+ let remote=null,prs=[],writes=[]
+ const port={remote:()=>remote,list:()=>prs,push:()=>{writes.push('push');remote=sha;throw Error('interrupted')},
+ create:()=>{writes.push('create');prs=[{number:8,headRefOid:sha,isDraft:true,baseRefName:'main',headRefName:'feature',isCrossRepository:false}];throw Error('interrupted')}}
+ assert.throws(()=>d.publish(b,{head:sha},port))
+ assert.throws(()=>d.publish(b,{head:sha},port))
+ assert.equal(d.publish(b,{head:sha},port),8)
+ prs.push(prs[0]);assert.throws(()=>d.publish(b,{head:sha},port))
+ port.list=()=>{throw Error('offline')};assert.throws(()=>d.publish(b,{head:sha},port))
+ assert.deepEqual(writes,['push','create'])
+})
+test('delivery: missing, stale and incomplete CI cannot turn green',()=>{
+ const jobs=['cli','mcp','server','client','contracts','telemetry','rag'].map(x=>'py ('+x+')').concat('workspace','web','macos')
+ const checks=jobs.map(name=>({name,status:'completed',conclusion:'success',head_sha:'current',app:{slug:'github-actions'}}))
+ assert.equal(d.ci([], 'current'),'missing')
+ assert.equal(d.ci(checks,'old'),'missing')
+ assert.equal(d.ci(checks.slice(1),'current'),'missing')
+ assert.equal(d.ci(checks,'current'),'passing')
+ checks[0].status='queued';assert.equal(d.ci(checks,'current'),'pending')
+ checks[0].status='completed';checks[0].conclusion='failure';assert.equal(d.ci(checks,'current'),'failed')
+})
+test('delivery: timeout and two-round budget then explicit extension',()=>{
+ assert.equal(d.expired('missing',300000),true)
+ assert.equal(d.expired('pending',3599999),false)
+ assert.equal(d.expired('pending',3600000),true)
+ assert.equal(d.budget(1,0),true)
+ assert.equal(d.budget(2,0),false)
+ assert.equal(d.budget(2,1),true)
+ assert.equal(d.budget(3,1),false)
+})

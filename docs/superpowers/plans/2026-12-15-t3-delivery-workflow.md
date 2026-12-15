@@ -80,13 +80,13 @@ For each task below, first write the indicated failing cases in `tests/integrati
 
 **Files:** `tooling/factory/deliver.ts`. **Consumes:** Verified. **Produces:** `publish(work: Verified)` yielding repository, number, URL and head, and `waitForCI(pr: PR, head: string)` yielding passing, failed or unknown.
 
-- [ ] Write `delivery` cases for a crash after push, crash after creation, duplicate candidates, lookup errors, delayed checks, stale green, missing matrix job, repeated failures and CI timeout. Assert one PR, no force push and no review on unknown.
-- [ ] Run `node --test --test-name-pattern=delivery tests/integration/t3_delivery.test.mjs` and observe red.
-- [ ] Re-read local and remote refs. Push only the verified branch to the matching origin without force. Resolve the exact owner, branch and base through gh. Adopt a matching open draft or create one targeting main using a sanitized PR body via stdin. Verify the resulting head. On uncertain writes reconcile before retry, never treat a lookup error as absence.
-- [ ] Poll gh for the exact revision with durable sleeps every 30 seconds. Allow 5 minutes for runs to appear and 60 minutes overall. Check the trusted CI job list and required checks, including the seven Python matrix entries, workspace, web and macOS. Match actual check names and latest runs to the SHA. Ask on timeout, missing, ambiguous or stale evidence. Re-read PR head before accepting green.
-- [ ] On confirmed failure, have the selected fix agent inspect logs as data, fix locally and commit. Verify the result before pushing and waiting again. Allow two CI fix rounds across the PR. Only an explicit answer adds one round. Never charge quota interruptions as code fixes.
-- [ ] Repeat delivery tests. Restart the disposable T3 runtime during a simulated CI wait. Verify no duplicate PR or push.
-- [ ] Commit `feat(tooling): reconcile draft publication and wait for exact CI results`.
+- [x] Write `delivery` cases for a crash after push, crash after creation, duplicate candidates, lookup errors, delayed checks, stale green, missing matrix job, repeated failures and CI timeout. Assert one PR, no force push and no review on unknown.
+- [x] Run `node --test --test-name-pattern=delivery tests/integration/t3_delivery.test.mjs` and observe red.
+- [x] Re-read local and remote refs. Push only the verified branch to the matching origin without force. Resolve the exact owner, branch and base through gh. Adopt a matching open draft or create one targeting main using a sanitized PR body via stdin. Verify the resulting head. On uncertain writes reconcile before retry, never treat a lookup error as absence.
+- [x] Poll gh for the exact revision with durable sleeps every 30 seconds. Allow 5 minutes for runs to appear and 60 minutes overall. Check the trusted CI job list and required checks, including the seven Python matrix entries, workspace, web and macOS. Match actual check names and latest runs to the SHA. Ask on timeout, missing, ambiguous or stale evidence. Re-read PR head before accepting green.
+- [x] On confirmed failure, have the selected fix agent inspect logs as data, fix locally and commit. Verify the result before pushing and waiting again. Allow two CI fix rounds across the PR. Only an explicit answer adds one round. Never charge quota interruptions as code fixes.
+- [x] Repeat delivery tests. Restart the disposable T3 runtime during a simulated CI wait. Verify no duplicate PR or push.
+- [x] Commit `feat(tooling): reconcile draft publication and wait for exact CI results`.
 
 ### Task 5 — Review and remediate without stale approval
 
