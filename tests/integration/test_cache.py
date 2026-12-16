@@ -24,11 +24,11 @@ from tests.worker import FixedWorker
 STUB_WORKER = [sys.executable, str(Path(__file__).parents[1] / "rag" / "stub_worker.py")]
 
 
-def _notes(tmp_path: Path, name: str = "notes") -> Path:
+def _notes(tmp_path: Path, name: str = "notes", *, suffix: str = ".md") -> Path:
     folder = tmp_path / name
     folder.mkdir()
-    (folder / "faults.md").write_text("# Faults\n\nA page fault occurs on a missing page.")
-    (folder / "tlb.md").write_text("# TLB\n\nThe TLB caches page table entries.")
+    (folder / f"faults{suffix}").write_text("# Faults\n\nA page fault occurs on a missing page.")
+    (folder / f"tlb{suffix}").write_text("# TLB\n\nThe TLB caches page table entries.")
     return folder
 
 
@@ -232,7 +232,8 @@ async def test_cache_clear_preserves_sources_index_and_models_and_unknown_subjec
 ):
     _app, client = core
     home = tmp_path / "home"
-    src = _notes(tmp_path, "notes")
+    # Use the real extractor with a model-independent format for the cache lifecycle smoke test.
+    src = _notes(tmp_path, suffix=".txt")
     await _index_subject(client, "os", src)
 
     # Unknown subject -> 404

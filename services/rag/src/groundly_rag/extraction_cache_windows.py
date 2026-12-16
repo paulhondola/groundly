@@ -170,11 +170,10 @@ def _process_user_sid() -> str:
     # SID_AND_ATTRIBUTES structure whose first field points to the user's SID.
     token = wintypes.HANDLE(-4)
     size = wintypes.DWORD()
-    if (
-        not security.GetTokenInformation(token, _TOKEN_USER, None, 0, ctypes.byref(size))
-        and ctypes.get_last_error() != _INSUFFICIENT_BUFFER
-    ):
-        raise _win_error()
+    if not security.GetTokenInformation(token, _TOKEN_USER, None, 0, ctypes.byref(size)):
+        error = _win_error()
+        if getattr(error, "winerror", None) != _INSUFFICIENT_BUFFER:
+            raise error
     user = ctypes.create_string_buffer(size.value)
     if not security.GetTokenInformation(token, _TOKEN_USER, user, size, ctypes.byref(size)):
         raise _win_error()
