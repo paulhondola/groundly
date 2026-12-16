@@ -9,7 +9,7 @@ You are the orchestrator of one delivery run. You start agents, run the delivery
 
 Plan: $ARGUMENTS
 
-Run the script from the repository root as `node tooling/factory/native/cli.mjs <command>`, written below as `deliver <command>`. It prints JSON, or refuses with one reason and exit code 1.
+Run the script from the repository root as `node factory/src/cli.ts <command>`, written below as `deliver <command>`. It prints JSON, or refuses with one reason and exit code 1.
 
 **No plan given:** run `deliver status`, tell Paul where the run stands, and stop. Change nothing.
 

@@ -85,7 +85,7 @@ The `--advisor` flag applies to one session and changes no settings, so the isol
 
 ## The script
 
-One small Node command with no dependencies, trimmed from `tooling/factory/native/`. It owns the run record and is the only thing that writes it. The record lives in `.git/groundly-delivery/`, so it's never committed.
+One small TypeScript command in `factory/`, a standalone project that Node 26 runs directly. It has no runtime dependencies and no build step. It owns the run record and is the only thing that writes it. The record lives in `.git/groundly-delivery/`, so it's never committed.
 
 | Command | Passes only if |
 | --- | --- |
@@ -99,7 +99,7 @@ One small Node command with no dependencies, trimmed from `tooling/factory/nativ
 | `review` | The report covers the current commit and merge base, and includes all ten roles. Blockers are recorded and prevent `ready`, unless Paul waived them, with his reason recorded. |
 | `ready` | CI and the review both passed for the commit now on GitHub, the PR targets `main` without conflicts, the merge base hasn't changed, and the tree is clean. |
 
-**Delivery files** are the ones that control a run: `.claude/agents/`, `.claude/skills/`, `.claude/hooks/`, `.claude/settings.json`, `.agents/`, `.codex/`, `docs/agents/review/` and `tooling/factory/`. A plan that changes them can't use `/deliver`, because a run must not rewrite its own rules. That includes the PR that builds this. `AGENTS.md`, `CLAUDE.md` and `.claude/rules/` can change only if the approved plan names the file, since phase plans do update the rules.
+**Delivery files** are the ones that control a run: `.claude/agents/`, `.claude/skills/`, `.claude/hooks/`, `.claude/settings.json`, `.agents/`, `.codex/`, `docs/agents/review/` and `factory/`. A plan that changes them can't use `/deliver`, because a run must not rewrite its own rules. That includes the PR that builds this. `AGENTS.md`, `CLAUDE.md` and `.claude/rules/` can change only if the approved plan names the file, since phase plans do update the rules.
 
 ## When something goes wrong
 
@@ -127,12 +127,12 @@ One small Node command with no dependencies, trimmed from `tooling/factory/nativ
 ## What changes in the repository
 
 - **Add** the `/deliver` skill, the three agent definitions, and a one-page README covering start, resume and stop.
-- **Trim** `tooling/factory/native/` to the commands above, with its tests. The profile and route evidence, the ownership lock and the fixed CI job list go.
+- **Replace** `tooling/factory/` with the standalone `factory/` project: the commands above, their tests, and a type check. The profile and route evidence, the ownership lock and the fixed CI job list go.
 - **Remove** the T3 workflow, its tests and its README, plus the `delivery-status` skill and its line in `CLAUDE.md`. They stay in the history of `agents/software-factory`. The earlier design kept T3 for comparison, but two delivery systems are more to maintain than the comparison is worth.
 
 ## Acceptance
 
-1. **Script tests** in temporary repositories with a fake `gh`, run by hand with `node --test` like the current ones. Each command's refusals above have a test. Others cover a task with several commits, resuming after a crash before and after a commit, an edited plan, and rounds surviving a restart.
+1. **Script tests** in temporary repositories with a fake `gh`, run in CI together with the type check. Each command's refusals above have a test. Others cover a task with several commits, resuming after a crash before and after a commit, an edited plan, and rounds surviving a restart.
 2. **Rehearsal** with a throwaway three-task plan in a scratch repository, stopping before publication. Confirm which models ran, that an implementer really consulted the advisor, and that the run resumes after the session is closed during task 2.
 3. **First real run** on a small approved Groundly plan, through to a ready PR that Paul merges. Record his interventions, permission prompts, the questions asked, fix rounds and usage. If the orchestrator stops early without a question, try Claude Code's `/goal` before adding code.
 4. **Then Phase 5b**, if the first run needed Paul only for real questions.

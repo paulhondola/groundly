@@ -1,30 +1,88 @@
 import { lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { branch, git, head, isAncestor, isClean, requireCondition } from "./git.mjs";
-import { findPr } from "./github.mjs";
-import { parsePlan } from "./plan.mjs";
+import { branch, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
+import { findPr, type PullRequest } from "./github.ts";
+import { parsePlan, type Plan } from "./plan.ts";
+
+export interface CiRecord {
+  head: string;
+  result: "passed" | "failed";
+  runId: number;
+  attempt: number;
+}
+
+export interface Finding {
+  severity: "blocker" | "advice";
+  role: string;
+  where: string;
+  problem: string;
+  // Paul's reason for accepting a blocker.
+  waived?: string;
+}
+
+export interface Review {
+  head: string;
+  mergeBase: string;
+  coverage: { role: string; head: string; status: string; evidence: string }[];
+  findings: Finding[];
+}
+
+export type RoundKind = "ci" | "review";
+
+// `head` is the last commit the script accepted. `planBlob` is the approved plan.
+export interface Run {
+  plan: string;
+  branch: string;
+  base: string;
+  start: string;
+  head: string;
+  planBlob: string;
+  rounds: Record<RoundKind, { heads: string[]; limit: number }>;
+  notes: string[];
+  ci: CiRecord | null;
+  review: Review | null;
+  done: boolean;
+}
+
+export type Next =
+  | { step: "task" | "check-task"; task: number; title: string }
+  | { step: "fix-ci"; runId: number; attempt: number }
+  | { step: "fix-review"; blockers: Finding[] }
+  | { step: "ask"; reason: string }
+  | { step: "check-fix" | "publish" | "ci" | "review" | "ready" | "done" };
+
+export interface Status {
+  plan: string;
+  branch: string;
+  head: string;
+  dirty: boolean;
+  next: Next;
+  rounds: Run["rounds"];
+  notes: string[];
+  pr: PullRequest | null;
+}
 
 // Files that control a run. A run must not rewrite its own rules.
 const DELIVERY_FILES = [
   ".claude/agents", ".claude/skills", ".claude/hooks", ".claude/settings.json",
-  ".agents", ".codex", "docs/agents/review", "tooling/factory",
+  ".agents", ".codex", "docs/agents/review", "factory",
 ];
 const RULE_FILES = ["AGENTS.md", "CLAUDE.md", ".claude/rules"];
 
-const recordPath = (root) =>
+const recordPath = (root: string) =>
   join(git(root, "rev-parse", "--absolute-git-dir"), "groundly-delivery", "run.json");
 
-export function load(root) {
+export function load(root: string): Run | null {
   try {
     return JSON.parse(readFileSync(recordPath(root), "utf8"));
   } catch (error) {
-    if (error.code === "ENOENT") return null;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
 }
 
-export function save(root, run) {
+export function save(root: string, run: Run): Run {
   const path = recordPath(root);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path + ".tmp", JSON.stringify(run, null, 2) + "\n", { flush: true });
@@ -32,11 +90,11 @@ export function save(root, run) {
   return run;
 }
 
-const planAt = (root, revision, path) => parsePlan(git(root, "show", `${revision}:${path}`));
-export const approvedPlan = (root, run) => parsePlan(git(root, "cat-file", "blob", run.planBlob));
+const planAt = (root: string, revision: string, path: string) => parsePlan(git(root, "show", `${revision}:${path}`));
+export const approvedPlan = (root: string, run: Run) => parsePlan(git(root, "cat-file", "blob", run.planBlob));
 
-export function checkFiles(root, base, planBody) {
-  const changed = (paths) =>
+export function checkFiles(root: string, base: string, planBody: string): void {
+  const changed = (paths: string[]) =>
     git(root, "diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--", ...paths)
       .split("\0").filter(Boolean);
   const [delivery] = changed(DELIVERY_FILES);
@@ -45,14 +103,14 @@ export function checkFiles(root, base, planBody) {
   requireCondition(!rule, `The branch changes a rule file the plan doesn't name: ${rule}`);
 }
 
-function checkPlan({ tasks, stray }) {
+function checkPlan({ tasks, stray }: Plan): void {
   requireCondition(tasks.length && !stray && tasks.every((task) => task.marks.length),
     "Every box must sit under a numbered task, and every task needs a box");
   const twice = tasks.find((task, i) => tasks.findIndex((other) => other.number === task.number) !== i);
   requireCondition(!twice, `Task ${twice?.number} appears twice`);
 }
 
-function readCommittedPlan(root, path) {
+function readCommittedPlan(root: string, path: string): Plan {
   try {
     return planAt(root, "HEAD", path);
   } catch {
@@ -61,7 +119,7 @@ function readCommittedPlan(root, path) {
 }
 
 // Why Paul has to accept the committed work before the run continues, or null.
-function needsAcceptance(root, run) {
+function needsAcceptance(root: string, run: Run): string | null {
   if (planAt(root, "HEAD", run.plan).body !== approvedPlan(root, run).body) {
     return "The plan changed since it was approved:\n" +
       git(root, "diff", run.planBlob, `HEAD:${run.plan}`);
@@ -72,7 +130,7 @@ function needsAcceptance(root, run) {
   return null;
 }
 
-export function start(root, planPath, { accept = false } = {}) {
+export function start(root: string, planPath: string, { accept = false } = {}): Run {
   const current = load(root);
   const workBranch = branch(root);
   if (current && !current.done) {
@@ -80,7 +138,7 @@ export function start(root, planPath, { accept = false } = {}) {
       `A run is unfinished for ${current.plan} on branch ${current.branch}`);
     if (!accept) {
       const reason = needsAcceptance(root, current);
-      requireCondition(!reason, reason);
+      if (reason) throw new Error(reason);
       checkFiles(root, current.base, approvedPlan(root, current).body);
       return current;
     }
@@ -120,7 +178,7 @@ export function start(root, planPath, { accept = false } = {}) {
   });
 }
 
-export function loadActive(root) {
+export function loadActive(root: string): Run {
   const run = load(root);
   requireCondition(run && !run.done, "No delivery run is in progress");
   requireCondition(branch(root) === run.branch, `The run belongs to branch ${run.branch}`);
@@ -128,14 +186,14 @@ export function loadActive(root) {
 }
 
 // The first task that isn't finished at the last accepted commit.
-export function pendingTask(root, run) {
+export function pendingTask(root: string, run: Run): { number: number; title: string } | null {
   const task = planAt(root, run.head, run.plan).tasks.find(({ marks }) => marks.includes(false));
   return task ? { number: task.number, title: task.title } : null;
 }
 
 // Moves the run to HEAD once every commit since the last accepted one is proven
 // to belong to it. `number` is the finished task, or null for a fix.
-function acceptCommits(root, run, number) {
+function acceptCommits(root: string, run: Run, number: number | null): Run {
   requireCondition(isClean(root), "The checkout has uncommitted changes");
   requireCondition(isAncestor(root, run.head, "HEAD"), "The branch history was rewritten during the run");
   requireCondition(head(root) !== run.head, "There are no new commits");
@@ -148,14 +206,14 @@ function acceptCommits(root, run, number) {
     if (task.number === number) {
       requireCondition(task.marks.every(Boolean), `Task ${number} has unticked boxes`);
     } else {
-      requireCondition(task.marks.every((mark, j) => mark === before.tasks[i].marks[j]),
+      requireCondition(task.marks.every((mark, j) => mark === before.tasks[i]?.marks[j]),
         `The commits changed other boxes, in Task ${task.number}`);
     }
   });
   return save(root, { ...run, head: head(root) });
 }
 
-export function task(root, number) {
+export function task(root: string, number: number): Run {
   const run = loadActive(root);
   const next = pendingTask(root, run);
   requireCondition(next, "Every task is already finished");
@@ -163,20 +221,20 @@ export function task(root, number) {
   return acceptCommits(root, run, number);
 }
 
-export function fix(root) {
+export function fix(root: string): Run {
   const run = loadActive(root);
   const next = pendingTask(root, run);
   requireCondition(!next, `Task ${next?.number} is next`);
   return acceptCommits(root, run, null);
 }
 
-export function note(root, text) {
-  requireCondition(text?.trim(), "The note is empty");
+export function note(root: string, text: string): Run {
+  requireCondition(text.trim(), "The note is empty");
   const run = loadActive(root);
   return save(root, { ...run, notes: [...run.notes, text.trim()] });
 }
 
-export function round(root, kind, { extra = false } = {}) {
+export function round(root: string, kind: RoundKind, { extra = false } = {}): Run {
   requireCondition(["ci", "review"].includes(kind), "A round is ci or review");
   const run = loadActive(root);
   const { heads, limit } = run.rounds[kind];
@@ -187,10 +245,10 @@ export function round(root, kind, { extra = false } = {}) {
   return save(root, { ...run, rounds });
 }
 
-export const openBlockers = (review) =>
+export const openBlockers = (review: Review) =>
   review.findings.filter((finding) => finding.severity === "blocker" && !finding.waived);
 
-function nextAfterTasks(run, pr, revision) {
+function nextAfterTasks(run: Run, pr: PullRequest | null, revision: string): Next {
   if (pr && pr.state !== "OPEN") return { step: "ask", reason: `PR ${pr.url} was ${pr.state.toLowerCase()} during the run` };
   if (pr && pr.baseRefName !== "main") return { step: "ask", reason: `PR ${pr.url} doesn't target main` };
   if (pr?.headRefOid !== revision) return { step: "publish" };
@@ -201,10 +259,10 @@ function nextAfterTasks(run, pr, revision) {
   return blockers.length ? { step: "fix-review", blockers } : { step: "ready" };
 }
 
-export function status(root) {
+export function status(root: string): Status | null {
   const run = load(root);
   if (!run) return null;
-  const report = (next, pr = null) => ({
+  const report = (next: Next, pr: PullRequest | null = null): Status => ({
     plan: run.plan, branch: run.branch, head: run.head, dirty: !isClean(root), next,
     rounds: run.rounds, notes: run.notes, pr,
   });
@@ -213,10 +271,9 @@ export function status(root) {
   const reason = needsAcceptance(root, run);
   if (reason) return report({ step: "ask", reason });
   const pending = pendingTask(root, run);
-  const named = pending && { task: pending.number, title: pending.title };
   const revision = head(root);
-  if (revision !== run.head) return report(pending ? { step: "check-task", ...named } : { step: "check-fix" });
-  if (pending) return report({ step: "task", ...named });
+  if (revision !== run.head) return report(pending ? { step: "check-task", task: pending.number, title: pending.title } : { step: "check-fix" });
+  if (pending) return report({ step: "task", task: pending.number, title: pending.title });
   const pr = findPr(root, run);
   return report(nextAfterTasks(run, pr, revision), pr);
 }

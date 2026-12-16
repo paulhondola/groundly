@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 
-import { git } from "./git.mjs";
-import { ci, ready, review } from "./github.mjs";
-import { fix, note, round, start, status, task } from "./run.mjs";
+import { git } from "./git.ts";
+import { ci, ready, review } from "./github.ts";
+import { fix, note, round, start, status, task, type RoundKind } from "./run.ts";
 
-const USAGE = `Usage: node tooling/factory/native/cli.mjs <command>
+const USAGE = `Usage: node factory/src/cli.ts <command>
   start <plan> [--accept]
   status
   task <number>
@@ -15,7 +15,13 @@ const USAGE = `Usage: node tooling/factory/native/cli.mjs <command>
   review <report.json>
   ready`;
 
-const COMMANDS = {
+interface Command {
+  values: 0 | 1;
+  flag?: string;
+  run: (root: string, value: string, flagged: boolean) => unknown;
+}
+
+const COMMANDS: Record<string, Command> = {
   start: { values: 1, flag: "--accept", run: (root, plan, accept) => {
     start(root, plan, { accept });
     return status(root);
@@ -24,7 +30,7 @@ const COMMANDS = {
   task: { values: 1, run: (root, number) => task(root, Number(number)) },
   fix: { values: 0, run: (root) => fix(root) },
   note: { values: 1, run: (root, text) => note(root, text) },
-  round: { values: 1, flag: "--extra", run: (root, kind, extra) => round(root, kind, { extra }) },
+  round: { values: 1, flag: "--extra", run: (root, kind, extra) => round(root, kind as RoundKind, { extra }) },
   ci: { values: 0, run: async (root) => {
     const outcome = await ci(root);
     if (outcome.result !== "passed") process.exitCode = 1;
@@ -36,13 +42,13 @@ const COMMANDS = {
 
 try {
   const [name, ...args] = process.argv.slice(2);
-  const command = Object.hasOwn(COMMANDS, name ?? "") ? COMMANDS[name] : null;
-  const flagged = Boolean(command?.flag) && args.at(-1) === command.flag;
+  const command = name && Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
+  const flagged = Boolean(command?.flag) && args.at(-1) === command?.flag;
   const values = flagged ? args.slice(0, -1) : args;
   if (!command || values.length !== command.values) throw new Error(USAGE);
   const root = git(process.cwd(), "rev-parse", "--show-toplevel");
-  console.log(JSON.stringify(await command.run(root, ...values, flagged), null, 2));
+  console.log(JSON.stringify(await command.run(root, values[0] ?? "", flagged), null, 2));
 } catch (error) {
-  console.error(error.message);
+  console.error((error as Error).message);
   process.exitCode = 1;
 }

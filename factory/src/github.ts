@@ -2,32 +2,59 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { gh, git, head, isAncestor, isClean, requireCondition } from "./git.mjs";
-import { approvedPlan, checkFiles, loadActive, openBlockers, pendingTask, save } from "./run.mjs";
+import { gh, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
+import { approvedPlan, checkFiles, loadActive, openBlockers, pendingTask, save, type CiRecord, type Review, type Run } from "./run.ts";
+
+export interface PullRequest {
+  number: number;
+  url: string;
+  state: "OPEN" | "CLOSED" | "MERGED";
+  isDraft: boolean;
+  isCrossRepository: boolean;
+  baseRefName: string;
+  headRefOid: string;
+  mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
+}
+
+interface WorkflowRun {
+  databaseId: number;
+  status: string;
+  conclusion: string;
+  attempt: number;
+}
+
+export interface CiOutcome {
+  result: "passed" | "failed" | "missing" | "conflicted" | "pending";
+  runId: number | null;
+  attempt: number | null;
+}
+
+type Wait = (ms: number) => Promise<unknown>;
 
 const PR_FIELDS = "number,url,state,isDraft,isCrossRepository,baseRefName,headRefOid,mergeable";
 
 // The PR this run uses. A closed or merged PR counts only if it contains the
 // run's own work, so one left over from a reused branch is ignored.
-export function findPr(root, run) {
-  const found = JSON.parse(gh(root, "pr", "list", "--head", run.branch, "--state", "all", "--json", PR_FIELDS))
-    .filter((pr) => !pr.isCrossRepository);
+export function findPr(root: string, run: Run): PullRequest | null {
+  const all: PullRequest[] = JSON.parse(
+    gh(root, "pr", "list", "--head", run.branch, "--state", "all", "--json", PR_FIELDS));
+  const found = all.filter((pr) => !pr.isCrossRepository);
   const open = found.filter((pr) => pr.state === "OPEN");
   requireCondition(open.length < 2, "The branch has two open PRs");
   return open[0] ?? found.find((pr) => isAncestor(root, run.start, pr.headRefOid)) ?? null;
 }
 
-export function ciRun(root, revision) {
-  const [latest] = JSON.parse(gh(root, "run", "list", "--workflow", "ci.yml", "--commit", revision,
+export function ciRun(root: string, revision: string): WorkflowRun | null {
+  const [latest]: WorkflowRun[] = JSON.parse(gh(root, "run", "list", "--workflow", "ci.yml", "--commit", revision,
     "--event", "pull_request", "--limit", "1", "--json", "databaseId,status,conclusion,attempt"));
   return latest ?? null;
 }
 
-const ciRecord = (revision, { databaseId, conclusion, attempt }) =>
+const ciRecord = (revision: string, { databaseId, conclusion, attempt }: WorkflowRun): CiRecord =>
   ({ head: revision, result: conclusion === "success" ? "passed" : "failed", runId: databaseId, attempt });
 
 // The run at a commit it has accepted, with every task finished and the PR showing that commit.
-function publishedRun(root) {
+function publishedRun(root: string): { run: Run; pr: PullRequest } {
   const run = loadActive(root);
   requireCondition(run.head === head(root), "Check the new commits first");
   requireCondition(!pendingTask(root, run), "Finish every task first");
@@ -37,7 +64,7 @@ function publishedRun(root) {
 }
 
 // Looks every 30 seconds: up to 3 minutes for a run to appear, 45 minutes in all.
-export async function ci(root, { wait = sleep } = {}) {
+export async function ci(root: string, { wait = sleep }: { wait?: Wait } = {}): Promise<CiOutcome> {
   const { run } = publishedRun(root);
   for (let waits = 0; ; waits++) {
     const found = ciRun(root, run.head);
@@ -57,15 +84,15 @@ export async function ci(root, { wait = sleep } = {}) {
   }
 }
 
-function mergeBase(root) {
+function mergeBase(root: string): string {
   git(root, "fetch", "origin", "main");
   return git(root, "merge-base", "--all", "origin/main", "HEAD");
 }
 
-const isText = (value) => typeof value === "string" && value.trim() !== "";
+const isText = (value: unknown) => typeof value === "string" && value.trim() !== "";
 
 // Records the ten-role review of the current commit.
-export function review(root, report) {
+export function review(root: string, report: Review) {
   const { run } = publishedRun(root);
   requireCondition(Array.isArray(report?.coverage) && Array.isArray(report?.findings), "Not a review report");
   requireCondition(report.head === run.head, "The review is stale: it covers another commit");
@@ -84,16 +111,17 @@ export function review(root, report) {
   return { blockers: openBlockers(report), advice: adviceIn(report) };
 }
 
-const adviceIn = (report) => report.findings.filter((finding) => finding.severity === "advice");
+const adviceIn = (report: Review) => report.findings.filter((finding) => finding.severity === "advice");
 
 // Rechecks everything against GitHub, then takes the PR out of draft.
-export async function ready(root, { wait = sleep } = {}) {
+export async function ready(root: string, { wait = sleep }: { wait?: Wait } = {}) {
   requireCondition(isClean(root), "The checkout has uncommitted changes");
   let { run, pr } = publishedRun(root);
   requireCondition(pr.baseRefName === "main", "The PR doesn't target main");
-  requireCondition(run.review?.head === run.head, "This commit has no review");
-  requireCondition(run.review.mergeBase === mergeBase(root), "The merge base changed since the review");
-  requireCondition(!openBlockers(run.review).length, "The review has open blockers");
+  const report = run.review;
+  requireCondition(report?.head === run.head, "This commit has no review");
+  requireCondition(report.mergeBase === mergeBase(root), "The merge base changed since the review");
+  requireCondition(!openBlockers(report).length, "The review has open blockers");
   checkFiles(root, run.base, approvedPlan(root, run).body);
 
   const found = ciRun(root, run.head);
@@ -121,8 +149,8 @@ export async function ready(root, { wait = sleep } = {}) {
   return {
     number: pr.number,
     url: pr.url,
-    advice: adviceIn(run.review),
-    waived: run.review.findings.filter((finding) => finding.waived),
+    advice: adviceIn(report),
+    waived: report.findings.filter((finding) => finding.waived),
     rounds: run.rounds,
     notes: run.notes,
   };

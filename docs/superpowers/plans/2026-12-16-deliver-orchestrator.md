@@ -1,5 +1,7 @@
 # Deliver Orchestrator Implementation Plan
 
+> Built on 16 December 2026. The script then moved from `tooling/factory/native/*.mjs` to the standalone TypeScript project in `factory/`, at Paul's request. The paths below are the original ones.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** `/deliver <plan>` takes one approved plan to a reviewed PR that is ready to merge, with a dedicated agent for each job.

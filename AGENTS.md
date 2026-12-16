@@ -32,6 +32,7 @@ Read these before changing code. Claude Code loads them automatically; other age
 | `tests` | Cross-package architecture, contract, integration and security tests |
 | `bench` | Benchmark inputs |
 | `tooling` | Development tooling (fixture generator) |
+| `factory` | Standalone TypeScript project behind `/deliver`, which takes an approved plan to a reviewed PR |
 
 Checks, from the repository root:
 
