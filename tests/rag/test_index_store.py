@@ -195,6 +195,31 @@ def test_page_chunks_returns_one_page_in_order_or_the_whole_file(tmp_path):
     store.close()
 
 
+def test_headings_list_each_files_pages_in_order(tmp_path):
+    store, emb = IndexStore(tmp_path / "index.db"), HashEmbedder()
+
+    def add(relative_path, *passages):
+        chunks = [ChunkData(text="t", heading_path=h, page=p, token_count=1) for p, h in passages]
+        store.replace_file("src", relative_path, A, chunks, emb.encode([c.text for c in chunks]))
+
+    add("week_1/a.md", (1, "B"), (1, "A"), (1, "B"), (1, None), (2, "B"), (2, ""))
+    add("weekX1/b.md", (None, "X"))
+    add("week_1.md", (1, None))
+
+    def paths(prefix):
+        return [f.relative_path for f in store.headings("src", prefix)]
+
+    assert paths(None) == ["weekX1/b.md", "week_1.md", "week_1/a.md"]
+    assert paths("week_1") == ["week_1/a.md"]
+    assert paths("week_1/a.md") == ["week_1/a.md"]
+    assert paths("week%") == [] and store.headings("other", None) == []
+    [file] = store.headings("src", "week_1")
+    assert file.sha256 == A
+    assert [(h.page, h.heading_path) for h in file.headings] == [(1, "B"), (1, "A"), (2, "B")]
+    assert store.headings("src", "week_1.md")[0].headings == []
+    store.close()
+
+
 async def test_an_older_schema_index_is_refused_for_search_and_rebuilt_by_the_next_index(
     tmp_path,
 ):

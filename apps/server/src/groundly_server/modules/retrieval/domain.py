@@ -7,6 +7,17 @@ from urllib.parse import quote, unquote
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
 
+# The most characters of headings one reply carries, so an agent can keep it in view.
+HEADINGS_BUDGET = 40_000
+
+
+class UnknownPath(LookupError):
+    def __init__(self, subject: str, path: str) -> None:
+        super().__init__(
+            f"{subject} has no source, folder or file at {path} — call outline for its files"
+        )
+
+
 class InvalidCitation(ValueError):
     def __init__(self, uri: str) -> None:
         super().__init__(

@@ -147,6 +147,32 @@ class RagPageResponse(_Strict):
     chunks: list[RagChunk]
 
 
+class RagHeadingsRequest(_Strict):
+    """`prefix` names a folder or file in the source; None means all of the source."""
+
+    subject: str
+    representation: str = "default"
+    source: SourceName
+    prefix: RelativePath | None = None
+
+
+class RagHeading(_Strict):
+    page: int | None = Field(ge=1)
+    heading_path: str
+
+
+class RagFileHeadings(_Strict):
+    """One file's distinct page headings in order, and the revision they come from."""
+
+    relative_path: RelativePath
+    sha256: Sha256
+    headings: list[RagHeading]
+
+
+class RagHeadingsResponse(_Strict):
+    files: list[RagFileHeadings]
+
+
 class RagIndexedRequest(_Strict):
     subject: str
     representation: str = "default"

@@ -118,16 +118,16 @@ Add to the existing staged-spool test in the same file that a file written throu
 - Produces, public in `groundly_contracts.api`: `PageHeading(page: int | None, heading_path: str)`, `FileHeadings(path: str, stale: bool, headings: list[PageHeading])`, `HeadingList(files: list[FileHeadings], omitted: list[str])`.
 - Produces in `modules/retrieval`: `GetHeadings(subject: str, path: str)` as a `Query[HeadingList]`, `GetHeadingsHandler`, the error `UnknownPath(LookupError)`, `HEADINGS_BUDGET = 40_000`. `path` is `<source>` or `<source>/<folder or file>`.
 
-- [ ] **Step 1: Write the failing store test** `test_headings_list_each_files_pages_in_order`: index files `week_1/a.md`, `weekX1/b.md` and `week_1.md`. Assert `headings("src", "week_1")` returns only `week_1/a.md`, `headings("src", "week_1/a.md")` only that file, and `headings("src", None)` all three ordered by path. Within a file, each distinct `(page, heading_path)` appears once, in first-seen order. Passages without a heading add nothing, and a file with none is still listed with `headings == []`.
-- [ ] **Step 2: Write the failing handler tests** in `tests/server/test_headings.py`, with `InMemorySubjectStore` and a fake RAG as in `tests/server/test_handlers.py`:
+- [x] **Step 1: Write the failing store test** `test_headings_list_each_files_pages_in_order`: index files `week_1/a.md`, `weekX1/b.md` and `week_1.md`. Assert `headings("src", "week_1")` returns only `week_1/a.md`, `headings("src", "week_1/a.md")` only that file, and `headings("src", None)` all three ordered by path. Within a file, each distinct `(page, heading_path)` appears once, in first-seen order. Passages without a heading add nothing, and a file with none is still listed with `headings == []`.
+- [x] **Step 2: Write the failing handler tests** in `tests/server/test_headings.py`, with `InMemorySubjectStore` and a fake RAG as in `tests/server/test_handlers.py`:
   - `outline` paths `corpus`, `corpus/Lectures` and `corpus/a #1 100%.md` reach RAG as source and prefix unchanged, and come back as `path == "corpus/…"`.
   - An unknown path raises `UnknownPath` with the message `demo has no source, folder or file at corpus/nope — call outline for its files`. So do an empty path, `corpus/../x` and an unknown source. None of them reaches RAG.
   - A deleted file (`available=False` on its row) is left out. A file on an unplugged source is included. A file whose RAG revision differs from its row is included with `stale=True`. A file Core does not know is left out.
   - `test_headings_stop_at_the_budget_and_name_the_rest`: with three files of about 25,000 characters each, the first call returns the first file and `omitted` with the other two paths. Asking for each omitted path returns the rest. One file larger than the budget is returned whole.
-- [ ] **Step 3: Run** them. Expected: missing names.
-- [ ] **Step 4: Implement.** Match a prefix by equality or by `substr(relative_path, 1, length(?) + 1) = ? || '/'`, never `LIKE`. Join from `files` so files without headings appear. The budget is the length of `FileHeadings.model_dump_json()` summed over files in path order; stop before the file that would exceed it, unless it is the first. `HttpRag.headings` maps 404 to `IndexNotBuilt`, and refuses duplicate files and files outside the prefix with `RagFailed`. Add `headings` to the `RagSearcher` port, and register the handler. Export `GetHeadings` and `UnknownPath` from the package.
-- [ ] **Step 5: Run** `uv run --locked pytest tests/rag tests/contracts tests/server tests/architecture -q`. Expected: pass.
-- [ ] **Step 6: Commit** `feat(retrieval): list page headings by folder or file`.
+- [x] **Step 3: Run** them. Expected: missing names.
+- [x] **Step 4: Implement.** Match a prefix by equality or by `substr(relative_path, 1, length(?) + 1) = ? || '/'`, never `LIKE`. Join from `files` so files without headings appear. The budget is the length of `FileHeadings.model_dump_json()` summed over files in path order; stop before the file that would exceed it, unless it is the first. `HttpRag.headings` maps 404 to `IndexNotBuilt`, and refuses duplicate files and files outside the prefix with `RagFailed`. Add `headings` to the `RagSearcher` port, and register the handler. Export `GetHeadings` and `UnknownPath` from the package.
+- [x] **Step 5: Run** `uv run --locked pytest tests/rag tests/contracts tests/server tests/architecture -q`. Expected: pass.
+- [x] **Step 6: Commit** `feat(retrieval): list page headings by folder or file`.
 
 ### Task 4: One owner for subject.db, schema 2
 

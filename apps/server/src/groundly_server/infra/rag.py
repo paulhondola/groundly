@@ -29,6 +29,8 @@ from groundly_contracts.rag import (
     RagCancelResponse,
     RagDropResponse,
     RagFileOutcome,
+    RagHeadingsRequest,
+    RagHeadingsResponse,
     RagHit,
     RagIndexDone,
     RagIndexedFile,
@@ -288,6 +290,24 @@ class HttpRag:
             if (chunk.page or 0) < previous:
                 raise RagFailed("the RAG service returned pages out of order")
             previous = chunk.page or 0
+        return result
+
+    async def headings(self, request: RagHeadingsRequest) -> RagHeadingsResponse:
+        response = await self._post("reading headings", "/headings", request, timeout=60)
+        if response.status_code == 404:
+            # Core has already found the subject: only its index can be missing or outdated.
+            raise IndexNotBuilt(request.subject)
+        if response.status_code != 200:
+            raise self._fail(response)
+        result = _reply(RagHeadingsResponse, response)
+        paths = [file.relative_path for file in result.files]
+        if len(set(paths)) != len(paths):
+            raise RagFailed("the RAG service returned duplicate files in its headings")
+        prefix = request.prefix
+        if prefix is not None and any(
+            path != prefix and not path.startswith(f"{prefix}/") for path in paths
+        ):
+            raise RagFailed("the RAG service returned headings from outside the requested path")
         return result
 
     async def indexed(self, subject: str) -> list[RagIndexedFile]:

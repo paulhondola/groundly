@@ -29,6 +29,8 @@ from groundly_contracts.rag import (
     RagCacheUsage,
     RagCancelResponse,
     RagDropResponse,
+    RagHeadingsRequest,
+    RagHeadingsResponse,
     RagIndexedRequest,
     RagIndexedResponse,
     RagIndexEvent,
@@ -376,6 +378,14 @@ def create_app(
         finally:
             store.close()
 
+    def _headings(req: RagHeadingsRequest) -> RagHeadingsResponse:
+        path = _index_path(home, req.subject, req.representation)
+        store = _open_readonly(path, req.subject)
+        try:
+            return RagHeadingsResponse(files=store.headings(req.source, req.prefix))
+        finally:
+            store.close()
+
     def _indexed(req: RagIndexedRequest) -> RagIndexedResponse:
         """A missing or outdated index holds nothing usable: every file must be indexed."""
         path = _index_path(home, req.subject, req.representation)
@@ -403,6 +413,10 @@ def create_app(
     @app.post("/page")
     async def page(req: RagPageRequest) -> RagPageResponse:
         return await run_in_threadpool(_page, req)
+
+    @app.post("/headings")
+    async def headings(req: RagHeadingsRequest) -> RagHeadingsResponse:
+        return await run_in_threadpool(_headings, req)
 
     def _prune_cache(req: RagCachePruneRequest) -> RagCachePruneResponse:
         if not _NAME.fullmatch(req.subject):

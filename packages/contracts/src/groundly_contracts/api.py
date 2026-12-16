@@ -237,6 +237,28 @@ class SubjectOutline(_Strict):
     sources: list[OutlineNode]
 
 
+class PageHeading(_Strict):
+    page: int | None
+    heading_path: str
+
+
+class FileHeadings(_Strict):
+    """One file's page headings. `path` is written as in the outline: source, then file."""
+
+    path: str
+    stale: bool = Field(
+        description="The headings come from an earlier revision of the file than the one on disk."
+    )
+    headings: list[PageHeading]
+
+
+class HeadingList(_Strict):
+    """`omitted` names the files that did not fit in this reply, to be asked for next."""
+
+    files: list[FileHeadings]
+    omitted: list[str]
+
+
 class CacheUsage(_Strict):
     subject: str
     entries: int = Field(ge=0, strict=True)

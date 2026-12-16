@@ -28,8 +28,9 @@ from groundly_server.modules.jobs.application import (
     RetryJobHandler,
 )
 from groundly_server.modules.jobs.ports import IndexExecutor, JobStore, SubjectGate
-from groundly_server.modules.retrieval import GetPage, Search
+from groundly_server.modules.retrieval import GetHeadings, GetPage, Search
 from groundly_server.modules.retrieval.application import (
+    GetHeadingsHandler,
     GetPageHandler,
     SearchHandler,
 )
@@ -181,6 +182,7 @@ def _register(m: Mediator) -> None:
     m.register(GetJob, GetJobHandler)
     m.register(Search, SearchHandler)
     m.register(GetPage, GetPageHandler)
+    m.register(GetHeadings, GetHeadingsHandler)
     m.register(GetStatus, GetStatusHandler)
     m.register(ListModels, ListModelsHandler)
     m.register(InstallModels, InstallModelsHandler)

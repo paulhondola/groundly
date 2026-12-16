@@ -10,7 +10,13 @@ from pathlib import Path
 from typing import Any
 
 import sqlite_vec
-from groundly_contracts.rag import RagChunk, RagFile, RagIndexedFile
+from groundly_contracts.rag import (
+    RagChunk,
+    RagFile,
+    RagFileHeadings,
+    RagHeading,
+    RagIndexedFile,
+)
 
 from groundly_rag.channels import CHANNELS, Channel
 from groundly_rag.embedder import Encoded
@@ -394,6 +400,39 @@ class IndexStore:
         return [
             RagChunk(page=pg, heading_path=hp, text=t, sha256=h, handle=ph)
             for pg, hp, t, h, ph in rows
+        ]
+
+    def headings(self, source: str, prefix: str | None) -> list[RagFileHeadings]:
+        """Each file of `source` at or under `prefix`, ordered by path, with its distinct page
+        headings in order. A file without headings is listed too."""
+        where, params = "f.source = ?", [source]
+        if prefix is not None:
+            # Equality, never LIKE: `_` and `%` in a name match only themselves.
+            where += (
+                " AND (f.relative_path = ? OR substr(f.relative_path, 1, length(?) + 1) = ? || '/')"
+            )
+            params += [prefix] * 3
+        rows = self._conn.execute(
+            f"""SELECT f.relative_path, f.sha256, c.page, c.heading_path
+                FROM files f
+                LEFT JOIN chunks c ON c.source = f.source AND c.relative_path = f.relative_path
+                    AND c.heading_path != ''
+                WHERE {where}
+                ORDER BY f.relative_path, c.page, c.id""",
+            params,
+        )
+        files: dict[tuple[str, str], dict[tuple[int | None, str], None]] = {}
+        for relative_path, sha256, page, heading_path in rows:
+            seen = files.setdefault((relative_path, sha256), {})
+            if heading_path is not None:
+                seen[page, heading_path] = None
+        return [
+            RagFileHeadings(
+                relative_path=relative_path,
+                sha256=sha256,
+                headings=[RagHeading(page=page, heading_path=path) for page, path in seen],
+            )
+            for (relative_path, sha256), seen in files.items()
         ]
 
     def close(self) -> None:
