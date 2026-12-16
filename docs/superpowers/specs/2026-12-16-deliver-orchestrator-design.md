@@ -156,6 +156,10 @@ It also showed a gap: Task 2's note was lost, because the session closed before 
 
 Not covered: closing a session in the middle of a task, a blocked agent, a refused check, permission prompts, and everything from publishing onwards.
 
+## Auto-fix after the run
+
+Added on 16 December 2026 at Paul's request. Auto-fix is on by default once a run is `done`, and covers the time until the merge. It isn't on earlier, because the run already sends CI failures to the Sonnet `ci-fixer`, and a second trigger would start a second fixer for the same failure. The same `ci-fixer` handles later CI failures, with at most two fixes before asking. Merge conflicts and review comments go to Paul first. Auto-fix belongs to the Claude desktop app, so a terminal session reports that it's off. Fixes made after `done` haven't been seen by the ten reviewers, and the orchestrator says so.
+
 ## Planning a phase
 
 Added on 16 December 2026 at Paul's request. `/phase` covers the work before `/deliver`. It fixes the start (what to read) and the end (an approved spec, and a plan that `/deliver` accepts). How doubts get tested is up to Paul. It calls the existing `grilling` and `writing-plans` skills instead of copying them, so it keeps their updates. It uses `grilling` as the only interviewer, because it asks related questions together. `node factory/src/cli.ts plan <plan>` checks a plan's format before it's committed.

@@ -34,6 +34,10 @@ Keep the session open, and don't edit the checkout during a run.
 - **Change the plan, or merge `main` into the branch:** commit it, then type `/deliver <plan>` again. You'll be asked to confirm.
 - **Stop for good:** end the session and run `rm -r .git/groundly-delivery`. Commits and the PR stay.
 
+### After a run
+
+In the Claude desktop app, Auto-fix turns on when the PR is ready. New CI failures go to the Sonnet `ci-fixer`, while merge conflicts and review comments come to you first. Keep the session open until you merge. A terminal session doesn't have Auto-fix.
+
 ## Change the tooling
 
 This folder is a standalone TypeScript project, separate from Groundly's own packages. Node 26 runs the `.ts` files directly, so there is no build step and `/deliver` works without installing anything. Install the development tools only to change the code:

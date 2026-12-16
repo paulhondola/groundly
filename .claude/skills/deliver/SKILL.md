@@ -13,7 +13,7 @@ Run the script from the repository root as `node factory/src/cli.ts <command>`, 
 
 **No plan given:** run `deliver status`, tell Paul where the run stands, and stop. Change nothing.
 
-**Plan given:** Paul typing this approves that plan as committed. It authorizes commits, ordinary pushes to this branch, one draft PR to `main`, and marking it ready. Run `deliver start <plan>`. Then repeat until `done`: do what `next.step` says, run `deliver status`, continue. Don't stop between steps to report progress or ask whether to go on.
+**Plan given:** Paul typing this approves that plan as committed. It authorizes commits, ordinary pushes to this branch, one draft PR to `main`, marking it ready, and turning on Auto-fix for it. Run `deliver start <plan>`. Then repeat until `done`: do what `next.step` says, run `deliver status`, continue. Don't stop between steps to report progress or ask whether to go on.
 
 ## Steps
 
@@ -29,7 +29,20 @@ Run the script from the repository root as `node factory/src/cli.ts <command>`, 
 | `fix-review` | Start a `review-fixer` with the blockers and ask it to check them first. Take any it disputes to Paul, with the evidence from both sides. If Paul waives one, add the reason given as `waived` and record the report again. If confirmed blockers remain, run `deliver round review`, then tell the same agent to fix them. |
 | `ready` | Run `deliver ready`. If it refuses, run `deliver status`. If that still says `ready`, ask Paul. |
 | `ask` | Ask Paul, giving `reason`. |
-| `done` | Report to Paul: the PR link, advice left over, waived blockers, the questions Paul answered, and the rounds used. Paul merges. |
+| `done` | Turn on Auto-fix as described below, unless Paul has turned it off for this PR. Report to Paul: whether Auto-fix is on, the PR link, advice left over, waived blockers, the questions Paul answered, and the rounds used. Paul merges. |
+
+## Auto-fix
+
+During the run, the `fix-ci` step already sends every CI failure to the Sonnet `ci-fixer`. Auto-fix covers the time between `done` and the merge. Turn it on only at `done`, so two fixers never work on the same failure.
+
+Use the Claude desktop app's PR monitor tool, `set_monitor`, with `auto_fix` and `address_comments` on and the PR's URL. If this session doesn't have that tool, or it refuses, say that Auto-fix is off and why. Leave auto-merge alone.
+
+When the app then reports an event on the PR:
+
+- **CI failure:** start a `ci-fixer` with the run ID and ask for the cause. If the change caused it, tell the same agent to fix it, check that the checkout is clean, and run `git push origin HEAD`. If not, run `gh run rerun <id> --failed` once. After two fixes, or a second failure the change didn't cause, ask Paul.
+- **Merge conflict or review comment:** tell Paul what it is and what you suggest, then wait for an answer. Give an agreed code change to a `review-fixer`.
+
+After each fix, tell Paul which commits the ten reviewers haven't seen. The run record is closed by then, so the `deliver` commands no longer apply.
 
 ## Rules
 

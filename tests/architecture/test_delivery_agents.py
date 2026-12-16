@@ -29,6 +29,8 @@ def test_deliver_is_started_by_a_person_and_handles_every_step():
     _, meta, body = (ROOT / ".claude/skills/deliver/SKILL.md").read_text().split("---", 2)
     assert "disable-model-invocation: true" in meta.splitlines()
     assert all(f"| `{step}` |" in body for step in STEPS)
+    done = next(line for line in body.splitlines() if line.startswith("| `done` |"))
+    assert "Auto-fix" in done
 
 
 def test_phase_is_started_by_a_person_and_ends_where_deliver_begins():
