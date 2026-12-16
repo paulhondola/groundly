@@ -6,7 +6,7 @@
 
 The thesis asks how much of Groundly has to change to compare two OCR engines or two fusion strategies. Phase 4 already reproduces v1's APD retrieval scores. Phase 5 keeps that control and separates the work of defining an extension point from the work of adding the next implementation. A student can keep a working index while trying another engine. A researcher can vary one stage at a time through the same pipeline students use.
 
-Phase 5 has no standalone v1 rows in the [parity matrix](../../v2/parity.md). Its evidence is working extensions, measured costs and reviewable diffs. The topic and question gates, passage handles and immutable accepted evidence belong to Phase 6.
+Phase 5 has no standalone v1 rows in the [parity matrix](../../v2/parity.md). Its evidence is working extensions, measured costs and reviewable diffs. The topic and question gates, passage handles and immutable accepted evidence belong to Phase 6, which is built first.
 
 ## Delivery and approaches
 
@@ -20,7 +20,16 @@ One large PR would bury the cost of each adapter in the pipeline refactor. A sep
 | 5d | Install and use Granite-Docling or optional MinerU2.5 for OCR alongside standard Docling. | Real extraction with each engine, independent adapter diffs, offline and resource checks |
 | 5e | Split passages at topic changes with the existing local BGE-M3 embedder as an experimental option. | Same cached extraction, boundary and citation tests, cost and retrieval comparison, extension diff |
 
-5a precedes 5b. The last three depend on 5b and can be evaluated independently. Consolidate measurements after the five PRs. The core thesis comparisons remain OCR and fusion. Semantic chunking is a separate experiment that can be deferred by an explicit scope decision if the timetable changes. This overview records cross-phase decisions. The later phase specs settle their remaining implementation choices.
+5a is merged. 5b–5e follow Phase 8 and start on 1 March 2027 at the latest ([order and reason](2026-12-09-v2-architecture-design.md#order-of-the-remaining-phases)). 5c, 5d and 5e depend on 5b and can be evaluated independently. Consolidate measurements after the five PRs. The core thesis comparisons remain OCR and fusion. Semantic chunking is a separate experiment that can be deferred by an explicit scope decision if the timetable changes. This overview records cross-phase decisions. The later phase specs settle their remaining implementation choices.
+
+## To settle before 5b
+
+Exploring 5b found four points that its design has to resolve. 5b can probably be smaller than described below.
+
+- **OCR languages do nothing today.** The bundled PP-OCRv6 model is multilingual: `ro`, `de`, `fr` and the default all select the same file. Greek, Russian, Korean and Arabic are refused. A language setting needs an engine that reacts to it.
+- **Profile compatibility has nothing to check.** Every index holds the dense, sparse and BM25 channels, so no profile can be incompatible until an index without one exists.
+- **Two rules conflict.** Plain indexing updates only standard Docling, and an outdated active index refuses searches. A student with another index active would lose search after an ordinary `groundly index`.
+- **Maps and questions exist by then.** Adding per-representation state migrates `subject.db` files that hold them.
 
 ## What changes an index
 
