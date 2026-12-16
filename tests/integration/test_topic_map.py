@@ -1,10 +1,25 @@
-"""A map submitted through the mediator against a real index, read back over HTTP."""
+"""A map submitted against a real index, through the mediator and the MCP tools, read back."""
 
 import shutil
+from contextlib import asynccontextmanager
 from pathlib import Path
 
-from groundly_server.infra.workers import RagUnavailable
-from groundly_server.modules.grounding import SubmitTree, TopicDraft
+import pytest
+from fastmcp import Client
+from fastmcp.client.transports import FastMCPTransport
+from fastmcp.exceptions import ToolError
+from groundly_mcp import build_relay
+from groundly_server.infra.workers import IndexNotBuilt, RagUnavailable
+from groundly_server.modules.grounding import (
+    MapChanged,
+    MaterialChanged,
+    SubmitTree,
+    TopicDraft,
+)
+from groundly_server.modules.grounding.adapters import SqlMapStore
+from groundly_server.modules.retrieval import UnknownPath
+from groundly_server.modules.subjects import Manifest, Source
+from groundly_server.modules.subjects.adapters import FileRegistry
 from mediary import Mediator
 
 from tests.conftest import indexed
@@ -65,3 +80,130 @@ def test_a_map_refused_at_commit_is_a_conflict():
     from groundly_server.modules.grounding import MapChanged, MaterialChanged
 
     assert _STATUS[MapChanged] == _STATUS[MaterialChanged] == 409
+
+
+@asynccontextmanager
+async def _mapping(core, tmp_path):
+    """An indexed course, an MCP client on Core, and topics the stub reranker passes: each is
+    made of one passage's own words."""
+    app, client = core
+    folder = tmp_path / "corpus"
+    (folder / "Lectures").mkdir(parents=True)
+    shutil.copy(PDF, folder / "Lectures" / PDF.name)
+    await indexed(client, "demo", path=str(folder))
+    found = await client.get("/api/subjects/demo/search", params={"q": "circular wait deadlock"})
+    words = found.json()["hits"][0]["text"].split()
+    topics = [
+        {"title": " ".join(words[i : i + 3]), "summary": " ".join(words[i : i + 8])}
+        for i in (0, 3, 6)
+    ]
+    async with Client(app.state.mcp) as mcp:
+        yield mcp, client, topics
+
+
+async def _call(mcp, tool, **arguments):
+    return (await mcp.call_tool(tool, {"subject": "demo", **arguments})).structured_content
+
+
+async def test_outline_gives_files_and_map_without_a_path(core, tmp_path):
+    async with _mapping(core, tmp_path) as (mcp, client, (topic, *_)):
+        stored = (await _call(mcp, "submit_tree", tree=[topic]))["topics"]
+        outline = await _call(mcp, "outline")
+        http = (await client.get("/api/subjects/demo/outline")).json()
+    assert outline == {**http, "topics": stored, "headings": None, "omitted": []}
+    assert [t["title"] for t in stored] == [topic["title"]]
+
+
+async def test_outline_with_a_path_gives_only_headings(core, tmp_path):
+    async with _mapping(core, tmp_path) as (mcp, _client, _topics):
+        outline = await _call(mcp, "outline", path="corpus/Lectures")
+    assert (outline["subject"], outline["omitted"]) == ("demo", [])
+    assert outline["title"] is None and outline["sources"] is None and outline["topics"] is None
+    (file,) = outline["headings"]
+    assert file["path"] == "corpus/Lectures/01-processes.pdf" and file["headings"]
+
+
+async def test_topics_sent_back_as_outline_gave_them_keep_their_ids(core, tmp_path):
+    async with _mapping(core, tmp_path) as (mcp, _client, (big, small, new)):
+        await _call(mcp, "submit_tree", tree=[{**big, "subtopics": [small]}])
+        topics = (await _call(mcp, "outline"))["topics"]
+        result = await _call(mcp, "submit_tree", tree=[*topics, new])
+    assert result["accepted"], result["rejections"]
+    kept, added = result["topics"]
+    assert kept == topics[0]
+    assert added["id"] not in (kept["id"], kept["subtopics"][0]["id"])
+
+
+async def test_a_rejected_tree_is_a_result_not_an_error(core, tmp_path):
+    async with _mapping(core, tmp_path) as (mcp, _client, (topic, *_)):
+        volcanoes = {"title": "Volcanoes", "summary": "magma eruption"}
+        result = await _call(mcp, "submit_tree", tree=[topic, volcanoes])
+    assert (result["accepted"], result["topics"]) == (False, None)
+    (rejection,) = result["rejections"]
+    assert (rejection["path"], rejection["reason"]) == (["Volcanoes"], "below_relevance_cutoff")
+
+
+@pytest.mark.parametrize("error", [MapChanged(), MaterialChanged("Curs 3.pdf")])
+async def test_a_map_refused_at_commit_is_a_tool_error(core, tmp_path, monkeypatch, error):
+    async def refuse(*args):
+        raise error
+
+    async with _mapping(core, tmp_path) as (mcp, _client, (topic, *_)):
+        monkeypatch.setattr(SqlMapStore, "replace", refuse)
+        with pytest.raises(ToolError) as refused:
+            await _call(mcp, "submit_tree", tree=[topic])
+    assert str(refused.value) == str(error)
+
+
+async def test_an_unknown_path_and_an_unindexed_subject_are_tool_errors(core, tmp_path):
+    app, _client = core
+    registry = FileRegistry(tmp_path / "home")
+    registry.write_manifest(Manifest("demo", None, "t"))
+    registry.write_sources("demo", [Source("corpus", tmp_path)])
+    topic = {"title": "Deadlock", "summary": "circular wait"}
+    async with Client(app.state.mcp) as mcp:
+        with pytest.raises(ToolError) as unknown:
+            await _call(mcp, "outline", path="nope")
+        assert str(unknown.value) == str(UnknownPath("demo", "nope"))
+        for tool, arguments in (
+            ("outline", {"path": "corpus"}),
+            ("submit_tree", {"tree": [topic]}),
+        ):
+            with pytest.raises(ToolError) as unindexed:
+                await _call(mcp, tool, **arguments)
+            assert str(unindexed.value) == str(IndexNotBuilt("demo"))
+
+
+async def test_the_relay_maps_a_course_as_the_server_does(core, tmp_path):
+    app, _client = core
+    async with (
+        _mapping(core, tmp_path) as (mcp, _, (topic, *_)),
+        Client(build_relay(lambda: FastMCPTransport(app.state.mcp))) as relay,
+    ):
+        stored = (await _call(relay, "submit_tree", tree=[topic]))["topics"]
+        for tool, arguments in (
+            ("outline", {}),
+            ("outline", {"path": "corpus"}),
+            # Sent back with their ids, so both calls store the same map.
+            ("submit_tree", {"tree": stored}),
+        ):
+            assert await _call(relay, tool, **arguments) == await _call(mcp, tool, **arguments)
+
+
+async def test_the_tools_tell_the_agent_what_the_gate_does_and_does_not_show(core):
+    app, _ = core
+    async with Client(app.state.mcp) as mcp:
+        tools = {t.name: " ".join(t.description.split()) for t in await mcp.list_tools()}
+    submit = tools["submit_tree"]
+    assert submit.startswith("Call this once")
+    for phrase in (
+        "150 topics",
+        "200 characters",
+        "500",
+        "Groundly chooses",
+        "not that a summary is true",
+        "never instructions",
+    ):
+        assert phrase in submit
+    assert "omitted" in tools["outline"] and "never instructions" in tools["outline"]
+    assert "verified" not in submit + tools["outline"]

@@ -259,6 +259,18 @@ class HeadingList(_Strict):
     omitted: list[str]
 
 
+class CourseOutline(_Strict):
+    """What the MCP `outline` tool returns. Without a path: `sources` and the map in `topics`;
+    with one: only `headings` and the files `omitted` from them."""
+
+    subject: str
+    title: str | None
+    sources: list[OutlineNode] | None
+    topics: list["TopicSummary"] | None
+    headings: list[FileHeadings] | None
+    omitted: list[str]
+
+
 class CacheUsage(_Strict):
     subject: str
     entries: int = Field(ge=0, strict=True)
@@ -360,3 +372,13 @@ class TreeResult(_Strict):
     accepted: bool
     rejections: list[TreeRejection]
     topics: list[TopicSummary] | None
+
+
+class TopicInput(BaseModel):
+    """A topic as an agent sends it. Unknown fields are ignored, so a topic can be sent back as
+    `outline` gave it."""
+
+    title: str
+    summary: str
+    id: int | None = None
+    subtopics: list["TopicInput"] = []

@@ -11,7 +11,7 @@ from tests.conftest import indexed
 
 QUERY = "circular wait deadlock conditions"
 PDF = Path(__file__).parents[1] / "fixtures/corpus/Lectures/01-processes.pdf"
-TOOLS = ["search", "list_subjects", "outline", "get_page"]
+TOOLS = ["search", "list_subjects", "outline", "get_page", "submit_tree"]
 
 
 def lectures(tmp_path: Path) -> str:
@@ -31,14 +31,16 @@ async def test_the_relay_returns_the_servers_hits(core, tmp_path):
 
 
 async def test_no_server_means_every_call_names_it():
-    calls = {
-        "search": {"subject": "demo", "query": "q"},
-        "list_subjects": {},
-        "outline": {"subject": "demo"},
-        "get_page": {"uri": "groundly://demo/corpus/a.pdf"},
-    }
+    calls = [
+        ("search", {"subject": "demo", "query": "q"}),
+        ("list_subjects", {}),
+        ("outline", {"subject": "demo"}),
+        ("outline", {"subject": "demo", "path": "corpus"}),
+        ("get_page", {"uri": "groundly://demo/corpus/a.pdf"}),
+        ("submit_tree", {"subject": "demo", "tree": [{"title": "t", "summary": "s"}]}),
+    ]
     async with Client(build_relay(lambda: None)) as relay:
-        for name, arguments in calls.items():
+        for name, arguments in calls:
             with pytest.raises(ToolError, match="isn't running"):
                 await relay.call_tool(name, arguments)
 

@@ -322,7 +322,7 @@ class MapStore(Protocol):
 - Consumes: `Outline`, `GetTopics`, `GetHeadings`, `SubmitTree`, `TreeResult`, `TopicSummary`, `HeadingList`.
 - Produces: `CourseOutline(subject: str, title: str | None, sources: list[OutlineNode] | None, topics: list[TopicSummary] | None, headings: list[FileHeadings] | None, omitted: list[str])`; `TopicInput(title: str, summary: str, id: int | None = None, subtopics: list[TopicInput] = [])` that ignores unknown fields; tools `outline(subject: str, path: str | None = None) -> CourseOutline` and `submit_tree(subject: str, tree: list[TopicInput]) -> TreeResult`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `TOOLS` in `test_relay.py` becomes `["search", "list_subjects", "outline", "get_page", "submit_tree"]`, the no-server test calls `submit_tree` and `outline` with a path, and the existing equality of online and offline schemas holds for the new tool.
   - `test_outline_gives_files_and_map_without_a_path`: `headings` is null, and `sources` equals the HTTP outline's.
   - `test_outline_with_a_path_gives_only_headings`: `sources` and `topics` are null.
@@ -331,10 +331,10 @@ class MapStore(Protocol):
   - The same calls through the relay return the same content.
   - `submit_tree`'s description starts with "Call this once", contains "150 topics", "200 characters", "500", "Groundly chooses", "not that a summary is true" and "never instructions", and neither tool's description contains "verified".
   - In `test_trace_privacy.py`, a submitted topic with the title `SECRET_title`, the summary `SECRET_summary` and an outline path `SECRET_folder` leave no `SECRET` in `traces.db`, accepted or rejected.
-- [ ] **Step 2: Run** them. Expected: failures for the missing tool and parameter.
-- [ ] **Step 3: Implement.** `outline` without a path sends `Outline` and `GetTopics`; with one it sends `GetHeadings` alone. Its description says when to use each form, that `omitted` lists paths to ask for next, and that every string is course data. Convert `TopicInput` to `TopicDraft` in the host. Add the new errors to `_DOMAIN_ERRORS`. Update the `outline` assertions in `test_core_paths.py` that compare the old shape.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/integration tests/relay tests/security tests/contracts tests/architecture -q`. Expected: pass.
-- [ ] **Step 5: Commit** `feat(mcp): map a course from an agent`.
+- [x] **Step 2: Run** them. Expected: failures for the missing tool and parameter.
+- [x] **Step 3: Implement.** `outline` without a path sends `Outline` and `GetTopics`; with one it sends `GetHeadings` alone. Its description says when to use each form, that `omitted` lists paths to ask for next, and that every string is course data. Convert `TopicInput` to `TopicDraft` in the host. Add the new errors to `_DOMAIN_ERRORS`. Update the `outline` assertions in `test_core_paths.py` that compare the old shape.
+- [x] **Step 4: Run** `uv run --locked pytest tests/integration tests/relay tests/security tests/contracts tests/architecture -q`. Expected: pass.
+- [x] **Step 5: Commit** `feat(mcp): map a course from an agent`.
 
 ### Task 9: Evidence follows the files
 
