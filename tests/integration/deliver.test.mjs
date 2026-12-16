@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { parsePlan } from "../../tooling/factory/native/plan.mjs";
-import { load, save, start } from "../../tooling/factory/native/run.mjs";
+import { fix, load, note, pendingTask, round, save, start, task } from "../../tooling/factory/native/run.mjs";
 
 const PLAN_PATH = "docs/superpowers/plans/feature.md";
 const PLAN = `# Plan
@@ -177,4 +177,129 @@ test("merging main needs acceptance", (t) => {
   assert.throws(() => start(root, PLAN_PATH), /merge/i);
   const run = start(root, PLAN_PATH, { accept: true });
   assert.equal(run.base, git("rev-parse", "origin/main"));
+});
+
+// Replaces PLAN's boxes in order with the given marks, one character per real box.
+function marked(marks) {
+  let i = 0;
+  return PLAN.replace(/^- \[ \] (?!not)/gm, () => `- [${marks[i++]}] `);
+}
+
+function started(t) {
+  const f = fixture(t);
+  start(f.root, PLAN_PATH);
+  return f;
+}
+
+test("task accepts several commits", (t) => {
+  const { root, commit, head } = started(t);
+  commit("Code", { "a.py": "a\n" });
+  commit("Finish", { [PLAN_PATH]: marked("xx ") });
+  const run = task(root, 1);
+  assert.equal(run.head, head());
+  assert.deepEqual(pendingTask(root, run), { number: 2, title: "Second" });
+});
+
+test("task refuses incomplete or foreign work", async (t) => {
+  const refuses = (name, pattern, change, number = 1) =>
+    t.test(name, (t) => {
+      const f = started(t);
+      const before = load(f.root);
+      change?.(f);
+      assert.throws(() => task(f.root, number), pattern);
+      assert.deepEqual(load(f.root), before);
+    });
+  const plan = (text) => ({ "a.py": "a\n", [PLAN_PATH]: text });
+  await refuses("no commit", /no new commits/i);
+  await refuses("dirty", /uncommitted/i, (f) => {
+    f.commit("Done", plan(marked("xx ")));
+    f.write("left.txt", "x");
+  });
+  await refuses("box open", /Task 1 has unticked boxes/, (f) => f.commit("Part", plan(marked("x  "))));
+  await refuses("other task ticked", /other boxes/i, (f) => f.commit("All", plan(marked("xxx"))));
+  await refuses("plan edited", /plan changed/i, (f) => f.commit("Edit", plan(marked("xx ") + "\nmore\n")));
+  await refuses("merge", /merge/i, (f) => {
+    f.git("switch", "-c", "side");
+    f.commit("Side", { "side.txt": "s\n" });
+    f.git("switch", "feature");
+    f.commit("Done", plan(marked("xx ")));
+    f.git("merge", "--no-edit", "side");
+  });
+  await refuses("rewritten history", /history/i, (f) => {
+    f.git("reset", "--hard", "HEAD~1");
+    f.commit("Again", plan(marked("xx ")));
+  });
+  await refuses("other branch", /branch/i, (f) => f.git("switch", "-c", "elsewhere"));
+  await refuses("delivery file", /delivery file/i, (f) =>
+    f.commit("Done", { ...plan(marked("xx ")), "tooling/factory/tool.mjs": "x\n" }));
+  await refuses("wrong task", /Task 1 is next/, (f) => f.commit("Done", plan(marked("xx "))), 2);
+});
+
+test("task refuses a box that was unticked again", (t) => {
+  const { root, commit } = started(t);
+  commit("First", { [PLAN_PATH]: marked("xx ") });
+  const run = task(root, 1);
+  commit("Second", { [PLAN_PATH]: marked(" xx") });
+  assert.throws(() => task(root, 2), /other boxes/i);
+  assert.deepEqual(load(root), run);
+});
+
+test("a failed check can be completed by a later commit", (t) => {
+  const { root, commit, head } = started(t);
+  commit("Part", { [PLAN_PATH]: marked("x  ") });
+  assert.throws(() => task(root, 1));
+  commit("Rest", { [PLAN_PATH]: marked("xx ") });
+  assert.equal(task(root, 1).head, head());
+});
+
+// Accepts both tasks, so the run is past implementation.
+function implemented(t) {
+  const f = started(t);
+  f.commit("First", { [PLAN_PATH]: marked("xx ") });
+  task(f.root, 1);
+  f.commit("Second", { [PLAN_PATH]: marked("xxx") });
+  task(f.root, 2);
+  return f;
+}
+
+test("fix accepts commits without box changes", (t) => {
+  const { root, commit, head } = implemented(t);
+  commit("Repair", { "a.py": "fixed\n" });
+  assert.equal(fix(root).head, head());
+  commit("Untick", { [PLAN_PATH]: marked("xx ") });
+  assert.throws(() => fix(root), /boxes/i);
+  const early = started(t);
+  early.commit("Repair", { "a.py": "x\n" });
+  assert.throws(() => fix(early.root), /Task 1 is next/);
+});
+
+test("rounds are charged once per commit and stop at the limit", (t) => {
+  const { root, commit } = implemented(t);
+  const next = () => {
+    commit("Repair");
+    fix(root);
+  };
+  round(root, "ci");
+  assert.equal(round(root, "ci").rounds.ci.heads.length, 1);
+  next();
+  round(root, "ci");
+  next();
+  assert.equal(round(root, "ci").rounds.ci.heads.length, 3);
+  next();
+  assert.throws(() => round(root, "ci"), /no ci rounds left/i);
+  assert.equal(round(root, "ci", { extra: true }).rounds.ci.limit, 4);
+  round(root, "review");
+  next();
+  round(root, "review");
+  next();
+  assert.throws(() => round(root, "review"), /no review rounds left/i);
+  assert.throws(() => round(root, "other"), /ci or review/i);
+});
+
+test("notes are kept in order", (t) => {
+  const { root } = started(t);
+  note(root, "first");
+  note(root, "second");
+  assert.deepEqual(load(root).notes, ["first", "second"]);
+  assert.throws(() => note(root, "  "), /empty/i);
 });

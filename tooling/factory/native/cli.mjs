@@ -1,21 +1,29 @@
 import { git } from "./git.mjs";
-import { start } from "./run.mjs";
+import { fix, note, round, start, task } from "./run.mjs";
 
-const USAGE = "Usage: node tooling/factory/native/cli.mjs start <plan> [--accept]";
+const USAGE = `Usage: node tooling/factory/native/cli.mjs <command>
+  start <plan> [--accept]
+  task <number>
+  fix
+  note <text>
+  round ci|review [--extra]`;
 
-const print = (value) => console.log(JSON.stringify(value, null, 2));
-const args = process.argv.slice(2);
-const flags = args.filter((arg) => arg.startsWith("--"));
-const [command, value, ...extra] = args.filter((arg) => !arg.startsWith("--"));
+const COMMANDS = {
+  start: { values: 1, flag: "--accept", run: (root, plan, accept) => start(root, plan, { accept }) },
+  task: { values: 1, run: (root, number) => task(root, Number(number)) },
+  fix: { values: 0, run: (root) => fix(root) },
+  note: { values: 1, run: (root, text) => note(root, text) },
+  round: { values: 1, flag: "--extra", run: (root, kind, extra) => round(root, kind, { extra }) },
+};
 
 try {
+  const [name, ...args] = process.argv.slice(2);
+  const command = Object.hasOwn(COMMANDS, name ?? "") ? COMMANDS[name] : null;
+  const flagged = Boolean(command?.flag) && args.at(-1) === command.flag;
+  const values = flagged ? args.slice(0, -1) : args;
+  if (!command || values.length !== command.values) throw new Error(USAGE);
   const root = git(process.cwd(), "rev-parse", "--show-toplevel");
-  const only = (...allowed) => flags.every((flag) => allowed.includes(flag)) && !extra.length;
-  if (command === "start" && value && only("--accept")) {
-    print(start(root, value, { accept: flags.includes("--accept") }));
-  } else {
-    throw new Error(USAGE);
-  }
+  console.log(JSON.stringify(await command.run(root, ...values, flagged), null, 2));
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

@@ -117,3 +117,70 @@ export function start(root, planPath, { accept = false } = {}) {
     done: false,
   });
 }
+
+export function loadActive(root) {
+  const run = load(root);
+  requireCondition(run && !run.done, "No delivery run is in progress");
+  requireCondition(branch(root) === run.branch, `The run belongs to branch ${run.branch}`);
+  return run;
+}
+
+// The first task that isn't finished at the last accepted commit.
+export function pendingTask(root, run) {
+  const task = planAt(root, run.head, run.plan).tasks.find(({ marks }) => marks.includes(false));
+  return task ? { number: task.number, title: task.title } : null;
+}
+
+// Moves the run to HEAD once every commit since the last accepted one is proven
+// to belong to it. `number` is the finished task, or null for a fix.
+function acceptCommits(root, run, number) {
+  requireCondition(isClean(root), "The checkout has uncommitted changes");
+  requireCondition(isAncestor(root, run.head, "HEAD"), "The branch history was rewritten during the run");
+  requireCondition(head(root) !== run.head, "There are no new commits");
+  requireCondition(!git(root, "rev-list", "--merges", `${run.head}..HEAD`), "The new commits include a merge");
+  const before = planAt(root, run.head, run.plan);
+  const after = planAt(root, "HEAD", run.plan);
+  requireCondition(after.body === approvedPlan(root, run).body, "The plan changed since it was approved");
+  checkFiles(root, run.base, after.body);
+  after.tasks.forEach((task, i) => {
+    if (task.number === number) {
+      requireCondition(task.marks.every(Boolean), `Task ${number} has unticked boxes`);
+    } else {
+      requireCondition(task.marks.every((mark, j) => mark === before.tasks[i].marks[j]),
+        `The commits changed other boxes, in Task ${task.number}`);
+    }
+  });
+  return save(root, { ...run, head: head(root) });
+}
+
+export function task(root, number) {
+  const run = loadActive(root);
+  const next = pendingTask(root, run);
+  requireCondition(next, "Every task is already finished");
+  requireCondition(next.number === number, `Task ${next.number} is next`);
+  return acceptCommits(root, run, number);
+}
+
+export function fix(root) {
+  const run = loadActive(root);
+  const next = pendingTask(root, run);
+  requireCondition(!next, `Task ${next?.number} is next`);
+  return acceptCommits(root, run, null);
+}
+
+export function note(root, text) {
+  requireCondition(text?.trim(), "The note is empty");
+  const run = loadActive(root);
+  return save(root, { ...run, notes: [...run.notes, text.trim()] });
+}
+
+export function round(root, kind, { extra = false } = {}) {
+  requireCondition(["ci", "review"].includes(kind), "A round is ci or review");
+  const run = loadActive(root);
+  const { heads, limit } = run.rounds[kind];
+  if (heads.includes(head(root))) return run;
+  const allowed = limit + (extra ? 1 : 0);
+  requireCondition(heads.length < allowed, `No ${kind} rounds left (${limit} used)`);
+  const rounds = { ...run.rounds, [kind]: { heads: [...heads, head(root)], limit: allowed } };
+  return save(root, { ...run, rounds });
+}
