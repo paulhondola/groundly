@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
+import { ci, ready, review } from "../../tooling/factory/native/github.mjs";
 import { parsePlan } from "../../tooling/factory/native/plan.mjs";
 import { fix, load, note, pendingTask, round, save, start, status, task } from "../../tooling/factory/native/run.mjs";
 
@@ -80,7 +81,10 @@ function fakeGh(t, base) {
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(join(base, "gh.log"))}, args.join(" ") + "\\n");
-const reply = JSON.parse(fs.readFileSync(${JSON.stringify(join(base, "gh.json"))}, "utf8"))[args.slice(0, 2).join(" ")];
+const file = ${JSON.stringify(join(base, "gh.json"))};
+const replies = JSON.parse(fs.readFileSync(file, "utf8"));
+const reply = replies[args.slice(0, 2).join(" ")];
+if (reply?.then) fs.writeFileSync(file, JSON.stringify({ ...replies, ...reply.then }));
 process.stdout.write(reply?.stdout ?? "");
 process.stderr.write(reply?.stderr ?? (reply ? "" : "unexpected call"));
 process.exitCode = reply ? (reply.code ?? 0) : 1;
@@ -95,6 +99,12 @@ process.exitCode = reply ? (reply.code ?? 0) : 1;
   return {
     reply: (call, value) => { replies[call] = { stdout: JSON.stringify(value) }; put(); },
     fail: (call, stderr) => { replies[call] = { stderr, code: 1 }; put(); },
+    // Answers with nothing, then replaces other replies, as a write on GitHub would.
+    write: (call, then = {}) => {
+      replies[call] = { then: Object.fromEntries(
+        Object.entries(then).map(([key, value]) => [key, { stdout: JSON.stringify(value) }])) };
+      put();
+    },
     calls: () => readFileSync(join(base, "gh.log"), "utf8").split("\n").filter(Boolean),
   };
 }
@@ -412,4 +422,210 @@ test("resuming refuses a run whose own rules changed", (t) => {
   const { root, commit } = started(t);
   commit("Rules", { "tooling/factory/tool.mjs": "weaker\n" });
   assert.throws(() => start(root, PLAN_PATH), /delivery file/i);
+});
+
+const ciRow = (status, conclusion = "", attempt = 1) => [{ databaseId: 5, status, conclusion, attempt }];
+
+// An implemented run whose HEAD is on an open draft PR.
+function published(t) {
+  const f = implemented(t);
+  f.gh.reply("pr list", [pr(f.head())]);
+  return f;
+}
+
+test("ci waits for the run of this commit", async (t) => {
+  const { root, head, gh } = published(t);
+  gh.reply("run list", []);
+  const steps = [ciRow("in_progress"), ciRow("completed", "success")];
+  let waits = 0;
+  const result = await ci(root, { wait: async () => {
+    gh.reply("run list", steps[waits++]);
+    if (waits === 1) note(root, "added while waiting");
+  } });
+  assert.deepEqual(load(root).notes, ["added while waiting"]);
+  assert.deepEqual(result, { result: "passed", runId: 5, attempt: 1 });
+  assert.equal(waits, 2);
+  assert.ok(gh.calls().some((call) => call.startsWith("run list") && call.includes(head())));
+  assert.deepEqual(load(root).ci, { head: head(), result: "passed", runId: 5, attempt: 1 });
+});
+
+test("ci reports a failed run", async (t) => {
+  const { root, gh } = published(t);
+  for (const conclusion of ["failure", "cancelled"]) {
+    gh.reply("run list", ciRow("completed", conclusion, 2));
+    assert.deepEqual(await ci(root), { result: "failed", runId: 5, attempt: 2 });
+    assert.equal(load(root).ci.result, "failed");
+  }
+});
+
+test("ci separates a conflict from a missing run", async (t) => {
+  const { root, head, gh } = published(t);
+  gh.reply("run list", []);
+  let waits = 0;
+  const wait = async () => { waits++; };
+  assert.equal((await ci(root, { wait })).result, "missing");
+  assert.equal(waits, 6);
+  gh.reply("pr list", [pr(head(), { mergeable: "CONFLICTING" })]);
+  assert.equal((await ci(root, { wait })).result, "conflicted");
+  assert.equal(load(root).ci, null);
+});
+
+test("ci stops waiting", async (t) => {
+  const { root, gh } = published(t);
+  gh.reply("run list", ciRow("in_progress"));
+  let waits = 0;
+  assert.equal((await ci(root, { wait: async () => { waits++; } })).result, "pending");
+  assert.equal(waits, 90);
+  assert.equal(load(root).ci, null);
+});
+
+test("ci reports a gh failure as itself", async (t) => {
+  const { root, gh } = published(t);
+  gh.fail("run list", "not logged in");
+  await assert.rejects(ci(root), /not logged in/);
+});
+
+test("ci needs the pushed, checked commit", async (t) => {
+  const { root, git, commit, gh } = published(t);
+  gh.reply("pr list", [pr(git("rev-parse", "HEAD~1"))]);
+  await assert.rejects(ci(root), /push/i);
+  gh.reply("pr list", []);
+  await assert.rejects(ci(root), /push/i);
+  commit("Repair");
+  await assert.rejects(ci(root), /check the new commits first/i);
+});
+
+const blocker = { severity: "blocker", role: "security-reviewer", where: "a.py:1", problem: "leak" };
+const advice = { severity: "advice", role: "simplicity-reviewer", where: "a.py:2", problem: "shorter" };
+
+function reviewReport(f, changes = {}) {
+  const head = f.head();
+  return {
+    head,
+    mergeBase: f.git("merge-base", "origin/main", "HEAD"),
+    coverage: ROLES.map((role) => ({ role, head, status: "reviewed", evidence: "Read the pinned diff" })),
+    findings: [],
+    ...changes,
+  };
+}
+
+test("review needs all ten roles on this commit", async (t) => {
+  const f = published(t);
+  const refuses = (name, pattern, change) => t.test(name, () => {
+    const report = reviewReport(f);
+    assert.throws(() => review(f.root, { ...report, ...change(report) }), pattern);
+    assert.equal(load(f.root).review, null);
+  });
+  const first = (changes) => ({ coverage }) => ({ coverage: [{ ...coverage[0], ...changes }, ...coverage.slice(1)] });
+  await refuses("missing role", /correctness-reviewer/, ({ coverage }) => ({ coverage: coverage.slice(1) }));
+  await refuses("duplicate role", /correctness-reviewer/, first({ role: "security-reviewer" }));
+  await refuses("partial", /correctness-reviewer/, first({ status: "partial" }));
+  await refuses("failed", /correctness-reviewer/, first({ status: "failed" }));
+  await refuses("no evidence", /correctness-reviewer/, first({ evidence: " " }));
+  await refuses("role on another commit", /correctness-reviewer/, first({ head: "0".repeat(40) }));
+  await refuses("stale report", /stale/i, () => ({ head: "0".repeat(40) }));
+  await refuses("wrong merge base", /merge base/i, () => ({ mergeBase: "0".repeat(40) }));
+  await refuses("unknown severity", /severity/i, () => ({ findings: [{ ...advice, severity: "major" }] }));
+  await refuses("empty waiver", /waive/i, () => ({ findings: [{ ...blocker, waived: " " }] }));
+  await refuses("not a report", /report/i, () => ({ findings: undefined }));
+});
+
+test("review separates blockers, advice and waived blockers", (t) => {
+  const f = published(t);
+  save(f.root, { ...load(f.root), ci: { head: f.head(), result: "passed", runId: 5, attempt: 1 } });
+  assert.deepEqual(review(f.root, reviewReport(f, { findings: [blocker, advice] })), { blockers: [blocker], advice: [advice] });
+  assert.equal(status(f.root).next.step, "fix-review");
+  const waived = { ...blocker, waived: "Paul: by design" };
+  assert.deepEqual(review(f.root, reviewReport(f, { findings: [waived, advice] })).blockers, []);
+  assert.equal(status(f.root).next.step, "ready");
+});
+
+// A published run with passing CI and a clean review.
+async function reviewed(t, findings = [advice]) {
+  const f = published(t);
+  f.gh.reply("run list", ciRow("completed", "success"));
+  await ci(f.root);
+  review(f.root, reviewReport(f, { findings }));
+  return f;
+}
+const readyCalls = (gh) => gh.calls().filter((call) => call.startsWith("pr ready"));
+const noWait = { wait: async () => {} };
+
+test("ready marks the draft", async (t) => {
+  const waived = { ...blocker, waived: "Paul: by design" };
+  const f = await reviewed(t, [advice, waived]);
+  f.gh.write("pr ready", { "pr list": [pr(f.head(), { isDraft: false })] });
+  const result = await ready(f.root, noWait);
+  assert.deepEqual(readyCalls(f.gh), ["pr ready 7"]);
+  assert.equal(result.url, "https://github.com/o/r/pull/7");
+  assert.deepEqual(result.advice, [advice]);
+  assert.deepEqual(result.waived, [waived]);
+  assert.equal(load(f.root).done, true);
+});
+
+test("ready refuses", async (t) => {
+  const refuses = (name, pattern, change, findings) => t.test(name, async (t) => {
+    const f = await reviewed(t, findings);
+    await change?.(f);
+    await assert.rejects(ready(f.root, noWait), pattern);
+    assert.deepEqual(readyCalls(f.gh), []);
+    assert.equal(load(f.root).done, false);
+  });
+  const reply = (changes) => (f) => f.gh.reply("pr list", [pr(f.head(), changes)]);
+  await refuses("no review", /review/i, (f) => save(f.root, { ...load(f.root), review: null }));
+  await refuses("open blocker", /blocker/i, null, [blocker]);
+  await refuses("older review", /review/i, (f) => {
+    f.commit("Repair");
+    fix(f.root);
+    f.gh.reply("pr list", [pr(f.head())]);
+  });
+  await refuses("CI failed since", /CI/, (f) => f.gh.reply("run list", ciRow("completed", "failure", 2)));
+  await refuses("CI running again", /CI/, (f) => f.gh.reply("run list", ciRow("in_progress", "", 2)));
+  await refuses("PR behind", /push/i, (f) => f.gh.reply("pr list", [pr(f.git("rev-parse", "HEAD~1"))]));
+  await refuses("conflict", /conflict/i, reply({ mergeable: "CONFLICTING" }));
+  await refuses("other target", /main/, reply({ baseRefName: "other" }));
+  await refuses("merge base changed", /merge base/i, (f) => f.git("push", "origin", "HEAD~1:main"));
+  await refuses("dirty", /uncommitted/i, (f) => f.write("left.txt", "x"));
+  await refuses("delivery file", /delivery file/i, (f) => {
+    f.commit("Rules", { ".claude/agents/a.md": "x\n" });
+    const head = f.head();
+    const run = load(f.root);
+    save(f.root, { ...run, head, review: { ...run.review, head } });
+    f.gh.reply("pr list", [pr(head)]);
+  });
+});
+
+test("a CI failure found at the end goes back to the CI fixer", async (t) => {
+  const f = await reviewed(t);
+  f.gh.reply("run list", ciRow("completed", "failure", 2));
+  await assert.rejects(ready(f.root, noWait));
+  assert.deepEqual(status(f.root).next, { step: "fix-ci", runId: 5, attempt: 2 });
+});
+
+test("ready waits while GitHub works out conflicts", async (t) => {
+  const f = await reviewed(t);
+  f.gh.reply("pr list", [pr(f.head(), { mergeable: "UNKNOWN" })]);
+  let waits = 0;
+  await assert.rejects(ready(f.root, { wait: async () => { waits++; } }), /conflicts/);
+  assert.equal(waits, 6);
+  assert.deepEqual(readyCalls(f.gh), []);
+  f.gh.write("pr ready", { "pr list": [pr(f.head(), { isDraft: false })] });
+  await ready(f.root, { wait: async () => f.gh.reply("pr list", [pr(f.head())]) });
+  assert.equal(load(f.root).done, true);
+});
+
+test("ready restores the draft if the PR moved", async (t) => {
+  const f = await reviewed(t);
+  f.gh.write("pr ready", { "pr list": [pr("0".repeat(40), { isDraft: false })] });
+  await assert.rejects(ready(f.root, noWait), /moved/i);
+  assert.deepEqual(readyCalls(f.gh), ["pr ready 7", "pr ready 7 --undo"]);
+  assert.equal(load(f.root).done, false);
+});
+
+test("ready accepts a PR that is already out of draft", async (t) => {
+  const f = await reviewed(t);
+  f.gh.reply("pr list", [pr(f.head(), { isDraft: false })]);
+  await ready(f.root, noWait);
+  assert.deepEqual(readyCalls(f.gh), []);
+  assert.equal(load(f.root).done, true);
 });

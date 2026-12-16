@@ -33,7 +33,7 @@ export function save(root, run) {
 }
 
 const planAt = (root, revision, path) => parsePlan(git(root, "show", `${revision}:${path}`));
-const approvedPlan = (root, run) => parsePlan(git(root, "cat-file", "blob", run.planBlob));
+export const approvedPlan = (root, run) => parsePlan(git(root, "cat-file", "blob", run.planBlob));
 
 export function checkFiles(root, base, planBody) {
   const changed = (paths) =>

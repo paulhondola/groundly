@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+
 import { git } from "./git.mjs";
+import { ci, ready, review } from "./github.mjs";
 import { fix, note, round, start, status, task } from "./run.mjs";
 
 const USAGE = `Usage: node tooling/factory/native/cli.mjs <command>
@@ -7,7 +10,10 @@ const USAGE = `Usage: node tooling/factory/native/cli.mjs <command>
   task <number>
   fix
   note <text>
-  round ci|review [--extra]`;
+  round ci|review [--extra]
+  ci
+  review <report.json>
+  ready`;
 
 const COMMANDS = {
   start: { values: 1, flag: "--accept", run: (root, plan, accept) => {
@@ -19,6 +25,13 @@ const COMMANDS = {
   fix: { values: 0, run: (root) => fix(root) },
   note: { values: 1, run: (root, text) => note(root, text) },
   round: { values: 1, flag: "--extra", run: (root, kind, extra) => round(root, kind, { extra }) },
+  ci: { values: 0, run: async (root) => {
+    const outcome = await ci(root);
+    if (outcome.result !== "passed") process.exitCode = 1;
+    return outcome;
+  } },
+  review: { values: 1, run: (root, path) => review(root, JSON.parse(readFileSync(path, "utf8"))) },
+  ready: { values: 0, run: (root) => ready(root) },
 };
 
 try {
