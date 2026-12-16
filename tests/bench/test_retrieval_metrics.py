@@ -241,7 +241,11 @@ def _make_report(
         if metrics_dict is not None
         else {"hit_exact@8": 0.94, "hit_within1@8": 0.98, "mrr_within1@8": 0.835},
         "per_query_ranks": ranks if ranks is not None else default_ranks,
-        "job_counts": {"active": {"running": 0, "queued": 0}, "total": 1, "by_state": {"succeeded": 1}},
+        "job_counts": {
+            "active": {"running": 0, "queued": 0},
+            "total": 1,
+            "by_state": {"succeeded": 1},
+        },
     }
     if extra:
         payload.update(extra)
@@ -359,7 +363,11 @@ def _make_trial(
         "pins": dict(pins) if pins is not None else default_pins,
         "metrics": resolved_metrics,
         "per_query_ranks": default_ranks,
-        "job_counts": {"active": {"running": 0, "queued": 0}, "total": 1, "by_state": {"succeeded": 1}},
+        "job_counts": {
+            "active": {"running": 0, "queued": 0},
+            "total": 1,
+            "by_state": {"succeeded": 1},
+        },
         "index_s": index_s,
         "p50_ms": 578.2,
         "p95_ms": 841.6,
@@ -395,7 +403,11 @@ def _make_trial(
             "cache_write_failures": 0,
             "chunks": 1400,
             "metrics": resolved_metrics,
-            "job_counts": {"active": {"running": 0, "queued": 0}, "total": 1, "by_state": {"succeeded": 1}},
+            "job_counts": {
+                "active": {"running": 0, "queued": 0},
+                "total": 1,
+                "by_state": {"succeeded": 1},
+            },
         },
         "unchanged": {
             "index_s": 1.2,
@@ -405,7 +417,11 @@ def _make_trial(
             "unchanged_files": 200,
             "cache_hits": 0,
             "cache_misses": 0,
-            "job_counts": {"active": {"running": 0, "queued": 0}, "total": 1, "by_state": {"succeeded": 1}},
+            "job_counts": {
+                "active": {"running": 0, "queued": 0},
+                "total": 1,
+                "by_state": {"succeeded": 1},
+            },
         },
         "fixed_rebuild": {
             "index_s": 38.0,
@@ -442,15 +458,15 @@ def test_trials_require_complete_evidence() -> None:
 
     # Incomplete footprint coverage rejects.
     assert (
-        evaluate_trials(
-            [_make_trial(), _make_trial(), _make_trial(extraction_covered=False)]
-        )["accepted"]
+        evaluate_trials([_make_trial(), _make_trial(), _make_trial(extraction_covered=False)])[
+            "accepted"
+        ]
         is False
     )
     assert (
-        evaluate_trials(
-            [_make_trial(), _make_trial(), _make_trial(footprint_provenance="rss")]
-        )["accepted"]
+        evaluate_trials([_make_trial(), _make_trial(), _make_trial(footprint_provenance="rss")])[
+            "accepted"
+        ]
         is False
     )
     assert (
@@ -460,9 +476,7 @@ def test_trials_require_complete_evidence() -> None:
         is False
     )
     assert (
-        evaluate_trials([_make_trial(), _make_trial(), _make_trial(inconclusive=True)])[
-            "accepted"
-        ]
+        evaluate_trials([_make_trial(), _make_trial(), _make_trial(inconclusive=True)])["accepted"]
         is False
     )
 
@@ -506,15 +520,11 @@ def test_trials_require_complete_evidence() -> None:
 
     # Repeated extraction on a valid hit (warm or fixed rebuild) rejects.
     assert (
-        evaluate_trials([_make_trial(), _make_trial(), _make_trial(warm_extractions=1)])[
-            "accepted"
-        ]
+        evaluate_trials([_make_trial(), _make_trial(), _make_trial(warm_extractions=1)])["accepted"]
         is False
     )
     assert (
-        evaluate_trials([_make_trial(), _make_trial(), _make_trial(warm_child_calls=1)])[
-            "accepted"
-        ]
+        evaluate_trials([_make_trial(), _make_trial(), _make_trial(warm_child_calls=1)])["accepted"]
         is False
     )
     assert (

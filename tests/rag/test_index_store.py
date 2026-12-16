@@ -359,7 +359,9 @@ def test_staged_swap_rolls_back_all_channels(tmp_path):
     assert [(f.relative_path, f.sha256) for f in reader.indexed()] == [("a.pdf", A)]
     assert reader.conn.execute("SELECT text FROM chunks").fetchall() == [("alpha body 0",)]
     assert (
-        reader.conn.execute("SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH 'omega'").fetchall()
+        reader.conn.execute(
+            "SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH 'omega'"
+        ).fetchall()
         == []
     )
 
@@ -371,8 +373,12 @@ def test_staged_swap_rolls_back_all_channels(tmp_path):
 def test_staged_swap_batched_delete_and_lost_index_rebuild(tmp_path):
     emb = HashEmbedder()
     index_path = tmp_path / "index.db"
-    file_a = RagFile(source="lec", path=str(tmp_path / "big.pdf"), relative_path="big.pdf", sha256=A)
-    file_b = RagFile(source="lec", path=str(tmp_path / "big.pdf"), relative_path="big.pdf", sha256=B)
+    file_a = RagFile(
+        source="lec", path=str(tmp_path / "big.pdf"), relative_path="big.pdf", sha256=A
+    )
+    file_b = RagFile(
+        source="lec", path=str(tmp_path / "big.pdf"), relative_path="big.pdf", sha256=B
+    )
 
     class _MultiChunker:
         def __init__(self, count: int, label: str) -> None:

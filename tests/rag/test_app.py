@@ -12,6 +12,7 @@ import pytest
 from groundly_rag.app import create_app
 from groundly_rag.embedder import BgeM3, HashEmbedder
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
+from groundly_rag.extraction_cache import ExtractionCache
 from groundly_rag.index_store import IndexStore, IndexTooNew
 from groundly_rag.models.catalog import catalog
 from groundly_rag.models.store import ModelFetchError, ModelMissing, ModelStore
@@ -226,6 +227,97 @@ async def test_drop_removes_only_that_subjects_representations(tmp_path):
         assert (await c.post("/subjects/os/drop")).json() == {"subject": "os", "removed": False}
         assert (await c.post("/subjects/..%2Fx/drop")).status_code in (404, 422)
         assert (await c.post("/subjects/bad.name/drop")).status_code == 422
+
+
+async def test_drop_keeps_representations_when_cache_removal_fails(tmp_path, monkeypatch):
+    root = tmp_path / "subjects/os"
+    index = root / "representations/default/index.db"
+    index.parent.mkdir(parents=True)
+    index.write_bytes(b"existing index")
+    cache = root / "extraction-cache"
+    cache.mkdir()
+    attempted: list[Path] = []
+
+    def fail_remove(path):
+        attempted.append(path)
+        raise PermissionError("cache directory is locked")
+
+    monkeypatch.setattr(rag_app.shutil, "rmtree", fail_remove)
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder())
+    async with _client(app) as c:
+        response = await c.post("/subjects/os/drop")
+        assert response.status_code == 500
+        assert response.json()["detail"] == (
+            "could not delete extraction cache for os — cache directory is locked"
+        )
+    assert attempted == [cache]
+    assert index.read_bytes() == b"existing index"
+
+
+async def test_prune_reserves_subject_until_worker_finishes_after_cancellation(
+    tmp_path, monkeypatch
+):
+    entered, release = threading.Event(), threading.Event()
+    monkeypatch.setattr(ExtractionCache, "available", True)
+
+    def blocked_prune(self, current, removed):
+        entered.set()
+        assert release.wait(5)
+        return []
+
+    monkeypatch.setattr(ExtractionCache, "prune", blocked_prune)
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), extractor_argv=STUB)
+    prune = {"subject": "os", "current": [], "removed": []}
+    async with _client(app) as c:
+        request = asyncio.create_task(c.post("/cache/prune", json=prune))
+        try:
+            assert await asyncio.to_thread(entered.wait, 5)
+            request.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await request
+            for path, body in (
+                ("/index", _body("os", [])),
+                ("/cache/prune", prune),
+                ("/cache/clear", {"subjects": ["os"]}),
+                ("/subjects/os/drop", None),
+            ):
+                response = await asyncio.wait_for(c.post(path, json=body), 3)
+                assert response.status_code == 409, path
+            assert (await c.get("/health")).json()["working"] == ["pruning cache for os"]
+            assert (await c.post("/models/uninstall")).json()["working"] == ["pruning cache for os"]
+            assert (await asyncio.wait_for(c.post("/subjects/other/drop"), 3)).status_code == 200
+        finally:
+            release.set()
+
+        for _ in range(100):
+            if not (await c.get("/health")).json()["working"]:
+                break
+            await asyncio.sleep(0.01)
+        else:
+            pytest.fail("the RAG worker did not release its prune reservation")
+        assert (await c.post("/subjects/os/drop")).status_code == 200
+
+
+async def test_index_without_extraction_cache_when_platform_lacks_cache_support(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(ExtractionCache, "available", False)
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), extractor_argv=STUB)
+    async with _client(app) as c:
+        result = await c.post("/index", json=_body("os", _notes(tmp_path, "a.txt")))
+        [file] = _outcomes(result)
+        assert file["status"] == "indexed"
+        assert file["cache"] == dict.fromkeys(("hits", "misses", "corrupt", "write_failures"), 0)
+        assert file["cache_warnings"] == []
+        assert (
+            await c.post("/cache/prune", json={"subject": "os", "current": [], "removed": []})
+        ).json() == {"warnings": []}
+        assert (await c.post("/cache/list", json={"subjects": ["os"]})).status_code == 503
+        assert (await c.post("/cache/clear", json={"subjects": ["os"]})).json() == {
+            "cleared": [],
+            "failures": {"os": "the extraction cache is unavailable on this platform"},
+        }
+    assert not (tmp_path / "subjects/os/extraction-cache").exists()
 
 
 class _Blocks(HashEmbedder):
@@ -562,7 +654,9 @@ async def test_a_symlinked_file_is_never_read(rag, tmp_path):
     import os
 
     os.link(secret_txt, hardlink)
-    hard_body = _body("s", [{"source": "x", "path": str(hardlink), "relative_path": "hardlink.txt"}])
+    hard_body = _body(
+        "s", [{"source": "x", "path": str(hardlink), "relative_path": "hardlink.txt"}]
+    )
     [hard_out] = _outcomes(await rag.post("/index", json=hard_body))
     assert hard_out["status"] == "indexed"
 
@@ -1248,7 +1342,9 @@ async def test_staging_flush_failure_and_extractor_oserror(tmp_path, monkeypatch
     corpus.mkdir()
     original = corpus / "small.md"
     original.write_bytes(b"small")
-    rag_file = RagFile(source="lec", path=str(original), relative_path="small.md", sha256=_sha(original))
+    rag_file = RagFile(
+        source="lec", path=str(original), relative_path="small.md", sha256=_sha(original)
+    )
 
     # Write/close-time ENOSPC on a small file raises StagingWriteError (never overwritten on close).
     real_fdopen = os.fdopen
@@ -1484,9 +1580,7 @@ def test_pipeline_validates_once_and_closes_extractor_on_invalid_document(
 
     note = tmp_path / "note.txt"
     note.write_text("cold miss single validation pass", encoding="utf-8")
-    rag_file = RagFile(
-        source="lec", path=str(note), relative_path="note.txt", sha256=_sha(note)
-    )
+    rag_file = RagFile(source="lec", path=str(note), relative_path="note.txt", sha256=_sha(note))
 
     extract_read_calls = 0
     pipeline_read_calls = 0

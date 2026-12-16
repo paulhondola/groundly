@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import unicodedata
+from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -216,9 +217,7 @@ def _fit_token_slice(
         ranking = _join_ranking(context_prefix, slice_text)
         tokens = tokenizer.count_tokens(ranking)
         if tokens > size:
-            raise ChunkingError(
-                f"cannot fit empty-offset slice within token budget {size}"
-            )
+            raise ChunkingError(f"cannot fit empty-offset slice within token budget {size}")
         return end, ranking, tokens
 
     # Binary search the largest token count k in [1, len(offsets)] that fits in `size`.
@@ -405,8 +404,15 @@ class StructuralChunker:
             return
 
         units = self._block_units(block)
+        offsets = self._tokenizer.token_offsets(text)
         table_header, header_end = (
             _table_header_context(block) if block.kind == "table" else (None, 0)
+        )
+        heading_context = self._build_context_prefix(block.heading_path)
+        table_context = (
+            self._build_context_prefix(block.heading_path, table_header=table_header)
+            if table_header and header_end < n
+            else heading_context
         )
 
         cursor = 0
@@ -415,17 +421,12 @@ class StructuralChunker:
             while unit_idx < len(units) and units[unit_idx][1] <= cursor:
                 unit_idx += 1
 
-            use_table_header = (
-                table_header if (table_header is not None and cursor >= header_end) else None
-            )
-            context_prefix = self._build_context_prefix(
-                block.heading_path,
-                table_header=use_table_header,
-            )
+            context_prefix = table_context if cursor >= header_end else heading_context
 
             end_pos, ranking_text, token_count = self._pack_from_cursor(
                 block=block,
                 units=units,
+                offsets=offsets,
                 unit_idx=unit_idx,
                 cursor=cursor,
                 context_prefix=context_prefix,
@@ -446,9 +447,11 @@ class StructuralChunker:
             cursor = self._next_cursor_with_progress(
                 block=block,
                 units=units,
+                offsets=offsets,
                 prev_start=cursor,
                 prev_end=end_pos,
-                table_header=table_header,
+                heading_context=heading_context,
+                table_context=table_context,
                 header_end=header_end,
             )
 
@@ -457,6 +460,7 @@ class StructuralChunker:
         *,
         block: Block,
         units: list[tuple[int, int]],
+        offsets: tuple[tuple[int, int], ...],
         unit_idx: int,
         cursor: int,
         context_prefix: str,
@@ -465,11 +469,14 @@ class StructuralChunker:
         best_end: int | None = None
         best_ranking = ""
         best_tokens = 0
+        token_limit = self._token_window_end(text, offsets, cursor, context_prefix)
 
         for idx in range(unit_idx, len(units)):
             cand_end = units[idx][1]
             if cand_end <= cursor:
                 continue
+            if cand_end > token_limit:
+                break
             cand_ranking = self._join_ranking(context_prefix, text[cursor:cand_end])
             cand_tokens = self._tokenizer.count_tokens(cand_ranking)
             if cand_tokens <= self._size:
@@ -492,9 +499,9 @@ class StructuralChunker:
                 end=first_end,
             )
             if len(cell_units) > 1:
-                for c_start, c_end in cell_units:
-                    if c_end <= cursor:
-                        continue
+                for _, c_end in cell_units:
+                    if c_end > token_limit:
+                        break
                     cand_ranking = self._join_ranking(context_prefix, text[cursor:c_end])
                     cand_tokens = self._tokenizer.count_tokens(cand_ranking)
                     if cand_tokens <= self._size:
@@ -507,25 +514,44 @@ class StructuralChunker:
                     return best_end, best_ranking, best_tokens
                 first_end = cell_units[0][1]
 
-        return self._fit_token_slice(text, cursor, first_end, context_prefix)
+        return _fit_token_slice(
+            self._tokenizer,
+            self._size,
+            text,
+            cursor,
+            min(first_end, token_limit),
+            context_prefix,
+        )
 
-    def _fit_token_slice(
+    def _token_window_end(
         self,
         text: str,
+        offsets: tuple[tuple[int, int], ...],
         start: int,
-        end: int,
         context_prefix: str,
-    ) -> tuple[int, str, int]:
-        return _fit_token_slice(self._tokenizer, self._size, text, start, end, context_prefix)
+    ) -> int:
+        # Reuse block offsets to bound each packing probe, including overlap lookahead.
+        # Retokenize the window and candidates because a new start can change tokenization.
+        first = bisect_right(offsets, start, key=lambda offset: offset[1])
+        width = 2 * self._size
+        while first + width < len(offsets):
+            end = _extend_past_combining(text, offsets[first + width - 1][1], len(text))
+            ranking = self._join_ranking(context_prefix, text[start:end])
+            if self._tokenizer.count_tokens(ranking) > self._size:
+                return end
+            width *= 2
+        return len(text)
 
     def _next_cursor_with_progress(
         self,
         *,
         block: Block,
         units: list[tuple[int, int]],
+        offsets: tuple[tuple[int, int], ...],
         prev_start: int,
         prev_end: int,
-        table_header: str | None,
+        heading_context: str,
+        table_context: str,
         header_end: int,
     ) -> int:
         if self._overlap == 0:
@@ -533,16 +559,16 @@ class StructuralChunker:
 
         text = block.text
         chunk_text = text[prev_start:prev_end]
-        offsets = self._tokenizer.token_offsets(chunk_text)
-        if len(offsets) <= 1:
+        chunk_offsets = self._tokenizer.token_offsets(chunk_text)
+        if len(chunk_offsets) <= 1:
             return prev_end
 
         # Prefer unit boundaries in [min_unit_start, prev_end) first, then tok_start and
         # smaller-overlap token positions as fallback.
         tok_start: int | None = None
-        if len(offsets) > self._overlap:
+        if len(chunk_offsets) > self._overlap:
             candidate = _extend_past_combining(
-                text, prev_start + offsets[-self._overlap][0], prev_end
+                text, prev_start + chunk_offsets[-self._overlap][0], prev_end
             )
             if candidate >= prev_end:
                 min_unit_start = prev_end
@@ -555,10 +581,11 @@ class StructuralChunker:
 
         seen: set[int] = set()
         ordered: list[int] = []
-        for pos in sorted(u_start for u_start, _ in units if min_unit_start <= u_start < prev_end):
-            if pos not in seen:
-                seen.add(pos)
-                ordered.append(pos)
+        unit_start = bisect_right(units, min_unit_start - 1, key=lambda unit: unit[0])
+        unit_end = bisect_right(units, prev_end - 1, key=lambda unit: unit[0])
+        for pos, _ in units[unit_start:unit_end]:
+            seen.add(pos)
+            ordered.append(pos)
 
         if tok_start is not None and tok_start not in seen:
             seen.add(tok_start)
@@ -567,8 +594,8 @@ class StructuralChunker:
         # Also add progressively smaller token overlaps if needed.
         step = max(1, self._overlap // 2)
         for back in range(self._overlap - step, 0, -step):
-            if len(offsets) > back:
-                pos = _extend_past_combining(text, prev_start + offsets[-back][0], prev_end)
+            if len(chunk_offsets) > back:
+                pos = _extend_past_combining(text, prev_start + chunk_offsets[-back][0], prev_end)
                 if prev_start < pos < prev_end and pos not in seen:
                     seen.add(pos)
                     ordered.append(pos)
@@ -577,16 +604,12 @@ class StructuralChunker:
         for cand in ordered:
             if cand >= prev_end:
                 return prev_end
-            use_table_header = (
-                table_header if (table_header is not None and cand >= header_end) else None
-            )
-            ctx = self._build_context_prefix(block.heading_path, table_header=use_table_header)
-            unit_idx = 0
-            while unit_idx < len(units) and units[unit_idx][1] <= cand:
-                unit_idx += 1
+            ctx = table_context if cand >= header_end else heading_context
+            unit_idx = bisect_right(units, cand, key=lambda unit: unit[1])
             next_end, _, _ = self._pack_from_cursor(
                 block=block,
                 units=units,
+                offsets=offsets,
                 unit_idx=unit_idx,
                 cursor=cand,
                 context_prefix=ctx,
@@ -610,9 +633,7 @@ class FixedChunker:
         if size <= 0:
             raise ChunkingError(f"chunk size must be positive, got {size}")
         if size > CHUNK_MAX_TOKENS:
-            raise ChunkingError(
-                f"chunk size ({size}) exceeds encoder budget ({CHUNK_MAX_TOKENS})"
-            )
+            raise ChunkingError(f"chunk size ({size}) exceeds encoder budget ({CHUNK_MAX_TOKENS})")
         if overlap < 0:
             raise ChunkingError(f"chunk overlap must be non-negative, got {overlap}")
         max_context_tokens = math.floor(0.20 * size)

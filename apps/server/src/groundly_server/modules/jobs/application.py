@@ -246,9 +246,7 @@ class JobRunner:
                 job = await self._store.get(job_id)
             except Exception:
                 log.exception("job %s: could not read it; it stays queued", job_id)
-                asyncio.get_running_loop().call_later(
-                    _START_RETRY_SECONDS, self._requeue, job_id
-                )
+                asyncio.get_running_loop().call_later(_START_RETRY_SECONDS, self._requeue, job_id)
                 return
             if self._stopped or job is None or job.state != "queued":
                 self._links.pop(job_id, None)
@@ -265,9 +263,7 @@ class JobRunner:
                 # store that stays down keeps failing requests by name instead of hiding a job.
                 self._current = None
                 log.exception("job %s: could not record its start; it stays queued", job_id)
-                asyncio.get_running_loop().call_later(
-                    _START_RETRY_SECONDS, self._requeue, job_id
-                )
+                asyncio.get_running_loop().call_later(_START_RETRY_SECONDS, self._requeue, job_id)
                 return
             except BaseException:
                 self._current = None

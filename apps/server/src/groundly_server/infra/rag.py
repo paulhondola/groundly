@@ -336,12 +336,12 @@ class HttpRag:
         seen_cleared: set[str] = set()
         for item in result.cleared:
             if item.subject not in expected or item.subject in seen_cleared:
-                raise RagFailed(
-                    "the RAG service returned an unexpected subject during cache clear"
-                )
+                raise RagFailed("the RAG service returned an unexpected subject during cache clear")
             seen_cleared.add(item.subject)
         if not set(result.failures).issubset(expected):
             raise RagFailed("the RAG service returned an unexpected failure during cache clear")
+        if seen_cleared.union(result.failures) != expected:
+            raise RagFailed("the RAG service omitted a subject during cache clear")
         return CacheClearResult(
             cleared=[
                 CacheUsage(subject=item.subject, entries=item.entries, bytes=item.bytes)

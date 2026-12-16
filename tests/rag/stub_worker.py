@@ -112,7 +112,12 @@ for line in parent_requests(sys.stdin):
                     )
                     for idx, n in enumerate(pages or (1, 2, 3))
                 ]
-            elif not name.startswith("env") and Path(req["in"]).suffix.lower() in {".pdf", ".png", ".jpg", ".tif"}:
+            elif not name.startswith("env") and Path(req["in"]).suffix.lower() in {
+                ".pdf",
+                ".png",
+                ".jpg",
+                ".tif",
+            }:
                 page(1)
                 doc_pages = [
                     Page(

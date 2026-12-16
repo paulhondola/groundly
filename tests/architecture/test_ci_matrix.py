@@ -1,4 +1,4 @@
-"""Every test file must be run by exactly one CI job, or it silently goes untested."""
+"""Every test folder must have exactly one primary CI job."""
 
 import re
 from pathlib import Path
@@ -18,7 +18,8 @@ def test_every_test_file_is_run_by_exactly_one_ci_job() -> None:
     ]
     stray = sorted(str(f) for f in files if f.parts[0] != "tests" or len(f.parts) < 3)
     folders = sorted({f.parts[1] for f in files if f.parts[0] == "tests" and len(f.parts) >= 3})
-    counts = {name: len(re.findall(rf"\btests/{name}\b", ci)) for name in folders}
+    # Platform smoke jobs can name individual tests without owning the whole folder.
+    counts = {name: len(re.findall(rf"\btests/{name}/?(?=$|[\s'\"}}\],])", ci)) for name in folders}
     uncovered = [name for name, n in counts.items() if n == 0]
     duplicated = [name for name, n in counts.items() if n > 1]
     assert stray == []

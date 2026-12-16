@@ -148,7 +148,9 @@ class SubprocessExtractor:
                     bufsize=1,
                 )
             self._replies = queue.Queue()
-            threading.Thread(target=_pump, args=(self._proc.stdout, self._replies), daemon=True).start()
+            threading.Thread(
+                target=_pump, args=(self._proc.stdout, self._replies), daemon=True
+            ).start()
 
     def close(self) -> None:
         """End the worker (EOF, then a kill if it lingers) and remove its temp dir."""

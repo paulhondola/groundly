@@ -49,9 +49,7 @@ _KEY_FIELDS = frozenset(
         "schema",
     }
 )
-_BLOCK_FIELDS = frozenset(
-    {"kind", "text", "heading_path", "order", "locator", "split_boundaries"}
-)
+_BLOCK_FIELDS = frozenset({"kind", "text", "heading_path", "order", "locator", "split_boundaries"})
 _LOCATOR_FIELDS = frozenset({"page", "char_start", "char_end"})
 _SPLIT_BOUNDARY_FIELDS = frozenset({"kind", "start", "end"})
 
@@ -77,9 +75,7 @@ class _BoundedReader:
             return b""
         self._read_bytes += len(chunk)
         if self._read_bytes > self._max_bytes:
-            raise InvalidDocument(
-                f"compressed document exceeds {self._max_bytes} byte limit"
-            )
+            raise InvalidDocument(f"compressed document exceeds {self._max_bytes} byte limit")
         return chunk
 
 
@@ -321,15 +317,11 @@ def _iter_decompressed_lines(reader: Any) -> Iterator[bytes]:
                 if start > 0:
                     del buf[:start]
                 if len(buf) > MAX_RECORD_BYTES:
-                    raise InvalidDocument(
-                        f"document record exceeds {MAX_RECORD_BYTES} byte limit"
-                    )
+                    raise InvalidDocument(f"document record exceeds {MAX_RECORD_BYTES} byte limit")
                 break
             line_len = nl - start + 1
             if line_len > MAX_RECORD_BYTES:
-                raise InvalidDocument(
-                    f"document record exceeds {MAX_RECORD_BYTES} byte limit"
-                )
+                raise InvalidDocument(f"document record exceeds {MAX_RECORD_BYTES} byte limit")
             yield bytes(buf[start : nl + 1])
             start = nl + 1
 
@@ -411,14 +403,12 @@ def read_document(
                 if rec_type == "footer":
                     if set(record) != _FOOTER_KEYS:
                         raise InvalidDocument("invalid document footer fields")
+                    if not is_strict_int(record["version"]) or record["version"] != STREAM_VERSION:
+                        raise InvalidDocument(f"unsupported footer version: {record['version']!r}")
                     if (
-                        not is_strict_int(record["version"])
-                        or record["version"] != STREAM_VERSION
+                        not is_strict_int(record["page_count"])
+                        or record["page_count"] != page_count
                     ):
-                        raise InvalidDocument(
-                            f"unsupported footer version: {record['version']!r}"
-                        )
-                    if not is_strict_int(record["page_count"]) or record["page_count"] != page_count:
                         raise InvalidDocument("document footer page_count mismatch")
                     if record["payload_sha256"] != payload_hash.hexdigest():
                         raise InvalidDocument("document footer payload_sha256 mismatch")

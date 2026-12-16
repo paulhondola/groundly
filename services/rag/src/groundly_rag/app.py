@@ -6,8 +6,10 @@ import contextvars
 import hmac
 import re
 import shutil
+import stat
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -44,6 +46,7 @@ from groundly_rag.embedder import BgeM3, Embedder
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
 from groundly_rag.extraction.extract import SubprocessExtractor
 from groundly_rag.extraction_cache import (
+    CacheUnavailableError,
     CacheUnsafePathError,
     ExtractionCache,
     ExtractionCacheError,
@@ -155,16 +158,35 @@ def create_app(
     # Subjects with an /index run in progress, which a drop must not delete files under, and each
     # running operation's stop flag. Both are held until the run's worker thread has finished.
     in_flight: dict[str, int] = {}
-    clearing: set[str] = set()
+    maintenance: dict[str, str] = {}
     operations: dict[str, threading.Event] = {}
     active_searches = 0
     active_installs = 0
     in_flight_lock = threading.Lock()
 
+    def _reject_maintenance(subject: str) -> None:
+        if subject in maintenance:
+            raise HTTPException(409, f"subject {subject} is busy ({maintenance[subject]})")
+
+    @contextmanager
+    def _reserve_maintenance(subjects: list[str], action: str) -> Iterator[None]:
+        with in_flight_lock:
+            for subject in subjects:
+                if subject in in_flight:
+                    raise HTTPException(409, f"subject {subject} is being indexed")
+                _reject_maintenance(subject)
+            maintenance.update(dict.fromkeys(subjects, action))
+        try:
+            yield
+        finally:
+            with in_flight_lock:
+                for subject in subjects:
+                    del maintenance[subject]
+
     def _working_locked() -> list[str]:
         work = [
             *(f"indexing {subject}" for subject, count in in_flight.items() for _ in range(count)),
-            *(f"clearing cache for {subject}" for subject in sorted(clearing)),
+            *(f"{maintenance[subject]} for {subject}" for subject in sorted(maintenance)),
             *(["a search"] * active_searches),
         ]
         downloading = [f"downloading {name}" for name in model_store.fetching()]
@@ -223,10 +245,10 @@ def create_app(
         with in_flight_lock:
             if req.operation in operations:
                 raise HTTPException(409, f"operation {req.operation} is already running")
-            if req.subject in clearing:
-                raise HTTPException(409, f"subject {req.subject} cache is being cleared")
+            _reject_maintenance(req.subject)
             operations[req.operation] = stop
             in_flight[req.subject] = in_flight.get(req.subject, 0) + 1
+
         def _prepare() -> tuple[Path | None, Chunker, IndexStore]:
             docling_path = model_store.path("docling") if own_extractor else None
             active = chunker if chunker is not None else default_chunker(docling_path)
@@ -240,6 +262,7 @@ def create_app(
         except BaseException:
             _release(req)
             raise
+        cache = ExtractionCache(home / "subjects" / req.subject / "extraction-cache")
         pipeline = IndexPipeline(
             staging_root=home / "staging",
             store=store,
@@ -248,7 +271,7 @@ def create_app(
             extractor_argv=extractor_argv,
             docling=docling,
             extractor_factory=lambda: SubprocessExtractor(argv=extractor_argv, docling=docling),
-            cache=ExtractionCache(home / "subjects" / req.subject / "extraction-cache"),
+            cache=cache if cache.available else None,
             models=model_store,
         )
         loop = asyncio.get_running_loop()
@@ -358,7 +381,11 @@ def create_app(
         if not _NAME.fullmatch(req.subject):
             raise HTTPException(422, f"invalid name {req.subject!r}")
         cache = ExtractionCache(home / "subjects" / req.subject / "extraction-cache")
-        return RagCachePruneResponse(warnings=cache.prune(req.current, req.removed))
+        # This synchronous reservation belongs to the worker thread and survives HTTP cancellation.
+        with _reserve_maintenance([req.subject], "pruning cache"):
+            if not cache.available:
+                return RagCachePruneResponse()
+            return RagCachePruneResponse(warnings=cache.prune(req.current, req.removed))
 
     @app.post("/cache/prune")
     async def prune_cache(req: RagCachePruneRequest) -> RagCachePruneResponse:
@@ -374,6 +401,8 @@ def create_app(
             cache = ExtractionCache(home / "subjects" / subject / "extraction-cache")
             try:
                 entries, total_bytes = cache.usage()
+            except CacheUnavailableError as exc:
+                raise HTTPException(503, str(exc)) from exc
             except CacheUnsafePathError as exc:
                 raise HTTPException(409, str(exc)) from exc
             except ExtractionCacheError as exc:
@@ -391,19 +420,16 @@ def create_app(
         for subject in req.subjects:
             if not _NAME.fullmatch(subject):
                 raise HTTPException(422, f"invalid name {subject!r}")
-        with in_flight_lock:
-            for subject in req.subjects:
-                if subject in in_flight:
-                    raise HTTPException(409, f"subject {subject} is being indexed")
-                if subject in clearing:
-                    raise HTTPException(409, f"subject {subject} cache is being cleared")
-            clearing.update(req.subjects)
-        try:
+        with _reserve_maintenance(req.subjects, "clearing cache"):
             cleared: list[RagCacheUsage] = []
             failures: dict[str, str] = {}
             for subject in req.subjects:
                 cache = ExtractionCache(home / "subjects" / subject / "extraction-cache")
-                entries, total_bytes, error = cache.clear()
+                try:
+                    entries, total_bytes, error = cache.clear()
+                except CacheUnavailableError as exc:
+                    failures[subject] = str(exc)
+                    continue
                 if entries > 0 or error is None:
                     cleared.append(
                         RagCacheUsage(subject=subject, entries=entries, bytes=total_bytes)
@@ -411,9 +437,6 @@ def create_app(
                 if error is not None:
                     failures[subject] = error
             return RagCacheClearResponse(cleared=cleared, failures=failures)
-        finally:
-            with in_flight_lock:
-                clearing.difference_update(req.subjects)
 
     @app.post("/cache/clear")
     async def clear_cache(req: RagCacheClearRequest) -> RagCacheClearResponse:
@@ -422,11 +445,7 @@ def create_app(
     def _drop(subject: str) -> RagDropResponse:
         if not _NAME.fullmatch(subject):
             raise HTTPException(422, f"invalid name {subject!r}")
-        with in_flight_lock:
-            if subject in in_flight:
-                raise HTTPException(409, f"subject {subject} is being indexed")
-            if subject in clearing:
-                raise HTTPException(409, f"subject {subject} cache is being cleared")
+        with _reserve_maintenance([subject], "removing index and cache"):
             # A symlink anywhere on the way would point the delete outside the home folder.
             for part in (
                 "subjects",
@@ -441,17 +460,31 @@ def create_app(
                         "own folders; remove the link by hand",
                     )
             removed = False
-            for folder in ("representations", "extraction-cache"):
+            for folder, label in (
+                ("extraction-cache", "extraction cache"),
+                ("representations", "representations"),
+            ):
                 target = home / "subjects" / subject / folder
-                if target.is_dir():
-                    removed = True
-                    try:
-                        shutil.rmtree(target)
-                    except OSError as exc:
-                        raise HTTPException(
-                            500,
-                            f"could not delete the index of {subject} — {exc.strerror}: {exc.filename}",
-                        ) from exc
+                try:
+                    mode = target.lstat().st_mode
+                except FileNotFoundError:
+                    continue
+                except OSError as exc:
+                    raise HTTPException(
+                        500, f"could not inspect {label} for {subject} — {exc}"
+                    ) from exc
+                if not stat.S_ISDIR(mode):
+                    raise HTTPException(409, f"the {label} path for {subject} is not a directory")
+                try:
+                    shutil.rmtree(target)
+                except OSError as exc:
+                    description = (
+                        f"the index of {subject}"
+                        if folder == "representations"
+                        else f"extraction cache for {subject}"
+                    )
+                    raise HTTPException(500, f"could not delete {description} — {exc}") from exc
+                removed = True
         return RagDropResponse(subject=subject, removed=removed)
 
     @app.post("/subjects/{subject}/drop")

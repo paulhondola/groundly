@@ -987,6 +987,19 @@ async def test_prune_cache_skips_on_cancel_and_preserves_offline_and_unselected_
     await w.index("os")
     assert len(rag.prune_calls) == 1
 
+    # A scan with only unchanged files must also respect cancellation.
+    rag.prune_calls.clear()
+    cancel = asyncio.Event()
+
+    async def cancel_after_scan(_outcome):
+        cancel.set()
+
+    run = await SourceIndexer(w.catalog, rag).run(
+        "os", ["s1"], on_outcome=cancel_after_scan, cancel=cancel
+    )
+    assert not run.stopped_on_cancel
+    assert rag.prune_calls == []
+
     # Cancelled run must not prune.
     rag.prune_calls.clear()
     (s1 / "a.md").write_text("a2")

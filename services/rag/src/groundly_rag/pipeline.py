@@ -10,7 +10,6 @@ import logging
 import os
 import re
 import stat
-import tempfile
 import threading
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
@@ -89,10 +88,12 @@ def _sha256(path: Path) -> str:
 
 
 def _adapter_version() -> str:
+    # Include Groundly's adapter revision as extraction changes independently of Docling.
     try:
-        return importlib.metadata.version("docling")
+        docling_version = importlib.metadata.version("docling")
     except importlib.metadata.PackageNotFoundError:
-        return "0"
+        docling_version = "0"
+    return f"{docling_version}+groundly.2"
 
 
 def _document_key(
@@ -296,7 +297,7 @@ class IndexPipeline:
             doc_path: Path | None = None
             spool_path: Path | None = None
             try:
-                run_dir = Path(tempfile.mkdtemp(prefix=f"r-{ordinal}-", dir=active_work))
+                run_dir = staging.private_subdirectory(active_work, prefix=f"r-{ordinal}-")
                 doc_path = run_dir / "document.jsonl.zst"
                 spool_path = run_dir / "spool.db"
                 key = _document_key(file, path, active_extractor, ocr_lang=self._ocr_lang)
@@ -366,9 +367,7 @@ class IndexPipeline:
                                 extract_span.set_attribute("groundly.pages", pages_count)
 
                     try:
-                        chunks_count, embed_pages = _embed_and_count(
-                            active_stream, key, spool_path
-                        )
+                        chunks_count, embed_pages = _embed_and_count(active_stream, key, spool_path)
                         if pages_count is None:
                             pages_count = embed_pages
                         if hit_used:
@@ -459,7 +458,9 @@ class IndexPipeline:
                     else stack.enter_context(staging.workspace(self._staging_root))
                 )
                 active_extractor = (
-                    extractor if extractor is not None else stack.enter_context(self._make_extractor())
+                    extractor
+                    if extractor is not None
+                    else stack.enter_context(self._make_extractor())
                 )
                 res = run_one(active_extractor, active_work)
             span.set_attribute("groundly.outcome", res.status)

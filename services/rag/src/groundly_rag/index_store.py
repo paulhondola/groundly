@@ -25,7 +25,7 @@ from groundly_rag.spool import (
 # 2: chunks keyed by (source, relative_path). 3: files, each file's indexed revision.
 # 4: sparse_terms channel table. 5: chunks_fts FTS5 virtual table and triggers.
 # 6: separate ranking_text and source_spans on chunks; FTS5 indexes ranking_text.
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 _DELETE_BATCH_SIZE = 256
 _STAGE_READ_BATCH_SIZE = 64
 

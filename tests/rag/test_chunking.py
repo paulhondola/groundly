@@ -6,6 +6,7 @@ import math
 import subprocess
 import sys
 from dataclasses import FrozenInstanceError
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -94,6 +95,52 @@ def _reconstruct_block_coverage(block: Block, passages: list[Passage]) -> str:
     return "".join(parts)
 
 
+@pytest.mark.parametrize("overlap", [0, 8])
+def test_oversized_sentence_tokenizer_work_scales_with_input(overlap: int) -> None:
+    class MeasuringTokenizer(StubTokenizer):
+        def __init__(self) -> None:
+            self.characters = 0
+
+        def token_offsets(self, text: str) -> tuple[tuple[int, int], ...]:
+            self.characters += len(text)
+            return super().token_offsets(text)
+
+    def measure(word_count: int) -> int:
+        text = "Short sentence. " + "word " * (word_count - 1) + "word. Final sentence."
+        block = Block(
+            kind="paragraph",
+            text=text,
+            heading_path=("Chapter",),
+            order=0,
+            locator=Locator(page=1),
+            split_boundaries=_sentence_boundaries(text),
+        )
+        page = Page(ordinal=0, physical_page=1, blocks=(block,))
+        tokenizer = MeasuringTokenizer()
+        passages = list(StructuralChunker(tokenizer, size=48, overlap=overlap).chunks(page))
+
+        assert passages[0].text == "Short sentence. "
+        assert _reconstruct_block_coverage(block, passages) == text
+        exact_tokenizer = StubTokenizer()
+        for passage in passages:
+            (span,) = passage.source_spans
+            assert passage.text == text[span.start : span.end]
+            assert passage.token_count == exact_tokenizer.count_tokens(passage.ranking_text)
+            assert passage.token_count <= 48
+        for previous, current in pairwise(passages[1:]):
+            previous_span = previous.source_spans[0]
+            current_span = current.source_spans[0]
+            assert current_span.end > previous_span.end
+            if overlap:
+                shared_text = text[current_span.start : previous_span.end]
+                assert 0 < len(exact_tokenizer.token_offsets(shared_text)) <= overlap
+            else:
+                assert current_span.start == previous_span.end
+        return tokenizer.characters
+
+    assert measure(4_000) < 2.5 * measure(2_000)
+
+
 @pytest.mark.parametrize("tok_kind", ["stub", "installed"])
 def test_budget_and_verbatim_spans(tok_kind: str, docling_models: Path) -> None:
     tokenizer = _make_tokenizer(tok_kind, docling_models)
@@ -180,8 +227,20 @@ def test_page_local_splits(tok_kind: str, docling_models: Path) -> None:
         ordinal=1,
         physical_page=2,
         blocks=(
-            Block(kind="title", text="Lecture 5: Indexing", heading_path=(), order=0, locator=Locator(page=2)),
-            Block(kind="heading", text="Key Takeaways", heading_path=("Lecture 5: Indexing",), order=1, locator=Locator(page=2)),
+            Block(
+                kind="title",
+                text="Lecture 5: Indexing",
+                heading_path=(),
+                order=0,
+                locator=Locator(page=2),
+            ),
+            Block(
+                kind="heading",
+                text="Key Takeaways",
+                heading_path=("Lecture 5: Indexing",),
+                order=1,
+                locator=Locator(page=2),
+            ),
         ),
     )
     slide_passages = list(StructuralChunker(tokenizer, size=128, overlap=16).chunks(slide_page))
@@ -195,9 +254,21 @@ def test_page_local_splits(tok_kind: str, docling_models: Path) -> None:
         physical_page=3,
         blocks=(
             Block(kind="heading", text="Notes", heading_path=(), order=0, locator=Locator(page=3)),
-            Block(kind="paragraph", text="Alpha section body.", heading_path=("Notes",), order=1, locator=Locator(page=3)),
+            Block(
+                kind="paragraph",
+                text="Alpha section body.",
+                heading_path=("Notes",),
+                order=1,
+                locator=Locator(page=3),
+            ),
             Block(kind="heading", text="Notes", heading_path=(), order=2, locator=Locator(page=3)),
-            Block(kind="paragraph", text="Beta section body.", heading_path=("Notes",), order=3, locator=Locator(page=3)),
+            Block(
+                kind="paragraph",
+                text="Beta section body.",
+                heading_path=("Notes",),
+                order=3,
+                locator=Locator(page=3),
+            ),
         ),
     )
     dup_passages = list(StructuralChunker(tokenizer, size=128, overlap=16).chunks(dup_page))
@@ -212,20 +283,44 @@ def test_page_local_splits(tok_kind: str, docling_models: Path) -> None:
         ordinal=2,
         physical_page=3,
         blocks=(
-            Block(kind="heading", text="Overview", heading_path=(), order=0, locator=Locator(page=3)),
-            Block(kind="paragraph", text="First paragraph.", heading_path=("Overview",), order=1, locator=Locator(page=3)),
-            Block(kind="paragraph", text="Second paragraph.", heading_path=("Overview",), order=2, locator=Locator(page=3)),
+            Block(
+                kind="heading", text="Overview", heading_path=(), order=0, locator=Locator(page=3)
+            ),
+            Block(
+                kind="paragraph",
+                text="First paragraph.",
+                heading_path=("Overview",),
+                order=1,
+                locator=Locator(page=3),
+            ),
+            Block(
+                kind="paragraph",
+                text="Second paragraph.",
+                heading_path=("Overview",),
+                order=2,
+                locator=Locator(page=3),
+            ),
         ),
     )
-    multi_para_passages = list(StructuralChunker(tokenizer, size=128, overlap=16).chunks(multi_para_page))
+    multi_para_passages = list(
+        StructuralChunker(tokenizer, size=128, overlap=16).chunks(multi_para_page)
+    )
     assert len(multi_para_passages) == 1
     assert multi_para_passages[0].text == "Overview\nFirst paragraph.\nSecond paragraph."
     assert multi_para_passages[0].heading_path == ("Overview",)
 
     # 4. Long rows in tables: split by row then cell, repeating header_row in ranking_text only.
     header = "ColA\tColB"
-    row1 = " ".join([f"r1c1_{i}" for i in range(20)]) + "\t" + " ".join([f"r1c2_{i}" for i in range(20)])
-    row2 = " ".join([f"r2c1_{i}" for i in range(20)]) + "\t" + " ".join([f"r2c2_{i}" for i in range(20)])
+    row1 = (
+        " ".join([f"r1c1_{i}" for i in range(20)])
+        + "\t"
+        + " ".join([f"r1c2_{i}" for i in range(20)])
+    )
+    row2 = (
+        " ".join([f"r2c1_{i}" for i in range(20)])
+        + "\t"
+        + " ".join([f"r2c2_{i}" for i in range(20)])
+    )
     table_text = f"{header}\n{row1}\n{row2}"
     # Build exact SplitBoundary offsets
     boundaries: list[SplitBoundary] = []
@@ -266,7 +361,13 @@ def test_page_local_splits(tok_kind: str, docling_models: Path) -> None:
         ordinal=4,
         physical_page=5,
         blocks=(
-            Block(kind="equation", text=eq_text, heading_path=("Math",), order=0, locator=Locator(page=5)),
+            Block(
+                kind="equation",
+                text=eq_text,
+                heading_path=("Math",),
+                order=0,
+                locator=Locator(page=5),
+            ),
         ),
     )
     eq_passages = list(StructuralChunker(tokenizer, size=64, overlap=8).chunks(eq_page))
@@ -336,7 +437,9 @@ def test_overlap_reduced_first_and_forward_progress() -> None:
     page = Page(
         ordinal=0,
         physical_page=1,
-        blocks=(Block(kind="paragraph", text=text, heading_path=(), order=0, locator=Locator(page=1)),),
+        blocks=(
+            Block(kind="paragraph", text=text, heading_path=(), order=0, locator=Locator(page=1)),
+        ),
     )
     passages = list(StructuralChunker(tokenizer, size=10, overlap=7).chunks(page))
     assert len(passages) >= 3

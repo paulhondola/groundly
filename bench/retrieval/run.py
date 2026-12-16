@@ -655,11 +655,7 @@ def _write_synthetic_pdf(path: Path, num_pages: int) -> None:
             ).encode("ascii")
         )
         objects.append(
-            (
-                f"{content_id} 0 obj\n"
-                f"<< /Length {len(stream_text)} >>\n"
-                f"stream\n"
-            ).encode("ascii")
+            (f"{content_id} 0 obj\n<< /Length {len(stream_text)} >>\nstream\n").encode("ascii")
             + stream_text
             + b"endstream\nendobj\n"
         )
@@ -681,8 +677,7 @@ def _write_synthetic_pdf(path: Path, num_pages: int) -> None:
         buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
     buf.extend(
         (
-            f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
-            f"startxref\n{xref_pos}\n%%EOF\n"
+            f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n"
         ).encode("ascii")
     )
     path.write_bytes(bytes(buf))
@@ -696,9 +691,7 @@ def _start_and_prepare(groundly_bin: str, home: Path, env: dict[str, str], port:
     start_info = read_start()
     if start_info is None or start_info.port != port:
         _dump_logs(home)
-        raise SystemExit(
-            "Core started but start.json is missing or bound to an unexpected port"
-        )
+        raise SystemExit("Core started but start.json is missing or bound to an unexpected port")
     installed = subprocess.run([groundly_bin, "models", "install"], env=env, check=False)
     if installed.returncode != 0:
         _dump_logs(home)
@@ -730,7 +723,13 @@ def _run_retrieval(
         result = client.search(subject, item["query"], k=K, rerank=rerank)
         latencies_ms.append((time.perf_counter() - t_q) * 1000.0)
         hits.append([(h.relative_path, h.page, h.score) for h in result.hits])
-    return load_s, hits, latencies_ms, _percentile(latencies_ms, 0.50), _percentile(latencies_ms, 0.95)
+    return (
+        load_s,
+        hits,
+        latencies_ms,
+        _percentile(latencies_ms, 0.50),
+        _percentile(latencies_ms, 0.95),
+    )
 
 
 def _stress_and_recovery(groundly_bin: str, *, pages: int = 120) -> dict[str, object]:
@@ -837,9 +836,7 @@ def _stress_and_recovery(groundly_bin: str, *, pages: int = 120) -> dict[str, ob
             "corrupt_status": corrupt_item.status if corrupt_item else None,
             "corrupt_error": corrupt_item.error if corrupt_item else None,
             "recovery_status": valid_item.status if valid_item else None,
-            "recovery_searchable": any(
-                h.relative_path == "z-recovery.md" for h in rec_search.hits
-            ),
+            "recovery_searchable": any(h.relative_path == "z-recovery.md" for h in rec_search.hits),
             "stress_doc_still_searchable": any(
                 h.relative_path == "large-synthetic.pdf" for h in stress_still_there.hits
             ),
@@ -920,9 +917,7 @@ def _run_phase_5a_trial(
             t_unchanged_end_ns = time.time_ns()
             if u_res.returncode != 0:
                 _dump_logs(home)
-                raise SystemExit(
-                    f"trial {trial_index} unchanged index failed ({u_res.returncode})"
-                )
+                raise SystemExit(f"trial {trial_index} unchanged index failed ({u_res.returncode})")
             unchanged_job = client.job(client.jobs().jobs[0].id)
             unchanged_job_counts = _collect_job_counts(client)
 
@@ -974,9 +969,7 @@ def _run_phase_5a_trial(
             warm_staging_leftover = _tree_bytes(home / "staging")
 
             # 4. Separate fixed-size rebuild over the same subject cache.
-            indexed_files = _read_indexed_files(
-                home / "subjects" / SUBJECT / "subject.db", corpus
-            )
+            indexed_files = _read_indexed_files(home / "subjects" / SUBJECT / "subject.db", corpus)
             fixed_summary = measure_fixed_rebuild(
                 home,
                 subject=SUBJECT,
@@ -1089,9 +1082,7 @@ def _run_phase_5a_trial(
         },
         "unchanged": {
             "index_s": unchanged_index_s,
-            "unchanged_files": sum(
-                1 for item in unchanged_job.items if item.status == "unchanged"
-            ),
+            "unchanged_files": sum(1 for item in unchanged_job.items if item.status == "unchanged"),
             "missing_files": sum(1 for item in unchanged_job.items if item.status == "missing"),
             "failed_files": sum(1 for item in unchanged_job.items if item.status == "failed"),
             "job_counts": unchanged_job_counts,

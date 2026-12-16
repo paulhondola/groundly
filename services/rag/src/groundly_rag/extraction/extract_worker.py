@@ -17,6 +17,7 @@ import re
 import sys
 import tempfile
 import traceback
+import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -324,6 +325,7 @@ def _notebook_markdown(path: Path) -> str:
     return "\n\n".join(parts)
 
 
+# JSON escapes take at most six bytes per character, so a segment fits with its metadata.
 _PLAIN_TEXT_SEGMENT_CHARS = 1_000_000
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
 
@@ -360,36 +362,44 @@ def _sentence_split_boundaries(text: str) -> tuple[SplitBoundary, ...]:
 def _table_text_and_boundaries(item: Any) -> tuple[str, tuple[SplitBoundary, ...]]:
     """Serialize a Docling TableItem grid into tab/newline text with row and cell spans."""
     grid = getattr(getattr(item, "data", None), "grid", None) or []
-    if not any(getattr(cell, "text", "").strip() for row in grid for cell in row):
-        return "", ()
-
     parts: list[str] = []
     boundaries: list[SplitBoundary] = []
     pos = 0
+    has_text = False
     for r_idx, row in enumerate(grid):
         if r_idx > 0:
             parts.append("\n")
             pos += 1
         row_start = pos
+        row_has_text = False
         for c_idx, cell in enumerate(row):
             if c_idx > 0:
                 parts.append("\t")
                 pos += 1
+            # Docling repeats each merged cell throughout its span. Keep the grid
+            # separators, but only place the source text at its top-left coordinate.
+            if (
+                getattr(cell, "start_row_offset_idx", r_idx) != r_idx
+                or getattr(cell, "start_col_offset_idx", c_idx) != c_idx
+            ):
+                continue
             cell_text = getattr(cell, "text", "") or ""
             cell_start = pos
             parts.append(cell_text)
             pos += len(cell_text)
             if pos > cell_start:
                 boundaries.append(SplitBoundary(kind="cell", start=cell_start, end=pos))
+                row_has_text |= bool(cell_text.strip())
+        has_text |= row_has_text
         row_end = pos
         row_kind = (
             "header_row"
-            if row and all(bool(getattr(c, "column_header", False)) for c in row)
+            if row_has_text and all(bool(getattr(c, "column_header", False)) for c in row)
             else "row"
         )
         if row_end > row_start:
             boundaries.append(SplitBoundary(kind=row_kind, start=row_start, end=row_end))
-    return "".join(parts), tuple(boundaries)
+    return ("".join(parts), tuple(boundaries)) if has_text else ("", ())
 
 
 def _iterate_docling_items(doc: "DoclingDocument"):
@@ -414,13 +424,38 @@ def _valid_charspan(prov_item: Any, *, max_len: int | None = None) -> tuple[int,
     return None
 
 
+def _cross_page_spans(prov: Sequence[Any], text: str) -> dict[int, tuple[int, int]]:
+    """Partition a merged item into single-page slices covering every non-whitespace character."""
+    error = f"ambiguous cross-page attribution: {sorted({p.page_no for p in prov})}"
+    spans = []
+    for p in prov:
+        span = _valid_charspan(p, max_len=len(text))
+        if span is None or span[0] == span[1]:
+            raise ValueError(error)
+        spans.append((*span, p.page_no))
+
+    slices: dict[int, tuple[int, int]] = {}
+    cursor = 0
+    previous_page = None
+    for start, end, page in sorted(spans):
+        if (start > cursor and text[cursor:start].strip()) or (
+            page != previous_page and (start < cursor or page in slices)
+        ):
+            raise ValueError(error)
+        cursor = max(cursor, end)
+        slices[page] = (slices[page][0] if page in slices else start, cursor)
+        previous_page = page
+    if text[cursor:].strip():
+        raise ValueError(error)
+    return slices
+
+
 def _item_provenance(
     item: Any,
     *,
     expected_page: int | None,
     target_prov_page: int | None = None,
-    is_table: bool = False,
-    text_len: int | None = None,
+    text: str | None = None,
 ) -> tuple[int | None, int | None, int | None]:
     """Validate and extract single-page provenance and source charspan from a Docling item."""
     prov = getattr(item, "prov", None) or []
@@ -429,32 +464,20 @@ def _item_provenance(
     target_page = expected_page if target_prov_page is None else target_prov_page
     pages_in_prov = {p.page_no for p in prov}
     if len(pages_in_prov) > 1:
-        if is_table or expected_page is None or target_page is None or text_len is None:
+        if expected_page is None or target_page is None or text is None:
             raise ValueError(f"ambiguous cross-page attribution: {sorted(pages_in_prov)}")
         if target_page not in pages_in_prov:
             raise ValueError(
                 f"item page provenance {sorted(pages_in_prov)} does not match expected page {expected_page}"
             )
-        target_provs = [p for p in prov if p.page_no == target_page]
-        other_provs = [p for p in prov if p.page_no != target_page]
-        target_spans = [
-            s for p in target_provs if (s := _valid_charspan(p, max_len=text_len)) is not None
-        ]
-        other_spans = [
-            s for p in other_provs if (s := _valid_charspan(p, max_len=text_len)) is not None
-        ]
-        if len(target_spans) != len(target_provs) or len(other_spans) != len(other_provs) or not target_spans:
-            raise ValueError(f"ambiguous cross-page attribution: {sorted(pages_in_prov)}")
-        char_start = min(s[0] for s in target_spans)
-        char_end = max(s[1] for s in target_spans)
-        if any(s[0] < char_end and char_start < s[1] for s in other_spans):
-            raise ValueError(f"ambiguous cross-page attribution: {sorted(pages_in_prov)}")
+        char_start, char_end = _cross_page_spans(prov, text)[target_page]
         return target_page, char_start, char_end
     prov_page = next(iter(pages_in_prov))
     if target_page is not None and prov_page != target_page:
         raise ValueError(
             f"item page provenance {prov_page} does not match expected page {expected_page}"
         )
+    text_len = len(text) if text is not None else None
     spans = [s for p in prov if (s := _valid_charspan(p, max_len=text_len)) is not None]
     if spans and len(spans) == len(prov):
         return prov_page, min(s[0] for s in spans), max(s[1] for s in spans)
@@ -507,7 +530,6 @@ def _docling_doc_to_blocks(
                 item,
                 expected_page=physical_page,
                 target_prov_page=prov_target_page,
-                is_table=True,
             )
             block_text, split_boundaries = _table_text_and_boundaries(item)
             if not block_text:
@@ -521,10 +543,13 @@ def _docling_doc_to_blocks(
                 item,
                 expected_page=physical_page,
                 target_prov_page=prov_target_page,
-                is_table=False,
-                text_len=len(raw_text),
+                text=raw_text,
             )
-            if len({p.page_no for p in prov}) > 1 and char_start is not None and char_end is not None:
+            if (
+                len({p.page_no for p in prov}) > 1
+                and char_start is not None
+                and char_end is not None
+            ):
                 block_text = raw_text[char_start:char_end]
                 if not block_text.strip():
                     continue
@@ -649,71 +674,34 @@ def _extract_docling_pages(path: Path, ocr_lang: str | None = None) -> Iterator[
 
 def _extract_plain_text_pages(path: Path) -> Iterator[Page]:
     """Emit unpaginated Page record(s) from plain text with exact character offsets."""
-    text = path.read_text(encoding="utf-8", errors="replace")
+    with path.open(encoding="utf-8", errors="replace", newline="") as source:
+        text = source.read()
     if not text.strip():
         return
-    if len(text) <= _PLAIN_TEXT_SEGMENT_CHARS:
-        yield Page(
-            ordinal=0,
-            physical_page=None,
-            blocks=(
-                Block(
-                    kind="text",
-                    text=text,
-                    heading_path=(),
-                    order=0,
-                    locator=Locator(page=None, char_start=0, char_end=len(text)),
-                    split_boundaries=_line_split_boundaries(text),
-                ),
-            ),
-        )
-        return
-
-    pos = 0
-    ordinal = 0
-    buf: list[str] = []
-    buf_len = 0
-    seg_start = 0
-    for line in text.splitlines(keepends=True):
-        buf.append(line)
-        buf_len += len(line)
-        pos += len(line)
-        if buf_len >= _PLAIN_TEXT_SEGMENT_CHARS:
-            segment = "".join(buf)
-            yield Page(
-                ordinal=ordinal,
-                physical_page=None,
-                blocks=(
-                    Block(
-                        kind="text",
-                        text=segment,
-                        heading_path=(),
-                        order=0,
-                        locator=Locator(page=None, char_start=seg_start, char_end=pos),
-                        split_boundaries=_line_split_boundaries(segment),
-                    ),
-                ),
-            )
-            ordinal += 1
-            seg_start = pos
-            buf.clear()
-            buf_len = 0
-    if buf:
-        segment = "".join(buf)
+    start = ordinal = 0
+    while start < len(text):
+        limit = min(start + _PLAIN_TEXT_SEGMENT_CHARS, len(text))
+        end = limit
+        while end < len(text) and end > start and unicodedata.category(text[end]).startswith("M"):
+            end -= 1
+        # A run of marks can itself exceed a record. Preserve the cap and make progress.
+        if end == start:
+            end = limit
         yield Page(
             ordinal=ordinal,
             physical_page=None,
             blocks=(
                 Block(
                     kind="text",
-                    text=segment,
+                    text=text[start:end],
                     heading_path=(),
                     order=0,
-                    locator=Locator(page=None, char_start=seg_start, char_end=pos),
-                    split_boundaries=_line_split_boundaries(segment),
+                    locator=Locator(page=None, char_start=start, char_end=end),
                 ),
             ),
         )
+        start = end
+        ordinal += 1
 
 
 def _extract_notebook_pages(path: Path) -> Iterator[Page]:
