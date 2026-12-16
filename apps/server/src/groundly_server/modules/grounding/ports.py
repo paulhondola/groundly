@@ -1,6 +1,9 @@
 """What grounding needs from the outside."""
 
+from contextlib import AbstractAsyncContextManager
 from typing import Protocol
+
+from groundly_contracts.rag import RagBatchSearchRequest, RagBatchSearchResponse
 
 from groundly_server.modules.grounding.domain import (
     Confirmation,
@@ -8,6 +11,25 @@ from groundly_server.modules.grounding.domain import (
     Topic,
     Unconfirmed,
 )
+from groundly_server.modules.subjects import Material
+
+
+class CourseFiles(Protocol):
+    def exists(self, subject: str) -> bool: ...
+
+    async def materials(self, subject: str) -> list[Material]: ...
+
+    async def source_availability(self, subject: str) -> dict[str, bool]: ...
+
+
+class PassageSearch(Protocol):
+    async def search_batch(self, request: RagBatchSearchRequest) -> RagBatchSearchResponse: ...
+
+
+class Admissions(Protocol):
+    def admission(self, subject: str) -> AbstractAsyncContextManager[object]:
+        """Held while the subject is removed, so a commit under it never races a removal."""
+        ...
 
 
 class MapStore(Protocol):

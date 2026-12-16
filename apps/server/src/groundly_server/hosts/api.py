@@ -24,6 +24,7 @@ from groundly_contracts.api import (
     SubjectInfo,
     SubjectList,
     SubjectOutline,
+    SubjectTree,
     TitleBody,
     Uninstalled,
     Unloaded,
@@ -31,6 +32,7 @@ from groundly_contracts.api import (
 from mediary import Mediator
 
 from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable, WorkerBusy
+from groundly_server.modules.grounding import GetTree, MapChanged, MaterialChanged
 from groundly_server.modules.indexing import UnknownSource
 from groundly_server.modules.jobs import (
     CancelJob,
@@ -103,6 +105,12 @@ async def remove(subject: str, _body: Empty, mediator: FromDishka[Mediator]) -> 
 @router.get("/subjects/{subject}/outline")
 async def outline(subject: str, mediator: FromDishka[Mediator]) -> SubjectOutline:
     return await mediator.send(Outline(subject))
+
+
+@router.get("/subjects/{subject}/tree")
+async def tree(subject: str, mediator: FromDishka[Mediator]) -> SubjectTree:
+    """The topic map with the passages behind each topic; never starts the RAG service."""
+    return await mediator.send(GetTree(subject))
 
 
 def _job_info(job: Job, linked: str | None = None) -> JobInfo:
@@ -236,6 +244,8 @@ _STATUS: dict[type[Exception], int] = {
     IndexNotBuilt: 409,
     NotRetryable: 409,
     RetryRefused: 409,
+    MapChanged: 409,
+    MaterialChanged: 409,
     SourcesFileInvalid: 409,
     SubjectNotFound: 404,
     UnknownSource: 404,

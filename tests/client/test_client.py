@@ -311,3 +311,15 @@ def test_cache_and_clear_cache_use_their_routes():
         ("POST", "/api/cache/clear", {}, {"subject": "apd", "all_subjects": False}),
         ("POST", "/api/cache/clear", {}, {"subject": None, "all_subjects": True}),
     ]
+
+
+def test_the_tree_is_read_from_the_subject():
+    paths = []
+
+    def reply(request):
+        paths.append((request.method, request.url.path))
+        return httpx.Response(200, json={"subject": "os", "topics": []})
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(reply))
+    assert client.tree("os").topics == []
+    assert paths == [("GET", "/api/subjects/os/tree")]

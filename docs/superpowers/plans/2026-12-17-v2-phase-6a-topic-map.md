@@ -298,19 +298,19 @@ class MapStore(Protocol):
 - Produces in `modules/grounding`: `SubmitTree(subject: str, tree: tuple[TopicDraft, ...])` as a `Command[TreeResult]`, `GetTree(subject: str)` as a `Query[SubjectTree]`, `GetTopics(subject: str)` as a `Query[list[TopicSummary]]`, with a handler for each; `GET /api/subjects/{subject}/tree`; `Client.tree(subject: str) -> SubjectTree`.
 - Ports added: `CourseFiles` (`exists`, `materials`, `source_availability`, satisfied by `SubjectCatalog`), `PassageSearch` (`search_batch`, satisfied by `HttpRag`), `Admissions` (`admission(subject) -> AbstractAsyncContextManager[object]`, satisfied by `JobRunner`).
 
-- [ ] **Step 1: Write the failing handler tests** in `tests/server/test_submit_tree.py`, with a fake `PassageSearch`, the real `SqlMapStore` and a fake catalog:
+- [x] **Step 1: Write the failing handler tests** in `tests/server/test_submit_tree.py`, with a fake `PassageSearch`, the real `SqlMapStore` and a fake catalog:
   - A tree with a structural fault never calls search.
   - One call carries every query in tree order with `k=12`, `rerank=True`.
   - `test_a_material_that_changes_during_the_search_is_named`, `test_a_map_stored_during_the_search_wins` and `test_a_subject_removed_during_the_search_is_named`: the fake search performs the change before returning. Each raises its named error (`MaterialChanged`, `MapChanged`, `SubjectNotFound`), the stored map is as before, and the removed subject's folder is not recreated.
   - Two concurrent submissions over an empty map: exactly one is stored, and the other raises `MapChanged`.
   - `test_the_search_holds_no_admission_and_no_transaction`: during the fake search, `admission(subject)` can be taken and another connection can write.
   - A file on an unplugged source is stored as a source and read back `current` with `available=False`.
-- [ ] **Step 2: Write the failing HTTP tests** in `tests/integration/test_topic_map.py` with the `core` fixture. `OverlapReranker` scores 1.0 exactly when every word of title and summary occurs in the passage, so a topic made of a passage's own words passes. Send `SubmitTree` through the `Mediator` from `app.state.dishka_container()`, as `tests/integration/test_cache.py` does. Assert `GET /tree` returns the stored map, a `groundly://` URI with `#page=` that `GET /api/page` resolves, an empty list for an unmapped subject, 404 for an unknown one, and that it answers while RAG is unreachable.
-- [ ] **Step 3: Run** them. Expected: missing names.
-- [ ] **Step 4: Implement.** `SubmitTreeHandler`: parse the name, check existence, `clean`, read `topic_ids` first, structural checks, one batch search, read the materials, `plan`, then `replace` inside `admission(subject)` after checking again that the subject exists. URIs come from `citation_uri` in the retrieval package. The URI of a `current` source uses its confirmed page; the others use the snapshot's. Register the three messages, add the route, and map `MapChanged` and `MaterialChanged` to 409 in `_STATUS`.
-- [ ] **Step 5: Regenerate** OpenAPI and the TypeScript types as the constraints say.
-- [ ] **Step 6: Run** `uv run --locked pytest tests/server tests/integration tests/client tests/architecture -q`. Expected: pass.
-- [ ] **Step 7: Commit** `feat(grounding): submit and read a course map`.
+- [x] **Step 2: Write the failing HTTP tests** in `tests/integration/test_topic_map.py` with the `core` fixture. `OverlapReranker` scores 1.0 exactly when every word of title and summary occurs in the passage, so a topic made of a passage's own words passes. Send `SubmitTree` through the `Mediator` from `app.state.dishka_container()`, as `tests/integration/test_cache.py` does. Assert `GET /tree` returns the stored map, a `groundly://` URI with `#page=` that `GET /api/page` resolves, an empty list for an unmapped subject, 404 for an unknown one, and that it answers while RAG is unreachable.
+- [x] **Step 3: Run** them. Expected: missing names.
+- [x] **Step 4: Implement.** `SubmitTreeHandler`: parse the name, check existence, `clean`, read `topic_ids` first, structural checks, one batch search, read the materials, `plan`, then `replace` inside `admission(subject)` after checking again that the subject exists. URIs come from `citation_uri` in the retrieval package. The URI of a `current` source uses its confirmed page; the others use the snapshot's. Register the three messages, add the route, and map `MapChanged` and `MaterialChanged` to 409 in `_STATUS`.
+- [x] **Step 5: Regenerate** OpenAPI and the TypeScript types as the constraints say.
+- [x] **Step 6: Run** `uv run --locked pytest tests/server tests/integration tests/client tests/architecture -q`. Expected: pass.
+- [x] **Step 7: Commit** `feat(grounding): submit and read a course map`.
 
 ### Task 8: The agent's tools
 

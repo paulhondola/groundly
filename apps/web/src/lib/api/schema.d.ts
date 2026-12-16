@@ -323,6 +323,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/subjects/{subject}/tree": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Tree
+     * @description The topic map with the passages behind each topic; never starts the RAG service.
+     */
+    get: operations["tree_api_subjects__subject__tree_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -753,6 +773,13 @@ export interface components {
       /** Title */
       title: string | null;
     };
+    /** SubjectTree */
+    SubjectTree: {
+      /** Subject */
+      subject: string;
+      /** Topics */
+      topics: components["schemas"]["TopicNode"][];
+    };
     /**
      * TitleBody
      * @description A subject's title is a label shown beside its name, never accepted in its place.
@@ -760,6 +787,47 @@ export interface components {
     TitleBody: {
       /** Title */
       title: string;
+    };
+    /** TopicNode */
+    TopicNode: {
+      /** Id */
+      id: number;
+      /** Source Changed */
+      source_changed: boolean;
+      /** Sources */
+      sources: components["schemas"]["TopicSource"][];
+      /** Subtopics */
+      subtopics: components["schemas"]["TopicNode"][];
+      /** Summary */
+      summary: string;
+      /** Title */
+      title: string;
+    };
+    /**
+     * TopicSource
+     * @description A stored passage behind a topic. `page` and `uri` follow it into the file's present
+     *     revision only while `state` is current.
+     */
+    TopicSource: {
+      /** Available */
+      available: boolean;
+      /** Heading Path */
+      heading_path: string | null;
+      /** Page */
+      page: number | null;
+      /** Relative Path */
+      relative_path: string;
+      /** Source */
+      source: string;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "current" | "changed" | "removed";
+      /** Text */
+      text: string;
+      /** Uri */
+      uri: string;
     };
     /** Uninstalled */
     Uninstalled: {
@@ -1327,6 +1395,37 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["SubjectInfo"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  tree_api_subjects__subject__tree_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subject: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SubjectTree"];
         };
       };
       /** @description Validation Error */

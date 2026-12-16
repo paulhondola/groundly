@@ -10,6 +10,19 @@ from groundly_server.infra.mediation import build_mediator
 from groundly_server.infra.memory import SystemProcessMemory
 from groundly_server.infra.rag import HttpRag, ManagedWorker
 from groundly_server.infra.subject_db import SubjectDatabase
+from groundly_server.modules.grounding import GetTopics, GetTree, SubmitTree
+from groundly_server.modules.grounding.adapters import SqlMapStore
+from groundly_server.modules.grounding.application import (
+    GetTopicsHandler,
+    GetTreeHandler,
+    SubmitTreeHandler,
+)
+from groundly_server.modules.grounding.ports import (
+    Admissions,
+    CourseFiles,
+    MapStore,
+    PassageSearch,
+)
 from groundly_server.modules.indexing.application import (
     IndexRun,
     OnOutcome,
@@ -143,11 +156,15 @@ class CoreProvider(Provider):
     def subject_registry(self) -> SubjectRegistry:
         return FileRegistry(self._settings.home)
 
+    @provide
+    def map_store(self, database: SubjectDatabase) -> MapStore:
+        return SqlMapStore(database)
+
     material_files = provide(LocalMaterialFiles, provides=MaterialFiles)
 
     subject_catalog = provide(
         SubjectCatalog,
-        provides=AnyOf[MaterialCatalog, SourceCatalog, SubjectGate, CacheSubjects],
+        provides=AnyOf[MaterialCatalog, SourceCatalog, SubjectGate, CacheSubjects, CourseFiles],
     )
 
     # APP scope: its dependencies are file and HTTP adapters holding no live connection.
@@ -158,7 +175,7 @@ class CoreProvider(Provider):
     def job_store(self) -> JobStore:
         return SqlJobStore(self._settings.home / "jobs.db")
 
-    @provide(provides=AnyOf[JobRunner, ActiveJobs, JobActivity, SubjectJobs])
+    @provide(provides=AnyOf[JobRunner, ActiveJobs, JobActivity, SubjectJobs, Admissions])
     def job_runner(self, store: JobStore, executor: IndexExecutor) -> JobRunner:
         return JobRunner(store, executor)
 
@@ -166,7 +183,11 @@ class CoreProvider(Provider):
     def worker(self) -> ManagedWorker:
         return self._worker
 
-    @provide(provides=AnyOf[HttpRag, RagIndexer, RagSearcher, RagAdmin, ModelAdmin, CacheAdmin])
+    @provide(
+        provides=AnyOf[
+            HttpRag, RagIndexer, RagSearcher, PassageSearch, RagAdmin, ModelAdmin, CacheAdmin
+        ]
+    )
     def rag(self) -> HttpRag:
         return self._rag
 
@@ -188,6 +209,9 @@ def _register(m: Mediator) -> None:
     m.register(Search, SearchHandler)
     m.register(GetPage, GetPageHandler)
     m.register(GetHeadings, GetHeadingsHandler)
+    m.register(SubmitTree, SubmitTreeHandler)
+    m.register(GetTree, GetTreeHandler)
+    m.register(GetTopics, GetTopicsHandler)
     m.register(GetStatus, GetStatusHandler)
     m.register(ListModels, ListModelsHandler)
     m.register(InstallModels, InstallModelsHandler)

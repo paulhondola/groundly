@@ -285,3 +285,78 @@ class CacheClearBody(_Strict):
         if (self.subject is not None) == self.all_subjects:
             raise ValueError("pass either subject or all_subjects=True, never both")
         return self
+
+
+# Mirrors Core's evidence states and topic gate reasons; contracts never import Core.
+EvidenceState = Literal["current", "changed", "removed"]
+RejectionReason = Literal[
+    "empty_tree",
+    "too_large",
+    "invalid_text",
+    "too_deep",
+    "unknown_topic_id",
+    "duplicate_topic_id",
+    "sources_outdated",
+    "below_relevance_cutoff",
+]
+
+
+class TopicSource(_Strict):
+    """A stored passage behind a topic. `page` and `uri` follow it into the file's present
+    revision only while `state` is current."""
+
+    uri: str
+    source: str
+    relative_path: str
+    page: int | None
+    heading_path: str | None
+    text: str
+    state: EvidenceState
+    available: bool
+
+
+class TopicNode(_Strict):
+    id: int
+    title: str
+    summary: str
+    source_changed: bool
+    sources: list[TopicSource]
+    subtopics: list["TopicNode"]
+
+
+class SubjectTree(_Strict):
+    subject: str
+    topics: list[TopicNode]
+
+
+class TopicSummary(_Strict):
+    id: int
+    title: str
+    summary: str
+    source_count: int
+    source_changed: bool
+    subtopics: list["TopicSummary"]
+
+
+class NearestPassage(_Strict):
+    uri: str
+    page: int | None
+    heading_path: str | None
+
+
+class TreeRejection(_Strict):
+    """`path` holds the titles leading to the rejected topic."""
+
+    path: list[str]
+    reason: RejectionReason
+    detail: str
+    score: float | None
+    nearest: NearestPassage | None
+
+
+class TreeResult(_Strict):
+    """`topics` is the stored map, or None when the tree was rejected and nothing was stored."""
+
+    accepted: bool
+    rejections: list[TreeRejection]
+    topics: list[TopicSummary] | None

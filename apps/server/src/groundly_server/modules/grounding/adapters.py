@@ -166,7 +166,8 @@ def _read(conn: Connection) -> list[Topic]:
     sources: dict[int, list[Evidence]] = {}
     for row in rows:
         file = None if row.file_sha256 is None else FileState(row.file_sha256, row.available)
-        moved = row.confirmed_sha256 is not None and row.confirmed_sha256 == row.file_sha256
+        state = evidence_state(row.sha256, row.confirmed_sha256, file)
+        moved = state == "current" and row.confirmed_sha256 == row.file_sha256
         sources.setdefault(row.topic_id, []).append(
             Evidence(
                 row.source,
@@ -174,7 +175,7 @@ def _read(conn: Connection) -> list[Topic]:
                 row.confirmed_page if moved else row.page,
                 row.heading_path,
                 row.text,
-                evidence_state(row.sha256, row.confirmed_sha256, file),
+                state,
             )
         )
     children: dict[int | None, list] = {}
