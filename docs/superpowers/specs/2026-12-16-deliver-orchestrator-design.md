@@ -1,0 +1,142 @@
+# Deliver orchestrator
+
+Draft, 16 December 2026, awaiting Paul's approval. Development tooling only. Nothing here ships with Groundly.
+
+Once approved, this replaces the [Claude-native delivery design](2026-12-15-claude-native-delivery-design.md) and its plan. The T3 [delivery](2026-12-15-delivery-workflow-design.md) and [queue](2026-12-15-claude-delivery-queue-design.md) designs stay as history.
+
+## Why
+
+Grilling, the spec and the plan need Paul. After he approves a plan, he still carries the work between agents with prompts that hold almost no decisions: "proceed", "review the PR", "fix the issues found", "fix the failing CI".
+
+**Success:** Paul types `/deliver <plan>` and is next needed at a real question, or at a PR that is ready to merge.
+
+**It has failed if** he has to watch it, if it uses noticeably more of his Claude limits than working by hand, or if maintaining it becomes a project.
+
+## Scope
+
+**Goals**
+
+- Take one approved plan to a reviewed PR that is ready to merge, using a dedicated agent for each job.
+- Give every plan task its own new implementer.
+- Continue after a crash, a usage limit or a new session without repeating finished work.
+
+**Non-goals**
+
+- Writing specs or plans, merging, releasing, or changing the review policy.
+- Several plans in one go. The queue waits until single runs have proved themselves.
+- Parallel agents, worktrees, other providers, or a background service.
+
+## Approaches
+
+| Approach | Trade-off |
+| --- | --- |
+| **Claude Code session as orchestrator (Paul's pick)** | Can ask questions mid-run, adapt, and pass on what earlier agents learned. A model can skip a step, so a script must pass at each gate. |
+| Saved Claude Code workflow | Fixed order and a small session context. It can't ask anything mid-run, and a new session can't reuse the saved results of an old run. |
+| Node program calling `claude -p` | Most control, but questions, progress display and usage-limit waits become ours to build. |
+
+The earlier design kept one implementer for the whole plan. Paul chose one per task. A crash then loses one task at most, and no agent carries a very long context. The cost is that each implementer reads the plan and recent commits again.
+
+## How a run goes
+
+```text
+/deliver <plan>
+  start     script: branch, plan and checkout are fit to run
+  task 1..N implementer → script: task check
+  publish   orchestrator: push, draft PR
+  CI        script: wait for this commit's run
+              red → CI fixer → push → CI
+  review    ten reviewers → one report → script: record it
+              blockers → review fixer → push → CI → review
+  ready     script: recheck everything, take the PR out of draft
+  report    PR link, advice left over, questions asked, fix rounds used
+```
+
+**Starting.** Paul starts Claude Code in the main checkout, on the branch that holds the plan:
+
+```bash
+claude --model opus --advisor opus --permission-mode auto
+```
+
+Typing `/deliver <plan>` approves that plan as committed. It authorizes commits, ordinary pushes to that branch, one draft PR to `main`, and marking it ready. Claude can't start the skill by itself. `/deliver` with no plan shows where the current run stands and changes nothing.
+
+**Tasks.** The next task is the first `### Task N` with an unticked box. The orchestrator starts an implementer with the plan path, the task number and the notes from earlier tasks. The implementer reads `AGENTS.md`, the plan and recent commits, does that task only, ticks its boxes and commits. It can make several commits. It returns `done` or `blocked`, the checks it ran, and any note a later task needs. The task check must pass before the next task starts.
+
+**Publishing.** Once every task is done, the orchestrator pushes without force. It reuses the branch's open PR or opens a draft. Looking first means a repeated step can't open a second PR.
+
+**CI.** The script finds the `ci` workflow run for the exact commit and waits for it. Runs take 5 to 14 minutes, so it waits in the background. The run's own result decides, so there is no list of job names to maintain. If no run appears, it checks for a conflict with `main`, because GitHub doesn't run PR checks on a conflicted branch. A conflict or a missing run goes to Paul. If the CI fixer finds the failure has nothing to do with the change, such as a network error, the orchestrator reruns the failed jobs once for that commit without using a round.
+
+**Review.** The orchestrator follows `docs/agents/review/orchestrator.md`: all ten reviewers, one at a time, each in a fresh context. Advice is reported and not fixed. Blockers go to the review fixer, which checks each one against the code before changing anything. A blocker it disputes goes to Paul. Any new commit makes the old review stale, so all ten run again.
+
+**Ready.** The script marks the PR ready only if every check below passes at that moment. Paul merges.
+
+## The agents
+
+| Agent | Job | Model |
+| --- | --- | --- |
+| Orchestrator (Paul's session) | Starts agents, runs the script, asks Paul, writes the PR text and the review report. Never edits code and doesn't read full diffs. | Opus |
+| `implementer` (new) | One plan task | Sonnet with Opus Advisor |
+| `ci-fixer` (new) | One failing CI run, starting from its logs | Sonnet with Opus Advisor |
+| `review-fixer` (new) | The confirmed blockers from one review | Sonnet with Opus Advisor |
+| Ten existing reviewers | Unchanged and read-only | The session's model, Opus |
+
+The three new agents can edit and run commands but can't start other agents, push, merge, or change what the plan asks for. Only the first of those is enforced by their tool list. The rest are instructions, and the checks catch plan changes. They use test-driven development for behavior and the project's own rules. The `implementer` uses Impeccable for web work.
+
+The `--advisor` flag applies to one session and changes no settings, so the isolated profile in the earlier design isn't needed. Subagents inherit the advisor, which is why the CI fixer has it too. The earlier design wanted plain Sonnet there.
+
+## The script
+
+One small Node command with no dependencies, trimmed from `tooling/factory/native/`. It owns the run record and is the only thing that writes it. The record lives in `.git/groundly-delivery/`, so it's never committed.
+
+| Command | Passes only if |
+| --- | --- |
+| `start <plan>` | The branch isn't `main`, contains the current `origin/main`, and has a clean tree. The plan is committed, every box sits under a numbered task, every task has boxes, and at least one is unticked. The delivery files match `origin/main`. Records the approved plan, the base and the starting commit. For a run already on record, it resumes instead (see below). |
+| `status` | Always. Shows the plan, next step, rounds used, notes and PR. |
+| `task <n>` | Same branch, clean tree, and new ordinary commits on top of the recorded one. Every box in task `n` is ticked, no other box changed, and the plan text is otherwise as approved. The delivery files are untouched. Saves the implementer's note. |
+| `round ci` or `round review` | A fix round is left. Uses it up. |
+| `ci` | The run for the current commit succeeded. Otherwise it reports failed, missing or conflicted. |
+| `review` | The report covers the current commit and merge base, and includes all ten roles. Blockers are recorded and prevent `ready`. |
+| `ready` | CI and the review both passed for the commit now on GitHub, the PR targets `main` without conflicts, the merge base hasn't changed, and the tree is clean. |
+
+**Delivery files** are the ones that control a run: `.claude/agents/`, `.claude/skills/`, `.claude/hooks/`, `.claude/settings.json`, `.agents/`, `.codex/`, `docs/agents/review/` and `tooling/factory/`. A plan that changes them can't use `/deliver`, because a run must not rewrite its own rules. That includes the PR that builds this. `AGENTS.md`, `CLAUDE.md` and `.claude/rules/` can change only if the approved plan names the file, since phase plans do update the rules.
+
+After fixes, the commit recorded for the run moves forward with the same rules as `task`, except that no box may change.
+
+## When something goes wrong
+
+- **A task check fails or an implementer stops early.** Send the reason to the same implementer once. If that fails, start a new one, told to inspect what was left. Then ask Paul.
+- **An agent is blocked, or the plan needs a decision from Paul.** Ask him, save the answer as a note and continue. If the answer changes the plan, he edits and commits it, then types `/deliver <plan>` again.
+- **Rounds run out.** Ask Paul, showing what still fails. Each yes adds one round.
+- **Crash, closed session or compacted context.** Type `/deliver <plan>` again. The script works out the next step from its record, the commits and GitHub. Finished tasks aren't repeated and rounds aren't reset. Resuming skips the checks that only make sense at the start:
+  - If there are new commits, run the task check first. If it passes, the task was finished and only the record was behind. If not, a new implementer picks up the same task.
+  - If the tree has uncommitted changes, the next agent is told to inspect them before doing anything else.
+  - If `main` has moved, carry on. Only a conflict matters, and the CI and ready checks catch that.
+- **The plan's text changed since it was approved.** Show the difference and ask before continuing, because an agent may have made the change.
+- **Whatever an agent leaves behind stays.** Never reset, stash, rebase or force-push.
+- **Usage limit.** An open session waits and continues by itself if the limit resets within 24 hours, up to three times in a row. For a weekly limit further out, type `/deliver <plan>` again after the reset. Limits don't use up fix rounds. Never turn on paid usage.
+
+**Fix rounds: three for CI, two for review.** The earlier design had two of each. PR 60 only went green on the third push after its first CI failure. One of those pushes was mainly a review fix, so this is a small margin rather than a measured need.
+
+## What the checks can't do
+
+- They catch forgotten steps and stale evidence, not a dishonest report. The orchestrator writes the review report itself.
+- Agents use Paul's GitHub login, and `main` has no required checks. "Never merge" is an instruction, not a lock. Paul can change that in GitHub's branch settings.
+- Nothing stops a second session or another tool from editing the checkout. The script notices foreign commits and uncommitted changes at the next check.
+
+## What changes in the repository
+
+- **Add** the `/deliver` skill, the three agent definitions, and a one-page README covering start, resume and stop.
+- **Trim** `tooling/factory/native/` to the commands above, with its tests. The profile and route evidence, the ownership lock and the fixed CI job list go.
+- **Remove** the T3 workflow, its tests and its README, plus the `delivery-status` skill and its line in `CLAUDE.md`. They stay in the history of `agents/software-factory`. The earlier design kept T3 for comparison, but two delivery systems are more to maintain than the comparison is worth.
+
+## Acceptance
+
+1. **Script tests** in temporary repositories with a fake `gh`, run by hand with `node --test` like the current ones. Each command's refusals above have a test. Others cover a task with several commits, resuming after a crash before and after a commit, an edited plan, and rounds surviving a restart.
+2. **Rehearsal** with a throwaway three-task plan in a scratch repository, stopping before publication. Confirm which models ran, that an implementer really consulted the advisor, and that the run resumes after the session is closed during task 2.
+3. **First real run** on a small approved Groundly plan, through to a ready PR that Paul merges. Record his interventions, permission prompts, the questions asked, fix rounds and usage. If the orchestrator stops early without a question, try Claude Code's `/goal` before adding code.
+4. **Then Phase 5b**, if the first run needed Paul only for real questions.
+
+Waiting out a real usage limit stays unproven until one happens during a run.
+
+## Left to the builder
+
+Agent and skill wording, the review report's format, the number of script files, and time limits.
