@@ -1,5 +1,7 @@
 # Groundly PR review suite
 
+> Moved on 16 December 2026. The procedure and protocol are now in `.claude/skills/review/`, and each role's brief is its file in `.claude/agents/`. `.agents/skills/` links to the skill, and `.codex/agents/` points to the briefs.
+
 ## Decision and scope
 
 Paul wants one review request at the end of a PR. Run all ten perspectives against the same revision and return one report with merge blockers and advisory improvements separated. This is a developer workflow for Claude Code and Codex. It changes no Groundly runtime behavior.

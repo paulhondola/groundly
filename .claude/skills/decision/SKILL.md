@@ -1,22 +1,14 @@
 ---
 name: decision
-description: Record or change a Groundly architecture decision consistently across all docs. Use when the user decides, changes, or reverses a tech choice, scope item, or invariant — e.g. "we're switching to Qdrant" or "drop the JupyterLab stretch goal".
+description: Record or change a Groundly architecture decision in every place that states it. Use when Paul decides, changes or reverses a technology, scope or invariant, or wants to change a pinned dependency.
 ---
 
-# Record an architecture decision
+# Record a decision
 
-The docs are decision-complete: every choice is stated once as a decision with its decisive reason, never as a menu. Keep it that way.
+The [v2 architecture spec](../../../docs/superpowers/specs/2026-12-09-v2-architecture-design.md) is the decision register. `docs/v1/` is history, so leave it as it is.
 
-## Steps
-
-1. **Locate every statement of the affected decision.** Grep `docs/` for the topic. The usual homes: `groundly-spec.md` §4 (component table) and §7 (resolved decisions), plus exactly one satellite doc that owns the detail (`tech-stack/tech-stack.md`, `architecture/*.md`, or `infrastructure/*.md`). Check `.claude/rules/` too — invariants live there in condensed form.
-
-2. **Capture the why.** A decision entry needs: the choice, the decisive reason, and consequences (cost, privacy, migration path). If the user gave no reason, ask for one — "changed our minds" is not auditable in a thesis.
-
-3. **Update all statements in one pass.** Spec table row, spec §7 entry, the owning satellite doc, and any rule file. The old choice becomes the documented alternative/migration path if it remains viable; delete it otherwise.
-
-4. **Check for cascade effects.** Does the change alter the cost model (`infrastructure/cost-model.md`), the distribution story (`infrastructure/distribution.md`), the threat model (`infrastructure/security.md`), the interchange format (`architecture/data-model.md` — a manifest/pin change breaks import compatibility), or an acceptance criterion? Update those too or explicitly note why they're unaffected.
-
-5. **Update project memory** (`groundly-architecture-decisions` memory file) so future sessions treat the new decision as settled.
-
-6. **Report** the changed files and the one-line form of the new decision.
+1. **Get the reason.** An entry needs the choice, the deciding reason, what it costs and the alternative it beat. If Paul gave no reason, ask: the architecture is a thesis result and has to be defended.
+2. **Find every statement of the old decision.** Search the architecture spec, `.claude/rules/`, `AGENTS.md`, `docs/v2/parity.md`, `docs/v2/architecture-map.md`, and the specs of phases that aren't built yet. Specs of finished phases record what was true then, so leave them.
+3. **Check what follows from it.** Consider privacy, the grounding and gate guarantees, import and export compatibility, packaging, and the acceptance criteria of unbuilt phases. A changed model or engine pin also means re-indexing.
+4. **Update them all in one commit.** State the new decision as current fact. Put the old one only where the register keeps its alternatives.
+5. **Report** the decision in one line, the files changed, and any code that no longer matches it. Changing that code is separate work.

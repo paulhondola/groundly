@@ -48,8 +48,12 @@ uv run --locked --all-packages ruff check src apps packages services tests
 
 - Develop on phase branches and merge main phases directly into `main`. Commit finished, tested work.
 - A decision change updates the v2 architecture spec in the same commit.
-- At PR completion run the [project review skill](.agents/skills/review/SKILL.md) once (Codex `$review`, Claude Code `/review`). Dispatch all ten independent reviewers. If a built-in command takes precedence, ask the host to follow `docs/agents/review/orchestrator.md` and dispatch all ten. Skip per-task reviews.
+- At PR completion run the [project review skill](.claude/skills/review/SKILL.md) once (Codex `$review`, Claude Code `/review`). Dispatch all ten independent reviewers. If a built-in command takes precedence, ask the host to follow `.claude/skills/review/SKILL.md` and dispatch all ten. Skip per-task reviews.
 - Never commit `docs/refactoring-draft.md`, `bench/results/`, `bench/reference/` or course material.
+
+## Skills and agents
+
+`.claude/` is the only place to edit them. `.agents/skills/` links to the skills Codex also uses, and `.codex/agents/` only points to the reviewers in `.claude/agents/`.
 
 ## Issue tracker
 

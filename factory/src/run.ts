@@ -66,7 +66,7 @@ export interface Status {
 // Files that control a run. A run must not rewrite its own rules.
 const DELIVERY_FILES = [
   ".claude/agents", ".claude/skills", ".claude/hooks", ".claude/settings.json",
-  ".agents", ".codex", "docs/agents/review", "factory",
+  ".agents", ".codex", "factory",
 ];
 const RULE_FILES = ["AGENTS.md", "CLAUDE.md", ".claude/rules"];
 

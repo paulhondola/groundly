@@ -97,8 +97,9 @@ export function review(root: string, report: Review) {
   requireCondition(Array.isArray(report?.coverage) && Array.isArray(report?.findings), "Not a review report");
   requireCondition(report.head === run.head, "The review is stale: it covers another commit");
   requireCondition(report.mergeBase === mergeBase(root), "The review used another merge base");
-  for (const file of readdirSync(join(root, "docs/agents/review/roles"))) {
+  for (const file of readdirSync(join(root, ".claude/agents"))) {
     const role = file.replace(/\.md$/, "");
+    if (!role.endsWith("-reviewer")) continue;
     requireCondition(report.coverage.some((result) => result?.role === role && result.head === run.head &&
       ["reviewed", "no applicable change"].includes(result.status) && isText(result.evidence)),
     `The review is missing a complete result from ${role}`);

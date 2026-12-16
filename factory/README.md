@@ -23,7 +23,7 @@ claude --model opus --advisor opus --permission-mode auto
 
 Type `/deliver docs/superpowers/plans/<plan>.md`. That approves the plan as committed.
 
-The branch must contain the current `origin/main` and have no uncommitted changes. The plan needs numbered `### Task N` headings, each with its own checkboxes. It can't change the files that control a run: `.claude/agents`, `.claude/skills`, `.claude/hooks`, `.claude/settings.json`, `.agents`, `.codex`, `docs/agents/review` and `factory`. Changes to `AGENTS.md`, `CLAUDE.md` or `.claude/rules/` must be named in the plan by path.
+The branch must contain the current `origin/main` and have no uncommitted changes. The plan needs numbered `### Task N` headings, each with its own checkboxes. It can't change the files that control a run: `.claude/agents`, `.claude/skills`, `.claude/hooks`, `.claude/settings.json`, `.agents`, `.codex` and `factory`. Changes to `AGENTS.md`, `CLAUDE.md` or `.claude/rules/` must be named in the plan by path.
 
 Keep the session open, and don't edit the checkout during a run.
 

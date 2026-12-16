@@ -65,7 +65,7 @@ Typing `/deliver <plan>` approves that plan as committed. It authorizes commits,
 
 **CI.** The script finds the `ci` workflow run for the exact commit and waits for it. Runs take 5 to 14 minutes, so it waits in the background. The run's own result decides, so there is no list of job names to maintain. If no run appears, it checks for a conflict with `main`, because GitHub doesn't run PR checks on a conflicted branch. A conflict or a missing run goes to Paul. If the CI fixer finds the failure has nothing to do with the change, such as a network error, the orchestrator reruns the failed jobs once for that commit without using a round.
 
-**Review.** The orchestrator follows `docs/agents/review/orchestrator.md`: all ten reviewers, one at a time, each in a fresh context. Advice is reported and not fixed. Blockers go to the review fixer, which checks each one against the code before changing anything. A blocker it disputes goes to Paul. Any new commit makes the old review stale, so all ten run again.
+**Review.** The orchestrator follows `.claude/skills/review/SKILL.md`: all ten reviewers, one at a time, each in a fresh context. Advice is reported and not fixed. Blockers go to the review fixer, which checks each one against the code before changing anything. A blocker it disputes goes to Paul. Any new commit makes the old review stale, so all ten run again.
 
 **Ready.** The script marks the PR ready only if every check below passes at that moment. Paul merges.
 
@@ -99,7 +99,7 @@ One small TypeScript command in `factory/`, a standalone project that Node 26 ru
 | `review` | The report covers the current commit and merge base, and includes all ten roles. Blockers are recorded and prevent `ready`, unless Paul waived them, with their reason recorded. |
 | `ready` | CI and the review both passed for the commit now on GitHub, the PR targets `main` without conflicts, the merge base hasn't changed, and the tree is clean. |
 
-**Delivery files** are the ones that control a run: `.claude/agents/`, `.claude/skills/`, `.claude/hooks/`, `.claude/settings.json`, `.agents/`, `.codex/`, `docs/agents/review/` and `factory/`. A plan that changes them can't use `/deliver`, because a run must not rewrite its own rules. That includes the PR that builds this. `AGENTS.md`, `CLAUDE.md` and `.claude/rules/` can change only if the approved plan names the file, since phase plans do update the rules.
+**Delivery files** are the ones that control a run: `.claude/agents/`, `.claude/skills/`, `.claude/hooks/`, `.claude/settings.json`, `.agents/`, `.codex/`, and `factory/`. A plan that changes them can't use `/deliver`, because a run must not rewrite its own rules. That includes the PR that builds this. `AGENTS.md`, `CLAUDE.md` and `.claude/rules/` can change only if the approved plan names the file, since phase plans do update the rules.
 
 ## When something goes wrong
 

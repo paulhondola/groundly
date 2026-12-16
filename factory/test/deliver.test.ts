@@ -70,7 +70,8 @@ function fixture(t: TestContext, plan = PLAN) {
     ".claude/agents/a.md": "agent\n",
     ".claude/rules/architecture.md": "rules\n",
     "factory/tool.ts": "tool\n",
-    ...Object.fromEntries(ROLES.map((role) => [`docs/agents/review/roles/${role}.md`, "role\n"])),
+    ...Object.fromEntries(ROLES.map((role) => [`.claude/agents/${role}.md`, "role\n"])),
+    ".claude/agents/implementer.md": "not a reviewer\n",
   });
   git("push", "-u", "origin", "main");
   git("switch", "-c", "feature");

@@ -25,7 +25,7 @@ Run the script from the repository root as `node factory/src/cli.ts <command>`, 
 | `publish` | Run `git push origin HEAD`. If `pr` is null, create it with `gh pr create --draft --base main`: what changed, links to the plan and its spec, the checks the agents ran, and the usual attribution line. |
 | `ci` | Run `deliver ci` in the background and wait for it to finish. It can take 45 minutes. On `missing`, `conflicted` or `pending`, ask Paul. |
 | `fix-ci` | Start a `ci-fixer` with the run ID and ask only for the cause. If the change caused it, run `deliver round ci`, then tell the same agent to fix it. If not and `attempt` is 1, run `gh run rerun <id> --failed`, then `deliver ci` until it reports attempt 2. If not and `attempt` is 2 or more, ask Paul. |
-| `review` | Follow `docs/agents/review/orchestrator.md` for this PR, one reviewer at a time. Write the report described below to a file in your scratchpad and run `deliver review <file>`. If a role is still incomplete after one retry, ask Paul. |
+| `review` | Follow `.claude/skills/review/SKILL.md` for this PR, one reviewer at a time. Write the report described below to a file in your scratchpad and run `deliver review <file>`. If a role is still incomplete after one retry, ask Paul. |
 | `fix-review` | Start a `review-fixer` with the blockers and ask it to check them first. Take any it disputes to Paul, with the evidence from both sides. If Paul waives one, add the reason given as `waived` and record the report again. If confirmed blockers remain, run `deliver round review`, then tell the same agent to fix them. |
 | `ready` | Run `deliver ready`. If it refuses, run `deliver status`. If that still says `ready`, ask Paul. |
 | `ask` | Ask Paul, giving `reason`. |
