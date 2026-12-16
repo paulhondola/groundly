@@ -1,5 +1,7 @@
 # Claude-native Groundly delivery
 
+> Superseded on 16 December 2026 by the [deliver orchestrator design](2026-12-16-deliver-orchestrator-design.md).
+
 Paul approved this design on 15 December 2026. It replaces the T3 engine in the [delivery design](2026-12-15-delivery-workflow-design.md) and [queue amendment](2026-12-15-claude-delivery-queue-design.md). Their delivery safeguards and queue behavior carry forward as specified below. The old implementation plan stays historical. See the [Claude-native implementation plan](../plans/2026-12-15-claude-native-delivery.md).
 
 ## Outcome and approaches

@@ -1,8 +1,8 @@
 # Deliver orchestrator
 
-Draft, 16 December 2026, awaiting Paul's approval. Development tooling only. Nothing here ships with Groundly.
+Approved by Paul on 16 December 2026. Development tooling only. Nothing here ships with Groundly.
 
-Once approved, this replaces the [Claude-native delivery design](2026-12-15-claude-native-delivery-design.md) and its plan. The T3 [delivery](2026-12-15-delivery-workflow-design.md) and [queue](2026-12-15-claude-delivery-queue-design.md) designs stay as history.
+This replaces the [Claude-native delivery design](2026-12-15-claude-native-delivery-design.md) and its plan. The T3 [delivery](2026-12-15-delivery-workflow-design.md) and [queue](2026-12-15-claude-delivery-queue-design.md) designs stay as history.
 
 ## Why
 
@@ -91,26 +91,28 @@ One small Node command with no dependencies, trimmed from `tooling/factory/nativ
 | --- | --- |
 | `start <plan>` | The branch isn't `main`, contains the current `origin/main`, and has a clean tree. The plan is committed, every box sits under a numbered task, every task has boxes, and at least one is unticked. The delivery files match `origin/main`. Records the approved plan, the base and the starting commit. For a run already on record, it resumes instead (see below). |
 | `status` | Always. Shows the plan, next step, rounds used, notes and PR. |
-| `task <n>` | Same branch, clean tree, and new ordinary commits on top of the recorded one. Every box in task `n` is ticked, no other box changed, and the plan text is otherwise as approved. The delivery files are untouched. Saves the implementer's note. |
-| `round ci` or `round review` | A fix round is left. Uses it up. |
+| `task <n>` | Same branch, clean tree, and new ordinary commits on top of the recorded one. Every box in task `n` is ticked, no other box changed, and the plan text is otherwise as approved. The delivery files are untouched. |
+| `fix` | The same rules as `task` for the commits of a CI or review fix, except that no box may change. |
+| `note <text>` | Always. Saves a note for later agents: an implementer's, or Paul's answer to a question. |
+| `round ci` or `round review` | A fix round is left. Uses it up, but only once per commit, so a resumed run isn't charged twice. `--extra` adds the round Paul just agreed to. |
 | `ci` | The run for the current commit succeeded. Otherwise it reports failed, missing or conflicted. |
-| `review` | The report covers the current commit and merge base, and includes all ten roles. Blockers are recorded and prevent `ready`. |
+| `review` | The report covers the current commit and merge base, and includes all ten roles. Blockers are recorded and prevent `ready`, unless Paul waived them, with his reason recorded. |
 | `ready` | CI and the review both passed for the commit now on GitHub, the PR targets `main` without conflicts, the merge base hasn't changed, and the tree is clean. |
 
 **Delivery files** are the ones that control a run: `.claude/agents/`, `.claude/skills/`, `.claude/hooks/`, `.claude/settings.json`, `.agents/`, `.codex/`, `docs/agents/review/` and `tooling/factory/`. A plan that changes them can't use `/deliver`, because a run must not rewrite its own rules. That includes the PR that builds this. `AGENTS.md`, `CLAUDE.md` and `.claude/rules/` can change only if the approved plan names the file, since phase plans do update the rules.
-
-After fixes, the commit recorded for the run moves forward with the same rules as `task`, except that no box may change.
 
 ## When something goes wrong
 
 - **A task check fails or an implementer stops early.** Send the reason to the same implementer once. If that fails, start a new one, told to inspect what was left. Then ask Paul.
 - **An agent is blocked, or the plan needs a decision from Paul.** Ask him, save the answer as a note and continue. If the answer changes the plan, he edits and commits it, then types `/deliver <plan>` again.
+- **Paul merged `main` into the branch**, for example to resolve a conflict. Ask before continuing, then record his yes the same way. Review and CI run again on the new commit.
+- **The PR was closed or merged during the run.** Stop and ask. Never open a second one.
 - **Rounds run out.** Ask Paul, showing what still fails. Each yes adds one round.
 - **Crash, closed session or compacted context.** Type `/deliver <plan>` again. The script works out the next step from its record, the commits and GitHub. Finished tasks aren't repeated and rounds aren't reset. Resuming skips the checks that only make sense at the start:
   - If there are new commits, run the task check first. If it passes, the task was finished and only the record was behind. If not, a new implementer picks up the same task.
   - If the tree has uncommitted changes, the next agent is told to inspect them before doing anything else.
   - If `main` has moved, carry on. Only a conflict matters, and the CI and ready checks catch that.
-- **The plan's text changed since it was approved.** Show the difference and ask before continuing, because an agent may have made the change.
+- **The plan's text changed since it was approved.** Show the difference and ask before continuing, because an agent may have made the change. `start <plan> --accept` records his yes.
 - **Whatever an agent leaves behind stays.** Never reset, stash, rebase or force-push.
 - **Usage limit.** An open session waits and continues by itself if the limit resets within 24 hours, up to three times in a row. For a weekly limit further out, type `/deliver <plan>` again after the reset. Limits don't use up fix rounds. Never turn on paid usage.
 

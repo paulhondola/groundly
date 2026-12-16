@@ -1,5 +1,7 @@
 # Claude-only delivery queue
 
+> Superseded on 16 December 2026 by the [deliver orchestrator design](2026-12-16-deliver-orchestrator-design.md).
+
 Approved 15 December 2026. This amendment covers the [T3 delivery design](2026-12-15-delivery-workflow-design.md) and its [implementation plan](../plans/2026-12-15-t3-delivery-workflow.md). This amendment takes precedence for Claude-only and queued delivery.
 
 ## Decisions

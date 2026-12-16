@@ -1,5 +1,7 @@
 # Claude-native Groundly Delivery Implementation Plan
 
+> Superseded on 16 December 2026 by the [deliver orchestrator design](../specs/2026-12-16-deliver-orchestrator-design.md). Do not execute.
+
 > **For agentic workers:** Use superpowers:executing-plans inline. Work sequentially and use the Groundly review suite at PR completion. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Take an explicitly approved Groundly plan through implementation, draft publication, CI and review in Claude Code.

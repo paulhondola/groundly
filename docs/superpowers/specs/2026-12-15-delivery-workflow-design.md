@@ -1,5 +1,7 @@
 # Delivery workflow
 
+> Superseded on 16 December 2026 by the [deliver orchestrator design](2026-12-16-deliver-orchestrator-design.md).
+
 Approved 15 December 2026. This [implementation plan](../plans/2026-12-15-t3-delivery-workflow.md) supersedes the delivery portion of the [software factory design](2026-12-15-groundly-software-factory-design.md) and its four plans. Keep the earlier documents for historical context.
 
 ## Why

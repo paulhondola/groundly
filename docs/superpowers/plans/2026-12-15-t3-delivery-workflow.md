@@ -1,5 +1,7 @@
 # Groundly T3 delivery workflow implementation plan
 
+> Superseded on 16 December 2026 by the [deliver orchestrator design](../specs/2026-12-16-deliver-orchestrator-design.md). Do not execute.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Take a sequential queue of independently approved, committed plans through implementation, draft publication, CI, review and fixes to a ready PR for Paul to merge.
