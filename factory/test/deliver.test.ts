@@ -64,6 +64,7 @@ function fixture(t: TestContext, plan = PLAN) {
   git("config", "user.email", "test@example.invalid");
   git("config", "commit.gpgsign", "false");
   git("config", "core.hooksPath", join(base, "no-hooks"));
+  git("config", "core.excludesFile", "/dev/null");
   git("remote", "add", "origin", join(base, "origin.git"));
   commit("Base", {
     "AGENTS.md": "agents\n",
@@ -191,14 +192,32 @@ test("start refuses unfit input", async (t) => {
   await refuses("delivery file", /delivery file/i, (f) => f.commit("Agent", { ".claude/agents/a.md": "x\n" }));
 });
 
-test("rule files may change only when the plan names them", (t) => {
-  const rules = ".claude/rules/architecture.md";
-  const one = fixture(t);
-  one.commit("Rule", { [rules]: "changed\n" });
-  assert.throws(() => start(one.root, PLAN_PATH), /rule file/i);
-  const two = fixture(t, PLAN.replace("# Plan\n", `# Plan\n\nUpdates \`${rules}\`.\n`));
-  two.commit("Rule", { [rules]: "changed\n" });
-  assert.ok(start(two.root, PLAN_PATH));
+test("rule files may change only when the plan declares them", async (t) => {
+  const declared = (line: string) => PLAN.replace("# Plan\n", `# Plan\n\n${line}\n`);
+  for (const path of [".claude/rules/architecture.md", ".github/workflows/ci.yml"]) {
+    const starts = (t: TestContext, plan: string) => {
+      const f = fixture(t, plan);
+      f.commit("Rule", { [path]: "changed\n" });
+      return () => start(f.root, PLAN_PATH);
+    };
+    await t.test(path, (t) => {
+      assert.throws(starts(t, PLAN), /rule file/i);
+      assert.throws(starts(t, declared(`Read \`${path}\` first.`)), /rule file/i);
+      assert.throws(starts(t, declared(`**Rule files changed:** \`${path}.bak\``)), /rule file/i);
+      assert.throws(starts(t, `${PLAN}\n**Rule files changed:** \`${path}\`\n`), /rule file/i);
+      assert.ok(starts(t, declared(`**Rule files changed:** \`AGENTS.md\`, \`${path}\``))());
+    });
+  }
+});
+
+test("start refuses changes to anything that controls a run", async (t) => {
+  for (const path of [".claude/settings.local.json", ".claude/commands/a.md", ".mcp.json", ".agents/skills/a/SKILL.md"]) {
+    await t.test(path, (t) => {
+      const f = fixture(t);
+      f.commit("Control", { [path]: "x\n" });
+      assert.throws(() => start(f.root, PLAN_PATH), /delivery file/i);
+    });
+  }
 });
 
 test("start resumes the same run", (t) => {

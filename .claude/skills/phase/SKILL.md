@@ -47,11 +47,11 @@ Use the `superpowers:writing-plans` skill, with these differences because `/deli
 - Each `### Task N: Title` goes to a new agent that sees only the plan, the spec, the commits and short notes. State everything it needs.
 - Every checkbox belongs to a numbered task, and an agent can finish it without Paul. Put Paul's decisions and inputs before the first task. If one has to come later, write it as a gate that stops the task.
 - Publishing, CI, the review and the merge belong to `/deliver`, so they aren't tasks.
-- Changes to `AGENTS.md`, `CLAUDE.md` or `.claude/rules/` are named by full path, including any already made with the spec. Changes to the files that control a run, listed in `factory/README.md`, can't be part of a plan.
+- If the branch changes `AGENTS.md`, `CLAUDE.md`, `.claude/rules/` or `.github/`, the plan's header has one line listing each file, including those already changed with the spec: ``**Rule files changed:** `<path>`, `<path>` ``. Changes to the files that control a run, listed in `factory/README.md`, can't be part of a plan.
 - In the plan's header, replace the line about sub-skills with: "Run with `/deliver`." Skip the choice of execution method.
 
 Then check the plan against the checkout. Every path, name, signature and command it mentions exists or is created by an earlier task, and every acceptance criterion in the spec has a task that proves it. Run `node factory/src/cli.ts plan <plan>` and fix what it refuses.
 
 ## 6. Hand over
 
-Commit the plan. Check that the branch contains the current `origin/main` and has nothing uncommitted. Give Paul the link to the plan, its task list, what you corrected in step 5 and the remaining risks. End with the exact `/deliver <plan>` line, and ask Paul to type it in a new session. Typing it approves the plan. Pushing and starting the run are up to Paul.
+Commit the plan. Check that the branch contains the current `origin/main` and has nothing uncommitted. Give Paul the link to the plan, its task list, the rule files it declares, what you corrected in step 5 and the remaining risks. End with the exact `/deliver <plan>` line, and ask Paul to type it in a new session. Typing it approves the plan. Pushing and starting the run are up to Paul.

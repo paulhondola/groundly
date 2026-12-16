@@ -64,11 +64,8 @@ export interface Status {
 }
 
 // Files that control a run. A run must not rewrite its own rules.
-const DELIVERY_FILES = [
-  ".claude/agents", ".claude/skills", ".claude/hooks", ".claude/settings.json",
-  ".agents", ".codex", "factory",
-];
-const RULE_FILES = ["AGENTS.md", "CLAUDE.md", ".claude/rules"];
+const DELIVERY_FILES = [".claude", ":(exclude).claude/rules", ".mcp.json", ".agents", ".codex", "factory"];
+const RULE_FILES = ["AGENTS.md", "CLAUDE.md", ".claude/rules", ".github"];
 
 const recordPath = (root: string) =>
   join(git(root, "rev-parse", "--absolute-git-dir"), "groundly-delivery", "run.json");
@@ -93,14 +90,23 @@ export function save(root: string, run: Run): Run {
 const planAt = (root: string, revision: string, path: string) => parsePlan(git(root, "show", `${revision}:${path}`));
 export const approvedPlan = (root: string, run: Run) => parsePlan(git(root, "cat-file", "blob", run.planBlob));
 
+// The paths on the plan header's "**Rule files changed:**" line. Mentioning a
+// rule file anywhere else doesn't permit changing it.
+function declaredRuleFiles(planBody: string): string[] {
+  const [header = ""] = planBody.split(/^### Task /m);
+  const line = header.match(/^\*\*Rule files changed:\*\*(.*)$/m)?.[1] ?? "";
+  return [...line.matchAll(/`([^`]+)`/g)].map(([, path = ""]) => path);
+}
+
 export function checkFiles(root: string, base: string, planBody: string): void {
   const changed = (paths: string[]) =>
     git(root, "diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--", ...paths)
       .split("\0").filter(Boolean);
   const [delivery] = changed(DELIVERY_FILES);
   requireCondition(!delivery, `The branch changes a delivery file: ${delivery}`);
-  const rule = changed(RULE_FILES).find((path) => !planBody.includes(path));
-  requireCondition(!rule, `The branch changes a rule file the plan doesn't name: ${rule}`);
+  const declared = declaredRuleFiles(planBody);
+  const rule = changed(RULE_FILES).find((path) => !declared.includes(path));
+  requireCondition(!rule, `The branch changes a rule file the plan doesn't declare: ${rule}`);
 }
 
 function checkPlan({ tasks, stray }: Plan): void {

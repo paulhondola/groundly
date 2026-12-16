@@ -99,7 +99,7 @@ One small TypeScript command in `factory/`, a standalone project that Node 26 ru
 | `review` | The report covers the current commit and merge base, and includes all ten roles. Blockers are recorded and prevent `ready`, unless Paul waived them, with their reason recorded. |
 | `ready` | CI and the review both passed for the commit now on GitHub, the PR targets `main` without conflicts, the merge base hasn't changed, and the tree is clean. |
 
-**Delivery files** are the ones that control a run: `.claude/agents/`, `.claude/skills/`, `.claude/hooks/`, `.claude/settings.json`, `.agents/`, `.codex/`, and `factory/`. A plan that changes them can't use `/deliver`, because a run must not rewrite its own rules. That includes the PR that builds this. `AGENTS.md`, `CLAUDE.md` and `.claude/rules/` can change only if the approved plan names the file, since phase plans do update the rules.
+**Delivery files** are the ones that control a run: `.claude/` except its rules, `.mcp.json`, `.agents/`, `.codex/` and `factory/`. A plan that changes them can't use `/deliver`, because a run must not rewrite its own rules. That includes the PR that builds this. `AGENTS.md`, `CLAUDE.md`, `.claude/rules/` and `.github/` can change only if the approved plan's header lists the file on its "Rule files changed" line. Phase plans do update the rules, and CI is one of the checks a run has to pass.
 
 ## When something goes wrong
 
