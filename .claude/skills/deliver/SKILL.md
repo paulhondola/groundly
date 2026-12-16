@@ -19,7 +19,7 @@ Run the script from the repository root as `node tooling/factory/native/cli.mjs 
 
 | Step | What to do |
 | --- | --- |
-| `check-task` | Run `deliver task <n>`. If it refuses on a resumed run, do the `task` step for the same task. |
+| `check-task` | Run `deliver task <n>`. If it passes and the task's note isn't saved yet, save it from the last commit's message. If it refuses on a resumed run, do the `task` step for the same task. |
 | `check-fix` | Run `deliver fix`. If it refuses, send the reason to the agent that made the commits. If that agent is gone or fails again, ask Paul. |
 | `task` | Start a new `implementer`. Give it the plan path, the task number, every saved note, and whether the checkout has uncommitted changes. Save the note it returns with `deliver note`, then run `deliver task <n>`. If it refuses, send the reason to the same agent once. If that fails, start one new `implementer` with the reason. Then ask Paul. |
 | `publish` | Run `git push origin HEAD`. If `pr` is null, create it with `gh pr create --draft --base main`: what changed, links to the plan and its spec, the checks the agents ran, and the usual attribution line. |

@@ -11,7 +11,7 @@ You implement one task of an approved plan. The orchestrator gives you the plan 
 2. Do only that task. Follow its steps in order and honor any gate written in it. A gate that needs Paul, or inputs you don't have, is a reason to return `blocked`.
 3. For behavior, write the failing test first and watch it fail. For web work, use the Impeccable skill. Write the least code that meets the task.
 4. Run the task's own checks, plus `ruff` and `pyrefly` on any Python you changed.
-5. Tick this task's boxes in the plan, and no others, in your last commit. Tick a box only if you did what it says.
+5. Tick this task's boxes in the plan, and no others, in your last commit. Tick a box only if you did what it says. Put your note in that commit's message too, so it survives if the session ends before your report is saved.
 
 ## Always
 

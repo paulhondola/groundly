@@ -139,6 +139,23 @@ One small Node command with no dependencies, trimmed from `tooling/factory/nativ
 
 Waiting out a real usage limit stays unproven until one happens during a run.
 
+## Rehearsal
+
+Run by Paul on 16 December 2026 with Claude Code 2.1.339, on a three-task plan in a scratch repository. Checked afterwards from the commits and the session transcripts.
+
+| Question | Result |
+| --- | --- |
+| New implementer per task, on Sonnet | Yes. Three separate agents, all `claude-sonnet-5-5`, with an Opus 5.5 orchestrator. |
+| One task at a time, each accepted by the script | Yes. One commit per task, with a failing test first each time. |
+| A later task uses an earlier task's choice | Yes. Task 2 imported the function name Task 1 chose, passed on as a note. |
+| Resume in a new session | Yes. The first session closed after Task 2 was committed but before it was checked. The second checked it and went on to Task 3. Nothing was repeated. |
+| Stops before publishing when told to | Yes. Nothing was pushed. |
+| An implementer consults the advisor | **Not observed.** Opus 5.5 was attached to every agent, but none called it on tasks this small. |
+
+It also showed a gap: Task 2's note was lost, because the session closed before the orchestrator saved it. Implementers now repeat their note in the commit message.
+
+Not covered: closing a session in the middle of a task, a blocked agent, a refused check, permission prompts, and everything from publishing onwards.
+
 ## Left to the builder
 
 Agent and skill wording, the review report's format, the number of script files, and time limits.
