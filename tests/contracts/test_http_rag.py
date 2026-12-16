@@ -352,6 +352,7 @@ async def test_core_refuses_inconsistent_page_replies(page, chunks):
                         "sha256": revision * 64,
                         "heading_path": None,
                         "text": "passage",
+                        "handle": "a1" * 8,
                     }
                     for number, revision in chunks
                 ]
@@ -387,6 +388,7 @@ async def test_search_rejects_bad_evidence_without_echoing_text(change, error):
         "page": 1,
         "heading_path": None,
         "text": "private course passage",
+        "handle": "a1" * 8,
         "sha256": "a" * 64,
         "score": 0.9,
         "explain": {

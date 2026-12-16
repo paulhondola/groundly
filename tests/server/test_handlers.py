@@ -113,6 +113,7 @@ class FakeRag:
                     page=3,
                     heading_path="1.2 Deadlock",
                     text="circular wait",
+                    handle="a1" * 8,
                     score=0.9,
                 )
             ]
@@ -127,6 +128,7 @@ class FakeRag:
                     heading_path="1.2 Deadlock",
                     text="circular wait",
                     sha256=self.hit_sha,
+                    handle="a1" * 8,
                 )
             ]
         )
@@ -819,6 +821,7 @@ async def test_search_drops_unknown_file_together_with_its_explain_entry(tmp_pat
                         page=1,
                         heading_path="Ghost",
                         text="unknown passage",
+                        handle="a1" * 8,
                         score=1 / 61,
                         explain=RagHitExplain(
                             channels={"dense": 1}, fused_score=1 / 61, fused_rank=1
@@ -831,6 +834,7 @@ async def test_search_drops_unknown_file_together_with_its_explain_entry(tmp_pat
                         page=3,
                         heading_path="1.2 Deadlock",
                         text="circular wait",
+                        handle="a1" * 8,
                         score=1 / 62,
                         explain=RagHitExplain(
                             channels={"dense": 2}, fused_score=1 / 62, fused_rank=2

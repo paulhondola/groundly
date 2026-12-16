@@ -60,7 +60,7 @@ Run with `/deliver`.
 **Interfaces:**
 - Produces: `Handle = Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]` in `groundly_contracts.rag`; a required field `handle: Handle` on `RagHit` and `RagChunk`; `passage_handle(source: str, relative_path: str, sha256: str, position: int, page: int | None, text: str) -> str` in `index_store.py`; `SCHEMA_VERSION = 8`.
 
-- [ ] **Step 1: Write the failing tests** in `tests/rag/test_index_store.py`:
+- [x] **Step 1: Write the failing tests** in `tests/rag/test_index_store.py`:
 
 ```python
 def test_a_handle_names_one_passage_of_one_revision():
@@ -83,12 +83,12 @@ def test_identical_passages_on_one_page_get_different_handles(tmp_path):
 
 Add to the existing staged-spool test in the same file that a file written through `replace_staged` gets the same handles as through `replace_file`. In `tests/rag/test_app.py`, extend `test_index_then_search_returns_the_cited_page` to assert that the hit's `handle` equals that passage's `handle` from `/page`.
 
-- [ ] **Step 2: Run** `uv run --locked pytest tests/rag/test_index_store.py -q`. Expected: import error for `passage_handle`.
-- [ ] **Step 3: Implement.** `passage_handle` is the first 16 hex characters of the SHA-256 of `json.dumps([source, relative_path, sha256, position, page, text], ensure_ascii=False, separators=(",", ":"))` in UTF-8. `position` is the passage's 0-based order in its file. Add `handle TEXT NOT NULL` to `chunks` and a plain index `chunks_handle` on it (6b looks passages up by handle). Set it in both `replace_file` and `replace_staged`. Return it from `chunks()`, `page_chunks()` and `retrieval.search`. Bump `SCHEMA_VERSION` to 8 and extend the version comment.
-- [ ] **Step 4: Update the stand-ins.** `handle` is required, so give every fake one: `tests/server/test_handlers.py`, `tests/contracts/test_dtos.py`, `tests/contracts/test_http_rag.py`, `tests/architecture/test_core_imports.py`. Add a case to `test_dtos.py` that a 15-character or uppercase handle is refused. Public results do not change: add `handle` to nothing in `groundly_contracts.api`.
-- [ ] **Step 5: Run** `uv run --locked pytest tests/rag tests/contracts tests/server tests/architecture tests/integration -q`. Expected: pass, including the existing tests that an index from the previous schema is refused for search and rebuilt on write.
-- [ ] **Step 6: Prove the rebuild reuses extraction.** In `tests/integration/test_cache.py` add `test_a_schema_7_index_is_rebuilt_without_extraction`: index a Markdown file, set `PRAGMA user_version = 7` in `home/subjects/demo/representations/default/index.db`, assert search answers 409 with "has no usable index yet", index again, then assert the job's `cache` counts 1 hit and 0 misses and that search works. Run it. Expected: pass.
-- [ ] **Step 7: Commit** `feat(rag): give every passage a stable handle`.
+- [x] **Step 2: Run** `uv run --locked pytest tests/rag/test_index_store.py -q`. Expected: import error for `passage_handle`.
+- [x] **Step 3: Implement.** `passage_handle` is the first 16 hex characters of the SHA-256 of `json.dumps([source, relative_path, sha256, position, page, text], ensure_ascii=False, separators=(",", ":"))` in UTF-8. `position` is the passage's 0-based order in its file. Add `handle TEXT NOT NULL` to `chunks` and a plain index `chunks_handle` on it (6b looks passages up by handle). Set it in both `replace_file` and `replace_staged`. Return it from `chunks()`, `page_chunks()` and `retrieval.search`. Bump `SCHEMA_VERSION` to 8 and extend the version comment.
+- [x] **Step 4: Update the stand-ins.** `handle` is required, so give every fake one: `tests/server/test_handlers.py`, `tests/contracts/test_dtos.py`, `tests/contracts/test_http_rag.py`, `tests/architecture/test_core_imports.py`. Add a case to `test_dtos.py` that a 15-character or uppercase handle is refused. Public results do not change: add `handle` to nothing in `groundly_contracts.api`.
+- [x] **Step 5: Run** `uv run --locked pytest tests/rag tests/contracts tests/server tests/architecture tests/integration -q`. Expected: pass, including the existing tests that an index from the previous schema is refused for search and rebuilt on write.
+- [x] **Step 6: Prove the rebuild reuses extraction.** In `tests/integration/test_cache.py` add `test_a_schema_7_index_is_rebuilt_without_extraction`: index a Markdown file, set `PRAGMA user_version = 7` in `home/subjects/demo/representations/default/index.db`, assert search answers 409 with "has no usable index yet", index again, then assert the job's `cache` counts 1 hit and 0 misses and that search works. Run it. Expected: pass.
+- [x] **Step 7: Commit** `feat(rag): give every passage a stable handle`.
 
 ### Task 2: One batched search
 

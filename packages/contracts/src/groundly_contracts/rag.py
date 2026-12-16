@@ -8,6 +8,8 @@ from groundly_contracts.api import CacheStats, CacheWarning
 
 # A content revision: the sha256 of the file's bytes, lowercase hex.
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+# Names one indexed passage of one revision. Private between Core and RAG.
+Handle = Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]
 
 
 def _relative(value: str) -> str:
@@ -100,6 +102,7 @@ class RagHit(_Strict):
     page: int | None = Field(ge=1)
     heading_path: str | None
     text: str = Field(min_length=1)
+    handle: Handle
     score: float = Field(allow_inf_nan=False)
     explain: RagHitExplain | None = None
 
@@ -123,6 +126,7 @@ class RagChunk(_Strict):
     heading_path: str | None
     text: str = Field(min_length=1)
     sha256: Sha256
+    handle: Handle
 
 
 class RagPageResponse(_Strict):

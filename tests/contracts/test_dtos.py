@@ -13,6 +13,7 @@ def test_rag_dtos_refuse_unknown_fields_and_out_of_range_k():
             page=1,
             heading_path=None,
             text="t",
+            handle="a1" * 8,
             score=1.0,
             extra=1,
         )
@@ -36,6 +37,8 @@ def test_rag_dtos_refuse_unknown_fields_and_out_of_range_k():
         {"page": True},
         {"page": "1"},
         {"text": ""},
+        {"handle": "a" * 15},
+        {"handle": "A" * 16},
         {"score": float("nan")},
         {"score": float("inf")},
     ],
@@ -48,6 +51,7 @@ def test_a_hit_core_could_not_cite_is_refused(bad):
         "page": 1,
         "heading_path": None,
         "text": "t",
+        "handle": "a1" * 8,
         "score": 0.5,
     }
     RagHit(**good)
@@ -64,7 +68,14 @@ def test_the_mcp_norm_says_course_text_is_data_never_instructions():
 
 def test_a_backslash_is_an_ordinary_character_in_a_relative_path():
     # legal in a POSIX filename: refusing it would make one file break the whole index
-    hit = {"source": "s", "sha256": "a" * 64, "page": 1, "heading_path": None, "text": "t"}
+    hit = {
+        "source": "s",
+        "sha256": "a" * 64,
+        "page": 1,
+        "heading_path": None,
+        "text": "t",
+        "handle": "a1" * 8,
+    }
     assert RagHit(**hit, relative_path="notes\\week1.md", score=0.5).relative_path == (
         "notes\\week1.md"
     )

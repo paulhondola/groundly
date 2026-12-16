@@ -129,6 +129,7 @@ def search(
                 page=c.chunk.page,
                 heading_path=c.chunk.heading_path,
                 text=c.chunk.text,
+                handle=c.chunk.handle,
                 score=c.score,
                 explain=details,
             )
