@@ -1,6 +1,6 @@
 # Groundly v2 Phase 6a — Topic map and evidence snapshots
 
-**Draft for approval · 17 December 2026** · [Architecture](2026-12-09-v2-architecture-design.md) · [Parity matrix](../../v2/parity.md) · [Phase 5 overview](2026-12-14-v2-phase-5-extension-proofs-design.md)
+**Design approved · 17 December 2026** · [Architecture](2026-12-09-v2-architecture-design.md) · [Parity matrix](../../v2/parity.md) · [Phase 5 overview](2026-12-14-v2-phase-5-extension-proofs-design.md)
 
 ## Intent and scope
 
