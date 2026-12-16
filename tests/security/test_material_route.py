@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import pytest
+from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.subjects import Manifest, Material, Source
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 
@@ -71,7 +72,7 @@ async def corpus(core, tmp_path: Path) -> CorpusFixture:
 
     FileRegistry(home).write_manifest(Manifest("demo", None, "2026-01-01T00:00:00Z"))
     FileRegistry(home).write_sources("demo", [Source("corpus", course.resolve())])
-    await SqlSubjectStore(home).save(
+    await SqlSubjectStore(SubjectDatabase(home)).save(
         "demo",
         [
             _material("corpus", "Lectures/01-processes.pdf"),
@@ -130,7 +131,7 @@ async def test_an_indexed_pdf_is_served_inline(core, tmp_path: Path) -> None:
 )
 async def test_the_material_route_refuses(core, corpus: CorpusFixture, make: str) -> None:
     _app, client = core
-    store = SqlSubjectStore(corpus.home)
+    store = SqlSubjectStore(SubjectDatabase(corpus.home))
     if make == "symlinked_file":
         (corpus.course / "Lectures" / "link.pdf").symlink_to(corpus.outside / "secret.pdf")
         await store.save("demo", [_material("corpus", "Lectures/link.pdf")])
@@ -190,7 +191,7 @@ async def test_known_pdf_is_served_regardless_of_status_or_availability(
     _app, client = core
     payload = b"%PDF-1.4\n%valid body\n%%EOF\n"
     (corpus.course / "Lectures" / "extra.pdf").write_bytes(payload)
-    await SqlSubjectStore(corpus.home).save(
+    await SqlSubjectStore(SubjectDatabase(corpus.home)).save(
         "demo", [_material("corpus", "Lectures/extra.pdf", status=status, available=available)]
     )
     r = await client.get("/s/demo/materials/corpus/Lectures/extra.pdf")
@@ -257,7 +258,7 @@ async def test_spa_routes_with_subject_named_materials_still_serve_index(core) -
 
 async def test_encoded_filenames_single_decode_only(core, corpus: CorpusFixture) -> None:
     _app, client = core
-    store = SqlSubjectStore(corpus.home)
+    store = SqlSubjectStore(SubjectDatabase(corpus.home))
     (corpus.course / "Curs ă").mkdir()
     samples = {
         "Curs ă/01 intro.pdf": b"%PDF-1.4\n%unicode\n",
@@ -348,7 +349,9 @@ async def test_large_pdf_streams_in_multiple_chunks_and_closes_handle(
     large_pdf = b"%PDF-1.4\n" + (b"0123456789abcdef" * 16_000) + b"\n%%EOF\n"
     assert len(large_pdf) > 65536 * 3
     (corpus.course / "Lectures" / "large.pdf").write_bytes(large_pdf)
-    await SqlSubjectStore(corpus.home).save("demo", [_material("corpus", "Lectures/large.pdf")])
+    await SqlSubjectStore(SubjectDatabase(corpus.home)).save(
+        "demo", [_material("corpus", "Lectures/large.pdf")]
+    )
 
     fd_dir = Path("/dev/fd") if Path("/dev/fd").is_dir() else Path("/proc/self/fd")
     before_fds = len(list(fd_dir.iterdir()))
@@ -403,7 +406,7 @@ async def test_open_material_handler_always_raises_material_unreadable(
     course = tmp_path / "corpus"
     course.mkdir()
     registry = FileRegistry(home)
-    store = SqlSubjectStore(home)
+    store = SqlSubjectStore(SubjectDatabase(home))
     handler = OpenMaterialHandler(registry, store, LocalMaterialFiles())
 
     registry.write_manifest(Manifest("demo", None, "2026-01-01T00:00:00Z"))

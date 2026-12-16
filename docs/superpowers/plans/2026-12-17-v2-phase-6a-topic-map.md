@@ -155,17 +155,17 @@ class SubjectDatabase:
 | `evidence_confirmations` | `evidence_id` primary key and FK `evidence.id` ON DELETE CASCADE, `sha256` text, `page` integer nullable |
 | `topic_evidence` | `topic_id` FK `topics.id` ON DELETE CASCADE, `evidence_id` FK `evidence.id` ON DELETE RESTRICT, `position` integer, `score` float; primary key (`topic_id`, `evidence_id`) |
 
-- [ ] **Step 1: Write the failing tests** in `tests/server/test_subject_db.py`:
+- [x] **Step 1: Write the failing tests** in `tests/server/test_subject_db.py`:
   - `test_a_schema_1_file_keeps_its_materials`: create a schema 1 file with raw SQL copied from today's tables and one material, open it through `SubjectDatabase`, and assert `user_version == 2`, the four new tables exist and the material is unchanged.
   - `test_a_failed_upgrade_changes_nothing`: make `topics_table` creation raise through `monkeypatch`, and assert the file still has version 1 and no new table. A second open without the patch succeeds.
   - `test_two_processes_can_open_an_old_file_at_once`: two `SubjectDatabase` instances open the same schema 1 file from two threads, and both succeed.
   - `test_foreign_keys_are_enforced`: inserting a `topic_evidence` row with an unknown evidence id raises `IntegrityError`.
   - `test_a_topic_id_is_never_reused`: insert, delete and insert a topic; the second id is greater.
-- [ ] **Step 2: Run** them. Expected: missing module.
-- [ ] **Step 3: Implement.** Move the engine cache, manifest check, tables and version handling out of `sql.py` unchanged in behavior; the imperative mapping of `Material` stays in `sql.py`. Run create and upgrade in one transaction started with `conn.exec_driver_sql("BEGIN IMMEDIATE")`: read the version after taking the lock, then `metadata.create_all(conn)`, which adds only missing tables, then set `user_version`. This was checked to roll back as one unit. Enable `PRAGMA foreign_keys=ON` for `subject.db` only; `jobs.db` keeps today's behavior. Provide one app-scoped `SubjectDatabase` in `container.py`.
-- [ ] **Step 4: Update callers.** `rg -l "SqlSubjectStore\(" tests apps bench` lists them. In `test_subjects_store.py` the version is now 2, and the "newer schema" case uses 3. In `pyproject.toml`, add `groundly_server.infra.subject_db` to the forbidden modules of "Hosts reach only the mediator and contracts" only. The "Adapters and infrastructure are wired only by the composition root" contract covers the modules too, and their adapters need this file.
-- [ ] **Step 5: Run** `uv run --locked pytest tests/server tests/integration tests/architecture tests/security -q`. Expected: pass.
-- [ ] **Step 6: Commit** `refactor(server): give subject.db one owner and add the map tables`.
+- [x] **Step 2: Run** them. Expected: missing module.
+- [x] **Step 3: Implement.** Move the engine cache, manifest check, tables and version handling out of `sql.py` unchanged in behavior; the imperative mapping of `Material` stays in `sql.py`. Run create and upgrade in one transaction started with `conn.exec_driver_sql("BEGIN IMMEDIATE")`: read the version after taking the lock, then `metadata.create_all(conn)`, which adds only missing tables, then set `user_version`. This was checked to roll back as one unit. Enable `PRAGMA foreign_keys=ON` for `subject.db` only; `jobs.db` keeps today's behavior. Provide one app-scoped `SubjectDatabase` in `container.py`.
+- [x] **Step 4: Update callers.** `rg -l "SqlSubjectStore\(" tests apps bench` lists them. In `test_subjects_store.py` the version is now 2, and the "newer schema" case uses 3. In `pyproject.toml`, add `groundly_server.infra.subject_db` to the forbidden modules of "Hosts reach only the mediator and contracts" only. The "Adapters and infrastructure are wired only by the composition root" contract covers the modules too, and their adapters need this file.
+- [x] **Step 5: Run** `uv run --locked pytest tests/server tests/integration tests/architecture tests/security -q`. Expected: pass.
+- [x] **Step 6: Commit** `refactor(server): give subject.db one owner and add the map tables`.
 
 ### Task 5: The topic gate's rules
 

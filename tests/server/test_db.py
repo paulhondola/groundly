@@ -35,3 +35,10 @@ async def test_a_cancelled_unit_of_work_never_commits(tmp_path):
     await asyncio.sleep(0.2)
     with engine.connect() as c:
         assert c.execute(text("select count(*) from t")).scalar() == 0
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_foreign_keys_are_on_only_when_asked(tmp_path, on):
+    engine = sqlite_engine(tmp_path / "s.db", foreign_keys=on)
+    with engine.connect() as c:
+        assert c.execute(text("pragma foreign_keys")).scalar() == int(on)

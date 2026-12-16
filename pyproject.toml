@@ -193,6 +193,7 @@ forbidden_modules = [
     "groundly_server.modules.*.adapters",
     "groundly_server.modules.*.domain",
     "groundly_server.infra.db",
+    "groundly_server.infra.subject_db",
     "sqlalchemy",
     "sqlite3",
 ]

@@ -17,6 +17,7 @@ from groundly_contracts.rag import (
     RagPageResponse,
     RagSearchResponse,
 )
+from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.infra.workers import RagFailed
 from groundly_server.modules.indexing import UnknownSource
 from groundly_server.modules.indexing.application import SourceIndexer
@@ -485,7 +486,7 @@ async def test_a_deleted_file_is_missing_and_kept_then_returns(tmp_path, sql):
     corpus.mkdir()
     (corpus / "a.md").write_text("a")
     (corpus / "b.md").write_text("b")
-    w = World(tmp_path, store=SqlSubjectStore(tmp_path / "home") if sql else None)
+    w = World(tmp_path, store=SqlSubjectStore(SubjectDatabase(tmp_path / "home")) if sql else None)
 
     async def b_available():
         rows = {m.relative_path: m for m in await w.store.materials("os")}

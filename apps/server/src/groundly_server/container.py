@@ -9,6 +9,7 @@ from mediary.ext.dishka import MediaryProvider
 from groundly_server.infra.mediation import build_mediator
 from groundly_server.infra.memory import SystemProcessMemory
 from groundly_server.infra.rag import HttpRag, ManagedWorker
+from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.indexing.application import (
     IndexRun,
     OnOutcome,
@@ -131,8 +132,12 @@ class CoreProvider(Provider):
         return self._settings
 
     @provide
-    def subject_store(self) -> SubjectStore:
-        return SqlSubjectStore(self._settings.home)
+    def subject_database(self) -> SubjectDatabase:
+        return SubjectDatabase(self._settings.home)
+
+    @provide
+    def subject_store(self, database: SubjectDatabase) -> SubjectStore:
+        return SqlSubjectStore(database)
 
     @provide
     def subject_registry(self) -> SubjectRegistry:
