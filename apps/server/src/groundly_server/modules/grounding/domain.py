@@ -97,6 +97,52 @@ class PlannedTopic:
 Files = Mapping[tuple[str, str], FileState]  # keyed by (source, relative_path)
 
 
+@dataclass(frozen=True)
+class Evidence:
+    """A stored passage as it reads today: `page` follows it into the confirmed revision."""
+
+    source: str
+    relative_path: str
+    page: int | None
+    heading_path: str | None
+    text: str
+    state: EvidenceState
+
+
+@dataclass(frozen=True)
+class Topic:
+    id: int
+    title: str
+    summary: str
+    sources: tuple[Evidence, ...]
+    subtopics: tuple["Topic", ...]
+
+    @property
+    def source_changed(self) -> bool:
+        return all(source.state != "current" for source in self.sources)
+
+
+@dataclass(frozen=True)
+class Unconfirmed:
+    """A stored passage whose file has a revision it has not been looked for in."""
+
+    evidence_id: int
+    source: str
+    relative_path: str
+    sha256: str  # the file's present revision
+    page: int | None  # the snapshot's
+    text: str
+
+
+@dataclass(frozen=True)
+class Confirmation:
+    """The passage's exact text was found in revision `sha256`, on `page`."""
+
+    evidence_id: int
+    sha256: str
+    page: int | None
+
+
 def clean(tree: Sequence[TopicDraft]) -> tuple[TopicDraft, ...]:
     return tuple(
         replace(t, title=t.title.strip(), summary=t.summary.strip(), subtopics=clean(t.subtopics))

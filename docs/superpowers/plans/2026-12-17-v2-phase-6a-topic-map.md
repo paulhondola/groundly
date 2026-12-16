@@ -258,7 +258,7 @@ class MapStore(Protocol):
 
 - Produces in `adapters.py`: `SqlMapStore(database: SubjectDatabase)`.
 
-- [ ] **Step 1: Write the failing tests** in `tests/server/test_map_store.py`, on real SQLite files:
+- [x] **Step 1: Write the failing tests** in `tests/server/test_map_store.py`, on real SQLite files:
   - A stored map reads back in order, with both levels, sources best first and their text.
   - `test_a_kept_topic_keeps_its_id_when_renamed_and_moved`: a subtopic becomes a big topic while its old parent is dropped, and keeps its id. A dropped id is gone and never given to a new topic.
   - `test_identical_evidence_is_stored_once`: two topics citing one handle share one row. After a map that drops both, no evidence row remains.
@@ -269,10 +269,10 @@ class MapStore(Protocol):
   - `test_evidence_never_changes`: after `confirm`, the `evidence` row is byte-identical, `read` gives `current` with the confirmed page, and a later revision of the file gives `changed` again.
   - `unconfirmed` returns only evidence whose file is present, `indexed`, and at a revision that is neither the snapshot's nor the confirmed one.
   - A subject without `subject.db` reads as an empty map, and no file is created.
-- [ ] **Step 2: Run** them. Expected: missing names.
-- [ ] **Step 3: Implement.** `replace` runs in `run_unit_of_work`: `BEGIN IMMEDIATE`, compare ids, check each distinct passage's file against `materials` (available, same sha256), write parents before their children, delete topics that were not sent, replace `topic_evidence`, insert evidence with `ON CONFLICT(handle) DO NOTHING`, delete evidence nothing references, then `check()` and commit. Compute the state through `evidence_state`, with `present` taken from the material's `available`. A source that is unplugged does not touch that column.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/server -q`. Expected: pass.
-- [ ] **Step 5: Commit** `feat(grounding): store the map with immutable evidence`.
+- [x] **Step 2: Run** them. Expected: missing names.
+- [x] **Step 3: Implement.** `replace` runs in `run_unit_of_work`: `BEGIN IMMEDIATE`, compare ids, check each distinct passage's file against `materials` (available, same sha256), write parents before their children, delete topics that were not sent, replace `topic_evidence`, insert evidence with `ON CONFLICT(handle) DO NOTHING`, delete evidence nothing references, then `check()` and commit. Compute the state through `evidence_state`, with `present` taken from the material's `available`. A source that is unplugged does not touch that column.
+- [x] **Step 4: Run** `uv run --locked pytest tests/server -q`. Expected: pass.
+- [x] **Step 5: Commit** `feat(grounding): store the map with immutable evidence`.
 
 ### Task 7: Submitting and reading a map
 
