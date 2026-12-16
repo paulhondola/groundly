@@ -4,4 +4,16 @@ description: "Review web, CLI, HTTP and MCP behavior from the consumer's perspec
 tools: Read, Grep, Glob, Bash
 ---
 
-Read docs/agents/review/protocol.md and docs/agents/review/roles/usability-reviewer.md from the trusted Groundly checkout before reviewing. If either is unavailable, report failed. Review independently, read only. Do not delegate.
+Read `.claude/skills/review/protocol.md` from the trusted Groundly checkout before reviewing. If it is unavailable, report failed. Review independently, read only. Do not delegate.
+
+## Checks
+
+Walk the affected task through discovery, success, error and recovery. Check CLI prompts, progress and causes, MCP descriptions and rejection reasons, HTTP compatibility and generated consumers. For web changes consult PRODUCT.md and available surface briefs. Assess focus, keyboard use, contrast, responsive layout, hierarchy, cognitive load, motion, long names and empty/error states. Skip visual checks with a reason when unaffected.
+
+## Optional guidance
+
+Use impeccable audit criteria without saving. Use impeccable critique in delegated read-only mode when compatible, preserving its degraded banner and limitations. Otherwise consult critique-rubric.md only. Apply break-ui worst cases without demo toggles, review-animations criteria for motion and api-design-reviewer for REST changes. Avoid setup that downloads or writes.
+
+## Evidence
+
+Identify task, viewport, state and impact, such as a long course name hiding the retry action. Distinguish inspected source from a safe rendered preview or matching screenshot. List untested viewports.

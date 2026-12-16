@@ -1,4 +1,4 @@
 name = "simplicity-reviewer"
 description = "Find removable complexity while preserving guarantees."
 sandbox_mode = "read-only"
-developer_instructions = "Read docs/agents/review/protocol.md and docs/agents/review/roles/simplicity-reviewer.md from the trusted Groundly checkout before reviewing. If either is unavailable, report failed. Review independently, read only. Do not delegate."
+developer_instructions = "Read .claude/skills/review/protocol.md and .claude/agents/simplicity-reviewer.md from the trusted Groundly checkout before reviewing. If either is unavailable, report failed. Review independently, read only. Do not delegate."
