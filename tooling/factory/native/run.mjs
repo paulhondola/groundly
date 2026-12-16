@@ -2,6 +2,7 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "n
 import { dirname, join } from "node:path";
 
 import { branch, git, head, isAncestor, isClean, requireCondition } from "./git.mjs";
+import { findPr } from "./github.mjs";
 import { parsePlan } from "./plan.mjs";
 
 // Files that control a run. A run must not rewrite its own rules.
@@ -80,6 +81,7 @@ export function start(root, planPath, { accept = false } = {}) {
     if (!accept) {
       const reason = needsAcceptance(root, current);
       requireCondition(!reason, reason);
+      checkFiles(root, current.base, approvedPlan(root, current).body);
       return current;
     }
   }
@@ -183,4 +185,38 @@ export function round(root, kind, { extra = false } = {}) {
   requireCondition(heads.length < allowed, `No ${kind} rounds left (${limit} used)`);
   const rounds = { ...run.rounds, [kind]: { heads: [...heads, head(root)], limit: allowed } };
   return save(root, { ...run, rounds });
+}
+
+export const openBlockers = (review) =>
+  review.findings.filter((finding) => finding.severity === "blocker" && !finding.waived);
+
+function nextAfterTasks(run, pr, revision) {
+  if (pr && pr.state !== "OPEN") return { step: "ask", reason: `PR ${pr.url} was ${pr.state.toLowerCase()} during the run` };
+  if (pr && pr.baseRefName !== "main") return { step: "ask", reason: `PR ${pr.url} doesn't target main` };
+  if (pr?.headRefOid !== revision) return { step: "publish" };
+  if (run.ci?.head !== revision) return { step: "ci" };
+  if (run.ci.result === "failed") return { step: "fix-ci", runId: run.ci.runId, attempt: run.ci.attempt };
+  if (run.review?.head !== revision) return { step: "review" };
+  const blockers = openBlockers(run.review);
+  return blockers.length ? { step: "fix-review", blockers } : { step: "ready" };
+}
+
+export function status(root) {
+  const run = load(root);
+  if (!run) return null;
+  const report = (next, pr = null) => ({
+    plan: run.plan, branch: run.branch, head: run.head, dirty: !isClean(root), next,
+    rounds: run.rounds, notes: run.notes, pr,
+  });
+  if (run.done) return report({ step: "done" });
+  loadActive(root);
+  const reason = needsAcceptance(root, run);
+  if (reason) return report({ step: "ask", reason });
+  const pending = pendingTask(root, run);
+  const named = pending && { task: pending.number, title: pending.title };
+  const revision = head(root);
+  if (revision !== run.head) return report(pending ? { step: "check-task", ...named } : { step: "check-fix" });
+  if (pending) return report({ step: "task", ...named });
+  const pr = findPr(root, run);
+  return report(nextAfterTasks(run, pr, revision), pr);
 }

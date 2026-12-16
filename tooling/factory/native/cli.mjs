@@ -1,15 +1,20 @@
 import { git } from "./git.mjs";
-import { fix, note, round, start, task } from "./run.mjs";
+import { fix, note, round, start, status, task } from "./run.mjs";
 
 const USAGE = `Usage: node tooling/factory/native/cli.mjs <command>
   start <plan> [--accept]
+  status
   task <number>
   fix
   note <text>
   round ci|review [--extra]`;
 
 const COMMANDS = {
-  start: { values: 1, flag: "--accept", run: (root, plan, accept) => start(root, plan, { accept }) },
+  start: { values: 1, flag: "--accept", run: (root, plan, accept) => {
+    start(root, plan, { accept });
+    return status(root);
+  } },
+  status: { values: 0, run: (root) => status(root) },
   task: { values: 1, run: (root, number) => task(root, Number(number)) },
   fix: { values: 0, run: (root) => fix(root) },
   note: { values: 1, run: (root, text) => note(root, text) },

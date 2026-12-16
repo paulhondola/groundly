@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { parsePlan } from "../../tooling/factory/native/plan.mjs";
-import { fix, load, note, pendingTask, round, save, start, task } from "../../tooling/factory/native/run.mjs";
+import { fix, load, note, pendingTask, round, save, start, status, task } from "../../tooling/factory/native/run.mjs";
 
 const PLAN_PATH = "docs/superpowers/plans/feature.md";
 const PLAN = `# Plan
@@ -68,7 +68,35 @@ function fixture(t, plan = PLAN) {
     git("push", "origin", "main");
     git("switch", "feature");
   };
-  return { base, root, git, write, commit, pushMain, head: () => git("rev-parse", "HEAD") };
+  return { base, root, git, write, commit, pushMain, head: () => git("rev-parse", "HEAD"), gh: fakeGh(t, base) };
+}
+
+// Puts a `gh` first on PATH that answers from gh.json, keyed by its first two
+// arguments, and logs every call. An unexpected call fails.
+function fakeGh(t, base) {
+  const bin = join(base, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(join(base, "gh.log"))}, args.join(" ") + "\\n");
+const reply = JSON.parse(fs.readFileSync(${JSON.stringify(join(base, "gh.json"))}, "utf8"))[args.slice(0, 2).join(" ")];
+process.stdout.write(reply?.stdout ?? "");
+process.stderr.write(reply?.stderr ?? (reply ? "" : "unexpected call"));
+process.exitCode = reply ? (reply.code ?? 0) : 1;
+`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  t.after(() => { process.env.PATH = path; });
+  const replies = {};
+  const put = () => writeFileSync(join(base, "gh.json"), JSON.stringify(replies));
+  put();
+  writeFileSync(join(base, "gh.log"), "");
+  return {
+    reply: (call, value) => { replies[call] = { stdout: JSON.stringify(value) }; put(); },
+    fail: (call, stderr) => { replies[call] = { stderr, code: 1 }; put(); },
+    calls: () => readFileSync(join(base, "gh.log"), "utf8").split("\n").filter(Boolean),
+  };
 }
 
 // Ticks the first `count` real boxes of PLAN.
@@ -302,4 +330,86 @@ test("notes are kept in order", (t) => {
   note(root, "second");
   assert.deepEqual(load(root).notes, ["first", "second"]);
   assert.throws(() => note(root, "  "), /empty/i);
+});
+
+const pr = (headRefOid, changes = {}) => ({
+  number: 7, url: "https://github.com/o/r/pull/7", state: "OPEN", isDraft: true,
+  isCrossRepository: false, baseRefName: "main", headRefOid, mergeable: "MERGEABLE", ...changes,
+});
+
+test("status without a run", (t) => {
+  assert.equal(status(fixture(t).root), null);
+});
+
+test("task steps don't call GitHub", (t) => {
+  const { root, commit, write, gh } = started(t);
+  assert.deepEqual(status(root).next, { step: "task", task: 1, title: "First" });
+  assert.equal(status(root).dirty, false);
+  write("left.txt", "x");
+  assert.equal(status(root).dirty, true);
+  commit("Done", { [PLAN_PATH]: marked("xx ") });
+  assert.deepEqual(status(root).next, { step: "check-task", task: 1, title: "First" });
+  commit("Edit", { [PLAN_PATH]: marked("xx ") + "\nmore\n" });
+  assert.equal(status(root).next.step, "ask");
+  assert.match(status(root).next.reason, /plan changed/i);
+  assert.deepEqual(gh.calls(), []);
+});
+
+test("status follows a finished implementation to ready", (t) => {
+  const { root, commit, git, head, gh } = implemented(t);
+  const step = () => status(root).next.step;
+  const record = (changes) => save(root, { ...load(root), ...changes });
+  commit("Repair");
+  assert.equal(step(), "check-fix");
+  fix(root);
+  gh.reply("pr list", []);
+  assert.equal(step(), "publish");
+  gh.reply("pr list", [pr(git("rev-parse", "HEAD~1"))]);
+  assert.equal(step(), "publish");
+  gh.reply("pr list", [pr(head())]);
+  assert.equal(step(), "ci");
+  record({ ci: { head: "0".repeat(40), result: "passed", runId: 1, attempt: 1 } });
+  assert.equal(step(), "ci");
+  record({ ci: { head: head(), result: "failed", runId: 5, attempt: 1 } });
+  assert.deepEqual(status(root).next, { step: "fix-ci", runId: 5, attempt: 1 });
+  record({ ci: { head: head(), result: "passed", runId: 5, attempt: 2 } });
+  assert.equal(step(), "review");
+  const blocker = { severity: "blocker", role: "security-reviewer", where: "a.py:1", problem: "leak" };
+  record({ review: { head: head(), findings: [blocker] } });
+  assert.deepEqual(status(root).next, { step: "fix-review", blockers: [blocker] });
+  record({ review: { head: head(), findings: [{ ...blocker, waived: "by design" }] } });
+  assert.equal(step(), "ready");
+  assert.equal(status(root).pr.url, "https://github.com/o/r/pull/7");
+  record({ done: true });
+  assert.equal(step(), "done");
+});
+
+test("status asks when the PR can't be used", (t) => {
+  const { root, head, gh } = implemented(t);
+  const ask = (value, pattern) => {
+    gh.reply("pr list", value);
+    const { next } = status(root);
+    assert.equal(next.step, "ask");
+    assert.match(next.reason, pattern);
+  };
+  ask([pr(head(), { state: "CLOSED" })], /closed/i);
+  ask([pr(head(), { state: "MERGED" })], /merged/i);
+  ask([pr(head(), { baseRefName: "other" })], /main/);
+  gh.reply("pr list", [pr(head()), pr(head(), { number: 8 })]);
+  assert.throws(() => status(root), /two open/i);
+});
+
+test("an older merged PR or a fork's PR is ignored", (t) => {
+  const { root, git, head, gh } = implemented(t);
+  gh.reply("pr list", [
+    pr(git("rev-parse", "origin/main"), { state: "MERGED" }),
+    pr(head(), { isCrossRepository: true }),
+  ]);
+  assert.equal(status(root).next.step, "publish");
+});
+
+test("resuming refuses a run whose own rules changed", (t) => {
+  const { root, commit } = started(t);
+  commit("Rules", { "tooling/factory/tool.mjs": "weaker\n" });
+  assert.throws(() => start(root, PLAN_PATH), /delivery file/i);
 });
