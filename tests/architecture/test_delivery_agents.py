@@ -29,3 +29,10 @@ def test_deliver_is_started_by_a_person_and_handles_every_step():
     _, meta, body = (ROOT / ".claude/skills/deliver/SKILL.md").read_text().split("---", 2)
     assert "disable-model-invocation: true" in meta.splitlines()
     assert all(f"| `{step}` |" in body for step in STEPS)
+
+
+def test_phase_is_started_by_a_person_and_ends_where_deliver_begins():
+    _, meta, body = (ROOT / ".claude/skills/phase/SKILL.md").read_text().split("---", 2)
+    assert "disable-model-invocation: true" in meta.splitlines()
+    assert "node factory/src/cli.ts plan <plan>" in body
+    assert "`/deliver <plan>`" in body

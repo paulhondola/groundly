@@ -2,9 +2,10 @@ import { readFileSync } from "node:fs";
 
 import { git } from "./git.ts";
 import { ci, ready, review } from "./github.ts";
-import { fix, note, round, start, status, task, type RoundKind } from "./run.ts";
+import { draftPlan, fix, note, round, start, status, task, type RoundKind } from "./run.ts";
 
 const USAGE = `Usage: node factory/src/cli.ts <command>
+  plan <plan>
   start <plan> [--accept]
   status
   task <number>
@@ -22,6 +23,7 @@ interface Command {
 }
 
 const COMMANDS: Record<string, Command> = {
+  plan: { values: 1, run: (root, path) => draftPlan(root, path) },
   start: { values: 1, flag: "--accept", run: (root, plan, accept) => {
     start(root, plan, { accept });
     return status(root);

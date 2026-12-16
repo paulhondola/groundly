@@ -6,11 +6,11 @@ This replaces the [Claude-native delivery design](2026-12-15-claude-native-deliv
 
 ## Why
 
-Grilling, the spec and the plan need Paul. After he approves a plan, he still carries the work between agents with prompts that hold almost no decisions: "proceed", "review the PR", "fix the issues found", "fix the failing CI".
+Grilling, the spec and the plan need Paul. After they approve a plan, they still carry the work between agents with prompts that hold almost no decisions: "proceed", "review the PR", "fix the issues found", "fix the failing CI".
 
 **Success:** Paul types `/deliver <plan>` and is next needed at a real question, or at a PR that is ready to merge.
 
-**It has failed if** he has to watch it, if it uses noticeably more of his Claude limits than working by hand, or if maintaining it becomes a project.
+**It has failed if** he has to watch it, if it uses noticeably more of their Claude limits than working by hand, or if maintaining it becomes a project.
 
 ## Scope
 
@@ -96,7 +96,7 @@ One small TypeScript command in `factory/`, a standalone project that Node 26 ru
 | `note <text>` | Always. Saves a note for later agents: an implementer's, or Paul's answer to a question. |
 | `round ci` or `round review` | A fix round is left. Uses it up, but only once per commit, so a resumed run isn't charged twice. `--extra` adds the round Paul just agreed to. |
 | `ci` | The run for the current commit succeeded. Otherwise it reports failed, missing or conflicted. |
-| `review` | The report covers the current commit and merge base, and includes all ten roles. Blockers are recorded and prevent `ready`, unless Paul waived them, with his reason recorded. |
+| `review` | The report covers the current commit and merge base, and includes all ten roles. Blockers are recorded and prevent `ready`, unless Paul waived them, with their reason recorded. |
 | `ready` | CI and the review both passed for the commit now on GitHub, the PR targets `main` without conflicts, the merge base hasn't changed, and the tree is clean. |
 
 **Delivery files** are the ones that control a run: `.claude/agents/`, `.claude/skills/`, `.claude/hooks/`, `.claude/settings.json`, `.agents/`, `.codex/`, `docs/agents/review/` and `factory/`. A plan that changes them can't use `/deliver`, because a run must not rewrite its own rules. That includes the PR that builds this. `AGENTS.md`, `CLAUDE.md` and `.claude/rules/` can change only if the approved plan names the file, since phase plans do update the rules.
@@ -104,15 +104,15 @@ One small TypeScript command in `factory/`, a standalone project that Node 26 ru
 ## When something goes wrong
 
 - **A task check fails or an implementer stops early.** Send the reason to the same implementer once. If that fails, start a new one, told to inspect what was left. Then ask Paul.
-- **An agent is blocked, or the plan needs a decision from Paul.** Ask him, save the answer as a note and continue. If the answer changes the plan, he edits and commits it, then types `/deliver <plan>` again.
-- **Paul merged `main` into the branch**, for example to resolve a conflict. Ask before continuing, then record his yes the same way. Review and CI run again on the new commit.
+- **An agent is blocked, or the plan needs a decision from Paul.** Ask them, save the answer as a note and continue. If the answer changes the plan, they edit and commit it, then type `/deliver <plan>` again.
+- **Paul merged `main` into the branch**, for example to resolve a conflict. Ask before continuing, then record their yes the same way. Review and CI run again on the new commit.
 - **The PR was closed or merged during the run.** Stop and ask. Never open a second one.
 - **Rounds run out.** Ask Paul, showing what still fails. Each yes adds one round.
 - **Crash, closed session or compacted context.** Type `/deliver <plan>` again. The script works out the next step from its record, the commits and GitHub. Finished tasks aren't repeated and rounds aren't reset. Resuming skips the checks that only make sense at the start:
   - If there are new commits, run the task check first. If it passes, the task was finished and only the record was behind. If not, a new implementer picks up the same task.
   - If the tree has uncommitted changes, the next agent is told to inspect them before doing anything else.
   - If `main` has moved, carry on. Only a conflict matters, and the CI and ready checks catch that.
-- **The plan's text changed since it was approved.** Show the difference and ask before continuing, because an agent may have made the change. `start <plan> --accept` records his yes.
+- **The plan's text changed since it was approved.** Show the difference and ask before continuing, because an agent may have made the change. `start <plan> --accept` records their yes.
 - **Whatever an agent leaves behind stays.** Never reset, stash, rebase or force-push.
 - **Usage limit.** An open session waits and continues by itself if the limit resets within 24 hours, up to three times in a row. For a weekly limit further out, type `/deliver <plan>` again after the reset. Limits don't use up fix rounds. Never turn on paid usage.
 
@@ -134,7 +134,7 @@ One small TypeScript command in `factory/`, a standalone project that Node 26 ru
 
 1. **Script tests** in temporary repositories with a fake `gh`, run in CI together with the type check. Each command's refusals above have a test. Others cover a task with several commits, resuming after a crash before and after a commit, an edited plan, and rounds surviving a restart.
 2. **Rehearsal** with a throwaway three-task plan in a scratch repository, stopping before publication. Confirm which models ran, that an implementer really consulted the advisor, and that the run resumes after the session is closed during task 2.
-3. **First real run** on a small approved Groundly plan, through to a ready PR that Paul merges. Record his interventions, permission prompts, the questions asked, fix rounds and usage. If the orchestrator stops early without a question, try Claude Code's `/goal` before adding code.
+3. **First real run** on a small approved Groundly plan, through to a ready PR that Paul merges. Record their interventions, permission prompts, the questions asked, fix rounds and usage. If the orchestrator stops early without a question, try Claude Code's `/goal` before adding code.
 4. **Then Phase 5b**, if the first run needed Paul only for real questions.
 
 Waiting out a real usage limit stays unproven until one happens during a run.
@@ -155,6 +155,10 @@ Run by Paul on 16 December 2026 with Claude Code 2.1.339, on a three-task plan i
 It also showed a gap: Task 2's note was lost, because the session closed before the orchestrator saved it. Implementers now repeat their note in the commit message.
 
 Not covered: closing a session in the middle of a task, a blocked agent, a refused check, permission prompts, and everything from publishing onwards.
+
+## Planning a phase
+
+Added on 16 December 2026 at Paul's request. `/phase` covers the work before `/deliver`. It fixes the start (what to read) and the end (an approved spec, and a plan that `/deliver` accepts). How doubts get tested is up to Paul. It calls the existing `grilling` and `writing-plans` skills instead of copying them, so it keeps their updates. It uses `grilling` as the only interviewer, because it asks related questions together. `node factory/src/cli.ts plan <plan>` checks a plan's format before it's committed.
 
 ## Left to the builder
 

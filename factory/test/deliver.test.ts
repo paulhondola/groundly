@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 
 import { ci, ready, review, type PullRequest } from "../src/github.ts";
 import { parsePlan } from "../src/plan.ts";
-import { fix, load, note, pendingTask, round, save, start, status, task, type Finding, type Review, type Run } from "../src/run.ts";
+import { draftPlan, fix, load, note, pendingTask, round, save, start, status, task, type Finding, type Review, type Run } from "../src/run.ts";
 
 const PLAN_PATH = "docs/superpowers/plans/feature.md";
 const PLAN = `# Plan
@@ -134,6 +134,23 @@ test("parsePlan reads tasks and ignores fenced boxes", () => {
   assert.equal(stray, 0);
   assert.equal(parsePlan(ticked(3)).body, parsePlan(PLAN).body);
   assert.equal(parsePlan("- [ ] a\n### Task 1: A\n- [ ] b\n## After\n- [ ] c\n").stray, 2);
+});
+
+test("draftPlan checks a plan before it is committed", (t) => {
+  const { root, write } = fixture(t);
+  const path = "docs/superpowers/plans/draft.md";
+  assert.throws(() => draftPlan(root, path), /no plan at/i);
+  write(path, PLAN);
+  assert.deepEqual(draftPlan(root, path), [
+    { number: 1, title: "First", boxes: 2 },
+    { number: 2, title: "Second", boxes: 1 },
+  ]);
+  write(path, ticked(1));
+  assert.throws(() => draftPlan(root, path), /already ticked/i);
+  write(path, "- [ ] x\n" + PLAN);
+  assert.throws(() => draftPlan(root, path), /numbered task/i);
+  assert.throws(() => draftPlan(root, "AGENTS.md"), /plan path/i);
+  assert.equal(load(root), null);
 });
 
 test("start records the approved plan", (t) => {

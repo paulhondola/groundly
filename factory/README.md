@@ -1,8 +1,19 @@
-# Deliver a plan
+# Plan and deliver a phase
+
+| Command | From | To |
+| --- | --- | --- |
+| `/phase <phase or idea>` | A phase you want to build | An approved spec and a committed plan |
+| `/deliver <plan>` | That plan | A reviewed PR, ready for you to merge |
+
+## Plan
+
+`/phase` reads the architecture and the previous phase, then grills you on what's still open. You choose how to test doubts, and you approve the spec. It writes the plan in the format `/deliver` needs and checks it. Nothing is built or pushed.
+
+## Deliver
 
 `/deliver <plan>` takes one approved plan to a reviewed PR that is ready to merge. Your Claude Code session acts as the orchestrator. It starts a new implementer for each task, opens a draft PR, waits for CI, runs the ten reviewers, and has failures fixed. You're asked only when a decision is yours, and you merge. The [design](../docs/superpowers/specs/2026-12-16-deliver-orchestrator-design.md) explains why it works this way.
 
-## Start
+### Start
 
 Switch to the plan's branch in the main checkout, then run:
 
@@ -16,7 +27,7 @@ The branch must contain the current `origin/main` and have no uncommitted change
 
 Keep the session open, and don't edit the checkout during a run.
 
-## During a run
+### During a run
 
 - **See where it stands:** `/deliver`
 - **Resume** after a crash, a closed session or a weekly limit: type `/deliver <plan>` again. Finished tasks aren't repeated.
@@ -42,4 +53,4 @@ pnpm test
 | `src/github.ts` | The PR, CI, the review and readiness |
 | `src/git.ts` | Runs `git` and `gh` |
 
-The orchestrator's instructions are in `.claude/skills/deliver/`, and its agents in `.claude/agents/`. Claude Code only loads them from there. CI runs the type check and the tests.
+The instructions are in `.claude/skills/phase/` and `.claude/skills/deliver/`, and the agents in `.claude/agents/`. Claude Code only loads them from there. CI runs the type check and the tests.

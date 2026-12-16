@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { branch, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
@@ -110,6 +110,21 @@ function checkPlan({ tasks, stray }: Plan): void {
   requireCondition(!twice, `Task ${twice?.number} appears twice`);
 }
 
+function checkPlanPath(path: string): void {
+  requireCondition(/^docs\/superpowers\/plans\/[\w.-]+\.md$/.test(path), `Invalid plan path: ${path}`);
+}
+
+// Checks a plan in the checkout, before it is committed or approved.
+export function draftPlan(root: string, path: string): { number: number; title: string; boxes: number }[] {
+  checkPlanPath(path);
+  requireCondition(existsSync(join(root, path)), `There is no plan at ${path}`);
+  const plan = parsePlan(readFileSync(join(root, path), "utf8"));
+  checkPlan(plan);
+  const started = plan.tasks.find((task) => task.marks.includes(true));
+  requireCondition(!started, `Task ${started?.number} has boxes already ticked`);
+  return plan.tasks.map(({ number, title, marks }) => ({ number, title, boxes: marks.length }));
+}
+
 function readCommittedPlan(root: string, path: string): Plan {
   try {
     return planAt(root, "HEAD", path);
@@ -145,7 +160,7 @@ export function start(root: string, planPath: string, { accept = false } = {}): 
   }
 
   requireCondition(workBranch && workBranch !== "main", "Switch to the plan's work branch first");
-  requireCondition(/^docs\/superpowers\/plans\/[\w.-]+\.md$/.test(planPath), `Invalid plan path: ${planPath}`);
+  checkPlanPath(planPath);
   requireCondition(isClean(root), "The checkout has uncommitted changes");
   const plan = readCommittedPlan(root, planPath);
   requireCondition(lstatSync(join(root, planPath)).isFile(), `Invalid plan path: ${planPath} is a symlink`);
