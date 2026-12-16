@@ -70,6 +70,7 @@ async def test_every_route_needs_the_token(tmp_path):
             ("POST", "/indexed"),
             ("POST", "/index/op-00001/cancel"),
             ("POST", "/search"),
+            ("POST", "/search/batch"),
             ("POST", "/page"),
             ("POST", "/subjects/os/drop"),
             ("GET", "/models"),

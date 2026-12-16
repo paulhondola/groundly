@@ -111,6 +111,20 @@ class RagSearchResponse(_Strict):
     hits: list[RagHit]
 
 
+class RagBatchSearchRequest(_Strict):
+    subject: str
+    representation: str = "default"
+    queries: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1, max_length=150)
+    k: int = Field(ge=1, le=50)
+    rerank: bool = True
+
+
+class RagBatchSearchResponse(_Strict):
+    """One list of hits per query, in the order of the queries."""
+
+    results: list[list[RagHit]]
+
+
 class RagPageRequest(_Strict):
     subject: str
     representation: str = "default"

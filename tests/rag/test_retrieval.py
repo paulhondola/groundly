@@ -16,7 +16,7 @@ from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.index_store import IndexStore
 from groundly_rag.pins import EMBEDDING_DIM
 from groundly_rag.reranker import OverlapReranker
-from groundly_rag.retrieval import CHANNEL_K, RERANK_POOL, RRF_K, rrf, search
+from groundly_rag.retrieval import CHANNEL_K, RERANK_POOL, RRF_K, rrf, search, search_many
 from groundly_rag.spool import stage_vectors
 
 A, B = "a" * 64, "b" * 64
@@ -699,6 +699,80 @@ def test_bounded_batches_and_ranking_context(tmp_path):
         ranked_text = next(rt for rt in ranked_texts if rt == passage.ranking_text)
         assert ranked_text == passage.ranking_text
         assert "Quantum Scheduling Context" not in hit.text
+    finally:
+        reader.close()
+        writer.close()
+
+
+def _three_topics(tmp_path):
+    store, emb = IndexStore(tmp_path / "index.db"), HashEmbedder()
+    for name, topic in [
+        ("a.md", "process scheduling"),
+        ("b.md", "virtual memory"),
+        ("c.md", "deadlock"),
+    ]:
+        chunks = _chunks(*(f"{topic} passage {i} {'round ' * i}" for i in range(5)))
+        store.replace_file("s", name, A, chunks, emb.encode([c.text for c in chunks]))
+    return store, emb
+
+
+_QUERIES = ["process scheduling round", "virtual memory passage 3", "circular wait deadlock"]
+
+
+@pytest.mark.parametrize("rerank", [True, False])
+def test_a_batch_returns_what_separate_searches_return(tmp_path, rerank):
+    store, emb = _three_topics(tmp_path)
+    rer = OverlapReranker()
+    separate = [search(store, emb, rer, q, 12, rerank=rerank) for q in _QUERIES]
+    assert search_many(store, emb, rer, _QUERIES, 12, rerank=rerank) == separate
+
+
+def test_a_batch_encodes_once_and_reranks_once(tmp_path):
+    store, emb = _three_topics(tmp_path)
+    encoded: list[list[str]] = []
+    encode = emb.encode
+
+    class _Counting(HashEmbedder):
+        def encode(self, texts):
+            encoded.append(texts)
+            return encode(texts)
+
+    rer = _CountingReranker()
+    search_many(store, _Counting(), rer, _QUERIES, 12)
+    assert encoded == [_QUERIES] and rer.calls == 1
+
+
+def test_an_empty_store_answers_every_query_without_reranking(tmp_path):
+    store = IndexStore(tmp_path / "index.db")
+    rer = _CountingReranker(fail=True)
+    assert search_many(store, HashEmbedder(), rer, _QUERIES, 12) == [[], [], []]
+
+
+def test_a_batch_reads_one_snapshot(tmp_path, monkeypatch):
+    emb = HashEmbedder()
+    path = tmp_path / "index.db"
+    writer = IndexStore(path)
+    writer.replace_file("s", "a.md", A, _chunks("apple"), emb.encode(["apple"]))
+    reader = IndexStore(path, read_only=True)
+    dense = DenseChannel.search
+    replaced = []
+
+    def replace_after_first_dense(self, conn, query, k):
+        ids = dense(self, conn, query, k)
+        if not replaced:
+            replaced.append(True)
+            writer.replace_file("s", "a.md", B, _chunks("orange"), emb.encode(["orange"]))
+        return ids
+
+    def score(pairs):
+        assert not reader.conn.in_transaction
+        return [1.0] * len(pairs)
+
+    monkeypatch.setattr(DenseChannel, "search", replace_after_first_dense)
+    try:
+        answers = search_many(reader, emb, _CountingReranker(scores=score), ["apple", "orange"], 1)
+        assert [(h.text, h.sha256) for hits in answers for h in hits] == [("apple", A)] * 2
+        assert reader.page_chunks("s", "a.md", 1)[0].text == "orange"
     finally:
         reader.close()
         writer.close()

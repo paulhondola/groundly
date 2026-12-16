@@ -18,6 +18,8 @@ from groundly_contracts.api import (
 )
 from groundly_contracts.rag import (
     RAG_INDEX_EVENT,
+    RagBatchSearchRequest,
+    RagBatchSearchResponse,
     RagCacheClearRequest,
     RagCacheClearResponse,
     RagCacheListRequest,
@@ -27,6 +29,7 @@ from groundly_contracts.rag import (
     RagCancelResponse,
     RagDropResponse,
     RagFileOutcome,
+    RagHit,
     RagIndexDone,
     RagIndexedFile,
     RagIndexedRequest,
@@ -214,9 +217,11 @@ class HttpRag:
             # The run already ended, or never started: nothing was stopped.
             log.warning("the RAG service had no running operation %s to stop", operation)
 
-    async def search(self, request: RagSearchRequest) -> RagSearchResponse:
+    async def _post_search(
+        self, path: str, request: RagSearchRequest | RagBatchSearchRequest
+    ) -> httpx.Response:
         try:
-            response = await self._post("a search", "/search", request, timeout=SEARCH_TIMEOUT)
+            response = await self._post("a search", path, request, timeout=SEARCH_TIMEOUT)
         except RagFailed as exc:
             if isinstance(exc.__cause__, httpx.TimeoutException):
                 raise RagFailed(
@@ -228,14 +233,33 @@ class HttpRag:
             raise IndexNotBuilt(request.subject)
         if response.status_code != 200:
             raise self._fail(response)
-        result = _reply(RagSearchResponse, response)
-        if len(result.hits) > request.k:
-            raise RagFailed("the RAG service returned more hits than requested")
+        return response
+
+    @staticmethod
+    def _check_hits(answers: list[list[RagHit]], k: int) -> None:
+        """No answer exceeds `k`, and all answers together cite one revision of each file."""
         revisions: dict[tuple[str, str], str] = {}
+        for hits in answers:
+            if len(hits) > k:
+                raise RagFailed("the RAG service returned more hits than requested")
+            for hit in hits:
+                key = (hit.source, hit.relative_path)
+                if revisions.setdefault(key, hit.sha256) != hit.sha256:
+                    raise RagFailed("the RAG service mixed revisions of a search result")
+
+    async def search_batch(self, request: RagBatchSearchRequest) -> RagBatchSearchResponse:
+        response = await self._post_search("/search/batch", request)
+        result = _reply(RagBatchSearchResponse, response)
+        if len(result.results) != len(request.queries):
+            raise RagFailed("the RAG service did not return one result per query")
+        self._check_hits(result.results, request.k)
+        return result
+
+    async def search(self, request: RagSearchRequest) -> RagSearchResponse:
+        response = await self._post_search("/search", request)
+        result = _reply(RagSearchResponse, response)
+        self._check_hits([result.hits], request.k)
         for hit in result.hits:
-            key = (hit.source, hit.relative_path)
-            if revisions.setdefault(key, hit.sha256) != hit.sha256:
-                raise RagFailed("the RAG service mixed revisions of a search result")
             if request.explain:
                 details = hit.explain
                 if details is None:
