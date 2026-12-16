@@ -8,19 +8,22 @@ import threading
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from groundly_client import Client, GroundlyError, NotRunning
 from groundly_contracts.api import (
+    CacheUsage,
     FileOutcome,
     HitExplain,
+    JobDetail,
     JobInfo,
     ModelInfo,
     ModelList,
     RagStatus,
 )
 from groundly_contracts.runtime import home, read_start, start_path
+from typer.core import TyperGroup
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -161,6 +164,11 @@ def _print_unavailable(job: JobInfo) -> None:
         )
 
 
+def _print_cache_warnings(job: JobDetail) -> None:
+    for warning in job.cache_warnings:
+        typer.echo(f"cache warning: {warning}", err=True)
+
+
 def _follow(client: Client, job_id: int, verbose: bool) -> None:
     """Print each file as the job records it, then its summary and final state. Exits 0 only
     for a job that succeeded with no failed file; Ctrl-C leaves the job running."""
@@ -180,6 +188,7 @@ def _follow(client: Client, job_id: int, verbose: bool) -> None:
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
     _print_unavailable(job)
+    _print_cache_warnings(job)
     typer.echo(_summary(job.items))
     typer.echo(" ".join(["job", str(job_id), job.state, *_cause(job)]))
     if job.state != "succeeded" or any(f.status == "failed" for f in job.items):
@@ -477,6 +486,104 @@ def unload_models() -> None:
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
     typer.echo("RAG stopped — its memory is free" if result.stopped else "RAG is not running")
+
+
+class _CacheGroup(TyperGroup):
+    """Route `groundly cache clear ...` to `clear` while allowing `groundly cache <subject>`."""
+
+    def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
+        if args and args[0] in self.commands:
+            super().parse_args(ctx, [])
+            ctx._protected_args, ctx.args = args[:1], args[1:]
+            return ctx.args
+        return super().parse_args(ctx, args)
+
+
+cache_app = typer.Typer(
+    cls=_CacheGroup,
+    help="Inspect and clear subject extraction caches.",
+)
+app.add_typer(cache_app, name="cache")
+
+
+def _entry_word(count: int) -> str:
+    return "entry" if count == 1 else "entries"
+
+
+def _format_cache_lines(items: list[CacheUsage]) -> list[str]:
+    if not items:
+        return ["no extraction cache entries"]
+    width = max(len("total"), *(len(item.subject) for item in items))
+    lines = [
+        f"{item.subject:<{width}}  {item.entries} {_entry_word(item.entries)}  "
+        f"{_format_bytes(item.bytes)}"
+        for item in items
+    ]
+    total_entries = sum(item.entries for item in items)
+    total_bytes = sum(item.bytes for item in items)
+    lines.append(
+        f"{'total':<{width}}  {total_entries} {_entry_word(total_entries)}  "
+        f"{_format_bytes(total_bytes)}"
+    )
+    return lines
+
+
+@cache_app.callback(invoke_without_command=True)
+def cache(
+    ctx: typer.Context,
+    target: Annotated[str | None, typer.Argument()] = None,
+    subject: Annotated[
+        str | None,
+        typer.Option("--subject", help="Subject to inspect (use for a subject named 'clear')"),
+    ] = None,
+) -> None:
+    """Show extraction cache entry counts and disk usage."""
+    if ctx.invoked_subcommand is not None:
+        return
+    if target is not None and subject is not None:
+        raise _fail("pass either a positional subject or --subject, never both")
+    chosen = subject if subject is not None else target
+    try:
+        listing = Client().cache(chosen)
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    for line in _format_cache_lines(listing.items):
+        typer.echo(line)
+
+
+@cache_app.command("clear")
+def clear_cache(
+    subject: Annotated[str | None, typer.Argument()] = None,
+    all_subjects: Annotated[
+        bool, typer.Option("--all", help="Clear every subject's extraction cache")
+    ] = False,
+    yes: Annotated[bool, typer.Option("-y", "--yes", help="Do not ask first")] = False,
+) -> None:
+    """Clear SUBJECT's extraction cache, or all subjects' caches with --all."""
+    if (subject is not None) == all_subjects:
+        raise _fail("pass a subject or --all, never both")
+    if not yes:
+        target_desc = (
+            "all subjects' extraction caches" if all_subjects else f"{subject}'s extraction cache"
+        )
+        typer.confirm(
+            f"Clear {target_desc}? Next indexing will re-extract changed or uncached files; "
+            "indexes, models and linked folders are not touched.",
+            abort=True,
+        )
+    try:
+        result = Client().clear_cache(subject=subject, all_subjects=all_subjects)
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    if result.cleared:
+        for line in _format_cache_lines(result.cleared):
+            typer.echo(f"cleared  {line}")
+    elif not result.failures:
+        typer.echo("no extraction cache entries cleared")
+    if result.failures:
+        for subj, reason in sorted(result.failures.items()):
+            typer.echo(f"failed  {subj}: {reason}", err=True)
+        raise typer.Exit(1)
 
 
 def main() -> None:

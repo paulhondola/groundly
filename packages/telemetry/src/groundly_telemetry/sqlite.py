@@ -26,6 +26,7 @@ ATTRIBUTES: frozenset[str] = frozenset(
                 "outcome",
                 "engine",
                 "model",
+                "cache_hit",
             )
         ),
     }

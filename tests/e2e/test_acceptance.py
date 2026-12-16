@@ -301,3 +301,38 @@ def test_10_the_material_route_serves_the_cited_pdf(started, corpus):
     assert material.headers["x-content-type-options"] == "nosniff"
     assert material.content == (corpus / hit["relative_path"]).read_bytes()
     assert httpx.get(f"{url}/s/demo/materials/corpus/Lectures/missing.pdf").status_code == 404
+
+
+async def test_cache_clear_preserves_search_and_page(started, monkeypatch):
+    home, env, groundly = started
+    monkeypatch.setenv("GROUNDLY_HOME", str(home))
+    info = runtime.read_start()
+    assert info is not None
+    client = GroundlyClient(info.url)
+
+    listing_before = client.cache("demo")
+    assert listing_before.items and listing_before.items[0].entries > 0
+
+    transport = StdioTransport(command="groundly", args=["mcp"], env=env)
+
+    async def snapshot_evidence() -> tuple[dict, dict, dict, dict]:
+        search_http = client.search("demo", MEMORY_QUERY).model_dump()
+        assert search_http["hits"]
+        uri = search_http["hits"][0]["uri"]
+        page_http = client.page(uri).model_dump()
+        async with Client(transport) as relay:
+            search_mcp = (
+                await relay.call_tool("search", {"subject": "demo", "query": MEMORY_QUERY})
+            ).structured_content
+            page_mcp = (await relay.call_tool("get_page", {"uri": uri})).structured_content
+        return search_http, page_http, search_mcp, page_mcp
+
+    before = await snapshot_evidence()
+
+    cleared = groundly("cache", "clear", "demo", "-y")
+    assert cleared.returncode == 0, cleared.stdout + cleared.stderr
+    listing_after = client.cache("demo").items
+    assert [(item.subject, item.entries, item.bytes) for item in listing_after] == [("demo", 0, 0)]
+
+    after = await snapshot_evidence()
+    assert after == before

@@ -1,11 +1,30 @@
 """Outbound ports of the system module."""
 
+from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 
-from groundly_contracts.api import ModelList
+from groundly_contracts.api import CacheClearResult, CacheListing, ModelList
 from groundly_contracts.rag import WorkerHealth
 
 from groundly_server.modules.system.domain import WorkerState
+
+
+class CacheAdmin(Protocol):
+    async def list_cache(self, subjects: list[str]) -> CacheListing: ...
+
+    async def clear_cache(self, subjects: list[str]) -> CacheClearResult: ...
+
+
+class CacheSubjects(Protocol):
+    def exists(self, subject: str) -> bool: ...
+
+    def names(self) -> list[str]: ...
+
+
+class SubjectJobs(Protocol):
+    def active(self, subject: str) -> tuple[int, str] | None: ...
+
+    def admission(self, subject: str) -> AbstractAsyncContextManager[object]: ...
 
 
 class ModelAdmin(Protocol):

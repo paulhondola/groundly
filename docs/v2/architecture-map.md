@@ -2,7 +2,7 @@
 
 The architecture as decided, one diagram per concern, each part marked with the phase that builds it. After a phase merges, update the marks here; the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) stays the source of truth for decisions and their reasons.
 
-**Legend.** Green marks features built through Phase 3. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
+**Legend.** Green marks features built through Phase 5a. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
 
 **Principle.** Core holds the business state and rules and routes every operation through Mediary. Everything that computes, loads a model or runs an untrusted process is an isolated service: a child process of Core on loopback with its own token, started on demand, reached only from a handler Mediary dispatched.
 
@@ -30,7 +30,7 @@ flowchart TB
         H --> D[Domain rules]:::built
         H --> DB[(Business storage)]:::built
         H --> P[Service ports]:::built
-        SUP[Supervisor]:::planned
+        SUP[Supervisor]:::built
     end
 
     P --> RAG[RAG service]:::built
@@ -71,7 +71,7 @@ flowchart TB
         RET[retrieval]:::built
         IDX[indexing]:::built
         JOB[jobs]:::built
-        SYS[system]:::planned
+        SYS[system]:::built
         LATER[grounding · assessments · runs · sharing]:::planned
     end
 
@@ -155,10 +155,10 @@ flowchart LR
     classDef planned fill:#f3f4f6,stroke:#9ca3af,stroke-dasharray:4 3
 
     ST[groundly status · page header]:::built --> GS[GetStatus]:::built
-    GS --> SYS[system module]:::planned
-    SYS --> RAG[RAG]:::planned
-    RAG --> KIDS[extraction · models]:::planned
-    SYS --> JOBS[jobs]:::planned
+    GS --> SYS[system module]:::built
+    SYS --> RAG[RAG]:::built
+    RAG --> KIDS[extraction · models]:::built
+    SYS --> JOBS[jobs]:::built
     SYS --> TEL[telemetry]:::planned
     SYS --> SVC[bridge · sandbox · MeMo]:::planned
     SYS --> REM[remote]:::planned
@@ -206,7 +206,9 @@ flowchart TB
 | Index run, extraction child (extracts and chunks), embedder protocol, dense vectors | 1–2 |
 | Channel protocol, sparse, BM25, RRF, reranker, `explain`, `/page` | 3 |
 | Health with loaded models and work in progress, the fetch process, model list, install and uninstall | 4 |
-| Extraction/chunking split, index orchestration out of `app.py`, fusion as a seam, named profiles, representation compatibility | 5 |
+| Verified snapshots, RAG-owned chunking, cache and index orchestration outside `app.py` | 5a |
+| Named profiles, representation compatibility and activation | 5b |
+| Fusion protocol, OCR extensions, experimental semantic chunker | 5c–5e |
 
 A lean pipeline: no Mediary, no layers. Extension lives in protocols (embedder, channel, reranker; later extractor, chunker, fusion) and a registry by name in Phase 5.
 
@@ -290,7 +292,7 @@ flowchart TB
 
     subgraph Home["~/.groundly"]
         RT[start.json · jobs.db · traces.db]:::built
-        CFG[config.toml]:::planned
+        CFG[config.toml]:::built
         OPS[remote.db · activity.db]:::planned
         MOD[models]:::built
         subgraph Subject["subjects/name"]
@@ -298,13 +300,15 @@ flowchart TB
             SDB[(subject.db)]:::built
             PDB[(progress.db)]:::planned
             IDB[(representations/id/index.db)]:::built
+            CACHE[extraction-cache]:::built
         end
     end
     LINK[Linked folders]:::built
 
     CORE[Core] --> RT & MAN & SDB
-    CORE -. reads .-> CFG
+    CORE --> CFG
     RAGS[RAG] --> IDB & MOD
+    RAGS -.-> CACHE
     RAGS -. reads .-> LINK
 ```
 
@@ -312,6 +316,8 @@ flowchart TB
 | --- | --- |
 | `start.json`, `jobs.db`, `traces.db`, `manifest.json`, `sources.toml`, `subject.db` (materials), `index.db`, `models/` | 1–2 |
 | Idle settings in `config.toml`, complete models in `models/<model>/<revision>/` | 4 |
+| Subject-local extraction cache shared across RAG builds | 5a |
+| Representation catalog and per-file outcomes in `subject.db` | 5b |
 | Evidence, topics, questions in `subject.db` | 6 |
 | `progress.db` | 7 |
 | General configuration commands, `remote.db`, `activity.db`, managed copies | 9 |
@@ -341,7 +347,7 @@ erDiagram
     }
 ```
 
-`MATERIALS`, `EVIDENCE`, `QUESTIONS` and `TOPICS` live in `subject.db` (Core); the rest in `index.db` (RAG). The file tree is `(source, relative_path)`; no folder table. Both sides record the revision: Core's is what it scanned, RAG's is what the chunks came from, and a mismatch flags a hit `stale`.
+`MATERIALS`, `EVIDENCE`, `QUESTIONS` and `TOPICS` live in `subject.db` (Core); the rest in `index.db` (RAG). The file tree is `(source, relative_path)`; no folder table. Both sides record the revision: Core's is what it scanned, RAG's is what the chunks came from, and a mismatch flags a hit `stale` through 5a. In 5b search requires a current active representation.
 
 `vectors` carries no partition column until filtered search arrives; `index.db` rebuilds cleanly on a schema bump when it does. Open: the contents of a knowledge-only bundle (Phase 9).
 
@@ -370,7 +376,7 @@ flowchart LR
 | `get_page` and the `groundly://` resource | 3 |
 | Passage handle (digest of source, path, revision, chunk), question gate, evidence snapshot, historical evidence | 6 |
 
-Open, for the Phase 6 spec: whether the gate accepts unavailable passages and rejects stale ones.
+Phase 5b excludes old revisions and removed files from search. The Phase 6 spec settles how the gate handles unavailable sources.
 
 ## 11. Contracts and frontend
 
@@ -437,10 +443,10 @@ flowchart LR
     classDef planned fill:#f3f4f6,stroke:#9ca3af,stroke-dasharray:4 3
 
     CORE[Core spans]:::built --> TDB[(traces.db)]:::built
-    JOB[Job spans]:::planned --> TDB
+    JOB[Job spans]:::built --> TDB
     RAG[RAG spans]:::built --> TDB
     SVC[Bridge · sandbox spans]:::planned --> TDB
-    PRUNE[7-day prune]:::planned -.-> TDB
+    PRUNE[7-day prune]:::built -.-> TDB
     TDB -.-> VIEW[Trace view]:::planned
     TDB -.-> OTLP[OTLP export]:::planned
 ```
@@ -457,10 +463,16 @@ Traces serve debugging. Every process writes its own spans to the one file; no c
 
 ## What this changes in the phases
 
+See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-design.md#7-phases) for all phases and delivery status.
+
 | Phase | Added by these decisions |
 | --- | --- |
 | 3 | Increment 1 (`get_page`) also brings the narrow ports, per-module import contracts and worker errors in infra. |
 | 4 | On-demand services, idle settings, `groundly models`, offline use once installed, status tree, linked job spans, trace retention and lifecycle measurements. |
-| 5 | Representation compatibility; index orchestration out of `app.py`, with the extraction/chunking split. |
+| [5a](../superpowers/specs/2026-12-14-v2-phase-5a-pipeline-design.md) | Verified snapshots, shared extraction cache, `groundly cache`, structural chunking and fixed-size benchmark windows. |
+| 5b | Select indexes and profiles, validate source settings, block searches on outdated indexes and expose chunker choice. |
+| 5c | Select and explain an alternative to RRF on a compatible index. |
+| 5d | Add Granite-Docling and optional MinerU2.5 indexing and model management. |
+| 5e | Compare experimental semantic splitting against structural and fixed-size chunks. |
 | 6 | Passage handle; the gate's stale and unavailable rule. |
 | 8 | ACP bridge and Sandbox services, with v1's permission seam and its isolation tests kept inside the sandbox; the run token held by the bridge, never the agent; runs as jobs; one running job per subject; `/api/events`; runs unavailable on Windows, recorded as a deliberate parity change. |

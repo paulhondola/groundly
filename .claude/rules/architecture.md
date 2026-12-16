@@ -28,6 +28,8 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 - The index lane runs one job at a time; runs are jobs in their own lane (5 running, 10 waiting); a subject has one running job across lanes, index first. No shared memory permit.
 - SQLite everywhere with WAL and `busy_timeout`. Units of work are explicit and never span extraction, embedding or an agent run.
 - Linked source files are never modified or deleted by Groundly.
+- From Phase 5a, extraction reads a verified private snapshot on a cache miss. RAG owns the disposable subject-local extraction cache and chunks bounded page batches outside the parser. Cache hits still require revision checks.
+- From Phase 5b, ordinary indexing targets standard Docling. Only the active representation serves search. Changing the active selection never changes the default indexing target.
 - Agents run inside the Sandbox service (no `~/.groundly`, no linked folders, no loopback); without a sandbox for the platform, page runs are unavailable.
 
 ## Packaging

@@ -71,7 +71,7 @@ async def test_a_schema_1_jobs_db_is_upgraded_in_place(tmp_path):
     old = await store.get(1)
     assert (old.state, old.unavailable_sources) == ("failed", None)
     with sqlite3.connect(tmp_path / "jobs.db") as c:
-        assert c.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert c.execute("PRAGMA user_version").fetchone()[0] == 3
 
 
 async def test_an_upgrade_interrupted_after_its_column_was_added_completes(tmp_path):
@@ -85,4 +85,78 @@ async def test_an_upgrade_interrupted_after_its_column_was_added_completes(tmp_p
         c.execute("PRAGMA user_version = 1")  # the crash came before the version was written
     await SqlJobStore(tmp_path / "jobs.db").get(1)
     with sqlite3.connect(tmp_path / "jobs.db") as c:
-        assert c.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert c.execute("PRAGMA user_version").fetchone()[0] == 3
+
+
+async def test_schema_2_jobs_db_is_upgraded_to_v3_with_nullable_cache_fields(tmp_path):
+    with sqlite3.connect(tmp_path / "jobs.db") as c:
+        c.execute(
+            "CREATE TABLE jobs (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, subject TEXT NOT NULL,"
+            " sources JSON, state TEXT NOT NULL, created_at TEXT NOT NULL, started_at TEXT,"
+            " finished_at TEXT, retry_of INTEGER, error TEXT, reason TEXT,"
+            " unavailable_sources JSON)"
+        )
+        c.execute(
+            "CREATE TABLE job_items (job_id INTEGER, seq INTEGER, source TEXT NOT NULL,"
+            " relative_path TEXT NOT NULL, status TEXT NOT NULL, pages INTEGER,"
+            " chunks INTEGER NOT NULL, error TEXT, at TEXT NOT NULL, PRIMARY KEY (job_id, seq))"
+        )
+        c.execute(
+            "INSERT INTO jobs (kind, subject, state, created_at) VALUES ('index', 'os', 'succeeded', 't')"
+        )
+        c.execute(
+            "INSERT INTO job_items (job_id, seq, source, relative_path, status, pages, chunks, error, at)"
+            " VALUES (1, 1, 's', 'a.pdf', 'indexed', 1, 2, NULL, 't')"
+        )
+        c.execute("PRAGMA user_version = 2")
+
+    store = SqlJobStore(tmp_path / "jobs.db")
+    old = await store.get(1)
+    assert old is not None and old.cache_warnings is None
+    old_items = await store.items(1)
+    assert len(old_items) == 1
+    assert (old_items[0].cache.hits, old_items[0].cache.misses) == (0, 0)
+    assert old_items[0].cache_warnings == []
+    with sqlite3.connect(tmp_path / "jobs.db") as c:
+        assert c.execute("PRAGMA user_version").fetchone()[0] == 3
+
+
+async def test_cache_outcomes_and_warnings_persist_atomically_and_reject_malformed(tmp_path):
+    from groundly_contracts.api import CacheStats
+    from pydantic import ValidationError
+
+    store = SqlJobStore(tmp_path / "jobs.db")
+    job = await store.add(Job("index", "os", None, created_at="t1"))
+    job.start("t2")
+    await store.add_item(
+        job.id,
+        FileOutcome(
+            source="s",
+            relative_path="a.pdf",
+            status="indexed",
+            pages=1,
+            chunks=2,
+            error=None,
+            cache=CacheStats(hits=0, misses=1, corrupt=1, write_failures=0),
+            cache_warnings=["cache_corrupt"],
+        ),
+        "t2",
+    )
+    job.finish(
+        "t3", stopped_on_cancel=False, unavailable_sources=[], cache_warnings=["prune_failed"]
+    )
+    await store.save(job)
+
+    reloaded_job = await store.get(job.id)
+    assert reloaded_job is not None and reloaded_job.cache_warnings == ["prune_failed"]
+    reloaded_items = await store.items(job.id)
+    assert reloaded_items[0].cache == CacheStats(hits=0, misses=1, corrupt=1, write_failures=0)
+    assert reloaded_items[0].cache_warnings == ["cache_corrupt"]
+
+    with sqlite3.connect(tmp_path / "jobs.db") as c:
+        c.execute(
+            "UPDATE job_items SET cache_stats = ? WHERE job_id = ?",
+            ('{"hits": -1, "misses": 0, "corrupt": 0, "write_failures": 0}', job.id),
+        )
+    with pytest.raises(ValidationError):
+        await store.items(job.id)

@@ -264,3 +264,50 @@ def test_status_parses_full_shape():
     assert status.rag.children_mb == 812
     assert status.rag.models == ["bge-m3"]
     assert (status.jobs.running, status.jobs.queued) == (1, 2)
+
+
+def test_cache_and_clear_cache_use_their_routes():
+    sent = []
+    replies = {
+        "/api/cache": {"items": [{"subject": "apd", "entries": 3, "bytes": 1024}]},
+        "/api/cache/clear": {
+            "cleared": [{"subject": "apd", "entries": 3, "bytes": 1024}],
+            "failures": {},
+        },
+    }
+
+    def answer(request):
+        body = json.loads(request.content) if request.content else None
+        sent.append((request.method, request.url.path, dict(request.url.params), body))
+        return httpx.Response(200, json=replies[request.url.path])
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
+    listing = client.cache()
+    assert len(listing.items) == 1 and listing.items[0].subject == "apd"
+    one = client.cache("apd")
+    assert one.items[0].entries == 3
+    cleared_one = client.clear_cache(subject="apd")
+    assert cleared_one.cleared[0].bytes == 1024
+    cleared_all = client.clear_cache(all_subjects=True)
+    assert cleared_all.failures == {}
+
+    with pytest.raises(GroundlyError):
+        client.clear_cache()
+    with pytest.raises(GroundlyError):
+        client.clear_cache(subject="apd", all_subjects=True)
+
+    no_send_client = Client(
+        "http://127.0.0.1:1",
+        transport=httpx.MockTransport(lambda _req: (_ for _ in ()).throw(AssertionError("sent"))),
+    )
+    with pytest.raises(GroundlyError):
+        no_send_client.clear_cache()
+    with pytest.raises(GroundlyError):
+        no_send_client.clear_cache(subject="apd", all_subjects=True)
+
+    assert sent == [
+        ("GET", "/api/cache", {}, None),
+        ("GET", "/api/cache", {"subject": "apd"}, None),
+        ("POST", "/api/cache/clear", {}, {"subject": "apd", "all_subjects": False}),
+        ("POST", "/api/cache/clear", {}, {"subject": None, "all_subjects": True}),
+    ]

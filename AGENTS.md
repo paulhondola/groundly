@@ -5,7 +5,7 @@ Groundly is a local-first study app: it indexes course materials, serves cited e
 ## Where things are decided
 
 - **Architecture and decisions:** [v2 architecture spec](docs/superpowers/specs/2026-12-09-v2-architecture-design.md) — the source of truth.
-- **Phase specs:** `docs/superpowers/specs/2026-12-09-v2-phase-*-design.md`; plans in `docs/superpowers/plans/`.
+- **Phase specs:** `docs/superpowers/specs/*-v2-phase-*-design.md`; plans in `docs/superpowers/plans/`.
 - **v1 parity:** [docs/v2/parity.md](docs/v2/parity.md) — every v1 capability with its v2 phase.
 - **Performance baseline:** [docs/v2/baseline.md](docs/v2/baseline.md).
 - **v1 reference only:** [docs/v1/](docs/v1/README.md) and commit `d4cc0fb` (`git show d4cc0fb:<path>`). v1 is retired; nothing in v2 reads its data.
@@ -45,9 +45,9 @@ uv run --locked --all-packages ruff check src apps packages services tests
 
 ## Working rules
 
-- Develop on `v2-rebuild`; commit finished, tested work.
+- Develop on phase branches and merge main phases directly into `main`. Commit finished, tested work.
 - A decision change updates the v2 architecture spec in the same commit.
-- Review finished work with the `security-reviewer` and `adversarial-reviewer` agents.
+- At PR completion run the [project review skill](.agents/skills/review/SKILL.md) once (Codex `$review`, Claude Code `/review`). Dispatch all ten independent reviewers. If a built-in command takes precedence, ask the host to follow `docs/agents/review/orchestrator.md` and dispatch all ten. Skip per-task reviews.
 - Never commit `docs/refactoring-draft.md`, `bench/results/`, `bench/reference/` or course material.
 
 ## Issue tracker

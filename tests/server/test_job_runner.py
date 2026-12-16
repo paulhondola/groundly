@@ -558,3 +558,62 @@ async def test_shutdown_propagating_cancelled_error_clears_current_and_marks_spa
         rows = conn.execute("select name, attributes from spans where name = 'job'").fetchall()
     assert len(rows) == 1
     assert json.loads(rows[0][1])["groundly.outcome"] == "interrupted"
+
+
+async def test_clear_cache_and_job_start_serialize_via_admission(tmp_path):
+    from groundly_contracts.api import CacheClearResult, CacheUsage
+    from groundly_server.modules.subjects.domain import SubjectBusy
+    from groundly_server.modules.system import ClearCache
+    from groundly_server.modules.system.application import ClearCacheHandler
+
+    registry = FileRegistry(tmp_path / "home")
+    registry.write_manifest(Manifest("os", None, "t"))
+    registry.write_manifest(Manifest("db", None, "t"))
+    subjects = SubjectCatalog(registry, InMemorySubjectStore())
+
+    clearing, release_clear = asyncio.Event(), asyncio.Event()
+
+    class SlowCacheAdmin:
+        async def list_cache(self, targets):
+            raise AssertionError("not called")
+
+        async def clear_cache(self, targets):
+            clearing.set()
+            await release_clear.wait()
+            return CacheClearResult(
+                cleared=[CacheUsage(subject=s, entries=1, bytes=10) for s in targets],
+                failures={},
+            )
+
+    gate = asyncio.Event()
+    runner, store, executor = await make(blocked(gate), done())
+
+    # 1. Clear holds admission("os") across worker I/O without holding JobRunner._lock:
+    #    a queued job for "os" cannot transition to running until clear releases admission,
+    #    while enqueueing for "db" is not blocked.
+    clear_task = asyncio.create_task(
+        ClearCacheHandler(SlowCacheAdmin(), subjects, runner).handle(ClearCache(subject="os"))
+    )
+    await clearing.wait()
+    job_os = await runner.enqueue_index("os", None)
+    await asyncio.sleep(0.05)
+    assert executor.calls == []  # _run is waiting on admission("os")
+    job_db = await runner.enqueue_index("db", None)  # JobRunner._lock is free
+    assert job_db.state == "queued"
+
+    release_clear.set()
+    res = await clear_task
+    assert res.cleared[0].subject == "os"
+
+    await executor.next_call()  # now "os" runs
+    assert runner.running() == (job_os.id, "os")
+
+    # 2. While "os" is running, ClearCache refuses before touching worker I/O
+    with pytest.raises(SubjectBusy):
+        await ClearCacheHandler(SlowCacheAdmin(), subjects, runner).handle(
+            ClearCache(all_subjects=True)
+        )
+
+    gate.set()
+    assert (await finished(store, job_db.id)).state == "succeeded"
+    await runner.shutdown()

@@ -2,17 +2,31 @@
 
 import asyncio
 import os
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 
-from groundly_contracts.api import CoreStatus, JobCounts, ModelList, RagStatus, Status
+from groundly_contracts.api import (
+    CacheClearResult,
+    CacheListing,
+    CoreStatus,
+    JobCounts,
+    ModelList,
+    RagStatus,
+    Status,
+)
 from groundly_contracts.runtime import VERSION
 from mediary.cqrs import Command, Query, command, query
 
 from groundly_server.infra.workers import WorkerBusy
+from groundly_server.modules.subjects import SubjectBusy, SubjectName, SubjectNotFound
+from groundly_server.modules.system.domain import InvalidCacheClearTarget
 from groundly_server.modules.system.ports import (
+    CacheAdmin,
+    CacheSubjects,
     JobActivity,
     ModelAdmin,
     ProcessMemory,
+    SubjectJobs,
     WorkerControl,
 )
 
@@ -189,3 +203,63 @@ class UninstallModelsHandler:
     async def handle(self, _cmd: UninstallModels) -> int:
         _require_idle_jobs(self._jobs)
         return await self._models.uninstall()
+
+
+@query
+@dataclass(frozen=True)
+class ListCache(Query[CacheListing]):
+    subject: str | None = None
+
+
+class ListCacheHandler:
+    def __init__(self, cache: CacheAdmin, subjects: CacheSubjects) -> None:
+        self._cache = cache
+        self._subjects = subjects
+
+    async def handle(self, query: ListCache) -> CacheListing:
+        if query.subject is not None:
+            subject = SubjectName.parse(query.subject)
+            if not await asyncio.to_thread(self._subjects.exists, subject):
+                raise SubjectNotFound(subject)
+            targets = [subject]
+        else:
+            targets = await asyncio.to_thread(self._subjects.names)
+        return await self._cache.list_cache(targets)
+
+
+@command
+@dataclass(frozen=True)
+class ClearCache(Command[CacheClearResult]):
+    subject: str | None = None
+    all_subjects: bool = False
+
+
+class ClearCacheHandler:
+    def __init__(self, cache: CacheAdmin, subjects: CacheSubjects, jobs: SubjectJobs) -> None:
+        self._cache = cache
+        self._subjects = subjects
+        self._jobs = jobs
+
+    async def handle(self, cmd: ClearCache) -> CacheClearResult:
+        if (cmd.subject is not None) == cmd.all_subjects:
+            raise InvalidCacheClearTarget()
+        if cmd.subject is not None:
+            subject = SubjectName.parse(cmd.subject)
+            async with self._jobs.admission(subject):
+                if (active := self._jobs.active(subject)) is not None:
+                    raise SubjectBusy(subject, *active)
+                if not await asyncio.to_thread(self._subjects.exists, subject):
+                    raise SubjectNotFound(subject)
+                return await self._cache.clear_cache([subject])
+        while True:
+            targets = sorted(await asyncio.to_thread(self._subjects.names))
+            async with AsyncExitStack() as stack:
+                for target in targets:
+                    await stack.enter_async_context(self._jobs.admission(target))
+                latest = sorted(await asyncio.to_thread(self._subjects.names))
+                if latest != targets:
+                    continue
+                for target in targets:
+                    if (active := self._jobs.active(target)) is not None:
+                        raise SubjectBusy(target, *active)
+                return await self._cache.clear_cache(targets)

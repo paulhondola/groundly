@@ -135,6 +135,20 @@ class SubjectCatalog:
     def exists(self, subject: str) -> bool:
         return self._registry.manifest(subject) is not None
 
+    def names(self) -> list[str]:
+        """Sorted subject IDs currently registered in Core's catalog."""
+        names: list[str] = []
+        for entry in self._registry.manifests():
+            if isinstance(entry, SourcesFileInvalid):
+                candidate = entry.path.parent.name
+                try:
+                    names.append(SubjectName.parse(candidate))
+                except InvalidSubjectName:
+                    continue
+            else:
+                names.append(entry.name)
+        return sorted(set(names))
+
     def sources(self, subject: str) -> list[Source]:
         return self._registry.sources(subject)
 

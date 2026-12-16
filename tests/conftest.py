@@ -6,8 +6,10 @@ from pathlib import Path
 import httpx
 import pytest
 from groundly_rag.app import create_app as create_rag
+from groundly_rag.chunking import StructuralChunker
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.models.store import ModelStore, default_store
+from groundly_rag.pipeline import OfflineTokenizer
 from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
 from groundly_server.settings import Settings
@@ -26,6 +28,12 @@ def cached_models() -> ModelStore:
 @pytest.fixture(scope="session")
 def docling_models(cached_models) -> Path:
     return cached_models.path("docling")
+
+
+@pytest.fixture
+def stub_chunker() -> StructuralChunker:
+    """Deterministic offline structural chunker for stub-worker fixtures."""
+    return StructuralChunker(OfflineTokenizer())
 
 
 @pytest.fixture(scope="module")

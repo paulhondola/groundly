@@ -5,6 +5,9 @@ from typing import TypeVar
 
 import httpx
 from groundly_contracts.api import (
+    CacheClearBody,
+    CacheClearResult,
+    CacheListing,
     Empty,
     IndexBody,
     JobDetail,
@@ -161,3 +164,16 @@ class Client:
 
     def outline(self, subject: str) -> SubjectOutline:
         return self._call(SubjectOutline, "GET", f"/api/subjects/{subject}/outline")
+
+    def cache(self, subject: str | None = None) -> CacheListing:
+        params = {"subject": subject} if subject is not None else None
+        return self._call(CacheListing, "GET", "/api/cache", params=params)
+
+    def clear_cache(
+        self, *, subject: str | None = None, all_subjects: bool = False
+    ) -> CacheClearResult:
+        try:
+            body = CacheClearBody(subject=subject, all_subjects=all_subjects).model_dump()
+        except ValidationError as exc:
+            raise GroundlyError("pass either a subject or all_subjects=True, never both") from exc
+        return self._call(CacheClearResult, "POST", "/api/cache/clear", json=body)

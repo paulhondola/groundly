@@ -36,6 +36,29 @@ async def test_a_reply_that_breaks_the_contract_is_refused():
         await rag.search(RagSearchRequest(subject="s", query="q"))
 
 
+async def test_cache_clear_receipt_covers_every_target_and_allows_partial_success():
+    def handler(request):
+        assert request.url.path == "/cache/clear"
+        return httpx.Response(
+            200,
+            json={
+                "cleared": [{"subject": "a", "entries": 1, "bytes": 12}],
+                "failures": {"a": "cache file is busy"},
+            },
+        )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://rag"
+    ) as client:
+        rag = _rag(client)
+        with pytest.raises(RagFailed, match="omitted a subject during cache clear"):
+            await rag.clear_cache(["a", "b"])
+
+        result = await rag.clear_cache(["a"])
+        assert [(entry.subject, entry.entries) for entry in result.cleared] == [("a", 1)]
+        assert result.failures == {"a": "cache file is busy"}
+
+
 async def test_a_cancel_the_service_does_not_know_is_logged(caplog):
     def handler(request):
         return httpx.Response(200, json={"found": False})
@@ -553,3 +576,69 @@ async def test_http_rag_model_routes_and_busy_uninstall():
     ]
     assert sent[1][2] == b'{"purpose":"index"}'
     assert sent[2][2] == b'{"purpose":"all"}'
+
+
+async def test_prune_cache_round_trips_and_validates_contract(tmp_path):
+    from groundly_contracts.rag import RagIndexedFile, RelativeFile
+
+    def bad_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"warnings": ["not_a_known_warning_code"]})
+
+    bad_rag = _rag(
+        httpx.AsyncClient(transport=httpx.MockTransport(bad_handler), base_url="http://rag")
+    )
+    with pytest.raises(RagFailed, match="validation"):
+        await bad_rag.prune_cache("s", [], [])
+
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), reranker=OverlapReranker())
+    unauth = httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://rag")
+    res = await unauth.post("/cache/prune", json={"subject": "s", "current": [], "removed": []})
+    assert res.status_code == 401
+
+    client = httpx.AsyncClient(
+        transport=httpx.ASGITransport(app),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    )
+    warnings = await _rag(client).prune_cache(
+        "s",
+        [RagIndexedFile(source="src", relative_path="a.md", sha256="a" * 64)],
+        [RelativeFile(source="src", relative_path="b.md")],
+    )
+    assert warnings == []
+
+
+async def test_drop_removes_extraction_cache_as_well_as_representations(tmp_path):
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), reranker=OverlapReranker())
+    client = httpx.AsyncClient(
+        transport=httpx.ASGITransport(app),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    )
+    (tmp_path / "subjects/s/representations").mkdir(parents=True)
+    cache_file = tmp_path / "subjects/s/extraction-cache/ab/cd.jsonl.zst"
+    cache_file.parent.mkdir(parents=True)
+    cache_file.write_bytes(b"cached")
+    await _rag(client).drop("s")
+    assert not (tmp_path / "subjects/s/representations").exists()
+    assert not (tmp_path / "subjects/s/extraction-cache").exists()
+
+
+def test_rag_file_outcome_rejects_malformed_cache_counters():
+    from groundly_contracts.api import CacheStats
+    from pydantic import ValidationError
+
+    for bad in ({"hits": -1}, {"misses": "1"}, {"corrupt": True}, {"write_failures": 1.5}):
+        with pytest.raises(ValidationError):
+            CacheStats(**bad)
+    with pytest.raises(ValidationError):
+        RagFileOutcome(
+            source="src",
+            relative_path="a.md",
+            status="indexed",
+            pages=1,
+            chunks=1,
+            error=None,
+            cache=CacheStats(hits=0),
+            cache_warnings=["unknown_warning"],
+        )

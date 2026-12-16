@@ -7,17 +7,24 @@ import logging
 import os
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from groundly_contracts.api import FileOutcome, IndexResult
-from groundly_contracts.rag import RagFile, RagFileOutcome, RagIndexDone, RagIndexRequest
+from groundly_contracts.api import CacheWarning, FileOutcome, IndexResult
+from groundly_contracts.rag import (
+    RagFile,
+    RagFileOutcome,
+    RagIndexDone,
+    RagIndexedFile,
+    RagIndexRequest,
+    RelativeFile,
+)
 from mediary.cqrs import Command, command
 
-from groundly_server.infra.workers import RagFailed
+from groundly_server.infra.workers import RagFailed, RagUnavailable
 from groundly_server.modules.indexing.domain import (
     DiskFile,
     FileClass,
@@ -199,6 +206,58 @@ class IndexRun:
 
     result: IndexResult
     stopped_on_cancel: bool
+    cache_warnings: list[CacheWarning] = field(default_factory=list)
+
+
+def _reconciliation_targets(
+    plans: list[SourcePlan],
+    rows: dict[tuple[str, str], Material],
+    committed_indexed: dict[tuple[str, str], str],
+    newly_skipped: set[tuple[str, str]],
+    recorded: dict[str, dict[str, Recorded]],
+) -> tuple[list[RagIndexedFile], list[RelativeFile]]:
+    """Collect confirmed current file revisions and explicit removals from available plans only."""
+    current: list[RagIndexedFile] = []
+    removed: list[RelativeFile] = []
+    for plan in plans:
+        if not plan.available:
+            continue
+        disk_keys: set[tuple[str, str]] = set()
+        for f in plan.files:
+            key = (f.source, f.relative_path)
+            if f.cls is not FileClass.MISSING:
+                disk_keys.add(key)
+            if f.cls in (FileClass.UNCHANGED, FileClass.RETURNED):
+                row = rows[key]
+                if row.status == "indexed" and f.sha256 is not None:
+                    current.append(
+                        RagIndexedFile(
+                            source=f.source, relative_path=f.relative_path, sha256=f.sha256
+                        )
+                    )
+                elif row.status == "skipped":
+                    removed.append(RelativeFile(source=f.source, relative_path=f.relative_path))
+            elif f.cls in (FileClass.NEW, FileClass.MODIFIED, FileClass.RETRY):
+                if key in committed_indexed:
+                    current.append(
+                        RagIndexedFile(
+                            source=f.source,
+                            relative_path=f.relative_path,
+                            sha256=committed_indexed[key],
+                        )
+                    )
+                elif key in newly_skipped:
+                    removed.append(RelativeFile(source=f.source, relative_path=f.relative_path))
+            elif f.cls is FileClass.MISSING:
+                removed.append(RelativeFile(source=f.source, relative_path=f.relative_path))
+        for rel, r in recorded.get(plan.source, {}).items():
+            if (
+                not r.available
+                and (plan.source, rel) not in disk_keys
+                and not any(rel.startswith(u + "/") for u in plan.unlisted)
+            ):
+                removed.append(RelativeFile(source=plan.source, relative_path=rel))
+    return current, removed
 
 
 OnOutcome = Callable[[FileOutcome], Awaitable[None]]
@@ -286,26 +345,47 @@ class SourceIndexer:
         for o in early:
             await report(o)
 
+        committed_indexed: dict[tuple[str, str], str] = {}
+        newly_skipped: set[tuple[str, str]] = set()
+
         async def commit(f: PlannedFile, o: RagFileOutcome) -> None:
+            if o.status == "indexed" and o.sha256 is not None:
+                committed_indexed[(f.source, f.relative_path)] = o.sha256
+            elif o.status == "skipped":
+                newly_skipped.add((f.source, f.relative_path))
             await self._catalog.save(subject, [_material(f, o, now)])
             await report(FileOutcome(**o.model_dump(exclude={"sha256"})))
 
         stopped = False
         if sent:
-            # The explicit cancellation check before the RAG run: a cancel during the scan sends
-            # nothing, and every outcome so far is already recorded.
             stopped = cancel is not None and cancel.is_set()
             if not stopped:
                 stopped = await self._prepare(cancel)
             if not stopped:
                 stopped = await self._index(subject, sent, commit, cancel)
+
+        cache_warnings: list[CacheWarning] = []
+        # A completed scan keeps its outcome, but cancellation skips optional maintenance.
+        if not stopped and (cancel is None or not cancel.is_set()):
+            current, removed = _reconciliation_targets(
+                plans, rows, committed_indexed, newly_skipped, recorded
+            )
+            try:
+                for warning in await self._rag.prune_cache(subject, current, removed):
+                    if warning not in cache_warnings:
+                        cache_warnings.append(warning)
+            except (RagFailed, RagUnavailable) as exc:
+                log.warning("cache prune failed for %s: %s", subject, type(exc).__name__)
+                if "prune_failed" not in cache_warnings:
+                    cache_warnings.append("prune_failed")
+
         result = IndexResult(
             subject=subject,
             linked=None,
             files=sorted(outcomes, key=lambda o: (o.source, o.relative_path)),
             unavailable_sources=[p.source for p in plans if not p.available],
         )
-        return IndexRun(result, stopped)
+        return IndexRun(result, stopped, cache_warnings)
 
     async def _prepare(self, cancel: asyncio.Event | None) -> bool:
         """Fetch missing indexing models before sending files; True when cancel wins the wait."""

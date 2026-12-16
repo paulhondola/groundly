@@ -7,6 +7,10 @@ from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from groundly_contracts.api import (
+    CacheClearBody,
+    CacheClearResult,
+    CacheListing,
+    CacheStats,
     Empty,
     IndexBody,
     JobDetail,
@@ -67,8 +71,11 @@ from groundly_server.modules.subjects import (
     SubjectNotFound,
 )
 from groundly_server.modules.system import (
+    ClearCache,
     GetStatus,
     InstallModels,
+    InvalidCacheClearTarget,
+    ListCache,
     ListModels,
     UninstallModels,
     UnloadModels,
@@ -99,7 +106,9 @@ async def outline(subject: str, mediator: FromDishka[Mediator]) -> SubjectOutlin
 
 
 def _job_info(job: Job, linked: str | None = None) -> JobInfo:
-    return JobInfo.model_validate({**asdict(job), "linked": linked})
+    data = asdict(job)
+    data.pop("cache_warnings", None)
+    return JobInfo.model_validate({**data, "linked": linked})
 
 
 @router.post("/subjects/{subject}/index", status_code=202)
@@ -120,7 +129,20 @@ async def jobs(mediator: FromDishka[Mediator]) -> JobList:
 @router.get("/jobs/{job_id}")
 async def job(job_id: int, mediator: FromDishka[Mediator]) -> JobDetail:
     found, items = await mediator.send(GetJob(job_id))
-    return JobDetail.model_validate({**asdict(found), "items": items})
+    cache = CacheStats(
+        hits=sum(i.cache.hits for i in items),
+        misses=sum(i.cache.misses for i in items),
+        corrupt=sum(i.cache.corrupt for i in items),
+        write_failures=sum(i.cache.write_failures for i in items),
+    )
+    return JobDetail.model_validate(
+        {
+            **asdict(found),
+            "items": items,
+            "cache": cache,
+            "cache_warnings": found.cache_warnings or [],
+        }
+    )
 
 
 @router.post("/jobs/{job_id}/cancel")
@@ -177,6 +199,16 @@ async def unload_models(_body: Empty, mediator: FromDishka[Mediator]) -> Unloade
     return Unloaded(stopped=await mediator.send(UnloadModels()))
 
 
+@router.get("/cache")
+async def cache(mediator: FromDishka[Mediator], subject: str | None = None) -> CacheListing:
+    return await mediator.send(ListCache(subject))
+
+
+@router.post("/cache/clear")
+async def clear_cache(body: CacheClearBody, mediator: FromDishka[Mediator]) -> CacheClearResult:
+    return await mediator.send(ClearCache(subject=body.subject, all_subjects=body.all_subjects))
+
+
 @router.api_route(
     "/{rest:path}",
     methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
@@ -192,6 +224,7 @@ _STATUS: dict[type[Exception], int] = {
     InvalidSubjectName: 422,
     InvalidSourceName: 422,
     InvalidCitation: 422,
+    InvalidCacheClearTarget: 422,
     SourceNameTaken: 422,
     SourceNested: 422,
     NotAFolder: 422,

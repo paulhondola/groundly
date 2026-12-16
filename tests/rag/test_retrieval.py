@@ -1,5 +1,6 @@
 import pytest
 import sqlite_vec
+from groundly_contracts.rag import RagFile
 from groundly_rag.channels import (
     CHANNELS,
     Bm25Channel,
@@ -7,6 +8,8 @@ from groundly_rag.channels import (
     EncodedQuery,
     SparseChannel,
 )
+from groundly_rag.chunking import Passage, SourceSpan
+from groundly_rag.document import Block, Locator, Page
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.embedding.embeddings import ModelOutputError
 from groundly_rag.extraction.extract import ChunkData
@@ -14,6 +17,7 @@ from groundly_rag.index_store import IndexStore
 from groundly_rag.pins import EMBEDDING_DIM
 from groundly_rag.reranker import OverlapReranker
 from groundly_rag.retrieval import CHANNEL_K, RERANK_POOL, RRF_K, rrf, search
+from groundly_rag.spool import stage_vectors
 
 A, B = "a" * 64, "b" * 64
 
@@ -598,6 +602,103 @@ def test_channel_ranks_and_chunks_share_a_snapshot_until_reranking(tmp_path, mon
         assert (hit.text, hit.sha256) == ("apple", A)
         assert hit.explain.channels == {"dense": 1, "sparse": 1, "bm25": 1}
         assert reader.page_chunks("s", "a.md", 1)[0].text == "orange"
+    finally:
+        reader.close()
+        writer.close()
+
+
+def test_bounded_batches_and_ranking_context(tmp_path):
+    class _BatchRecordingEmbedder(HashEmbedder):
+        def __init__(self) -> None:
+            self.batch_sizes: list[int] = []
+            self.encoded_texts: list[str] = []
+
+        def encode(self, texts: list[str]):
+            self.batch_sizes.append(len(texts))
+            self.encoded_texts.extend(texts)
+            return super().encode(texts)
+
+    passages = [
+        Passage(
+            text=f"verbatim passage body {i}",
+            ranking_text=f"Quantum Scheduling Context > verbatim passage body {i}",
+            page=1,
+            heading_path=("Quantum Scheduling Context",),
+            source_spans=(
+                SourceSpan(
+                    block_order=i,
+                    start=0,
+                    end=len(f"verbatim passage body {i}"),
+                    locator=Locator(page=1),
+                ),
+            ),
+            token_count=8,
+        )
+        for i in range(70)
+    ]
+
+    class _ListChunker:
+        def chunks(self, page: Page):
+            for idx, _ in enumerate(page.blocks):
+                yield passages[idx]
+
+    pages = [
+        Page(
+            ordinal=1,
+            physical_page=1,
+            blocks=tuple(
+                Block(
+                    kind="paragraph",
+                    text=p.text,
+                    heading_path=p.heading_path,
+                    order=i,
+                    locator=Locator(page=1),
+                )
+                for i, p in enumerate(passages)
+            ),
+        )
+    ]
+
+    emb = _BatchRecordingEmbedder()
+    spool_path = tmp_path / "spool.db"
+    staged_count = stage_vectors(pages, _ListChunker(), emb, spool_path)
+    assert staged_count == 70
+    assert max(emb.batch_sizes) <= 32
+    assert emb.encoded_texts == [p.ranking_text for p in passages]
+
+    index_path = tmp_path / "index.db"
+    writer = IndexStore(index_path)
+    rag_file = RagFile(source="lec", path=str(tmp_path / "q.pdf"), relative_path="q.pdf", sha256=A)
+    writer.replace_staged(rag_file, spool_path)
+    reader = IndexStore(index_path, read_only=True)
+
+    seen_pairs: list[tuple[str, str]] = []
+
+    def score(pairs: list[tuple[str, str]]) -> list[float]:
+        assert not reader.conn.in_transaction
+        seen_pairs.extend(pairs)
+        return [float(len(passages) - i) for i in range(len(pairs))]
+
+    try:
+        hits = search(
+            reader,
+            HashEmbedder(),
+            _CountingReranker(scores=score),
+            "Quantum Scheduling Context",
+            k=1,
+            rerank=True,
+        )
+        assert len(hits) == 1
+        hit = hits[0]
+        matching = [p for p in passages if p.text == hit.text]
+        assert len(matching) == 1
+        passage = matching[0]
+        assert hit.text == passage.text
+        ranked_texts = [rt for _, rt in seen_pairs]
+        assert passage.ranking_text in ranked_texts
+        ranked_text = next(rt for rt in ranked_texts if rt == passage.ranking_text)
+        assert ranked_text == passage.ranking_text
+        assert "Quantum Scheduling Context" not in hit.text
     finally:
         reader.close()
         writer.close()

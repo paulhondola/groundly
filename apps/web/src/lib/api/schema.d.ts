@@ -4,6 +4,40 @@
  */
 
 export interface paths {
+  "/api/cache": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Cache */
+    get: operations["cache_api_cache_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/cache/clear": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Clear Cache */
+    post: operations["clear_cache_api_cache_clear_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/jobs": {
     parameters: {
       query?: never;
@@ -303,6 +337,65 @@ export interface components {
       /** Name */
       name: string;
     };
+    /**
+     * CacheClearBody
+     * @description Clear one subject's extraction cache, or explicitly every subject's.
+     */
+    CacheClearBody: {
+      /**
+       * All Subjects
+       * @default false
+       */
+      all_subjects: boolean;
+      /** Subject */
+      subject?: string | null;
+    };
+    /** CacheClearResult */
+    CacheClearResult: {
+      /** Cleared */
+      cleared: components["schemas"]["CacheUsage"][];
+      /** Failures */
+      failures: {
+        [key: string]: string;
+      };
+    };
+    /** CacheListing */
+    CacheListing: {
+      /** Items */
+      items: components["schemas"]["CacheUsage"][];
+    };
+    /** CacheStats */
+    CacheStats: {
+      /**
+       * Corrupt
+       * @default 0
+       */
+      corrupt: number;
+      /**
+       * Hits
+       * @default 0
+       */
+      hits: number;
+      /**
+       * Misses
+       * @default 0
+       */
+      misses: number;
+      /**
+       * Write Failures
+       * @default 0
+       */
+      write_failures: number;
+    };
+    /** CacheUsage */
+    CacheUsage: {
+      /** Bytes */
+      bytes: number;
+      /** Entries */
+      entries: number;
+      /** Subject */
+      subject: string;
+    };
     /** CoreStatus */
     CoreStatus: {
       /** Memory Mb */
@@ -315,6 +408,15 @@ export interface components {
     Empty: Record<string, never>;
     /** FileOutcome */
     FileOutcome: {
+      cache?: components["schemas"]["CacheStats"];
+      /** Cache Warnings */
+      cache_warnings?: (
+        | "cache_read_failed"
+        | "cache_corrupt"
+        | "cache_write_failed"
+        | "cache_unsafe_path"
+        | "prune_failed"
+      )[];
       /** Chunks */
       chunks: number;
       /** Error */
@@ -374,6 +476,15 @@ export interface components {
      * @description The job with its per-file outcomes in the order recorded.
      */
     JobDetail: {
+      cache?: components["schemas"]["CacheStats"];
+      /** Cache Warnings */
+      cache_warnings?: (
+        | "cache_read_failed"
+        | "cache_corrupt"
+        | "cache_write_failed"
+        | "cache_unsafe_path"
+        | "prune_failed"
+      )[];
       /** Created At */
       created_at: string;
       /** Error */
@@ -682,6 +793,70 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+  cache_api_cache_get: {
+    parameters: {
+      query?: {
+        subject?: string | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CacheListing"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  clear_cache_api_cache_clear_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CacheClearBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CacheClearResult"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   jobs_api_jobs_get: {
     parameters: {
       query?: never;

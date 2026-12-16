@@ -19,6 +19,8 @@ dependencies = [
     "rapidocr==3.10.0",
     "onnxruntime>=1.31",
     "pypdfium2==5.14.0",
+    "tokenizers>=0.23.3",
+    "zstandard>=0.23",
     "mlx==0.32.4; sys_platform == 'darwin' and platform_machine == 'arm64' and platform_release >= '23'",
 ]
 

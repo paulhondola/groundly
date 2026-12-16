@@ -2,15 +2,14 @@
 Reached only by Core, over loopback, with the bearer token Core generated at spawn."""
 
 import asyncio
-import contextlib
 import contextvars
-import hashlib
 import hmac
-import os
 import re
 import shutil
+import stat
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -18,13 +17,18 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
 from groundly_contracts.api import ModelList
 from groundly_contracts.rag import (
+    RagCacheClearRequest,
+    RagCacheClearResponse,
+    RagCacheListRequest,
+    RagCacheListResponse,
+    RagCachePruneRequest,
+    RagCachePruneResponse,
+    RagCacheUsage,
     RagCancelResponse,
     RagDropResponse,
-    RagFile,
-    RagFileOutcome,
-    RagIndexDone,
     RagIndexedRequest,
     RagIndexedResponse,
+    RagIndexEvent,
     RagIndexRequest,
     RagInstallRequest,
     RagPageRequest,
@@ -34,13 +38,19 @@ from groundly_contracts.rag import (
     RagUninstallResponse,
     WorkerHealth,
 )
-from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware, traced
+from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
 
 from groundly_rag import retrieval
+from groundly_rag.chunking import Chunker
 from groundly_rag.embedder import BgeM3, Embedder
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
-from groundly_rag.extraction import formats
-from groundly_rag.extraction.extract import ExtractionFailure, ModelUnavailable, SubprocessExtractor
+from groundly_rag.extraction.extract import SubprocessExtractor
+from groundly_rag.extraction_cache import (
+    CacheUnavailableError,
+    CacheUnsafePathError,
+    ExtractionCache,
+    ExtractionCacheError,
+)
 from groundly_rag.index_store import (
     IndexMissing,
     IndexOutdated,
@@ -48,7 +58,9 @@ from groundly_rag.index_store import (
     IndexTooNew,
     RepresentationMismatch,
 )
+from groundly_rag.models.paths import is_link
 from groundly_rag.models.store import ModelFetchError, ModelMissing, ModelStore, default_store
+from groundly_rag.pipeline import IndexPipeline, default_chunker
 from groundly_rag.reranker import BgeReranker, Reranker
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
@@ -116,13 +128,6 @@ def _open_readonly(path: Path, subject: str) -> IndexStore:
         raise HTTPException(404, f"subject {subject}'s index is outdated: {exc}") from exc
 
 
-def _sha256(path: Path) -> str:
-    """The digest of the file's bytes; a symlink is refused, never followed."""
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-    with os.fdopen(fd, "rb") as fh:
-        return hashlib.file_digest(fh, "sha256").hexdigest()
-
-
 def create_app(
     *,
     token: str,
@@ -133,6 +138,7 @@ def create_app(
     embedder_idle: int = 600,
     reranker_idle: int = 300,
     models: ModelStore | None = None,
+    chunker: Chunker | None = None,
 ) -> FastAPI:
     model_store = models if models is not None else default_store(home)
     own_embedder = embedder is None
@@ -152,14 +158,35 @@ def create_app(
     # Subjects with an /index run in progress, which a drop must not delete files under, and each
     # running operation's stop flag. Both are held until the run's worker thread has finished.
     in_flight: dict[str, int] = {}
+    maintenance: dict[str, str] = {}
     operations: dict[str, threading.Event] = {}
     active_searches = 0
     active_installs = 0
     in_flight_lock = threading.Lock()
 
+    def _reject_maintenance(subject: str) -> None:
+        if subject in maintenance:
+            raise HTTPException(409, f"subject {subject} is busy ({maintenance[subject]})")
+
+    @contextmanager
+    def _reserve_maintenance(subjects: list[str], action: str) -> Iterator[None]:
+        with in_flight_lock:
+            for subject in subjects:
+                if subject in in_flight:
+                    raise HTTPException(409, f"subject {subject} is being indexed")
+                _reject_maintenance(subject)
+            maintenance.update(dict.fromkeys(subjects, action))
+        try:
+            yield
+        finally:
+            with in_flight_lock:
+                for subject in subjects:
+                    del maintenance[subject]
+
     def _working_locked() -> list[str]:
         work = [
             *(f"indexing {subject}" for subject, count in in_flight.items() for _ in range(count)),
+            *(f"{maintenance[subject]} for {subject}" for subject in sorted(maintenance)),
             *(["a search"] * active_searches),
         ]
         downloading = [f"downloading {name}" for name in model_store.fetching()]
@@ -191,20 +218,13 @@ def create_app(
         req: RagIndexRequest,
         store: IndexStore,
         stop: threading.Event,
-        emit: Callable[[RagFileOutcome | RagIndexDone | None], None],
-        docling: Path | None,
+        emit: Callable[[RagIndexEvent | None], None],
+        pipeline: IndexPipeline,
     ) -> None:
-        """Index the files in order, emitting each outcome after its commit, then the done line.
-        `stop` is checked before each file, so a cancel never interrupts a file mid-commit."""
+        """Index the files in order, emitting each outcome after its commit, then the done line."""
         try:
-            cancelled = False
-            with SubprocessExtractor(argv=extractor_argv, docling=docling) as extractor:
-                for ordinal, f in enumerate(req.files, 1):
-                    if stop.is_set():
-                        cancelled = True
-                        break
-                    emit(_index_one(f, extractor, store, ordinal))
-            emit(RagIndexDone(done=True, cancelled=cancelled))
+            for event in pipeline.run(req, stop):
+                emit(event)
         finally:
             # The store is closed before the subject is released, so a drop never deletes an
             # open index; release and end-of-stream happen even if closing fails.
@@ -214,106 +234,50 @@ def create_app(
                 _release(req)
                 emit(None)
 
-    def _index_one(
-        f: RagFile, extractor: SubprocessExtractor, store: IndexStore, ordinal: int = 1
-    ) -> RagFileOutcome:
-        """Indexed only when the bytes read, before extraction and after it, are the revision
-        Core scanned: the chunks stored are always those of `f.sha256`."""
-
-        def outcome(status, pages=None, chunks=0, error=None) -> RagFileOutcome:
-            if status != "indexed":
-                # The file's earlier chunks no longer match it: they stop being citable.
-                # best effort: the outcome still names the cause
-                with contextlib.suppress(Exception):
-                    store.replace_file(f.source, f.relative_path, None, [], [])
-            return RagFileOutcome(
-                source=f.source,
-                relative_path=f.relative_path,
-                status=status,
-                pages=pages,
-                chunks=chunks,
-                error=error,
-                sha256=f.sha256 if status == "indexed" else None,
-            )
-
-        def run_one() -> RagFileOutcome:
-            path = Path(f.path)
-            reason = formats.skip_reason(path)
-            if reason is not None:
-                return outcome("skipped", error=reason)
-            changed = "the file changed after the scan — index the subject again"
-            # Isolation is per file: any extraction, embedding, storage or file-system error fails
-            # this file only, and the next one indexes.
-            try:
-                if _sha256(path) != f.sha256:
-                    return outcome("failed", error=changed)
-                with traced("extract") as extract_span:
-                    extraction = extractor.extract(path)
-                    if extraction.pages is not None:
-                        extract_span.set_attribute("groundly.pages", extraction.pages)
-                    extract_span.set_attribute("groundly.chunks", len(extraction.chunks))
-                with traced("embed", chunks=len(extraction.chunks)):
-                    encoded = emb.encode([c.text for c in extraction.chunks])
-                if _sha256(path) != f.sha256:
-                    return outcome("failed", error=changed)
-                with traced("store", chunks=len(extraction.chunks)):
-                    store.replace_file(
-                        f.source, f.relative_path, f.sha256, extraction.chunks, encoded
-                    )
-            except (ModelUnavailable, ModelMissing) as exc:
-                # The environment, not the file: its earlier chunks, with their own revision, stay
-                # until a retry succeeds.
-                return RagFileOutcome(
-                    source=f.source,
-                    relative_path=f.relative_path,
-                    status="failed",
-                    pages=None,
-                    chunks=0,
-                    error=str(exc),
-                )
-            except ExtractionFailure as exc:
-                return outcome("failed", error=str(exc))
-            except OSError as exc:
-                return outcome("failed", error=f"cannot read the file — {exc.strerror}")
-            except Exception as exc:  # noqa: BLE001
-                return outcome("failed", error=f"indexing failed — {exc}")
-            return outcome("indexed", pages=extraction.pages, chunks=len(extraction.chunks))
-
-        with traced("file", file=ordinal) as span:
-            res = run_one()
-            span.set_attribute("groundly.outcome", res.status)
-            if res.pages is not None:
-                span.set_attribute("groundly.pages", res.pages)
-            if res.status == "indexed":
-                span.set_attribute("groundly.chunks", res.chunks)
-            return res
-
     @app.post("/index")
     async def index(req: RagIndexRequest) -> StreamingResponse:
         path = _index_path(home, req.subject, req.representation)
+        if is_link(home / "staging"):
+            raise HTTPException(409, "the staging path contains a symlink or junction")
         stop = threading.Event()
         # Registered before the store is opened (which creates index.db), so a drop that arrives
         # once the run is accepted is refused instead of deleting the folder under it.
         with in_flight_lock:
             if req.operation in operations:
                 raise HTTPException(409, f"operation {req.operation} is already running")
+            _reject_maintenance(req.subject)
             operations[req.operation] = stop
             in_flight[req.subject] = in_flight.get(req.subject, 0) + 1
-        docling: Path | None = None
+
+        def _prepare() -> tuple[Path | None, Chunker, IndexStore]:
+            docling_path = model_store.path("docling") if own_extractor else None
+            active = chunker if chunker is not None else default_chunker(docling_path)
+            return docling_path, active, _open(path)
+
         try:
-            if own_extractor:
-                docling = model_store.path("docling")
-            store = await run_in_threadpool(_open, path)
+            docling, active_chunker, store = await run_in_threadpool(_prepare)
         except ModelMissing as exc:
             _release(req)
             raise HTTPException(502, str(exc)) from exc
         except BaseException:
             _release(req)
             raise
+        cache = ExtractionCache(home / "subjects" / req.subject / "extraction-cache")
+        pipeline = IndexPipeline(
+            staging_root=home / "staging",
+            store=store,
+            embedder=emb,
+            chunker=active_chunker,
+            extractor_argv=extractor_argv,
+            docling=docling,
+            extractor_factory=lambda: SubprocessExtractor(argv=extractor_argv, docling=docling),
+            cache=cache if cache.available else None,
+            models=model_store,
+        )
         loop = asyncio.get_running_loop()
         lines: asyncio.Queue[str | None] = asyncio.Queue()
 
-        def emit(event: RagFileOutcome | RagIndexDone | None) -> None:
+        def emit(event: RagIndexEvent | None) -> None:
             line = None if event is None else event.model_dump_json() + "\n"
             loop.call_soon_threadsafe(lines.put_nowait, line)
 
@@ -321,7 +285,7 @@ def create_app(
         # until its current file is committed.
         threading.Thread(
             target=contextvars.copy_context().run,
-            args=(_run, req, store, stop, emit, docling),
+            args=(_run, req, store, stop, emit, pipeline),
             name="rag-index",
         ).start()
 
@@ -413,30 +377,114 @@ def create_app(
     async def page(req: RagPageRequest) -> RagPageResponse:
         return await run_in_threadpool(_page, req)
 
+    def _prune_cache(req: RagCachePruneRequest) -> RagCachePruneResponse:
+        if not _NAME.fullmatch(req.subject):
+            raise HTTPException(422, f"invalid name {req.subject!r}")
+        cache = ExtractionCache(home / "subjects" / req.subject / "extraction-cache")
+        # This synchronous reservation belongs to the worker thread and survives HTTP cancellation.
+        with _reserve_maintenance([req.subject], "pruning cache"):
+            if not cache.available:
+                return RagCachePruneResponse()
+            return RagCachePruneResponse(warnings=cache.prune(req.current, req.removed))
+
+    @app.post("/cache/prune")
+    async def prune_cache(req: RagCachePruneRequest) -> RagCachePruneResponse:
+        return await run_in_threadpool(_prune_cache, req)
+
+    def _list_cache(req: RagCacheListRequest) -> RagCacheListResponse:
+        if len(set(req.subjects)) != len(req.subjects):
+            raise HTTPException(422, "duplicate subject in cache list request")
+        items: list[RagCacheUsage] = []
+        for subject in req.subjects:
+            if not _NAME.fullmatch(subject):
+                raise HTTPException(422, f"invalid name {subject!r}")
+            cache = ExtractionCache(home / "subjects" / subject / "extraction-cache")
+            try:
+                entries, total_bytes = cache.usage()
+            except CacheUnavailableError as exc:
+                raise HTTPException(503, str(exc)) from exc
+            except CacheUnsafePathError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            except ExtractionCacheError as exc:
+                raise HTTPException(500, str(exc)) from exc
+            items.append(RagCacheUsage(subject=subject, entries=entries, bytes=total_bytes))
+        return RagCacheListResponse(items=items)
+
+    @app.post("/cache/list")
+    async def list_cache(req: RagCacheListRequest) -> RagCacheListResponse:
+        return await run_in_threadpool(_list_cache, req)
+
+    def _clear_cache(req: RagCacheClearRequest) -> RagCacheClearResponse:
+        if len(set(req.subjects)) != len(req.subjects):
+            raise HTTPException(422, "duplicate subject in cache clear request")
+        for subject in req.subjects:
+            if not _NAME.fullmatch(subject):
+                raise HTTPException(422, f"invalid name {subject!r}")
+        with _reserve_maintenance(req.subjects, "clearing cache"):
+            cleared: list[RagCacheUsage] = []
+            failures: dict[str, str] = {}
+            for subject in req.subjects:
+                cache = ExtractionCache(home / "subjects" / subject / "extraction-cache")
+                try:
+                    entries, total_bytes, error = cache.clear()
+                except CacheUnavailableError as exc:
+                    failures[subject] = str(exc)
+                    continue
+                if entries > 0 or error is None:
+                    cleared.append(
+                        RagCacheUsage(subject=subject, entries=entries, bytes=total_bytes)
+                    )
+                if error is not None:
+                    failures[subject] = error
+            return RagCacheClearResponse(cleared=cleared, failures=failures)
+
+    @app.post("/cache/clear")
+    async def clear_cache(req: RagCacheClearRequest) -> RagCacheClearResponse:
+        return await run_in_threadpool(_clear_cache, req)
+
     def _drop(subject: str) -> RagDropResponse:
         if not _NAME.fullmatch(subject):
             raise HTTPException(422, f"invalid name {subject!r}")
-        with in_flight_lock:
-            if subject in in_flight:
-                raise HTTPException(409, f"subject {subject} is being indexed")
+        with _reserve_maintenance([subject], "removing index and cache"):
             # A symlink anywhere on the way would point the delete outside the home folder.
-            for part in ("subjects", f"subjects/{subject}", f"subjects/{subject}/representations"):
-                if (home / part).is_symlink():
+            for part in (
+                "subjects",
+                f"subjects/{subject}",
+                f"subjects/{subject}/representations",
+                f"subjects/{subject}/extraction-cache",
+            ):
+                if is_link(home / part):
                     raise HTTPException(
                         409,
                         f"{part} is a symlink — Groundly deletes only its "
                         "own folders; remove the link by hand",
                     )
-            target = home / "subjects" / subject / "representations"
-            removed = target.is_dir()
-            if removed:
+            removed = False
+            for folder, label in (
+                ("extraction-cache", "extraction cache"),
+                ("representations", "representations"),
+            ):
+                target = home / "subjects" / subject / folder
+                try:
+                    mode = target.lstat().st_mode
+                except FileNotFoundError:
+                    continue
+                except OSError as exc:
+                    raise HTTPException(
+                        500, f"could not inspect {label} for {subject} — {exc}"
+                    ) from exc
+                if not stat.S_ISDIR(mode):
+                    raise HTTPException(409, f"the {label} path for {subject} is not a directory")
                 try:
                     shutil.rmtree(target)
                 except OSError as exc:
-                    raise HTTPException(
-                        500,
-                        f"could not delete the index of {subject} — {exc.strerror}: {exc.filename}",
-                    ) from exc
+                    description = (
+                        f"the index of {subject}"
+                        if folder == "representations"
+                        else f"extraction cache for {subject}"
+                    )
+                    raise HTTPException(500, f"could not delete {description} — {exc}") from exc
+                removed = True
         return RagDropResponse(subject=subject, removed=removed)
 
     @app.post("/subjects/{subject}/drop")

@@ -239,6 +239,18 @@ class JobRunner:
             if self._stopped or job is None or job.state != "queued":
                 self._links.pop(job_id, None)
                 return  # cancelled while it waited
+            subject = job.subject
+
+        async with self.admission(subject), self._lock:
+            try:
+                job = await self._store.get(job_id)
+            except Exception:
+                log.exception("job %s: could not read it; it stays queued", job_id)
+                asyncio.get_running_loop().call_later(_START_RETRY_SECONDS, self._requeue, job_id)
+                return
+            if self._stopped or job is None or job.state != "queued":
+                self._links.pop(job_id, None)
+                return  # cancelled while it waited for admission
             # The job becomes the current one before it leaves the queue, so active() sees it
             # as queued or running throughout, the save included.
             job.start(self._now())
@@ -275,11 +287,13 @@ class JobRunner:
             error: str | None = None
             stopped = False
             unavailable: list[str] = []
+            cache_warnings: list[str] = []
             try:
                 try:
                     run = await self._executor.run(job.subject, job.sources, record, self._cancel)
                     stopped = run.stopped_on_cancel
                     unavailable = run.result.unavailable_sources
+                    cache_warnings = list(run.cache_warnings)
                 except _NAMED_FAILURES as exc:
                     error = str(exc)
                 except asyncio.CancelledError:
@@ -299,6 +313,7 @@ class JobRunner:
                             self._now(),
                             stopped_on_cancel=stopped,
                             unavailable_sources=unavailable,
+                            cache_warnings=cache_warnings,
                         )
                     else:
                         job.fail(self._now(), error)

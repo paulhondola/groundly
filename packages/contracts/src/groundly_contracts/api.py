@@ -1,8 +1,8 @@
 """Core's public HTTP DTOs: what the CLI, the page and the relay exchange with Core."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 
 class _Strict(BaseModel):
@@ -16,6 +16,22 @@ class IndexBody(_Strict):
     name: str | None = None
 
 
+CacheWarning = Literal[
+    "cache_read_failed",
+    "cache_corrupt",
+    "cache_write_failed",
+    "cache_unsafe_path",
+    "prune_failed",
+]
+
+
+class CacheStats(_Strict):
+    hits: int = Field(default=0, ge=0, strict=True)
+    misses: int = Field(default=0, ge=0, strict=True)
+    corrupt: int = Field(default=0, ge=0, strict=True)
+    write_failures: int = Field(default=0, ge=0, strict=True)
+
+
 class FileOutcome(_Strict):
     source: str
     relative_path: str
@@ -23,6 +39,8 @@ class FileOutcome(_Strict):
     pages: int | None
     chunks: int
     error: str | None
+    cache: CacheStats = Field(default_factory=CacheStats)
+    cache_warnings: list[CacheWarning] = Field(default_factory=list)
 
 
 class IndexResult(_Strict):
@@ -65,6 +83,8 @@ class JobDetail(JobInfo):
     """The job with its per-file outcomes in the order recorded."""
 
     items: list[FileOutcome]
+    cache: CacheStats = Field(default_factory=CacheStats)
+    cache_warnings: list[CacheWarning] = Field(default_factory=list)
 
 
 class JobList(_Strict):
@@ -215,3 +235,31 @@ class SubjectOutline(_Strict):
     subject: str
     title: str | None
     sources: list[OutlineNode]
+
+
+class CacheUsage(_Strict):
+    subject: str
+    entries: int = Field(ge=0, strict=True)
+    bytes: int = Field(ge=0, strict=True)
+
+
+class CacheListing(_Strict):
+    items: list[CacheUsage]
+
+
+class CacheClearResult(_Strict):
+    cleared: list[CacheUsage]
+    failures: dict[str, str]
+
+
+class CacheClearBody(_Strict):
+    """Clear one subject's extraction cache, or explicitly every subject's."""
+
+    subject: str | None = None
+    all_subjects: bool = False
+
+    @model_validator(mode="after")
+    def _require_one_target(self) -> Self:
+        if (self.subject is not None) == self.all_subjects:
+            raise ValueError("pass either subject or all_subjects=True, never both")
+        return self

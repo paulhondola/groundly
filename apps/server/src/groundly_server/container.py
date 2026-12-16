@@ -62,15 +62,19 @@ from groundly_server.modules.subjects.ports import (
     SubjectStore,
 )
 from groundly_server.modules.system import (
+    ClearCache,
     GetStatus,
     InstallModels,
+    ListCache,
     ListModels,
     UninstallModels,
     UnloadModels,
 )
 from groundly_server.modules.system.application import (
+    ClearCacheHandler,
     GetStatusHandler,
     InstallModelsHandler,
+    ListCacheHandler,
     ListModelsHandler,
     StopIdleWorker,
     StopIdleWorkerHandler,
@@ -78,9 +82,12 @@ from groundly_server.modules.system.application import (
     UnloadModelsHandler,
 )
 from groundly_server.modules.system.ports import (
+    CacheAdmin,
+    CacheSubjects,
     JobActivity,
     ModelAdmin,
     ProcessMemory,
+    SubjectJobs,
     WorkerControl,
 )
 from groundly_server.settings import Settings
@@ -133,7 +140,8 @@ class CoreProvider(Provider):
     material_files = provide(LocalMaterialFiles, provides=MaterialFiles)
 
     subject_catalog = provide(
-        SubjectCatalog, provides=AnyOf[MaterialCatalog, SourceCatalog, SubjectGate]
+        SubjectCatalog,
+        provides=AnyOf[MaterialCatalog, SourceCatalog, SubjectGate, CacheSubjects],
     )
 
     # APP scope: its dependencies are file and HTTP adapters holding no live connection.
@@ -144,7 +152,7 @@ class CoreProvider(Provider):
     def job_store(self) -> JobStore:
         return SqlJobStore(self._settings.home / "jobs.db")
 
-    @provide(provides=AnyOf[JobRunner, ActiveJobs, JobActivity])
+    @provide(provides=AnyOf[JobRunner, ActiveJobs, JobActivity, SubjectJobs])
     def job_runner(self, store: JobStore, executor: IndexExecutor) -> JobRunner:
         return JobRunner(store, executor)
 
@@ -152,7 +160,7 @@ class CoreProvider(Provider):
     def worker(self) -> ManagedWorker:
         return self._worker
 
-    @provide(provides=AnyOf[HttpRag, RagIndexer, RagSearcher, RagAdmin, ModelAdmin])
+    @provide(provides=AnyOf[HttpRag, RagIndexer, RagSearcher, RagAdmin, ModelAdmin, CacheAdmin])
     def rag(self) -> HttpRag:
         return self._rag
 
@@ -179,6 +187,8 @@ def _register(m: Mediator) -> None:
     m.register(UninstallModels, UninstallModelsHandler)
     m.register(UnloadModels, UnloadModelsHandler)
     m.register(StopIdleWorker, StopIdleWorkerHandler)
+    m.register(ListCache, ListCacheHandler)
+    m.register(ClearCache, ClearCacheHandler)
 
 
 def providers(settings: Settings, worker: ManagedWorker) -> list[Provider]:

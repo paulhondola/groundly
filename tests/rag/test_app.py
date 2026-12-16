@@ -12,6 +12,7 @@ import pytest
 from groundly_rag.app import create_app
 from groundly_rag.embedder import BgeM3, HashEmbedder
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
+from groundly_rag.extraction_cache import ExtractionCache
 from groundly_rag.index_store import IndexStore, IndexTooNew
 from groundly_rag.models.catalog import catalog
 from groundly_rag.models.store import ModelFetchError, ModelMissing, ModelStore
@@ -98,6 +99,8 @@ async def test_index_then_search_returns_the_cited_page(rag):
         "chunks": out["chunks"],
         "error": None,
         "sha256": _sha(pdf),
+        "cache": {"hits": 0, "misses": 1, "corrupt": 0, "write_failures": 0},
+        "cache_warnings": [],
     }
     hits = (
         await rag.post(
@@ -224,6 +227,97 @@ async def test_drop_removes_only_that_subjects_representations(tmp_path):
         assert (await c.post("/subjects/os/drop")).json() == {"subject": "os", "removed": False}
         assert (await c.post("/subjects/..%2Fx/drop")).status_code in (404, 422)
         assert (await c.post("/subjects/bad.name/drop")).status_code == 422
+
+
+async def test_drop_keeps_representations_when_cache_removal_fails(tmp_path, monkeypatch):
+    root = tmp_path / "subjects/os"
+    index = root / "representations/default/index.db"
+    index.parent.mkdir(parents=True)
+    index.write_bytes(b"existing index")
+    cache = root / "extraction-cache"
+    cache.mkdir()
+    attempted: list[Path] = []
+
+    def fail_remove(path):
+        attempted.append(path)
+        raise PermissionError("cache directory is locked")
+
+    monkeypatch.setattr(rag_app.shutil, "rmtree", fail_remove)
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder())
+    async with _client(app) as c:
+        response = await c.post("/subjects/os/drop")
+        assert response.status_code == 500
+        assert response.json()["detail"] == (
+            "could not delete extraction cache for os — cache directory is locked"
+        )
+    assert attempted == [cache]
+    assert index.read_bytes() == b"existing index"
+
+
+async def test_prune_reserves_subject_until_worker_finishes_after_cancellation(
+    tmp_path, monkeypatch
+):
+    entered, release = threading.Event(), threading.Event()
+    monkeypatch.setattr(ExtractionCache, "available", True)
+
+    def blocked_prune(self, current, removed):
+        entered.set()
+        assert release.wait(5)
+        return []
+
+    monkeypatch.setattr(ExtractionCache, "prune", blocked_prune)
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), extractor_argv=STUB)
+    prune = {"subject": "os", "current": [], "removed": []}
+    async with _client(app) as c:
+        request = asyncio.create_task(c.post("/cache/prune", json=prune))
+        try:
+            assert await asyncio.to_thread(entered.wait, 5)
+            request.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await request
+            for path, body in (
+                ("/index", _body("os", [])),
+                ("/cache/prune", prune),
+                ("/cache/clear", {"subjects": ["os"]}),
+                ("/subjects/os/drop", None),
+            ):
+                response = await asyncio.wait_for(c.post(path, json=body), 3)
+                assert response.status_code == 409, path
+            assert (await c.get("/health")).json()["working"] == ["pruning cache for os"]
+            assert (await c.post("/models/uninstall")).json()["working"] == ["pruning cache for os"]
+            assert (await asyncio.wait_for(c.post("/subjects/other/drop"), 3)).status_code == 200
+        finally:
+            release.set()
+
+        for _ in range(100):
+            if not (await c.get("/health")).json()["working"]:
+                break
+            await asyncio.sleep(0.01)
+        else:
+            pytest.fail("the RAG worker did not release its prune reservation")
+        assert (await c.post("/subjects/os/drop")).status_code == 200
+
+
+async def test_index_without_extraction_cache_when_platform_lacks_cache_support(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(ExtractionCache, "available", False)
+    app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), extractor_argv=STUB)
+    async with _client(app) as c:
+        result = await c.post("/index", json=_body("os", _notes(tmp_path, "a.txt")))
+        [file] = _outcomes(result)
+        assert file["status"] == "indexed"
+        assert file["cache"] == dict.fromkeys(("hits", "misses", "corrupt", "write_failures"), 0)
+        assert file["cache_warnings"] == []
+        assert (
+            await c.post("/cache/prune", json={"subject": "os", "current": [], "removed": []})
+        ).json() == {"warnings": []}
+        assert (await c.post("/cache/list", json={"subjects": ["os"]})).status_code == 503
+        assert (await c.post("/cache/clear", json={"subjects": ["os"]})).json() == {
+            "cleared": [],
+            "failures": {"os": "the extraction cache is unavailable on this platform"},
+        }
+    assert not (tmp_path / "subjects/os/extraction-cache").exists()
 
 
 class _Blocks(HashEmbedder):
@@ -547,6 +641,24 @@ async def test_a_symlinked_file_is_never_read(rag, tmp_path):
     body = _body("s", [{"source": "x", "path": str(link), "relative_path": "link.md"}])
     [out] = _outcomes(await rag.post("/index", json=body))
     assert out["status"] == "failed" and "cannot read the file" in out["error"]
+
+    secret_txt = tmp_path / "secret.txt"
+    secret_txt.write_text("private plain text")
+    link_txt = tmp_path / "link.txt"
+    link_txt.symlink_to(secret_txt)
+    txt_body = _body("s", [{"source": "x", "path": str(link_txt), "relative_path": "link.txt"}])
+    [txt_out] = _outcomes(await rag.post("/index", json=txt_body))
+    assert txt_out["status"] == "failed" and "cannot read the file" in txt_out["error"]
+
+    hardlink = tmp_path / "hardlink.txt"
+    import os
+
+    os.link(secret_txt, hardlink)
+    hard_body = _body(
+        "s", [{"source": "x", "path": str(hardlink), "relative_path": "hardlink.txt"}]
+    )
+    [hard_out] = _outcomes(await rag.post("/index", json=hard_body))
+    assert hard_out["status"] == "indexed"
 
 
 async def test_page_reads_what_index_stored(rag):
@@ -1107,3 +1219,491 @@ async def test_install_returns_502_naming_the_model_and_reason_on_failure(tmp_pa
         r = await c.post("/models/install", json={"purpose": "all"})
     assert r.status_code == 502
     assert r.json() == {"detail": "could not install bge-m3: no network"}
+
+
+async def test_staging_cleanup(tmp_path):
+    import fcntl
+    import os
+
+    from groundly_contracts.rag import RagFile
+    from groundly_rag.staging import SnapshotMismatch, snapshot, workspace
+
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    original = corpus / "notes.md"
+    before = b"# Notes\n\nverified bytes\n"
+    original.write_bytes(before)
+    sha = _sha(original)
+    rag_file = RagFile(source="lec", path=str(original), relative_path="notes.md", sha256=sha)
+
+    # 1. Normal exit cleans up the staging workspace and per-file directory.
+    staging_root = tmp_path / "staging"
+    with workspace(staging_root) as work:
+        assert work.is_dir()
+        with snapshot(rag_file, work) as staged:
+            assert staged.exists()
+            assert staged != original
+            assert staged.name == original.name
+            assert staged.read_bytes() == before
+        assert list(work.glob("f-*")) == []
+    assert list(staging_root.iterdir()) == []
+
+    # 2. Cancellation (and arbitrary exception inside extraction) cleans up.
+    with (
+        pytest.raises(asyncio.CancelledError),
+        workspace(staging_root) as work,
+        snapshot(rag_file, work) as staged,
+    ):
+        assert staged.exists()
+        raise asyncio.CancelledError()
+    assert list(staging_root.iterdir()) == []
+
+    # 3. Digest mismatch cleans up and raises SnapshotMismatch.
+    bad_file = RagFile(source="lec", path=str(original), relative_path="notes.md", sha256="0" * 64)
+    with workspace(staging_root) as work:
+        with pytest.raises(SnapshotMismatch), snapshot(bad_file, work):
+            pass
+        assert list(work.glob("f-*")) == []
+    assert list(staging_root.iterdir()) == []
+
+    # 4. Storage failure on staging write fails without falling back to the original path.
+    home_ro = tmp_path / "home_ro"
+    (home_ro / "staging").mkdir(parents=True)
+    app_ro = create_app(
+        token="t",
+        home=home_ro,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=STUB,
+    )
+    (home_ro / "staging").chmod(0o500)
+    try:
+        async with _client(app_ro) as c:
+            out = _outcomes(
+                await c.post(
+                    "/index",
+                    json=_body(
+                        "s", [{"source": "lec", "path": str(original), "relative_path": "notes.md"}]
+                    ),
+                )
+            )
+        assert out[0]["status"] == "failed"
+    finally:
+        (home_ro / "staging").chmod(0o700)
+
+    # 5. Stale abandoned directories are reaped, while a live concurrent owner is preserved.
+    stale_dir = staging_root / "op-stale"
+    stale_dir.mkdir(parents=True)
+    (stale_dir / ".lock").write_text("")
+    (stale_dir / "leftover.md").write_text("stale")
+
+    live_dir = staging_root / "op-live"
+    live_dir.mkdir(parents=True)
+    live_lock = os.open(live_dir / ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(live_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        (live_dir / "active.md").write_text("live")
+        with workspace(staging_root):
+            assert not stale_dir.exists()
+            assert live_dir.exists() and (live_dir / "active.md").exists()
+    finally:
+        fcntl.flock(live_lock, fcntl.LOCK_UN)
+        os.close(live_lock)
+
+    # 6. Unsafe links inside staging root or pointing outside are rejected and never followed.
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+
+    linked_entry = staging_root / "op-link"
+    linked_entry.symlink_to(outside, target_is_directory=True)
+    with workspace(staging_root):
+        assert linked_entry.is_symlink()
+    assert (outside / "keep.txt").read_text() == "keep"
+    linked_entry.unlink()
+
+    linked_root = tmp_path / "linked_staging"
+    linked_root.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(OSError), workspace(linked_root):
+        pass
+    assert (outside / "keep.txt").read_text() == "keep"
+
+    assert original.read_bytes() == before
+
+
+async def test_staging_flush_failure_and_extractor_oserror(tmp_path, monkeypatch, stub_chunker):
+    import errno
+    import os
+
+    from groundly_contracts.rag import RagFile
+    from groundly_rag.staging import StagingWriteError, snapshot, workspace
+
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    original = corpus / "small.md"
+    original.write_bytes(b"small")
+    rag_file = RagFile(
+        source="lec", path=str(original), relative_path="small.md", sha256=_sha(original)
+    )
+
+    # Write/close-time ENOSPC on a small file raises StagingWriteError (never overwritten on close).
+    real_fdopen = os.fdopen
+
+    class _FailingWriteWriter:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def write(self, _data):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        def close(self):
+            self._inner.close()
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    def fdopen_with_failing_write(fd, mode="r", *args, **kwargs):
+        fh = real_fdopen(fd, mode, *args, **kwargs)
+        if mode == "wb":
+            return _FailingWriteWriter(fh)
+        return fh
+
+    monkeypatch.setattr(os, "fdopen", fdopen_with_failing_write)
+    staging_root = tmp_path / "staging"
+    with workspace(staging_root) as work:
+        with pytest.raises(StagingWriteError), snapshot(rag_file, work):
+            pass
+        assert list(work.glob("f-*")) == []
+
+    # Close-only ENOSPC (after write succeeds) also raises StagingWriteError.
+    class _FailingCloseWriter:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def write(self, data):
+            return self._inner.write(data)
+
+        def close(self):
+            self._inner.close()
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    def fdopen_with_failing_close(fd, mode="r", *args, **kwargs):
+        fh = real_fdopen(fd, mode, *args, **kwargs)
+        if mode == "wb":
+            return _FailingCloseWriter(fh)
+        return fh
+
+    monkeypatch.setattr(os, "fdopen", fdopen_with_failing_close)
+    with workspace(staging_root) as work:
+        with pytest.raises(StagingWriteError), snapshot(rag_file, work):
+            pass
+        assert list(work.glob("f-*")) == []
+
+    # Through /index, flush failure reports "cannot stage the file", not "cannot read the file".
+    app = create_app(
+        token="t",
+        home=tmp_path / "home",
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=STUB,
+    )
+    async with _client(app) as c:
+        [out] = _outcomes(
+            await c.post(
+                "/index",
+                json=_body(
+                    "s", [{"source": "lec", "path": str(original), "relative_path": "small.md"}]
+                ),
+            )
+        )
+    assert out["status"] == "failed" and "cannot stage the file" in out["error"]
+    monkeypatch.undo()
+
+    # An OSError from SubprocessExtractor.__exit__ must not re-emit failed outcomes or drop chunks.
+    class _FailingExitExtractor:
+        reader = "docling"
+        max_pages = 2000
+        max_image_pixels = 100_000_000
+
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def extract_document(self, _path, key, output, *, validate: bool = True):
+            from groundly_rag.document import Block, Locator, Page
+            from groundly_rag.document_io import write_document
+
+            pages = [
+                Page(
+                    ordinal=0,
+                    physical_page=1,
+                    blocks=(
+                        Block(
+                            kind="paragraph",
+                            text="small",
+                            heading_path=(),
+                            order=0,
+                            locator=Locator(page=1),
+                        ),
+                    ),
+                )
+            ]
+            with output.open("wb") as fh:
+                write_document(fh, key, pages)
+
+        def __exit__(self, *_args):
+            raise OSError(errno.EIO, "worker close failed")
+
+    monkeypatch.setattr(rag_app, "SubprocessExtractor", _FailingExitExtractor)
+    app2 = create_app(
+        token="t",
+        home=tmp_path / "home2",
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=STUB,
+        chunker=stub_chunker,
+    )
+    async with _client(app2) as c:
+        resp = await c.post(
+            "/index",
+            json=_body(
+                "s", [{"source": "lec", "path": str(original), "relative_path": "small.md"}]
+            ),
+        )
+        events = _lines(resp)
+        assert len(events) == 1
+        assert events[0]["status"] == "indexed"
+        indexed = (await c.post("/indexed", json={"subject": "s"})).json()["files"]
+        assert len(indexed) == 1
+
+
+def test_cancel_finishes_current_file_only(tmp_path, stub_chunker):
+    from groundly_contracts.rag import RagFile, RagFileOutcome, RagIndexDone, RagIndexRequest
+    from groundly_rag.pipeline import IndexPipeline
+
+    emb = _Blocks()
+    first = tmp_path / "first.txt"
+    second = tmp_path / "second.txt"
+    first.write_text("first file body", encoding="utf-8")
+    second.write_text("second file body", encoding="utf-8")
+
+    files = [
+        RagFile(source="lec", path=str(first), relative_path="first.txt", sha256=_sha(first)),
+        RagFile(source="lec", path=str(second), relative_path="second.txt", sha256=_sha(second)),
+    ]
+    req = RagIndexRequest(subject="demo", operation="op-cancel-pipe", files=files)
+    store = IndexStore(tmp_path / "index.db")
+    stop = threading.Event()
+    pipeline = IndexPipeline(
+        staging_root=tmp_path / "staging",
+        store=store,
+        embedder=emb,
+        chunker=stub_chunker,
+        extractor_argv=STUB,
+    )
+
+    events = []
+    reader_done = threading.Event()
+
+    def _consume():
+        try:
+            events.extend(pipeline.run(req, stop))
+        finally:
+            reader_done.set()
+
+    t = threading.Thread(target=_consume)
+    t.start()
+    assert emb.entered.wait(timeout=5)
+    stop.set()
+    emb.release.set()
+    assert reader_done.wait(timeout=10)
+    t.join(timeout=5)
+    store.close()
+
+    outcomes = [e for e in events if isinstance(e, RagFileOutcome)]
+    done = events[-1]
+    assert isinstance(done, RagIndexDone)
+    committed = [o.relative_path for o in outcomes if o.status == "indexed"]
+    assert committed == ["first.txt"]
+    assert done.cancelled is True
+
+    check_store = IndexStore(tmp_path / "index.db", read_only=True)
+    try:
+        assert [f.relative_path for f in check_store.indexed()] == ["first.txt"]
+    finally:
+        check_store.close()
+
+
+def test_next_file_recovery_after_parser_failure(tmp_path, stub_chunker):
+    from groundly_contracts.rag import RagFile, RagFileOutcome, RagIndexDone, RagIndexRequest
+    from groundly_rag.pipeline import IndexPipeline
+
+    bad = tmp_path / "crash.pdf"
+    good = tmp_path / "ok.txt"
+    bad.write_bytes(b"%PDF-1.4")
+    good.write_text("recovered plain text", encoding="utf-8")
+
+    files = [
+        RagFile(source="lec", path=str(bad), relative_path="crash.pdf", sha256=_sha(bad)),
+        RagFile(source="lec", path=str(good), relative_path="ok.txt", sha256=_sha(good)),
+    ]
+    req = RagIndexRequest(subject="demo", operation="op-recover-1", files=files)
+    store = IndexStore(tmp_path / "index.db")
+    pipeline = IndexPipeline(
+        staging_root=tmp_path / "staging",
+        store=store,
+        embedder=HashEmbedder(),
+        chunker=stub_chunker,
+        extractor_argv=STUB,
+    )
+    events = list(pipeline.run(req, threading.Event()))
+    store.close()
+
+    outcomes = [e for e in events if isinstance(e, RagFileOutcome)]
+    assert [(o.relative_path, o.status) for o in outcomes] == [
+        ("crash.pdf", "failed"),
+        ("ok.txt", "indexed"),
+    ]
+    assert events[-1] == RagIndexDone(done=True, cancelled=False)
+
+
+def test_pipeline_validates_once_and_closes_extractor_on_invalid_document(
+    tmp_path, monkeypatch, stub_chunker
+):
+    from groundly_contracts.rag import RagFile, RagIndexRequest
+    from groundly_rag import pipeline as rag_pipeline
+    from groundly_rag import staging
+    from groundly_rag.extraction import extract as rag_extract
+    from groundly_rag.extraction.extract import SubprocessExtractor
+    from groundly_rag.extraction_cache import ExtractionCache
+    from groundly_rag.pipeline import IndexPipeline
+
+    note = tmp_path / "note.txt"
+    note.write_text("cold miss single validation pass", encoding="utf-8")
+    rag_file = RagFile(source="lec", path=str(note), relative_path="note.txt", sha256=_sha(note))
+
+    extract_read_calls = 0
+    pipeline_read_calls = 0
+    real_extract_read = rag_extract.read_document
+    real_pipeline_read = rag_pipeline.read_document
+
+    def _count_extract_read(*args, **kwargs):
+        nonlocal extract_read_calls
+        extract_read_calls += 1
+        return real_extract_read(*args, **kwargs)
+
+    def _count_pipeline_read(*args, **kwargs):
+        nonlocal pipeline_read_calls
+        pipeline_read_calls += 1
+        return real_pipeline_read(*args, **kwargs)
+
+    monkeypatch.setattr(rag_extract, "read_document", _count_extract_read)
+    monkeypatch.setattr(rag_pipeline, "read_document", _count_pipeline_read)
+
+    seen_validate_args: list[object] = []
+
+    class _RecordingExtractor(SubprocessExtractor):
+        def __init__(self, *args, **kwargs) -> None:
+            super().__init__(*args, **kwargs)
+            self.close_calls = 0
+
+        def extract_document(self, path: Path, key, output: Path, **kwargs) -> None:
+            seen_validate_args.append(kwargs.get("validate", "<missing>"))
+            super().extract_document(path, key, output, **kwargs)
+
+        def close(self) -> None:
+            self.close_calls += 1
+            super().close()
+
+    cache = ExtractionCache(tmp_path / "subjects" / "demo" / "extraction-cache")
+    store = IndexStore(tmp_path / "index.db")
+    try:
+        pipeline = IndexPipeline(
+            staging_root=tmp_path / "staging",
+            store=store,
+            embedder=HashEmbedder(),
+            chunker=stub_chunker,
+            extractor_argv=STUB,
+            extractor_factory=lambda: _RecordingExtractor(argv=STUB),
+            cache=cache,
+        )
+        events = list(
+            pipeline.run(
+                RagIndexRequest(subject="demo", operation="op-single-val", files=[rag_file]),
+                threading.Event(),
+            )
+        )
+        assert events[0].status == "indexed"
+        assert seen_validate_args == [False]
+        assert extract_read_calls == 0
+        assert pipeline_read_calls == 2
+
+        # When extract_document with validate=False emits an invalid stream,
+        # _extract_and_validate catches InvalidDocument and closes the active extractor.
+        bad_worker = tmp_path / "bad_worker.py"
+        bad_worker.write_text(
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "from groundly_rag.lifeline import parent_requests\n"
+            "for line in parent_requests(sys.stdin):\n"
+            "    req = json.loads(line)\n"
+            "    Path(req['out']).write_bytes(b'corrupt-stream')\n"
+            "    sys.stdout.write(json.dumps({'status': 'ok', 'v': req.get('v')}) + '\\n')\n"
+            "    sys.stdout.flush()\n",
+            encoding="utf-8",
+        )
+        bad_note = tmp_path / "bad_note.txt"
+        bad_note.write_text("corrupt extraction output", encoding="utf-8")
+        bad_file = RagFile(
+            source="lec", path=str(bad_note), relative_path="bad_note.txt", sha256=_sha(bad_note)
+        )
+        bad_extractor = _RecordingExtractor(argv=[sys.executable, str(bad_worker)])
+        try:
+            with staging.workspace(tmp_path / "staging") as work:
+                out = pipeline.index_one(bad_file, 1, extractor=bad_extractor, work=work)
+        finally:
+            bad_extractor.close()
+        assert out.status == "failed"
+        assert out.error is not None and out.error.startswith("parser failed:")
+        # Once inside _extract_and_validate on InvalidDocument, once in finally above.
+        assert bad_extractor.close_calls == 2
+    finally:
+        store.close()
+
+
+async def test_index_loads_docling_path_and_chunker_off_event_loop(
+    tmp_path, monkeypatch, stub_chunker
+):
+    loop_thread = threading.current_thread()
+    path_threads: list[threading.Thread] = []
+    chunker_threads: list[threading.Thread] = []
+
+    docling_dir = tmp_path / "models" / "docling"
+    docling_dir.mkdir(parents=True)
+
+    def _fake_path(self, name: str) -> Path:
+        path_threads.append(threading.current_thread())
+        assert name == "docling"
+        return docling_dir
+
+    def _fake_default_chunker(docling: Path | None = None):
+        chunker_threads.append(threading.current_thread())
+        assert docling == docling_dir
+        return stub_chunker
+
+    monkeypatch.setattr(ModelStore, "path", _fake_path)
+    monkeypatch.setattr(rag_app, "default_chunker", _fake_default_chunker)
+
+    store = ModelStore(tmp_path / "models", catalog(mlx=False), [])
+    app = create_app(
+        token="t",
+        home=tmp_path,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        models=store,
+    )
+    async with _client(app) as c:
+        r = await c.post("/index", json=_body("demo", [], operation="op-threadpool1"))
+    assert r.status_code == 200
+    assert path_threads and all(t is not loop_thread for t in path_threads)
+    assert chunker_threads and all(t is not loop_thread for t in chunker_threads)
