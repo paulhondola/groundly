@@ -10,7 +10,6 @@ import logging
 import os
 import re
 import stat
-import tempfile
 import threading
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
@@ -298,7 +297,7 @@ class IndexPipeline:
             doc_path: Path | None = None
             spool_path: Path | None = None
             try:
-                run_dir = Path(tempfile.mkdtemp(prefix=f"r-{ordinal}-", dir=active_work))
+                run_dir = staging.private_subdirectory(active_work, prefix=f"r-{ordinal}-")
                 doc_path = run_dir / "document.jsonl.zst"
                 spool_path = run_dir / "spool.db"
                 key = _document_key(file, path, active_extractor, ocr_lang=self._ocr_lang)

@@ -87,8 +87,10 @@ def _check_owned_ancestors(root: Path) -> None:
             raise CacheUnsafePathError(f"{candidate} is a link — cache refuses links")
 
 
-def _is_unsafe_errno(err: int | None) -> bool:
-    return err in {errno.ELOOP, errno.ENOTDIR}
+def _is_unsafe_access(exc: OSError) -> bool:
+    return exc.errno in {errno.ELOOP, errno.ENOTDIR} or (
+        _WINDOWS and isinstance(exc, windows.PrivateDirectoryError)
+    )
 
 
 class _CacheDirectory:
@@ -100,13 +102,12 @@ class _CacheDirectory:
         *,
         parent: _CacheDirectory | None = None,
         create: bool = False,
-        private: bool = False,
     ) -> None:
         self._windows: windows.WindowsDirectory | None = None
         self._fd: int | None = None
         if _WINDOWS:
             self._windows = windows.open_dir(
-                path, parent=parent._windows if parent else None, create=create, private=private
+                path, parent=parent._windows if parent else None, create=create, private=True
             )
         else:
             self._fd = os.open(path, _DIR_FLAGS, dir_fd=parent._fd if parent else None)
@@ -218,22 +219,22 @@ class ExtractionCache:
         fh: BinaryIO | None = None
         try:
             try:
-                root = _CacheDirectory(self._root, private=True)
+                root = _CacheDirectory(self._root)
             except FileNotFoundError:
                 yield None
                 return
             except OSError as exc:
-                if _is_unsafe_errno(exc.errno):
+                if _is_unsafe_access(exc):
                     raise CacheUnsafePathError(f"unsafe cache root: {exc}") from exc
                 raise CacheReadError(f"cannot open cache root: {exc}") from exc
 
             try:
-                bucket = _CacheDirectory(prefix, parent=root, private=True)
+                bucket = _CacheDirectory(prefix, parent=root)
             except FileNotFoundError:
                 yield None
                 return
             except OSError as exc:
-                if _is_unsafe_errno(exc.errno):
+                if _is_unsafe_access(exc):
                     raise CacheUnsafePathError(f"unsafe cache bucket: {exc}") from exc
                 raise CacheReadError(f"cannot open cache bucket: {exc}") from exc
 
@@ -243,7 +244,7 @@ class ExtractionCache:
                 yield None
                 return
             except OSError as exc:
-                if _is_unsafe_errno(exc.errno):
+                if _is_unsafe_access(exc):
                     raise CacheUnsafePathError(f"unsafe cache entry: {exc}") from exc
                 raise CacheReadError(f"cannot open cache entry: {exc}") from exc
 
@@ -302,11 +303,11 @@ class ExtractionCache:
                 if not _WINDOWS:
                     self._root.mkdir(mode=0o700, parents=True, exist_ok=True)
                     _check_owned_ancestors(self._root)
-                root = _CacheDirectory(self._root, create=True, private=True)
+                root = _CacheDirectory(self._root, create=True)
             except CacheUnsafePathError:
                 raise
             except OSError as exc:
-                if _is_unsafe_errno(exc.errno):
+                if _is_unsafe_access(exc):
                     raise CacheUnsafePathError(f"unsafe cache root: {exc}") from exc
                 raise CacheWriteError(f"cannot prepare cache root: {exc}") from exc
 
@@ -315,9 +316,9 @@ class ExtractionCache:
                     root.mkdir(prefix)
                 except FileExistsError:
                     pass
-                bucket = _CacheDirectory(prefix, parent=root, private=True)
+                bucket = _CacheDirectory(prefix, parent=root)
             except OSError as exc:
-                if _is_unsafe_errno(exc.errno):
+                if _is_unsafe_access(exc):
                     raise CacheUnsafePathError(f"unsafe cache bucket: {exc}") from exc
                 raise CacheWriteError(f"cannot prepare cache bucket: {exc}") from exc
 
@@ -350,7 +351,7 @@ class ExtractionCache:
                 bucket.publish(tmp_name, filename)
                 tmp_name = None
             except OSError as exc:
-                if _is_unsafe_errno(exc.errno):
+                if _is_unsafe_access(exc):
                     raise CacheUnsafePathError(f"unsafe cache write: {exc}") from exc
                 raise CacheWriteError(f"cannot publish cache entry: {exc}") from exc
         finally:
@@ -401,7 +402,7 @@ class ExtractionCache:
             except FileNotFoundError:
                 return warnings
             except OSError as exc:
-                warn("cache_unsafe_path" if _is_unsafe_errno(exc.errno) else "prune_failed")
+                warn("cache_unsafe_path" if _is_unsafe_access(exc) else "prune_failed")
                 return warnings
 
             try:
@@ -423,7 +424,7 @@ class ExtractionCache:
                     except FileNotFoundError:
                         continue
                     except OSError as exc:
-                        warn("cache_unsafe_path" if _is_unsafe_errno(exc.errno) else "prune_failed")
+                        warn("cache_unsafe_path" if _is_unsafe_access(exc) else "prune_failed")
                         continue
 
                     try:
@@ -469,11 +470,7 @@ class ExtractionCache:
                             warn("cache_corrupt")
                             continue
                         except OSError as exc:
-                            warn(
-                                "cache_unsafe_path"
-                                if _is_unsafe_errno(exc.errno)
-                                else "prune_failed"
-                            )
+                            warn("cache_unsafe_path" if _is_unsafe_access(exc) else "prune_failed")
                             continue
                         finally:
                             if fh is not None:
@@ -495,7 +492,7 @@ class ExtractionCache:
                             except OSError as exc:
                                 warn(
                                     "cache_unsafe_path"
-                                    if _is_unsafe_errno(exc.errno)
+                                    if _is_unsafe_access(exc)
                                     else "prune_failed"
                                 )
                     if not _WINDOWS:
@@ -524,7 +521,7 @@ class ExtractionCache:
             except FileNotFoundError:
                 return 0, 0
             except OSError as exc:
-                if _is_unsafe_errno(exc.errno):
+                if _is_unsafe_access(exc):
                     raise CacheUnsafePathError(f"unsafe cache root: {exc}") from exc
                 raise CacheReadError(f"cannot open cache root: {exc}") from exc
 
@@ -545,7 +542,7 @@ class ExtractionCache:
                     except FileNotFoundError:
                         continue
                     except OSError as exc:
-                        if _is_unsafe_errno(exc.errno):
+                        if _is_unsafe_access(exc):
                             raise CacheUnsafePathError(f"unsafe cache bucket: {exc}") from exc
                         raise CacheReadError(f"cannot open cache bucket: {exc}") from exc
 
@@ -564,7 +561,7 @@ class ExtractionCache:
                         except FileNotFoundError:
                             continue
                         except OSError as exc:
-                            if _is_unsafe_errno(exc.errno):
+                            if _is_unsafe_access(exc):
                                 raise CacheUnsafePathError(f"unsafe cache entry: {exc}") from exc
                             raise CacheReadError(f"cannot stat cache entry: {exc}") from exc
                         if not _is_regular_entry(st):
@@ -604,7 +601,7 @@ class ExtractionCache:
             except OSError as exc:
                 reason = (
                     f"unsafe cache root: {exc.strerror or exc}"
-                    if _is_unsafe_errno(exc.errno)
+                    if _is_unsafe_access(exc)
                     else f"cannot open cache root: {exc.strerror or exc}"
                 )
                 return 0, 0, reason
@@ -630,7 +627,7 @@ class ExtractionCache:
                     except OSError as exc:
                         failures.append(
                             "refused unsafe bucket in extraction cache"
-                            if _is_unsafe_errno(exc.errno)
+                            if _is_unsafe_access(exc)
                             else f"cannot open cache bucket: {exc.strerror or exc}"
                         )
                         continue

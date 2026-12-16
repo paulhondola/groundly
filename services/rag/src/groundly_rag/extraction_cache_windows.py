@@ -43,6 +43,10 @@ _PRIVATE_ACES = ("A;OICI;FA;;;SY)", "A;OICI;FA;;;BA)", "A;OICI;FA;;;OW)")
 _PRIVATE_DACL = "D:P" + "".join(f"({ace}" for ace in _PRIVATE_ACES)
 
 
+class PrivateDirectoryError(PermissionError):
+    """The directory ACL does not meet the private-storage policy."""
+
+
 class _SecurityAttributes(ctypes.Structure):
     _fields_ = [
         ("length", wintypes.DWORD),
@@ -215,7 +219,9 @@ def _verify_private_dir(handle: int, directory: Path) -> None:
         or control not in ("P", "PAI", "PAR", "PARAI")
         or sorted(aces) != sorted(_PRIVATE_ACES)
     ):
-        raise PermissionError(errno.EACCES, "storage directory is not private", str(directory))
+        raise PrivateDirectoryError(
+            errno.EACCES, "storage directory is not private", str(directory)
+        )
 
 
 def _checked_handle(

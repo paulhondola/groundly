@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -24,6 +25,7 @@ from groundly_rag.embedder import BgeM3, HashEmbedder
 from groundly_rag.extraction.extract import SubprocessExtractor
 from groundly_rag.extraction_cache import (
     CacheCorruptionError,
+    CacheUnsafePathError,
     CacheWriteError,
     ExtractionCache,
 )
@@ -181,6 +183,26 @@ def test_extraction_cache_open_miss_hit_and_corruption(tmp_path: Path) -> None:
     expected_path.write_bytes(raw[: len(raw) // 2])
     with pytest.raises(CacheCorruptionError), cache.open(key):
         pass
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires native Windows filesystem ACLs")
+def test_windows_cache_maintenance_refuses_inherited_bucket_acl(tmp_path: Path) -> None:
+    cache = ExtractionCache(tmp_path / "subjects" / "os" / "extraction-cache")
+    key = _make_key()
+    cache.publish(key, _sample_stream(key))
+    other_prefix = "00" if key.digest()[:2] != "00" else "01"
+    unsafe_bucket = cache.root / other_prefix
+    unsafe_bucket.mkdir()
+    abandoned = unsafe_bucket / (".tmp-" + "a" * 32 + ".jsonl.zst")
+    abandoned.write_bytes(b"outside the cache trust boundary")
+
+    assert cache.prune([], []) == ["cache_unsafe_path"]
+    with pytest.raises(CacheUnsafePathError, match="storage directory is not private"):
+        cache.usage()
+    cleared, _, failure = cache.clear()
+    assert cleared == 1
+    assert failure == "refused unsafe bucket in extraction cache"
+    assert abandoned.read_bytes() == b"outside the cache trust boundary"
 
 
 def test_maintenance_reaps_abandoned_publications_without_touching_other_data(tmp_path: Path):

@@ -47,6 +47,15 @@ class StagingWriteError(OSError):
     """Writing or preparing a private staging path failed."""
 
 
+def private_subdirectory(root: Path, *, prefix: str) -> Path:
+    """Create a fresh private directory inside the active staging workspace."""
+    if not _WINDOWS:
+        return Path(tempfile.mkdtemp(prefix=prefix, dir=root))
+    directory = root / f"{prefix}{uuid.uuid4().hex}"
+    create_private_dir(directory)
+    return directory
+
+
 def open_regular_readonly(path: Path) -> BinaryIO:
     """Open `path` without following symlinks and verify it is a single-link regular file."""
     if _WINDOWS:
@@ -239,13 +248,9 @@ def snapshot(file: RagFile, work: Path) -> Iterator[Path]:
     stage_pin: WindowsDirectory | None = None
     stage_dir: Path | None = None
     try:
+        stage_dir = private_subdirectory(work, prefix="f-")
         if _WINDOWS:
-            candidate = work / f"f-{uuid.uuid4().hex}"
-            create_private_dir(candidate)
-            stage_dir = candidate
             stage_pin = open_dir(stage_dir, private=True)
-        else:
-            stage_dir = Path(tempfile.mkdtemp(prefix="f-", dir=work))
     except OSError as exc:
         if stage_dir is not None:
             with contextlib.suppress(OSError):

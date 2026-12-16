@@ -7,7 +7,13 @@ from pathlib import Path
 import pytest
 from groundly_contracts.rag import RagFile
 from groundly_rag.extraction_cache_windows import create_private_dir
-from groundly_rag.staging import _lock_path, open_regular_readonly, snapshot, workspace
+from groundly_rag.staging import (
+    _lock_path,
+    open_regular_readonly,
+    private_subdirectory,
+    snapshot,
+    workspace,
+)
 
 
 def test_staging_reaps_abandoned_work_only(tmp_path: Path) -> None:
@@ -54,7 +60,7 @@ def test_windows_staged_output_does_not_follow_symlink(tmp_path: Path) -> None:
     outside.write_bytes(b"private")
 
     with workspace(tmp_path / "staging") as work:
-        output = work / "output.jsonl"
+        output = private_subdirectory(work, prefix="r-") / "output.jsonl"
         # Also exercise a checked open on an ordinary file.
         output.write_bytes(b"pages")
         with open_regular_readonly(output) as stream:
