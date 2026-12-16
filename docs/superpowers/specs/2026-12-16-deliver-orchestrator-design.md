@@ -10,7 +10,7 @@ Grilling, the spec and the plan need Paul. After they approve a plan, they still
 
 **Success:** Paul types `/deliver <plan>` and is next needed at a real question, or at a PR that is ready to merge.
 
-**It has failed if** he has to watch it, if it uses noticeably more of their Claude limits than working by hand, or if maintaining it becomes a project.
+**It has failed if** Paul has to watch it, if it uses noticeably more of their Claude limits than working by hand, or if maintaining it becomes a project.
 
 ## Scope
 
