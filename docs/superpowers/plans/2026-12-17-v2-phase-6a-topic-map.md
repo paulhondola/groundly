@@ -221,7 +221,7 @@ def evidence_state(sha256: str, confirmed: str | None, file: FileState | None) -
 
 - `Reason` is the `Literal` of the spec's eight reasons. Errors: `MapChanged(RuntimeError)` with "the map changed while this one was being checked — call outline and submit again"; `MaterialChanged(RuntimeError)`, built from a relative path, with "{path} changed while the map was being checked — nothing was stored, submit the map again".
 
-- [ ] **Step 1: Write the failing tests** in `tests/server/test_topic_gate.py`. The first two port v1's high-risk tests and keep their names:
+- [x] **Step 1: Write the failing tests** in `tests/server/test_topic_gate.py`. The first two port v1's high-risk tests and keep their names:
   - `test_off_topic_node_rejects_whole_tree_with_score_and_nearest`: one topic scoring 3.0 and a subtopic scoring −5.0. One rejection with `path == ("Deadlocks", "French Revolution")`, reason `below_relevance_cutoff`, `score == -5.0`, and `nearest` the best passage. A failing big topic does not hide its subtopic's failure.
   - `test_score_exactly_at_cutoff_passes_and_below_is_rejected`: 1.0 passes, 0.999 is rejected.
   - `test_sources_are_the_best_five_at_or_above_the_cutoff`: from 12 passages in any order, the result is sorted by score, has at most 5, and none under 1.0.
@@ -229,11 +229,11 @@ def evidence_state(sha256: str, confirmed: str | None, file: FileState | None) -
   - `test_only_present_passages_count`, parametrized: another revision, a file with `present=False` and an unknown file are all skipped.
   - `test_outdated_sources_are_named_as_such`: only a passage of another revision reaches 1.0, so the reason is `sources_outdated`, its detail contains `groundly index`, and `nearest` is the best eligible passage or `None`. When nothing reaches 1.0 at all, the reason is `below_relevance_cutoff`.
   - `test_evidence_state`, parametrized: same revision → `current`; confirmed revision → `current`; another revision → `changed`; `present=False` or no file → `removed`; confirmed for an older revision than the file's → `changed`.
-- [ ] **Step 2: Run** them. Expected: missing module.
-- [ ] **Step 3: Implement** the domain. The detail of `below_relevance_cutoff` is "no passage in this course matches closely enough (needs a score of 1.0) — reword it in the course's own terms, or drop it". The detail of `sources_outdated` is "the passages that match come from files that changed or were deleted since they were indexed — run `groundly index`, then submit again".
-- [ ] **Step 4: Register the module.** Add `grounding` to the "Core module layers" containers, add its own "grounding reaches other modules only through their package API" contract like the others, and add it to `MODULES` in `test_module_api.py`. `__init__.py` exports `TopicDraft`, `MapChanged` and `MaterialChanged` for now.
-- [ ] **Step 5: Run** `uv run --locked pytest tests/server/test_topic_gate.py tests/architecture -q`. Expected: pass.
-- [ ] **Step 6: Commit** `feat(grounding): add the topic gate's rules`.
+- [x] **Step 2: Run** them. Expected: missing module.
+- [x] **Step 3: Implement** the domain. The detail of `below_relevance_cutoff` is "no passage in this course matches closely enough (needs a score of 1.0) — reword it in the course's own terms, or drop it". The detail of `sources_outdated` is "the passages that match come from files that changed or were deleted since they were indexed — run `groundly index`, then submit again".
+- [x] **Step 4: Register the module.** Add `grounding` to the "Core module layers" containers, add its own "grounding reaches other modules only through their package API" contract like the others, and add it to `MODULES` in `test_module_api.py`. `__init__.py` exports `TopicDraft`, `MapChanged` and `MaterialChanged` for now.
+- [x] **Step 5: Run** `uv run --locked pytest tests/server/test_topic_gate.py tests/architecture -q`. Expected: pass.
+- [x] **Step 6: Commit** `feat(grounding): add the topic gate's rules`.
 
 ### Task 6: Storing the map and its evidence
 

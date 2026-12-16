@@ -105,6 +105,7 @@ containers = [
     "groundly_server.modules.indexing",
     "groundly_server.modules.retrieval",
     "groundly_server.modules.system",
+    "groundly_server.modules.grounding",
 ]
 layers = ["(adapters)", "(application)", "(ports)", "(domain)"]
 exhaustive = false
@@ -161,6 +162,18 @@ allow_indirect_imports = true
 name = "system reaches other modules only through their package API"
 type = "forbidden"
 source_modules = ["groundly_server.modules.system"]
+forbidden_modules = [
+    "groundly_server.modules.*.application",
+    "groundly_server.modules.*.ports",
+    "groundly_server.modules.*.domain",
+    "groundly_server.modules.*.adapters",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "grounding reaches other modules only through their package API"
+type = "forbidden"
+source_modules = ["groundly_server.modules.grounding"]
 forbidden_modules = [
     "groundly_server.modules.*.application",
     "groundly_server.modules.*.ports",
