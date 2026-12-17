@@ -1,0 +1,32 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { git } from "../src/git.ts";
+import { commonGitDir, ensureWorkspace, findWorkspace, renameWorkspace } from "../src/workspace.ts";
+
+test("phases share Git objects while keeping drafts and run directories separate", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "factory worktrees "));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  git(root, "init", "-b", "main");
+  git(root, "-c", "user.name=Test", "-c", "user.email=t@example.invalid", "commit", "--allow-empty", "-m", "base");
+  git(root, "init", "--bare", "origin");
+  git(root, "remote", "add", "origin", join(root, "origin"));
+  git(root, "push", "origin", "main");
+  writeFileSync(join(root, "draft"), "primary");
+  const home = join(root, "worktree home");
+  const a = ensureWorkspace(root, "6b", home);
+  const b = ensureWorkspace(root, "6c", home);
+  assert.notEqual(a.gitDir, b.gitDir);
+  assert.equal(commonGitDir(a.root), commonGitDir(b.root));
+  assert.equal(ensureWorkspace(root, "6b", home).root, a.root);
+  writeFileSync(join(a.root, "draft"), "phase");
+  assert.throws(() => renameWorkspace(a.root, "6c"), /6c/);
+  assert.equal(renameWorkspace(a.root, "6b-first").root, a.root);
+  assert.equal(findWorkspace(b.root, "6b-first")?.root, a.root);
+  assert.equal(findWorkspace(root, "6b"), null);
+  assert.equal(readFileSync(join(root, "draft"), "utf8"), "primary");
+  assert.equal(readFileSync(join(a.root, "draft"), "utf8"), "phase");
+  assert.equal(git(root, "branch", "--show-current"), "main");
+});

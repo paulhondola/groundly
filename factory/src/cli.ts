@@ -1,5 +1,8 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { readFileSync } from "node:fs";
 
+import { ensureWorkspace, renameWorkspace } from "./workspace.ts";
 import { git } from "./git.ts";
 import { ci, ready, review } from "./github.ts";
 import { draftPlan, fix, note, remember, round, start, status, task, type RoundKind } from "./run.ts";
@@ -44,6 +47,18 @@ const COMMANDS: Record<string, Command> = {
 
 try {
   const [name, ...args] = process.argv.slice(2);
+  if (name === "workspace") {
+    const root = git(process.cwd(), "rev-parse", "--show-toplevel");
+    const [phase, flag, home] = args;
+    if (phase === "rename" && flag && !home) {
+      console.log(JSON.stringify(renameWorkspace(root, flag), null, 2));
+    } else {
+      if (!phase || (args.length !== 1 && (args.length !== 3 || flag !== "--home" || !home))) {
+        throw new Error("Usage: workspace <phase> [--home <absolute-path>] | workspace rename <phase>");
+      }
+      console.log(JSON.stringify(ensureWorkspace(root, phase, home ?? process.env.GROUNDLY_WORKSPACE_HOME ?? join(homedir(), ".codex", "worktrees")), null, 2));
+    }
+  } else {
   const command = name && Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
   const flagged = Boolean(command?.flag) && args.at(-1) === command?.flag;
   const values = flagged ? args.slice(0, -1) : args;
@@ -60,6 +75,7 @@ try {
   } catch (error) {
     keep({ refused: (error as Error).message });
     throw error;
+  }
   }
 } catch (error) {
   console.error((error as Error).message);
