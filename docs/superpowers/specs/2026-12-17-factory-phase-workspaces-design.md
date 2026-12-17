@@ -1,6 +1,6 @@
 # Factory phase workspaces
 
-Status: proposed for approval.
+Status: approved on 2026-12-17.
 
 ## Intent
 
