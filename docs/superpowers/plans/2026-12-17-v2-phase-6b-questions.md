@@ -257,7 +257,7 @@ class QuestionStore(Protocol):
   - A question with two passages is `source_changed` only when neither is current. `question_count` and `changed_question_count` of a big topic add up its subtopics'.
   - `remove` deletes the questions and exactly the evidence that no topic and no other question uses. One unknown id removes nothing and names only the unknown ones.
   - In `test_map_store.py`: replacing a map keeps evidence that only a question cites.
-- [ ] **Step 2: Run** them. Expected: missing names.
+- [x] **Step 2: Run** them. Expected: missing names.
 - [x] **Step 3: Implement.** `add` takes `BEGIN IMMEDIATE`, checks the topic, compares every cited passage with the stored row of its handle, reads the stems and the files, calls `settle`, stores evidence, inserts, then `check()` and commits. The comparison is a helper both stores use, and it comes before any check of the files: a passage with another revision would otherwise be reported as a changed file. The shared helper that stores evidence now takes the profile to record. One shared statement drops evidence that neither link table references, and both stores use it. `read` loads questions and the states of their passages in two queries in its one transaction, without passage text, code or options.
 - [x] **Step 4: Run** `uv run --locked pytest tests/server tests/architecture -q`. Expected: pass.
 - [x] **Step 5: Commit** `feat(grounding): store questions with their evidence`.
