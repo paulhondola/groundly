@@ -6,6 +6,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from fastmcp import Client
 from groundly_server.modules.grounding import SubmitTree, TopicDraft
 from mediary import Mediator
 from playwright.async_api import expect
@@ -16,6 +17,7 @@ LEDGER = "zebrafish quorum ledger harmonica lantern"
 PDFS = Path(__file__).parents[1] / "fixtures/corpus/Lectures"
 UNREACHABLE = "Groundly isn't reachable — check that it is running: groundly start"
 MARKUP = '<img src=x onerror="window.hacked=1">'
+BEACON = "tangerine obelisk cormorant sundial paprika"
 
 
 def _topic(words: str) -> TopicDraft:
@@ -215,3 +217,68 @@ async def test_a_topic_opens_a_dialog_on_a_phone(site, page):
     await expect(page.get_by_role("dialog")).to_be_hidden()
     await expect(topic).to_be_focused()
     assert await fits()
+
+
+async def _ask(site, text: str, topic_id: int):
+    """Store one question on the first passage that `text` finds, through the agent's tool."""
+    hit = (await site.client.get("/api/subjects/demo/search", params={"q": text})).json()["hits"][0]
+    stem = f"{' '.join(hit['text'].split()[:12])} STEMMARK{topic_id}{hit['handle'][:4]}"
+    question = {
+        "kind": "single",
+        "stem": stem,
+        "options": [{"text": "a", "correct": True}, {"text": "b", "correct": False}],
+        "handles": [hit["handle"]],
+    }
+    async with Client(site.app.state.mcp) as mcp:
+        arguments = {"subject": "demo", "topic_id": topic_id, "questions": [question]}
+        stored = (await mcp.call_tool("submit_questions", arguments)).structured_content
+    assert stored["rejected"] == [], stored
+
+
+async def _tree(site) -> list[dict]:
+    return (await site.client.get("/api/subjects/demo/tree")).json()["topics"]
+
+
+async def test_a_topic_without_questions_shows_no_count(site, page):
+    await _index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
+    await _map(site, "demo", _topic(LEDGER))
+    await page.goto(f"{site.url}/s/demo")
+    topic = page.get_by_role("button", name=" ".join(LEDGER.split()[:3]))
+    await expect(topic).to_be_visible()
+    await expect(topic).not_to_contain_text("question")
+    await expect(await _open_topic(page, " ".join(LEDGER.split()[:3]))).to_contain_text(
+        "No questions yet"
+    )
+
+
+async def test_a_question_is_counted_on_its_topic_and_its_big_topic(site, page):
+    await _index(site, **{"a.md": f"# A\n\n{LEDGER}\n", "b.md": f"# B\n\n{BEACON}\n"})
+    sub = _topic(LEDGER)
+    await _map(site, "demo", TopicDraft("lantern", LEDGER, subtopics=(sub,)), _topic(BEACON))
+    (overview, other) = await _tree(site)
+    await _ask(site, LEDGER, overview["subtopics"][0]["id"])
+    await page.goto(f"{site.url}/s/demo")
+    await expect(page.get_by_role("button", name="lantern")).to_contain_text("1 question")
+    await expect(page.get_by_role("button", name=sub.title)).to_contain_text("1 question")
+    await expect(page.get_by_role("button", name=other["title"])).not_to_contain_text("question")
+    panel = await _open_topic(page, sub.title)
+    await expect(panel).to_contain_text("1 question")
+    await expect(panel).not_to_contain_text("1 question,")
+    await expect(panel).not_to_contain_text("No questions yet")
+    assert "STEMMARK" not in await page.locator("body").inner_text()
+
+
+async def test_the_panel_counts_questions_from_changed_sources(site, page):
+    folder = await _index(site, **{"a.md": f"# A\n\n{LEDGER}\n", "b.md": f"# B\n\n{BEACON}\n"})
+    sub = _topic(LEDGER)
+    await _map(site, "demo", sub)
+    (topic,) = await _tree(site)
+    await _ask(site, LEDGER, topic["id"])
+    await _ask(site, BEACON, topic["id"])
+    (folder / "b.md").write_text(f"# B\n\n{BEACON.replace('sundial', 'astrolabe')}\n")
+    await _reindex(site)
+    await page.goto(f"{site.url}/s/demo")
+    await expect(page.get_by_role("button", name=sub.title)).to_contain_text("2 questions")
+    panel = await _open_topic(page, sub.title)
+    await expect(panel).to_contain_text("2 questions, 1 from changed sources")
+    assert "STEMMARK" not in await page.locator("body").inner_text()

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Input } from "#lib/components/ui/input/index.js";
   import { filterTopics, type TopicNode } from "#lib/map/filter.js";
+  import { questionCount } from "#lib/map/questions.js";
 
   let {
     topics,
@@ -12,7 +13,10 @@
   const visible = $derived(filterTopics(topics, query));
 </script>
 
-{#snippet changed(topic: TopicNode)}
+{#snippet marks(topic: TopicNode)}
+  {#if topic.question_count > 0}
+    <span class="text-xs font-normal text-muted-foreground">{questionCount(topic.question_count)}</span>
+  {/if}
   {#if topic.source_changed}
     <span class="rounded border border-border px-1 text-xs font-normal text-muted-foreground">source changed</span>
   {/if}
@@ -47,7 +51,7 @@
               class="flex min-h-9 w-full flex-wrap items-center justify-between gap-2 rounded-md text-left font-medium hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground"
             >
               <span>{topic.title}</span>
-              {@render changed(topic)}
+              {@render marks(topic)}
             </button>
           </h2>
           {#if topic.subtopics.length > 0}
@@ -62,7 +66,7 @@
                     class="inline-flex min-h-9 max-w-full flex-wrap items-center gap-2 rounded-lg border border-border bg-background px-3 py-1.5 text-left text-sm hover:bg-foreground/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground aria-pressed:border-foreground aria-pressed:bg-foreground/10"
                   >
                     <span>{sub.title}</span>
-                    {@render changed(sub)}
+                    {@render marks(sub)}
                   </button>
                 </li>
               {/each}

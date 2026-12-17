@@ -429,16 +429,16 @@ class QuestionStore(Protocol):
 - Consumes: `question_count` and `changed_question_count` of the generated `TopicNode` (Task 9); `site` and `page` (Task 11).
 - Produces: `questionCount(n: number): string`, "1 question" or "{n} questions".
 
-- [ ] **Step 1: Write the failing browser tests.** Store questions through `submit_questions` on `site.app`:
+- [x] **Step 1: Write the failing browser tests.** Store questions through `submit_questions` on `site.app`:
   - A topic with none shows no count on the map, and "No questions yet" in the panel.
   - With one: "1 question" on the topic and on its big topic, and in the panel.
   - With two, after one's file was edited and indexed again: "2 questions" on the map, and "2 questions, 1 from changed sources" in the panel.
   - No stem is anywhere in the page's text.
-- [ ] **Step 2: Run** them. Expected: fail.
-- [ ] **Step 3: Implement.** On the map the count is a small muted text inside the topic's button, beside the "source changed" mark, for big topics and subtopics, and absent at zero. In the panel it is one line under the summary.
-- [ ] **Step 4: Check and build** with the commands in the constraints.
-- [ ] **Step 5: Run** `uv run --locked pytest tests/browser tests/integration/test_page.py tests/architecture -q`. Expected: pass, and a second build leaves `git status` unchanged.
-- [ ] **Step 6: Commit** `feat(web): show how many questions each topic holds`.
+- [x] **Step 2: Run** them. Expected: fail.
+- [x] **Step 3: Implement.** On the map the count is a small muted text inside the topic's button, beside the "source changed" mark, for big topics and subtopics, and absent at zero. In the panel it is one line under the summary.
+- [x] **Step 4: Check and build** with the commands in the constraints.
+- [x] **Step 5: Run** `uv run --locked pytest tests/browser tests/integration/test_page.py tests/architecture -q`. Expected: pass, and a second build leaves `git status` unchanged.
+- [x] **Step 6: Commit** `feat(web): show how many questions each topic holds`.
 
 ### Task 13: The question-writing skill
 
