@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { acquireClaim, releaseClaim } from "./claim.ts";
-import { branch, gh, git, head, isClean, requireCondition } from "./git.ts";
-import { findPr, type PullRequest } from "./github.ts";
+import { branch, gh, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
+import { branchPrs, type PullRequest } from "./github.ts";
 import { load, type Run } from "./run.ts";
 import { archiveDirectory, commonGitDir, findWorkspace, phaseWorkspace, stateDirectory, workspaceRoots } from "./workspace.ts";
 
@@ -41,28 +41,33 @@ function viewPr(root: string, selector: string): PullRequest {
     "number,url,state,isDraft,isCrossRepository,baseRefName,headRefOid,mergeable"));
 }
 
-export function resolveRetrospective(root: string, selector?: string): RetroSource {
+function resolve(root: string, selector: string | undefined, includeArchive: boolean): RetroSource {
+  const localRun = selector ? null : load(root);
   const isPr = selector !== undefined && (/^#?\d+$/.test(selector) || /^https:\/\//.test(selector));
-  const stored = selector ? archives(root) : [];
+  const stored = includeArchive ? archives(root) : [];
   const exactArchive = stored.find((item) => item.pr.url === selector);
   if (exactArchive) return { kind: "archive", archive: exactArchive };
   const selectedPr = isPr ? viewPr(root, (selector ?? "").replace(/^#/, "")) : undefined;
   const results = new Map<string, RetroSource>();
-  if (selector) {
-    for (const archive of stored) {
-      if (selectedPr ? archive.pr.url === selectedPr.url : pathMatches(archive.run, selector)) {
-        results.set(archive.pr.url, { kind: "archive", archive });
-      }
-    }
+  for (const archive of stored) {
+    const matches = selector
+      ? (selectedPr ? archive.pr.url === selectedPr.url : pathMatches(archive.run, selector))
+      : localRun && archive.run.start === localRun.start && archive.run.plan === localRun.plan
+        && archive.run.branch === localRun.branch;
+    if (matches) results.set(archive.pr.url, { kind: "archive", archive });
   }
+  if (!selector && results.size === 1) return results.values().next().value!;
   for (const checkout of selector ? workspaceRoots(root) : [root]) {
     if (!existsSync(checkout)) continue;
     const run = load(checkout);
     if (!run || (selector && (selectedPr ? run.pr && run.pr.url !== selectedPr.url : !pathMatches(run, selector)))) continue;
     if (run.pr && results.has(run.pr.url)) continue;
-    const pr = run.pr ? (selectedPr ?? viewPr(checkout, run.pr.url)) : findPr(checkout, run);
-    if (!pr || (selectedPr && pr.url !== selectedPr.url)) continue;
-    if (!results.has(pr.url)) results.set(pr.url, { kind: "live", root: checkout, run, pr, historyPath: historyPath(checkout, run) });
+    const prs = run.pr ? [selectedPr ?? viewPr(checkout, run.pr.url)] : branchPrs(checkout, run.branch)
+      .filter((pr) => pr.state === "MERGED" && pr.baseRefName === "main" && isAncestor(checkout, run.head, pr.headRefOid));
+    for (const pr of prs) {
+      if (selectedPr && pr.url !== selectedPr.url) continue;
+      if (!results.has(pr.url)) results.set(pr.url, { kind: "live", root: checkout, run, pr, historyPath: historyPath(checkout, run) });
+    }
   }
   requireCondition(results.size < 2, `Several deliveries match: ${[...results.keys()].join(", ")}`);
   const result = results.values().next().value;
@@ -77,11 +82,16 @@ export function resolveRetrospective(root: string, selector?: string): RetroSour
   throw new Error("No matching finished delivery. Give a plan or merged PR, or open the phase worktree.");
 }
 
-export function archiveRetrospective(root: string, reportPath: string): Archive {
+export function resolveRetrospective(root: string, selector?: string): RetroSource {
+  return resolve(root, selector, true);
+}
+
+export function archiveRetrospective(root: string, reportPath: string, selector?: string): Archive {
   requireCondition(/^factory\/retros\/[\w.-]+\.md$/.test(reportPath), "Use a committed retrospective under factory/retros");
-  const source = resolveRetrospective(root);
-  requireCondition(source.kind === "live", "Open the original phase worktree to archive its delivery");
-  git(root, "cat-file", "-e", `HEAD:${reportPath}`);
+  const source = resolve(root, selector, false);
+  requireCondition(source.kind === "live" && source.root === root, "Open the original phase worktree to archive its delivery");
+  const entry = git(root, "ls-tree", "HEAD", "--", reportPath);
+  requireCondition(/^100(?:644|755) blob /.test(entry), "Commit the retrospective as a regular Markdown file");
   const { run, pr } = source;
   const reportBranch = branch(root);
   requireCondition(reportBranch && reportBranch !== "main" && reportBranch !== run.branch, "Commit the retrospective on a separate branch from main");
@@ -122,6 +132,8 @@ export function removePhaseWorkspace(fromRoot: string, phase: string): void {
       && item.run.plan === run.plan);
     requireCondition(archive, "Archive this phase's retrospective before removal");
     requireCondition(isClean(workspace.root), "The phase worktree has uncommitted changes");
+    requireCondition(!git(workspace.root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory"),
+      "The phase worktree contains ignored files. Move or remove them explicitly before cleanup.");
     requireCondition(git(fromRoot, "for-each-ref", "--contains", archive.report.commit, "refs/heads", "refs/tags"),
       "Keep a branch or tag that contains the retrospective commit before removal");
     requireCondition(git(fromRoot, "for-each-ref", "--contains", head(workspace.root), "refs/heads", "refs/tags"),

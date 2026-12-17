@@ -574,13 +574,39 @@ test("another phase can commit a plan while a delivery waits for CI", async (t) 
       });
       assert.notEqual(gitIn(other.root, "rev-parse", "HEAD"), head());
       assert.equal(load(other.root), null);
-      assert.deepEqual(recorded(root), original);
+      assert.deepEqual(recorded(root), { ...original, pr: { url: pr(head()).url, number: pr(head()).number } });
       assert.equal(gitIn(root, "status", "--porcelain"), "");
       gh.reply("run list", ciRow("completed", "success"));
     },
   });
   assert.equal(result.result, "passed");
   assert.equal(recorded(root).head, original.head);
+});
+
+test("the first pending CI binds the PR and refuses a replacement", async (t) => {
+  const { root, head, gh } = published(t);
+  const first = pr(head());
+  const replacement = pr(head(), { number: 8, url: "https://github.com/o/r/pull/8" });
+  gh.reply("run list", ciRow("in_progress"));
+  await assert.rejects(ci(root, { wait: async () => {
+    assert.equal(recorded(root).pr?.url, first.url);
+    gh.reply("pr list", [replacement]);
+    gh.reply("run list", ciRow("completed", "success"));
+  } }), /open PR first/);
+  assert.equal(recorded(root).pr?.url, first.url);
+  assert.equal(recorded(root).ci, null);
+  assert.equal(nextStep(root)?.step, "ask");
+});
+
+test("CI rechecks the latest attempt before saving a completed result", async (t) => {
+  const { root, gh } = published(t);
+  gh.reply("run list", ciRow("completed", "failure", 1));
+  const result = await ci(root, { bind: (operation) => operation(), write: (operation) => {
+    gh.reply("run list", ciRow("completed", "success", 2));
+    return operation();
+  } });
+  assert.equal(result.attempt, 2);
+  assert.equal(recorded(root).ci?.result, "passed");
 });
 
 test("a missing bound PR does not trigger publication of another PR", async (t) => {

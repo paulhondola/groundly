@@ -6,7 +6,7 @@ import { acquireClaim, releaseClaim, withClaim, type Activity } from "./claim.ts
 import { git } from "./git.ts";
 import { ci, ready, review } from "./github.ts";
 import { archiveRetrospective, removePhaseWorkspace, resolveRetrospective } from "./retrospective.ts";
-import { draftPlan, fix, note, recordSession, remember, round, start, status, task, validateWorkspacePlan, type RoundKind } from "./run.ts";
+import { draftPlan, fix, note, recordSession, registerPhasePlan, remember, round, start, status, task, validateWorkspacePlan, type RoundKind } from "./run.ts";
 import { ensureWorkspace, phaseWorkspace, renameWorkspace } from "./workspace.ts";
 
 async function main(args: string[]): Promise<unknown> {
@@ -16,8 +16,8 @@ async function main(args: string[]): Promise<unknown> {
   const [name, value, flag, home] = args;
   if (name === "retro") {
     if (value === "resolve" && args.length <= 3) return resolveRetrospective(root, flag);
-    if (value === "archive" && flag && args.length === 3) return write(() => archiveRetrospective(root, flag));
-    throw new Error("Usage: retro resolve [plan-or-pr] | retro archive <report-path>");
+    if (value === "archive" && flag && args.length <= 4) return write(() => archiveRetrospective(root, flag, home));
+    throw new Error("Usage: retro resolve [plan-or-pr] | retro archive <report-path> [PR]");
   }
   if (name === "workspace") {
     if (value === "current" && args.length === 2) return phaseWorkspace(root);
@@ -25,11 +25,12 @@ async function main(args: string[]): Promise<unknown> {
       removePhaseWorkspace(root, flag);
       return { removed: flag };
     }
+    if (value === "plan" && flag && args.length === 3) return write(() => { registerPhasePlan(root, flag); return { plan: flag }; });
     if (value === "rename" && flag && args.length === 3) return write(() => renameWorkspace(root, flag));
     if (value && (args.length === 2 || (args.length === 4 && flag === "--home" && home))) {
       return ensureWorkspace(root, value, home ?? process.env.GROUNDLY_WORKSPACE_HOME ?? join(homedir(), ".codex", "worktrees"));
     }
-    throw new Error("Usage: workspace <phase> [--home <absolute-path>] | workspace current | workspace rename <phase> | workspace remove <phase>");
+    throw new Error("Usage: workspace <phase> [--home <absolute-path>] | workspace current | workspace plan <path> | workspace rename <phase> | workspace remove <phase>");
   }
   if (name === "claim") {
     if (value === "release" && args.length === 2) {
@@ -37,7 +38,7 @@ async function main(args: string[]): Promise<unknown> {
       return { released: true };
     }
     if (value === "acquire" && flag && home && args.length === 4 && flag !== "cleanup") {
-      return acquireClaim(root, flag as Activity, home);
+      return acquireClaim(root, flag as Activity, home, undefined, token);
     }
     if (value === "recover" && flag && home && args[4] && args.length === 5 && home !== "cleanup") {
       return acquireClaim(root, home as Activity, args[4], flag);
@@ -61,7 +62,7 @@ async function main(args: string[]): Promise<unknown> {
         recorded = true;
         return saved;
       });
-      const result = name === "ci" ? await ci(root, { write: saveResult }) : await ready(root, { write: saveResult });
+      const result = name === "ci" ? await ci(root, { write: saveResult, bind: write }) : await ready(root, { write: saveResult });
       if (!recorded) write(() => remember(root, args, {}));
       if ("result" in result && result.result !== "passed") process.exitCode = 1;
       return result;

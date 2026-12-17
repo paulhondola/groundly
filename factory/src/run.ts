@@ -1,5 +1,5 @@
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { phaseWorkspace, stateDirectory, workspaceRoots } from "./workspace.ts";
+import { bindWorkspacePlan, phaseWorkspace, stateDirectory, workspaceRoots } from "./workspace.ts";
 import { basename, dirname, join } from "node:path";
 
 import { branch, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
@@ -178,7 +178,7 @@ export function validateWorkspacePlan(root: string, path: string): void {
     if (other === root || !existsSync(other)) return false;
     const candidate = phaseWorkspace(other);
     if (!candidate || branch(other) !== candidate.branch) return false;
-    if (load(other)?.plan === path) return true;
+    if (candidate.plan === path || load(other)?.plan === path) return true;
     if (!existsSync(join(other, path))) return false;
     const base = git(other, "merge-base", "origin/main", "HEAD");
     return Boolean(git(other, "diff", "--diff-filter=A", "--name-only", base, "HEAD", "--", path));
@@ -186,7 +186,25 @@ export function validateWorkspacePlan(root: string, path: string): void {
   if (owners.length) {
     throw new Error(`Open this plan in its phase workspace: ${owners.join(", ")}`);
   }
+  if (local) {
+    requireCondition(local.plan === path || (!local.plan && load(root)?.plan === path),
+      `This workspace is registered for ${local.plan ?? "no plan yet"}. Finish the /phase handoff here first.`);
+  }
   readCommittedPlan(root, path);
+}
+
+export function registerPhasePlan(root: string, path: string): void {
+  checkPlanPath(path);
+  const workspace = phaseWorkspace(root);
+  requireCondition(workspace, "Open a registered phase workspace");
+  const current = load(root);
+  requireCondition(!current || current.plan === path, "The delivery already belongs to another plan");
+  const plan = readCommittedPlan(root, path);
+  checkPlan(plan);
+  const base = git(root, "merge-base", "origin/main", "HEAD");
+  requireCondition(current?.plan === path || Boolean(git(root, "diff", "--diff-filter=AM", "--name-only", base, "HEAD", "--", path)),
+    "The plan must be added or edited on this phase branch");
+  bindWorkspacePlan(root, path);
 }
 
 export function recordSession(root: string, run: Run, host: string, session: string): void {
@@ -315,10 +333,13 @@ export function round(root: string, kind: RoundKind, { extra = false } = {}): Ru
 export const openBlockers = (review: Review) =>
   review.findings.filter((finding) => finding.severity === "blocker" && !finding.waived);
 
-function nextAfterTasks(run: Run, pr: PullRequest | null, revision: string): Next {
+function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision: string): Next {
   if (!pr && run.pr) return { step: "ask", reason: `The delivery's PR could not be found: ${run.pr.url}` };
   if (pr && pr.state !== "OPEN") return { step: "ask", reason: `PR ${pr.url} was ${pr.state.toLowerCase()} during the run` };
   if (pr && pr.baseRefName !== "main") return { step: "ask", reason: `PR ${pr.url} doesn't target main` };
+  if (pr && !run.pr && !isAncestor(root, run.start, pr.headRefOid)) {
+    return { step: "ask", reason: `The open PR does not contain this delivery's starting commit: ${pr.url}` };
+  }
   if (pr?.headRefOid !== revision) return { step: "publish" };
   if (run.ci?.head !== revision) return { step: "ci" };
   if (run.ci.result === "failed") return { step: "fix-ci", runId: run.ci.runId, attempt: run.ci.attempt };
@@ -343,5 +364,5 @@ export function status(root: string): Status | null {
   if (revision !== run.head) return report(pending ? { step: "check-task", task: pending.number, title: pending.title } : { step: "check-fix" });
   if (pending) return report({ step: "task", task: pending.number, title: pending.title });
   const pr = findPr(root, run);
-  return report(nextAfterTasks(run, pr, revision), pr);
+  return report(nextAfterTasks(root, run, pr, revision), pr);
 }

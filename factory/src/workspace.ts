@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, realpathSync, readFileSync, readdirSync, writeFi
 import { dirname, isAbsolute, join } from "node:path";
 import { branch, git, requireCondition } from "./git.ts";
 
-export type PhaseWorkspace = { phase: string; branch: string; root: string; gitDir: string };
+export type PhaseWorkspace = { phase: string; branch: string; root: string; gitDir: string; plan?: string };
 export const gitDir = (root: string) => git(root, "rev-parse", "--absolute-git-dir");
 export const commonGitDir = (root: string) => git(root, "rev-parse", "--path-format=absolute", "--git-common-dir");
 export const stateDirectory = (root: string) => join(gitDir(root), "groundly-delivery");
@@ -18,8 +18,8 @@ export function workspaceRoots(root: string): string[] {
 export function phaseWorkspace(root: string): PhaseWorkspace | null {
   const path = metadata(root);
   if (!existsSync(path)) return null;
-  const { phase, branch: original }: Pick<PhaseWorkspace, "phase" | "branch"> = JSON.parse(readFileSync(path, "utf8"));
-  return { phase, branch: original, root, gitDir: gitDir(root) };
+  const { phase, branch: original, plan }: Pick<PhaseWorkspace, "phase" | "branch" | "plan"> = JSON.parse(readFileSync(path, "utf8"));
+  return { phase, branch: original, root, gitDir: gitDir(root), ...(plan ? { plan } : {}) };
 }
 
 const validate = (phase: string) => requireCondition(/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(phase) && phase.length <= 64,
@@ -42,14 +42,16 @@ function register(workspace: PhaseWorkspace): PhaseWorkspace {
   const path = metadata(workspace.root);
   mkdirSync(dirname(path), { recursive: true });
   const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, JSON.stringify({ phase: workspace.phase, branch: workspace.branch }) + "\n");
+  writeFileSync(temp, JSON.stringify({ phase: workspace.phase, branch: workspace.branch, plan: workspace.plan }) + "\n");
   renameSync(temp, path);
   return workspace;
 }
 
-// Reserve phase identities across worktrees while changing the Git inventory.
-function changeInventory<T>(root: string, operation: () => T): T {
-  const db = new DatabaseSync(join(commonGitDir(root), "groundly-workspaces.sqlite"));
+// Reserve this identity while Git populates its checkout. Other phases have their own reservations.
+function changeInventory<T>(root: string, phase: string, operation: () => T): T {
+  const directory = join(commonGitDir(root), "groundly-delivery", "phase-locks");
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(join(directory, `${phase}.sqlite`));
   try {
     db.exec("PRAGMA busy_timeout = 15000; BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS inventory_lock (id INTEGER)");
     const result = operation();
@@ -77,15 +79,17 @@ export function ensureWorkspace(root: string, phase: string, workspaceHome: stri
   const reuse = () => {
     refuseArchivedPhase(root, phase);
     const existing = findWorkspace(root, phase);
-    if (!existing || existing.gitDir === commonGitDir(root)) return existing;
+    if (!existing) return null;
     return phaseWorkspace(existing.root) ?? register(existing);
   };
-  return changeInventory(root, () => {
+  const registered = changeInventory(root, phase, reuse);
+  if (registered) return registered;
+  git(root, "fetch", "origin", "main");
+  return changeInventory(root, phase, () => {
     const existing = reuse();
     if (existing) return existing;
     const target = join(workspaceHome, phase, "groundly");
     const name = `codex/v2-phase-${phase}`;
-    git(root, "fetch", "origin", "main");
     mkdirSync(dirname(target), { recursive: true });
     requireCondition(!existsSync(target), `Workspace destination exists: ${target}`);
     const branches = git(root, "for-each-ref", "--format=%(refname:short)", `refs/heads/${name}`, `refs/heads/v2-phase-${phase}`).split("\n");
@@ -99,7 +103,7 @@ export function ensureWorkspace(root: string, phase: string, workspaceHome: stri
 
 export function renameWorkspace(root: string, phase: string): PhaseWorkspace {
   validate(phase);
-  return changeInventory(root, () => {
+  return changeInventory(root, phase, () => {
     const current = phaseWorkspace(root);
     requireCondition(current, "This checkout has no registered phase");
     if (current.phase === phase) return current;
@@ -108,4 +112,10 @@ export function renameWorkspace(root: string, phase: string): PhaseWorkspace {
     requireCondition(!findWorkspace(root, phase), `Phase ${phase} already has a workspace`);
     return register({ ...current, phase });
   });
+}
+
+export function bindWorkspacePlan(root: string, plan: string): PhaseWorkspace {
+  const workspace = phaseWorkspace(root);
+  requireCondition(workspace && branch(root) === workspace.branch, "Open the phase branch before binding its plan");
+  return register({ ...workspace, plan });
 }

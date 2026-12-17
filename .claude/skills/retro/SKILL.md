@@ -9,7 +9,7 @@ Write the retrospective of this run: $ARGUMENTS
 
 Run `node factory/src/cli.ts retro resolve [plan-or-PR]` to locate the merged run. With no argument, use the finished delivery in the current phase workspace. An archived result already has a committed retrospective. Return its path and commit. If the command resolves a live run in another workspace, open the session there before writing. A PR without a factory run uses the existing PR-only retrospective flow.
 
-Acquire `node factory/src/cli.ts claim acquire retro <session-label>` before writing. Keep the token local and supply it as `GROUNDLY_FACTORY_CLAIM` for guarded commands. The previous delivery session and any Auto-fix writers must have stopped before recovery. Read [factory/retros/](../../../factory/retros/) for the existing format.
+Acquire `node factory/src/cli.ts claim acquire retro <session-label>` before writing. Keep the token local and supply it as `GROUNDLY_FACTORY_CLAIM` for guarded commands. Pass an existing recovered token to the same acquire command to reuse the claim. The previous delivery session and any Auto-fix writers must have stopped before recovery. Read [factory/retros/](../../../factory/retros/) for the existing format.
 
 ## 1. Collect
 
@@ -36,4 +36,4 @@ Each lesson becomes the strongest change that fits: an automatic check, then a p
 
 ## 4. Hand over
 
-Commit the retrospective. For a live factory run, run guarded `retro archive <report-path>` before offering cleanup. Release the claim. Show Paul the main findings and the proposed changes, and sort the open advice into: fix now, settle in the next phase's design, or skip with a reason. Change the factory only after Paul agrees, and never while a run is active.
+Commit the retrospective. For a live factory run, run guarded `retro archive <report-path> <resolved-PR-URL>` before offering cleanup. Release the claim. Show Paul the main findings and the proposed changes, and sort the open advice into: fix now, settle in the next phase's design, or skip with a reason. Change the factory only after Paul agrees, and never while a run is active.

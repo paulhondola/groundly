@@ -34,15 +34,19 @@ type Wait = (ms: number) => Promise<unknown>;
 
 const PR_FIELDS = "number,url,state,isDraft,isCrossRepository,baseRefName,headRefOid,mergeable";
 
-// The PR this run uses. A closed or merged PR counts only if it contains the
-// run's own work, so one left over from a reused branch is ignored.
-export function findPr(root: string, run: Run): PullRequest | null {
+export function branchPrs(root: string, branch: string): PullRequest[] {
   const all: PullRequest[] = JSON.parse(
-    gh(root, "pr", "list", "--head", run.branch, "--state", "all", "--json", PR_FIELDS));
-  const found = all.filter((pr) => !pr.isCrossRepository && (!run.pr || pr.url === run.pr.url));
-  const open = found.filter((pr) => pr.state === "OPEN");
+    gh(root, "pr", "list", "--head", branch, "--state", "all", "--json", PR_FIELDS));
+  return all.filter((pr) => !pr.isCrossRepository);
+}
+
+// A closed or merged PR counts only if it contains the run's own work.
+export function findPr(root: string, run: Run): PullRequest | null {
+  const all = branchPrs(root, run.branch);
+  if (run.pr) return all.find((pr) => pr.url === run.pr?.url) ?? null;
+  const open = all.filter((pr) => pr.state === "OPEN");
   requireCondition(open.length < 2, "The branch has two open PRs");
-  return open[0] ?? found.find((pr) => isAncestor(root, run.start, pr.headRefOid)) ?? null;
+  return open[0] ?? all.find((pr) => isAncestor(root, run.start, pr.headRefOid)) ?? null;
 }
 
 export function ciRun(root: string, revision: string): WorkflowRun | null {
@@ -65,24 +69,36 @@ function publishedRun(root: string): { run: Run; pr: PullRequest } {
 }
 
 // Looks every 30 seconds: up to 3 minutes for a run to appear, 45 minutes in all.
-export async function ci(root: string, { wait = sleep, write = unguarded }: { wait?: Wait; write?: WriteGuard } = {}): Promise<CiOutcome> {
-  const { run, pr } = publishedRun(root);
+export async function ci(root: string, { wait = sleep, write = unguarded, bind = write }:
+  { wait?: Wait; write?: WriteGuard; bind?: WriteGuard } = {}): Promise<CiOutcome> {
+  const { run, pr } = bind(() => {
+    const published = publishedRun(root);
+    requireCondition(published.pr.baseRefName === "main", "The PR doesn't target main");
+    if (!published.run.pr) {
+      save(root, { ...published.run, pr: { url: published.pr.url, number: published.pr.number } });
+    }
+    return published;
+  });
   for (let waits = 0; ; waits++) {
     const found = ciRun(root, run.head);
     if (found?.status === "completed") {
-      const record = ciRecord(run.head, found);
-      // Reload: notes may have been added during the wait.
-      write(() => {
-        const current = loadActive(root);
+      const record = write(() => {
+        const { run: current, pr: currentPr } = publishedRun(root);
         requireCondition(current.start === run.start && current.plan === run.plan
-          && current.head === run.head && head(root) === run.head, "The delivery changed while CI was running");
-        save(root, { ...current, ci: record, pr: { url: pr.url, number: pr.number } });
+          && current.head === run.head && currentPr.url === pr.url && currentPr.baseRefName === "main",
+          "The delivery or PR changed while CI was running");
+        // Another poll may have observed a newer rerun before we acquired the guard.
+        const latest = ciRun(root, current.head);
+        requireCondition(latest?.status === "completed", "CI changed while the result was being recorded");
+        const accepted = ciRecord(current.head, latest);
+        save(root, { ...current, ci: accepted });
+        return accepted;
       });
       return { result: record.result, runId: record.runId, attempt: record.attempt };
     }
     if (!found && waits === 6) {
       // GitHub runs no PR checks on a branch that conflicts with its target.
-      const conflicted = findPr(root, run)?.mergeable === "CONFLICTING";
+      const conflicted = findPr(root, { ...run, pr: { url: pr.url, number: pr.number } })?.mergeable === "CONFLICTING";
       return { result: conflicted ? "conflicted" : "missing", runId: null, attempt: null };
     }
     if (waits === 90) return { result: "pending", runId: found?.databaseId ?? null, attempt: found?.attempt ?? null };
@@ -132,6 +148,7 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
   checkFiles(root, run.base, approvedPlan(root, run).body);
 
   const checked = run;
+  const checkedPr = pr.url;
   for (let waits = 0; pr.mergeable === "UNKNOWN" && waits < 6; waits++) {
     await wait(10_000);
     ({ run, pr } = publishedRun(root));
@@ -139,10 +156,11 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
   }
   return write(() => {
     ({ run, pr } = publishedRun(root));
-    requireCondition(run.start === checked.start && run.head === checked.head && isClean(root), "The delivery changed while waiting for GitHub");
+    requireCondition(run.start === checked.start && run.head === checked.head && pr.url === checkedPr && isClean(root), "The delivery changed while waiting for GitHub");
     requireCondition(pr.baseRefName === "main" && run.review?.head === run.head
       && run.review.mergeBase === mergeBase(root) && !openBlockers(run.review).length,
       "The review or PR changed while waiting for GitHub");
+    const finalReport = run.review;
     const found = ciRun(root, run.head);
     if (found?.status !== "completed" || found.conclusion !== "success") {
       save(root, { ...run, ci: found?.status === "completed" ? ciRecord(run.head, found) : null });
@@ -154,7 +172,7 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
 
     if (pr.isDraft) {
       gh(root, "pr", "ready", String(pr.number));
-      const after = findPr(root, run);
+      const after = findPr(root, { ...run, pr: { url: pr.url, number: pr.number } });
       if (after?.headRefOid !== run.head) {
         gh(root, "pr", "ready", String(pr.number), "--undo");
         throw new Error("The PR moved to another commit while it was being marked ready, so it is a draft again");
@@ -164,8 +182,8 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
     return {
       number: pr.number,
       url: pr.url,
-      advice: adviceIn(report),
-      waived: report.findings.filter((finding) => finding.waived),
+      advice: adviceIn(finalReport),
+      waived: finalReport.findings.filter((finding) => finding.waived),
       rounds: run.rounds,
       notes: run.notes,
     };

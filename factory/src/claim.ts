@@ -25,11 +25,15 @@ function transaction<T>(root: string, operation: (db: DatabaseSync, current: Cla
 
 const busy = (claim: Claim) => `Workspace writer ${claim.owner} is running ${claim.activity} in session ${claim.session}`;
 
-export function acquireClaim(root: string, activity: Activity, session: string, replace?: string): Claim {
+export function acquireClaim(root: string, activity: Activity, session: string, replace?: string, token?: string): Claim {
   requireCondition(["phase", "deliver", "retro", "cleanup"].includes(activity) && session.trim(), "A valid activity and session are required");
   return transaction(root, (db, current) => {
     if (replace !== undefined) requireCondition(current?.owner === replace, "The workspace writer changed before recovery");
-    else if (current) throw new Error(busy(current));
+    else if (token) {
+      requireCondition(current?.token === token, "This session no longer owns the workspace");
+      requireCondition(current.activity === activity, `This claim is for ${current.activity}, not ${activity}`);
+      return current;
+    } else if (current) throw new Error(busy(current));
     const claim = { owner: randomUUID(), token: randomUUID(), activity, session };
     db.prepare("INSERT OR REPLACE INTO writer VALUES (1, ?, ?, ?, ?)").run(claim.owner, claim.token, activity, session);
     return claim;
