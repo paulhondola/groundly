@@ -6,9 +6,17 @@ from groundly_contracts.rag import RagPageRequest
 
 from groundly_server.infra.workers import RagFailed
 from groundly_server.modules.grounding.domain import REPRESENTATION, Confirmation, Unconfirmed
-from groundly_server.modules.grounding.ports import MapStore, PassagePages
+from groundly_server.modules.grounding.ports import CourseFiles, HeldFiles, MapStore, PassagePages
+from groundly_server.modules.subjects import Material, SubjectName, SubjectNotFound
 
 log = logging.getLogger(__name__)
+
+
+def known_subject(files: CourseFiles, raw: str) -> str:
+    subject = SubjectName.parse(raw)
+    if not files.exists(subject):
+        raise SubjectNotFound(subject)
+    return subject
 
 
 class Revalidator:
@@ -45,3 +53,14 @@ class Revalidator:
                         Confirmation(s.handle, s.sha256, chosen.page, chosen.handle)
                     )
             await self._store.confirm(subject, confirmations)
+
+
+async def index_incomplete(subject: str, materials: list[Material], held: HeldFiles) -> bool:
+    """True when Core has an available, indexed file that the index lacks or holds at another
+    revision: a handle the index doesn't know may then be a passage not indexed yet."""
+    present = {(f.source, f.relative_path, f.sha256) for f in await held.indexed(subject)}
+    return any(
+        (m.source, m.relative_path, m.sha256) not in present
+        for m in materials
+        if m.available and m.status == "indexed"
+    )

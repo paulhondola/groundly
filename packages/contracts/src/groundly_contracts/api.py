@@ -387,6 +387,53 @@ class TreeResult(_Strict):
     topics: list[TopicSummary] | None
 
 
+# Mirrors the question gate's reasons in Core's domain.
+QuestionReason = Literal[
+    "unknown_topic_id",
+    "not_a_leaf_topic",
+    "no_questions",
+    "too_large",
+    "code_questions_unsupported",
+    "unknown_kind",
+    "invalid_text",
+    "wrong_answer_key",
+    "duplicate_option",
+    "wrong_citation_count",
+    "duplicate_question",
+    "bank_full",
+    "index_incomplete",
+    "unknown_passage",
+    "sources_outdated",
+    "not_answerable_from_sources",
+]
+
+
+class AcceptedQuestion(_Strict):
+    """`index` is the question's 0-based position in the call."""
+
+    index: int
+    id: int
+
+
+class QuestionRejection(_Strict):
+    """`index` is None for a fault of the whole call."""
+
+    index: int | None
+    reason: QuestionReason
+    detail: str
+
+
+class QuestionResult(_Strict):
+    """Both lists are in call order."""
+
+    accepted: list[AcceptedQuestion]
+    rejected: list[QuestionRejection]
+
+
+class QuestionsRemoved(_Strict):
+    ids: list[int]
+
+
 class TopicInput(BaseModel):
     """A topic as an agent sends it. Unknown fields are ignored, so a topic can be sent back as
     `outline` gave it."""

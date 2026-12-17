@@ -7,8 +7,11 @@ from typing import Protocol
 from groundly_contracts.rag import (
     RagBatchSearchRequest,
     RagBatchSearchResponse,
+    RagIndexedFile,
     RagPageRequest,
     RagPageResponse,
+    RagPassagesRequest,
+    RagPassagesResponse,
 )
 
 from groundly_server.modules.grounding.domain import (
@@ -32,6 +35,18 @@ class CourseFiles(Protocol):
 
 class PassageSearch(Protocol):
     async def search_batch(self, request: RagBatchSearchRequest) -> RagBatchSearchResponse: ...
+
+
+class PassageLookup(Protocol):
+    async def passages(self, request: RagPassagesRequest) -> RagPassagesResponse:
+        """Only the passages the index holds; an unknown handle is left out."""
+        ...
+
+
+class HeldFiles(Protocol):
+    async def indexed(self, subject: str) -> list[RagIndexedFile]:
+        """Every file the index holds, with the revision of its chunks."""
+        ...
 
 
 class PassagePages(Protocol):

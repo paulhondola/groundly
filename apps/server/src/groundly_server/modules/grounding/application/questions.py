@@ -1,0 +1,230 @@
+"""Put questions through the gate and store the ones that pass; remove stored ones."""
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+
+from groundly_contracts.api import (
+    AcceptedQuestion,
+    QuestionRejection,
+    QuestionResult,
+    QuestionsRemoved,
+)
+from groundly_contracts.rag import RagBatchSearchRequest, RagPassagesRequest
+from mediary.cqrs import Command, command
+
+from groundly_server.modules.grounding.application.evidence import (
+    index_incomplete,
+    known_subject,
+)
+from groundly_server.modules.grounding.domain import (
+    MAX_QUESTIONS,
+    QUESTION_POOL,
+    REPRESENTATION,
+    Checked,
+    Fault,
+    FileState,
+    Passage,
+    QuestionDraft,
+    Topic,
+    clean_question,
+    outdated,
+    question_query,
+    same_text,
+    structural_fault,
+)
+from groundly_server.modules.grounding.ports import (
+    Admissions,
+    CourseFiles,
+    HeldFiles,
+    MapStore,
+    PassageLookup,
+    PassageSearch,
+    QuestionStore,
+)
+from groundly_server.modules.subjects import SubjectNotFound
+
+_HANDLE = re.compile(r"[0-9a-f]{16}")
+_NOT_INDEXED = (
+    "not in this course's index: {handles} — search for the passage's text and copy the handle "
+    "of the result"
+)
+_INCOMPLETE = (
+    "the index is missing some of this course's files — connect any unplugged source, run "
+    "`groundly index` and let it finish, then submit again"
+)
+
+
+def _find(topics: Sequence[Topic], topic_id: int) -> Topic | None:
+    for topic in topics:
+        if topic.id == topic_id:
+            return topic
+        if found := _find(topic.subtopics, topic_id):
+            return found
+    return None
+
+
+def _named(handles: Sequence[str]) -> str:
+    """Handles as the agent wrote them, shortened when one is not a handle at all."""
+    return ", ".join(h[:40] or "(empty)" for h in handles)
+
+
+@command
+@dataclass(frozen=True)
+class SubmitQuestions(Command[QuestionResult]):
+    subject: str
+    topic_id: int
+    questions: tuple[QuestionDraft, ...]
+
+
+class SubmitQuestionsHandler:
+    def __init__(
+        self,
+        files: CourseFiles,
+        maps: MapStore,
+        lookup: PassageLookup,
+        search: PassageSearch,
+        held: HeldFiles,
+        questions: QuestionStore,
+        admissions: Admissions,
+    ) -> None:
+        self._files = files
+        self._maps = maps
+        self._lookup = lookup
+        self._search = search
+        self._held = held
+        self._questions = questions
+        self._admissions = admissions
+
+    async def handle(self, cmd: SubmitQuestions) -> QuestionResult:
+        """The lookup and the search hold no admission and no transaction. `add` decides again
+        under the write lock, so a topic, a file or a stored question that changed meanwhile
+        is caught there."""
+        subject = known_subject(self._files, cmd.subject)
+        topic = _find(await self._maps.read(subject), cmd.topic_id)
+        if call := _call_fault(topic, len(cmd.questions)):
+            return _result([], [(None, call)])
+        assert topic is not None
+        stems = {same_text(q.stem) for q in topic.questions}
+        rejected: list[tuple[int | None, Fault]] = []
+        sound: list[tuple[int, QuestionDraft]] = []
+        for index, draft in enumerate(map(clean_question, cmd.questions)):
+            if fault := structural_fault(draft, stems, len(topic.questions)):
+                rejected.append((index, fault))
+            else:
+                sound.append((index, draft))
+        if not sound:
+            return _result([], rejected)
+
+        checked = await self._check(subject, sound)
+        async with self._admissions.admission(subject):
+            # A removal holds this admission too, so the subject cannot go from here on.
+            if not self._files.exists(subject):
+                raise SubjectNotFound(subject)
+            stored, refused = await self._questions.add(subject, cmd.topic_id, checked)
+        return _result(stored, [*rejected, *refused])
+
+    async def _check(self, subject: str, sound: list[tuple[int, QuestionDraft]]) -> list[Checked]:
+        # At most 50 questions cite 5 handles each: one lookup takes them all.
+        wanted = list(dict.fromkeys(h for _, q in sound for h in q.handles if _HANDLE.fullmatch(h)))
+        found: dict[str, Passage] = {}
+        if wanted:
+            response = await self._lookup.passages(
+                RagPassagesRequest(subject=subject, representation=REPRESENTATION, handles=wanted)
+            )
+            found = {
+                p.handle: Passage(
+                    p.handle, p.source, p.relative_path, p.sha256, p.page, p.heading_path, p.text
+                )
+                for p in response.passages
+            }
+        materials = await self._files.materials(subject)
+        files = {(m.source, m.relative_path): FileState(m.sha256, m.available) for m in materials}
+        incomplete: bool | None = None  # asked once, and only for a handle that is missing
+
+        checked: list[Checked] = []
+        for index, q in sound:
+            passages = tuple(found[h] for h in q.handles if h in found)
+            missing = [h for h in q.handles if h not in found]
+            fault: Fault | None = None
+            if missing:
+                fault = Fault("unknown_passage", _NOT_INDEXED.format(handles=_named(missing)))
+                if all(_HANDLE.fullmatch(h) for h in q.handles):
+                    if incomplete is None:
+                        incomplete = await index_incomplete(subject, materials, self._held)
+                    if incomplete:
+                        fault = Fault("index_incomplete", _INCOMPLETE)
+            else:
+                fault = outdated(passages, files)
+            checked.append(Checked(index, q, passages, fault, False))
+
+        asked = [c for c in checked if c.fault is None]
+        if asked:
+            response = await self._search.search_batch(
+                RagBatchSearchRequest(
+                    subject=subject,
+                    representation=REPRESENTATION,
+                    queries=[question_query(c.question) for c in asked],
+                    k=QUESTION_POOL,
+                    rerank=False,
+                )
+            )
+            by_index = {
+                c.index: any(h.handle in c.question.handles for h in hits)
+                for c, hits in zip(asked, response.results, strict=True)
+            }
+            checked = [replace(c, found=by_index.get(c.index, False)) for c in checked]
+        return checked
+
+
+def _call_fault(topic: Topic | None, count: int) -> Fault | None:
+    if topic is None:
+        return Fault("unknown_topic_id", "this course has no such topic — call outline for its ids")
+    if topic.subtopics:
+        return Fault(
+            "not_a_leaf_topic", "this topic has subtopics — write questions for one of them"
+        )
+    if count == 0:
+        return Fault("no_questions", "the call has no questions")
+    if count > MAX_QUESTIONS:
+        return Fault(
+            "too_large", f"the call has {count} questions; the limit is {MAX_QUESTIONS} a call"
+        )
+    return None
+
+
+def _result(
+    stored: Sequence[tuple[int, int]], rejected: Sequence[tuple[int | None, Fault]]
+) -> QuestionResult:
+    return QuestionResult(
+        accepted=[AcceptedQuestion(index=i, id=q) for i, q in sorted(stored)],
+        rejected=[
+            QuestionRejection(index=i, reason=f.reason, detail=f.detail)
+            for i, f in sorted(rejected, key=lambda r: -1 if r[0] is None else r[0])
+        ],
+    )
+
+
+@command
+@dataclass(frozen=True)
+class RemoveQuestions(Command[QuestionsRemoved]):
+    subject: str
+    question_ids: tuple[int, ...]
+
+
+class RemoveQuestionsHandler:
+    def __init__(
+        self, files: CourseFiles, questions: QuestionStore, admissions: Admissions
+    ) -> None:
+        self._files = files
+        self._questions = questions
+        self._admissions = admissions
+
+    async def handle(self, cmd: RemoveQuestions) -> QuestionsRemoved:
+        subject = known_subject(self._files, cmd.subject)
+        ids = list(dict.fromkeys(cmd.question_ids))
+        async with self._admissions.admission(subject):
+            if not self._files.exists(subject):
+                raise SubjectNotFound(subject)
+            await self._questions.remove(subject, ids)
+        return QuestionsRemoved(ids=ids)

@@ -15,6 +15,7 @@ from groundly_contracts.api import (
 from groundly_contracts.rag import RagBatchSearchRequest
 from mediary.cqrs import Command, Query, command, query
 
+from groundly_server.modules.grounding.application.evidence import known_subject
 from groundly_server.modules.grounding.domain import (
     POOL,
     REPRESENTATION,
@@ -35,14 +36,7 @@ from groundly_server.modules.grounding.ports import (
     PassageSearch,
 )
 from groundly_server.modules.retrieval import citation_uri
-from groundly_server.modules.subjects import SubjectName, SubjectNotFound
-
-
-def _known(files: CourseFiles, raw: str) -> str:
-    subject = SubjectName.parse(raw)
-    if not files.exists(subject):
-        raise SubjectNotFound(subject)
-    return subject
+from groundly_server.modules.subjects import SubjectNotFound
 
 
 def _summary(topic: Topic) -> TopicSummary:
@@ -122,7 +116,7 @@ class SubmitTreeHandler:
     async def handle(self, cmd: SubmitTree) -> TreeResult:
         """The search holds no admission and no transaction. The map's ids and the files are read
         before it, and `replace` refuses to store if either has moved since."""
-        subject = _known(self._files, cmd.subject)
+        subject = known_subject(self._files, cmd.subject)
         tree = clean(cmd.tree)
         known = await self._maps.topic_ids(subject)
         if rejections := structural_rejections(tree, known):
@@ -180,7 +174,7 @@ class GetTreeHandler:
         self._maps = maps
 
     async def handle(self, q: GetTree) -> SubjectTree:
-        subject = _known(self._files, q.subject)
+        subject = known_subject(self._files, q.subject)
         topics = await self._maps.read(subject)
         present = await self._files.source_availability(subject)
         return SubjectTree(subject=subject, topics=[_node(subject, present, t) for t in topics])
@@ -200,4 +194,4 @@ class GetTopicsHandler:
         self._maps = maps
 
     async def handle(self, q: GetTopics) -> list[TopicSummary]:
-        return [_summary(t) for t in await self._maps.read(_known(self._files, q.subject))]
+        return [_summary(t) for t in await self._maps.read(known_subject(self._files, q.subject))]

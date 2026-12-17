@@ -1,0 +1,542 @@
+"""Submitting questions: what is checked before the search, what the search decides, and what
+happens when the course changes while it runs."""
+
+import asyncio
+import hashlib
+import shutil
+import sqlite3
+from typing import get_args
+
+import pytest
+from groundly_contracts.api import QuestionReason as PublicReason
+from groundly_contracts.rag import (
+    RagBatchSearchResponse,
+    RagHit,
+    RagIndexedFile,
+    RagPassage,
+    RagPassagesResponse,
+)
+from groundly_server.infra.subject_db import SubjectDatabase
+from groundly_server.modules.grounding import (
+    Option,
+    QuestionDraft,
+    RemoveQuestions,
+    SubmitQuestions,
+    SubmitTree,
+    TopicChanged,
+    TopicDraft,
+    UnknownQuestions,
+)
+from groundly_server.modules.grounding.adapters import SqlMapStore, SqlQuestionStore
+from groundly_server.modules.grounding.application import (
+    RemoveQuestionsHandler,
+    SubmitQuestionsHandler,
+    SubmitTreeHandler,
+)
+from groundly_server.modules.grounding.domain import Passage, PlannedTopic, QuestionReason
+from groundly_server.modules.jobs.application import JobRunner
+from groundly_server.modules.subjects import Material, RemoveSubject, SubjectNotFound
+from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
+from groundly_server.modules.subjects.application import (
+    RemoveSubjectHandler,
+    SubjectCatalog,
+    link_source,
+)
+
+from tests.server.fakes import InMemoryJobStore
+
+SHA, NEW = "a" * 64, "b" * 64
+PATHS = {"p1": "a.pdf", "p2": "a.pdf", "p3": "b.pdf", "ghost": "ghost.pdf"}
+
+
+def _handle(name):
+    return hashlib.sha256(name.encode()).hexdigest()[:16]
+
+
+def _passage(name):
+    return Passage(_handle(name), "course", PATHS[name], SHA, 1, "Intro", f"text of {name}", 2.0)
+
+
+H1, H2, H3, GHOST = (_handle(n) for n in ("p1", "p2", "p3", "ghost"))
+MISSING = _handle("missing")
+
+
+class FakeRag:
+    """Knows the passages p1..p3 and ghost. `during` runs while a search is in progress; `silent`
+    stems retrieve nothing and `only` maps a stem to the handles it retrieves."""
+
+    def __init__(self):
+        self.known = {_handle(n): _passage(n) for n in PATHS}
+        self.held = [
+            RagIndexedFile(source="course", relative_path=f"{p}.pdf", sha256=SHA) for p in "ab"
+        ]
+        self.silent: set[str] = set()
+        self.only: dict[str, list[str]] = {}
+        self.lookups, self.searches, self.indexed_calls = [], [], 0
+        self.during = None
+
+    async def passages(self, request):
+        self.lookups.append(request)
+        found = [self.known[h] for h in request.handles if h in self.known]
+        return RagPassagesResponse(
+            passages=[
+                RagPassage(
+                    handle=p.handle,
+                    source=p.source,
+                    relative_path=p.relative_path,
+                    sha256=p.sha256,
+                    page=p.page,
+                    heading_path=p.heading_path,
+                    text=p.text,
+                )
+                for p in found
+            ]
+        )
+
+    async def search_batch(self, request):
+        self.searches.append(request)
+        if self.during is not None:
+            await self.during()
+        results = []
+        for query in request.queries:
+            stem = query.split("\n")[0]
+            wanted = self.only.get(stem)
+            results.append(
+                []
+                if stem in self.silent
+                else [
+                    RagHit(
+                        source=p.source,
+                        relative_path=p.relative_path,
+                        sha256=p.sha256,
+                        page=p.page,
+                        heading_path=p.heading_path,
+                        text=p.text,
+                        handle=p.handle,
+                        score=p.score,
+                    )
+                    for p in self.known.values()
+                    if wanted is None or p.handle in wanted
+                ]
+            )
+        return RagBatchSearchResponse(results=results)
+
+    async def indexed(self, subject):
+        self.indexed_calls += 1
+        return self.held
+
+    @property
+    def calls(self):
+        return [*self.lookups, *self.searches]
+
+
+class Admissions:
+    def __init__(self):
+        self._locks = {}
+
+    def admission(self, subject):
+        return self._locks.setdefault(subject, asyncio.Lock())
+
+
+class Demo:
+    """Subject `os` with one linked folder `course`, whose a.pdf and b.pdf are indexed at SHA, and
+    a leaf topic."""
+
+    def __init__(self, home, folder):
+        self.home, self.folder = home, folder
+        self.registry = FileRegistry(home)
+        database = SubjectDatabase(home)
+        self.files = SqlSubjectStore(database)
+        self.catalog = SubjectCatalog(self.registry, self.files)
+        self.maps = SqlMapStore(database)
+        self.questions = SqlQuestionStore(database)
+        self.admissions = Admissions()
+        self.rag = FakeRag()
+        link_source(self.registry, "os", folder, None)
+
+    async def file(self, path, sha=SHA, available=True, status="indexed"):
+        material = Material("course", path, sha, 1, 1, status, available, 1, 1, None, "now")
+        await self.files.save("os", [material])
+
+    async def leaf(self, title="Leaf", *subtopics):
+        planned = PlannedTopic(None, title, "about it", (_passage("p1"),), subtopics)
+        await self.maps.replace("os", [planned], await self.maps.topic_ids("os"))
+        (topic,) = [t for t in await self.maps.read("os") if t.title == title]
+        return topic.id
+
+    def handler(self, admissions=None, questions=None):
+        return SubmitQuestionsHandler(
+            self.catalog,
+            self.maps,
+            self.rag,
+            self.rag,
+            self.rag,
+            questions or self.questions,
+            admissions or self.admissions,
+        )
+
+    async def submit(self, topic, *questions, subject="os"):
+        return await self.handler().handle(SubmitQuestions(subject, topic, tuple(questions)))
+
+    async def remove(self, *ids, subject="os"):
+        handler = RemoveQuestionsHandler(self.catalog, self.questions, self.admissions)
+        return await handler.handle(RemoveQuestions(subject, ids))
+
+    async def bank(self):
+        return [q.stem for t in await self.maps.read("os") for q in t.questions]
+
+
+@pytest.fixture
+async def demo(tmp_path):
+    (tmp_path / "course").mkdir()
+    world = Demo(tmp_path / "home", tmp_path / "course")
+    await world.file("a.pdf")
+    await world.file("b.pdf")
+    return world
+
+
+def _q(stem, *handles, kind="single", **fields):
+    values = {
+        "options": (Option("yes", True), Option("no", False)),
+        "code": None,
+        "reference_answer": None,
+        **fields,
+    }
+    return QuestionDraft(kind, stem, handles=handles or (H1,), **values)
+
+
+def test_the_public_reasons_are_the_domains():
+    assert get_args(PublicReason) == get_args(QuestionReason) and len(get_args(PublicReason)) == 16
+
+
+async def test_whole_call_faults_come_back_alone_and_never_reach_rag(demo):
+    small = PlannedTopic(None, "Small", "s", (_passage("p1"),), ())
+    big = PlannedTopic(None, "Big", "s", (), (small,))
+    other = PlannedTopic(None, "Other", "s", (_passage("p1"),), ())
+    await demo.maps.replace("os", [big, other], frozenset())
+    big, leaf = [t.id for t in await demo.maps.read("os")]
+    for topic, reason in (
+        (999, "unknown_topic_id"),
+        (big, "not_a_leaf_topic"),
+    ):
+        result = await demo.submit(topic, _q("one"))
+        assert (result.accepted, [(r.index, r.reason) for r in result.rejected]) == (
+            [],
+            [(None, reason)],
+        )
+    result = await demo.submit(leaf)
+    assert [(r.index, r.reason) for r in result.rejected] == [(None, "no_questions")]
+    result = await demo.submit(leaf, *(_q(f"q{i}") for i in range(51)))
+    assert result.accepted == []
+    assert [(r.index, r.reason) for r in result.rejected] == [(None, "too_large")]
+    assert demo.rag.calls == []
+    assert len((await demo.submit(leaf, *(_q(f"q{i}") for i in range(50)))).accepted) == 50
+
+
+async def test_structural_faults_are_rejected_and_nothing_is_stored(demo):
+    topic = await demo.leaf()
+    result = await demo.submit(topic, _q("  "), _q("x", H1, H1, kind="what"))
+    assert result.accepted == []
+    assert [(r.index, r.reason) for r in result.rejected] == [
+        (0, "invalid_text"),
+        (1, "unknown_kind"),
+    ]
+    assert demo.rag.calls == [] and await demo.bank() == []
+
+    result = await demo.submit(topic, _q("  "), _q("Good one"))
+    assert [(a.index) for a in result.accepted] == [1]
+    assert [r.index for r in result.rejected] == [0]
+    (search,) = demo.rag.searches
+    assert [q.split("\n")[0] for q in search.queries] == ["Good one"]
+    assert await demo.bank() == ["Good one"]
+
+
+async def test_the_search_is_one_unranked_request_of_twenty(demo):
+    topic = await demo.leaf()
+    await demo.submit(topic, _q("one"), _q("  "), _q("two", H2))
+    (search,) = demo.rag.searches
+    assert (search.subject, search.representation) == ("os", "default")
+    assert (search.k, search.rerank) == (20, False)
+    assert search.queries == ["one\nyes", "two\nyes"]
+
+
+async def test_a_question_that_does_not_retrieve_its_citation_is_rejected(demo):
+    topic = await demo.leaf()
+    demo.rag.only["lost"] = [H3]
+    demo.rag.only["partly"] = [H2]
+    result = await demo.submit(topic, _q("lost", H1), _q("partly", H1, H2))
+    assert [(r.index, r.reason) for r in result.rejected] == [(0, "not_answerable_from_sources")]
+    assert [a.index for a in result.accepted] == [1]
+    cited = sqlite3.connect(demo.home / "subjects" / "os" / "subject.db").execute(
+        "SELECT count(*) FROM question_evidence"
+    )
+    assert cited.fetchone() == (2,)
+
+
+async def test_unresolvable_handles_are_named_in_the_detail(demo):
+    topic = await demo.leaf()
+    result = await demo.submit(topic, _q("one", H1, MISSING))
+    (rejected,) = result.rejected
+    assert rejected.reason == "unknown_passage"
+    assert MISSING in rejected.detail and H1 not in rejected.detail
+    assert demo.rag.searches == []
+
+
+@pytest.mark.parametrize("bad", ["ABCDEF0123456789", "abc", ""])
+async def test_a_malformed_handle_is_never_sent_to_rag(demo, bad):
+    topic = await demo.leaf()
+    result = await demo.submit(topic, _q("only bad", bad))
+    assert [(r.index, r.reason) for r in result.rejected] == [(0, "unknown_passage")]
+    assert demo.rag.calls == []
+    result = await demo.submit(topic, _q("mixed", H1, bad))
+    assert [r.reason for r in result.rejected] == ["unknown_passage"]
+    (lookup,) = demo.rag.lookups
+    assert lookup.handles == [H1] and demo.rag.searches == []
+
+
+async def test_a_missing_handle_is_index_incomplete_when_an_indexed_file_is_missing(demo):
+    topic = await demo.leaf()
+    await demo.file("c.pdf")
+    result = await demo.submit(topic, _q("one", MISSING))
+    (rejected,) = result.rejected
+    assert rejected.reason == "index_incomplete"
+    assert rejected.detail.startswith("the index is missing some of this course's files")
+    assert demo.rag.indexed_calls == 1
+
+    demo.rag.held[0] = RagIndexedFile(source="course", relative_path="a.pdf", sha256=NEW)
+    demo.rag.held.append(RagIndexedFile(source="course", relative_path="c.pdf", sha256=SHA))
+    result = await demo.submit(topic, _q("two", MISSING))
+    assert [r.reason for r in result.rejected] == ["index_incomplete"]  # a.pdf is at another one
+
+    result = await demo.submit(topic, _q("three", "abc", MISSING), _q("four", MISSING))
+    assert [r.reason for r in result.rejected] == ["unknown_passage", "index_incomplete"]
+    assert demo.rag.indexed_calls == 3  # once per call, and only when a handle is missing
+
+
+@pytest.mark.parametrize(
+    "status, available", [("failed", True), ("skipped", True), ("indexed", False)]
+)
+async def test_a_file_that_cannot_be_indexed_is_not_an_incomplete_index(demo, status, available):
+    topic = await demo.leaf()
+    await demo.file("c.pdf", status=status, available=available)
+    result = await demo.submit(topic, _q("one", MISSING))
+    assert [r.reason for r in result.rejected] == ["unknown_passage"]
+
+
+async def test_the_index_is_not_asked_when_every_handle_is_found(demo):
+    await demo.submit(await demo.leaf(), _q("one"))
+    assert demo.rag.indexed_calls == 0
+
+
+async def test_a_citation_of_a_changed_deleted_or_unknown_file_is_outdated_and_not_searched(demo):
+    topic = await demo.leaf()
+    await demo.file("a.pdf", sha=NEW)
+    await demo.file("b.pdf", available=False)
+    result = await demo.submit(topic, _q("changed", H1), _q("deleted", H3), _q("unknown", GHOST))
+    assert [r.reason for r in result.rejected] == ["sources_outdated"] * 3
+    assert demo.rag.searches == []
+
+
+async def test_a_file_on_an_unplugged_source_is_accepted(demo):
+    topic = await demo.leaf()
+    shutil.rmtree(demo.folder)
+    assert len((await demo.submit(topic, _q("one"))).accepted) == 1
+
+
+async def test_a_topic_removed_or_split_during_the_search_is_named(demo):
+    topic = await demo.leaf()
+    other = PlannedTopic(None, "Other", "s", (_passage("p1"),), ())
+
+    async def delete():
+        await demo.maps.replace("os", [other], await demo.maps.topic_ids("os"))
+
+    demo.rag.during = delete
+    with pytest.raises(TopicChanged, match=f"topic {topic} was removed"):
+        await demo.submit(topic, _q("one"))
+
+    topic = await demo.leaf("Third")
+    child = PlannedTopic(None, "Child", "s", (_passage("p1"),), ())
+    split = PlannedTopic(topic, "Third", "s", (), (child,))
+
+    async def give_subtopic():
+        await demo.maps.replace("os", [split], await demo.maps.topic_ids("os"))
+
+    demo.rag.during = give_subtopic
+    with pytest.raises(TopicChanged):
+        await demo.submit(topic, _q("two"))
+    assert await demo.bank() == []
+
+
+async def test_a_subject_removed_during_the_search_is_named(demo):
+    topic = await demo.leaf()
+
+    async def remove():
+        async with demo.admissions.admission("os"):
+            demo.registry.remove("os")
+
+    demo.rag.during = remove
+    with pytest.raises(SubjectNotFound):
+        await demo.submit(topic, _q("one"))
+    assert not (demo.home / "subjects" / "os").exists()
+
+
+async def test_a_file_that_changes_during_the_search_outdates_only_its_questions(demo):
+    topic = await demo.leaf()
+    demo.rag.during = lambda: demo.file("a.pdf", sha=NEW)
+    result = await demo.submit(topic, _q("on a", H1), _q("on b", H3))
+    assert [(r.index, r.reason) for r in result.rejected] == [(0, "sources_outdated")]
+    assert [a.index for a in result.accepted] == [1]
+    assert await demo.bank() == ["on b"]
+
+
+async def test_the_search_holds_no_admission_and_no_transaction(demo):
+    topic = await demo.leaf()
+    checked = []
+
+    async def probe():
+        async with asyncio.timeout(1), demo.admissions.admission("os"):
+            pass
+        with sqlite3.connect(demo.home / "subjects" / "os" / "subject.db", timeout=0) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("UPDATE materials SET chunks = 2")
+        checked.append(True)
+
+    demo.rag.during = probe
+    assert len((await demo.submit(topic, _q("one"))).accepted) == 1
+    assert checked == [True]
+
+
+async def test_the_same_call_twice_stores_each_question_once(demo):
+    topic = await demo.leaf()
+    both_searching = asyncio.Barrier(2)
+
+    async def meet():
+        await both_searching.wait()
+
+    demo.rag.during = meet
+    async with asyncio.timeout(10):
+        first, second = await asyncio.gather(
+            demo.submit(topic, _q("one"), _q("two")), demo.submit(topic, _q("one"), _q("two"))
+        )
+    assert len(first.accepted) + len(second.accepted) == 2
+    rejected = [*first.rejected, *second.rejected]
+    assert [r.reason for r in rejected] == ["duplicate_question"] * 2
+    demo.rag.during, searches = None, len(demo.rag.searches)
+    again = await demo.submit(topic, _q("one"))
+    assert [r.reason for r in again.rejected] == ["duplicate_question"]
+    assert len(demo.rag.searches) == searches
+    assert sorted(await demo.bank()) == ["one", "two"]
+
+
+async def test_accepted_and_rejected_are_in_call_order(demo):
+    topic = await demo.leaf()
+    demo.rag.silent.add("last")
+    result = await demo.submit(
+        topic, _q("a"), _q("  "), _q("b"), _q("a"), _q("last"), _q("c", MISSING)
+    )
+    assert [(a.index) for a in result.accepted] == [0, 2]
+    assert [(r.index, r.reason) for r in result.rejected] == [
+        (1, "invalid_text"),
+        (3, "duplicate_question"),
+        (4, "not_answerable_from_sources"),
+        (5, "unknown_passage"),
+    ]
+    assert await demo.bank() == ["a", "b"]
+
+
+async def test_cancelling_during_the_search_stores_nothing(demo):
+    topic = await demo.leaf()
+    searching = asyncio.Event()
+
+    async def hang():
+        searching.set()
+        await asyncio.sleep(30)
+
+    demo.rag.during = hang
+    task = asyncio.create_task(demo.submit(topic, _q("one")))
+    await searching.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert await demo.bank() == []
+
+
+async def test_removing_returns_each_id_once_in_the_order_given(demo):
+    topic = await demo.leaf()
+    result = await demo.submit(topic, _q("a"), _q("b"), _q("c"))
+    a, b, c = (x.id for x in result.accepted)
+    removed = await demo.remove(c, a, c)
+    assert removed.ids == [c, a]
+    assert await demo.bank() == ["b"]
+    with pytest.raises(UnknownQuestions, match=f"no question {a} "):
+        await demo.remove(b, a)
+    assert await demo.bank() == ["b"]
+
+
+@pytest.mark.parametrize("call", ["submit", "remove"])
+async def test_an_unknown_subject_is_refused(demo, call):
+    args = (1, _q("one")) if call == "submit" else (1,)
+    with pytest.raises(SubjectNotFound):
+        await getattr(demo, call)(*args, subject="nope")
+    assert not (demo.home / "subjects" / "nope").exists()
+
+
+class Holding:
+    """Stops a store's write until released, to see what waits for it."""
+
+    def __init__(self, inner, method, events, entered, release):
+        self._inner, self._method = inner, method
+        self._events, self._entered, self._release = events, entered, release
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    async def _write(self, *args):
+        self._entered.set()
+        await self._release.wait()
+        result = await getattr(self._inner, self._method)(*args)
+        self._events.append("written")
+        return result
+
+    replace = add = _write
+
+
+class NoJobs:
+    async def run(self, *args, **kwargs):
+        raise AssertionError("no job runs here")
+
+
+class SlowDrop:
+    def __init__(self, events):
+        self._events = events
+
+    async def drop(self, subject):
+        self._events.append("dropped")
+
+
+@pytest.mark.parametrize("gate", ["tree", "questions"])
+async def test_a_removal_waits_for_a_commit(demo, gate):
+    topic = await demo.leaf()
+    runner = JobRunner(InMemoryJobStore(), NoJobs(), now=lambda: "t")
+    await runner.start()
+    events, entered, release = [], asyncio.Event(), asyncio.Event()
+    if gate == "tree":
+        holding = Holding(demo.maps, "replace", events, entered, release)
+        write = SubmitTreeHandler(demo.catalog, demo.rag, holding, runner).handle(
+            SubmitTree("os", (TopicDraft("New", "about it"),))
+        )
+    else:
+        holding = Holding(demo.questions, "add", events, entered, release)
+        write = demo.handler(runner, holding).handle(SubmitQuestions("os", topic, (_q("one"),)))
+    writing = asyncio.create_task(write)
+    await asyncio.wait_for(entered.wait(), 10)
+    removal = asyncio.create_task(
+        RemoveSubjectHandler(demo.registry, SlowDrop(events), runner).handle(RemoveSubject("os"))
+    )
+    await asyncio.sleep(0.05)
+    assert not removal.done()
+    release.set()
+    await asyncio.wait_for(asyncio.gather(writing, removal), 10)
+    assert events == ["written", "dropped"]
+    assert not (demo.home / "subjects" / "os").exists()
+    await runner.shutdown()

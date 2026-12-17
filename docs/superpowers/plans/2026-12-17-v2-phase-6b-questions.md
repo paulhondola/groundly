@@ -277,7 +277,7 @@ class QuestionStore(Protocol):
 
 `index` is the question's 0-based position in the call.
 
-- [ ] **Step 1: Write the failing tests** in `tests/server/test_submit_questions.py`, with the real stores and a fake RAG that records its calls, like `Demo` in `test_submit_tree.py`:
+- [x] **Step 1: Write the failing tests** in `tests/server/test_submit_questions.py`, with the real stores and a fake RAG that records its calls, like `Demo` in `test_submit_tree.py`:
   - Whole-call faults come back alone with `index` null, in this order: `unknown_topic_id`, `not_a_leaf_topic`, `no_questions`, `too_large` (51 questions; 50 pass). None of them calls RAG.
   - `test_structural_faults_are_rejected_and_nothing_is_stored` (v1): a call in which every question has a structural fault makes no RAG call. A call with one such question and one good one stores the good one, and only its text is searched.
   - The search is one `RagBatchSearchRequest` with `k=20` and `rerank=False`, and one query per question that is still sound.
@@ -290,9 +290,9 @@ class QuestionStore(Protocol):
   - `accepted` and `rejected` are each in call order.
   - `RemoveQuestions` with a repeated id returns each id once, in the order given. An unknown subject is `SubjectNotFound` for both commands.
   - Cancelling during the search stores nothing.
-- [ ] **Step 2: Write the failing test with the real runner**, `test_a_removal_waits_for_a_commit`, for both gates: a real `JobRunner` gives the admission to the gate's handler and to `RemoveSubjectHandler`. Hold the store's write with an event and start the removal: it isn't done. Release: the write finishes, then the removal, and the subject's folder is gone.
-- [ ] **Step 3: Run** them. Expected: missing names.
-- [ ] **Step 4: Implement** `SubmitQuestionsHandler`:
+- [x] **Step 2: Write the failing test with the real runner**, `test_a_removal_waits_for_a_commit`, for both gates: a real `JobRunner` gives the admission to the gate's handler and to `RemoveSubjectHandler`. Hold the store's write with an event and start the removal: it isn't done. Release: the write finishes, then the removal, and the subject's folder is gone.
+- [x] **Step 3: Run** them. Expected: missing names.
+- [x] **Step 4: Implement** `SubmitQuestionsHandler`:
   1. Read the map, find the topic, and apply the whole-call checks.
   2. Clean each question and apply `structural_fault` with the topic's stored stems.
   3. Collect the well-formed handles of the sound questions and look them up in one request. Skip it when there are none.
@@ -302,8 +302,8 @@ class QuestionStore(Protocol):
   7. Merge the structural rejections with those `add` returned.
 
   `RemoveQuestionsHandler` removes under the admission too. `detail` of `unknown_passage` is "not in this course's index: {handles} — search for the passage's text and copy the handle of the result"; of `index_incomplete`, "the index is missing some of this course's files — connect any unplugged source, run \`groundly index\` and let it finish, then submit again". `index_incomplete` compares (source, path, revision) of each material that is available with status `indexed` with what RAG holds. Register both commands and the store in `container.py`.
-- [ ] **Step 5: Run** `uv run --locked pytest tests/server tests/architecture -q`. Expected: pass. `tests/architecture` includes the OpenAPI drift check: the new DTOs are on no route, so the schema doesn't change.
-- [ ] **Step 6: Commit** `feat(grounding): check and store questions`.
+- [x] **Step 5: Run** `uv run --locked pytest tests/server tests/architecture -q`. Expected: pass. `tests/architecture` includes the OpenAPI drift check: the new DTOs are on no route, so the schema doesn't change.
+- [x] **Step 6: Commit** `feat(grounding): check and store questions`.
 
 ### Task 8: A map never loses questions
 
