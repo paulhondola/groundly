@@ -25,7 +25,10 @@ from groundly_contracts.api import (
 from groundly_contracts.runtime import home, read_start, start_path
 from typer.core import TyperGroup
 
+from groundly_cli.skill import skill_app
+
 app = typer.Typer(no_args_is_help=True, add_completion=False)
+app.add_typer(skill_app, name="skill")
 
 
 def _fail(message: str) -> typer.Exit:
@@ -329,10 +332,10 @@ def remove(
     subject: str,
     yes: Annotated[bool, typer.Option("-y", "--yes", help="Do not ask first")] = False,
 ) -> None:
-    """Remove SUBJECT: its index, questions and progress. Linked folders are not touched."""
+    """Remove SUBJECT: its index and topic map. Linked folders are not touched."""
     if not yes:
         typer.confirm(
-            f"Remove {subject}? Its index, questions and progress are deleted; "
+            f"Remove {subject}? Its index and topic map are deleted; "
             "linked folders are not touched.",
             abort=True,
         )
