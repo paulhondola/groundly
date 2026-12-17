@@ -2,9 +2,8 @@
 shows that a topic is in the course, never that its summary is true."""
 
 from collections.abc import Sequence
-from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import Literal, TypeAlias
 
 from groundly_server.modules.grounding.domain.evidence import (
     Evidence,
@@ -27,11 +26,18 @@ Reason = Literal[
     "duplicate_topic_id",
     "sources_outdated",
     "below_relevance_cutoff",
+    "topic_has_questions",
+    "index_incomplete",
 ]
 
 _BELOW_CUTOFF = (
     "no passage in this course matches closely enough (needs a score of 1.0) — reword it in the "
     "course's own terms, or drop it"
+)
+INDEX_INCOMPLETE = (
+    "the index is missing some of this course's files, so this topic's passages may not be in it "
+    "yet — connect any unplugged source, run `groundly index` and let it finish, then submit "
+    "again"
 )
 _OUTDATED = (
     "the passages that match come from files that changed or were deleted since they were "
@@ -95,6 +101,19 @@ class Topic:
         return own + sum(t.changed_question_count for t in self.subtopics)
 
 
+# (id, title, summary, subtopics) of every topic in course order: what a submission was judged
+# against. Questions are not part of it; `replace` checks those on their own.
+MapShape: TypeAlias = "tuple[tuple[int, str, str, MapShape], ...]"
+
+
+def shape(topics: Sequence[Topic]) -> MapShape:
+    return tuple((t.id, t.title, t.summary, shape(t.subtopics)) for t in topics)
+
+
+def _questions(count: int) -> str:
+    return f"{count} question" + ("" if count == 1 else "s")
+
+
 def clean(tree: Sequence[TopicDraft]) -> tuple[TopicDraft, ...]:
     return tuple(
         replace(t, title=t.title.strip(), summary=t.summary.strip(), subtopics=clean(t.subtopics))
@@ -102,10 +121,21 @@ def clean(tree: Sequence[TopicDraft]) -> tuple[TopicDraft, ...]:
     )
 
 
-def structural_rejections(
-    tree: Sequence[TopicDraft], known_ids: AbstractSet[int]
-) -> list[Rejection]:
-    """Every fault that needs no search, over a cleaned tree."""
+def _stored_by_id(stored: Sequence[Topic]) -> dict[int, tuple[Topic, tuple[str, ...]]]:
+    found: dict[int, tuple[Topic, tuple[str, ...]]] = {}
+
+    def walk(topics: Sequence[Topic], parent: tuple[str, ...]) -> None:
+        for topic in topics:
+            found[topic.id] = (topic, (*parent, topic.title))
+            walk(topic.subtopics, found[topic.id][1])
+
+    walk(stored, ())
+    return found
+
+
+def structural_rejections(tree: Sequence[TopicDraft], stored: Sequence[Topic]) -> list[Rejection]:
+    """Every fault that needs no search, over a cleaned tree and the map as stored."""
+    known = _stored_by_id(stored)
     if not tree:
         return [Rejection((), "empty_tree", "the map needs at least one big topic")]
     count = len(tree) + sum(len(t.subtopics) for t in tree)
@@ -129,7 +159,7 @@ def structural_rejections(
                     detail = f"the {name} is {len(text)} characters; the limit is {limit}"
                     rejections.append(Rejection(path, "invalid_text", detail))
             if topic.id is not None:
-                if topic.id not in known_ids:
+                if topic.id not in known:
                     detail = (
                         f"id {topic.id} is not in the current map — leave id out for a new topic"
                     )
@@ -138,6 +168,13 @@ def structural_rejections(
                     detail = f"id {topic.id} is used more than once"
                     rejections.append(Rejection(path, "duplicate_topic_id", detail))
                 seen.add(topic.id)
+                asked = len(known[topic.id][0].questions) if topic.id in known else 0
+                if asked and topic.subtopics:
+                    detail = (
+                        f"it has {_questions(asked)}, and a topic with subtopics can't hold any — "
+                        "keep it without subtopics, or remove its questions first"
+                    )
+                    rejections.append(Rejection(path, "topic_has_questions", detail))
             if parent and topic.subtopics:
                 detail = "a subtopic cannot have subtopics of its own"
                 rejections.append(Rejection(path, "too_deep", detail))
@@ -145,6 +182,13 @@ def structural_rejections(
                 check(topic.subtopics, path)
 
     check(tree, ())
+    for topic_id, (topic, path) in known.items():
+        if topic.questions and topic_id not in seen:
+            detail = (
+                f"it has {_questions(len(topic.questions))} — keep it with id {topic_id}, or "
+                "remove its questions first"
+            )
+            rejections.append(Rejection(path, "topic_has_questions", detail))
     return rejections
 
 

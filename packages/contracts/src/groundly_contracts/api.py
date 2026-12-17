@@ -323,6 +323,8 @@ RejectionReason = Literal[
     "duplicate_topic_id",
     "sources_outdated",
     "below_relevance_cutoff",
+    "topic_has_questions",
+    "index_incomplete",
 ]
 
 

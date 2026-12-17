@@ -14,6 +14,7 @@ from groundly_server.modules.grounding.domain import (
     Passage,
     PlannedTopic,
     Unconfirmed,
+    shape,
 )
 from groundly_server.modules.subjects import Manifest
 from groundly_server.modules.subjects.adapters import FileRegistry
@@ -96,8 +97,8 @@ def _everything(database):
     ]
 
 
-async def _ids(store):
-    return await store.topic_ids("os")
+async def _shape(store):
+    return shape(await store.read("os"))
 
 
 async def test_a_stored_map_reads_back_in_order(store):
@@ -108,7 +109,7 @@ async def test_a_stored_map_reads_back_in_order(store):
             _topic("Processes", best, second, subtopics=[_topic("Threads"), _topic("Fork")]),
             _topic("Memory"),
         ],
-        frozenset(),
+        (),
     )
     topics = await store.read("os")
     assert [t.title for t in topics] == ["Processes", "Memory"]
@@ -119,26 +120,30 @@ async def test_a_stored_map_reads_back_in_order(store):
     assert (first.source, first.relative_path, first.page) == ("course", "a.pdf", 2)
     assert (first.heading_path, first.state) == ("Intro", "current")
     assert not topics[0].source_changed
-    stored = {t.id for t in topics} | {t.id for t in topics[0].subtopics}
-    assert await _ids(store) == stored
+    assert await _shape(store) == tuple(
+        (t.id, t.title, t.summary, tuple((c.id, c.title, c.summary, ()) for c in t.subtopics))
+        for t in topics
+    )
 
 
 async def test_a_kept_topic_keeps_its_id_when_renamed_and_moved(store):
-    await store.replace("os", [_topic("Old parent", subtopics=[_topic("Child")])], frozenset())
+    await store.replace("os", [_topic("Old parent", subtopics=[_topic("Child")])], ())
     old_parent = (await store.read("os"))[0]
     child = old_parent.subtopics[0]
 
-    await store.replace("os", [_topic("Promoted", id=child.id), _topic("Fresh")], await _ids(store))
+    await store.replace(
+        "os", [_topic("Promoted", id=child.id), _topic("Fresh")], await _shape(store)
+    )
     promoted, fresh = await store.read("os")
     assert (promoted.id, promoted.title, promoted.subtopics) == (child.id, "Promoted", ())
     assert fresh.id > max(old_parent.id, child.id)  # a dropped id is never given again
-    assert old_parent.id not in await _ids(store)
+    assert old_parent.id not in await _shape(store)
 
     # and back down, under a topic that did not exist before
     await store.replace(
         "os",
         [_topic("New parent", subtopics=[_topic("Demoted", id=child.id)])],
-        await _ids(store),
+        await _shape(store),
     )
     (parent,) = await store.read("os")
     assert [(t.id, t.title) for t in parent.subtopics] == [(child.id, "Demoted")]
@@ -146,25 +151,69 @@ async def test_a_kept_topic_keeps_its_id_when_renamed_and_moved(store):
 
 async def test_identical_evidence_is_stored_once(database, store):
     shared = _passage("h1")
-    await store.replace("os", [_topic("One", shared), _topic("Two", shared)], frozenset())
+    await store.replace("os", [_topic("One", shared), _topic("Two", shared)], ())
     assert len(_rows(database, "evidence")) == 1
-    await store.replace("os", [_topic("Three", _passage("h2"))], await _ids(store))
+    await store.replace("os", [_topic("Three", _passage("h2"))], await _shape(store))
     assert [row[1] for row in _rows(database, "evidence")] == ["h2"]
     assert len(_rows(database, "topic_evidence")) == 1
 
 
 async def test_a_map_replaced_meanwhile_is_refused(database, store):
-    await store.replace("os", [_topic("Kept")], frozenset())
+    await store.replace("os", [_topic("Kept")], ())
     before = _everything(database)
     with pytest.raises(MapChanged):
-        await store.replace("os", [_topic("Late")], frozenset())
+        await store.replace("os", [_topic("Late")], ())
     assert _everything(database) == before
+
+
+async def test_a_map_that_differs_in_title_summary_or_order_is_refused(database, store):
+    await store.replace("os", [_topic("A", subtopics=[_topic("A1")]), _topic("B")], ())
+    expected = await _shape(store)
+    a, b = await store.read("os")
+    (a1,) = a.subtopics
+    reworded = PlannedTopic(a.id, "A", "reworded", (_passage("A"),), (_topic("A1", id=a1.id),))
+    for other in (
+        [_topic("A!", id=a.id, subtopics=[_topic("A1", id=a1.id)]), _topic("B", id=b.id)],
+        [reworded, _topic("B", id=b.id)],
+        [_topic("B", id=b.id), _topic("A", id=a.id, subtopics=[_topic("A1", id=a1.id)])],
+    ):
+        await store.replace("os", other, expected)
+        before = _everything(database)
+        with pytest.raises(MapChanged):
+            await store.replace("os", [_topic("Late")], expected)
+        assert _everything(database) == before
+        await store.replace(
+            "os",
+            [_topic("A", id=a.id, subtopics=[_topic("A1", id=a1.id)]), _topic("B", id=b.id)],
+            await _shape(store),
+        )
+
+
+@pytest.mark.parametrize("fault", ["removed", "split"])
+async def test_questions_that_arrived_meanwhile_refuse_a_map_that_loses_them(
+    database, store, fault
+):
+    await store.replace("os", [_topic("One"), _topic("Two")], ())
+    expected = await _shape(store)
+    _cite(database, "One")
+    after = _everything(database)
+    one, two = await store.read("os")
+    tree = (
+        [_topic("Two", id=two.id)]
+        if fault == "removed"
+        else [_topic("One", id=one.id, subtopics=[_topic("Part")]), _topic("Two", id=two.id)]
+    )
+    with pytest.raises(MapChanged):
+        await store.replace("os", tree, expected)
+    assert _everything(database) == after
+    await store.replace("os", [_topic("One", id=one.id), _topic("Two!", id=two.id)], expected)
+    assert [t.title for t in await store.read("os")] == ["One", "Two!"]
 
 
 async def test_two_submissions_at_once_store_one_whole_map(store):
     outcomes = await asyncio.gather(
-        store.replace("os", [_topic("A1"), _topic("A2")], frozenset()),
-        store.replace("os", [_topic("B1"), _topic("B2")], frozenset()),
+        store.replace("os", [_topic("A1"), _topic("A2")], ()),
+        store.replace("os", [_topic("B1"), _topic("B2")], ()),
         return_exceptions=True,
     )
     assert sorted(type(o).__name__ for o in outcomes) == ["MapChanged", "NoneType"]
@@ -173,19 +222,19 @@ async def test_two_submissions_at_once_store_one_whole_map(store):
 
 @pytest.mark.parametrize("change", [{"available": False}, {"sha256": "s2"}])
 async def test_submit_tree_names_a_material_removed_during_the_check(database, store, change):
-    await store.replace("os", [_topic("Kept")], frozenset())
+    await store.replace("os", [_topic("Kept")], ())
     before = _everything(database)
     _change(database, "b.pdf", **change)
     with pytest.raises(MaterialChanged, match="b.pdf changed"):
         await store.replace(
-            "os", [_topic("New", _passage("h1"), _passage("h2", "b.pdf"))], await _ids(store)
+            "os", [_topic("New", _passage("h1"), _passage("h2", "b.pdf"))], await _shape(store)
         )
     assert _everything(database) == before
 
 
 async def test_a_cancelled_replace_leaves_the_old_map(database, store, monkeypatch):
-    await store.replace("os", [_topic("Kept")], frozenset())
-    before, ids = _everything(database), await _ids(store)
+    await store.replace("os", [_topic("Kept")], ())
+    before, ids = _everything(database), await _shape(store)
     reached, release, finished = threading.Event(), threading.Event(), threading.Event()
     real = topic_adapters.run_unit_of_work
 
@@ -215,18 +264,18 @@ async def test_a_cancelled_replace_leaves_the_old_map(database, store, monkeypat
 
 
 async def test_an_error_halfway_leaves_the_old_map(database, store):
-    await store.replace("os", [_topic("Kept")], frozenset())
+    await store.replace("os", [_topic("Kept")], ())
     before = _everything(database)
     twice = _passage("h9")  # the second topic_evidence row for it breaks the primary key
     with pytest.raises(IntegrityError):
         await store.replace(
-            "os", [_topic("New"), _topic("Broken", twice, twice)], await _ids(store)
+            "os", [_topic("New"), _topic("Broken", twice, twice)], await _shape(store)
         )
     assert _everything(database) == before
 
 
 async def test_evidence_never_changes(database, store):
-    await store.replace("os", [_topic("One", _passage("h1", page=1))], frozenset())
+    await store.replace("os", [_topic("One", _passage("h1", page=1))], ())
     before = _rows(database, "evidence")
     _change(database, "a.pdf", sha256="s2")
     (topic,) = await store.read("os")
@@ -267,7 +316,7 @@ def _forget_confirmed_handle(database):
 
 
 async def test_the_present_handle_follows_the_evidence(database, store):
-    await store.replace("os", [_topic("One", _passage("h1"))], frozenset())
+    await store.replace("os", [_topic("One", _passage("h1"))], ())
     assert await _present(store) == ("h1", True, "current")
 
     for status in ("failed", "skipped"):  # the index does not hold it, though the file is as read
@@ -295,7 +344,7 @@ async def test_the_present_handle_follows_the_evidence(database, store):
 
 
 async def test_a_confirmation_without_a_handle_waits_until_it_gets_one(database, store):
-    await store.replace("os", [_topic("One", _passage("h1"))], frozenset())
+    await store.replace("os", [_topic("One", _passage("h1"))], ())
     _change(database, "a.pdf", sha256="s2")
     await store.confirm("os", [Confirmation("h1", "s2", 1, "n1")])
     assert await store.unconfirmed("os") == []
@@ -308,36 +357,36 @@ async def test_a_confirmation_without_a_handle_waits_until_it_gets_one(database,
 
 
 async def test_evidence_a_question_cites_is_kept_when_the_map_drops_it(database, store):
-    await store.replace("os", [_topic("One", _passage("h1"))], frozenset())
+    await store.replace("os", [_topic("One", _passage("h1"))], ())
     _cite(database, "h1")
     (topic,) = await store.read("os")
     await store.replace(
-        "os", [_topic("One", _passage("h2", "b.pdf"), id=topic.id)], await _ids(store)
+        "os", [_topic("One", _passage("h2", "b.pdf"), id=topic.id)], await _shape(store)
     )
     assert [row[1] for row in _rows(database, "evidence")] == ["h1", "h2"]
 
 
 async def test_a_confirmation_never_lands_on_the_snapshot_that_took_a_row_id(database, store):
     kept = _passage("h0", "b.pdf")
-    await store.replace("os", [_topic("One", kept, _passage("h1"))], frozenset())
+    await store.replace("os", [_topic("One", kept, _passage("h1"))], ())
     dropped = max(row[0] for row in _rows(database, "evidence"))
     _change(database, "a.pdf", sha256="s2")
     (pending,) = await store.unconfirmed("os")
     # replaced twice meanwhile: the snapshot goes, and a newer one takes its row id
-    await store.replace("os", [_topic("Two", kept)], await _ids(store))
+    await store.replace("os", [_topic("Two", kept)], await _shape(store))
     newer = _passage("h2", "b.pdf")
-    await store.replace("os", [_topic("Three", kept, newer)], await _ids(store))
+    await store.replace("os", [_topic("Three", kept, newer)], await _shape(store))
     assert max((row[0], row[1]) for row in _rows(database, "evidence")) == (dropped, "h2")
     await store.confirm("os", [Confirmation(pending.handle, "s2", 9, "n9")])
     assert _rows(database, "evidence_confirmations") == []
 
 
 async def test_dropping_confirmed_evidence_drops_its_confirmation(database, store):
-    await store.replace("os", [_topic("One", _passage("h1"))], frozenset())
+    await store.replace("os", [_topic("One", _passage("h1"))], ())
     _change(database, "a.pdf", sha256="s2")
     await store.confirm("os", [Confirmation("h1", "s2", 3, "n1")])
     assert len(_rows(database, "evidence_confirmations")) == 1
-    await store.replace("os", [_topic("Two", _passage("h2", "b.pdf"))], await _ids(store))
+    await store.replace("os", [_topic("Two", _passage("h2", "b.pdf"))], await _shape(store))
     assert [row[1] for row in _rows(database, "evidence")] == ["h2"]
     assert _rows(database, "evidence_confirmations") == []
 
@@ -347,7 +396,7 @@ async def test_only_stale_indexed_evidence_is_unconfirmed(database, store):
     for path in paths:
         _file(database, path)
     topics = [_topic(path, _passage(path, path)) for path in paths]
-    await store.replace("os", topics, frozenset())
+    await store.replace("os", topics, ())
     _change(database, "gone.pdf", sha256="s2", available=False)
     _change(database, "failed.pdf", sha256="s2", status="failed")
     _change(database, "confirmed.pdf", sha256="s2")
@@ -365,7 +414,6 @@ async def test_a_subject_without_subject_db_is_an_empty_map(tmp_path):
     FileRegistry(tmp_path).write_manifest(Manifest("new", None, "t"))
     store = SqlMapStore(SubjectDatabase(tmp_path))
     assert await store.read("new") == []
-    assert await store.topic_ids("new") == frozenset()
     assert await store.unconfirmed("new") == []
     await store.confirm("new", [])
     assert not (tmp_path / "subjects" / "new" / "subject.db").exists()

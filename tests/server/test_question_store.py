@@ -17,6 +17,7 @@ from groundly_server.modules.grounding.domain import (
     QuestionDraft,
     TopicChanged,
     UnknownQuestions,
+    shape,
 )
 from groundly_server.modules.subjects import Manifest
 from groundly_server.modules.subjects.adapters import FileRegistry
@@ -94,7 +95,7 @@ def _tables(database):
 
 
 async def _leaf(maps, title="Leaf"):
-    await maps.replace("os", [_topic(title)], frozenset())
+    await maps.replace("os", [_topic(title)], ())
     return (await maps.read("os"))[0].id
 
 
@@ -140,7 +141,7 @@ async def test_a_stored_question_keeps_everything_it_was_given(database, maps, s
 
 async def test_evidence_is_shared_between_the_gates(database, maps, store):
     shared = _passage("h1")
-    await maps.replace("os", [_topic("One", shared)], frozenset())
+    await maps.replace("os", [_topic("One", shared)], ())
     before = _rows(database, "SELECT * FROM evidence")
     (topic,) = await maps.read("os")
     await store.add("os", topic.id, [_checked(0, "Why?", shared)])
@@ -165,7 +166,7 @@ CHANGES = [
 @pytest.mark.parametrize("change", CHANGES)
 async def test_a_passage_that_reads_differently_is_refused(database, maps, store, change):
     stored = _passage("h1")
-    await maps.replace("os", [_topic("One", stored)], frozenset())
+    await maps.replace("os", [_topic("One", stored)], ())
     topic = (await maps.read("os"))[0].id
     await store.add("os", topic, [_checked(0, "Why?", stored)])
     before = _tables(database) + [_rows(database, "SELECT * FROM topic_evidence")]
@@ -174,7 +175,7 @@ async def test_a_passage_that_reads_differently_is_refused(database, maps, store
     with pytest.raises(PassageMismatch, match="different text for a saved passage"):
         await store.add("os", topic, [_checked(0, "Again?", other)])
     with pytest.raises(PassageMismatch):
-        await maps.replace("os", [_topic("One", other, id=topic)], frozenset({topic}))
+        await maps.replace("os", [_topic("One", other, id=topic)], shape(await maps.read("os")))
     assert _tables(database) + [_rows(database, "SELECT * FROM topic_evidence")] == before
 
 
@@ -215,11 +216,11 @@ async def test_the_last_place_in_a_full_topic_goes_to_one_of_two_calls(database,
 async def test_a_topic_that_changed_meanwhile_stores_nothing(database, maps, store):
     topic = await _leaf(maps)
     await maps.replace(
-        "os", [_topic("Leaf", id=topic, subtopics=[_topic("Child")])], frozenset({topic})
+        "os", [_topic("Leaf", id=topic, subtopics=[_topic("Child")])], shape(await maps.read("os"))
     )
     with pytest.raises(TopicChanged, match=f"topic {topic} was removed or given subtopics"):
         await store.add("os", topic, [_checked(0, "Why?", _passage("h1"))])
-    await maps.replace("os", [_topic("Other")], frozenset({topic, topic + 1}))
+    await maps.replace("os", [_topic("Other")], shape(await maps.read("os")))
     with pytest.raises(TopicChanged):
         await store.add("os", topic, [_checked(0, "Why?", _passage("h1"))])
     assert _rows(database, "SELECT * FROM evidence WHERE handle = 'h1'") == []
@@ -288,7 +289,7 @@ async def test_a_question_is_changed_only_when_none_of_its_passages_is_current(
     await maps.replace(
         "os",
         [_topic("Big", subtopics=[_topic("Small"), _topic("Tiny")]), _topic("Other")],
-        frozenset(),
+        (),
     )
     big, other = await maps.read("os")
     small, tiny = big.subtopics
@@ -323,7 +324,7 @@ async def test_remove_deletes_the_questions_and_the_evidence_nothing_else_uses(
     database, maps, store
 ):
     kept = _passage("h1")
-    await maps.replace("os", [_topic("One", kept)], frozenset())
+    await maps.replace("os", [_topic("One", kept)], ())
     topic = (await maps.read("os"))[0].id
     accepted, _ = await store.add(
         "os",

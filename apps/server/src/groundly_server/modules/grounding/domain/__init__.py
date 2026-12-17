@@ -38,6 +38,7 @@ from groundly_server.modules.grounding.domain.questions import (
 )
 from groundly_server.modules.grounding.domain.topics import (
     CUTOFF,
+    INDEX_INCOMPLETE,
     MAX_SOURCES,
     MAX_SUMMARY,
     MAX_TITLE,
@@ -45,6 +46,7 @@ from groundly_server.modules.grounding.domain.topics import (
     POOL,
     PROFILE,
     MapChanged,
+    MapShape,
     PlannedTopic,
     Reason,
     Rejection,
@@ -53,11 +55,13 @@ from groundly_server.modules.grounding.domain.topics import (
     clean,
     plan,
     queries,
+    shape,
     structural_rejections,
 )
 
 __all__ = [
     "CUTOFF",
+    "INDEX_INCOMPLETE",
     "MAX_ANSWER",
     "MAX_BANK",
     "MAX_CODE",
@@ -82,6 +86,7 @@ __all__ = [
     "FileState",
     "Files",
     "MapChanged",
+    "MapShape",
     "MaterialChanged",
     "Option",
     "Passage",
@@ -106,6 +111,7 @@ __all__ = [
     "question_query",
     "same_text",
     "settle",
+    "shape",
     "structural_fault",
     "structural_rejections",
 ]

@@ -1,7 +1,7 @@
 """Put a topic map through the gate and read the stored one."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from groundly_contracts.api import (
     NearestPassage,
@@ -15,8 +15,9 @@ from groundly_contracts.api import (
 from groundly_contracts.rag import RagBatchSearchRequest
 from mediary.cqrs import Command, Query, command, query
 
-from groundly_server.modules.grounding.application.evidence import known_subject
+from groundly_server.modules.grounding.application.evidence import index_incomplete, known_subject
 from groundly_server.modules.grounding.domain import (
+    INDEX_INCOMPLETE,
     POOL,
     REPRESENTATION,
     FileState,
@@ -27,11 +28,13 @@ from groundly_server.modules.grounding.domain import (
     clean,
     plan,
     queries,
+    shape,
     structural_rejections,
 )
 from groundly_server.modules.grounding.ports import (
     Admissions,
     CourseFiles,
+    HeldFiles,
     MapStore,
     PassageSearch,
 )
@@ -106,20 +109,26 @@ class SubmitTree(Command[TreeResult]):
 
 class SubmitTreeHandler:
     def __init__(
-        self, files: CourseFiles, rag: PassageSearch, maps: MapStore, admissions: Admissions
+        self,
+        files: CourseFiles,
+        rag: PassageSearch,
+        maps: MapStore,
+        held: HeldFiles,
+        admissions: Admissions,
     ) -> None:
         self._files = files
         self._rag = rag
         self._maps = maps
+        self._held = held
         self._admissions = admissions
 
     async def handle(self, cmd: SubmitTree) -> TreeResult:
-        """The search holds no admission and no transaction. The map's ids and the files are read
-        before it, and `replace` refuses to store if either has moved since."""
+        """The search holds no admission and no transaction. The map and the files are read before
+        it, and `replace` refuses to store if either has moved since."""
         subject = known_subject(self._files, cmd.subject)
         tree = clean(cmd.tree)
-        known = await self._maps.topic_ids(subject)
-        if rejections := structural_rejections(tree, known):
+        stored = await self._maps.read(subject)
+        if rejections := structural_rejections(tree, stored):
             return _rejected(subject, rejections)
         files = {
             (m.source, m.relative_path): FileState(m.sha256, m.available)
@@ -152,12 +161,22 @@ class SubmitTreeHandler:
         ]
         topics, rejections = plan(tree, results, files)
         if rejections:
+            if any(r.reason == "below_relevance_cutoff" for r in rejections):
+                # The materials read before the search would call a file indexed meanwhile missing.
+                materials = await self._files.materials(subject)
+                if await index_incomplete(subject, materials, self._held):
+                    rejections = [
+                        replace(r, reason="index_incomplete", detail=INDEX_INCOMPLETE)
+                        if r.reason == "below_relevance_cutoff"
+                        else r
+                        for r in rejections
+                    ]
             return _rejected(subject, rejections)
         async with self._admissions.admission(subject):
             # A removal holds this admission too, so the subject cannot go from here on.
             if not self._files.exists(subject):
                 raise SubjectNotFound(subject)
-            await self._maps.replace(subject, topics, known)
+            await self._maps.replace(subject, topics, shape(stored))
             stored = await self._maps.read(subject)
         return TreeResult(accepted=True, rejections=[], topics=[_summary(t) for t in stored])
 

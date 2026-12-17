@@ -26,10 +26,12 @@ from groundly_server.modules.grounding.domain import (
     Evidence,
     FileState,
     MapChanged,
+    MapShape,
     PlannedTopic,
     Topic,
     Unconfirmed,
     evidence_state,
+    shape,
 )
 
 _topics = topics_table.c
@@ -46,17 +48,6 @@ class SqlMapStore:
     def __init__(self, database: SubjectDatabase) -> None:
         self._database = database
 
-    async def topic_ids(self, subject: str) -> frozenset[int]:
-        if not self._database.exists(subject):
-            return frozenset()
-        engine = self._database.engine(subject)
-
-        def work(_check) -> frozenset[int]:
-            with engine.connect() as conn:
-                return frozenset(conn.scalars(select(_topics.id)))
-
-        return await run_unit_of_work(work)
-
     async def read(self, subject: str) -> list[Topic]:
         if not self._database.exists(subject):
             return []
@@ -69,9 +60,7 @@ class SqlMapStore:
 
         return await run_unit_of_work(work)
 
-    async def replace(
-        self, subject: str, topics: list[PlannedTopic], expected: frozenset[int]
-    ) -> None:
+    async def replace(self, subject: str, topics: list[PlannedTopic], expected: MapShape) -> None:
         engine = self._database.engine(subject)
 
         def work(check) -> None:
@@ -215,8 +204,22 @@ def _read(conn: Connection) -> list[Topic]:
     return list(build(None))
 
 
-def _replace(conn: Connection, topics: list[PlannedTopic], expected: frozenset[int]) -> None:
-    if frozenset(conn.scalars(select(_topics.id))) != expected:
+def _loses_questions(stored: list[Topic], topics: list[PlannedTopic]) -> bool:
+    """True when a topic that has questions would go, or would get subtopics."""
+    kept = {t.id: t for big in topics for t in (big, *big.subtopics) if t.id is not None}
+
+    def lost(found: list[Topic]) -> bool:
+        return any(
+            (t.questions and (t.id not in kept or kept[t.id].subtopics)) or lost(list(t.subtopics))
+            for t in found
+        )
+
+    return lost(stored)
+
+
+def _replace(conn: Connection, topics: list[PlannedTopic], expected: MapShape) -> None:
+    stored = _read(conn)
+    if shape(stored) != expected or _loses_questions(stored, topics):
         raise MapChanged()
     passages = {p.handle: p for big in topics for t in (big, *big.subtopics) for p in t.sources}
     check_stored(conn, list(passages.values()))

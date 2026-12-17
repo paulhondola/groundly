@@ -33,7 +33,7 @@ from groundly_server.modules.grounding.application import (
     SubmitQuestionsHandler,
     SubmitTreeHandler,
 )
-from groundly_server.modules.grounding.domain import Passage, PlannedTopic, QuestionReason
+from groundly_server.modules.grounding.domain import Passage, PlannedTopic, QuestionReason, shape
 from groundly_server.modules.jobs.application import JobRunner
 from groundly_server.modules.subjects import Material, RemoveSubject, SubjectNotFound
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
@@ -160,7 +160,7 @@ class Demo:
 
     async def leaf(self, title="Leaf", *subtopics):
         planned = PlannedTopic(None, title, "about it", (_passage("p1"),), subtopics)
-        await self.maps.replace("os", [planned], await self.maps.topic_ids("os"))
+        await self.maps.replace("os", [planned], shape(await self.maps.read("os")))
         (topic,) = [t for t in await self.maps.read("os") if t.title == title]
         return topic.id
 
@@ -213,7 +213,7 @@ async def test_whole_call_faults_come_back_alone_and_never_reach_rag(demo):
     small = PlannedTopic(None, "Small", "s", (_passage("p1"),), ())
     big = PlannedTopic(None, "Big", "s", (), (small,))
     other = PlannedTopic(None, "Other", "s", (_passage("p1"),), ())
-    await demo.maps.replace("os", [big, other], frozenset())
+    await demo.maps.replace("os", [big, other], ())
     big, leaf = [t.id for t in await demo.maps.read("os")]
     for topic, reason in (
         (999, "unknown_topic_id"),
@@ -348,7 +348,7 @@ async def test_a_topic_removed_or_split_during_the_search_is_named(demo):
     other = PlannedTopic(None, "Other", "s", (_passage("p1"),), ())
 
     async def delete():
-        await demo.maps.replace("os", [other], await demo.maps.topic_ids("os"))
+        await demo.maps.replace("os", [other], shape(await demo.maps.read("os")))
 
     demo.rag.during = delete
     with pytest.raises(TopicChanged, match=f"topic {topic} was removed"):
@@ -359,7 +359,7 @@ async def test_a_topic_removed_or_split_during_the_search_is_named(demo):
     split = PlannedTopic(topic, "Third", "s", (), (child,))
 
     async def give_subtopic():
-        await demo.maps.replace("os", [split], await demo.maps.topic_ids("os"))
+        await demo.maps.replace("os", [split], shape(await demo.maps.read("os")))
 
     demo.rag.during = give_subtopic
     with pytest.raises(TopicChanged):
@@ -522,7 +522,7 @@ async def test_a_removal_waits_for_a_commit(demo, gate):
     events, entered, release = [], asyncio.Event(), asyncio.Event()
     if gate == "tree":
         holding = Holding(demo.maps, "replace", events, entered, release)
-        write = SubmitTreeHandler(demo.catalog, demo.rag, holding, runner).handle(
+        write = SubmitTreeHandler(demo.catalog, demo.rag, holding, demo.rag, runner).handle(
             SubmitTree("os", (TopicDraft("New", "about it"),))
         )
     else:

@@ -8,23 +8,31 @@ import sqlite3
 from collections import defaultdict
 
 import pytest
-from groundly_contracts.rag import RagBatchSearchResponse, RagHit
+from groundly_contracts.rag import RagBatchSearchResponse, RagHit, RagIndexedFile
 from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.grounding import (
     GetTopics,
     GetTree,
     MapChanged,
     MaterialChanged,
+    Option,
+    QuestionDraft,
     SubmitTree,
     TopicDraft,
 )
-from groundly_server.modules.grounding.adapters import SqlMapStore
+from groundly_server.modules.grounding.adapters import SqlMapStore, SqlQuestionStore
 from groundly_server.modules.grounding.application import (
     GetTopicsHandler,
     GetTreeHandler,
     SubmitTreeHandler,
 )
-from groundly_server.modules.grounding.domain import Confirmation, Passage, PlannedTopic
+from groundly_server.modules.grounding.domain import (
+    Checked,
+    Confirmation,
+    Passage,
+    PlannedTopic,
+    shape,
+)
 from groundly_server.modules.subjects import Material, SubjectNotFound
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.modules.subjects.application import SubjectCatalog, link_source
@@ -66,6 +74,18 @@ def _hit(query, score):
     )
 
 
+class FakeHeld:
+    """The files the index holds; `calls` counts how often it was asked."""
+
+    def __init__(self):
+        self.files = [RagIndexedFile(source="course", relative_path="a.pdf", sha256=SHA)]
+        self.calls = 0
+
+    async def indexed(self, subject):
+        self.calls += 1
+        return self.files
+
+
 class Admissions:
     def __init__(self):
         self._locks = defaultdict(asyncio.Lock)
@@ -84,16 +104,20 @@ class Demo:
         self.files = SqlSubjectStore(database)
         self.catalog = SubjectCatalog(self.registry, self.files)
         self.maps = SqlMapStore(database)
+        self.questions = SqlQuestionStore(database)
         self.admissions = Admissions()
         self.search = FakeSearch()
+        self.held = FakeHeld()
         link_source(self.registry, "os", folder, None)
 
-    async def file(self, sha=SHA, available=True):
-        material = Material("course", "a.pdf", sha, 1, 1, "indexed", available, 1, 1, None, "now")
+    async def file(self, sha=SHA, available=True, path="a.pdf"):
+        material = Material("course", path, sha, 1, 1, "indexed", available, 1, 1, None, "now")
         await self.files.save("os", [material])
 
     async def submit(self, *tree, subject="os"):
-        handler = SubmitTreeHandler(self.catalog, self.search, self.maps, self.admissions)
+        handler = SubmitTreeHandler(
+            self.catalog, self.search, self.maps, self.held, self.admissions
+        )
         return await handler.handle(SubmitTree(subject, tree))
 
     async def tree(self, subject="os"):
@@ -106,7 +130,26 @@ class Demo:
         """Another submission's map, committed without the gate."""
         passage = Passage(_handle(title), "course", "a.pdf", SHA, 1, None, title, 2.0)
         planned = PlannedTopic(None, title, title, (passage,), ())
-        await self.maps.replace("os", [planned], await self.maps.topic_ids("os"))
+        await self.maps.replace("os", [planned], shape(await self.maps.read("os")))
+
+    async def store_map(self, *topics):
+        """A map committed without the gate; every topic cites the one passage."""
+        await self.maps.replace("os", list(topics), shape(await self.maps.read("os")))
+        return await self.maps.read("os")
+
+    async def ask(self, topic_id):
+        """One accepted question on a leaf topic, as the question gate stores it."""
+        question = QuestionDraft(
+            "single", "Why?", None, (Option("yes", True), Option("no", False)), None, ("h",)
+        )
+        await self.questions.add("os", topic_id, [Checked(0, question, (_PASSAGE,), None, True)])
+
+
+_PASSAGE = Passage(_handle("shared"), "course", "a.pdf", SHA, 1, None, "shared", 2.0)
+
+
+def _planned(id, title, summary=None, *subtopics):
+    return PlannedTopic(id, title, summary or f"about {title}", (_PASSAGE,), subtopics)
 
 
 @pytest.fixture
@@ -250,3 +293,100 @@ async def test_an_unknown_subject_is_refused(demo, call):
     with pytest.raises(SubjectNotFound):
         await getattr(demo, call)(subject="nope")
     assert not (demo.home / "subjects" / "nope").exists()
+
+
+async def test_a_tree_that_would_lose_questions_never_reaches_search(demo):
+    (kept,) = await demo.store_map(_planned(None, "Kept"))
+    await demo.ask(kept.id)
+    result = await demo.submit(_draft("Other"))
+    (rejection,) = result.rejections
+    assert not result.accepted and (rejection.reason, rejection.path) == (
+        "topic_has_questions",
+        ["Kept"],
+    )
+    assert demo.search.requests == []
+    assert [t.title for t in await demo.topics()] == ["Kept"]
+
+
+async def test_a_topic_that_matches_nothing_is_index_incomplete_when_a_file_is_missing(demo):
+    demo.search.score = 0.5
+    demo.held.files = []
+    (rejection,) = (await demo.submit(_draft("Volcanoes"))).rejections
+    assert (rejection.reason, rejection.score) == ("index_incomplete", 0.5)
+    assert rejection.nearest.uri == "groundly://os/course/a.pdf#page=1"
+    assert "the index is missing some of this course's files, so this topic's passages" in (
+        rejection.detail
+    )
+    assert "`groundly index`" in rejection.detail
+
+    demo.held.files = [RagIndexedFile(source="course", relative_path="a.pdf", sha256=SHA)]
+    (rejection,) = (await demo.submit(_draft("Volcanoes"))).rejections
+    assert rejection.reason == "below_relevance_cutoff"
+
+
+async def test_the_index_is_read_only_for_a_topic_below_the_cutoff(demo):
+    assert (await demo.submit(_draft("Processes"))).accepted
+    assert demo.held.calls == 0
+
+    await demo.file(sha=NEW)  # the matching passages now come from an older revision
+    (rejection,) = (await demo.submit(_draft("Processes"))).rejections
+    assert rejection.reason == "sources_outdated" and demo.held.calls == 0
+
+
+async def test_a_file_indexed_during_the_search_makes_the_index_incomplete(demo):
+    demo.search.score = 0.5
+    demo.search.during = lambda: demo.file(path="c.pdf")
+    (rejection,) = (await demo.submit(_draft("Volcanoes"))).rejections
+    assert rejection.reason == "index_incomplete" and demo.held.calls == 1
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        lambda a, a1, b: [_planned(a, "A!", None, _planned(a1, "A1")), _planned(b, "B")],
+        lambda a, a1, b: [_planned(a, "A", "reworded", _planned(a1, "A1")), _planned(b, "B")],
+        lambda a, a1, b: [_planned(b, "B"), _planned(a, "A", None, _planned(a1, "A1"))],
+        lambda a, a1, b: [_planned(a, "A"), _planned(b, "B", None, _planned(a1, "A1"))],
+    ],
+    ids=["title", "summary", "order", "subtopic moved"],
+)
+async def test_any_other_change_of_the_map_during_the_search_is_named(demo, other):
+    a, b = await demo.store_map(
+        _planned(None, "A", None, _planned(None, "A1")), _planned(None, "B")
+    )
+    (a1,) = a.subtopics
+    theirs = other(a.id, a1.id, b.id)
+
+    async def rewrite():
+        await demo.store_map(*theirs)
+
+    demo.search.during = rewrite
+    mine = (_draft("A", _draft("A1", id=a1.id), id=a.id), _draft("B", id=b.id))
+    with pytest.raises(MapChanged):
+        await demo.submit(*mine)
+    assert [t.title for t in await demo.topics()] == [t.title for t in theirs]
+
+
+async def test_questions_stored_during_the_search_under_a_topic_it_removes_or_splits(demo):
+    one, two = await demo.store_map(_planned(None, "One"), _planned(None, "Two"))
+    for mine in (
+        (_draft("Two", id=two.id),),
+        (_draft("One", _draft("Part"), id=one.id), _draft("Two", id=two.id)),
+    ):
+        demo.search.during = lambda: demo.ask(one.id)
+        with pytest.raises(MapChanged):
+            await demo.submit(*mine)
+        demo.search.during = None
+        assert [t.title for t in await demo.topics()] == ["One", "Two"]
+        stored = await demo.maps.read("os")
+        assert [t.question_count for t in stored] == [1, 0]
+        await demo.questions.remove("os", [q.id for t in stored for q in t.questions])
+
+
+async def test_questions_stored_during_the_search_under_a_topic_it_keeps_do_not_matter(demo):
+    one, two = await demo.store_map(_planned(None, "One"), _planned(None, "Two"))
+    demo.search.during = lambda: demo.ask(one.id)
+    result = await demo.submit(_draft("One", id=one.id), _draft("Two!", id=two.id))
+    assert result.accepted
+    stored = await demo.maps.read("os")
+    assert [(t.title, t.question_count) for t in stored] == [("One", 1), ("Two!", 0)]

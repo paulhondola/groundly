@@ -315,21 +315,21 @@ class QuestionStore(Protocol):
 - Consumes: `Topic.questions` (Task 6), `HeldFiles` and `index_incomplete` (Task 7).
 - Produces: `Reason` and `RejectionReason` gain `"topic_has_questions"` and `"index_incomplete"`; `MapShape`, a nested tuple of `(id, title, summary, subtopics)`; `shape(topics: Sequence[Topic]) -> MapShape`; `structural_rejections(tree: Sequence[TopicDraft], stored: Sequence[Topic]) -> list[Rejection]`; `MapStore.replace(subject, topics, expected: MapShape)`. `MapStore.topic_ids` is removed.
 
-- [ ] **Step 1: Write the failing rule tests** in `test_topic_gate.py`:
+- [x] **Step 1: Write the failing rule tests** in `test_topic_gate.py`:
   - Leaving out a topic with 3 questions is `topic_has_questions`. Its path is its stored titles, also for a subtopic. `detail` is "it has 3 questions — keep it with id 12, or remove its questions first" ("1 question" for one).
   - Sending that topic with subtopics is `topic_has_questions` with its path in the submitted tree. `detail` is "it has 3 questions, and a topic with subtopics can't hold any — keep it without subtopics, or remove its questions first".
   - Renaming it, moving it under another topic, or making it a big topic passes. Leaving out a topic without questions passes, and so does leaving out a big topic while keeping its subtopic that has questions.
   - It is reported with the tree's other structural faults, but `empty_tree` and `too_large` still come alone.
   - `score` and `nearest` describe the best eligible passage for `sources_outdated` and `below_relevance_cutoff`, and are null without one.
-- [ ] **Step 2: Write the failing handler and store tests:**
+- [x] **Step 2: Write the failing handler and store tests:**
   - A tree with `topic_has_questions` never reaches the search.
   - A topic that matches nothing is `index_incomplete` when the index lacks an indexed file, keeping its `score` and `nearest`, and `below_relevance_cutoff` otherwise. A topic that only outdated passages match stays `sources_outdated`. `indexed` isn't called when no topic is below the cutoff.
   - During the search, another submission that only rewords a title, only rewords a summary, only reorders topics, or only moves a subtopic makes this one raise `MapChanged`, and the other's map stays.
   - Questions stored during the search, under a topic this tree deletes or splits, raise `MapChanged`; the map and the questions stay. Questions stored under a topic it keeps don't.
-- [ ] **Step 3: Run** them. Expected: failures.
-- [ ] **Step 4: Implement.** The handler reads the map once at the start, for the ids, the questions and `expected`. `replace` reads it again after `BEGIN IMMEDIATE`, compares shapes, and raises `MapChanged` when a topic that has questions now would go or get subtopics. After `plan`, if any rejection is `below_relevance_cutoff`, read the materials again, ask `index_incomplete` once with them, and change those rejections' reason and detail. `plan` keeps the list read before the search, but with that older list a file indexed meanwhile would look missing. The detail is ("the index is missing some of this course's files, so this topic's passages may not be in it yet — connect any unplugged source, run \`groundly index\` and let it finish, then submit again"). Adjust the tests that pass ids as `expected`.
-- [ ] **Step 5: Run** `uv run --locked pytest tests/server tests/integration/test_topic_map.py tests/architecture -q`. Expected: pass.
-- [ ] **Step 6: Commit** `feat(grounding): refuse a map that would lose questions`.
+- [x] **Step 3: Run** them. Expected: failures.
+- [x] **Step 4: Implement.** The handler reads the map once at the start, for the ids, the questions and `expected`. `replace` reads it again after `BEGIN IMMEDIATE`, compares shapes, and raises `MapChanged` when a topic that has questions now would go or get subtopics. After `plan`, if any rejection is `below_relevance_cutoff`, read the materials again, ask `index_incomplete` once with them, and change those rejections' reason and detail. `plan` keeps the list read before the search, but with that older list a file indexed meanwhile would look missing. The detail is ("the index is missing some of this course's files, so this topic's passages may not be in it yet — connect any unplugged source, run \`groundly index\` and let it finish, then submit again"). Adjust the tests that pass ids as `expected`.
+- [x] **Step 5: Run** `uv run --locked pytest tests/server tests/integration/test_topic_map.py tests/architecture -q`. Expected: pass.
+- [x] **Step 6: Commit** `feat(grounding): refuse a map that would lose questions`.
 
 ### Task 9: Reading a topic, and the agent's tools
 

@@ -18,6 +18,7 @@ from groundly_server.modules.grounding.domain import (
     Checked,
     Confirmation,
     Fault,
+    MapShape,
     PlannedTopic,
     Topic,
     Unconfirmed,
@@ -65,18 +66,14 @@ class MapStore(Protocol):
     """A subject's topic map and the evidence behind it. A subject that never stored one has an
     empty map."""
 
-    async def topic_ids(self, subject: str) -> frozenset[int]: ...
-
     async def read(self, subject: str) -> list[Topic]:
         """The big topics in course order, each with its subtopics."""
         ...
 
-    async def replace(
-        self, subject: str, topics: list[PlannedTopic], expected: frozenset[int]
-    ) -> None:
-        """Store the whole map or nothing. Raises MapChanged unless the stored topic ids are
-        `expected`, and MaterialChanged when a passage's file is no longer the one it was taken
-        from."""
+    async def replace(self, subject: str, topics: list[PlannedTopic], expected: MapShape) -> None:
+        """Store the whole map or nothing. Raises MapChanged unless the stored map has the shape
+        `expected` and every topic that has questions is kept as a leaf, and MaterialChanged when
+        a passage's file is no longer the one it was taken from."""
         ...
 
     async def unconfirmed(self, subject: str) -> list[Unconfirmed]: ...
