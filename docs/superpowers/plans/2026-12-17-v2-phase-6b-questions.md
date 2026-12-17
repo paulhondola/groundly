@@ -199,7 +199,7 @@ def settle(checked: Sequence[Checked], stems: Set[str], stored: int, files: File
   - `test_the_first_fault_is_reported`: for each neighbouring pair from `unknown_kind` to `bank_full` in the spec's table, a question with both faults reports the earlier one. So does one with `code_questions_unsupported` and `invalid_text`.
   - `question_query` joins the stem, the code and the correct options with newlines, or the reference answer for `open`, and contains no wrong option.
   - `settle`: of two questions with one stem, the second is `duplicate_question` when the first is accepted, and is accepted itself when the first has a fault. With 199 stored, the first is accepted and the next is `bank_full`. A passage whose file changed, is gone or is unknown gives `sources_outdated`. `found=False` gives `not_answerable_from_sources`. When several apply the order is: duplicate, bank full, `fault`, outdated, not found.
-- [ ] **Step 2: Run** `uv run --locked pytest tests/server/test_question_gate.py -q`. Expected: missing module.
+- [x] **Step 2: Run** `uv run --locked pytest tests/server/test_question_gate.py -q`. Expected: missing module.
 - [x] **Step 3: Implement.** `structural_fault` follows the spec's table from `code_questions_unsupported` to `bank_full`. `settle` walks the questions in call order, adding each accepted stem to what the next ones are compared with. The module's docstring says the gate never shows that an answer key is right. `detail` is one plain sentence that says what to do. Use these:
 
 | Reason | `detail` |
