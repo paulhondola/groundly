@@ -126,7 +126,7 @@ class Topic:
 class Unconfirmed:
     """A stored passage whose file has a revision it has not been looked for in."""
 
-    evidence_id: int
+    handle: str
     source: str
     relative_path: str
     sha256: str  # the file's present revision
@@ -138,7 +138,7 @@ class Unconfirmed:
 class Confirmation:
     """The passage's exact text was found in revision `sha256`, on `page`."""
 
-    evidence_id: int
+    handle: str
     sha256: str
     page: int | None
 

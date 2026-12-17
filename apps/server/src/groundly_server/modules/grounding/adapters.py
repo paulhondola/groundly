@@ -88,7 +88,7 @@ class SqlMapStore:
         engine = self._database.engine(subject)
         query = (
             select(
-                _evidence.id,
+                _evidence.handle,
                 _evidence.source,
                 _evidence.relative_path,
                 _materials.sha256,
@@ -123,10 +123,10 @@ class SqlMapStore:
         def work(check) -> None:
             with engine.begin() as conn:
                 for c in confirmations:
-                    # A map stored since `unconfirmed` may have dropped the snapshot and given
-                    # its row id to a newer one, taken from this very revision.
+                    # By handle, never row id: a map stored since `unconfirmed` may have dropped
+                    # the snapshot and given its row id to another one.
                     snapshot = select(_evidence.id, literal(c.sha256), literal(c.page)).where(
-                        _evidence.id == c.evidence_id, _evidence.sha256 != c.sha256
+                        _evidence.handle == c.handle
                     )
                     conn.execute(
                         insert(evidence_confirmations_table)

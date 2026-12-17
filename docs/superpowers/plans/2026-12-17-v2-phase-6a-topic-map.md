@@ -346,18 +346,18 @@ class MapStore(Protocol):
 - Consumes: `MapStore.unconfirmed`, `MapStore.confirm`, `Confirmation`, `HttpRag.page(RagPageRequest)`.
 - Produces: in indexing's ports `class EvidenceRevalidator(Protocol): async def revalidate(self, subject: str) -> None`; in grounding's application `Revalidator(store: MapStore, pages: PassagePages)` with that method; `SourceIndexer(catalog, rag, evidence)` with a third, required argument.
 
-- [ ] **Step 1: Write the failing unit tests** in `tests/server/test_revalidation.py`:
+- [x] **Step 1: Write the failing unit tests** in `tests/server/test_revalidation.py`:
   - One page read per changed file, whatever the number of passages. None when nothing is unconfirmed.
   - Only identical text confirms: a trailing space or other letter case does not.
   - With several matches, the one on the original page wins, then the first.
   - A reply at another revision than the file's confirms nothing.
   - A failure on one file (`RagFailed`) is logged by exception type without the file's name, and the next file is still checked.
-- [ ] **Step 2: Write the failing run tests.** In `tests/server/test_handlers.py`: `revalidate` is called once after the outcomes are saved, not after a cancelled run, and an exception from it leaves the run's result unchanged and is logged by type.
-- [ ] **Step 3: Write the failing life-cycle test** in `tests/integration/test_topic_map.py`, `test_evidence_follows_its_file`, through real index jobs on a copy of `tests/fixtures/corpus/Lectures/01-processes.pdf` and a Markdown file: map both. Insert a blank first page into the PDF with `pypdfium2` and re-index: the passage is `current`, with its page one higher, and its URI resolves. Edit the Markdown passage and re-index: `changed`, text as saved, `source_changed` true. Delete that file and re-index: `removed`. Restore the original bytes and re-index: `current`. Make revalidation fail once by patching `HttpRag.page`, and assert the job is `succeeded` and the next ordinary run repairs the state.
-- [ ] **Step 4: Run** them. Expected: failures.
-- [ ] **Step 5: Implement.** Call `revalidate` at the end of `SourceIndexer.run`, after cache pruning and under the same "not cancelled" condition. `CancelledError` is never swallowed. Wire `Revalidator` app-scoped. Pass a no-op stand-in where tests build `SourceIndexer` directly.
-- [ ] **Step 6: Run** `uv run --locked pytest tests/server tests/integration -q`. Expected: pass.
-- [ ] **Step 7: Commit** `feat(indexing): keep evidence current when its text survives an edit`.
+- [x] **Step 2: Write the failing run tests.** In `tests/server/test_handlers.py`: `revalidate` is called once after the outcomes are saved, not after a cancelled run, and an exception from it leaves the run's result unchanged and is logged by type.
+- [x] **Step 3: Write the failing life-cycle test** in `tests/integration/test_topic_map.py`, `test_evidence_follows_its_file`, through real index jobs on a copy of `tests/fixtures/corpus/Lectures/01-processes.pdf` and a Markdown file: map both. Insert a blank first page into the PDF with `pypdfium2` and re-index: the passage is `current`, with its page one higher, and its URI resolves. Edit the Markdown passage and re-index: `changed`, text as saved, `source_changed` true. Delete that file and re-index: `removed`. Restore the original bytes and re-index: `current`. Make revalidation fail once by patching `HttpRag.page`, and assert the job is `succeeded` and the next ordinary run repairs the state.
+- [x] **Step 4: Run** them. Expected: failures.
+- [x] **Step 5: Implement.** Call `revalidate` at the end of `SourceIndexer.run`, after cache pruning and under the same "not cancelled" condition. `CancelledError` is never swallowed. Wire `Revalidator` app-scoped. Pass a no-op stand-in where tests build `SourceIndexer` directly.
+- [x] **Step 6: Run** `uv run --locked pytest tests/server tests/integration -q`. Expected: pass.
+- [x] **Step 7: Commit** `feat(indexing): keep evidence current when its text survives an edit`.
 
 ### Task 10: The map on the page
 

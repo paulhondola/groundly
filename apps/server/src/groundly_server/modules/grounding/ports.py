@@ -3,7 +3,12 @@
 from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 
-from groundly_contracts.rag import RagBatchSearchRequest, RagBatchSearchResponse
+from groundly_contracts.rag import (
+    RagBatchSearchRequest,
+    RagBatchSearchResponse,
+    RagPageRequest,
+    RagPageResponse,
+)
 
 from groundly_server.modules.grounding.domain import (
     Confirmation,
@@ -24,6 +29,12 @@ class CourseFiles(Protocol):
 
 class PassageSearch(Protocol):
     async def search_batch(self, request: RagBatchSearchRequest) -> RagBatchSearchResponse: ...
+
+
+class PassagePages(Protocol):
+    async def page(self, request: RagPageRequest) -> RagPageResponse:
+        """A file's indexed passages in order; all of them when the request names no page."""
+        ...
 
 
 class Admissions(Protocol):

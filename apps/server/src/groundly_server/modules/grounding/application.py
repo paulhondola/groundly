@@ -1,5 +1,6 @@
-"""Put a topic map through the gate, and read the stored one."""
+"""Put a topic map through the gate, read the stored one, and keep its evidence current."""
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -12,17 +13,20 @@ from groundly_contracts.api import (
     TreeRejection,
     TreeResult,
 )
-from groundly_contracts.rag import RagBatchSearchRequest
+from groundly_contracts.rag import RagBatchSearchRequest, RagPageRequest
 from mediary.cqrs import Command, Query, command, query
 
+from groundly_server.infra.workers import RagFailed
 from groundly_server.modules.grounding.domain import (
     POOL,
     REPRESENTATION,
+    Confirmation,
     FileState,
     Passage,
     Rejection,
     Topic,
     TopicDraft,
+    Unconfirmed,
     clean,
     plan,
     queries,
@@ -32,10 +36,13 @@ from groundly_server.modules.grounding.ports import (
     Admissions,
     CourseFiles,
     MapStore,
+    PassagePages,
     PassageSearch,
 )
 from groundly_server.modules.retrieval import citation_uri
 from groundly_server.modules.subjects import SubjectName, SubjectNotFound
+
+log = logging.getLogger(__name__)
 
 
 def _known(files: CourseFiles, raw: str) -> str:
@@ -201,3 +208,39 @@ class GetTopicsHandler:
 
     async def handle(self, q: GetTopics) -> list[TopicSummary]:
         return [_summary(t) for t in await self._maps.read(_known(self._files, q.subject))]
+
+
+class Revalidator:
+    """Confirms stored passages whose exact text survives in their file's new revision."""
+
+    def __init__(self, store: MapStore, pages: PassagePages) -> None:
+        self._store = store
+        self._pages = pages
+
+    async def revalidate(self, subject: str) -> None:
+        by_file: dict[tuple[str, str], list[Unconfirmed]] = {}
+        for waiting in await self._store.unconfirmed(subject):
+            by_file.setdefault((waiting.source, waiting.relative_path), []).append(waiting)
+        for (source, relative_path), snapshots in by_file.items():
+            try:
+                response = await self._pages.page(
+                    RagPageRequest(
+                        subject=subject,
+                        representation=REPRESENTATION,
+                        source=source,
+                        relative_path=relative_path,
+                    )
+                )
+            except RagFailed as exc:
+                # The type only: the message can name the file.
+                log.warning("could not recheck evidence in %s: %s", subject, type(exc).__name__)
+                continue
+            confirmations = []
+            for s in snapshots:
+                pages = [
+                    c.page for c in response.chunks if (c.sha256, c.text) == (s.sha256, s.text)
+                ]
+                if pages:
+                    page = s.page if s.page in pages else pages[0]
+                    confirmations.append(Confirmation(s.handle, s.sha256, page))
+            await self._store.confirm(subject, confirmations)

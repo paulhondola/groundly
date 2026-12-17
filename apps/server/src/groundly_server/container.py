@@ -15,12 +15,14 @@ from groundly_server.modules.grounding.adapters import SqlMapStore
 from groundly_server.modules.grounding.application import (
     GetTopicsHandler,
     GetTreeHandler,
+    Revalidator,
     SubmitTreeHandler,
 )
 from groundly_server.modules.grounding.ports import (
     Admissions,
     CourseFiles,
     MapStore,
+    PassagePages,
     PassageSearch,
 )
 from groundly_server.modules.indexing.application import (
@@ -30,7 +32,11 @@ from groundly_server.modules.indexing.application import (
     RunIndexJobHandler,
     SourceIndexer,
 )
-from groundly_server.modules.indexing.ports import RagIndexer, SourceCatalog
+from groundly_server.modules.indexing.ports import (
+    EvidenceRevalidator,
+    RagIndexer,
+    SourceCatalog,
+)
 from groundly_server.modules.jobs import CancelJob, EnqueueIndex, GetJob, ListJobs, RetryJob
 from groundly_server.modules.jobs.adapters import SqlJobStore
 from groundly_server.modules.jobs.application import (
@@ -168,6 +174,7 @@ class CoreProvider(Provider):
     )
 
     # APP scope: its dependencies are file and HTTP adapters holding no live connection.
+    revalidator = provide(Revalidator, provides=EvidenceRevalidator)
     source_indexer = provide(SourceIndexer)
     index_executor = provide(DispatchingExecutor, provides=IndexExecutor)
 
@@ -185,7 +192,14 @@ class CoreProvider(Provider):
 
     @provide(
         provides=AnyOf[
-            HttpRag, RagIndexer, RagSearcher, PassageSearch, RagAdmin, ModelAdmin, CacheAdmin
+            HttpRag,
+            RagIndexer,
+            RagSearcher,
+            PassageSearch,
+            PassagePages,
+            RagAdmin,
+            ModelAdmin,
+            CacheAdmin,
         ]
     )
     def rag(self) -> HttpRag:

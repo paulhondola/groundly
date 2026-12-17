@@ -1,15 +1,18 @@
 """A map submitted against a real index, through the mediator and the MCP tools, read back."""
 
+import io
 import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import pypdfium2
 import pytest
 from fastmcp import Client
 from fastmcp.client.transports import FastMCPTransport
 from fastmcp.exceptions import ToolError
 from groundly_mcp import build_relay
-from groundly_server.infra.workers import IndexNotBuilt, RagUnavailable
+from groundly_server.infra.rag import HttpRag
+from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable
 from groundly_server.modules.grounding import (
     MapChanged,
     MaterialChanged,
@@ -73,6 +76,80 @@ async def test_a_submitted_map_is_read_back_with_passages_that_resolve(core, tmp
     page = await client.get("/api/page", params={"uri": source["uri"]})
     assert page.status_code == 200, page.text
     assert source["text"] in [chunk["text"] for chunk in page.json()["chunks"]]
+
+
+def _insert_blank_first_page(path: Path) -> None:
+    out = io.BytesIO()
+    pdf = pypdfium2.PdfDocument(path.read_bytes())
+    pdf.new_page(*pdf[0].get_size(), index=0)
+    pdf.save(out)
+    pdf.close()
+    path.write_bytes(out.getvalue())
+
+
+async def test_evidence_follows_its_file(core, tmp_path, monkeypatch):
+    app, client = core
+    folder = tmp_path / "corpus"
+    folder.mkdir()
+    pdf, notes = folder / PDF.name, folder / "notes.md"
+    shutil.copy(PDF, pdf)
+    words = "zebrafish quorum ledger harmonica lantern"
+    notes.write_text(f"# Notes\n\n{words}\n")
+    await indexed(client, "demo", path=str(folder))
+    found = await client.get("/api/subjects/demo/search", params={"q": "circular wait deadlock"})
+    passage = found.json()["hits"][0]["text"].split()
+    result = await _submit(
+        app,
+        "demo",
+        TopicDraft(" ".join(passage[:3]), " ".join(passage[:12])),
+        TopicDraft("zebrafish quorum ledger", words),
+    )
+    assert result.accepted, result.rejections
+
+    async def reindexed():
+        job = await indexed(client, "demo")
+        assert job["state"] == "succeeded", job
+        return (await client.get("/api/subjects/demo/tree")).json()["topics"]
+
+    before = (await client.get("/api/subjects/demo/tree")).json()["topics"]
+    pdf_sources, (saved,) = (node["sources"] for node in before)
+    assert {s["relative_path"] for s in pdf_sources} == {pdf.name}
+    assert (saved["relative_path"], saved["state"]) == (notes.name, "current")
+
+    async def unreadable(self, request):
+        raise RagFailed("the RAG service did not answer")
+
+    _insert_blank_first_page(pdf)
+    with monkeypatch.context() as patch:
+        patch.setattr(HttpRag, "page", unreadable)
+        slides, _ = await reindexed()
+    assert {s["state"] for s in slides["sources"]} == {"changed"}
+
+    slides, _ = await reindexed()  # nothing changed on disk: the missed check is made up
+    assert not slides["source_changed"]
+    for old, new in zip(pdf_sources, slides["sources"], strict=True):
+        assert (new["state"], new["page"], new["text"]) == ("current", old["page"] + 1, old["text"])
+        assert new["uri"].endswith(f"#page={old['page'] + 1}")
+        page = await client.get("/api/page", params={"uri": new["uri"]})
+        assert new["text"] in [chunk["text"] for chunk in page.json()["chunks"]]
+
+    original = notes.read_bytes()
+    notes.write_text(notes.read_text().replace("harmonica", "accordion"))
+    _, note = await reindexed()
+    (source,) = note["sources"]
+    assert (source["state"], source["text"], note["source_changed"]) == (
+        "changed",
+        saved["text"],
+        True,
+    )
+
+    notes.unlink()
+    _, note = await reindexed()
+    assert [(s["state"], s["text"]) for s in note["sources"]] == [("removed", saved["text"])]
+
+    notes.write_bytes(original)
+    _, note = await reindexed()
+    assert [s["state"] for s in note["sources"]] == ["current"]
 
 
 def test_a_map_refused_at_commit_is_a_conflict():

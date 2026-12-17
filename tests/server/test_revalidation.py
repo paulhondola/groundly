@@ -1,0 +1,93 @@
+"""Stored passages are looked for again in the revision their file has now."""
+
+import logging
+
+import pytest
+from groundly_contracts.rag import RagChunk, RagPageRequest, RagPageResponse
+from groundly_server.infra.workers import RagFailed
+from groundly_server.modules.grounding.application import Revalidator
+from groundly_server.modules.grounding.domain import Confirmation, Unconfirmed
+
+NOW = "b" * 64
+
+
+def _pending(handle, path="a.pdf", text="circular wait", page=2):
+    return Unconfirmed(handle, "course", path, NOW, page, text)
+
+
+def _chunk(text="circular wait", page=2, sha=NOW):
+    return RagChunk(page=page, heading_path=None, text=text, sha256=sha, handle="a1" * 8)
+
+
+class Store:
+    def __init__(self, *pending):
+        self.pending = list(pending)
+        self.confirmed = []
+
+    async def unconfirmed(self, subject):
+        return self.pending
+
+    async def confirm(self, subject, confirmations):
+        self.confirmed += confirmations
+
+
+class Pages:
+    def __init__(self, **files):
+        self.files = files  # by the path's stem: its chunks, or the failure to read it
+        self.requests = []
+
+    async def page(self, request):
+        self.requests.append(request)
+        chunks = self.files[request.relative_path.removesuffix(".pdf")]
+        if isinstance(chunks, Exception):
+            raise chunks
+        return RagPageResponse(chunks=chunks)
+
+
+async def _revalidate(store, pages):
+    await Revalidator(store, pages).revalidate("os")
+    return store.confirmed
+
+
+async def test_each_changed_file_is_read_once_and_whole():
+    store = Store(_pending("h1"), _pending("h2", text="fork"), _pending("h3", "b.pdf"))
+    pages = Pages(a=[_chunk(), _chunk("fork", 3)], b=[_chunk(page=1)])
+    assert await _revalidate(store, pages) == [
+        Confirmation("h1", NOW, 2),
+        Confirmation("h2", NOW, 3),
+        Confirmation("h3", NOW, 1),
+    ]
+    assert pages.requests == [
+        RagPageRequest(subject="os", source="course", relative_path=path)
+        for path in ("a.pdf", "b.pdf")
+    ]
+
+
+async def test_nothing_unconfirmed_reads_nothing():
+    pages = Pages()
+    assert await _revalidate(Store(), pages) == []
+    assert pages.requests == []
+
+
+@pytest.mark.parametrize("text", ["circular wait ", "Circular wait", "circular"])
+async def test_only_identical_text_confirms(text):
+    assert await _revalidate(Store(_pending("h1")), Pages(a=[_chunk(text)])) == []
+
+
+@pytest.mark.parametrize("pages, expected", [((1, 2, 3), 2), ((3, 4), 3)])
+async def test_the_original_page_wins_then_the_first_match(pages, expected):
+    found = await _revalidate(Store(_pending("h1")), Pages(a=[_chunk(page=p) for p in pages]))
+    assert [c.page for c in found] == [expected]
+
+
+@pytest.mark.parametrize("chunks", [[_chunk(sha="c" * 64)], []])
+async def test_a_reply_at_another_revision_confirms_nothing(chunks):
+    assert await _revalidate(Store(_pending("h1")), Pages(a=chunks)) == []
+
+
+async def test_a_file_that_cannot_be_read_is_logged_by_type_and_the_next_is_checked(caplog):
+    store = Store(_pending("h1", "secret.pdf"), _pending("h2", "b.pdf"))
+    pages = Pages(secret=RagFailed("could not read course/secret.pdf"), b=[_chunk()])
+    with caplog.at_level(logging.WARNING):
+        assert await _revalidate(store, pages) == [Confirmation("h2", NOW, 2)]
+    assert "RagFailed" in caplog.text and "secret" not in caplog.text

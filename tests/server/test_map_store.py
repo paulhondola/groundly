@@ -216,8 +216,8 @@ async def test_evidence_never_changes(database, store):
     assert topic.sources[0].state == "changed" and topic.source_changed
 
     (pending,) = await store.unconfirmed("os")
-    assert pending == Unconfirmed(before[0][0], "course", "a.pdf", "s2", 1, "text of h1")
-    await store.confirm("os", [Confirmation(pending.evidence_id, "s2", 2)])
+    assert pending == Unconfirmed("h1", "course", "a.pdf", "s2", 1, "text of h1")
+    await store.confirm("os", [Confirmation(pending.handle, "s2", 2)])
     assert _rows(database, "evidence") == before
     (topic,) = await store.read("os")
     assert (topic.sources[0].state, topic.sources[0].page) == ("current", 2)
@@ -226,7 +226,7 @@ async def test_evidence_never_changes(database, store):
     _change(database, "a.pdf", sha256="s3")
     (topic,) = await store.read("os")
     assert (topic.sources[0].state, topic.sources[0].page) == ("changed", 1)
-    await store.confirm("os", [Confirmation(pending.evidence_id, "s3", 3)])
+    await store.confirm("os", [Confirmation(pending.handle, "s3", 3)])
     (topic,) = await store.read("os")
     assert (topic.sources[0].state, topic.sources[0].page) == ("current", 3)
 
@@ -238,16 +238,18 @@ async def test_evidence_never_changes(database, store):
     assert topic.sources[0].state == "removed"
 
 
-async def test_a_confirmation_of_a_dropped_snapshot_is_skipped(database, store):
-    await store.replace("os", [_topic("One", _passage("h1"))], frozenset())
+async def test_a_confirmation_never_lands_on_the_snapshot_that_took_a_row_id(database, store):
+    kept = _passage("h0", "b.pdf")
+    await store.replace("os", [_topic("One", kept, _passage("h1"))], frozenset())
+    dropped = max(row[0] for row in _rows(database, "evidence"))
     _change(database, "a.pdf", sha256="s2")
     (pending,) = await store.unconfirmed("os")
-    # replaced meanwhile: the old snapshot goes, and a later one may take its row id
-    await store.replace("os", [_topic("Two", _passage("h2", "b.pdf"))], await _ids(store))
-    await store.confirm("os", [Confirmation(pending.evidence_id + 100, "s2", 2)])
-    await store.replace("os", [_topic("Three", _passage("h3", sha="s2"))], await _ids(store))
-    (new,) = _rows(database, "evidence")
-    await store.confirm("os", [Confirmation(new[0], "s2", 9)])
+    # replaced twice meanwhile: the snapshot goes, and a newer one takes its row id
+    await store.replace("os", [_topic("Two", kept)], await _ids(store))
+    newer = _passage("h2", "b.pdf")
+    await store.replace("os", [_topic("Three", kept, newer)], await _ids(store))
+    assert max((row[0], row[1]) for row in _rows(database, "evidence")) == (dropped, "h2")
+    await store.confirm("os", [Confirmation(pending.handle, "s2", 9)])
     assert _rows(database, "evidence_confirmations") == []
 
 
@@ -261,8 +263,7 @@ async def test_only_stale_indexed_evidence_is_unconfirmed(database, store):
     _change(database, "failed.pdf", sha256="s2", status="failed")
     _change(database, "confirmed.pdf", sha256="s2")
     _change(database, "stale.pdf", sha256="s2")
-    ids = {row[1]: row[0] for row in _rows(database, "evidence")}  # by handle
-    await store.confirm("os", [Confirmation(ids["confirmed.pdf"], "s2", 1)])
+    await store.confirm("os", [Confirmation("confirmed.pdf", "s2", 1)])
     assert [u.relative_path for u in await store.unconfirmed("os")] == ["stale.pdf"]
     _change(database, "confirmed.pdf", sha256="s3")  # past the confirmed revision
     assert [(u.relative_path, u.sha256) for u in await store.unconfirmed("os")] == [
