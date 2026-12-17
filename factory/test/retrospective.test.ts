@@ -19,7 +19,10 @@ test("the merged phase can retire without losing its retrospective or affecting 
   git(primary, "config", "user.email", "test@example.invalid");
   git(primary, "config", "user.name", "Factory test");
   git(primary, "config", "commit.gpgsign", "false");
-  git(primary, "commit", "--allow-empty", "-m", "Base");
+  mkdirSync(join(primary, "factory", "retros"), { recursive: true });
+  writeFileSync(join(primary, "factory", "retros", "older.md"), "# Older report\n");
+  git(primary, "add", "factory");
+  git(primary, "commit", "-m", "Base");
   git(dir, "init", "--bare", "origin");
   git(primary, "remote", "add", "origin", join(dir, "origin"));
   git(primary, "push", "origin", "main");
@@ -46,6 +49,7 @@ test("the merged phase can retire without losing its retrospective or affecting 
   assert.equal(resolveRetrospective(a.root).kind, "live");
   assert.throws(() => removePhaseWorkspace(primary, "6a"), /Archive/);
   git(a.root, "switch", "-c", "retrospective-6a", "origin/main");
+  assert.throws(() => archiveRetrospective(a.root, "factory/retros/older.md"), /new report/);
   const report = "factory/retros/6a.md";
   mkdirSync(dirname(join(a.root, report)), { recursive: true });
   writeFileSync(join(a.root, report), "# Report\n");
@@ -59,6 +63,7 @@ test("the merged phase can retire without losing its retrospective or affecting 
   removePhaseWorkspace(primary, "6a");
   assert.equal(existsSync(a.root), false);
   assert.equal(existsSync(b.root), true);
+  assert.throws(() => ensureWorkspace(primary, "6a", join(dir, "worktrees")), /is complete/);
   assert.deepEqual(resolveRetrospective(primary, url), { kind: "archive", archive: archived });
   assert.equal(git(primary, "show", `${archived.report.commit}:${report}`), "# Report");
 });

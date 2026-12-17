@@ -183,10 +183,10 @@ export function validateWorkspacePlan(root: string, path: string): void {
     const base = git(other, "merge-base", "origin/main", "HEAD");
     return Boolean(git(other, "diff", "--diff-filter=A", "--name-only", base, "HEAD", "--", path));
   });
-  if (!existsSync(join(root, path)) && owners.length) {
+  if (owners.length) {
     throw new Error(`Open this plan in its phase workspace: ${owners.join(", ")}`);
   }
-  requireCondition(!local || !owners.length, `The plan also exists in another phase workspace: ${owners.join(", ")}`);
+  readCommittedPlan(root, path);
 }
 
 export function recordSession(root: string, run: Run, host: string, session: string): void {
@@ -316,6 +316,7 @@ export const openBlockers = (review: Review) =>
   review.findings.filter((finding) => finding.severity === "blocker" && !finding.waived);
 
 function nextAfterTasks(run: Run, pr: PullRequest | null, revision: string): Next {
+  if (!pr && run.pr) return { step: "ask", reason: `The delivery's PR could not be found: ${run.pr.url}` };
   if (pr && pr.state !== "OPEN") return { step: "ask", reason: `PR ${pr.url} was ${pr.state.toLowerCase()} during the run` };
   if (pr && pr.baseRefName !== "main") return { step: "ask", reason: `PR ${pr.url} doesn't target main` };
   if (pr?.headRefOid !== revision) return { step: "publish" };

@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { existsSync, mkdirSync, realpathSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, readFileSync, readdirSync, writeFileSync, renameSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { branch, git, requireCondition } from "./git.ts";
 
@@ -7,6 +7,7 @@ export type PhaseWorkspace = { phase: string; branch: string; root: string; gitD
 export const gitDir = (root: string) => git(root, "rev-parse", "--absolute-git-dir");
 export const commonGitDir = (root: string) => git(root, "rev-parse", "--path-format=absolute", "--git-common-dir");
 export const stateDirectory = (root: string) => join(gitDir(root), "groundly-delivery");
+export const archiveDirectory = (root: string) => join(commonGitDir(root), "groundly-delivery", "archive");
 const metadata = (root: string) => join(stateDirectory(root), "phase.json");
 
 export function workspaceRoots(root: string): string[] {
@@ -59,16 +60,32 @@ function changeInventory<T>(root: string, operation: () => T): T {
   }
 }
 
+function refuseArchivedPhase(root: string, phase: string): void {
+  const directory = archiveDirectory(root);
+  if (!existsSync(directory)) return;
+  for (const entry of readdirSync(directory).filter((name) => name.endsWith(".json"))) {
+    const archived = JSON.parse(readFileSync(join(directory, entry), "utf8"));
+    if (archived.phase === phase || [`v2-phase-${phase}`, `codex/v2-phase-${phase}`].includes(archived.run.branch)) {
+      throw new Error(`Phase ${phase} is complete. Resolve its retrospective using ${archived.pr.url}`);
+    }
+  }
+}
+
 export function ensureWorkspace(root: string, phase: string, workspaceHome: string): PhaseWorkspace {
   requireCondition(isAbsolute(workspaceHome), "Use an absolute workspace home");
-  const existing = findWorkspace(root, phase);
-  if (existing) return existing;
-  const target = join(workspaceHome, phase, "groundly");
-  const name = `codex/v2-phase-${phase}`;
-  git(root, "fetch", "origin", "main");
+  validate(phase);
+  const reuse = () => {
+    refuseArchivedPhase(root, phase);
+    const existing = findWorkspace(root, phase);
+    if (!existing || existing.gitDir === commonGitDir(root)) return existing;
+    return phaseWorkspace(existing.root) ?? register(existing);
+  };
   return changeInventory(root, () => {
-    const winner = findWorkspace(root, phase);
-    if (winner) return winner;
+    const existing = reuse();
+    if (existing) return existing;
+    const target = join(workspaceHome, phase, "groundly");
+    const name = `codex/v2-phase-${phase}`;
+    git(root, "fetch", "origin", "main");
     mkdirSync(dirname(target), { recursive: true });
     requireCondition(!existsSync(target), `Workspace destination exists: ${target}`);
     const branches = git(root, "for-each-ref", "--format=%(refname:short)", `refs/heads/${name}`, `refs/heads/v2-phase-${phase}`).split("\n");
@@ -87,6 +104,7 @@ export function renameWorkspace(root: string, phase: string): PhaseWorkspace {
     requireCondition(current, "This checkout has no registered phase");
     if (current.phase === phase) return current;
     requireCondition(!existsSync(join(stateDirectory(root), "run.json")), "Delivery already started in this workspace");
+    refuseArchivedPhase(root, phase);
     requireCondition(!findWorkspace(root, phase), `Phase ${phase} already has a workspace`);
     return register({ ...current, phase });
   });

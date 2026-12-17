@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { acquireClaim, releaseClaim } from "./claim.ts";
-import { gh, git, head, isClean, requireCondition } from "./git.ts";
+import { branch, gh, git, head, isClean, requireCondition } from "./git.ts";
 import { findPr, type PullRequest } from "./github.ts";
 import { load, type Run } from "./run.ts";
-import { commonGitDir, findWorkspace, stateDirectory, workspaceRoots } from "./workspace.ts";
+import { archiveDirectory, commonGitDir, findWorkspace, phaseWorkspace, stateDirectory, workspaceRoots } from "./workspace.ts";
 
 export interface Archive {
   repository: string;
@@ -20,7 +20,6 @@ export type RetroSource =
   | { kind: "archive"; archive: Archive }
   | { kind: "pr"; pr: PullRequest };
 
-const archiveDirectory = (root: string) => join(commonGitDir(root), "groundly-delivery", "archive");
 const historyPath = (root: string, run: Run) => join(stateDirectory(root), `${basename(run.plan, ".md")}.jsonl`);
 const pathMatches = (run: Run, selector: string) =>
   run.plan === selector || basename(run.plan) === selector || basename(run.plan, ".md") === selector;
@@ -84,10 +83,11 @@ export function archiveRetrospective(root: string, reportPath: string): Archive 
   requireCondition(source.kind === "live", "Open the original phase worktree to archive its delivery");
   git(root, "cat-file", "-e", `HEAD:${reportPath}`);
   const { run, pr } = source;
-  const phasePath = join(stateDirectory(root), "phase.json");
+  const reportBranch = branch(root);
+  requireCondition(reportBranch && reportBranch !== "main" && reportBranch !== run.branch, "Commit the retrospective on a separate branch from main");
   const archive: Archive = {
     repository: prIdentity(pr),
-    phase: existsSync(phasePath) ? JSON.parse(readFileSync(phasePath, "utf8")).phase : null,
+    phase: phaseWorkspace(root)?.phase ?? null,
     pr: { url: pr.url, number: pr.number },
     run,
     history: readFileSync(source.historyPath, "utf8"),
@@ -99,9 +99,12 @@ export function archiveRetrospective(root: string, reportPath: string): Archive 
   const contents = JSON.stringify(archive, null, 2) + "\n";
   if (existsSync(path)) {
     const saved: Archive = JSON.parse(readFileSync(path, "utf8"));
-    requireCondition(saved.run.start === run.start && saved.report.path === reportPath, "A different retrospective already uses this archive key");
+    requireCondition(saved.run.start === run.start && saved.report.path === reportPath && saved.report.commit === archive.report.commit, "A different retrospective already uses this archive key");
     return saved;
   }
+  const base = git(root, "merge-base", "origin/main", "HEAD");
+  requireCondition(git(root, "diff", "--diff-filter=A", "--name-only", base, "HEAD", "--", reportPath) === reportPath,
+    "The retrospective must be a new report on this branch");
   const temp = `${path}.${process.pid}.tmp`;
   writeFileSync(temp, contents, { flush: true, mode: 0o600 });
   renameSync(temp, path);

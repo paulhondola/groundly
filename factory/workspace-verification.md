@@ -26,4 +26,5 @@ Run the following scenario once with Codex and once with the Claude Code surface
 
 ## Verification coverage
 
-The automated tests exercise the factory and Git. The Claude Code session rehearsal is pending Paul's usage limit reset. Host-level checks must still verify that the host invokes project skills and places actual agents in the selected workspace.
+- **Codex CLI 0.178.0:** two simultaneous read-only `codex exec --sandbox read-only --json -C <workspace>` sessions in a disposable local clone ran Git root, branch, and factory status commands. They independently reported `smoke-a/groundly` on `codex/v2-phase-smoke-a` and `smoke-b/groundly` on `codex/v2-phase-smoke-b`. Both status requests completed in their own workspace. This checks direct opening and command placement. The complete interactive skill and agent handoff, desktop attachment, and delivery-through-retrospective rehearsal remain open.
+- **Claude Code:** the host rehearsal is pending Paul's usage limit reset. The automated test suite exercises factory behavior while this check is pending.

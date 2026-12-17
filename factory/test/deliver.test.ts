@@ -553,6 +553,14 @@ test("CI cannot record a result after the workspace writer is replaced", async (
   assert.deepEqual(recorded(root).notes, ["recorded while CI waited"]);
 });
 
+test("a missing bound PR does not trigger publication of another PR", async (t) => {
+  const { root, gh } = published(t);
+  gh.reply("run list", ciRow("completed", "success"));
+  await ci(root);
+  gh.reply("pr list", []);
+  assert.equal(nextStep(root)?.step, "ask");
+});
+
 test("ci reports a failed run", async (t) => {
   const { root, gh } = published(t);
   for (const conclusion of ["failure", "cancelled"]) {

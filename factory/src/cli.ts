@@ -43,6 +43,10 @@ async function main(args: string[]): Promise<unknown> {
     }
     throw new Error("Usage: claim acquire <activity> <session> | claim recover <owner> <activity> <session> | claim release");
   }
+  if (name === "locate" && value && args.length === 2) {
+    validateWorkspacePlan(root, value);
+    return { root };
+  }
   if (name === "status" && args.length === 1) return status(root);
   if (name === "plan" && value && args.length === 2) return draftPlan(root, value);
   if (name === "start" && value) validateWorkspacePlan(root, value);
