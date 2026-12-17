@@ -16,7 +16,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 - `domain` imports nothing from the other layers or any framework. Adapters are imported only by the composition root.
 - Hosts (HTTP routes, MCP tools, SSE) dispatch Mediary commands and queries only; they never touch repositories or adapters.
 - Inbound contracts belong to the provider, outbound ports to the consumer. Dishka stays out of domain code; inject repositories and factories, never live connections.
-- A module reaches another only through its package API; what it needs from another module is its own narrow port, implemented by the provider and wired in the composition root. Shared worker exception types live in `infra/workers.py` (pure exceptions, not adapters) and are reachable by modules and hosts.
+- A module reaches another only through its package API; what it needs from another module is its own narrow port, implemented by the provider and wired in the composition root. The one exception is grounding's storage adapter, which reads (never writes) the `materials` table so a gate's last check and its commit share a transaction. Shared worker exception types live in `infra/workers.py` (pure exceptions, not adapters) and are reachable by modules and hosts.
 - Mediary: Groundly's own tracing behavior (no automatic exception capture), failure-isolated notifications, explicit cancellation checks before a commit, no automatic replay of operations after worker failure, including queries. Never automatically retry mutations.
 
 ## Compute and storage
