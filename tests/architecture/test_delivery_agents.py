@@ -52,5 +52,5 @@ def test_the_plan_checker_is_read_only_and_runs_on_opus():
 def test_retro_is_started_by_a_person_and_reads_the_history():
     _, meta, body = (ROOT / ".claude/skills/retro/SKILL.md").read_text().split("---", 2)
     assert "disable-model-invocation: true" in meta.splitlines()
-    assert ".git/groundly-delivery/" in body
+    assert "historyPath" in body
     assert "factory/retros/" in body
