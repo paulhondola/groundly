@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdirSync, realpathSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { branch, git, requireCondition } from "./git.ts";
@@ -45,6 +46,19 @@ function register(workspace: PhaseWorkspace): PhaseWorkspace {
   return workspace;
 }
 
+// Reserve phase identities across worktrees while changing the Git inventory.
+function changeInventory<T>(root: string, operation: () => T): T {
+  const db = new DatabaseSync(join(commonGitDir(root), "groundly-workspaces.sqlite"));
+  try {
+    db.exec("PRAGMA busy_timeout = 15000; BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS inventory_lock (id INTEGER)");
+    const result = operation();
+    db.exec("COMMIT");
+    return result;
+  } finally {
+    db.close();
+  }
+}
+
 export function ensureWorkspace(root: string, phase: string, workspaceHome: string): PhaseWorkspace {
   requireCondition(isAbsolute(workspaceHome), "Use an absolute workspace home");
   const existing = findWorkspace(root, phase);
@@ -52,30 +66,28 @@ export function ensureWorkspace(root: string, phase: string, workspaceHome: stri
   const target = join(workspaceHome, phase, "groundly");
   const name = `codex/v2-phase-${phase}`;
   git(root, "fetch", "origin", "main");
-  mkdirSync(dirname(target), { recursive: true });
-  try {
+  return changeInventory(root, () => {
+    const winner = findWorkspace(root, phase);
+    if (winner) return winner;
+    mkdirSync(dirname(target), { recursive: true });
     requireCondition(!existsSync(target), `Workspace destination exists: ${target}`);
     const branches = git(root, "for-each-ref", "--format=%(refname:short)", `refs/heads/${name}`, `refs/heads/v2-phase-${phase}`).split("\n");
-    if (branches.includes(`v2-phase-${phase}`) && branches.includes(name)) {
-      throw new Error(`Two local branches match phase ${phase}`);
-    }
     const legacy = branches.includes(`v2-phase-${phase}`) ? `v2-phase-${phase}` : null;
+    requireCondition(!legacy || !branches.includes(name), `Two local branches match phase ${phase}`);
     if (legacy || branches.includes(name)) git(root, "worktree", "add", target, legacy ?? name);
     else git(root, "worktree", "add", "-b", name, target, "origin/main");
     return register({ phase, branch: branch(target), root: realpathSync(target), gitDir: gitDir(target) });
-  } catch (error) {
-    const winner = findWorkspace(root, phase);
-    if (winner) return winner;
-    throw error;
-  }
+  });
 }
 
 export function renameWorkspace(root: string, phase: string): PhaseWorkspace {
   validate(phase);
-  const current = phaseWorkspace(root);
-  requireCondition(current, "This checkout has no registered phase");
-  if (current.phase === phase) return current;
-  requireCondition(!existsSync(join(stateDirectory(root), "run.json")), "Delivery already started in this workspace");
-  requireCondition(!findWorkspace(root, phase), `Phase ${phase} already has a workspace`);
-  return register({ ...current, phase });
+  return changeInventory(root, () => {
+    const current = phaseWorkspace(root);
+    requireCondition(current, "This checkout has no registered phase");
+    if (current.phase === phase) return current;
+    requireCondition(!existsSync(join(stateDirectory(root), "run.json")), "Delivery already started in this workspace");
+    requireCondition(!findWorkspace(root, phase), `Phase ${phase} already has a workspace`);
+    return register({ ...current, phase });
+  });
 }

@@ -1,3 +1,4 @@
+import { acquireClaim, withClaim } from "../src/claim.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -534,6 +535,22 @@ test("ci waits for the run of this commit", async (t) => {
   assert.equal(waits, 2);
   assert.ok(gh.calls().some((call) => call.startsWith("run list") && call.includes(head())));
   assert.deepEqual(recorded(root).ci, { head: head(), result: "passed", runId: 5, attempt: 1 });
+});
+
+test("CI cannot record a result after the workspace writer is replaced", async (t) => {
+  const { root, gh } = published(t);
+  const old = acquireClaim(root, "deliver", "old");
+  gh.reply("run list", ciRow("in_progress"));
+  await assert.rejects(ci(root, {
+    write: (operation) => withClaim(root, old.token, operation),
+    wait: async () => {
+      withClaim(root, old.token, () => note(root, "recorded while CI waited"));
+      acquireClaim(root, "deliver", "replacement", old.owner);
+      gh.reply("run list", ciRow("completed", "success"));
+    },
+  }), /session replacement/);
+  assert.equal(recorded(root).ci, null);
+  assert.deepEqual(recorded(root).notes, ["recorded while CI waited"]);
 });
 
 test("ci reports a failed run", async (t) => {

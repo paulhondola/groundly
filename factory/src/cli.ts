@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { acquireClaim, releaseClaim, withClaim, type Activity } from "./claim.ts";
 import { git } from "./git.ts";
 import { ci, ready, review } from "./github.ts";
+import { archiveRetrospective, removePhaseWorkspace, resolveRetrospective } from "./retrospective.ts";
 import { draftPlan, fix, note, recordSession, remember, round, start, status, task, validateWorkspacePlan, type RoundKind } from "./run.ts";
 import { ensureWorkspace, renameWorkspace } from "./workspace.ts";
 
@@ -13,7 +14,16 @@ async function main(args: string[]): Promise<unknown> {
   const token = process.env.GROUNDLY_FACTORY_CLAIM ?? "";
   const write = <T>(operation: () => T) => withClaim(root, token, operation);
   const [name, value, flag, home] = args;
+  if (name === "retro") {
+    if (value === "resolve" && args.length <= 3) return resolveRetrospective(root, flag);
+    if (value === "archive" && flag && args.length === 3) return write(() => archiveRetrospective(root, flag));
+    throw new Error("Usage: retro resolve [plan-or-pr] | retro archive <report-path>");
+  }
   if (name === "workspace") {
+    if (value === "remove" && flag && args.length === 3) {
+      removePhaseWorkspace(root, flag);
+      return { removed: flag };
+    }
     if (value === "rename" && flag && args.length === 3) return write(() => renameWorkspace(root, flag));
     if (value && (args.length === 2 || (args.length === 4 && flag === "--home" && home))) {
       return ensureWorkspace(root, value, home ?? process.env.GROUNDLY_WORKSPACE_HOME ?? join(homedir(), ".codex", "worktrees"));
@@ -39,8 +49,15 @@ async function main(args: string[]): Promise<unknown> {
   try {
     if ((name === "ci" || name === "ready") && args.length === 1) {
       write(() => undefined);
-      const result = name === "ci" ? await ci(root, { write }) : await ready(root, { write });
-      write(() => remember(root, args, {}));
+      let recorded = false;
+      const saveResult = <T>(operation: () => T) => write(() => {
+        const saved = operation();
+        remember(root, args, {});
+        recorded = true;
+        return saved;
+      });
+      const result = name === "ci" ? await ci(root, { write: saveResult }) : await ready(root, { write: saveResult });
+      if (!recorded) write(() => remember(root, args, {}));
       if ("result" in result && result.result !== "passed") process.exitCode = 1;
       return result;
     }

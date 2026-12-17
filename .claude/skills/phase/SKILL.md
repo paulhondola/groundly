@@ -7,9 +7,11 @@ disable-model-invocation: true
 
 Plan this with Paul: $ARGUMENTS
 
-If that's empty, propose the next unbuilt phase from the architecture spec and confirm it with Paul. If the phase already has a spec or a plan, read it, tell Paul which step below it has reached, and continue from there.
+If the argument is empty, inspect the roadmap and confirm the next phase ID before opening a workspace. For an unnumbered idea, choose a stable lowercase slug. When resuming inside a registered phase workspace, reuse its ID.
 
-This session produces documents only. Product code starts with `/deliver`.
+Run `node factory/src/cli.ts workspace <phase-id>` from the trusted repository. It creates or reopens the phase worktree and prints its absolute root and branch. Use that root for every command and agent from this point. In Codex, attach the Git-created worktree to the chat when the tool is available. If this host cannot launch a session or scope an agent to that checkout, give Paul the exact path and `/phase <id>` (Claude Code) or `$phase <id>` (Codex) to resume from it. Verify the Git root and branch before writes. An existing phase in a legacy checkout stays there unless explicitly moved with its work preserved.
+
+Acquire `node factory/src/cli.ts claim acquire phase <session-label>` in the workspace. Keep its token local to the orchestrator and pass it in `GROUNDLY_FACTORY_CLAIM` for guarded commands. Use the actual host session ID when available, or a unique label. If claimed already, use the recovery instructions in [the factory README](../../../factory/README.md). If there is already a spec or plan, resume from its current stage. This session produces documents only. Product code starts with delivery.
 
 ## 1. Explore
 
@@ -36,7 +38,7 @@ Done when each doubt is answered, or Paul accepts it as a risk to name in the sp
 
 ## 4. Spec
 
-Create the phase branch from the current `origin/main`, in the main checkout. Write `docs/superpowers/specs/YYYY-MM-DD-v2-phase-<id>-design.md` in the shape of the previous phase's spec: intent and scope, approaches considered, the design, and acceptance criteria that can each be checked. Put any changed decision in the architecture spec, and in `.claude/rules/` where a rule follows from it, in the same commit. If the phase is too big for one PR, propose how to split it and continue with the first part.
+In the phase worktree, write `docs/superpowers/specs/YYYY-MM-DD-v2-phase-<id>-design.md` in the shape of the previous phase's spec: intent and scope, approaches considered, the design, and acceptance criteria that can each be checked. Put any changed decision in the architecture spec, and in `.claude/rules/` where a rule follows from it, in the same commit. If the phase is too big for one PR, propose the split. Give each separately delivered part its own phase ID. Keep the current checkout and drafts for the first part using the guarded `workspace rename <first-id>` command before delivery.
 
 Read it once as a builder who wasn't in this conversation, and close the gaps. Show Paul the spec and the decisions you filled in yourself. Commit it once Paul approves it, marked as approved.
 
@@ -52,8 +54,8 @@ Use the `superpowers:writing-plans` skill, with these differences because `/deli
 
 Then check the plan against the checkout. Every path, name, signature and command it mentions exists or is created by an earlier task, and every acceptance criterion in the spec has a task that proves it. Run `node factory/src/cli.ts plan <plan>` and fix what it refuses.
 
-Last, start the `plan-checker` agent with only the plan's path. You wrote the plan, so you would read it the way you meant it. Check each problem it reports against both texts. Correct the plan where it is right, and take every `spec gap` to Paul. If the corrections change what a step builds, run it once more. Done when every problem is corrected, decided by Paul or shown to be wrong.
+Last, start the `plan-checker` agent with the plan path and the expected absolute worktree root and branch. Require it to verify both before reading the plan. You wrote the plan, so you would read it the way you meant it. Check each problem it reports against both texts. Correct the plan where it is right, and take every `spec gap` to Paul. If the corrections change what a step builds, run it once more. Done when every problem is corrected, decided by Paul or shown to be wrong.
 
 ## 6. Hand over
 
-Commit the plan. Check that the branch contains the current `origin/main` and has nothing uncommitted. Give Paul the link to the plan, its task list, the rule files it declares, what you and the `plan-checker` corrected in step 5 and the remaining risks. End with the exact `/deliver <plan>` line, and ask Paul to type it in a new session. Typing it approves the plan. Pushing and starting the run are up to Paul.
+Commit the plan. Check that the branch contains the current `origin/main` and has nothing uncommitted. Give Paul the link to the plan, its task list, the rule files it declares, what you and the `plan-checker` corrected in step 5 and the remaining risks. Release the writing claim with `claim release`, using its token. End with the workspace path and the exact `/deliver <plan>` or `$deliver <plan>` line for a new session rooted there. Typing it approves the plan. Pushing and starting the run are up to Paul.
