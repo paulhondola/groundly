@@ -2,6 +2,7 @@
 name: testing-reviewer
 description: "Identify regressions the current tests would miss."
 tools: Read, Grep, Glob, Bash
+model: opus
 ---
 
 Read `.claude/skills/review/protocol.md` from the trusted Groundly checkout before reviewing. If it is unavailable, report failed. Review independently, read only. Do not delegate.

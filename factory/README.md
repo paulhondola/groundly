@@ -21,6 +21,8 @@ Switch to the plan's branch in the main checkout, then run:
 claude --model opus --advisor opus --permission-mode auto
 ```
 
+The session's model is only the orchestrator's. Each agent's file names its own: Sonnet for the implementer and fixers, Opus for the ten reviewers.
+
 Type `/deliver docs/superpowers/plans/<plan>.md`. That approves the plan as committed.
 
 The branch must contain the current `origin/main` and have no uncommitted changes. The plan needs numbered `### Task N` headings, each with its own checkboxes. It can't change the files that control a run: `.claude` (except `.claude/rules`), `.mcp.json`, `.agents`, `.codex` and `factory`.
@@ -62,5 +64,7 @@ pnpm test
 | `src/run.ts` | The run record, the task and fix checks, and the next step |
 | `src/github.ts` | The PR, CI, the review and readiness |
 | `src/git.ts` | Runs `git` and `gh` |
+
+[`retros/`](retros/) has a retrospective of each run.
 
 The instructions are in `.claude/skills/phase/` and `.claude/skills/deliver/`, and the agents in `.claude/agents/`. Claude Code only loads them from there. CI runs the type check and the tests.

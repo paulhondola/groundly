@@ -41,6 +41,8 @@ def test_review_registrations():
         _, meta, body = claude.split("---", 2)
         assert codex["name"] == role
         assert f"name: {role}" in meta.splitlines()
+        # Without a model of its own, a reviewer runs on whatever the session uses.
+        assert "model: opus" in meta.splitlines(), role
         for prompt in (codex["developer_instructions"], body):
             assert ".claude/skills/review/protocol.md" in prompt
         assert f".claude/agents/{role}.md" in codex["developer_instructions"]

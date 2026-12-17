@@ -77,7 +77,7 @@ Typing `/deliver <plan>` approves that plan as committed. It authorizes commits,
 | `implementer` (new) | One plan task | Sonnet with Opus Advisor |
 | `ci-fixer` (new) | One failing CI run, starting from its logs | Sonnet with Opus Advisor |
 | `review-fixer` (new) | The confirmed blockers from one review | Sonnet with Opus Advisor |
-| Ten existing reviewers | Unchanged and read-only | The session's model, Opus |
+| Ten existing reviewers | Read-only review of the whole change | Opus, named in each reviewer's file |
 
 The three new agents can edit and run commands but can't start other agents, push, merge, or change what the plan asks for. Only the first of those is enforced by their tool list. The rest are instructions, and the checks catch plan changes. They use test-driven development for behavior and the project's own rules. The `implementer` uses Impeccable for web work.
 
@@ -155,6 +155,10 @@ Run by Paul on 16 December 2026 with Claude Code 2.1.339, on a three-task plan i
 It also showed a gap: Task 2's note was lost, because the session closed before the orchestrator saved it. Implementers now repeat their note in the commit message.
 
 Not covered: closing a session in the middle of a task, a blocked agent, a refused check, permission prompts, and everything from publishing onwards.
+
+## First real run
+
+Phase 6a, on 17 December 2026. The [retrospective](../../../factory/retros/2026-12-17-phase-6a.md) has the details. The reviewers took the session's model and ran on Sonnet, so each reviewer's file now names Opus.
 
 ## Auto-fix after the run
 
