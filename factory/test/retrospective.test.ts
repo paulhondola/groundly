@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+
+import { git } from "../src/git.ts";
+import { archiveRetrospective, removePhaseWorkspace, resolveRetrospective } from "../src/retrospective.ts";
+import { remember, save, type Run } from "../src/run.ts";
+import { ensureWorkspace } from "../src/workspace.ts";
+
+test("the merged phase can retire without losing its retrospective or affecting another phase", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "factory-retro-"));
+  const oldPath = process.env.PATH;
+  t.after(() => { process.env.PATH = oldPath; rmSync(dir, { force: true, recursive: true }); });
+  const primary = join(dir, "primary");
+  mkdirSync(primary);
+  git(primary, "init", "-b", "main");
+  git(primary, "config", "user.email", "test@example.invalid");
+  git(primary, "config", "user.name", "Factory test");
+  git(primary, "config", "commit.gpgsign", "false");
+  mkdirSync(join(primary, "factory", "retros"), { recursive: true });
+  writeFileSync(join(primary, "factory", "retros", "older.md"), "# Older report\n");
+  writeFileSync(join(primary, ".gitignore"), ".local-fixture\n");
+  git(primary, "add", "factory", ".gitignore");
+  git(primary, "commit", "-m", "Base");
+  git(dir, "init", "--bare", "origin");
+  git(primary, "remote", "add", "origin", join(dir, "origin"));
+  git(primary, "push", "origin", "main");
+  const a = ensureWorkspace(primary, "6a", join(dir, "worktrees"));
+  const b = ensureWorkspace(primary, "6b", join(dir, "worktrees"));
+  const url = "https://github.com/example/groundly/pull/42";
+  const revision = git(a.root, "rev-parse", "HEAD");
+  const run: Run = {
+    plan: "docs/superpowers/plans/6a.md", branch: a.branch, base: revision, start: revision, head: revision,
+    planBlob: revision, rounds: { ci: { heads: [], limit: 3 }, review: { heads: [], limit: 2 } },
+    notes: [], ci: null, review: null, done: true, pr: { number: 42, url },
+    sessions: [{ host: "codex", session: "test-session", root: a.root }],
+  };
+  save(a.root, run);
+  remember(a.root, ["ready"], {});
+  function reply(state: string) {
+    const data = JSON.stringify({ number: 42, url, state, isDraft: false, baseRefName: "main", headRefOid: revision });
+    writeFileSync(join(dir, "gh"), `#!${process.execPath}\nconsole.log(${JSON.stringify(data)});\n`, { mode: 0o755 });
+  }
+  process.env.PATH = `${dir}:${oldPath}`;
+  reply("OPEN");
+  assert.throws(() => resolveRetrospective(a.root), /finished and merged/);
+  reply("MERGED");
+  assert.equal(resolveRetrospective(a.root).kind, "live");
+  const second = { number: 43, url: "https://github.com/example/groundly/pull/43", state: "MERGED", baseRefName: "main", headRefOid: revision };
+  const first = { ...second, number: 42, url };
+  save(a.root, { ...run, pr: undefined });
+  writeFileSync(join(dir, "gh"), `#!${process.execPath}\nconsole.log(JSON.stringify(process.argv[3] === "list" ? ${JSON.stringify([first, second])} : ${JSON.stringify(first)}));\n`, { mode: 0o755 });
+  assert.throws(() => resolveRetrospective(a.root), /Several deliveries match/);
+  const selected = resolveRetrospective(a.root, url);
+  assert.equal(selected.kind, "live");
+  assert.equal(selected.kind === "live" && selected.pr.number, 42);
+  assert.throws(() => removePhaseWorkspace(primary, "6a"), /Archive/);
+  git(a.root, "switch", "-c", "retrospective-6a", "origin/main");
+  assert.throws(() => archiveRetrospective(a.root, "factory/retros/older.md", url), /new report/);
+  const link = "factory/retros/symlink.md";
+  symlinkSync("older.md", join(a.root, link));
+  git(a.root, "add", link);
+  git(a.root, "commit", "-m", "Symlink report");
+  assert.throws(() => archiveRetrospective(a.root, link, url), /regular Markdown file/);
+  const report = "factory/retros/6a.md";
+  mkdirSync(dirname(join(a.root, report)), { recursive: true });
+  writeFileSync(join(a.root, report), "# Report\n");
+  git(a.root, "add", report);
+  git(a.root, "commit", "-m", "Retrospective");
+  const archived = archiveRetrospective(a.root, report, url);
+  assert.deepEqual(archiveRetrospective(a.root, report, url), archived);
+  assert.deepEqual(resolveRetrospective(a.root), { kind: "archive", archive: archived });
+  writeFileSync(join(a.root, ".local-fixture"), "ignored data");
+  assert.throws(() => removePhaseWorkspace(primary, "6a"), /contains ignored files/);
+  assert.equal(existsSync(join(a.root, ".local-fixture")), true);
+  rmSync(join(a.root, ".local-fixture"));
+  writeFileSync(join(a.root, "draft.md"), "unsaved");
+  assert.throws(() => removePhaseWorkspace(primary, "6a"), /uncommitted/);
+  rmSync(join(a.root, "draft.md"));
+  removePhaseWorkspace(primary, "6a");
+  assert.equal(existsSync(a.root), false);
+  assert.equal(existsSync(b.root), true);
+  assert.throws(() => ensureWorkspace(primary, "6a", join(dir, "worktrees")), /is complete/);
+  assert.deepEqual(resolveRetrospective(primary, url), { kind: "archive", archive: archived });
+  assert.equal(git(primary, "show", `${archived.report.commit}:${report}`), "# Report");
+});

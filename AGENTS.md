@@ -53,7 +53,7 @@ uv run --locked --all-packages ruff check src apps packages services tests
 
 ## Skills and agents
 
-`.claude/` is the only place to edit them. `.agents/skills/` links to the skills Codex also uses, and `.codex/agents/` only points to the reviewers in `.claude/agents/`.
+`.claude/` is the only place to edit them. `.agents/skills/` links to the skills Codex also uses, and `.codex/agents/` registers the canonical agent briefs in `.claude/agents/`.
 
 ## Issue tracker
 
