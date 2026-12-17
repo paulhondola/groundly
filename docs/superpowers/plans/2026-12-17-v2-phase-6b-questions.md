@@ -483,7 +483,7 @@ Port the skill's text from v1: `git show d4cc0fb:groundly/skills/groundly-questi
 **Interfaces:**
 - Consumes: the shipped `groundly` command and Core's `/mcp`; `_prepare_models`, `REFERENCE` and `COURSES` from `bench.topic_gate`; `_temporary_groundly_home`, `_start_and_prepare`, `_stop_server`, `_groundly_executable`, `_hardware_info` and `RESULTS_DIR` from `bench.retrieval.run`. A questions file is a list of `{"topic", "kind", "stem", "code", "reference_answer", "options": [{"text", "correct"}], "cites": [{"file", "page", "text"}]}`, where `topic` is a leaf title in that course's map, and `file` is a file name in `apd.json` and `passc.json` and may be a path in `apd-new.json`.
 
-- [ ] **Step 1: Write `bench/question_gate.py`**, run as `uv run --locked python -m bench.question_gate`. In a temporary home, index both courses. For each, submit the saved map, drop the rejected topics, submit again and expect acceptance. Then:
+- [x] **Step 1: Write `bench/question_gate.py`**, run as `uv run --locked python -m bench.question_gate`. In a temporary home, index both courses. For each, submit the saved map, drop the rejected topics, submit again and expect acceptance. Then:
   - While `apd`'s full map is checked again, run one search after another and record the longest wait.
   - Turn each citation into a handle: among the passages `get_page` returns for that file and page, or the whole file when the page is null, take the one sharing the most words with the saved text.
   - Submit the 80 real questions to their topics, then the 20 new ones.
@@ -491,12 +491,12 @@ Port the skill's text from v1: `git show d4cc0fb:groundly/skills/groundly-questi
   - After the rounds, send one round's first 50 questions twice to such a topic, removing the accepted ones in between, and time the second call. Neither counts towards the 350.
 
   Print a table, write the raw result to `bench/results/`, and exit 1 unless all of these hold: at least 78 of 80 real questions pass, and every rejection is `not_answerable_from_sources`; at least 19 of 20 new ones pass; at most 18 of 350 wrong ones pass; the timed call takes under 10 s; the longest search wait is at most 5 s.
-- [ ] **Step 2: Run it**, then `uv run --locked python -m bench.topic_gate`, with nothing else using the GPU. Expected: both exit 0. If a bound fails, find the cause. Don't change a constant of a gate or a bound; return `blocked` with the numbers.
-- [ ] **Step 3: Extend the end-to-end test.** After `test_11_an_agent_maps_the_course_through_the_relay`, add `test_12_an_agent_writes_questions_through_the_relay`: with the real models, through `groundly mcp`, read the "Deadlock" topic, submit one `single` question about its passage and one citing `"0000000000000000"`. The first is stored, the second is `unknown_passage`, and `GET /api/subjects/demo/tree` counts 1. Run `uv run --locked pytest tests/e2e -q`. Expected: pass.
-- [ ] **Step 4: Record the results** under the spec's acceptance item 1 and 2: date, machine, counts and times. Edit nothing else in the spec.
-- [ ] **Step 5: Update the parity matrix.** `topic`, `submit_questions` and `remove_questions` become `redesigned`, each with the 6b spec as its decision and the v2 tests that prove it. Update the rows of `outline`, `groundly skill install`, `groundly skill uninstall`, `GET /api/subjects/{subject}/tree` and `/s/{subject}` with what 6b added and its tests.
-- [ ] **Step 6: Update the architecture map and the phase table.** Mark what 6b built as `:::built` and change the legend to "through Phase 6b". In the architecture spec, move the 6b row from the planned table to the merged ones. Keep the order line.
-- [ ] **Step 7: Run everything:**
+- [x] **Step 2: Run it**, then `uv run --locked python -m bench.topic_gate`, with nothing else using the GPU. Expected: both exit 0. If a bound fails, find the cause. Don't change a constant of a gate or a bound; return `blocked` with the numbers.
+- [x] **Step 3: Extend the end-to-end test.** After `test_11_an_agent_maps_the_course_through_the_relay`, add `test_12_an_agent_writes_questions_through_the_relay`: with the real models, through `groundly mcp`, read the "Deadlock" topic, submit one `single` question about its passage and one citing `"0000000000000000"`. The first is stored, the second is `unknown_passage`, and `GET /api/subjects/demo/tree` counts 1. Run `uv run --locked pytest tests/e2e -q`. Expected: pass.
+- [x] **Step 4: Record the results** under the spec's acceptance item 1 and 2: date, machine, counts and times. Edit nothing else in the spec.
+- [x] **Step 5: Update the parity matrix.** `topic`, `submit_questions` and `remove_questions` become `redesigned`, each with the 6b spec as its decision and the v2 tests that prove it. Update the rows of `outline`, `groundly skill install`, `groundly skill uninstall`, `GET /api/subjects/{subject}/tree` and `/s/{subject}` with what 6b added and its tests.
+- [x] **Step 6: Update the architecture map and the phase table.** Mark what 6b built as `:::built` and change the legend to "through Phase 6b". In the architecture spec, move the 6b row from the planned table to the merged ones. Keep the order line.
+- [x] **Step 7: Run everything:**
 
 ```sh
 uv sync --locked
@@ -508,4 +508,4 @@ uv run --locked --all-packages ruff check src apps packages services tests
 
 Expected: all pass, and `git status` shows no course material and no bench results.
 
-- [ ] **Step 8: Commit** `test(bench): accept the question gate on two real courses`.
+- [x] **Step 8: Commit** `test(bench): accept the question gate on two real courses`.

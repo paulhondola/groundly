@@ -194,6 +194,7 @@ Each phase leaves a running system. Check each increment end to end against v1 w
 | Phase | Feature | Delivered behavior |
 | --- | --- | --- |
 | [6a](2026-12-17-v2-phase-6a-topic-map-design.md) | Map a course into topics with evidence | Added `submit_tree` behind the topic gate, the map and page headings in `outline`, the topic tree API, evidence snapshots with revalidation, the map on the subject page with a file drawer, the mapping skill and `groundly skill install/uninstall`. |
+| [6b](2026-12-17-v2-phase-6b-questions-design.md) | Admit evidence-backed questions | Added passage handles to public results, `topic`, `submit_questions` and `remove_questions` behind the question gate, the question bank, question counts on the map, the question-writing skill and Playwright tests of the page. |
 
 ### Order of the remaining phases
 
@@ -205,7 +206,6 @@ Each phase leaves a running system. Check each increment end to end against v1 w
 
 | Phase | Feature | Planned behavior |
 | --- | --- | --- |
-| 6b | Admit evidence-backed questions | Add passage handles to public results, `topic`, `submit_questions` and `remove_questions` behind the question gate, question counts on the map and the question-writing skill. |
 | 7 | Take tests, review attempts and track mastery | Serve the question bank, tests, answer checks and attempt history on the page. Add grading through `review_answers` and mastery reporting through `progress`. |
 | 8 | Queue and monitor sandboxed agent runs | Select an agent, inspect provider quota, start, stop and dequeue runs. Launch through ACP and the Sandbox service with scoped tokens and stream job events over `/api/events`. |
 | 5b | Select indexes and retrieval profiles per subject | Choose named presets and query profiles, activate persistent representations, enforce freshness and validate folder OCR languages and ignore rules. Expose chunker selection. Plain indexing stays on standard Docling. Its scope is [reviewed before its design](2026-12-14-v2-phase-5-extension-proofs-design.md#to-settle-before-5b). |

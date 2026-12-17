@@ -139,6 +139,56 @@ async def test_11_an_agent_maps_the_course_through_the_relay(started, corpus):
     assert source.text in [c.text for c in client.page(source.uri).chunks]
 
 
+async def test_12_an_agent_writes_questions_through_the_relay(started):
+    # Runs before test_4 deletes the lecture whose passage the topic cites.
+    home, env, _groundly = started
+    transport = StdioTransport(command="groundly", args=["mcp"], env=env)
+    async with Client(transport) as relay:
+        topics = (await relay.call_tool("outline", {"subject": "demo"})).structured_content[
+            "topics"
+        ]
+        (deadlock,) = [t for t in topics if t["title"] == "Deadlock"]
+        read = (
+            await relay.call_tool("topic", {"subject": "demo", "topic_id": deadlock["id"]})
+        ).structured_content
+        passage = read["sources"][0]
+        assert passage["handle"]
+        options = [
+            {"text": passage["text"][:250], "correct": True},
+            {"text": "Deadlock is not part of this course.", "correct": False},
+        ]
+        stem = "What does the course say about the conditions for deadlock, such as circular wait?"
+        result = (
+            await relay.call_tool(
+                "submit_questions",
+                {
+                    "subject": "demo",
+                    "topic_id": deadlock["id"],
+                    "questions": [
+                        {
+                            "kind": "single",
+                            "stem": stem,
+                            "options": options,
+                            "handles": [passage["handle"]],
+                        },
+                        {
+                            "kind": "single",
+                            "stem": f"{stem} (a second wording)",
+                            "options": options,
+                            "handles": ["0000000000000000"],
+                        },
+                    ],
+                },
+            )
+        ).structured_content
+    assert [a["index"] for a in result["accepted"]] == [0]
+    assert [(r["index"], r["reason"]) for r in result["rejected"]] == [(1, "unknown_passage")]
+
+    port = json.loads((home / "start.json").read_text())["port"]
+    (tree,) = GroundlyClient(f"http://127.0.0.1:{port}").tree("demo").topics
+    assert (tree.title, tree.question_count) == ("Deadlock", 1)
+
+
 def test_3_editing_one_file_reprocesses_only_it(started, corpus):
     _home, _env, groundly = started
     with (corpus / "Labs/README.md").open("a") as f:

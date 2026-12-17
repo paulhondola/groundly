@@ -2,7 +2,7 @@
 
 The architecture as decided, one diagram per concern, each part marked with the phase that builds it. After a phase merges, update the marks here; the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) stays the source of truth for decisions and their reasons.
 
-**Legend.** Green marks features built through Phase 6a. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
+**Legend.** Green marks features built through Phase 6b. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
 
 **Principle.** Core holds the business state and rules and routes every operation through Mediary. Everything that computes, loads a model or runs an untrusted process is an isolated service: a child process of Core on loopback with its own token, started on demand, reached only from a handler Mediary dispatched.
 
@@ -92,7 +92,8 @@ flowchart TB
 | Narrow consumer-owned ports (`MaterialCatalog`, `SourceCatalog`, `SubjectGate`), one import-linter contract per module, worker error types moved to infra | 3, with `get_page` (increment 1), whose new catalog reads need them |
 | `system` (status, model operations, idle stop) | 4 |
 | `grounding` (evidence, topic gate and map) | 6a |
-| grounding questions 6b · assessments 7 · runs 8 · sharing 9 | as listed |
+| `grounding` questions (question gate and bank) | 6b |
+| assessments 7 · runs 8 · sharing 9 | as listed |
 
 A module reaches another only through its `__init__` (messages, results, errors, domain values). What it needs from another module it declares as its own port; the provider implements it structurally and the composition root wires it.
 
@@ -369,7 +370,7 @@ flowchart LR
     URI --> PAGE[get_page]:::built
     FLAG --> TG[Topic gate]:::built
     FLAG --> PH[Passage handle]:::built
-    PH --> GATE[Question gate]:::planned
+    PH --> GATE[Question gate]:::built
     TG & GATE --> EV[(Evidence snapshot)]:::built
     EV -. file changes .-> HIST[Historical]:::built
     HIST -. same text found .-> EV
