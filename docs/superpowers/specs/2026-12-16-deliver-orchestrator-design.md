@@ -1,5 +1,7 @@
 # Deliver orchestrator
 
+> The [phase workspaces design](2026-12-17-factory-phase-workspaces-design.md) supersedes this document's shared-checkout assumption. Each delivery retains this orchestrator and task order inside its own phase worktree.
+
 Approved by Paul on 16 December 2026. Development tooling only. Nothing here ships with Groundly.
 
 This replaces the [Claude-native delivery design](2026-12-15-claude-native-delivery-design.md) and its plan. The T3 [delivery](2026-12-15-delivery-workflow-design.md) and [queue](2026-12-15-claude-delivery-queue-design.md) designs stay as history.
@@ -24,7 +26,7 @@ Grilling, the spec and the plan need Paul. After they approve a plan, they still
 
 - Writing specs or plans, merging, releasing, or changing the review policy.
 - Several plans in one go. The queue waits until single runs have proved themselves.
-- Parallel agents, worktrees, other providers, or a background service.
+- Parallel agents within a delivery, other providers, or a background service.
 
 ## Approaches
 
@@ -51,7 +53,7 @@ The earlier design kept one implementer for the whole plan. Paul chose one per t
   report    PR link, advice left over, questions asked, fix rounds used
 ```
 
-**Starting.** Paul starts Claude Code in the main checkout, on the branch that holds the plan:
+**Starting.** Paul starts Claude Code in the phase worktree, on the branch that holds the plan:
 
 ```bash
 claude --model opus --advisor opus --permission-mode auto

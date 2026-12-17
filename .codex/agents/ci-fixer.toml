@@ -1,0 +1,4 @@
+name = "ci-fixer"
+description = "Follow the Groundly ci-fixer brief."
+sandbox_mode = "workspace-write"
+developer_instructions = "Verify the assigned absolute worktree root and branch before performing this assignment. Read .claude/agents/ci-fixer.md from that trusted checkout. If they differ, return blocked. Follow the brief and do not delegate."

@@ -1,4 +1,5 @@
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { bindWorkspacePlan, phaseWorkspace, stateDirectory, workspaceRoots } from "./workspace.ts";
 import { basename, dirname, join } from "node:path";
 
 import { branch, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
@@ -31,7 +32,15 @@ export interface Review {
 export type RoundKind = "ci" | "review";
 
 // `head` is the last commit the script accepted. `planBlob` is the approved plan.
+export interface SessionLocator {
+  host: "codex" | "claude-code";
+  session: string;
+  root: string;
+}
+
 export interface Run {
+  sessions?: SessionLocator[];
+  pr?: { url: string; number: number };
   plan: string;
   branch: string;
   base: string;
@@ -43,6 +52,7 @@ export interface Run {
   ci: CiRecord | null;
   review: Review | null;
   done: boolean;
+  readyPending?: boolean;
 }
 
 export type Next =
@@ -68,7 +78,7 @@ const DELIVERY_FILES = [".claude", ":(exclude).claude/rules", ".mcp.json", ".age
 const RULE_FILES = ["AGENTS.md", "CLAUDE.md", ".claude/rules", ".github"];
 
 const recordPath = (root: string) =>
-  join(git(root, "rev-parse", "--absolute-git-dir"), "groundly-delivery", "run.json");
+  join(stateDirectory(root), "run.json");
 
 export function load(root: string): Run | null {
   try {
@@ -161,9 +171,64 @@ function needsAcceptance(root: string, run: Run): string | null {
   return null;
 }
 
+export function validateWorkspacePlan(root: string, path: string): void {
+  checkPlanPath(path);
+  const local = phaseWorkspace(root);
+  if (local) requireCondition(branch(root) === local.branch, `The phase's delivery branch is ${local.branch}`);
+  if (local?.plan === path || (local && !local.plan && load(root)?.plan === path)) {
+    readCommittedPlan(root, path);
+    return;
+  }
+  const owners = workspaceRoots(root).filter((other) => {
+    if (other === root || !existsSync(other)) return false;
+    const candidate = phaseWorkspace(other);
+    if (!candidate || branch(other) !== candidate.branch) return false;
+    if (candidate.plan) return candidate.plan === path;
+    if (load(other)?.plan === path) return true;
+    if (!existsSync(join(other, path))) return false;
+    const base = git(other, "merge-base", "origin/main", "HEAD");
+    return Boolean(git(other, "diff", "--diff-filter=A", "--name-only", base, "HEAD", "--", path));
+  });
+  if (owners.length) {
+    throw new Error(`Open this plan in its phase workspace: ${owners.join(", ")}`);
+  }
+  if (local) {
+    requireCondition(local.plan === path || (!local.plan && load(root)?.plan === path),
+      `This workspace is registered for ${local.plan ?? "no plan yet"}. Finish the /phase handoff here first.`);
+  }
+  readCommittedPlan(root, path);
+}
+
+export function registerPhasePlan(root: string, path: string): void {
+  checkPlanPath(path);
+  const workspace = phaseWorkspace(root);
+  requireCondition(workspace, "Open a registered phase workspace");
+  const current = load(root);
+  requireCondition(!current || current.plan === path, "The delivery already belongs to another plan");
+  const plan = readCommittedPlan(root, path);
+  checkPlan(plan);
+  const base = git(root, "merge-base", "origin/main", "HEAD");
+  requireCondition(current?.plan === path || Boolean(git(root, "diff", "--diff-filter=AM", "--name-only", base, "HEAD", "--", path)),
+    "The plan must be added or edited on this phase branch");
+  bindWorkspacePlan(root, path);
+}
+
+export function recordSession(root: string, run: Run, host: string, session: string): void {
+  requireCondition((host === "codex" || host === "claude-code") && session.trim(), "A valid delivery host and session are required");
+  const sessions = run.sessions ?? [];
+  if (!sessions.some((entry) => entry.host === host && entry.session === session && entry.root === root)) {
+    save(root, { ...run, sessions: [...sessions, { host, session, root }] });
+  }
+}
+
 export function start(root: string, planPath: string, { accept = false } = {}): Run {
   const current = load(root);
   const workBranch = branch(root);
+  if (current?.done && current.plan === planPath && current.branch === workBranch) {
+    requireCondition(planAt(root, "HEAD", planPath).body === approvedPlan(root, current).body,
+      "The completed delivery's approved plan has changed");
+    return current;
+  }
   if (current && !current.done) {
     requireCondition(current.plan === planPath && current.branch === workBranch,
       `A run is unfinished for ${current.plan} on branch ${current.branch}`);
@@ -279,9 +344,13 @@ export function round(root: string, kind: RoundKind, { extra = false } = {}): Ru
 export const openBlockers = (review: Review) =>
   review.findings.filter((finding) => finding.severity === "blocker" && !finding.waived);
 
-function nextAfterTasks(run: Run, pr: PullRequest | null, revision: string): Next {
+function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision: string): Next {
+  if (!pr && run.pr) return { step: "ask", reason: `The delivery's PR could not be found: ${run.pr.url}` };
   if (pr && pr.state !== "OPEN") return { step: "ask", reason: `PR ${pr.url} was ${pr.state.toLowerCase()} during the run` };
   if (pr && pr.baseRefName !== "main") return { step: "ask", reason: `PR ${pr.url} doesn't target main` };
+  if (pr && !run.pr && !isAncestor(root, run.start, pr.headRefOid)) {
+    return { step: "ask", reason: `The open PR does not contain this delivery's starting commit: ${pr.url}` };
+  }
   if (pr?.headRefOid !== revision) return { step: "publish" };
   if (run.ci?.head !== revision) return { step: "ci" };
   if (run.ci.result === "failed") return { step: "fix-ci", runId: run.ci.runId, attempt: run.ci.attempt };
@@ -297,7 +366,7 @@ export function status(root: string): Status | null {
     plan: run.plan, branch: run.branch, head: run.head, dirty: !isClean(root), next,
     rounds: run.rounds, notes: run.notes, pr,
   });
-  if (run.done) return report({ step: "done" });
+  if (run.done) return report({ step: "done" }, run.pr ? findPr(root, run) : null);
   loadActive(root);
   const reason = needsAcceptance(root, run);
   if (reason) return report({ step: "ask", reason });
@@ -306,5 +375,5 @@ export function status(root: string): Status | null {
   if (revision !== run.head) return report(pending ? { step: "check-task", task: pending.number, title: pending.title } : { step: "check-fix" });
   if (pending) return report({ step: "task", task: pending.number, title: pending.title });
   const pr = findPr(root, run);
-  return report(nextAfterTasks(run, pr, revision), pr);
+  return report(nextAfterTasks(root, run, pr, revision), pr);
 }

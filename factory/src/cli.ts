@@ -1,66 +1,109 @@
+import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
+import { acquireClaim, releaseClaim, withClaim, type Activity } from "./claim.ts";
 import { git } from "./git.ts";
 import { ci, ready, review } from "./github.ts";
-import { draftPlan, fix, note, remember, round, start, status, task, type RoundKind } from "./run.ts";
+import { archiveRetrospective, removePhaseWorkspace, resolveRetrospective } from "./retrospective.ts";
+import { draftPlan, fix, note, recordSession, registerPhasePlan, remember, round, start, status, task, validateWorkspacePlan, type RoundKind } from "./run.ts";
+import { ensureWorkspace, phaseWorkspace, renameWorkspace } from "./workspace.ts";
 
-const USAGE = `Usage: node factory/src/cli.ts <command>
-  plan <plan>
-  start <plan> [--accept]
-  status
-  task <number>
-  fix
-  note <text>
-  round ci|review [--extra]
-  ci
-  review <report.json>
-  ready`;
+const factoryCli = fileURLToPath(import.meta.url);
 
-interface Command {
-  values: 0 | 1;
-  flag?: string;
-  run: (root: string, value: string, flagged: boolean) => unknown;
-}
-
-const COMMANDS: Record<string, Command> = {
-  plan: { values: 1, run: (root, path) => draftPlan(root, path) },
-  start: { values: 1, flag: "--accept", run: (root, plan, accept) => {
-    start(root, plan, { accept });
-    return status(root);
-  } },
-  status: { values: 0, run: (root) => status(root) },
-  task: { values: 1, run: (root, number) => task(root, Number(number)) },
-  fix: { values: 0, run: (root) => fix(root) },
-  note: { values: 1, run: (root, text) => note(root, text) },
-  round: { values: 1, flag: "--extra", run: (root, kind, extra) => round(root, kind as RoundKind, { extra }) },
-  ci: { values: 0, run: async (root) => {
-    const outcome = await ci(root);
-    if (outcome.result !== "passed") process.exitCode = 1;
-    return outcome;
-  } },
-  review: { values: 1, run: (root, path) => review(root, JSON.parse(readFileSync(path, "utf8"))) },
-  ready: { values: 0, run: (root) => ready(root) },
-};
-
-try {
-  const [name, ...args] = process.argv.slice(2);
-  const command = name && Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
-  const flagged = Boolean(command?.flag) && args.at(-1) === command?.flag;
-  const values = flagged ? args.slice(0, -1) : args;
-  if (!command || values.length !== command.values) throw new Error(USAGE);
+async function main(args: string[]): Promise<unknown> {
   const root = git(process.cwd(), "rev-parse", "--show-toplevel");
-  // `plan` and `status` change nothing, so the history leaves them out.
-  const keep = (outcome: { refused?: string }) => {
-    if (name !== "plan" && name !== "status") remember(root, process.argv.slice(2), outcome);
-  };
+  const token = process.env.GROUNDLY_FACTORY_CLAIM ?? "";
+  const write = <T>(operation: () => T) => withClaim(root, token, operation);
+  const [name, value, flag, home] = args;
+  if (name === "retro") {
+    if (value === "resolve" && args.length <= 3) return { ...resolveRetrospective(root, flag), factoryCli };
+    if (value === "archive" && flag && args.length <= 4) return write(() => archiveRetrospective(root, flag, home));
+    throw new Error("Usage: retro resolve [plan-or-pr] | retro archive <report-path> [PR]");
+  }
+  if (name === "workspace") {
+    if (value === "current" && args.length === 2) return phaseWorkspace(root);
+    if (value === "remove" && flag && args.length === 3) {
+      removePhaseWorkspace(root, flag);
+      return { removed: flag };
+    }
+    if (value === "plan" && flag && args.length === 3) return write(() => { registerPhasePlan(root, flag); return { plan: flag }; });
+    if (value === "rename" && flag && args.length === 3) return write(() => renameWorkspace(root, flag));
+    if (value && (args.length === 2 || (args.length === 4 && flag === "--home" && home))) {
+      return { ...ensureWorkspace(root, value, home ?? process.env.GROUNDLY_WORKSPACE_HOME ?? join(homedir(), ".codex", "worktrees")), factoryCli };
+    }
+    throw new Error("Usage: workspace <phase> [--home <absolute-path>] | workspace current | workspace plan <path> | workspace rename <phase> | workspace remove <phase>");
+  }
+  if (name === "claim") {
+    if (value === "release" && args.length === 2) {
+      releaseClaim(root, token);
+      return { released: true };
+    }
+    if (value === "acquire" && flag && home && args.length === 4 && flag !== "cleanup") {
+      return acquireClaim(root, flag as Activity, home, undefined, token);
+    }
+    if (value === "recover" && flag && home && args[4] && args.length === 5 && home !== "cleanup") {
+      return acquireClaim(root, home as Activity, args[4], flag);
+    }
+    throw new Error("Usage: claim acquire <activity> <session> | claim recover <owner> <activity> <session> | claim release");
+  }
+  if (name === "locate" && value && args.length === 2) {
+    validateWorkspacePlan(root, value);
+    return { root };
+  }
+  if (name === "status" && args.length === 1) return status(root);
+  if (name === "plan" && value && args.length === 2) return draftPlan(root, value);
+  if (name === "start" && value) validateWorkspacePlan(root, value);
   try {
-    const result = await command.run(root, values[0] ?? "", flagged);
-    keep({});
-    console.log(JSON.stringify(result, null, 2));
+    if ((name === "ci" || name === "ready") && args.length === 1) {
+      write(() => undefined);
+      let recorded = false;
+      const saveResult = <T>(operation: () => T) => write(() => {
+        const saved = operation();
+        remember(root, args, {});
+        recorded = true;
+        return saved;
+      });
+      const result = name === "ci" ? await ci(root, { write: saveResult, bind: write }) : await ready(root, { write: saveResult });
+      if (!recorded) write(() => remember(root, args, {}));
+      if ("result" in result && result.result !== "passed") process.exitCode = 1;
+      return result;
+    }
+    return write(() => {
+      let result: unknown;
+      if (value && args.length === 2 && name === "task") result = task(root, Number(value));
+      else if (value && args.length === 2 && name === "note") result = note(root, value);
+      else if (args.length === 1 && name === "fix") result = fix(root);
+      else if (value && (args.length === 2 || (args.length === 3 && flag === "--extra")) && name === "round") {
+        result = round(root, value as RoundKind, { extra: flag === "--extra" });
+      } else if (value && (args.length === 2 || (args.length === 3 && flag === "--accept")) && name === "start") {
+        validateWorkspacePlan(root, value);
+        const run = start(root, value, { accept: flag === "--accept" });
+        const host = process.env.GROUNDLY_FACTORY_HOST;
+        const session = process.env.GROUNDLY_FACTORY_SESSION;
+        if (host && session) recordSession(root, run, host, session);
+        result = status(root);
+      } else if (value && args.length === 2 && name === "review") {
+        result = review(root, JSON.parse(readFileSync(value, "utf8")));
+      } else {
+        throw new Error("Usage: plan | workspace | claim | retro | locate | start | status | task | fix | note | round | ci | review | ready");
+      }
+      remember(root, args, {});
+      return result;
+    });
   } catch (error) {
-    keep({ refused: (error as Error).message });
+    try {
+      write(() => remember(root, args, { refused: (error as Error).message }));
+    } catch {
+      // A replaced writer must leave no record in the new session's history.
+    }
     throw error;
   }
+}
+
+try {
+  console.log(JSON.stringify(await main(process.argv.slice(2)), null, 2));
 } catch (error) {
   console.error((error as Error).message);
   process.exitCode = 1;
