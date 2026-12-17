@@ -1,15 +1,21 @@
-"""The topic gate's rules: what a map must look like, which passages support a topic, and whether
-a stored passage still matches its file. The gate shows that a topic is in the course, never that
-its summary is true."""
+"""The topic gate's rules: what a map must look like and which passages support a topic. The gate
+shows that a topic is in the course, never that its summary is true."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from typing import Literal
 
+from groundly_server.modules.grounding.domain.evidence import (
+    Evidence,
+    Files,
+    Passage,
+    evidence_state,
+)
+
 MAX_TOPICS, MAX_TITLE, MAX_SUMMARY = 150, 200, 500
 CUTOFF, POOL, MAX_SOURCES = 1.0, 12, 5
-REPRESENTATION, PROFILE = "default", "topic-gate-1"
+PROFILE = "topic-gate-1"
 
 Reason = Literal[
     "empty_tree",
@@ -21,7 +27,6 @@ Reason = Literal[
     "sources_outdated",
     "below_relevance_cutoff",
 ]
-EvidenceState = Literal["current", "changed", "removed"]
 
 _BELOW_CUTOFF = (
     "no passage in this course matches closely enough (needs a score of 1.0) — reword it in the "
@@ -40,40 +45,12 @@ class MapChanged(RuntimeError):
         )
 
 
-class MaterialChanged(RuntimeError):
-    def __init__(self, relative_path: str) -> None:
-        super().__init__(
-            f"{relative_path} changed while the map was being checked — nothing was stored, "
-            "submit the map again"
-        )
-
-
 @dataclass(frozen=True)
 class TopicDraft:
     title: str
     summary: str
     id: int | None = None
     subtopics: tuple["TopicDraft", ...] = ()
-
-
-@dataclass(frozen=True)
-class Passage:
-    handle: str
-    source: str
-    relative_path: str
-    sha256: str
-    page: int | None
-    heading_path: str | None
-    text: str
-    score: float
-
-
-@dataclass(frozen=True)
-class FileState:
-    """A material as Core last scanned it."""
-
-    sha256: str
-    present: bool  # the scan found the file
 
 
 @dataclass(frozen=True)
@@ -94,21 +71,6 @@ class PlannedTopic:
     subtopics: tuple["PlannedTopic", ...]
 
 
-Files = Mapping[tuple[str, str], FileState]  # keyed by (source, relative_path)
-
-
-@dataclass(frozen=True)
-class Evidence:
-    """A stored passage as it reads today: `page` follows it into the confirmed revision."""
-
-    source: str
-    relative_path: str
-    page: int | None
-    heading_path: str | None
-    text: str
-    state: EvidenceState
-
-
 @dataclass(frozen=True)
 class Topic:
     id: int
@@ -120,27 +82,6 @@ class Topic:
     @property
     def source_changed(self) -> bool:
         return all(source.state != "current" for source in self.sources)
-
-
-@dataclass(frozen=True)
-class Unconfirmed:
-    """A stored passage whose file has a revision it has not been looked for in."""
-
-    handle: str
-    source: str
-    relative_path: str
-    sha256: str  # the file's present revision
-    page: int | None  # the snapshot's
-    text: str
-
-
-@dataclass(frozen=True)
-class Confirmation:
-    """The passage's exact text was found in revision `sha256`, on `page`."""
-
-    handle: str
-    sha256: str
-    page: int | None
 
 
 def clean(tree: Sequence[TopicDraft]) -> tuple[TopicDraft, ...]:
@@ -237,11 +178,3 @@ def plan(
 
     planned = choose(tree, ())
     return ([] if rejections else planned), rejections
-
-
-def evidence_state(sha256: str, confirmed: str | None, file: FileState | None) -> EvidenceState:
-    """`sha256` is the revision a passage was taken from, `confirmed` a later one in which its
-    exact text was found again."""
-    if file is None or not file.present:
-        return "removed"
-    return "current" if file.sha256 in (sha256, confirmed) else "changed"

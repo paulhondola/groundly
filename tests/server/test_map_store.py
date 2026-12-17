@@ -6,8 +6,9 @@ import threading
 
 import pytest
 from groundly_server.infra.subject_db import SubjectDatabase, materials_table
-from groundly_server.modules.grounding import MapChanged, MaterialChanged, adapters
+from groundly_server.modules.grounding import MapChanged, MaterialChanged
 from groundly_server.modules.grounding.adapters import SqlMapStore
+from groundly_server.modules.grounding.adapters import topics as topic_adapters
 from groundly_server.modules.grounding.domain import (
     Confirmation,
     Passage,
@@ -172,7 +173,7 @@ async def test_a_cancelled_replace_leaves_the_old_map(database, store, monkeypat
     await store.replace("os", [_topic("Kept")], frozenset())
     before, ids = _everything(database), await _ids(store)
     reached, release, finished = threading.Event(), threading.Event(), threading.Event()
-    real = adapters.run_unit_of_work
+    real = topic_adapters.run_unit_of_work
 
     async def paused(work):
         def held(check):
@@ -188,7 +189,7 @@ async def test_a_cancelled_replace_leaves_the_old_map(database, store, monkeypat
 
         return await real(held)
 
-    monkeypatch.setattr(adapters, "run_unit_of_work", paused)
+    monkeypatch.setattr(topic_adapters, "run_unit_of_work", paused)
     task = asyncio.create_task(store.replace("os", [_topic("Never")], ids))
     assert await asyncio.to_thread(reached.wait, 5)
     task.cancel()

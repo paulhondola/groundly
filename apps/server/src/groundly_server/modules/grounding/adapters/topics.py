@@ -1,8 +1,6 @@
 """The topic map in subject.db. Evidence rows are written once and never updated: what happens to
 a file afterwards is recorded beside them."""
 
-from datetime import UTC, datetime
-
 from sqlalchemy import Connection, and_, delete, literal, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
 
@@ -15,15 +13,13 @@ from groundly_server.infra.subject_db import (
     topic_evidence_table,
     topics_table,
 )
+from groundly_server.modules.grounding.adapters.evidence import check_files, store_evidence
 from groundly_server.modules.grounding.domain import (
     PROFILE,
-    REPRESENTATION,
     Confirmation,
     Evidence,
     FileState,
     MapChanged,
-    MaterialChanged,
-    Passage,
     PlannedTopic,
     Topic,
     Unconfirmed,
@@ -195,8 +191,8 @@ def _replace(conn: Connection, topics: list[PlannedTopic], expected: frozenset[i
     if frozenset(conn.scalars(select(_topics.id))) != expected:
         raise MapChanged()
     passages = {p.handle: p for big in topics for t in (big, *big.subtopics) for p in t.sources}
-    _check_files(conn, list(passages.values()))
-    evidence_ids = _store_evidence(conn, list(passages.values()))
+    check_files(conn, list(passages.values()))
+    evidence_ids = store_evidence(conn, list(passages.values()), PROFILE)
 
     conn.execute(delete(topic_evidence_table))
     kept: list[int] = []
@@ -231,39 +227,3 @@ def _replace(conn: Connection, topics: list[PlannedTopic], expected: frozenset[i
     # still under it.
     conn.execute(delete(topics_table).where(_topics.id.not_in(kept)))
     conn.execute(delete(evidence_table).where(_evidence.id.not_in(select(_links.evidence_id))))
-
-
-def _check_files(conn: Connection, passages: list[Passage]) -> None:
-    files = {
-        (row.source, row.relative_path): FileState(row.sha256, row.available)
-        for row in conn.execute(select(materials_table))
-    }
-    for p in passages:
-        file = files.get((p.source, p.relative_path))
-        if evidence_state(p.sha256, None, file) != "current":
-            raise MaterialChanged(p.relative_path)
-
-
-def _store_evidence(conn: Connection, passages: list[Passage]) -> dict[str, int]:
-    """Each passage's row id by handle. A snapshot already stored is reused as it is."""
-    now = datetime.now(UTC).isoformat()
-    for p in passages:
-        conn.execute(
-            insert(evidence_table)
-            .values(
-                handle=p.handle,
-                source=p.source,
-                relative_path=p.relative_path,
-                sha256=p.sha256,
-                page=p.page,
-                heading_path=p.heading_path,
-                text=p.text,
-                representation=REPRESENTATION,
-                profile=PROFILE,
-                created_at=now,
-            )
-            .on_conflict_do_nothing(index_elements=["handle"])
-        )
-    handles = [p.handle for p in passages]
-    query = select(_evidence.handle, _evidence.id).where(_evidence.handle.in_(handles))
-    return {row.handle: row.id for row in conn.execute(query)}
