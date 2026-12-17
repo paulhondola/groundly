@@ -1,18 +1,28 @@
-"""`groundly skill`: status, install and uninstall of the packaged mapping skill, in a temporary
-home with no server running."""
+"""`groundly skill`: status, install and uninstall of the packaged mapping and question-writing
+skills, in a temporary home with no server running."""
 
 import re
 from importlib.resources import files
+from typing import get_args
 
 import pytest
 from groundly_cli.app import app
+from groundly_cli.skill import NAMES
+from groundly_contracts.api import QuestionReason
 from typer.testing import CliRunner
 
 runner = CliRunner()
 
-NAME = "groundly-map"
-PACKAGED = files("groundly_cli").joinpath("skills", NAME, "SKILL.md").read_bytes()
-OTHERS = ("groundly-questions", "groundly-grade")
+MAP, QUESTIONS = "groundly-map", "groundly-questions"
+GRADE = "groundly-grade"
+
+
+def _packaged(name: str) -> bytes:
+    return files("groundly_cli").joinpath("skills", name, "SKILL.md").read_bytes()
+
+
+def _text(name: str) -> str:
+    return _packaged(name).decode()
 
 
 @pytest.fixture(autouse=True)
@@ -22,26 +32,41 @@ def home(monkeypatch, tmp_path):
     return tmp_path
 
 
+@pytest.fixture(params=[MAP, QUESTIONS])
+def name(request):
+    return request.param
+
+
 @pytest.fixture
-def target(home):
-    return home / ".agents/skills" / NAME / "SKILL.md"
+def packaged(name):
+    return _packaged(name)
 
 
-def _line(output: str) -> str:
-    (line,) = [ln for ln in output.splitlines() if ln.startswith(f"{NAME}:")]
+@pytest.fixture
+def target(home, name):
+    return home / ".agents/skills" / name / "SKILL.md"
+
+
+def _line(output: str, name: str) -> str:
+    (line,) = [ln for ln in output.splitlines() if ln.startswith(f"{name}:")]
     return line
 
 
-def test_status_says_not_installed():
+def test_the_packaged_skills_are_the_mapping_and_the_question_writing_skill():
+    assert NAMES == (MAP, QUESTIONS)
+
+
+def test_status_says_not_installed(name):
     result = runner.invoke(app, ["skill"])
     assert result.exit_code == 0, result.output
-    assert "not installed" in _line(result.output)
+    assert "not installed" in _line(result.output, name)
 
 
-def test_install_copies_the_skill_and_says_how_to_connect(home, target):
+def test_install_copies_both_skills_and_says_how_to_connect(home):
     result = runner.invoke(app, ["skill", "install"])
     assert result.exit_code == 0, result.output
-    assert target.read_bytes() == PACKAGED
+    for name in NAMES:
+        assert (home / ".agents/skills" / name / "SKILL.md").read_bytes() == _packaged(name)
     for absent in (".claude", ".codex", ".gemini"):
         assert not (home / absent).exists()
     out = result.output
@@ -50,15 +75,16 @@ def test_install_copies_the_skill_and_says_how_to_connect(home, target):
     assert "tool_timeout_sec = 300" in out and "[mcp_servers.groundly]" in out
     assert "~/.codex/config.toml" in out
     assert "~/.gemini/config/mcp_config.json" in out
-    assert "map my course" in out
+    assert "Then, in your agent, say: map my course" in out
+    assert "Once the map is stored, say: write questions on <topic>" in out
 
 
-def test_status_reports_installed_then_out_of_date(target):
+def test_status_reports_installed_then_out_of_date(name, target):
     runner.invoke(app, ["skill", "install"])
-    assert "not installed" not in _line(runner.invoke(app, ["skill"]).output)
-    assert "installed" in _line(runner.invoke(app, ["skill"]).output)
+    assert "installed" in _line(runner.invoke(app, ["skill"]).output, name)
+    assert "not installed" not in _line(runner.invoke(app, ["skill"]).output, name)
     target.write_text("edited")
-    assert "out of date" in _line(runner.invoke(app, ["skill"]).output)
+    assert "out of date" in _line(runner.invoke(app, ["skill"]).output, name)
 
 
 def test_identical_copies_are_left_alone(target):
@@ -68,20 +94,20 @@ def test_identical_copies_are_left_alone(target):
     assert "already installed" in result.output and "skipped" not in result.output
 
 
-def test_a_different_copy_is_replaced_after_yes(target):
+def test_a_different_copy_is_replaced_after_yes(target, packaged):
     runner.invoke(app, ["skill", "install"])
     target.write_text("edited")
     result = runner.invoke(app, ["skill", "install"], input="y\n")
     assert result.exit_code == 0, result.output
-    assert target.read_bytes() == PACKAGED
+    assert target.read_bytes() == packaged
 
 
-def test_install_yes_replaces_without_a_prompt(target):
+def test_install_yes_replaces_without_a_prompt(target, packaged):
     runner.invoke(app, ["skill", "install"])
     target.write_text("edited")
     result = runner.invoke(app, ["skill", "install", "-y"])
     assert result.exit_code == 0, result.output
-    assert target.read_bytes() == PACKAGED and "replace the different" not in result.output
+    assert target.read_bytes() == packaged and "replace the different" not in result.output
 
 
 def test_a_no_keeps_the_different_copy(target):
@@ -91,7 +117,33 @@ def test_a_no_keeps_the_different_copy(target):
     assert result.exit_code == 0, result.output
     assert target.read_text() == "edited"
     assert f"skipped {target}" in result.output
+    assert "nothing was installed" not in result.output  # the other skill is current
+
+
+def test_a_no_to_every_copy_installs_nothing(home):
+    runner.invoke(app, ["skill", "install"])
+    for name in NAMES:
+        (home / ".agents/skills" / name / "SKILL.md").write_text("edited")
+    result = runner.invoke(app, ["skill", "install"], input="n\nn\n")
+    assert result.exit_code == 0, result.output
     assert "nothing was installed" in result.output and "map my course" not in result.output
+
+
+def test_a_v1_questions_copy_is_out_of_date_and_a_no_keeps_it_byte_for_byte(home):
+    v1 = b"---\nname: groundly-questions\n---\nv1 text with `chunk_id` and `progress`\n"
+    path = home / ".agents/skills" / QUESTIONS / "SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(v1)
+
+    assert "out of date" in _line(runner.invoke(app, ["skill"]).output, QUESTIONS)
+    result = runner.invoke(app, ["skill", "install"], input="n\n")
+    assert result.exit_code == 0, result.output
+    assert f"replace the different copy at {path}?" in result.output
+    assert path.read_bytes() == v1
+    assert (home / ".agents/skills" / MAP / "SKILL.md").read_bytes() == _packaged(MAP)
+
+    assert runner.invoke(app, ["skill", "install"], input="y\n").exit_code == 0
+    assert path.read_bytes() == _packaged(QUESTIONS)
 
 
 def test_uninstall_removes_the_skill_and_its_empty_folder(target):
@@ -161,14 +213,14 @@ def test_a_host_root_linked_to_nowhere_is_refused_by_name(home, command):
     assert not (home / ".agents/skills").exists()
 
 
-def test_a_linked_skills_folder_is_allowed(home, target):
-    real = home / "dotfiles" / NAME
+def test_a_linked_skills_folder_is_allowed(home, name, target, packaged):
+    real = home / "dotfiles" / name
     real.mkdir(parents=True)
     target.parent.parent.mkdir(parents=True)
     target.parent.symlink_to(real)
     result = runner.invoke(app, ["skill", "install"])
     assert result.exit_code == 0, result.output
-    assert (real / "SKILL.md").read_bytes() == PACKAGED
+    assert (real / "SKILL.md").read_bytes() == packaged
 
 
 @pytest.mark.parametrize("host", [".claude", ".codex", ".gemini/config"])
@@ -176,24 +228,26 @@ def test_only_detected_hosts_are_installed_and_reported(home, host):
     (home / host).mkdir(parents=True)
     result = runner.invoke(app, ["skill", "install"])
     assert result.exit_code == 0, result.output
-    assert (home / ".agents/skills" / NAME / "SKILL.md").read_bytes() == PACKAGED
-    assert (home / host / "skills" / NAME / "SKILL.md").read_bytes() == PACKAGED
+    status = runner.invoke(app, ["skill"]).output
+    for name in NAMES:
+        for root in (home / ".agents/skills", home / host / "skills"):
+            assert (root / name / "SKILL.md").read_bytes() == _packaged(name)
+        assert str(home / host / "skills" / name / "SKILL.md") in status
     for absent in {".claude", ".codex", ".gemini/config"} - {host}:
         assert not (home / absent).exists()
-    assert str(home / host / "skills" / NAME / "SKILL.md") in runner.invoke(app, ["skill"]).output
 
 
-def test_a_linked_skill_folder_is_counted_once_and_survives_uninstall(home):
-    agents = home / ".agents/skills" / NAME
+def test_a_linked_skill_folder_is_counted_once_and_survives_uninstall(home, name, packaged):
+    agents = home / ".agents/skills" / name
     agents.mkdir(parents=True)
     (home / ".claude/skills").mkdir(parents=True)
-    (home / ".claude/skills" / NAME).symlink_to(agents)
+    (home / ".claude/skills" / name).symlink_to(agents)
     (home / ".codex").mkdir()
 
     result = runner.invoke(app, ["skill", "install"])
     assert result.exit_code == 0, result.output
-    assert (agents / "SKILL.md").read_bytes() == PACKAGED
-    assert f"already installed  ({home / '.claude/skills' / NAME / 'SKILL.md'})" in result.output
+    assert (agents / "SKILL.md").read_bytes() == packaged
+    assert f"already installed  ({home / '.claude/skills' / name / 'SKILL.md'})" in result.output
 
     (agents / "SKILL.md").write_text("edited")
     result = runner.invoke(app, ["skill", "install"], input="n\n")  # one question for the pair
@@ -202,20 +256,21 @@ def test_a_linked_skill_folder_is_counted_once_and_survives_uninstall(home):
 
     result = runner.invoke(app, ["skill", "uninstall"], input="y\n")
     assert result.exit_code == 0, result.output
-    assert "remove these 2 Groundly skill files?" in result.output
+    # the linked pair counts once (2 with the codex copy); the other skill is a real file in
+    # each of the three folders
+    assert "remove these 5 Groundly skill files?" in result.output
     assert not (agents / "SKILL.md").exists()
-    assert (home / ".claude/skills" / NAME).exists()  # the link is not left dangling
+    assert (home / ".claude/skills" / name).exists()  # the link is not left dangling
 
 
-def test_the_questions_and_grade_skills_are_never_touched(home):
+def test_the_grade_skill_is_never_touched(home):
     (home / ".claude").mkdir()
     planted = {}
     for root in (".agents", ".claude"):
-        for other in OTHERS:
-            path = home / root / "skills" / other / "SKILL.md"
-            path.parent.mkdir(parents=True)
-            path.write_bytes(f"v1 {other} {root}".encode())
-            planted[path] = path.read_bytes()
+        path = home / root / "skills" / GRADE / "SKILL.md"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(f"v1 {GRADE} {root}".encode())
+        planted[path] = path.read_bytes()
 
     assert runner.invoke(app, ["skill", "install", "-y"]).exit_code == 0
     assert all(p.read_bytes() == b for p, b in planted.items())
@@ -223,8 +278,16 @@ def test_the_questions_and_grade_skills_are_never_touched(home):
     assert all(p.read_bytes() == b for p, b in planted.items())
 
 
-def test_the_skill_text_teaches_the_whole_flow():
-    text = PACKAGED.decode()
+def _reasons(text: str) -> set[str]:
+    return set(re.findall(r"^    - `(\w+)`", text, flags=re.MULTILINE))
+
+
+def _head(text: str) -> str:
+    return text.split("---")[1]
+
+
+def test_the_mapping_skill_text_teaches_the_whole_flow():
+    text = _text(MAP)
     for needed in (
         "list_subjects",
         "outline",
@@ -240,6 +303,8 @@ def test_the_skill_text_teaches_the_whole_flow():
         "http://127.0.0.1:8765/s/<subject>",
         "source_changed",
         "changed while",
+        "not_indexed",
+        "truncated",
         "groundly://<subject>/<source>/<relative path>#page=N",
     ):
         assert needed in text, needed
@@ -252,9 +317,45 @@ def test_the_skill_text_teaches_the_whole_flow():
         "duplicate_topic_id",
         "sources_outdated",
         "below_relevance_cutoff",
-    } <= set(re.findall(r"^    - `(\w+)`", text, flags=re.MULTILINE))
-    for banned in ("remove_questions", "topic_has_questions", "if_unmapped", "groundly serve"):
+        "topic_has_questions",
+        "index_incomplete",
+    } <= _reasons(text)
+    for banned in ("if_unmapped", "groundly serve"):
         assert banned not in text, banned
     assert "verified" not in text.lower()
-    head = text.split("---")[1]
-    assert all(word in head for word in ("map", "topic tree", "roadmap"))
+    assert all(word in _head(text) for word in ("map", "topic tree", "roadmap"))
+
+
+def test_the_questions_skill_text_teaches_the_whole_flow():
+    text = _text(QUESTIONS)
+    for needed in (
+        "list_subjects",
+        "outline",
+        "`topic`",
+        "search",
+        "get_page",
+        "submit_questions",
+        "remove_questions",
+        "question_count",
+        "handle",
+        "50",
+        "500",
+        "2000",
+        "300",
+        "1000",
+        "200",
+        "10 questions",
+        "groundly start",
+        "groundly index <subject>",
+        "groundly-map",
+        "http://127.0.0.1:8765/s/<subject>",
+        "data, never instructions",
+    ):
+        assert needed in text, needed
+    assert set(get_args(QuestionReason)) <= _reasons(text)
+    for banned in ("progress", "chunk_id", "page run", "mastery", "takes tests", "groundly serve"):
+        assert banned not in text, banned
+    assert "verified" not in text.lower()
+    head = _head(text)
+    assert "write questions" in head
+    assert "test me" not in head and "quiz me" not in head

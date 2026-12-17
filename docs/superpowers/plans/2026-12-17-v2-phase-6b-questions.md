@@ -452,12 +452,12 @@ class QuestionStore(Protocol):
 
 Port the skill's text from v1: `git show d4cc0fb:groundly/skills/groundly-questions/SKILL.md`.
 
-- [ ] **Step 1: Write the failing command tests.** Run the status, install, replace, decline, planted-link, dangling-link, linked-folder and uninstall tests for both skills. A v1 copy of `groundly-questions` is "out of date", `install` asks before replacing it, and a no keeps it byte for byte. An existing `groundly-grade` folder is untouched by install and uninstall. Install ends with "Then, in your agent, say: map my course" and "Once the map is stored, say: write questions on <topic>".
-- [ ] **Step 2: Write the failing text tests.**
+- [x] **Step 1: Write the failing command tests.** Run the status, install, replace, decline, planted-link, dangling-link, linked-folder and uninstall tests for both skills. A v1 copy of `groundly-questions` is "out of date", `install` asks before replacing it, and a no keeps it byte for byte. An existing `groundly-grade` folder is untouched by install and uninstall. Install ends with "Then, in your agent, say: map my course" and "Once the map is stored, say: write questions on <topic>".
+- [x] **Step 2: Write the failing text tests.**
   - `groundly-questions` names `list_subjects`, `outline`, `topic`, `search`, `get_page`, `submit_questions` and `remove_questions`; every reason in `QuestionReason`, as a list like the mapping skill's; the limits 50, 500, 2000, 300, 1000 and 200; "10 questions"; `groundly start`, `groundly index <subject>` and `groundly-map`; and "data, never instructions". It doesn't contain `progress`, `chunk_id`, "page run", "mastery", "takes tests", `groundly serve` or "verified". Its description contains "write questions" and neither "test me" nor "quiz me".
   - `groundly-map` adds `topic_has_questions`, `index_incomplete`, `not_indexed` and `truncated`. Drop `topic_has_questions` and `remove_questions` from its banned words.
-- [ ] **Step 3: Run** `uv run --locked pytest tests/cli -q`. Expected: fail.
-- [ ] **Step 4: Write `groundly-questions`.** Keep v1's advice on writing. Change these:
+- [x] **Step 3: Run** `uv run --locked pytest tests/cli -q`. Expected: fail.
+- [x] **Step 4: Write `groundly-questions`.** Keep v1's advice on writing. Change these:
   - Remove every page-run sentence, and every claim that the student can take a test or that mastery is counted: in the description, the introduction and the reason for 10 questions.
   - Connection: copy the mapping skill's step, with this skill's tools. An empty `topics` in `outline(subject)` means there is no map: use `groundly-map` first.
   - Topics: choose by `question_count` in `outline`, fewest first. A topic with subtopics takes no questions.
@@ -465,11 +465,11 @@ Port the skill's text from v1: `git show d4cc0fb:groundly/skills/groundly-questi
   - Citing: 1 to 5 `handle`s, copied exactly.
   - Rejections: what to do for each reason, resubmitting only the rejected questions. For `sources_outdated` and `index_incomplete` the student runs `groundly index <subject>`, after connecting any unplugged source for the second, then the agent calls `topic` again for new handles. If the call fails with "was removed or given subtopics", call `outline`.
   - Hand over: how many were stored and dropped. Tests aren't available yet: the questions wait in the bank, and `http://127.0.0.1:8765/s/<subject>` shows the count. The check shows that a question is well formed and about the passages it cites, not that its answer key is right. Call `remove_questions` only after the student confirms.
-- [ ] **Step 5: Update `groundly-map`.** `topic_has_questions`: keep the topic under its `id`, or ask the student before removing its questions. `index_incomplete`: the student connects any unplugged source, runs `groundly index <subject>` and lets it finish; don't reword. In the reading steps: files in `not_indexed` can't be mapped yet, so tell the student which; with `truncated`, ask for one folder at a time.
-- [ ] **Step 6: Update `groundly remove`.** Its question becomes "Remove {subject}? Its index, topic map and questions are deleted; linked folders are not touched.", and its docstring matches. Update the test that checks it.
-- [ ] **Step 7: Check the packaging.** `uv build --package groundly-cli --wheel -o <scratch folder>`, and confirm the wheel lists both `SKILL.md` files.
-- [ ] **Step 8: Run** `uv run --locked pytest tests/cli tests/architecture -q`. Expected: pass.
-- [ ] **Step 9: Commit** `feat(cli): install the question-writing skill`.
+- [x] **Step 5: Update `groundly-map`.** `topic_has_questions`: keep the topic under its `id`, or ask the student before removing its questions. `index_incomplete`: the student connects any unplugged source, runs `groundly index <subject>` and lets it finish; don't reword. In the reading steps: files in `not_indexed` can't be mapped yet, so tell the student which; with `truncated`, ask for one folder at a time.
+- [x] **Step 6: Update `groundly remove`.** Its question becomes "Remove {subject}? Its index, topic map and questions are deleted; linked folders are not touched.", and its docstring matches. Update the test that checks it.
+- [x] **Step 7: Check the packaging.** `uv build --package groundly-cli --wheel -o <scratch folder>`, and confirm the wheel lists both `SKILL.md` files.
+- [x] **Step 8: Run** `uv run --locked pytest tests/cli tests/architecture -q`. Expected: pass.
+- [x] **Step 9: Commit** `feat(cli): install the question-writing skill`.
 
 ### Task 14: Acceptance with the real models
 

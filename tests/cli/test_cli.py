@@ -462,7 +462,10 @@ def test_title_and_remove_ask_before_deleting(monkeypatch):
     assert r.exit_code == 0 and FakeSubjects.calls[-1] == ("title", "os", "Operating Systems")
     FakeSubjects.calls.clear()
     r = CliRunner().invoke(app, ["remove", "os"], input="n\n")
-    prompt = "Remove os? Its index and topic map are deleted; linked folders are not touched. [y/N]"
+    prompt = (
+        "Remove os? Its index, topic map and questions are deleted; "
+        "linked folders are not touched. [y/N]"
+    )
     assert prompt in r.output and r.exit_code == 1 and FakeSubjects.calls == []
     r = CliRunner().invoke(app, ["remove", "os"], input="y\n")
     assert r.exit_code == 0 and FakeSubjects.calls == [("remove", "os")]
