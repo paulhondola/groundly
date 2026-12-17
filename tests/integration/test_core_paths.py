@@ -208,7 +208,14 @@ async def test_outline_keeps_the_folder_tree(core, tmp_path):
     }
     async with Client(app.state.mcp) as mcp:
         result = await mcp.call_tool("outline", {"subject": "demo"})
-    assert result.structured_content == {**body, "topics": [], "headings": None, "omitted": []}
+    assert result.structured_content == {
+        **body,
+        "topics": [],
+        "headings": None,
+        "omitted": [],
+        "not_indexed": [],
+        "truncated": False,
+    }
 
 
 async def test_title_is_a_label_never_an_id(core, tmp_path):
