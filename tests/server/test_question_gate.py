@@ -1,3 +1,6 @@
+import subprocess
+import sys
+
 import pytest
 from groundly_server.modules.grounding.domain import (
     Checked,
@@ -113,6 +116,31 @@ def test_code_keeps_its_indentation_and_inner_blank_lines():
     body = "    int x;\n\n    x++;"
     for padded in (body, f"\n\n{body}\n\n", f"  \n\t\n{body}\n  \n", f"\r\n{body}\r\n\r\n"):
         assert clean_question(single(code=padded)).code == body
+
+
+def test_code_blank_lines_go_whatever_their_line_ending():
+    assert clean_question(single(code="\r\n\r\n  a\r\n  b\r\n\r\n")).code == "  a\r\n  b"
+    assert clean_question(single(code="\n  a  \n \n")).code == "  a  "
+    assert clean_question(single(code="  a  ")).code == "  a  "
+    assert clean_question(single(code=" \r\n\t\n")).code is None
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        pytest.param("x" + "\r\n" * 40 + "x", id="short-crlf-run"),  # exponential if backtracking
+        pytest.param("x" + "\r\n" * 50_000 + "x", id="long-crlf-run"),  # quadratic if rescanned
+        pytest.param("x" + "\n " * 50_000 + "x", id="long-space-run"),
+    ],
+)
+def test_cleaning_code_takes_linear_time(code):
+    # A subprocess, so a backtracking pattern fails the test instead of freezing the run.
+    script = (
+        "import sys\n"
+        "from groundly_server.modules.grounding.domain import QuestionDraft, clean_question\n"
+        "clean_question(QuestionDraft('single', 's', sys.stdin.read(), (), None, ()))\n"
+    )
+    subprocess.run([sys.executable, "-c", script], input=code, text=True, check=True, timeout=5)
 
 
 @pytest.mark.parametrize("count", [2, 6])

@@ -2,7 +2,6 @@
 gate shows that a question is well formed and about the passages it cites. It never shows that
 an answer key is right, and no text may say so."""
 
-import re
 from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
@@ -35,9 +34,6 @@ QuestionReason = Literal[
 
 # kind -> (fewest options, most options)
 _OPTION_COUNTS = {"single": (2, 6), "multiple": (3, 8)}
-
-_LEADING_BLANK_LINES = re.compile(r"\A(?:[^\S\n]*\n)+")
-_TRAILING_BLANK_LINES = re.compile(r"(?:\r?\n[^\S\n]*)+\Z")
 
 
 class TopicChanged(RuntimeError):
@@ -103,7 +99,12 @@ def _code(code: str | None) -> str | None:
     """Only blank lines at the start and end go: indentation is part of the code."""
     if code is None or not code.strip():
         return None
-    return _TRAILING_BLANK_LINES.sub("", _LEADING_BLANK_LINES.sub("", code))
+    # String scans, not regexes: the text is unbounded here, and a pattern over blank-line runs
+    # backtracks.
+    head = code[: len(code) - len(code.lstrip())]
+    code = code[head.rfind("\n") + 1 :]
+    end = code.find("\n", len(code.rstrip()))
+    return code if end == -1 else code[:end].removesuffix("\r")
 
 
 def clean_question(draft: QuestionDraft) -> QuestionDraft:
