@@ -168,7 +168,9 @@ async def test_submit_tree_names_a_material_removed_during_the_check(database, s
     assert _everything(database) == before
 
 
-async def test_a_cancelled_replace_stores_nothing(database, store, monkeypatch):
+async def test_a_cancelled_replace_leaves_the_old_map(database, store, monkeypatch):
+    await store.replace("os", [_topic("Kept")], frozenset())
+    before, ids = _everything(database), await _ids(store)
     reached, release, finished = threading.Event(), threading.Event(), threading.Event()
     real = adapters.run_unit_of_work
 
@@ -187,14 +189,14 @@ async def test_a_cancelled_replace_stores_nothing(database, store, monkeypatch):
         return await real(held)
 
     monkeypatch.setattr(adapters, "run_unit_of_work", paused)
-    task = asyncio.create_task(store.replace("os", [_topic("Never")], frozenset()))
+    task = asyncio.create_task(store.replace("os", [_topic("Never")], ids))
     assert await asyncio.to_thread(reached.wait, 5)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
     release.set()
     assert await asyncio.to_thread(finished.wait, 5)
-    assert _everything(database) == [[], [], [], []]
+    assert _everything(database) == before and before[0]
 
 
 async def test_an_error_halfway_leaves_the_old_map(database, store):
@@ -250,6 +252,16 @@ async def test_a_confirmation_never_lands_on_the_snapshot_that_took_a_row_id(dat
     await store.replace("os", [_topic("Three", kept, newer)], await _ids(store))
     assert max((row[0], row[1]) for row in _rows(database, "evidence")) == (dropped, "h2")
     await store.confirm("os", [Confirmation(pending.handle, "s2", 9)])
+    assert _rows(database, "evidence_confirmations") == []
+
+
+async def test_dropping_confirmed_evidence_drops_its_confirmation(database, store):
+    await store.replace("os", [_topic("One", _passage("h1"))], frozenset())
+    _change(database, "a.pdf", sha256="s2")
+    await store.confirm("os", [Confirmation("h1", "s2", 3)])
+    assert len(_rows(database, "evidence_confirmations")) == 1
+    await store.replace("os", [_topic("Two", _passage("h2", "b.pdf"))], await _ids(store))
+    assert [row[1] for row in _rows(database, "evidence")] == ["h2"]
     assert _rows(database, "evidence_confirmations") == []
 
 

@@ -2,13 +2,14 @@
 name: requirements-reviewer
 description: "Map promised outcomes to implementation and evidence."
 tools: Read, Grep, Glob, Bash
+model: opus
 ---
 
 Read `.claude/skills/review/protocol.md` from the trusted Groundly checkout before reviewing. If it is unavailable, report failed. Review independently, read only. Do not delegate.
 
 ## Checks
 
-Extract mandatory and optional outcomes from the linked issue, PR description, phase acceptance list and plan. Resolve conflicts using approved decisions. Trace each applicable promise to behavior and a test or other evidence. Separate future phases and flag unavailable mandatory sources.
+Extract mandatory and optional outcomes from the linked issue, PR description, phase acceptance list and plan. Resolve conflicts using approved decisions. The spec outranks the plan: quote the spec's words for each outcome, and judge the code against those, not against the plan's version of them. Trace each applicable promise to behavior and a test or other evidence. Separate future phases and flag unavailable mandatory sources.
 
 ## Optional guidance
 

@@ -154,6 +154,9 @@
     />
     <div class="flex min-w-0 flex-1 flex-wrap items-start gap-4 lg:gap-6">
       <div class="flex min-w-0 flex-[999_1_22rem] flex-col gap-3">
+        {#if outline.isError && !filesOpen && outline.error.message !== tree.error?.message}
+          <p class="text-destructive" role="alert">Files: {outline.error.message}</p>
+        {/if}
         {#if tree.isError}
           <p class="text-destructive" role="alert">{tree.error.message}</p>
         {/if}

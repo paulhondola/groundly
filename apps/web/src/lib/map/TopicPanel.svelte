@@ -62,7 +62,7 @@
         {:else if source.state === "removed"}
           <p class="text-xs text-destructive">this file was removed</p>
         {/if}
-        {#if !source.available}
+        {#if !source.available && source.state !== "removed"}
           <p class="text-xs text-destructive">unavailable</p>
         {/if}
         <p class="text-sm leading-relaxed whitespace-pre-wrap">{source.text}</p>

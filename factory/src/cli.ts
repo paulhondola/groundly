@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { git } from "./git.ts";
 import { ci, ready, review } from "./github.ts";
-import { draftPlan, fix, note, round, start, status, task, type RoundKind } from "./run.ts";
+import { draftPlan, fix, note, remember, round, start, status, task, type RoundKind } from "./run.ts";
 
 const USAGE = `Usage: node factory/src/cli.ts <command>
   plan <plan>
@@ -49,7 +49,18 @@ try {
   const values = flagged ? args.slice(0, -1) : args;
   if (!command || values.length !== command.values) throw new Error(USAGE);
   const root = git(process.cwd(), "rev-parse", "--show-toplevel");
-  console.log(JSON.stringify(await command.run(root, values[0] ?? "", flagged), null, 2));
+  // `plan` and `status` change nothing, so the history leaves them out.
+  const keep = (outcome: { refused?: string }) => {
+    if (name !== "plan" && name !== "status") remember(root, process.argv.slice(2), outcome);
+  };
+  try {
+    const result = await command.run(root, values[0] ?? "", flagged);
+    keep({});
+    console.log(JSON.stringify(result, null, 2));
+  } catch (error) {
+    keep({ refused: (error as Error).message });
+    throw error;
+  }
 } catch (error) {
   console.error((error as Error).message);
   process.exitCode = 1;

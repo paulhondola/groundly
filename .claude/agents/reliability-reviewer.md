@@ -2,6 +2,7 @@
 name: reliability-reviewer
 description: "Trace failure recovery, concurrency and durable state."
 tools: Read, Grep, Glob, Bash
+model: opus
 ---
 
 Read `.claude/skills/review/protocol.md` from the trusted Groundly checkout before reviewing. If it is unavailable, report failed. Review independently, read only. Do not delegate.
