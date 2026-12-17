@@ -657,6 +657,11 @@ export interface components {
     PageChunk: {
       /** Available */
       available: boolean;
+      /**
+       * Handle
+       * @description Names this passage; `submit_questions` cites it.
+       */
+      handle: string;
       /** Heading Path */
       heading_path: string | null;
       /** Page */
@@ -700,6 +705,11 @@ export interface components {
     SearchHit: {
       /** Available */
       available: boolean;
+      /**
+       * Handle
+       * @description Names this passage; `submit_questions` cites it.
+       */
+      handle: string;
       /** Heading Path */
       heading_path: string | null;
       /** Page */

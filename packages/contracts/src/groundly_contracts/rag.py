@@ -8,7 +8,7 @@ from groundly_contracts.api import CacheStats, CacheWarning
 
 # A content revision: the sha256 of the file's bytes, lowercase hex.
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
-# Names one indexed passage of one revision. Private between Core and RAG.
+# Names one indexed passage of one revision; public as the id a question cites.
 Handle = Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]
 
 

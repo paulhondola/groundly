@@ -1,4 +1,5 @@
 import json
+import re
 import shutil
 import sqlite3
 from pathlib import Path
@@ -457,3 +458,32 @@ async def test_context_is_never_cited(core, tmp_path):
             await mcp.call_tool("get_page", {"uri": f"{pdf_base_uri}#page=9999"})
         ).structured_content["result"]
         assert past_end == []
+
+
+async def test_a_passage_has_one_handle_wherever_it_is_read(core, tmp_path):
+    app, client = core
+    await indexed(client, "demo", path=str(corpus(tmp_path)))
+    hit = (await client.get("/api/subjects/demo/search", params={"q": QUERY})).json()["hits"][0]
+    assert re.fullmatch(r"[0-9a-f]{16}", hit["handle"])
+
+    def handles(chunks):
+        return [c["handle"] for c in chunks if c["text"] == hit["text"]]
+
+    async with Client(app.state.mcp) as mcp:
+        mcp_search = (
+            await mcp.call_tool("search", {"subject": "demo", "query": QUERY})
+        ).structured_content["result"]
+        mcp_page = (await mcp.call_tool("get_page", {"uri": hit["uri"]})).structured_content[
+            "result"
+        ]
+        resource = json.loads((await mcp.read_resource(hit["uri"]))[0].text)
+    http_page = (await client.get("/api/page", params={"uri": hit["uri"]})).json()["chunks"]
+    assert handles(http_page) == [hit["handle"]]
+    assert handles(mcp_page) == [hit["handle"]]
+    assert handles(mcp_search) == [hit["handle"]]
+    assert handles([c for page in resource.values() for c in page]) == [hit["handle"]]
+
+    with sqlite3.connect(tmp_path / "home/subjects" / "demo" / "subject.db") as c:
+        c.execute("update materials set sha256 = ?", ("0" * 64,))
+    again = (await client.get("/api/subjects/demo/search", params={"q": QUERY})).json()["hits"][0]
+    assert again["stale"] is True and again["handle"] == hit["handle"]

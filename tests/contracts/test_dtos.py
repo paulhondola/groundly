@@ -94,6 +94,7 @@ def test_explain_dtos_validate_bounds_and_extra_fields():
     pub = HitExplain(channels={"dense": 1}, fused_score=0.016, fused_rank=1, rerank_score=0.9)
     hit = SearchHit(
         uri="groundly://s/src/a.pdf#page=1",
+        handle="a" * 16,
         source="src",
         relative_path="a.pdf",
         page=1,

@@ -78,12 +78,12 @@ Run with `/deliver`.
 **Interfaces:**
 - Produces: a required field `handle: str` on `SearchHit` and `PageChunk`.
 
-- [ ] **Step 1: Write the failing test** `test_a_passage_has_one_handle_wherever_it_is_read` in `test_core_paths.py`: index a folder; a hit's `handle` from `GET /api/subjects/{subject}/search` has 16 hex characters and equals that passage's `handle` from `GET /api/page`, from the MCP tools `search` and `get_page`, and from the `groundly://` resource. Then set that file's `sha256` in `materials` to another revision with `sqlite3` and search: the hit is `stale` and keeps its handle.
-- [ ] **Step 2: Run** it. Expected: `KeyError: 'handle'`.
-- [ ] **Step 3: Implement.** Copy `h.handle` and `ch.handle` in the two handlers. Update the comment on `Handle` in `rag.py`, which calls it private between Core and RAG. Add to the descriptions of `search` and `get_page`: each passage has a `handle`, which is what `submit_questions` cites. Give `handle` to the passages built in `tests/contracts/test_dtos.py`, `tests/cli/test_cli.py` and `tests/client/test_client.py`. `groundly search` prints no handle.
-- [ ] **Step 4: Regenerate** OpenAPI and the TypeScript types as the constraints say.
-- [ ] **Step 5: Run** `uv run --locked pytest tests/integration/test_core_paths.py tests/contracts tests/cli tests/client tests/relay tests/architecture -q`. Expected: pass.
-- [ ] **Step 6: Commit** `feat(retrieval): give every public passage its handle`.
+- [x] **Step 1: Write the failing test** `test_a_passage_has_one_handle_wherever_it_is_read` in `test_core_paths.py`: index a folder; a hit's `handle` from `GET /api/subjects/{subject}/search` has 16 hex characters and equals that passage's `handle` from `GET /api/page`, from the MCP tools `search` and `get_page`, and from the `groundly://` resource. Then set that file's `sha256` in `materials` to another revision with `sqlite3` and search: the hit is `stale` and keeps its handle.
+- [x] **Step 2: Run** it. Expected: `KeyError: 'handle'`.
+- [x] **Step 3: Implement.** Copy `h.handle` and `ch.handle` in the two handlers. Update the comment on `Handle` in `rag.py`, which calls it private between Core and RAG. Add to the descriptions of `search` and `get_page`: each passage has a `handle`, which is what `submit_questions` cites. Give `handle` to the passages built in `tests/contracts/test_dtos.py`, `tests/cli/test_cli.py` and `tests/client/test_client.py`. `groundly search` prints no handle.
+- [x] **Step 4: Regenerate** OpenAPI and the TypeScript types as the constraints say.
+- [x] **Step 5: Run** `uv run --locked pytest tests/integration/test_core_paths.py tests/contracts tests/cli tests/client tests/relay tests/architecture -q`. Expected: pass.
+- [x] **Step 6: Commit** `feat(retrieval): give every public passage its handle`.
 
 ### Task 3: Headings name what the index lacks
 

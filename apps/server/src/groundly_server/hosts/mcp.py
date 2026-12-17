@@ -90,9 +90,10 @@ def build_mcp(container: AsyncContainer) -> FastMCP:
         is examined on. Use it for ANY question about `subject`, including ones you already
         know the general answer to: a course's definitions, notation, emphasis and worked
         examples are what the student is graded on, and they differ from the textbook
-        treatment. Returns ranked verbatim chunks, each with its path, page and a
-        `groundly://` uri you can cite. No LLM call, no provider needed — you compose the
-        answer from what comes back, so cite the chunks you used. A hit marked `stale` was
+        treatment. Returns ranked verbatim chunks, each with its path, page, a
+        `groundly://` uri you can cite and a `handle`, which is what `submit_questions` cites.
+        No LLM call, no provider needed — you compose the answer from what comes back, so cite
+        the chunks you used. A hit marked `stale` was
         read from an older revision of its file: it may no longer be in the source, so do not
         cite it as the course's text."""
         return (await send(Search(subject, query, k))).hits
@@ -142,7 +143,8 @@ def build_mcp(container: AsyncContainer) -> FastMCP:
         """Open what a search citation points to: pass a hit's `uri` verbatim to read every
         chunk on that page, in order — use it when a hit needs its surrounding context. A uri
         without `#page` returns the whole material; change N to read a neighbouring page; an
-        empty list means you are past the end. Verbatim indexed text only."""
+        empty list means you are past the end. Each chunk has a `handle`, which is what
+        `submit_questions` cites. Verbatim indexed text only."""
         result: PageResult = await send(GetPage(uri))
         return result.chunks
 

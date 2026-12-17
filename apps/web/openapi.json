@@ -826,6 +826,11 @@
             "title": "Available",
             "type": "boolean"
           },
+          "handle": {
+            "description": "Names this passage; `submit_questions` cites it.",
+            "title": "Handle",
+            "type": "string"
+          },
           "heading_path": {
             "anyOf": [
               {
@@ -863,6 +868,7 @@
         },
         "required": [
           "uri",
+          "handle",
           "page",
           "heading_path",
           "text",
@@ -980,6 +986,11 @@
             "title": "Available",
             "type": "boolean"
           },
+          "handle": {
+            "description": "Names this passage; `submit_questions` cites it.",
+            "title": "Handle",
+            "type": "string"
+          },
           "heading_path": {
             "anyOf": [
               {
@@ -1030,6 +1041,7 @@
         },
         "required": [
           "uri",
+          "handle",
           "source",
           "relative_path",
           "page",

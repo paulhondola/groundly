@@ -95,6 +95,7 @@ class JobList(_Strict):
 
 class SearchHit(_Strict):
     uri: str
+    handle: str = Field(description="Names this passage; `submit_questions` cites it.")
     source: str
     relative_path: str
     page: int | None
@@ -126,6 +127,7 @@ class SearchResult(_Strict):
 
 class PageChunk(_Strict):
     uri: str
+    handle: str = Field(description="Names this passage; `submit_questions` cites it.")
     page: int | None
     heading_path: str | None
     text: str

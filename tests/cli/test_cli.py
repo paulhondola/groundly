@@ -352,6 +352,7 @@ def test_search_explain_formats_absent_channels_and_optional_rerank(monkeypatch)
                 hits=[
                     SearchHit(
                         uri="groundly://demo/corpus/a.pdf#page=1",
+                        handle="a" * 16,
                         source="corpus",
                         relative_path="a.pdf",
                         page=1,
@@ -363,6 +364,7 @@ def test_search_explain_formats_absent_channels_and_optional_rerank(monkeypatch)
                     ),
                     SearchHit(
                         uri="groundly://demo/corpus/b.pdf#page=2",
+                        handle="b" * 16,
                         source="corpus",
                         relative_path="b.pdf",
                         page=2,

@@ -82,6 +82,7 @@ class SearchHandler:
             hits.append(
                 SearchHit(
                     uri=citation_uri(subject, h.source, h.relative_path, h.page),
+                    handle=h.handle,
                     source=h.source,
                     relative_path=h.relative_path,
                     page=h.page,
@@ -133,6 +134,7 @@ class GetPageHandler:
         chunks = [
             PageChunk(
                 uri=citation_uri(c.subject, c.source, c.relative_path, ch.page),
+                handle=ch.handle,
                 page=ch.page,
                 heading_path=ch.heading_path,
                 text=ch.text,
