@@ -255,10 +255,13 @@ class FileHeadings(_Strict):
 
 
 class HeadingList(_Strict):
-    """`omitted` names the files that did not fit in this reply, to be asked for next."""
+    """`omitted` names the files whose headings did not fit in this reply, to be asked for next.
+    `not_indexed` names files whose text can't be read yet. `truncated`: some names did not fit."""
 
     files: list[FileHeadings]
     omitted: list[str]
+    not_indexed: list[str]
+    truncated: bool
 
 
 class CourseOutline(_Strict):
@@ -271,6 +274,14 @@ class CourseOutline(_Strict):
     topics: list["TopicSummary"] | None
     headings: list[FileHeadings] | None
     omitted: list[str]
+    not_indexed: list[str] = Field(
+        description="Files at or under `path` that the index has no text for: indexing failed, "
+        "was skipped or hasn't finished. Empty without a path."
+    )
+    truncated: bool = Field(
+        description="Some file names in `omitted` or `not_indexed` did not fit: ask for one "
+        "folder at a time."
+    )
 
 
 class CacheUsage(_Strict):

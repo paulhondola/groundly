@@ -94,15 +94,15 @@ Run with `/deliver`.
 **Interfaces:**
 - Produces: `HeadingList(files, omitted, not_indexed: list[str], truncated: bool)`; the same two fields on `CourseOutline`, which are `[]` and `False` without a path; `HEADINGS_BUDGET = 30_000` and `PATHS_BUDGET = 9_500` in the domain. The remaining 500 characters hold the reply's other fields.
 
-- [ ] **Step 1: Write the failing handler tests** in `tests/server/test_headings.py`:
+- [x] **Step 1: Write the failing handler tests** in `tests/server/test_headings.py`:
   - `test_files_the_index_lacks_are_named`: of three files Core found, with the statuses `indexed`, `failed` and `skipped`, RAG returns none. All three are in `not_indexed`, as `corpus/<path>` in path order, and `truncated` is false. A file RAG holds at an older revision is listed in `files` as stale, not there. A file the last scan didn't find is in neither. A path to one folder lists only that folder's files. A file on an unplugged source that the index lacks is listed.
   - `test_the_reply_stays_under_40000_characters`: 400 files with long headings and 400 the index lacks, with paths of about 120 characters. `CourseOutline(...).model_dump_json()` built from the result, as the host does, is under 40,000 characters, `truncated` is true, and `omitted` holds a prefix of the omitted paths. Because `omitted` fills the space first, `not_indexed` is empty.
   - `test_a_file_larger_than_the_budget_comes_whole`: exactly one file is returned whole and the path lists are still filled.
   - Update the existing tests for the new budget.
-- [ ] **Step 2: Run** them. Expected: failures for the missing fields.
-- [ ] **Step 3: Implement.** A file under the path whose row is `available`, and that RAG didn't return, is not indexed. Count each `FileHeadings` as its `model_dump_json()` plus one separator. Count each path as its JSON string plus one separator, `omitted` first and then `not_indexed`, both in path order, and stop at the first one that doesn't fit. `truncated` is true when any path was left out. In the host, pass the two fields on. The description of `outline` says that `not_indexed` names files whose text can't be read yet, because indexing failed, was skipped or hasn't finished, that new files an interrupted run never reached aren't listed, and that `truncated` means some file names didn't fit: ask for one folder at a time. Add both fields to the expected reply in `test_outline_gives_files_and_map_without_a_path`.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/server tests/integration/test_topic_map.py tests/relay tests/architecture -q`. Expected: pass.
-- [ ] **Step 5: Commit** `feat(retrieval): name the files an outline has no headings for`.
+- [x] **Step 2: Run** them. Expected: failures for the missing fields.
+- [x] **Step 3: Implement.** A file under the path whose row is `available`, and that RAG didn't return, is not indexed. Count each `FileHeadings` as its `model_dump_json()` plus one separator. Count each path as its JSON string plus one separator, `omitted` first and then `not_indexed`, both in path order, and stop at the first one that doesn't fit. `truncated` is true when any path was left out. In the host, pass the two fields on. The description of `outline` says that `not_indexed` names files whose text can't be read yet, because indexing failed, was skipped or hasn't finished, that new files an interrupted run never reached aren't listed, and that `truncated` means some file names didn't fit: ask for one folder at a time. Add both fields to the expected reply in `test_outline_gives_files_and_map_without_a_path`.
+- [x] **Step 4: Run** `uv run --locked pytest tests/server tests/integration/test_topic_map.py tests/relay tests/architecture -q`. Expected: pass.
+- [x] **Step 5: Commit** `feat(retrieval): name the files an outline has no headings for`.
 
 ### Task 4: Schema 3, and handles that follow the text
 

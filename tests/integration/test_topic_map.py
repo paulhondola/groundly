@@ -187,7 +187,14 @@ async def test_outline_gives_files_and_map_without_a_path(core, tmp_path):
         stored = (await _call(mcp, "submit_tree", tree=[topic]))["topics"]
         outline = await _call(mcp, "outline")
         http = (await client.get("/api/subjects/demo/outline")).json()
-    assert outline == {**http, "topics": stored, "headings": None, "omitted": []}
+    assert outline == {
+        **http,
+        "topics": stored,
+        "headings": None,
+        "omitted": [],
+        "not_indexed": [],
+        "truncated": False,
+    }
     assert [t["title"] for t in stored] == [topic["title"]]
 
 
