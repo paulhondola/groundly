@@ -52,7 +52,8 @@
   let sheetOpen = $state(false);
   const filesOpen = $derived(
     wide.current
-      ? choice === "open" || (choice !== "closed" && tree.data?.topics.length === 0)
+      ? choice === "open" ||
+          (choice !== "closed" && (tree.data ? tree.data.topics.length === 0 : tree.isError))
       : sheetOpen,
   );
 

@@ -42,7 +42,7 @@
         (source.page === null ? "" : ` · page ${source.page}`)}
       <li class="flex flex-col gap-1 py-3">
         <p class="text-xs text-muted-foreground">
-          {#if source.state === "current" && isPdf(source.relative_path)}
+          {#if source.state === "current" && source.available && isPdf(source.relative_path)}
             <a
               href={materialHref(subject, source.source, source.relative_path, source.page)}
               target="_blank"
