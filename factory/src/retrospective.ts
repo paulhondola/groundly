@@ -72,7 +72,9 @@ function resolve(root: string, selector: string | undefined, includeArchive: boo
   requireCondition(results.size < 2, `Several deliveries match: ${[...results.keys()].join(", ")}`);
   const result = results.values().next().value;
   if (result?.kind === "live") {
-    requireCondition(result.run.done && result.pr.state === "MERGED", `Delivery for PR ${result.pr.number} must be finished and merged`);
+    const { run, pr } = result;
+    const finished = run.done || (run.readyPending && run.pr?.url === pr.url && pr.headRefOid === run.head);
+    requireCondition(finished && pr.state === "MERGED", `Delivery for PR ${pr.number} must be finished and merged`);
   }
   if (result) return result;
   if (selectedPr) {

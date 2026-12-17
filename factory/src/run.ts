@@ -52,6 +52,7 @@ export interface Run {
   ci: CiRecord | null;
   review: Review | null;
   done: boolean;
+  readyPending?: boolean;
 }
 
 export type Next =
@@ -174,11 +175,16 @@ export function validateWorkspacePlan(root: string, path: string): void {
   checkPlanPath(path);
   const local = phaseWorkspace(root);
   if (local) requireCondition(branch(root) === local.branch, `The phase's delivery branch is ${local.branch}`);
+  if (local?.plan === path || (local && !local.plan && load(root)?.plan === path)) {
+    readCommittedPlan(root, path);
+    return;
+  }
   const owners = workspaceRoots(root).filter((other) => {
     if (other === root || !existsSync(other)) return false;
     const candidate = phaseWorkspace(other);
     if (!candidate || branch(other) !== candidate.branch) return false;
-    if (candidate.plan === path || load(other)?.plan === path) return true;
+    if (candidate.plan) return candidate.plan === path;
+    if (load(other)?.plan === path) return true;
     if (!existsSync(join(other, path))) return false;
     const base = git(other, "merge-base", "origin/main", "HEAD");
     return Boolean(git(other, "diff", "--diff-filter=A", "--name-only", base, "HEAD", "--", path));
@@ -218,6 +224,11 @@ export function recordSession(root: string, run: Run, host: string, session: str
 export function start(root: string, planPath: string, { accept = false } = {}): Run {
   const current = load(root);
   const workBranch = branch(root);
+  if (current?.done && current.plan === planPath && current.branch === workBranch) {
+    requireCondition(planAt(root, "HEAD", planPath).body === approvedPlan(root, current).body,
+      "The completed delivery's approved plan has changed");
+    return current;
+  }
   if (current && !current.done) {
     requireCondition(current.plan === planPath && current.branch === workBranch,
       `A run is unfinished for ${current.plan} on branch ${current.branch}`);
@@ -355,7 +366,7 @@ export function status(root: string): Status | null {
     plan: run.plan, branch: run.branch, head: run.head, dirty: !isClean(root), next,
     rounds: run.rounds, notes: run.notes, pr,
   });
-  if (run.done) return report({ step: "done" });
+  if (run.done) return report({ step: "done" }, run.pr ? findPr(root, run) : null);
   loadActive(root);
   const reason = needsAcceptance(root, run);
   if (reason) return report({ step: "ask", reason });

@@ -598,11 +598,11 @@ test("the first pending CI binds the PR and refuses a replacement", async (t) =>
   assert.equal(nextStep(root)?.step, "ask");
 });
 
-test("CI rechecks the latest attempt before saving a completed result", async (t) => {
+test("older CI completion cannot replace a newer saved attempt", async (t) => {
   const { root, gh } = published(t);
   gh.reply("run list", ciRow("completed", "failure", 1));
   const result = await ci(root, { bind: (operation) => operation(), write: (operation) => {
-    gh.reply("run list", ciRow("completed", "success", 2));
+    save(root, { ...recorded(root), ci: { head: recorded(root).head, result: "passed", runId: 5, attempt: 2 } });
     return operation();
   } });
   assert.equal(result.attempt, 2);
@@ -729,6 +729,16 @@ test("ready marks the draft", async (t) => {
   assert.deepEqual(result.advice, [advice]);
   assert.deepEqual(result.waived, [waived]);
   assert.equal(recorded(f.root).done, true);
+});
+
+test("a completed delivery can resume its open PR after readiness", async (t) => {
+  const f = await reviewed(t);
+  f.gh.write("pr ready", { "pr list": [pr(f.head(), { isDraft: false })] });
+  await ready(f.root, noWait);
+  assert.equal(start(f.root, PLAN_PATH).done, true);
+  assert.equal(status(f.root)?.pr?.url, pr(f.head()).url);
+  f.gh.reply("pr list", [pr(f.head(), { state: "MERGED", isDraft: false })]);
+  assert.equal(status(f.root)?.pr?.state, "MERGED");
 });
 
 test("ready refuses", async (t) => {

@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -9,13 +10,15 @@ import { archiveRetrospective, removePhaseWorkspace, resolveRetrospective } from
 import { draftPlan, fix, note, recordSession, registerPhasePlan, remember, round, start, status, task, validateWorkspacePlan, type RoundKind } from "./run.ts";
 import { ensureWorkspace, phaseWorkspace, renameWorkspace } from "./workspace.ts";
 
+const factoryCli = fileURLToPath(import.meta.url);
+
 async function main(args: string[]): Promise<unknown> {
   const root = git(process.cwd(), "rev-parse", "--show-toplevel");
   const token = process.env.GROUNDLY_FACTORY_CLAIM ?? "";
   const write = <T>(operation: () => T) => withClaim(root, token, operation);
   const [name, value, flag, home] = args;
   if (name === "retro") {
-    if (value === "resolve" && args.length <= 3) return resolveRetrospective(root, flag);
+    if (value === "resolve" && args.length <= 3) return { ...resolveRetrospective(root, flag), factoryCli };
     if (value === "archive" && flag && args.length <= 4) return write(() => archiveRetrospective(root, flag, home));
     throw new Error("Usage: retro resolve [plan-or-pr] | retro archive <report-path> [PR]");
   }
@@ -28,7 +31,7 @@ async function main(args: string[]): Promise<unknown> {
     if (value === "plan" && flag && args.length === 3) return write(() => { registerPhasePlan(root, flag); return { plan: flag }; });
     if (value === "rename" && flag && args.length === 3) return write(() => renameWorkspace(root, flag));
     if (value && (args.length === 2 || (args.length === 4 && flag === "--home" && home))) {
-      return ensureWorkspace(root, value, home ?? process.env.GROUNDLY_WORKSPACE_HOME ?? join(homedir(), ".codex", "worktrees"));
+      return { ...ensureWorkspace(root, value, home ?? process.env.GROUNDLY_WORKSPACE_HOME ?? join(homedir(), ".codex", "worktrees")), factoryCli };
     }
     throw new Error("Usage: workspace <phase> [--home <absolute-path>] | workspace current | workspace plan <path> | workspace rename <phase> | workspace remove <phase>");
   }
@@ -75,6 +78,7 @@ async function main(args: string[]): Promise<unknown> {
       else if (value && (args.length === 2 || (args.length === 3 && flag === "--extra")) && name === "round") {
         result = round(root, value as RoundKind, { extra: flag === "--extra" });
       } else if (value && (args.length === 2 || (args.length === 3 && flag === "--accept")) && name === "start") {
+        validateWorkspacePlan(root, value);
         const run = start(root, value, { accept: flag === "--accept" });
         const host = process.env.GROUNDLY_FACTORY_HOST;
         const session = process.env.GROUNDLY_FACTORY_SESSION;

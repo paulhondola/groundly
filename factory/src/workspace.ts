@@ -11,8 +11,24 @@ export const archiveDirectory = (root: string) => join(commonGitDir(root), "grou
 const metadata = (root: string) => join(stateDirectory(root), "phase.json");
 
 export function workspaceRoots(root: string): string[] {
-  return git(root, "worktree", "list", "--porcelain", "-z").split("\0")
+  const common = commonGitDir(root);
+  const registered = git(root, "worktree", "list", "--porcelain", "-z").split("\0")
     .filter((entry) => entry.startsWith("worktree ")).map((entry) => entry.slice(9));
+  return registered.filter(existsSync).map((path) => {
+    let candidate: string;
+    try {
+      candidate = git(path, "rev-parse", "--show-toplevel");
+      requireCondition(candidate === realpathSync(path) && commonGitDir(candidate) === common, "Different repository");
+      const directory = gitDir(candidate);
+      if (directory !== common) {
+        const backlink = readFileSync(join(directory, "gitdir"), "utf8").replace(/\r?\n$/, "");
+        requireCondition(realpathSync(backlink) === realpathSync(join(candidate, ".git")), "Different worktree");
+      }
+    } catch {
+      throw new Error(`Registered worktree does not belong to this repository: ${path}`);
+    }
+    return candidate;
+  });
 }
 
 export function phaseWorkspace(root: string): PhaseWorkspace | null {
@@ -80,7 +96,10 @@ export function ensureWorkspace(root: string, phase: string, workspaceHome: stri
     refuseArchivedPhase(root, phase);
     const existing = findWorkspace(root, phase);
     if (!existing) return null;
-    return phaseWorkspace(existing.root) ?? register(existing);
+    const current = phaseWorkspace(existing.root);
+    if (!current) return register(existing);
+    requireCondition(current.phase === phase, `Workspace now belongs to phase ${current.phase}; reopen it by that ID`);
+    return current;
   };
   const registered = changeInventory(root, phase, reuse);
   if (registered) return registered;

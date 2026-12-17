@@ -9,7 +9,7 @@ You are the orchestrator of one delivery run. You start agents, run the delivery
 
 Plan: $ARGUMENTS
 
-Run the script from the phase worktree root as `node factory/src/cli.ts <command>`, written below as `deliver <command>`. It prints JSON, or refuses with one reason and exit code 1.
+Run the script from the phase worktree root as `node factory/src/cli.ts <command>`, written below as `deliver <command>`. For a legacy workspace that predates the new CLI, use the absolute trusted `factoryCli` path printed by the phase handoff, with the phase workspace as cwd. It prints JSON, or refuses with one reason and exit code 1.
 
 **No plan given:** run `deliver status`, tell Paul where the run stands, and stop. Change nothing.
 
@@ -32,7 +32,7 @@ For each agent assignment give the absolute phase root and expected branch. Writ
 | `fix-review` | Start a `review-fixer` with the blockers and ask it to check them first. Take any it disputes to Paul, with the evidence from both sides. If Paul waives one, add the reason given as `waived` and record the report again. If confirmed blockers remain, run `deliver round review`, then tell the same agent to fix them. |
 | `ready` | Run `deliver ready`. If it refuses, run `deliver status`. If that still says `ready`, ask Paul. |
 | `ask` | Ask Paul, giving `reason`. |
-| `done` | Turn on Auto-fix as described below, unless Paul has turned it off for this PR. Report to Paul: whether Auto-fix is on, the PR link, advice left over, waived blockers, the questions Paul answered, and the rounds used. Paul merges. |
+| `done` | For an open PR, turn on Auto-fix as described below unless Paul has turned it off. If the bound PR is merged or closed, release the claim and report its state. If the PR cannot be resolved, report that and ask Paul. Report the PR link, monitor state, advice, waivers, decisions, and rounds used. Paul merges. |
 
 ## Auto-fix
 

@@ -71,37 +71,55 @@ function publishedRun(root: string): { run: Run; pr: PullRequest } {
 // Looks every 30 seconds: up to 3 minutes for a run to appear, 45 minutes in all.
 export async function ci(root: string, { wait = sleep, write = unguarded, bind = write }:
   { wait?: Wait; write?: WriteGuard; bind?: WriteGuard } = {}): Promise<CiOutcome> {
-  const { run, pr } = bind(() => {
-    const published = publishedRun(root);
-    requireCondition(published.pr.baseRefName === "main", "The PR doesn't target main");
-    if (!published.run.pr) {
-      save(root, { ...published.run, pr: { url: published.pr.url, number: published.pr.number } });
-    }
-    return published;
-  });
+  const { run, pr } = publishedRun(root);
+  requireCondition(pr.baseRefName === "main", "The PR doesn't target main");
+  const currentRun = () => {
+    const current = loadActive(root);
+    requireCondition(current.start === run.start && current.plan === run.plan
+      && current.head === run.head && head(root) === run.head && (!current.pr || current.pr.url === pr.url),
+      "The delivery or PR changed while CI was running");
+    return current;
+  };
+  if (!run.pr) {
+    bind(() => {
+      const current = currentRun();
+      if (!current.pr) save(root, { ...current, pr: { url: pr.url, number: pr.number } });
+    });
+  }
+
   for (let waits = 0; ; waits++) {
     const found = ciRun(root, run.head);
     if (found?.status === "completed") {
-      const record = write(() => {
-        const { run: current, pr: currentPr } = publishedRun(root);
-        requireCondition(current.start === run.start && current.plan === run.plan
-          && current.head === run.head && currentPr.url === pr.url && currentPr.baseRefName === "main",
-          "The delivery or PR changed while CI was running");
-        // Another poll may have observed a newer rerun before we acquired the guard.
-        const latest = ciRun(root, current.head);
-        requireCondition(latest?.status === "completed", "CI changed while the result was being recorded");
-        const accepted = ciRecord(current.head, latest);
-        save(root, { ...current, ci: accepted });
-        return accepted;
+      const published = publishedRun(root);
+      requireCondition(published.pr.url === pr.url && published.pr.baseRefName === "main",
+        "The PR changed while CI was running");
+      const latest = ciRun(root, run.head);
+      requireCondition(latest?.status === "completed", "CI changed while the result was being recorded");
+      return write(() => {
+        const current = currentRun();
+        const observed = ciRecord(current.head, latest);
+        const saved = current.ci;
+        const newerSaved = saved?.head === current.head && (saved.runId > observed.runId
+          || (saved.runId === observed.runId && saved.attempt > observed.attempt));
+        const accepted = newerSaved ? saved : observed;
+        if (!newerSaved) save(root, { ...current, ci: accepted });
+        return { result: accepted.result, runId: accepted.runId, attempt: accepted.attempt };
       });
-      return { result: record.result, runId: record.runId, attempt: record.attempt };
     }
     if (!found && waits === 6) {
       // GitHub runs no PR checks on a branch that conflicts with its target.
       const conflicted = findPr(root, { ...run, pr: { url: pr.url, number: pr.number } })?.mergeable === "CONFLICTING";
-      return { result: conflicted ? "conflicted" : "missing", runId: null, attempt: null };
+      return write(() => {
+        currentRun();
+        return { result: conflicted ? "conflicted" : "missing", runId: null, attempt: null };
+      });
     }
-    if (waits === 90) return { result: "pending", runId: found?.databaseId ?? null, attempt: found?.attempt ?? null };
+    if (waits === 90) {
+      return write(() => {
+        currentRun();
+        return { result: "pending", runId: found?.databaseId ?? null, attempt: found?.attempt ?? null };
+      });
+    }
     await wait(30_000);
   }
 }
@@ -170,15 +188,18 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
       ? "GitHub hasn't worked out whether the PR conflicts with main"
       : "The PR conflicts with main");
 
+    const binding = { url: pr.url, number: pr.number };
     if (pr.isDraft) {
+      save(root, { ...run, pr: binding, readyPending: true });
       gh(root, "pr", "ready", String(pr.number));
       const after = findPr(root, { ...run, pr: { url: pr.url, number: pr.number } });
       if (after?.headRefOid !== run.head) {
         gh(root, "pr", "ready", String(pr.number), "--undo");
+        save(root, { ...run, pr: binding, readyPending: false });
         throw new Error("The PR moved to another commit while it was being marked ready, so it is a draft again");
       }
     }
-    save(root, { ...run, done: true, pr: { url: pr.url, number: pr.number } });
+    save(root, { ...run, done: true, pr: binding, readyPending: false });
     return {
       number: pr.number,
       url: pr.url,
