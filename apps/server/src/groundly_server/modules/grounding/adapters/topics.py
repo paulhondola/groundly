@@ -10,11 +10,16 @@ from groundly_server.infra.subject_db import (
     evidence_confirmations_table,
     evidence_table,
     materials_table,
-    question_evidence_table,
     topic_evidence_table,
     topics_table,
 )
-from groundly_server.modules.grounding.adapters.evidence import check_files, store_evidence
+from groundly_server.modules.grounding.adapters.evidence import (
+    check_files,
+    check_stored,
+    drop_unused_evidence,
+    store_evidence,
+)
+from groundly_server.modules.grounding.adapters.questions import read_questions
 from groundly_server.modules.grounding.domain import (
     PROFILE,
     Confirmation,
@@ -192,9 +197,18 @@ def _read(conn: Connection) -> list[Topic]:
     for row in conn.execute(select(topics_table).order_by(_topics.position)):
         children.setdefault(row.parent_id, []).append(row)
 
+    questions = read_questions(conn)
+
     def build(parent: int | None) -> tuple[Topic, ...]:
         return tuple(
-            Topic(r.id, r.title, r.summary, tuple(sources.get(r.id, ())), build(r.id))
+            Topic(
+                r.id,
+                r.title,
+                r.summary,
+                tuple(sources.get(r.id, ())),
+                build(r.id),
+                questions.get(r.id, ()),
+            )
             for r in children.get(parent, ())
         )
 
@@ -205,6 +219,7 @@ def _replace(conn: Connection, topics: list[PlannedTopic], expected: frozenset[i
     if frozenset(conn.scalars(select(_topics.id))) != expected:
         raise MapChanged()
     passages = {p.handle: p for big in topics for t in (big, *big.subtopics) for p in t.sources}
+    check_stored(conn, list(passages.values()))
     check_files(conn, list(passages.values()))
     evidence_ids = store_evidence(conn, list(passages.values()), PROFILE)
 
@@ -240,9 +255,4 @@ def _replace(conn: Connection, topics: list[PlannedTopic], expected: frozenset[i
     # Only now that every kept topic has its new parent: dropping a parent cascades to the rows
     # still under it.
     conn.execute(delete(topics_table).where(_topics.id.not_in(kept)))
-    conn.execute(
-        delete(evidence_table).where(
-            _evidence.id.not_in(select(_links.evidence_id)),
-            _evidence.id.not_in(select(question_evidence_table.c.evidence_id)),
-        )
-    )
+    drop_unused_evidence(conn)

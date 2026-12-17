@@ -1,5 +1,6 @@
 """What grounding needs from the outside."""
 
+from collections.abc import Sequence
 from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 
@@ -11,7 +12,9 @@ from groundly_contracts.rag import (
 )
 
 from groundly_server.modules.grounding.domain import (
+    Checked,
     Confirmation,
+    Fault,
     PlannedTopic,
     Topic,
     Unconfirmed,
@@ -64,3 +67,17 @@ class MapStore(Protocol):
     async def unconfirmed(self, subject: str) -> list[Unconfirmed]: ...
 
     async def confirm(self, subject: str, confirmations: list[Confirmation]) -> None: ...
+
+
+class QuestionStore(Protocol):
+    async def add(
+        self, subject: str, topic_id: int, checked: Sequence[Checked]
+    ) -> tuple[list[tuple[int, int]], list[tuple[int, Fault]]]:
+        """Store the questions that still pass, all in one transaction: (index, id) of each
+        stored one, and (index, fault) of the others. Raises TopicChanged unless the topic is
+        still a leaf."""
+        ...
+
+    async def remove(self, subject: str, ids: Sequence[int]) -> None:
+        """All of them or none. Raises UnknownQuestions."""
+        ...

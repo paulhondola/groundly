@@ -246,7 +246,7 @@ class QuestionStore(Protocol):
 | `PassageMismatch` | the index returned different text for a saved passage — nothing was stored |
 | `UnknownQuestions` | {subject} has no question {ids, comma-separated} — nothing was removed |
 
-- [ ] **Step 1: Write the failing tests** in `tests/server/test_question_store.py`, on real SQLite files, with helpers like those in `test_map_store.py`:
+- [x] **Step 1: Write the failing tests** in `tests/server/test_question_store.py`, on real SQLite files, with helpers like those in `test_map_store.py`:
   - A stored question keeps its kind, stem, code, options in order with their keys, answer and cited passages in order, read with `sqlite3`. `SqlMapStore.read` returns it under its topic.
   - `test_evidence_is_shared_between_the_gates`: a passage a topic already stored is stored once, unchanged.
   - `test_a_passage_that_reads_differently_is_refused`: for `add` and for `SqlMapStore.replace`, a passage with a stored handle and another source, path, revision, page or text raises `PassageMismatch`, and every table is as before.
@@ -258,9 +258,9 @@ class QuestionStore(Protocol):
   - `remove` deletes the questions and exactly the evidence that no topic and no other question uses. One unknown id removes nothing and names only the unknown ones.
   - In `test_map_store.py`: replacing a map keeps evidence that only a question cites.
 - [ ] **Step 2: Run** them. Expected: missing names.
-- [ ] **Step 3: Implement.** `add` takes `BEGIN IMMEDIATE`, checks the topic, compares every cited passage with the stored row of its handle, reads the stems and the files, calls `settle`, stores evidence, inserts, then `check()` and commits. The comparison is a helper both stores use, and it comes before any check of the files: a passage with another revision would otherwise be reported as a changed file. The shared helper that stores evidence now takes the profile to record. One shared statement drops evidence that neither link table references, and both stores use it. `read` loads questions and the states of their passages in two queries in its one transaction, without passage text, code or options.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/server tests/architecture -q`. Expected: pass.
-- [ ] **Step 5: Commit** `feat(grounding): store questions with their evidence`.
+- [x] **Step 3: Implement.** `add` takes `BEGIN IMMEDIATE`, checks the topic, compares every cited passage with the stored row of its handle, reads the stems and the files, calls `settle`, stores evidence, inserts, then `check()` and commits. The comparison is a helper both stores use, and it comes before any check of the files: a passage with another revision would otherwise be reported as a changed file. The shared helper that stores evidence now takes the profile to record. One shared statement drops evidence that neither link table references, and both stores use it. `read` loads questions and the states of their passages in two queries in its one transaction, without passage text, code or options.
+- [x] **Step 4: Run** `uv run --locked pytest tests/server tests/architecture -q`. Expected: pass.
+- [x] **Step 5: Commit** `feat(grounding): store questions with their evidence`.
 
 ### Task 7: Submitting and removing questions
 

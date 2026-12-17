@@ -2,19 +2,51 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import Connection, select
+from sqlalchemy import Connection, delete, select
 from sqlalchemy.dialects.sqlite import insert
 
-from groundly_server.infra.subject_db import evidence_table, materials_table
+from groundly_server.infra.subject_db import (
+    evidence_table,
+    materials_table,
+    question_evidence_table,
+    topic_evidence_table,
+)
 from groundly_server.modules.grounding.domain import (
     REPRESENTATION,
     FileState,
     MaterialChanged,
     Passage,
+    PassageMismatch,
     evidence_state,
 )
 
 _evidence = evidence_table.c
+
+
+def check_stored(conn: Connection, passages: list[Passage]) -> None:
+    """A handle the index returns must read as it did when it was stored. This comes before any
+    check of the files: another revision would otherwise be reported as a changed file."""
+    by_handle = {p.handle: p for p in passages}
+    stored = conn.execute(
+        select(
+            _evidence.handle,
+            _evidence.source,
+            _evidence.relative_path,
+            _evidence.sha256,
+            _evidence.page,
+            _evidence.text,
+        ).where(_evidence.handle.in_(by_handle))
+    )
+    for row in stored:
+        p = by_handle[row.handle]
+        if (row.source, row.relative_path, row.sha256, row.page, row.text) != (
+            p.source,
+            p.relative_path,
+            p.sha256,
+            p.page,
+            p.text,
+        ):
+            raise PassageMismatch()
 
 
 def check_files(conn: Connection, passages: list[Passage]) -> None:
@@ -51,3 +83,13 @@ def store_evidence(conn: Connection, passages: list[Passage], profile: str) -> d
     handles = [p.handle for p in passages]
     query = select(_evidence.handle, _evidence.id).where(_evidence.handle.in_(handles))
     return {row.handle: row.id for row in conn.execute(query)}
+
+
+def drop_unused_evidence(conn: Connection) -> None:
+    """A snapshot goes only when neither a topic nor a question cites it."""
+    conn.execute(
+        delete(evidence_table).where(
+            _evidence.id.not_in(select(topic_evidence_table.c.evidence_id)),
+            _evidence.id.not_in(select(question_evidence_table.c.evidence_id)),
+        )
+    )

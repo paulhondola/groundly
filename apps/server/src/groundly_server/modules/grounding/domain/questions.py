@@ -40,6 +40,31 @@ _LEADING_BLANK_LINES = re.compile(r"\A(?:[^\S\n]*\n)+")
 _TRAILING_BLANK_LINES = re.compile(r"(?:\r?\n[^\S\n]*)+\Z")
 
 
+class TopicChanged(RuntimeError):
+    def __init__(self, topic_id: int) -> None:
+        super().__init__(
+            f"topic {topic_id} was removed or given subtopics while its questions were being "
+            "checked — nothing was stored, call outline"
+        )
+
+
+class UnknownQuestions(LookupError):
+    def __init__(self, subject: str, ids: Sequence[int]) -> None:
+        super().__init__(
+            f"{subject} has no question {', '.join(map(str, ids))} — nothing was removed"
+        )
+
+
+@dataclass(frozen=True)
+class Question:
+    """A stored question as a topic lists it: never its options, code or answer."""
+
+    id: int
+    kind: str
+    stem: str
+    source_changed: bool  # none of its passages is current
+
+
 @dataclass(frozen=True)
 class Option:
     text: str

@@ -18,6 +18,13 @@ class MaterialChanged(RuntimeError):
         )
 
 
+class PassageMismatch(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__(
+            "the index returned different text for a saved passage — nothing was stored"
+        )
+
+
 @dataclass(frozen=True)
 class Passage:
     handle: str

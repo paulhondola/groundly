@@ -1,0 +1,361 @@
+"""The question bank in subject.db: stored whole or not at all, sharing evidence with the map."""
+
+import asyncio
+import sqlite3
+import threading
+
+import pytest
+from groundly_server.infra.subject_db import SubjectDatabase, materials_table
+from groundly_server.modules.grounding.adapters import SqlMapStore, SqlQuestionStore
+from groundly_server.modules.grounding.adapters import questions as question_adapters
+from groundly_server.modules.grounding.domain import (
+    Checked,
+    Option,
+    Passage,
+    PassageMismatch,
+    PlannedTopic,
+    QuestionDraft,
+    TopicChanged,
+    UnknownQuestions,
+)
+from groundly_server.modules.subjects import Manifest
+from groundly_server.modules.subjects.adapters import FileRegistry
+from sqlalchemy import insert, update
+from sqlalchemy.exc import IntegrityError
+
+
+@pytest.fixture
+def database(tmp_path):
+    FileRegistry(tmp_path).write_manifest(Manifest("os", None, "t"))
+    database = SubjectDatabase(tmp_path)
+    for path in ("a.pdf", "b.pdf"):
+        with database.engine("os").begin() as conn:
+            conn.execute(
+                insert(materials_table).values(
+                    source="course",
+                    relative_path=path,
+                    sha256="s1",
+                    size=1,
+                    mtime_ns=1,
+                    status="indexed",
+                    available=True,
+                    chunks=1,
+                    indexed_at="t",
+                )
+            )
+    return database
+
+
+@pytest.fixture
+def maps(database):
+    return SqlMapStore(database)
+
+
+@pytest.fixture
+def store(database):
+    return SqlQuestionStore(database)
+
+
+def _change(database, path, **values):
+    with database.engine("os").begin() as conn:
+        conn.execute(
+            update(materials_table).where(materials_table.c.relative_path == path).values(**values)
+        )
+
+
+def _passage(handle, path="a.pdf", sha="s1", page=1, text=None):
+    return Passage(handle, "course", path, sha, page, "Intro", text or f"text of {handle}")
+
+
+def _topic(title, *sources, id=None, subtopics=()):
+    return PlannedTopic(
+        id, title, f"about {title}", sources or (_passage(f"t-{title}"),), tuple(subtopics)
+    )
+
+
+def _checked(index, stem, *passages, options=None, kind="single", **draft):
+    if options is None:
+        options = (Option("yes", True), Option("no", False))
+    question = QuestionDraft(kind, stem, None, options, None, tuple(p.handle for p in passages))
+    question = QuestionDraft(**{**question.__dict__, **draft})
+    return Checked(index, question, tuple(passages), None, True)
+
+
+def _rows(database, sql):
+    with sqlite3.connect(database._path("os")) as conn:
+        return conn.execute(sql).fetchall()
+
+
+def _tables(database):
+    return [
+        _rows(database, f"SELECT * FROM {t} ORDER BY 1, 2")
+        for t in ("evidence", "questions", "question_options", "question_evidence")
+    ]
+
+
+async def _leaf(maps, title="Leaf"):
+    await maps.replace("os", [_topic(title)], frozenset())
+    return (await maps.read("os"))[0].id
+
+
+async def test_a_stored_question_keeps_everything_it_was_given(database, maps, store):
+    topic = await _leaf(maps)
+    first, second = _passage("h1"), _passage("h2", "b.pdf", page=None)
+    options = (Option("x", False), Option("y", True), Option("z", False))
+    accepted, rejected = await store.add(
+        "os",
+        topic,
+        [
+            _checked(0, "Pick one", first, second, options=options, code="  if x:\n    y"),
+            _checked(1, "Explain", first, kind="open", options=(), reference_answer="Because."),
+        ],
+    )
+    assert rejected == [] and [i for i, _ in accepted] == [0, 1]
+    ids = [q for _, q in accepted]
+
+    assert _rows(
+        database, "SELECT id, topic_id, kind, stem, code, reference_answer FROM questions"
+    ) == [
+        (ids[0], topic, "single", "Pick one", "  if x:\n    y", None),
+        (ids[1], topic, "open", "Explain", None, "Because."),
+    ]
+    assert _rows(database, "SELECT * FROM question_options ORDER BY 1, 2") == [
+        (ids[0], 0, "x", 0),
+        (ids[0], 1, "y", 1),
+        (ids[0], 2, "z", 0),
+    ]
+    cited = _rows(
+        database,
+        "SELECT question_id, e.handle, position FROM question_evidence "
+        "JOIN evidence e ON e.id = evidence_id ORDER BY 1, 3",
+    )
+    assert cited == [(ids[0], "h1", 0), (ids[0], "h2", 1), (ids[1], "h1", 0)]
+
+    (read,) = await maps.read("os")
+    assert [(q.id, q.kind, q.stem, q.source_changed) for q in read.questions] == [
+        (ids[0], "single", "Pick one", False),
+        (ids[1], "open", "Explain", False),
+    ]
+
+
+async def test_evidence_is_shared_between_the_gates(database, maps, store):
+    shared = _passage("h1")
+    await maps.replace("os", [_topic("One", shared)], frozenset())
+    before = _rows(database, "SELECT * FROM evidence")
+    (topic,) = await maps.read("os")
+    await store.add("os", topic.id, [_checked(0, "Why?", shared)])
+    assert _rows(database, "SELECT * FROM evidence") == before
+
+    await store.add("os", topic.id, [_checked(0, "And?", _passage("h9", "b.pdf"))])
+    assert [r[1] for r in _rows(database, "SELECT * FROM evidence ORDER BY id")] == ["h1", "h9"]
+    assert _rows(database, "SELECT profile FROM evidence WHERE handle = 'h9'") == [
+        ("question-gate-1",)
+    ]
+
+
+CHANGES = [
+    {"source": "other"},
+    {"relative_path": "b.pdf"},
+    {"sha256": "s2"},
+    {"page": 7},
+    {"text": "another text"},
+]
+
+
+@pytest.mark.parametrize("change", CHANGES)
+async def test_a_passage_that_reads_differently_is_refused(database, maps, store, change):
+    stored = _passage("h1")
+    await maps.replace("os", [_topic("One", stored)], frozenset())
+    topic = (await maps.read("os"))[0].id
+    await store.add("os", topic, [_checked(0, "Why?", stored)])
+    before = _tables(database) + [_rows(database, "SELECT * FROM topic_evidence")]
+    other = Passage(**{**stored.__dict__, **change})
+
+    with pytest.raises(PassageMismatch, match="different text for a saved passage"):
+        await store.add("os", topic, [_checked(0, "Again?", other)])
+    with pytest.raises(PassageMismatch):
+        await maps.replace("os", [_topic("One", other, id=topic)], frozenset({topic}))
+    assert _tables(database) + [_rows(database, "SELECT * FROM topic_evidence")] == before
+
+
+async def test_a_duplicate_stored_by_a_concurrent_session_is_rejected_not_stored_twice(
+    database, maps, store
+):
+    topic = await _leaf(maps)
+    one, two = _passage("h1"), _passage("h2")
+    results = await asyncio.gather(
+        store.add("os", topic, [_checked(0, "Same question?", one)]),
+        store.add("os", topic, [_checked(0, " same QUESTION? ", two)]),
+    )
+    stored = [r for r in results if r[0]]
+    refused = [r for r in results if r[1]]
+    assert len(stored) == 1 and len(refused) == 1
+    assert refused[0][1][0][1].reason == "duplicate_question"
+    assert len(_rows(database, "SELECT * FROM questions")) == 1
+    assert len(_rows(database, "SELECT * FROM evidence WHERE handle IN ('h1', 'h2')")) == 1
+
+
+async def test_the_last_place_in_a_full_topic_goes_to_one_of_two_calls(database, maps, store):
+    topic = await _leaf(maps)
+    with sqlite3.connect(database._path("os")) as conn:
+        conn.executemany(
+            "INSERT INTO questions (topic_id, kind, stem, created_at) VALUES (?, 'open', ?, 't')",
+            [(topic, f"stem {i}") for i in range(199)],
+        )
+    results = await asyncio.gather(
+        store.add("os", topic, [_checked(0, "late one", _passage("h1"))]),
+        store.add("os", topic, [_checked(0, "late two", _passage("h2"))]),
+    )
+    assert sorted(len(r[0]) for r in results) == [0, 1]
+    (full,) = [r[1] for r in results if r[1]]
+    assert full[0][1].reason == "bank_full"
+    assert len(_rows(database, "SELECT * FROM questions")) == 200
+
+
+async def test_a_topic_that_changed_meanwhile_stores_nothing(database, maps, store):
+    topic = await _leaf(maps)
+    await maps.replace(
+        "os", [_topic("Leaf", id=topic, subtopics=[_topic("Child")])], frozenset({topic})
+    )
+    with pytest.raises(TopicChanged, match=f"topic {topic} was removed or given subtopics"):
+        await store.add("os", topic, [_checked(0, "Why?", _passage("h1"))])
+    await maps.replace("os", [_topic("Other")], frozenset({topic, topic + 1}))
+    with pytest.raises(TopicChanged):
+        await store.add("os", topic, [_checked(0, "Why?", _passage("h1"))])
+    assert _rows(database, "SELECT * FROM evidence WHERE handle = 'h1'") == []
+    assert _tables(database)[1:] == [[], [], []]
+
+
+async def test_a_file_changed_meanwhile_rejects_only_the_questions_citing_it(database, maps, store):
+    topic = await _leaf(maps)
+    _change(database, "b.pdf", sha256="s2")
+    accepted, rejected = await store.add(
+        "os",
+        topic,
+        [_checked(0, "From b", _passage("h2", "b.pdf")), _checked(1, "From a", _passage("h1"))],
+    )
+    assert [i for i, _ in accepted] == [1]
+    assert [(i, f.reason) for i, f in rejected] == [(0, "sources_outdated")]
+    assert [r[0] for r in _rows(database, "SELECT stem FROM questions")] == ["From a"]
+    assert [r[0] for r in _rows(database, "SELECT handle FROM evidence WHERE handle = 'h2'")] == []
+
+
+async def test_a_cancelled_add_stores_nothing(database, maps, store, monkeypatch):
+    topic = await _leaf(maps)
+    before = _tables(database)
+    reached, release, finished = threading.Event(), threading.Event(), threading.Event()
+    real = question_adapters.run_unit_of_work
+
+    async def paused(work):
+        def held(check):
+            def wait_then_check():
+                reached.set()
+                release.wait(5)
+                check()
+
+            try:
+                return work(wait_then_check)
+            finally:
+                finished.set()
+
+        return await real(held)
+
+    monkeypatch.setattr(question_adapters, "run_unit_of_work", paused)
+    task = asyncio.create_task(store.add("os", topic, [_checked(0, "Never", _passage("h1"))]))
+    assert await asyncio.to_thread(reached.wait, 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    release.set()
+    assert await asyncio.to_thread(finished.wait, 5)
+    assert _tables(database) == before
+
+
+async def test_an_error_on_the_last_insert_stores_nothing(database, maps, store):
+    topic = await _leaf(maps)
+    before = _tables(database)
+    twice = _passage("h9")  # the second question_evidence row for it breaks the primary key
+    with pytest.raises(IntegrityError):
+        await store.add(
+            "os", topic, [_checked(0, "Fine", _passage("h1")), _checked(1, "Broken", twice, twice)]
+        )
+    assert _tables(database) == before
+
+
+async def test_a_question_is_changed_only_when_none_of_its_passages_is_current(
+    database, maps, store
+):
+    await maps.replace(
+        "os",
+        [_topic("Big", subtopics=[_topic("Small"), _topic("Tiny")]), _topic("Other")],
+        frozenset(),
+    )
+    big, other = await maps.read("os")
+    small, tiny = big.subtopics
+    await store.add(
+        "os",
+        small.id,
+        [
+            _checked(0, "both", _passage("h1"), _passage("h2", "b.pdf")),
+            _checked(1, "only b", _passage("h2", "b.pdf")),
+        ],
+    )
+    await store.add("os", tiny.id, [_checked(0, "only a", _passage("h1"))])
+    _change(database, "a.pdf", sha256="s2")
+
+    big, other = await maps.read("os")
+    small, tiny = big.subtopics
+    assert [(q.stem, q.source_changed) for q in small.questions] == [
+        ("both", False),
+        ("only b", False),
+    ]
+    assert [(q.stem, q.source_changed) for q in tiny.questions] == [("only a", True)]
+    assert (big.question_count, big.changed_question_count) == (3, 1)
+    assert (small.question_count, tiny.changed_question_count) == (2, 1)
+    assert (other.question_count, other.changed_question_count) == (0, 0)
+
+    _change(database, "b.pdf", available=False)
+    big, _ = await maps.read("os")
+    assert (big.question_count, big.changed_question_count) == (3, 3)
+
+
+async def test_remove_deletes_the_questions_and_the_evidence_nothing_else_uses(
+    database, maps, store
+):
+    kept = _passage("h1")
+    await maps.replace("os", [_topic("One", kept)], frozenset())
+    topic = (await maps.read("os"))[0].id
+    accepted, _ = await store.add(
+        "os",
+        topic,
+        [
+            _checked(0, "shares", kept, _passage("h2", "b.pdf")),
+            _checked(1, "alone", _passage("h3", "b.pdf", page=3)),
+            _checked(2, "keeps", _passage("h2", "b.pdf")),
+        ],
+    )
+    first, alone, last = (q for _, q in accepted)
+
+    await store.remove("os", [alone, alone])
+    handles = {r[0] for r in _rows(database, "SELECT handle FROM evidence")}
+    assert handles == {"h1", "h2"}
+
+    await store.remove("os", [first])
+    assert {r[0] for r in _rows(database, "SELECT handle FROM evidence")} == {"h1", "h2"}
+    await store.remove("os", [last])
+    assert {r[0] for r in _rows(database, "SELECT handle FROM evidence")} == {"h1"}
+    assert _rows(database, "SELECT * FROM questions") == []
+    assert _rows(database, "SELECT * FROM question_options") == []
+
+
+async def test_one_unknown_id_removes_nothing_and_names_only_the_unknown_ones(
+    database, maps, store
+):
+    topic = await _leaf(maps)
+    accepted, _ = await store.add("os", topic, [_checked(0, "Why?", _passage("h1"))])
+    (_, real) = accepted[0]
+    before = _tables(database)
+    with pytest.raises(UnknownQuestions) as caught:
+        await store.remove("os", [real, 998, 999])
+    assert str(caught.value) == "os has no question 998, 999 — nothing was removed"
+    assert _tables(database) == before

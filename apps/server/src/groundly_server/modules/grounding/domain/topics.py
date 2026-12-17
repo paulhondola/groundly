@@ -12,6 +12,7 @@ from groundly_server.modules.grounding.domain.evidence import (
     Passage,
     evidence_state,
 )
+from groundly_server.modules.grounding.domain.questions import Question
 
 MAX_TOPICS, MAX_TITLE, MAX_SUMMARY = 150, 200, 500
 CUTOFF, POOL, MAX_SOURCES = 1.0, 12, 5
@@ -78,10 +79,20 @@ class Topic:
     summary: str
     sources: tuple[Evidence, ...]
     subtopics: tuple["Topic", ...]
+    questions: tuple[Question, ...] = ()  # its own, in id order
 
     @property
     def source_changed(self) -> bool:
         return all(source.state != "current" for source in self.sources)
+
+    @property
+    def question_count(self) -> int:
+        return len(self.questions) + sum(t.question_count for t in self.subtopics)
+
+    @property
+    def changed_question_count(self) -> int:
+        own = sum(q.source_changed for q in self.questions)
+        return own + sum(t.changed_question_count for t in self.subtopics)
 
 
 def clean(tree: Sequence[TopicDraft]) -> tuple[TopicDraft, ...]:
