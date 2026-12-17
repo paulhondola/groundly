@@ -157,7 +157,8 @@
         {#if outline.isError && !filesOpen && outline.error.message !== tree.error?.message}
           <p class="text-destructive" role="alert">Files: {outline.error.message}</p>
         {/if}
-        {#if tree.isError}
+        <!-- An open drawer already shows the same failure. -->
+        {#if tree.isError && !(filesOpen && outline.error?.message === tree.error.message)}
           <p class="text-destructive" role="alert">{tree.error.message}</p>
         {/if}
         {#if tree.isPending}

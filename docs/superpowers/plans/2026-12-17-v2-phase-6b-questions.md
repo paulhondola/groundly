@@ -404,19 +404,19 @@ class QuestionStore(Protocol):
 - Consumes: `create_rag`, `FixedWorker`, `build_app`, `indexed`, as the `core` fixture in `tests/conftest.py` does.
 - Produces in `tests/browser/conftest.py`: an async fixture `site`, with `url`, `client` (an `httpx.AsyncClient` on it), `app`, `folder` (an empty folder to index) and `async stop()`; and an async fixture `page`, a Playwright page of 1280×800 in headless Chromium.
 
-- [ ] **Step 1: Add the dependency** with `uv add --dev "playwright>=1.66"`, then download the browser with `uv run --locked playwright install --only-shell chromium` (about 100 MB, approved by Paul in the spec).
-- [ ] **Step 2: Write the fixtures.** Use Playwright's async API: its sync API keeps an event loop running and breaks the other async tests. `site` is the `core` fixture's app served by `uvicorn.Server` in a task on a socket bound to `127.0.0.1:0`, with that port in `Settings`. When launching fails with "Executable doesn't exist", `page` skips with "no browser — run: uv run playwright install --only-shell chromium", but fails when the `CI` environment variable is set. Any other launch error fails.
-- [ ] **Step 3: Write the tests.** All but the one for a stopped Core with the drawer open pin the page as it is, so they pass at once; break the assertion once for each to see it fail. Index only Markdown files where no PDF is needed.
+- [x] **Step 1: Add the dependency** with `uv add --dev "playwright>=1.66"`, then download the browser with `uv run --locked playwright install --only-shell chromium` (about 100 MB, approved by Paul in the spec).
+- [x] **Step 2: Write the fixtures.** Use Playwright's async API: its sync API keeps an event loop running and breaks the other async tests. `site` is the `core` fixture's app served by `uvicorn.Server` in a task on a socket bound to `127.0.0.1:0`, with that port in `Settings`. When launching fails with "Executable doesn't exist", `page` skips with "no browser — run: uv run playwright install --only-shell chromium", but fails when the `CI` environment variable is set. Any other launch error fails.
+- [x] **Step 3: Write the tests.** All but the one for a stopped Core with the drawer open pin the page as it is, so they pass at once; break the assertion once for each to see it fail. Index only Markdown files where no PDF is needed.
   - Drawer: open when there is no map, closed when there is one, and open when the tree request fails (answer it with a 500 through `page.route`). Its choice survives a reload, and a second subject has its own.
   - A current PDF passage links to its page. Unplugged: "unavailable" and no link. Changed: "from an earlier version of this file" and no link. Removed: "this file was removed" and no link. Each passage shows only its own message. A changed passage on an unplugged source shows both.
   - With Core stopped, a focus event leaves exactly one alert, "Groundly isn't reachable — check that it is running: groundly start", with the drawer closed and with it open.
   - A title, a summary and a passage containing `<img src=x onerror="window.hacked=1">` show it as text, no `img` with `src="x"` exists and `window.hacked` is undefined. Put the markup in a fenced code block of a Markdown file.
   - At 375×812: a topic opens a dialog, Escape closes it and focus returns to the topic, and the page doesn't scroll sideways.
-- [ ] **Step 4: Fix the double message.** With the drawer open, the drawer and the page both show the error. In `+page.svelte`, leave out the tree's alert when the drawer is open and shows the same message. Check and build as the constraints say.
-- [ ] **Step 5: Run** `uv run --locked pytest tests/browser -q`. Expected: pass, with none skipped. Then run it with `PLAYWRIGHT_BROWSERS_PATH` set to an empty temporary folder: all skip, naming the command. Add `CI=1`: they fail.
-- [ ] **Step 6: Add the CI job** `browser` on `ubuntu-latest` to `.github/workflows/ci.yml`: checkout, setup-uv with its cache, `uv sync --locked`, `uv run --locked playwright install --with-deps --only-shell chromium`, `uv run --locked pytest tests/browser -q`.
-- [ ] **Step 7: Run** `uv run --locked pytest tests/architecture tests/browser tests/integration/test_page.py -q`. Expected: pass in one session, which shows that the browser's loop doesn't disturb other tests.
-- [ ] **Step 8: Commit** `test(web): check the subject page in Chromium`.
+- [x] **Step 4: Fix the double message.** With the drawer open, the drawer and the page both show the error. In `+page.svelte`, leave out the tree's alert when the drawer is open and shows the same message. Check and build as the constraints say.
+- [x] **Step 5: Run** `uv run --locked pytest tests/browser -q`. Expected: pass, with none skipped. Then run it with `PLAYWRIGHT_BROWSERS_PATH` set to an empty temporary folder: all skip, naming the command. Add `CI=1`: they fail.
+- [x] **Step 6: Add the CI job** `browser` on `ubuntu-latest` to `.github/workflows/ci.yml`: checkout, setup-uv with its cache, `uv sync --locked`, `uv run --locked playwright install --with-deps --only-shell chromium`, `uv run --locked pytest tests/browser -q`.
+- [x] **Step 7: Run** `uv run --locked pytest tests/architecture tests/browser tests/integration/test_page.py -q`. Expected: pass in one session, which shows that the browser's loop doesn't disturb other tests.
+- [x] **Step 8: Commit** `test(web): check the subject page in Chromium`.
 
 ### Task 12: Counts on the map
 
