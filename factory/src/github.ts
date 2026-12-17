@@ -1,3 +1,4 @@
+import { unguarded, type WriteGuard } from "./claim.ts";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -38,7 +39,7 @@ const PR_FIELDS = "number,url,state,isDraft,isCrossRepository,baseRefName,headRe
 export function findPr(root: string, run: Run): PullRequest | null {
   const all: PullRequest[] = JSON.parse(
     gh(root, "pr", "list", "--head", run.branch, "--state", "all", "--json", PR_FIELDS));
-  const found = all.filter((pr) => !pr.isCrossRepository);
+  const found = all.filter((pr) => !pr.isCrossRepository && (!run.pr || pr.url === run.pr.url));
   const open = found.filter((pr) => pr.state === "OPEN");
   requireCondition(open.length < 2, "The branch has two open PRs");
   return open[0] ?? found.find((pr) => isAncestor(root, run.start, pr.headRefOid)) ?? null;
@@ -64,14 +65,19 @@ function publishedRun(root: string): { run: Run; pr: PullRequest } {
 }
 
 // Looks every 30 seconds: up to 3 minutes for a run to appear, 45 minutes in all.
-export async function ci(root: string, { wait = sleep }: { wait?: Wait } = {}): Promise<CiOutcome> {
-  const { run } = publishedRun(root);
+export async function ci(root: string, { wait = sleep, write = unguarded }: { wait?: Wait; write?: WriteGuard } = {}): Promise<CiOutcome> {
+  const { run, pr } = publishedRun(root);
   for (let waits = 0; ; waits++) {
     const found = ciRun(root, run.head);
     if (found?.status === "completed") {
       const record = ciRecord(run.head, found);
       // Reload: notes may have been added during the wait.
-      save(root, { ...loadActive(root), ci: record });
+      write(() => {
+        const current = loadActive(root);
+        requireCondition(current.start === run.start && current.plan === run.plan
+          && current.head === run.head && head(root) === run.head, "The delivery changed while CI was running");
+        save(root, { ...current, ci: record, pr: { url: pr.url, number: pr.number } });
+      });
       return { result: record.result, runId: record.runId, attempt: record.attempt };
     }
     if (!found && waits === 6) {
@@ -115,7 +121,7 @@ export function review(root: string, report: Review) {
 const adviceIn = (report: Review) => report.findings.filter((finding) => finding.severity === "advice");
 
 // Rechecks everything against GitHub, then takes the PR out of draft.
-export async function ready(root: string, { wait = sleep }: { wait?: Wait } = {}) {
+export async function ready(root: string, { wait = sleep, write = unguarded }: { wait?: Wait; write?: WriteGuard } = {}) {
   requireCondition(isClean(root), "The checkout has uncommitted changes");
   let { run, pr } = publishedRun(root);
   requireCondition(pr.baseRefName === "main", "The PR doesn't target main");
@@ -125,34 +131,43 @@ export async function ready(root: string, { wait = sleep }: { wait?: Wait } = {}
   requireCondition(!openBlockers(report).length, "The review has open blockers");
   checkFiles(root, run.base, approvedPlan(root, run).body);
 
-  const found = ciRun(root, run.head);
-  if (found?.status !== "completed" || found.conclusion !== "success") {
-    save(root, { ...run, ci: found?.status === "completed" ? ciRecord(run.head, found) : null });
-    throw new Error("CI hasn't passed for this commit");
-  }
+  const checked = run;
   for (let waits = 0; pr.mergeable === "UNKNOWN" && waits < 6; waits++) {
     await wait(10_000);
     ({ run, pr } = publishedRun(root));
+    requireCondition(run.start === checked.start && run.head === checked.head, "The delivery changed while waiting for GitHub");
   }
-  requireCondition(pr.mergeable === "MERGEABLE", pr.mergeable === "UNKNOWN"
-    ? "GitHub hasn't worked out whether the PR conflicts with main"
-    : "The PR conflicts with main");
-
-  if (pr.isDraft) {
-    gh(root, "pr", "ready", String(pr.number));
-    const after = findPr(root, run);
-    if (after?.headRefOid !== run.head) {
-      gh(root, "pr", "ready", String(pr.number), "--undo");
-      throw new Error("The PR moved to another commit while it was being marked ready, so it is a draft again");
+  return write(() => {
+    ({ run, pr } = publishedRun(root));
+    requireCondition(run.start === checked.start && run.head === checked.head && isClean(root), "The delivery changed while waiting for GitHub");
+    requireCondition(pr.baseRefName === "main" && run.review?.head === run.head
+      && run.review.mergeBase === mergeBase(root) && !openBlockers(run.review).length,
+      "The review or PR changed while waiting for GitHub");
+    const found = ciRun(root, run.head);
+    if (found?.status !== "completed" || found.conclusion !== "success") {
+      save(root, { ...run, ci: found?.status === "completed" ? ciRecord(run.head, found) : null });
+      throw new Error("CI hasn't passed for this commit");
     }
-  }
-  save(root, { ...run, done: true });
-  return {
-    number: pr.number,
-    url: pr.url,
-    advice: adviceIn(report),
-    waived: report.findings.filter((finding) => finding.waived),
-    rounds: run.rounds,
-    notes: run.notes,
-  };
+    requireCondition(pr.mergeable === "MERGEABLE", pr.mergeable === "UNKNOWN"
+      ? "GitHub hasn't worked out whether the PR conflicts with main"
+      : "The PR conflicts with main");
+
+    if (pr.isDraft) {
+      gh(root, "pr", "ready", String(pr.number));
+      const after = findPr(root, run);
+      if (after?.headRefOid !== run.head) {
+        gh(root, "pr", "ready", String(pr.number), "--undo");
+        throw new Error("The PR moved to another commit while it was being marked ready, so it is a draft again");
+      }
+    }
+    save(root, { ...run, done: true, pr: { url: pr.url, number: pr.number } });
+    return {
+      number: pr.number,
+      url: pr.url,
+      advice: adviceIn(report),
+      waived: report.findings.filter((finding) => finding.waived),
+      rounds: run.rounds,
+      notes: run.notes,
+    };
+  });
 }

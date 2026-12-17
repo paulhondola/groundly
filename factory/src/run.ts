@@ -1,4 +1,5 @@
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { phaseWorkspace, stateDirectory, workspaceRoots } from "./workspace.ts";
 import { basename, dirname, join } from "node:path";
 
 import { branch, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
@@ -31,7 +32,15 @@ export interface Review {
 export type RoundKind = "ci" | "review";
 
 // `head` is the last commit the script accepted. `planBlob` is the approved plan.
+export interface SessionLocator {
+  host: "codex" | "claude-code";
+  session: string;
+  root: string;
+}
+
 export interface Run {
+  sessions?: SessionLocator[];
+  pr?: { url: string; number: number };
   plan: string;
   branch: string;
   base: string;
@@ -68,7 +77,7 @@ const DELIVERY_FILES = [".claude", ":(exclude).claude/rules", ".mcp.json", ".age
 const RULE_FILES = ["AGENTS.md", "CLAUDE.md", ".claude/rules", ".github"];
 
 const recordPath = (root: string) =>
-  join(git(root, "rev-parse", "--absolute-git-dir"), "groundly-delivery", "run.json");
+  join(stateDirectory(root), "run.json");
 
 export function load(root: string): Run | null {
   try {
@@ -159,6 +168,33 @@ function needsAcceptance(root: string, run: Run): string | null {
     return "The branch has a merge commit this run hasn't accepted";
   }
   return null;
+}
+
+export function validateWorkspacePlan(root: string, path: string): void {
+  checkPlanPath(path);
+  const local = phaseWorkspace(root);
+  if (local) requireCondition(branch(root) === local.branch, `The phase's delivery branch is ${local.branch}`);
+  const owners = workspaceRoots(root).filter((other) => {
+    if (other === root || !existsSync(other)) return false;
+    const candidate = phaseWorkspace(other);
+    if (!candidate || branch(other) !== candidate.branch) return false;
+    if (load(other)?.plan === path) return true;
+    if (!existsSync(join(other, path))) return false;
+    const base = git(other, "merge-base", "origin/main", "HEAD");
+    return Boolean(git(other, "diff", "--diff-filter=A", "--name-only", base, "HEAD", "--", path));
+  });
+  if (!existsSync(join(root, path)) && owners.length) {
+    throw new Error(`Open this plan in its phase workspace: ${owners.join(", ")}`);
+  }
+  requireCondition(!local || !owners.length, `The plan also exists in another phase workspace: ${owners.join(", ")}`);
+}
+
+export function recordSession(root: string, run: Run, host: string, session: string): void {
+  requireCondition((host === "codex" || host === "claude-code") && session.trim(), "A valid delivery host and session are required");
+  const sessions = run.sessions ?? [];
+  if (!sessions.some((entry) => entry.host === host && entry.session === session && entry.root === root)) {
+    save(root, { ...run, sessions: [...sessions, { host, session, root }] });
+  }
 }
 
 export function start(root: string, planPath: string, { accept = false } = {}): Run {
