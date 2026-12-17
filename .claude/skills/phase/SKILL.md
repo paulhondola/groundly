@@ -20,6 +20,7 @@ Read these before asking anything:
 - the architecture spec and the other documents listed in `docs/agents/domain.md`
 - the parity entries assigned to this phase
 - the previous phase's spec: what it deferred, and what its acceptance measured
+- every retrospective in `factory/retros/` written since the previous phase's spec: each point left for this phase's design is an open item below, and each "Watch" or "Check next time" line about planning applies to this session
 - the code this phase would touch, and its open GitHub issues
 
 Then give Paul one page: what exists today, what the phase must deliver, what earlier decisions already settle, and what is open. Done when every open item is a decision only Paul can make, or a doubt to test in step 3.

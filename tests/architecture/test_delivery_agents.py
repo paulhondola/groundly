@@ -39,6 +39,7 @@ def test_phase_is_started_by_a_person_and_ends_where_deliver_begins():
     assert "node factory/src/cli.ts plan <plan>" in body
     assert "`/deliver <plan>`" in body
     assert "`plan-checker`" in body
+    assert "`factory/retros/`" in body
 
 
 def test_the_plan_checker_is_read_only_and_runs_on_opus():
