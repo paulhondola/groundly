@@ -188,7 +188,7 @@ def settle(checked: Sequence[Checked], stems: Set[str], stored: int, files: File
 
 `stems` holds `same_text` keys. `Passage.score` gets the default `0.0`, for a passage that was looked up and not ranked.
 
-- [ ] **Step 1: Write the failing tests.** One test per reason that this file decides, with both sides of each limit:
+- [x] **Step 1: Write the failing tests.** One test per reason that this file decides, with both sides of each limit:
   - Text: a stem of 500 characters passes and 501 is `invalid_text`; the same for code (2,000), option (300) and reference answer (1,000), and for an empty stem and an empty option. A `single` or `multiple` with a reference answer, and an `open` one with code, with options or without a reference answer, are `invalid_text`. `detail` names the text and the limit.
   - Empty optional text counts as not given: `code` of `""` or only blank lines, and `reference_answer` of `"  "`, become `None` in `clean_question`.
   - `clean_question` strips the stem, options and answer, removes repeated handles keeping their order, and keeps `"    int x;\n\n    x++;"` byte for byte while removing blank lines before and after it.
@@ -200,7 +200,7 @@ def settle(checked: Sequence[Checked], stems: Set[str], stored: int, files: File
   - `question_query` joins the stem, the code and the correct options with newlines, or the reference answer for `open`, and contains no wrong option.
   - `settle`: of two questions with one stem, the second is `duplicate_question` when the first is accepted, and is accepted itself when the first has a fault. With 199 stored, the first is accepted and the next is `bank_full`. A passage whose file changed, is gone or is unknown gives `sources_outdated`. `found=False` gives `not_answerable_from_sources`. When several apply the order is: duplicate, bank full, `fault`, outdated, not found.
 - [ ] **Step 2: Run** `uv run --locked pytest tests/server/test_question_gate.py -q`. Expected: missing module.
-- [ ] **Step 3: Implement.** `structural_fault` follows the spec's table from `code_questions_unsupported` to `bank_full`. `settle` walks the questions in call order, adding each accepted stem to what the next ones are compared with. The module's docstring says the gate never shows that an answer key is right. `detail` is one plain sentence that says what to do. Use these:
+- [x] **Step 3: Implement.** `structural_fault` follows the spec's table from `code_questions_unsupported` to `bank_full`. `settle` walks the questions in call order, adding each accepted stem to what the next ones are compared with. The module's docstring says the gate never shows that an answer key is right. `detail` is one plain sentence that says what to do. Use these:
 
 | Reason | `detail` |
 | --- | --- |
@@ -210,8 +210,8 @@ def settle(checked: Sequence[Checked], stems: Set[str], stored: int, files: File
 | `duplicate_question` | this topic already has this question — write a different one |
 | `bank_full` | this topic holds the most it can, 200 questions |
 
-- [ ] **Step 4: Run** it again, then `uv run --locked pytest tests/server tests/architecture -q`. Expected: pass.
-- [ ] **Step 5: Commit** `feat(grounding): define the question gate`.
+- [x] **Step 4: Run** it again, then `uv run --locked pytest tests/server tests/architecture -q`. Expected: pass.
+- [x] **Step 5: Commit** `feat(grounding): define the question gate`.
 
 ### Task 6: Storing questions
 

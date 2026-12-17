@@ -27,7 +27,7 @@ class Passage:
     page: int | None
     heading_path: str | None
     text: str
-    score: float
+    score: float = 0.0  # 0 for a passage that was looked up, not ranked
 
 
 @dataclass(frozen=True)
