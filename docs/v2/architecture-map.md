@@ -2,7 +2,7 @@
 
 The architecture as decided, one diagram per concern, each part marked with the phase that builds it. After a phase merges, update the marks here; the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) stays the source of truth for decisions and their reasons.
 
-**Legend.** Green marks features built through Phase 5a. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
+**Legend.** Green marks features built through Phase 6a. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
 
 **Principle.** Core holds the business state and rules and routes every operation through Mediary. Everything that computes, loads a model or runs an untrusted process is an isolated service: a child process of Core on loopback with its own token, started on demand, reached only from a handler Mediary dispatched.
 
@@ -63,7 +63,7 @@ flowchart TB
     classDef built fill:#dcfce7,stroke:#16a34a
     classDef planned fill:#f3f4f6,stroke:#9ca3af,stroke-dasharray:4 3
 
-    MED[Mediary]:::built --> SUB & RET & IDX & JOB & SYS
+    MED[Mediary]:::built --> SUB & RET & IDX & JOB & SYS & GRD
     MED --> LATER
 
     subgraph Modules["modules: reached only through their package API"]
@@ -72,7 +72,8 @@ flowchart TB
         IDX[indexing]:::built
         JOB[jobs]:::built
         SYS[system]:::built
-        LATER[grounding · assessments · runs · sharing]:::planned
+        GRD[grounding]:::built
+        LATER[assessments · runs · sharing]:::planned
     end
 
     RET --> MC[MaterialCatalog]:::built
@@ -90,7 +91,8 @@ flowchart TB
 | subjects, retrieval, indexing, jobs | 1–2 |
 | Narrow consumer-owned ports (`MaterialCatalog`, `SourceCatalog`, `SubjectGate`), one import-linter contract per module, worker error types moved to infra | 3, with `get_page` (increment 1), whose new catalog reads need them |
 | `system` (status, model operations, idle stop) | 4 |
-| grounding 6 · assessments 7 · runs 8 · sharing 9 | as listed |
+| `grounding` (evidence, topic gate and map) | 6a |
+| grounding questions 6b · assessments 7 · runs 8 · sharing 9 | as listed |
 
 A module reaches another only through its `__init__` (messages, results, errors, domain values). What it needs from another module it declares as its own port; the provider implements it structurally and the composition root wires it.
 
@@ -318,7 +320,8 @@ flowchart TB
 | Idle settings in `config.toml`, complete models in `models/<model>/<revision>/` | 4 |
 | Subject-local extraction cache shared across RAG builds | 5a |
 | Representation catalog and per-file outcomes in `subject.db` | 5b |
-| Evidence, topics, questions in `subject.db` | 6 |
+| Evidence and topics in `subject.db` (schema 2, upgraded in place) | 6a |
+| Questions in `subject.db` | 6b |
 | `progress.db` | 7 |
 | General configuration commands, `remote.db`, `activity.db`, managed copies | 9 |
 
@@ -347,7 +350,7 @@ erDiagram
     }
 ```
 
-`MATERIALS`, `EVIDENCE`, `QUESTIONS` and `TOPICS` live in `subject.db` (Core); the rest in `index.db` (RAG). The file tree is `(source, relative_path)`; no folder table. Both sides record the revision: Core's is what it scanned, RAG's is what the chunks came from, and a mismatch flags a hit `stale` through 5a. In 5b search requires a current active representation.
+`MATERIALS`, `EVIDENCE`, `QUESTIONS` and `TOPICS` live in `subject.db` (Core); the rest in `index.db` (RAG). The file tree is `(source, relative_path)`; no folder table. Both sides record the revision: Core's is what it scanned, RAG's is what the chunks came from, and a mismatch flags a hit `stale` until 5b. In 5b search requires a current active representation.
 
 `vectors` carries no partition column until filtered search arrives; `index.db` rebuilds cleanly on a schema bump when it does. Open: the contents of a knowledge-only bundle (Phase 9).
 
@@ -364,19 +367,22 @@ flowchart LR
     HIT --> FLAG[stale · available]:::built
     FLAG --> URI[groundly:// URI]:::built
     URI --> PAGE[get_page]:::built
-    FLAG --> PH[Passage handle]:::planned
+    FLAG --> TG[Topic gate]:::built
+    FLAG --> PH[Passage handle]:::built
     PH --> GATE[Question gate]:::planned
-    GATE --> EV[(Evidence snapshot)]:::planned
-    EV -. file changes .-> HIST[Historical]:::planned
+    TG & GATE --> EV[(Evidence snapshot)]:::built
+    EV -. file changes .-> HIST[Historical]:::built
+    HIST -. same text found .-> EV
 ```
 
 | Part | Phase |
 | --- | --- |
 | Scan (new, modified, unchanged, retry, missing, returned, unreadable), per-revision index, stale and available flags, URI | 2 |
 | `get_page` and the `groundly://` resource | 3 |
-| Passage handle (digest of source, path, revision, chunk), question gate, evidence snapshot, historical evidence | 6 |
+| Passage handle (digest of source, path, revision, position, page, text) in the index, topic gate, evidence snapshot, historical evidence, revalidation by exact text | 6a |
+| Handle in public results, question gate | 6b |
 
-Phase 5b excludes old revisions and removed files from search. The Phase 6 spec settles how the gate handles unavailable sources.
+Both gates refuse passages of changed files not yet indexed again and of deleted files, and accept files on an unplugged source. Phase 5b, built after Phase 8, also excludes old revisions and removed files from search.
 
 ## 11. Contracts and frontend
 
@@ -463,7 +469,7 @@ Traces serve debugging. Every process writes its own spans to the one file; no c
 
 ## What this changes in the phases
 
-See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-design.md#7-phases) for all phases and delivery status.
+See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-design.md#7-phases) for all phases and delivery status. After 5a the order is 6a, 6b, 7, 8, then 5b–5e, 9 and 10.
 
 | Phase | Added by these decisions |
 | --- | --- |
@@ -474,5 +480,6 @@ See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-d
 | 5c | Select and explain an alternative to RRF on a compatible index. |
 | 5d | Add Granite-Docling and optional MinerU2.5 indexing and model management. |
 | 5e | Compare experimental semantic splitting against structural and fixed-size chunks. |
-| 6 | Passage handle; the gate's stale and unavailable rule. |
+| [6a](../superpowers/specs/2026-12-17-v2-phase-6a-topic-map-design.md) | `grounding` module, evidence snapshots and revalidation, topic gate with batched search, one owner for `subject.db`, map on the page. |
+| 6b | Question gate on passage handles, question bank. |
 | 8 | ACP bridge and Sandbox services, with v1's permission seam and its isolation tests kept inside the sandbox; the run token held by the bridge, never the agent; runs as jobs; one running job per subject; `/api/events`; runs unavailable on Windows, recorded as a deliberate parity change. |

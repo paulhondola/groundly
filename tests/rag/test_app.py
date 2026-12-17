@@ -70,6 +70,7 @@ async def test_every_route_needs_the_token(tmp_path):
             ("POST", "/indexed"),
             ("POST", "/index/op-00001/cancel"),
             ("POST", "/search"),
+            ("POST", "/search/batch"),
             ("POST", "/page"),
             ("POST", "/subjects/os/drop"),
             ("GET", "/models"),
@@ -112,6 +113,19 @@ async def test_index_then_search_returns_the_cited_page(rag):
         "Lectures/01-processes.pdf",
         3,
     )
+    page = (
+        await rag.post(
+            "/page",
+            json={
+                "subject": "demo",
+                "source": "lec",
+                "relative_path": "Lectures/01-processes.pdf",
+                "page": 3,
+            },
+        )
+    ).json()["chunks"]
+    [same] = [c for c in page if c["text"] == hits[0]["text"]]
+    assert hits[0]["handle"] == same["handle"]
 
 
 async def test_a_failed_file_does_not_stop_the_next(tmp_path):

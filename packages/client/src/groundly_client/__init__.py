@@ -21,6 +21,7 @@ from groundly_contracts.api import (
     SubjectInfo,
     SubjectList,
     SubjectOutline,
+    SubjectTree,
     TitleBody,
     Uninstalled,
     Unloaded,
@@ -164,6 +165,9 @@ class Client:
 
     def outline(self, subject: str) -> SubjectOutline:
         return self._call(SubjectOutline, "GET", f"/api/subjects/{subject}/outline")
+
+    def tree(self, subject: str) -> SubjectTree:
+        return self._call(SubjectTree, "GET", f"/api/subjects/{subject}/tree")
 
     def cache(self, subject: str | None = None) -> CacheListing:
         params = {"subject": subject} if subject is not None else None

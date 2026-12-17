@@ -105,3 +105,38 @@ async def test_pipeline_traces_never_leak_headings_or_parser_failures(core, tmp_
     assert rows
     assert {"file", "extract", "embed", "store"} <= {row[3] for row in rows}
     assert "SECRET" not in repr(rows)
+
+
+async def test_no_map_or_outline_path_reaches_a_trace(core, tmp_path):
+    app, client = core
+    db = tmp_path / "traces-map.db"
+    folder = tmp_path / "SECRET_course"
+    (folder / "SECRET_folder").mkdir(parents=True)
+    (folder / "SECRET_folder" / "SECRET_notes.md").write_text(
+        "# SECRET_heading\n\nSECRET_title SECRET_summary\n", encoding="utf-8"
+    )
+
+    setup_tracing("groundly-server", db)
+    try:
+        await indexed(client, "course", path=str(folder))
+        async with Client(app.state.mcp) as mcp:
+
+            async def call(tool, **arguments):
+                result = await mcp.call_tool(tool, {"subject": "course", **arguments})
+                return result.structured_content
+
+            assert (await call("outline", path="SECRET_course/SECRET_folder"))["headings"]
+            topic = {"title": "SECRET_title", "summary": "SECRET_summary"}
+            assert (await call("submit_tree", tree=[topic]))["accepted"]
+            assert (await call("outline"))["topics"]
+            absent = {"title": "SECRET_title", "summary": "SECRET_absent"}
+            assert not (await call("submit_tree", tree=[absent]))["accepted"]
+            with pytest.raises(ToolError):
+                await call("outline", path="SECRET_nowhere")
+    finally:
+        shutdown_tracing()
+
+    with sqlite3.connect(db) as c:
+        rows = c.execute("select * from spans").fetchall()
+    assert {"SubmitTree", "GetHeadings", "GetTopics"} <= {row[3] for row in rows}
+    assert "SECRET" not in repr(rows)

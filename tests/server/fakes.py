@@ -29,6 +29,16 @@ class InMemorySubjectStore:
                 m.available = available
 
 
+class RecordingRevalidator:
+    """Notes each subject it was asked to recheck."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    async def revalidate(self, subject: str) -> None:
+        self.calls.append(subject)
+
+
 class InMemoryJobStore:
     """Hands out copies, as the SQL store does, so callers never share a Job by identity."""
 

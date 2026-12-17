@@ -11,12 +11,15 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TypeVar
 
 from fastapi import FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
 from groundly_contracts.api import ModelList
 from groundly_contracts.rag import (
+    RagBatchSearchRequest,
+    RagBatchSearchResponse,
     RagCacheClearRequest,
     RagCacheClearResponse,
     RagCacheListRequest,
@@ -26,6 +29,8 @@ from groundly_contracts.rag import (
     RagCacheUsage,
     RagCancelResponse,
     RagDropResponse,
+    RagHeadingsRequest,
+    RagHeadingsResponse,
     RagIndexedRequest,
     RagIndexedResponse,
     RagIndexEvent,
@@ -64,6 +69,7 @@ from groundly_rag.pipeline import IndexPipeline, default_chunker
 from groundly_rag.reranker import BgeReranker, Reranker
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+_Encoded = TypeVar("_Encoded")
 
 
 class _BearerToken:
@@ -303,7 +309,11 @@ def create_app(
             stop.set()
         return RagCancelResponse(found=stop is not None)
 
-    def _search(req: RagSearchRequest) -> RagSearchResponse:
+    @contextmanager
+    def _searching(
+        req: RagSearchRequest | RagBatchSearchRequest, encode: Callable[[], _Encoded]
+    ) -> Iterator[tuple[IndexStore, _Encoded]]:
+        """An open index and the encoded query or queries, counted as a search while in use."""
         nonlocal active_searches
         with in_flight_lock:
             active_searches += 1
@@ -321,8 +331,19 @@ def create_app(
                 needed.append("bge-reranker-v2-m3")
             if needed:
                 model_store.ensure(needed)
-            encoded = retrieval.encode_query(emb, req.query)
+            encoded = encode()
             store = _open_readonly(path, req.subject)
+            yield store, encoded
+        except (ModelFetchError, ModelMissing, ModelDownloadError, ModelOutputError) as exc:
+            raise HTTPException(502, str(exc)) from exc
+        finally:
+            if store is not None:
+                store.close()
+            with in_flight_lock:
+                active_searches -= 1
+
+    def _search(req: RagSearchRequest) -> RagSearchResponse:
+        with _searching(req, lambda: retrieval.encode_query(emb, req.query)) as (store, encoded):
             return RagSearchResponse(
                 hits=retrieval.search(
                     store,
@@ -335,13 +356,17 @@ def create_app(
                     encoded=encoded,
                 )
             )
-        except (ModelFetchError, ModelMissing, ModelDownloadError, ModelOutputError) as exc:
-            raise HTTPException(502, str(exc)) from exc
-        finally:
-            if store is not None:
-                store.close()
-            with in_flight_lock:
-                active_searches -= 1
+
+    def _search_batch(req: RagBatchSearchRequest) -> RagBatchSearchResponse:
+        with _searching(req, lambda: retrieval.encode_queries(emb, req.queries)) as (
+            store,
+            encoded,
+        ):
+            return RagBatchSearchResponse(
+                results=retrieval.search_many(
+                    store, emb, rer, req.queries, req.k, rerank=req.rerank, encoded=encoded
+                )
+            )
 
     def _page(req: RagPageRequest) -> RagPageResponse:
         path = _index_path(home, req.subject, req.representation)
@@ -350,6 +375,14 @@ def create_app(
             return RagPageResponse(
                 chunks=store.page_chunks(req.source, req.relative_path, req.page)
             )
+        finally:
+            store.close()
+
+    def _headings(req: RagHeadingsRequest) -> RagHeadingsResponse:
+        path = _index_path(home, req.subject, req.representation)
+        store = _open_readonly(path, req.subject)
+        try:
+            return RagHeadingsResponse(files=store.headings(req.source, req.prefix))
         finally:
             store.close()
 
@@ -373,9 +406,17 @@ def create_app(
     async def search(req: RagSearchRequest) -> RagSearchResponse:
         return await run_in_threadpool(_search, req)
 
+    @app.post("/search/batch")
+    async def search_batch(req: RagBatchSearchRequest) -> RagBatchSearchResponse:
+        return await run_in_threadpool(_search_batch, req)
+
     @app.post("/page")
     async def page(req: RagPageRequest) -> RagPageResponse:
         return await run_in_threadpool(_page, req)
+
+    @app.post("/headings")
+    async def headings(req: RagHeadingsRequest) -> RagHeadingsResponse:
+        return await run_in_threadpool(_headings, req)
 
     def _prune_cache(req: RagCachePruneRequest) -> RagCachePruneResponse:
         if not _NAME.fullmatch(req.subject):

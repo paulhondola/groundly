@@ -17,6 +17,7 @@ from groundly_contracts.rag import (
     RagPageResponse,
     RagSearchResponse,
 )
+from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.infra.workers import RagFailed
 from groundly_server.modules.indexing import UnknownSource
 from groundly_server.modules.indexing.application import SourceIndexer
@@ -41,7 +42,7 @@ from groundly_server.modules.subjects import (
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.modules.subjects.application import SubjectCatalog, link_source
 
-from tests.server.fakes import InMemorySubjectStore
+from tests.server.fakes import InMemorySubjectStore, RecordingRevalidator
 
 # The revision of the one-byte file "x" that _indexed_demo indexes.
 X_SHA = hashlib.sha256(b"x").hexdigest()
@@ -113,6 +114,7 @@ class FakeRag:
                     page=3,
                     heading_path="1.2 Deadlock",
                     text="circular wait",
+                    handle="a1" * 8,
                     score=0.9,
                 )
             ]
@@ -127,6 +129,7 @@ class FakeRag:
                     heading_path="1.2 Deadlock",
                     text="circular wait",
                     sha256=self.hit_sha,
+                    handle="a1" * 8,
                 )
             ]
         )
@@ -138,12 +141,13 @@ class World:
         self.store = store or InMemorySubjectStore()
         self.catalog = SubjectCatalog(self.registry, self.store)
         self.rag = rag or FakeRag()
+        self.evidence = RecordingRevalidator()
 
     async def link(self, subject, folder, name=None) -> LinkResult:
         return await asyncio.to_thread(link_source, self.registry, subject, folder, name)
 
     async def index(self, subject, sources=None):
-        indexer = SourceIndexer(self.catalog, self.rag)
+        indexer = SourceIndexer(self.catalog, self.rag, self.evidence)
         return (await indexer.run(subject, None if sources is None else list(sources))).result
 
     async def link_and_index(self, subject, folder, name=None):
@@ -290,7 +294,7 @@ class FailingOnceStore(InMemorySubjectStore):
 
 
 async def _run(w, subject, on_outcome=None, cancel=None):
-    return await SourceIndexer(w.catalog, w.rag).run(subject, None, on_outcome, cancel)
+    return await SourceIndexer(w.catalog, w.rag, w.evidence).run(subject, None, on_outcome, cancel)
 
 
 async def test_each_outcome_is_saved_before_it_is_reported(tmp_path):
@@ -440,6 +444,50 @@ async def test_the_cancel_watcher_ends_with_the_run(tmp_path):
     assert w.rag.cancelled == []
 
 
+async def test_evidence_is_rechecked_once_after_the_outcomes_are_saved(tmp_path):
+    w = World(tmp_path)
+    saved = []
+
+    class Evidence:
+        async def revalidate(self, subject):
+            saved.append(sorted(m.relative_path for m in await w.store.materials(subject)))
+
+    w.evidence = Evidence()
+    await w.link_and_index("os", _two_files(tmp_path))
+    assert saved == [["a.md", "b.md"]]
+    await w.index("os")  # nothing to send: a missed check is still made up
+    assert len(saved) == 2
+
+
+@pytest.mark.parametrize("cancelled_by", ["the service", "the caller"])
+async def test_a_cancelled_run_rechecks_no_evidence(tmp_path, cancelled_by):
+    cancel = asyncio.Event()
+    by_service = cancelled_by == "the service"
+    done = RagIndexDone(done=True, cancelled=by_service)
+    w = World(tmp_path, FakeRag(events=[_indexed("a.md"), done]))
+    await w.link("os", _two_files(tmp_path))
+
+    async def on_outcome(o):
+        if not by_service:
+            cancel.set()
+
+    await _run(w, "os", on_outcome, cancel)
+    assert w.evidence.calls == []
+
+
+async def test_a_failed_recheck_leaves_the_run_as_it_was_and_is_logged_by_type(tmp_path, caplog):
+    w = World(tmp_path)
+
+    class Evidence:
+        async def revalidate(self, subject):
+            raise ValueError("course/a.md has a secret")
+
+    w.evidence = Evidence()
+    result = await w.link_and_index("os", _two_files(tmp_path))
+    assert _statuses(result) == {"a.md": "indexed", "b.md": "indexed"}
+    assert "ValueError" in caplog.text and "secret" not in caplog.text
+
+
 async def test_a_committed_but_unrecorded_file_is_reprocessed_next_time(tmp_path):
     w = World(tmp_path, store=FailingOnceStore())
     await w.link("os", _two_files(tmp_path))
@@ -483,7 +531,7 @@ async def test_a_deleted_file_is_missing_and_kept_then_returns(tmp_path, sql):
     corpus.mkdir()
     (corpus / "a.md").write_text("a")
     (corpus / "b.md").write_text("b")
-    w = World(tmp_path, store=SqlSubjectStore(tmp_path / "home") if sql else None)
+    w = World(tmp_path, store=SqlSubjectStore(SubjectDatabase(tmp_path / "home")) if sql else None)
 
     async def b_available():
         rows = {m.relative_path: m for m in await w.store.materials("os")}
@@ -819,6 +867,7 @@ async def test_search_drops_unknown_file_together_with_its_explain_entry(tmp_pat
                         page=1,
                         heading_path="Ghost",
                         text="unknown passage",
+                        handle="a1" * 8,
                         score=1 / 61,
                         explain=RagHitExplain(
                             channels={"dense": 1}, fused_score=1 / 61, fused_rank=1
@@ -831,6 +880,7 @@ async def test_search_drops_unknown_file_together_with_its_explain_entry(tmp_pat
                         page=3,
                         heading_path="1.2 Deadlock",
                         text="circular wait",
+                        handle="a1" * 8,
                         score=1 / 62,
                         explain=RagHitExplain(
                             channels={"dense": 2}, fused_score=1 / 62, fused_rank=2
@@ -994,7 +1044,7 @@ async def test_prune_cache_skips_on_cancel_and_preserves_offline_and_unselected_
     async def cancel_after_scan(_outcome):
         cancel.set()
 
-    run = await SourceIndexer(w.catalog, rag).run(
+    run = await SourceIndexer(w.catalog, rag, w.evidence).run(
         "os", ["s1"], on_outcome=cancel_after_scan, cancel=cancel
     )
     assert not run.stopped_on_cancel
@@ -1005,7 +1055,7 @@ async def test_prune_cache_skips_on_cancel_and_preserves_offline_and_unselected_
     (s1 / "a.md").write_text("a2")
     cancel = asyncio.Event()
     cancel.set()
-    await SourceIndexer(w.catalog, rag).run("os", ["s1"], cancel=cancel)
+    await SourceIndexer(w.catalog, rag, w.evidence).run("os", ["s1"], cancel=cancel)
     assert rag.prune_calls == []
 
     # Offline s1 + unselected s2: neither appears in current or removed.

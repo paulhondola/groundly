@@ -102,7 +102,7 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 - **The RAG pipeline is composable:** typed strategy interfaces (extraction, chunking, channels, fusion, reranking) composed by declarative profiles with named presets. Profile changes that keep the index compatible (channels already indexed, fusion, RRF parameters, candidate pool, reranker, top-k, filters) never require reindexing; changes to OCR, chunking or the embedding model do.
 - **Strategies are preinstalled and registered explicitly** in a registry, and initialized lazily.
 - **The RAG service is a lean pipeline.** It uses neither Mediary nor Core’s module layers. Protocols cover embedder, channel and reranker, then extractor and chunker in 5a and fusion in 5c. In [5a](2026-12-14-v2-phase-5a-pipeline-design.md) the isolated child parses a verified private snapshot on cache misses. RAG consumes validated, page-oriented records in bounded batches and owns structural and fixed-size chunking. Verbatim evidence stays page-local and separate from embedding context. Keep the existing chunker if the replacement misses its acceptance gate. Experimental semantic chunking in 5e reuses the local embedder.
-- **Verification is independent.** The question gate uses its own fixed retrieval profile, so an experimental profile cannot loosen the gate. Knowledge systems may help write questions; only original-source evidence admits one.
+- **Verification is independent.** Both gates use their own fixed retrieval profiles, so an experimental profile cannot loosen them. The topic gate searches title and summary for every topic in one batch, reranks 12 passages each, and keeps up to 5 scoring at least 1.0. A map has at most 150 topics, so a check fits in the 60 seconds some agents allow a call ([measured in 6a](2026-12-17-v2-phase-6a-topic-map-design.md#what-was-measured-first)). Knowledge systems may help write questions; only original-source evidence admits one.
 - **OCR adapters:** docling+RapidOCR (default) and granite-docling ship in the student install; MinerU2.5 is an adapter in the same workspace behind the `groundly[research]` extra and registers the same way. The extra is for install size, not licensing: the adapter uses `mineru-vl-utils` (Apache-2.0) and the `MinerU2.5-Pro` weights (Apache-2.0 model card), never the `mineru` package, whose MinerU Open Source License adds scale thresholds and an attribution duty for online services (checked 2026-12-09). Phase 5 rechecks the licenses of `mlx-vlm` and the non-Apple backend before shipping.
 - **Fusion:** RRF (ported from v1) plus at least one more strategy (choice left to Phase 5).
 - **Decided for when MeMo lands, not built now:** decision 37 becomes "no key, no remote model; local models may run inside a representation's worker" (covers dataset generation, training and recall); MeMo recall is a separate `recall` tool returning generated text never presented as citations, and Groundly runs an evidence search on each answer and attaches what it finds, marked "supported" or "no supporting evidence found".
@@ -128,7 +128,9 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 - `subject.db` (Core): materials, revisions, topics, questions, evidence snapshots, representation catalog. A subject's sources live in `sources.toml`, never in `subject.db`. `index.db` (RAG service): extracted text, chunks, vectors, lexical index.
 - **Extraction reuse (5a).** The local RAG cache keys compressed JSON Lines by source identity, revision, extraction settings, engine and schema versions. It is disposable and shared across compatible RAG builds. Evict obsolete revisions and explicit removals, retain current variants across representation deletion, and offer inspection and clearing through `groundly cache`. Exclude cache and staging from exports and backups. An optional cache failure cannot invalidate usable evidence.
 - **The index stays in the home,** never in a linked folder: an unplugged source stays searchable, SQLite never runs on a synced or network filesystem, and Groundly never writes into the student's folders.
-- **Evidence snapshots replace chunk foreign keys.** An accepted citation stores source identity and revision, relative path, locator (page, heading, line range), the exact verified passage and retrieval provenance (representation, profile). Identical evidence is shared. Questions and topics reference snapshots through SQLite foreign keys inside `subject.db`, so "no dangling citation" stays a database guarantee. A changed source marks its evidence historical until revalidated; removing a representation never removes verified material. From Phase 6 every search hit carries a passage handle, a digest of source, relative path, revision and chunk, which agents cite and the question gate matches; a handle from an earlier revision never comes back from re-retrieval.
+- **Evidence snapshots replace chunk foreign keys.** An accepted citation stores source identity and revision, relative path, locator (page and heading; line ranges when a reader needs them), the exact verified passage and retrieval provenance (representation, profile). Identical evidence is shared. Questions and topics reference snapshots through SQLite foreign keys inside `subject.db`, so "no dangling citation" stays a database guarantee. A changed source marks its evidence historical until revalidated: after each index run Core looks for the exact same text in the file's new revision, and records a match beside the snapshot, which never changes. Historical evidence keeps its saved passage and stays on its topic, marked. Removing a representation never removes verified material. From 6a RAG gives every passage a handle, a digest of source, relative path, revision, position, page and text. From 6b search results carry it, agents cite it and the question gate matches it; a handle from an earlier revision never comes back from re-retrieval.
+- **Both gates accept only present evidence (Phase 6).** A passage counts when its revision is the one last scanned and that scan found the file. Passages of changed files not yet indexed again and of deleted files are refused. A file on an unplugged source is accepted: being unreachable says nothing about its content.
+- **One owner for `subject.db`.** Its tables, version and upgrade live in one shared infrastructure file, and each module maps its own rows. From schema 2 an earlier file is upgraded in place, because it holds a student's map and questions and cannot be rebuilt from the sources.
 - **No `vec0` partition column until filters arrive.** `vectors` keeps `(chunk_id, embedding)` without a `material_id` partition; `index.db` is derived data and rebuilds cleanly on a schema bump when filtered search lands.
 - **Persistence:** plain-dataclass domain entities; SQLAlchemy imperative mapping for writes; SQLAlchemy Core or SQL for read projections; dedicated adapters for vector and lexical indexes; explicit, module-specific units of work, never a transaction held across extraction, embedding or an agent run.
 - **Schema:** clean baseline (`v2` starts at version 1). v1 is retired, so v2 reads no v1 store, home layout or bundle; subjects come into v2 by indexing their sources or importing a v2 bundle.
@@ -158,7 +160,8 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 | Index, `search`, `get_page`, `outline`, topic map and gate, question gate, tests on the page, grading | Keep — core loop |
 | Page runs in the student's agent (Claude, Codex via ACP) and the run queue | Keep (Phase 8) |
 | Export/import bundle | Keep, new format preserving the folder tree (Phase 9) |
-| `groundly skill` installs | Keep |
+| `groundly skill` installs | Keep; each phase ships the skill whose tools it adds |
+| In-app reader for PDFs, rendered Markdown and code (new) | Later, not scheduled; until then a PDF opens in a new tab |
 | Backup/restore | Keep, late (Phase 9) |
 | Tailscale pairing | Keep, last, with its own security review (Phase 9) |
 | Provider quota display, devices/activity popover | Keep, late (Phase 9) |
@@ -168,9 +171,9 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 
 ## 7. Phases
 
-Each phase leaves a running system. Check each increment end to end against v1 where a counterpart exists. The [parity matrix](../../v2/parity.md) links migrated capabilities to tests. The tables distinguish merged features from approved designs and later targets.
+Each phase leaves a running system. Check each increment end to end against v1 where a counterpart exists. The [parity matrix](../../v2/parity.md) links migrated capabilities to tests. The tables distinguish merged features from later targets.
 
-### Merged through Phase 4
+### Merged: Phases 0 to 4
 
 | Phase | Feature | Delivered behavior |
 | --- | --- | --- |
@@ -180,27 +183,39 @@ Each phase leaves a running system. Check each increment end to end against v1 w
 | [3](2026-12-11-v2-phase-3-hybrid-retrieval-design.md) | Rank hybrid search results and open cited pages | Fuse dense, learned sparse and BM25 rankings with RRF. Rerank by default, expose `--explain` and `--no-rerank`, resolve `get_page` and `groundly://`, and browse the source tree and PDFs. Check MLX/torch agreement and APD quality. |
 | [4](2026-12-13-v2-phase-4-services-on-demand-design.md) | Install offline models and release idle RAG memory | Start RAG on first use. Configure idle timers, install, list, uninstall and unload models, and inspect process memory and job counts. Link request and job traces, retain them for seven days and measure offline operation and memory release. |
 
-### Phase 5 features and acceptance status
+### Merged from Phase 5
 
-The [Phase 5 overview](2026-12-14-v2-phase-5-extension-proofs-design.md) covers five separate PRs. Record the adapter and registration diffs for each new strategy and run benchmarks through the product pipeline. Each subphase gets its own design, plan and acceptance record.
+| Phase | Feature | Delivered behavior |
+| --- | --- | --- |
+| [5a](2026-12-14-v2-phase-5a-pipeline-design.md) | Reuse verified extraction across chunkers | Stage verified input bytes. Cache structured pages per subject. Inspect and clear the cache with `groundly cache`. Structural chunking passed its quality and cost gate and is the default. Fixed-size windows run through tests and benchmarks. |
 
-| Phase | Feature | Delivery boundary | Status |
-| --- | --- | --- | --- |
-| [5a](2026-12-14-v2-phase-5a-pipeline-design.md) | Reuse verified extraction across chunkers | Stage verified input bytes. Cache structured pages per subject. Add `groundly cache` inspection and clearing. Gate structural chunking on quality and cost. Exercise fixed-size windows through tests and benchmarks. | Design approved |
-| 5b | Select indexes and retrieval profiles per subject | Choose named presets and query profiles, activate persistent representations, enforce freshness and validate folder OCR languages and ignore rules. Expose chunker selection. Plain indexing stays on standard Docling. | Planned |
-| 5c | Compare search fusion strategies on one index | Make fusion selectable, retain RRF, add a second algorithm and explain how each ranks the same candidates. | Planned |
-| 5d | Index with Granite-Docling and optional MinerU2.5 | Add both OCR adapters, offline model management and platform checks. Keep Docling + RapidOCR as default. Package MinerU in `groundly[research]`. | Planned |
-| 5e | Split passages by topic changes using local BGE-M3 | Add experimental semantic chunking and compare its boundaries, cost and retrieval quality with structural and fixed-size chunking on identical extractions. | Planned |
+### Merged from Phase 6
 
-### Later feature targets
+| Phase | Feature | Delivered behavior |
+| --- | --- | --- |
+| [6a](2026-12-17-v2-phase-6a-topic-map-design.md) | Map a course into topics with evidence | Added `submit_tree` behind the topic gate, the map and page headings in `outline`, the topic tree API, evidence snapshots with revalidation, the map on the subject page with a file drawer, the mapping skill and `groundly skill install/uninstall`. |
+
+### Order of the remaining phases
+
+**6a, 6b, 7, 8, 5b, 5c, 5d, 5e, 9, 10.** Phase numbers are names, not positions. The thesis experiments (5b–5e) start on **1 March 2027 at the latest**, even if Phase 8 is unfinished.
+
+- **Why.** One index with standard Docling and its default settings is enough for the study loop. Finishing the page, the map, tests and agent runs first gives the thesis a complete system to show, and the experiments a system to run in. The date protects the experiments, which are the research result.
+- **Cost.** Until 5b, passages of changed and deleted files stay in search results, labelled, and a folder cannot exclude files. 5b will have to add several indexes to subjects that already hold maps and questions. Evidence records its representation from 6a, so that migration has what it needs.
+- **Alternative.** 5b–5e before 6, as first planned. It delays everything a student sees for options that only the experiments need.
 
 | Phase | Feature | Planned behavior |
 | --- | --- | --- |
-| 6 | Build topic trees and admit evidence-backed questions | Add `outline`, `submit_tree`, `topic`, `submit_questions`, `remove_questions`, the topic tree API and `groundly skill install/uninstall`. Apply topicality and question gates. Preserve passage handles and immutable evidence snapshots. |
+| 6b | Admit evidence-backed questions | Add passage handles to public results, `topic`, `submit_questions` and `remove_questions` behind the question gate, question counts on the map and the question-writing skill. |
 | 7 | Take tests, review attempts and track mastery | Serve the question bank, tests, answer checks and attempt history on the page. Add grading through `review_answers` and mastery reporting through `progress`. |
 | 8 | Queue and monitor sandboxed agent runs | Select an agent, inspect provider quota, start, stop and dequeue runs. Launch through ACP and the Sandbox service with scoped tokens and stream job events over `/api/events`. |
+| 5b | Select indexes and retrieval profiles per subject | Choose named presets and query profiles, activate persistent representations, enforce freshness and validate folder OCR languages and ignore rules. Expose chunker selection. Plain indexing stays on standard Docling. Its scope is [reviewed before its design](2026-12-14-v2-phase-5-extension-proofs-design.md#to-settle-before-5b). |
+| 5c | Compare search fusion strategies on one index | Make fusion selectable, retain RRF, add a second algorithm and explain how each ranks the same candidates. |
+| 5d | Index with Granite-Docling and optional MinerU2.5 | Add both OCR adapters, offline model management and platform checks. Keep Docling + RapidOCR as default. Package MinerU in `groundly[research]`. |
+| 5e | Split passages by topic changes using local BGE-M3 | Add experimental semantic chunking and compare its boundaries, cost and retrieval quality with structural and fixed-size chunking on identical extractions. |
 | 9 | Share subjects, restore backups and pair remote devices | Export and import folder-preserving bundles, index managed copies with `--copy`, back up and restore, pair and revoke Tailscale devices, inspect activity and traces, and manage configuration. |
 | 10 | Validate and release Groundly 2.0 | Close the parity matrix, review security, compare performance against Phase 0, smoke-test supported platform installs and publish release documentation. |
+
+The [Phase 5 overview](2026-12-14-v2-phase-5-extension-proofs-design.md) covers its five PRs. Each records the adapter and registration diffs for a new strategy and runs benchmarks through the product pipeline. Every phase gets its own design, plan and acceptance record.
 
 ## 8. Calls made while writing this down
 

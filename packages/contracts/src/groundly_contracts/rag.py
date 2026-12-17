@@ -8,6 +8,8 @@ from groundly_contracts.api import CacheStats, CacheWarning
 
 # A content revision: the sha256 of the file's bytes, lowercase hex.
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+# Names one indexed passage of one revision. Private between Core and RAG.
+Handle = Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]
 
 
 def _relative(value: str) -> str:
@@ -100,12 +102,27 @@ class RagHit(_Strict):
     page: int | None = Field(ge=1)
     heading_path: str | None
     text: str = Field(min_length=1)
+    handle: Handle
     score: float = Field(allow_inf_nan=False)
     explain: RagHitExplain | None = None
 
 
 class RagSearchResponse(_Strict):
     hits: list[RagHit]
+
+
+class RagBatchSearchRequest(_Strict):
+    subject: str
+    representation: str = "default"
+    queries: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1, max_length=150)
+    k: int = Field(ge=1, le=50)
+    rerank: bool = True
+
+
+class RagBatchSearchResponse(_Strict):
+    """One list of hits per query, in the order of the queries."""
+
+    results: list[list[RagHit]]
 
 
 class RagPageRequest(_Strict):
@@ -123,10 +140,37 @@ class RagChunk(_Strict):
     heading_path: str | None
     text: str = Field(min_length=1)
     sha256: Sha256
+    handle: Handle
 
 
 class RagPageResponse(_Strict):
     chunks: list[RagChunk]
+
+
+class RagHeadingsRequest(_Strict):
+    """`prefix` names a folder or file in the source; None means all of the source."""
+
+    subject: str
+    representation: str = "default"
+    source: SourceName
+    prefix: RelativePath | None = None
+
+
+class RagHeading(_Strict):
+    page: int | None = Field(ge=1)
+    heading_path: str
+
+
+class RagFileHeadings(_Strict):
+    """One file's distinct page headings in order, and the revision they come from."""
+
+    relative_path: RelativePath
+    sha256: Sha256
+    headings: list[RagHeading]
+
+
+class RagHeadingsResponse(_Strict):
+    files: list[RagFileHeadings]
 
 
 class RagIndexedRequest(_Strict):

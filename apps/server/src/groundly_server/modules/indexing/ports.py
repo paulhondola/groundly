@@ -28,6 +28,12 @@ class SourceCatalog(Protocol):
     ) -> None: ...
 
 
+class EvidenceRevalidator(Protocol):
+    async def revalidate(self, subject: str) -> None:
+        """Look for each stored passage in the revision its file is indexed at now."""
+        ...
+
+
 class RagIndexer(Protocol):
     async def prepare(self) -> None:
         """Ensure indexing models are installed before sending files."""

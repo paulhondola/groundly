@@ -1,6 +1,7 @@
 import sqlite3
 
 import pytest
+from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.subjects import Manifest, Material, StoreTooNew, SubjectNotFound
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 
@@ -15,7 +16,7 @@ def _m(source, path, sha256="s", status="indexed"):
 
 
 async def test_materials_are_keyed_by_source_and_path(tmp_path):
-    store = SqlSubjectStore(tmp_path)
+    store = SqlSubjectStore(SubjectDatabase(tmp_path))
     await store.save("os", [_m("a", "README.md"), _m("b", "README.md")])
     await store.save("os", [_m("a", "README.md", sha256="new")])
     rows = {(m.source, m.relative_path): m for m in await store.materials("os")}
@@ -24,35 +25,35 @@ async def test_materials_are_keyed_by_source_and_path(tmp_path):
 
 
 async def test_a_subject_without_a_db_has_no_materials_and_none_is_created(tmp_path):
-    assert await SqlSubjectStore(tmp_path).materials("os") == []
+    assert await SqlSubjectStore(SubjectDatabase(tmp_path)).materials("os") == []
     assert not (tmp_path / "subjects" / "os" / "subject.db").exists()
 
 
 async def test_availability_flips_without_touching_outcomes(tmp_path):
-    store = SqlSubjectStore(tmp_path)
+    store = SqlSubjectStore(SubjectDatabase(tmp_path))
     await store.save("os", [_m("a", "x.pdf")])
     await store.set_available("os", [("a", "x.pdf")], False)
     (m,) = await store.materials("os")
     assert not m.available and m.status == "indexed"
 
 
-async def test_schema_is_version_1(tmp_path):
-    await SqlSubjectStore(tmp_path).save("os", [_m("a", "x.pdf", status="failed")])
+async def test_schema_is_version_2(tmp_path):
+    await SqlSubjectStore(SubjectDatabase(tmp_path)).save("os", [_m("a", "x.pdf", status="failed")])
     with sqlite3.connect(tmp_path / "subjects" / "os" / "subject.db") as c:
-        assert c.execute("pragma user_version").fetchone()[0] == 1
+        assert c.execute("pragma user_version").fetchone()[0] == 2
 
 
 async def test_a_newer_schema_is_named(tmp_path):
     folder = tmp_path / "subjects" / "os"
     with sqlite3.connect(folder / "subject.db") as c:
-        c.execute("PRAGMA user_version = 2")
-    with pytest.raises(StoreTooNew, match="schema 2"):
-        await SqlSubjectStore(tmp_path).materials("os")
+        c.execute("PRAGMA user_version = 3")
+    with pytest.raises(StoreTooNew, match="schema 3"):
+        await SqlSubjectStore(SubjectDatabase(tmp_path)).materials("os")
 
 
 async def test_a_subject_without_a_manifest_is_never_recreated(tmp_path):
     """A job that races a removal fails by name instead of recreating the subject's folder."""
-    store = SqlSubjectStore(tmp_path)
+    store = SqlSubjectStore(SubjectDatabase(tmp_path))
     await store.save("os", [_m("a", "x.pdf")])
     FileRegistry(tmp_path).remove("os")
     for call in (store.save("os", [_m("a", "y.pdf")]), store.save("db", [_m("a", "x.pdf")])):

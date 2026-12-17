@@ -26,7 +26,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 - Models load lazily and unload after idle timeouts or on `groundly models unload`, which is refused while RAG is working. Probes never start a service or extend idle time. RAG owns the models under Groundly's private `models/`; a model is installed only when its folder exists. Only the fetch process uses the network; RAG and extraction load by path.
 - Long work runs as jobs (`jobs.db`): queued, running, succeeded, failed, interrupted, cancelling, cancelled. A Core crash leaves unfinished jobs interrupted. A worker crash fails affected jobs. Neither replays work automatically. The one exception is a model installation, which is a request.
 - The index lane runs one job at a time; runs are jobs in their own lane (5 running, 10 waiting); a subject has one running job across lanes, index first. No shared memory permit.
-- SQLite everywhere with WAL and `busy_timeout`. Units of work are explicit and never span extraction, embedding or an agent run.
+- SQLite everywhere with WAL and `busy_timeout`. `subject.db` has one schema owner, `infra/subject_db.py`, enforces foreign keys and is upgraded in place, never rebuilt. Units of work are explicit and never span extraction, embedding or an agent run.
 - Linked source files are never modified or deleted by Groundly.
 - From Phase 5a, extraction reads a verified private snapshot on a cache miss. RAG owns the disposable subject-local extraction cache and chunks bounded page batches outside the parser. Cache hits still require revision checks.
 - From Phase 5b, ordinary indexing targets standard Docling. Only the active representation serves search. Changing the active selection never changes the default indexing target.

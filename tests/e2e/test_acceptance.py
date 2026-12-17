@@ -104,6 +104,41 @@ def test_2_a_second_readme_gets_its_own_uri(started, notes):
     assert second.stdout.splitlines()[0].startswith("1. groundly://demo/notes/README.md")
 
 
+async def test_11_an_agent_maps_the_course_through_the_relay(started, corpus):
+    # Runs before test_4 deletes the lecture whose passages the first topic is chosen from.
+    _home, env, _groundly = started
+    deadlock = {
+        "title": "Deadlock",
+        "summary": "The conditions for deadlock, such as circular wait.",
+    }
+    revolution = {
+        "title": "The French Revolution",
+        "summary": "The causes of the 1789 revolution and the fall of the monarchy in France.",
+    }
+    transport = StdioTransport(command="groundly", args=["mcp"], env=env)
+    async with Client(transport) as relay:
+        both = (
+            await relay.call_tool(
+                "submit_tree", {"subject": "demo", "tree": [deadlock, revolution]}
+            )
+        ).structured_content
+        assert not both["accepted"] and both["topics"] is None
+        assert [r["path"] for r in both["rejections"]] == [[revolution["title"]]]
+        assert both["rejections"][0]["reason"] == "below_relevance_cutoff"
+        accepted = (
+            await relay.call_tool("submit_tree", {"subject": "demo", "tree": [deadlock]})
+        ).structured_content
+        assert accepted["accepted"], accepted["rejections"]
+
+    port = json.loads((_home / "start.json").read_text())["port"]
+    client = GroundlyClient(f"http://127.0.0.1:{port}")
+    topics = client.tree("demo").topics
+    assert [t.title for t in topics] == ["Deadlock"]
+    source = topics[0].sources[0]
+    assert source.available
+    assert source.text in [c.text for c in client.page(source.uri).chunks]
+
+
 def test_3_editing_one_file_reprocesses_only_it(started, corpus):
     _home, _env, groundly = started
     with (corpus / "Labs/README.md").open("a") as f:

@@ -50,3 +50,15 @@ def test_the_committed_build_uses_the_subject_outline_and_material_routes():
     assert "/materials/" in bundle
     assert "#page=" in bundle
     assert "data-sveltekit-reload" in bundle
+
+
+def test_the_committed_build_uses_the_tree_route():
+    from pathlib import Path
+
+    import groundly_server
+
+    static = Path(groundly_server.__file__).parent / "static" / "_app"
+    bundle = "\n".join(p.read_text() for p in static.rglob("*.js"))
+    assert "/api/subjects/{subject}/tree" in bundle
+    assert "groundly skill install" in bundle
+    assert "groundly:files:" in bundle

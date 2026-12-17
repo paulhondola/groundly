@@ -9,6 +9,22 @@ from mediary.ext.dishka import MediaryProvider
 from groundly_server.infra.mediation import build_mediator
 from groundly_server.infra.memory import SystemProcessMemory
 from groundly_server.infra.rag import HttpRag, ManagedWorker
+from groundly_server.infra.subject_db import SubjectDatabase
+from groundly_server.modules.grounding import GetTopics, GetTree, SubmitTree
+from groundly_server.modules.grounding.adapters import SqlMapStore
+from groundly_server.modules.grounding.application import (
+    GetTopicsHandler,
+    GetTreeHandler,
+    Revalidator,
+    SubmitTreeHandler,
+)
+from groundly_server.modules.grounding.ports import (
+    Admissions,
+    CourseFiles,
+    MapStore,
+    PassagePages,
+    PassageSearch,
+)
 from groundly_server.modules.indexing.application import (
     IndexRun,
     OnOutcome,
@@ -16,7 +32,11 @@ from groundly_server.modules.indexing.application import (
     RunIndexJobHandler,
     SourceIndexer,
 )
-from groundly_server.modules.indexing.ports import RagIndexer, SourceCatalog
+from groundly_server.modules.indexing.ports import (
+    EvidenceRevalidator,
+    RagIndexer,
+    SourceCatalog,
+)
 from groundly_server.modules.jobs import CancelJob, EnqueueIndex, GetJob, ListJobs, RetryJob
 from groundly_server.modules.jobs.adapters import SqlJobStore
 from groundly_server.modules.jobs.application import (
@@ -28,8 +48,9 @@ from groundly_server.modules.jobs.application import (
     RetryJobHandler,
 )
 from groundly_server.modules.jobs.ports import IndexExecutor, JobStore, SubjectGate
-from groundly_server.modules.retrieval import GetPage, Search
+from groundly_server.modules.retrieval import GetHeadings, GetPage, Search
 from groundly_server.modules.retrieval.application import (
+    GetHeadingsHandler,
     GetPageHandler,
     SearchHandler,
 )
@@ -130,21 +151,30 @@ class CoreProvider(Provider):
         return self._settings
 
     @provide
-    def subject_store(self) -> SubjectStore:
-        return SqlSubjectStore(self._settings.home)
+    def subject_database(self) -> SubjectDatabase:
+        return SubjectDatabase(self._settings.home)
+
+    @provide
+    def subject_store(self, database: SubjectDatabase) -> SubjectStore:
+        return SqlSubjectStore(database)
 
     @provide
     def subject_registry(self) -> SubjectRegistry:
         return FileRegistry(self._settings.home)
 
+    @provide
+    def map_store(self, database: SubjectDatabase) -> MapStore:
+        return SqlMapStore(database)
+
     material_files = provide(LocalMaterialFiles, provides=MaterialFiles)
 
     subject_catalog = provide(
         SubjectCatalog,
-        provides=AnyOf[MaterialCatalog, SourceCatalog, SubjectGate, CacheSubjects],
+        provides=AnyOf[MaterialCatalog, SourceCatalog, SubjectGate, CacheSubjects, CourseFiles],
     )
 
     # APP scope: its dependencies are file and HTTP adapters holding no live connection.
+    revalidator = provide(Revalidator, provides=EvidenceRevalidator)
     source_indexer = provide(SourceIndexer)
     index_executor = provide(DispatchingExecutor, provides=IndexExecutor)
 
@@ -152,7 +182,7 @@ class CoreProvider(Provider):
     def job_store(self) -> JobStore:
         return SqlJobStore(self._settings.home / "jobs.db")
 
-    @provide(provides=AnyOf[JobRunner, ActiveJobs, JobActivity, SubjectJobs])
+    @provide(provides=AnyOf[JobRunner, ActiveJobs, JobActivity, SubjectJobs, Admissions])
     def job_runner(self, store: JobStore, executor: IndexExecutor) -> JobRunner:
         return JobRunner(store, executor)
 
@@ -160,7 +190,18 @@ class CoreProvider(Provider):
     def worker(self) -> ManagedWorker:
         return self._worker
 
-    @provide(provides=AnyOf[HttpRag, RagIndexer, RagSearcher, RagAdmin, ModelAdmin, CacheAdmin])
+    @provide(
+        provides=AnyOf[
+            HttpRag,
+            RagIndexer,
+            RagSearcher,
+            PassageSearch,
+            PassagePages,
+            RagAdmin,
+            ModelAdmin,
+            CacheAdmin,
+        ]
+    )
     def rag(self) -> HttpRag:
         return self._rag
 
@@ -181,6 +222,10 @@ def _register(m: Mediator) -> None:
     m.register(GetJob, GetJobHandler)
     m.register(Search, SearchHandler)
     m.register(GetPage, GetPageHandler)
+    m.register(GetHeadings, GetHeadingsHandler)
+    m.register(SubmitTree, SubmitTreeHandler)
+    m.register(GetTree, GetTreeHandler)
+    m.register(GetTopics, GetTopicsHandler)
     m.register(GetStatus, GetStatusHandler)
     m.register(ListModels, ListModelsHandler)
     m.register(InstallModels, InstallModelsHandler)

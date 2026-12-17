@@ -10,6 +10,7 @@ from fastmcp.client.transports import ClientTransport, FastMCPTransport
 from fastmcp.exceptions import NotFoundError, ToolError
 from fastmcp.server.middleware import Middleware
 from fastmcp.server.providers.proxy import FastMCPProxy, ProxyClient
+from groundly_contracts.api import TopicInput
 from groundly_contracts.mcp import SERVER_INSTRUCTIONS
 from groundly_contracts.runtime import NOT_RUNNING
 from pydantic import Field
@@ -50,14 +51,20 @@ def _offline() -> FastMCP:
         raise ToolError(NOT_RUNNING)
 
     @mcp.tool
-    async def outline(subject: str) -> dict:
-        """Show a subject's folders and files. Groundly isn't running, so this names how to
-        start it."""
+    async def outline(subject: str, path: str | None = None) -> dict:
+        """Show a subject's files, topic map or headings. Groundly isn't running, so this names
+        how to start it."""
         raise ToolError(NOT_RUNNING)
 
     @mcp.tool
     async def get_page(uri: str) -> list[dict]:
         """Open what a search citation points to. Groundly isn't running, so this names how to
+        start it."""
+        raise ToolError(NOT_RUNNING)
+
+    @mcp.tool
+    async def submit_tree(subject: str, tree: list[TopicInput]) -> dict:
+        """Check and store a course's topic map. Groundly isn't running, so this names how to
         start it."""
         raise ToolError(NOT_RUNNING)
 

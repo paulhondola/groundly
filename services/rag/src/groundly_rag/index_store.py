@@ -1,6 +1,7 @@
 """index.db: one representation's chunks, channel tables, and the revision each file's chunks
 come from. Owned only by the RAG service; Core never opens it."""
 
+import hashlib
 import json
 import sqlite3
 import tempfile
@@ -9,7 +10,13 @@ from pathlib import Path
 from typing import Any
 
 import sqlite_vec
-from groundly_contracts.rag import RagChunk, RagFile, RagIndexedFile
+from groundly_contracts.rag import (
+    RagChunk,
+    RagFile,
+    RagFileHeadings,
+    RagHeading,
+    RagIndexedFile,
+)
 
 from groundly_rag.channels import CHANNELS, Channel
 from groundly_rag.embedder import Encoded
@@ -25,7 +32,8 @@ from groundly_rag.spool import (
 # 2: chunks keyed by (source, relative_path). 3: files, each file's indexed revision.
 # 4: sparse_terms channel table. 5: chunks_fts FTS5 virtual table and triggers.
 # 6: separate ranking_text and source_spans on chunks; FTS5 indexes ranking_text.
-SCHEMA_VERSION = 7
+# 8: a handle on every chunk.
+SCHEMA_VERSION = 8
 _DELETE_BATCH_SIZE = 256
 _STAGE_READ_BATCH_SIZE = 64
 
@@ -65,9 +73,24 @@ _DDL = (
         text TEXT NOT NULL,
         ranking_text TEXT NOT NULL,
         source_spans TEXT NOT NULL,
-        token_count INTEGER NOT NULL)""",
+        token_count INTEGER NOT NULL,
+        handle TEXT NOT NULL)""",
+    "CREATE INDEX IF NOT EXISTS chunks_handle ON chunks(handle)",
     "CREATE INDEX IF NOT EXISTS chunks_source_path ON chunks(source, relative_path)",
 )
+
+
+def passage_handle(
+    source: str, relative_path: str, sha256: str, position: int, page: int | None, text: str
+) -> str:
+    """A name for one passage of one revision of a file. `position` is the passage's 0-based
+    order in the file, which tells apart identical passages on one page."""
+    key = json.dumps(
+        [source, relative_path, sha256, position, page, text],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
 def _matches_identity(manifest: Path) -> bool:
@@ -230,10 +253,10 @@ class IndexStore:
                 "ON CONFLICT(source, relative_path) DO UPDATE SET sha256 = excluded.sha256",
                 (*key, sha256),
             )
-            for chunk, enc in zip(chunks, encoded, strict=True):
+            for position, (chunk, enc) in enumerate(zip(chunks, encoded, strict=True)):
                 cur = self._conn.execute(
                     "INSERT INTO chunks(source, relative_path, page, heading_path, text, "
-                    "ranking_text, source_spans, token_count) VALUES (?,?,?,?,?,?,?,?)",
+                    "ranking_text, source_spans, token_count, handle) VALUES (?,?,?,?,?,?,?,?,?)",
                     (
                         *key,
                         chunk.page,
@@ -242,6 +265,7 @@ class IndexStore:
                         chunk.text,
                         "[]",
                         chunk.token_count,
+                        passage_handle(*key, sha256, position, chunk.page, chunk.text),
                     ),
                 )
                 assert cur.lastrowid is not None
@@ -284,6 +308,7 @@ class IndexStore:
                     "ON CONFLICT(source, relative_path) DO UPDATE SET sha256 = excluded.sha256",
                     (*key, file.sha256),
                 )
+                position = 0
                 while batch := spool_cur.fetchmany(_STAGE_READ_BATCH_SIZE):
                     for (
                         page,
@@ -299,7 +324,8 @@ class IndexStore:
                         sparse = deserialize_sparse_weights(sparse_json)
                         cur = self._conn.execute(
                             "INSERT INTO chunks(source, relative_path, page, heading_path, text, "
-                            "ranking_text, source_spans, token_count) VALUES (?,?,?,?,?,?,?,?)",
+                            "ranking_text, source_spans, token_count, handle) "
+                            "VALUES (?,?,?,?,?,?,?,?,?)",
                             (
                                 *key,
                                 page,
@@ -308,8 +334,10 @@ class IndexStore:
                                 ranking_text,
                                 source_spans,
                                 token_count,
+                                passage_handle(*key, file.sha256, position, page, text),
                             ),
                         )
+                        position += 1
                         assert cur.lastrowid is not None
                         enc: Encoded = (dense, sparse)
                         for channel in self._channels:
@@ -330,15 +358,16 @@ class IndexStore:
             return {}
         placeholders = ",".join("?" for _ in unique_ids)
         rows = self._conn.execute(
-            f"""SELECT c.id, c.source, c.relative_path, c.page, c.heading_path, c.text, f.sha256
+            f"""SELECT c.id, c.source, c.relative_path, c.page, c.heading_path, c.text, f.sha256,
+                       c.handle
                 FROM chunks c
                 JOIN files f ON f.source = c.source AND f.relative_path = c.relative_path
                 WHERE c.id IN ({placeholders})""",
             unique_ids,
         ).fetchall()
         return {
-            cid: (s, p, RagChunk(page=pg, heading_path=hp, text=t, sha256=h))
-            for cid, s, p, pg, hp, t, h in rows
+            cid: (s, p, RagChunk(page=pg, heading_path=hp, text=t, sha256=h, handle=ph))
+            for cid, s, p, pg, hp, t, h, ph in rows
         }
 
     def ranking_texts(self, ids: list[int]) -> dict[int, str]:
@@ -358,7 +387,7 @@ class IndexStore:
         then chunk id."""
         if page is not None and page > 2**63 - 1:
             return []  # Past every page SQLite can store or bind as an INTEGER.
-        sql = """SELECT c.page, c.heading_path, c.text, f.sha256
+        sql = """SELECT c.page, c.heading_path, c.text, f.sha256, c.handle
                  FROM chunks c
                  JOIN files f ON f.source = c.source AND f.relative_path = c.relative_path
                  WHERE c.source = ? AND c.relative_path = ?"""
@@ -368,7 +397,43 @@ class IndexStore:
             params = (source, relative_path, page)
         sql += " ORDER BY c.page, c.id"
         rows = self._conn.execute(sql, params).fetchall()
-        return [RagChunk(page=pg, heading_path=hp, text=t, sha256=h) for pg, hp, t, h in rows]
+        return [
+            RagChunk(page=pg, heading_path=hp, text=t, sha256=h, handle=ph)
+            for pg, hp, t, h, ph in rows
+        ]
+
+    def headings(self, source: str, prefix: str | None) -> list[RagFileHeadings]:
+        """Each file of `source` at or under `prefix`, ordered by path, with its distinct page
+        headings in order. A file without headings is listed too."""
+        where, params = "f.source = ?", [source]
+        if prefix is not None:
+            # Equality, never LIKE: `_` and `%` in a name match only themselves.
+            where += (
+                " AND (f.relative_path = ? OR substr(f.relative_path, 1, length(?) + 1) = ? || '/')"
+            )
+            params += [prefix] * 3
+        rows = self._conn.execute(
+            f"""SELECT f.relative_path, f.sha256, c.page, c.heading_path
+                FROM files f
+                LEFT JOIN chunks c ON c.source = f.source AND c.relative_path = f.relative_path
+                    AND c.heading_path != ''
+                WHERE {where}
+                ORDER BY f.relative_path, c.page, c.id""",
+            params,
+        )
+        files: dict[tuple[str, str], dict[tuple[int | None, str], None]] = {}
+        for relative_path, sha256, page, heading_path in rows:
+            seen = files.setdefault((relative_path, sha256), {})
+            if heading_path is not None:
+                seen[page, heading_path] = None
+        return [
+            RagFileHeadings(
+                relative_path=relative_path,
+                sha256=sha256,
+                headings=[RagHeading(page=page, heading_path=path) for page, path in seen],
+            )
+            for (relative_path, sha256), seen in files.items()
+        ]
 
     def close(self) -> None:
         self._conn.close()

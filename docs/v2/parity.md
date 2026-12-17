@@ -10,8 +10,8 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `list_subjects` | mcp | groundly/mcp/server.py | 2 | ported |  | `tests/integration/test_core_paths.py::test_one_broken_subject_does_not_hide_the_others` |
 | `get_page` | mcp | groundly/mcp/server.py | 3 | ported | | `tests/integration/test_core_paths.py::test_get_page_round_trips_a_search_uri`, `tests/e2e/test_acceptance.py::test_8_get_page_opens_the_cited_page_through_the_relay` |
 | `groundly://{subject}/{filename}` | mcp | groundly/mcp/server.py | 3 | redesigned | group 5: citations name the source, `groundly://<subject>/<source>/<relative-path>` | `tests/integration/test_core_paths.py::test_get_page_round_trips_a_search_uri` |
-| `outline` | mcp | groundly/mcp/server.py | 6 | pending | group 5: source tree in Phase 2, topic tree added in Phase 6 | |
-| `submit_tree` | mcp | groundly/mcp/server.py, groundly/agents/topics.py | 6 | pending | | |
+| `outline` | mcp | groundly/mcp/server.py | 6 | redesigned | 6a spec: source tree and page headings with `omitted`; topics added once a map exists | `tests/integration/test_topic_map.py::test_outline_with_a_path_gives_only_headings`, `tests/integration/test_topic_map.py::test_outline_gives_files_and_map_without_a_path`, `tests/integration/test_topic_map.py::test_the_relay_maps_a_course_as_the_server_does`, `tests/relay/test_relay.py::test_the_relay_lists_the_servers_tools`, `tests/relay/test_relay.py::test_no_server_means_every_call_names_it`, `tests/security/test_trace_privacy.py::test_no_map_or_outline_path_reaches_a_trace` |
+| `submit_tree` | mcp | groundly/mcp/server.py, groundly/agents/topics.py | 6 | redesigned | 6a spec: the topic gate checks the map against the course's own passages and stores evidence snapshots | `tests/integration/test_topic_map.py::test_a_submitted_map_is_read_back_with_passages_that_resolve`, `tests/integration/test_topic_map.py::test_a_rejected_tree_is_a_result_not_an_error`, `tests/integration/test_topic_map.py::test_evidence_follows_its_file`, `tests/e2e/test_acceptance.py::test_11_an_agent_maps_the_course_through_the_relay`, `tests/relay/test_relay.py::test_the_relay_lists_the_servers_tools` |
 | `topic` | mcp | groundly/mcp/server.py | 6 | pending | | |
 | `submit_questions` | mcp | groundly/mcp/server.py, groundly/agents/verifier.py | 6 | pending | | |
 | `remove_questions` | mcp | groundly/mcp/server.py | 6 | pending | | |
@@ -29,8 +29,8 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `groundly models` | cli | groundly/cli/models.py | 4 | redesigned | [Phase 4](../superpowers/specs/2026-12-13-v2-phase-4-services-on-demand-design.md): lists Groundly's own model folder, with sizes and download progress | `tests/cli/test_cli.py::test_models_prints_one_line_per_model`, `tests/integration/test_models.py::test_install_then_list_then_uninstall` |
 | `groundly models install` | cli | groundly/cli/models.py | 4 | redesigned | Phase 4: the whole set, docling included, into Groundly's folder; `--force` retired (uninstall, then install) | `tests/cli/test_cli.py::test_models_install_prints_progress_handles_noop_ctrl_c_and_errors`, `tests/integration/test_models.py::test_install_then_list_then_uninstall`, `tests/integration/test_models.py::test_ctrl_c_leaves_the_download_running`, `tests/integration/test_models.py::test_a_failed_install_names_the_model_and_exits_1` |
 | `groundly models uninstall` | cli | groundly/cli/models.py | 4 | redesigned | Phase 4: removes Groundly's own models only; refused while RAG is working | `tests/cli/test_cli.py::test_uninstall_asks_and_minus_y_does_not`, `tests/integration/test_models.py::test_install_then_list_then_uninstall`, `tests/rag/test_app.py::test_uninstall_is_refused_by_name_while_rag_works`, `tests/rag/test_store.py::test_uninstall_deletes_everything_under_models_and_nothing_else` |
-| `groundly skill install` | cli | groundly/cli/skill.py | 6 | pending | | |
-| `groundly skill uninstall` | cli | groundly/cli/skill.py | 6 | pending | | |
+| `groundly skill install` | cli | groundly/cli/skill.py | 6 | redesigned | 6a spec: installs the mapping skill only; the question and grade skills arrive with their phases | `tests/cli/test_skill.py::test_install_copies_the_skill_and_says_how_to_connect`, `tests/cli/test_skill.py::test_a_planted_file_link_is_refused_and_never_followed`, `tests/cli/test_skill.py::test_the_questions_and_grade_skills_are_never_touched` |
+| `groundly skill uninstall` | cli | groundly/cli/skill.py | 6 | redesigned | 6a spec: removes the mapping skill and its empty folder | `tests/cli/test_skill.py::test_uninstall_removes_the_skill_and_its_empty_folder` |
 | `groundly export` | cli | groundly/cli/sharing.py, groundly/core/bundle.py | 9 | pending | group 5: bundle keeps the folder tree; knowledge-only or self-contained | |
 | `groundly import` | cli | groundly/cli/sharing.py, groundly/core/bundle.py | 9 | pending | group 5: v2 bundles only, v1 bundles are not read | |
 | `groundly backup` | cli | groundly/cli/backup.py, groundly/core/backup.py | 9 | pending | | |
@@ -38,7 +38,7 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `groundly config` | cli | groundly/cli/models.py | 9 | pending | | |
 | `groundly config set` | cli | groundly/cli/models.py | 9 | pending | | |
 | `GET /api/subjects` | api | groundly/web/app.py | 2 | ported |  | `tests/integration/test_core_paths.py::test_one_broken_subject_does_not_hide_the_others` |
-| `GET /api/subjects/{subject}/tree` | api | groundly/web/app.py | 6 | pending | | |
+| `GET /api/subjects/{subject}/tree` | api | groundly/web/app.py | 6 | redesigned | 6a spec: the stored topic map with each topic's evidence and its state | `tests/integration/test_topic_map.py::test_a_submitted_map_is_read_back_with_passages_that_resolve`, `tests/e2e/test_acceptance.py::test_11_an_agent_maps_the_course_through_the_relay` |
 | `GET /api/subjects/{subject}/test` | api | groundly/web/app.py | 7 | pending | | |
 | `GET /api/subjects/{subject}/attempts` | api | groundly/web/app.py | 7 | pending | | |
 | `POST /api/subjects/{subject}/attempts` | api | groundly/web/app.py | 7 | pending | | |
@@ -65,7 +65,7 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `POST /api/remote/devices/{id}/revoke` | api | groundly/web/app.py, groundly/web/remote.py | 9 | pending | | |
 | `POST /api/remote/revoke-all` | api | groundly/web/app.py, groundly/web/remote.py | 9 | pending | | |
 | `/` | page | groundly/web/app.py, web/src | 1 | redesigned | phase 1 spec: search view | `tests/integration/test_page.py::test_the_page_and_its_deep_links_serve_the_spa` |
-| `/s/{subject}` | page | groundly/web/app.py, web/src | 3 | redesigned | phase 3 spec: source tree; topic map in Phase 6 | `tests/integration/test_page.py::test_the_subject_page_deep_link_serves_the_spa`, `tests/integration/test_page.py::test_the_committed_build_uses_the_subject_outline_and_material_routes` |
+| `/s/{subject}` | page | groundly/web/app.py, web/src | 3 | redesigned | phase 3 spec: source tree; topic map in 6a | `tests/integration/test_page.py::test_the_subject_page_deep_link_serves_the_spa`, `tests/integration/test_page.py::test_the_committed_build_uses_the_subject_outline_and_material_routes`, `tests/integration/test_page.py::test_the_committed_build_uses_the_tree_route` |
 | `/s/{subject}/materials/{id}` | page | groundly/web/app.py, web/src | 3 | redesigned | group 5: addressed by source and relative path | `tests/security/test_material_route.py::test_a_linked_pdf_is_served_inline`, `tests/security/test_material_route.py::test_the_material_route_refuses`, `tests/e2e/test_acceptance.py::test_10_the_material_route_serves_the_cited_pdf` |
 | `/s/{subject}/test` | page | groundly/web/app.py, web/src | 7 | pending | | |
 | `/s/{subject}/attempts/{id}` | page | groundly/web/app.py, web/src | 7 | pending | | |

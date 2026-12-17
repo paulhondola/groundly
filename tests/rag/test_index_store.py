@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -19,6 +20,7 @@ from groundly_rag.index_store import (
     IndexOutdated,
     IndexStore,
     RepresentationMismatch,
+    passage_handle,
 )
 from groundly_rag.reranker import OverlapReranker
 from groundly_rag.retrieval import search
@@ -29,6 +31,33 @@ A, B = "a" * 64, "b" * 64
 
 def _chunks(*texts, page=1):
     return [ChunkData(text=t, heading_path="1 Processes", page=page, token_count=5) for t in texts]
+
+
+def test_a_handle_names_one_passage_of_one_revision():
+    base = ("lec", "L/01.pdf", A, 0, 2, "round robin")
+    h = passage_handle(*base)
+    assert re.fullmatch(r"[0-9a-f]{16}", h) and passage_handle(*base) == h
+    changed = [
+        ("x", *base[1:]),
+        ("lec", "L/02.pdf", *base[2:]),
+        ("lec", "L/01.pdf", B, 0, 2, "round robin"),
+        (*base[:3], 1, 2, "round robin"),
+        (*base[:4], 3, "round robin"),
+        (*base[:5], "round robin."),
+    ]
+    assert len({h, *(passage_handle(*c) for c in changed)}) == 7
+
+
+def test_identical_passages_on_one_page_get_different_handles(tmp_path):
+    store, emb = IndexStore(tmp_path / "index.db"), HashEmbedder()
+    twice = _chunks("same words", "same words", page=1)
+    store.replace_file("lec", "a.pdf", A, twice, emb.encode([c.text for c in twice]))
+    chunks = store.page_chunks("lec", "a.pdf", 1)
+    assert len({c.handle for c in chunks}) == 2
+    assert [c.handle for c in chunks] == [
+        passage_handle("lec", "a.pdf", A, i, 1, "same words") for i in range(2)
+    ]
+    store.close()
 
 
 def test_replace_file_stores_and_replaces_chunks_and_channels(tmp_path):
@@ -163,6 +192,31 @@ def test_page_chunks_returns_one_page_in_order_or_the_whole_file(tmp_path):
     assert store.page_chunks("s", "a.pdf", 2**63) == []
     assert store.page_chunks("s", "zz.pdf", 1) == []
     assert store.page_chunks("other", "a.pdf", 1) == []
+    store.close()
+
+
+def test_headings_list_each_files_pages_in_order(tmp_path):
+    store, emb = IndexStore(tmp_path / "index.db"), HashEmbedder()
+
+    def add(relative_path, *passages):
+        chunks = [ChunkData(text="t", heading_path=h, page=p, token_count=1) for p, h in passages]
+        store.replace_file("src", relative_path, A, chunks, emb.encode([c.text for c in chunks]))
+
+    add("week_1/a.md", (1, "B"), (1, "A"), (1, "B"), (1, None), (2, "B"), (2, ""))
+    add("weekX1/b.md", (None, "X"))
+    add("week_1.md", (1, None))
+
+    def paths(prefix):
+        return [f.relative_path for f in store.headings("src", prefix)]
+
+    assert paths(None) == ["weekX1/b.md", "week_1.md", "week_1/a.md"]
+    assert paths("week_1") == ["week_1/a.md"]
+    assert paths("week_1/a.md") == ["week_1/a.md"]
+    assert paths("week%") == [] and store.headings("other", None) == []
+    [file] = store.headings("src", "week_1")
+    assert file.sha256 == A
+    assert [(h.page, h.heading_path) for h in file.headings] == [(1, "B"), (1, "A"), (2, "B")]
+    assert store.headings("src", "week_1.md")[0].headings == []
     store.close()
 
 
@@ -419,6 +473,14 @@ def test_staged_swap_batched_delete_and_lost_index_rebuild(tmp_path):
     writer = IndexStore(index_path)
     writer.replace_staged(file_a, spool_a)
     assert writer.conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0] == 270
+    # The same passages written through replace_file get the same handles, past one read batch.
+    direct = IndexStore(tmp_path / "direct" / "index.db")
+    same = _chunks(*(f"old item {i}" for i in range(270)))
+    direct.replace_file("lec", "big.pdf", A, same, emb.encode([c.text for c in same]))
+    assert [c.handle for c in writer.page_chunks("lec", "big.pdf", None)] == [
+        c.handle for c in direct.page_chunks("lec", "big.pdf", None)
+    ]
+    direct.close()
 
     spool_b = tmp_path / "spool_b.db"
     assert stage_vectors(pages, _MultiChunker(3, "fresh"), emb, spool_b) == 3

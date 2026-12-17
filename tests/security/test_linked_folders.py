@@ -124,7 +124,7 @@ async def test_a_linked_folder_replaced_by_a_symlink_is_not_followed(tmp_path):
     from groundly_server.modules.subjects.adapters import FileRegistry
     from groundly_server.modules.subjects.application import SubjectCatalog, link_source
 
-    from tests.server.fakes import InMemorySubjectStore
+    from tests.server.fakes import InMemorySubjectStore, RecordingRevalidator
     from tests.server.test_handlers import FakeRag
 
     corpus, private = tmp_path / "corpus", tmp_path / "private"
@@ -134,7 +134,9 @@ async def test_a_linked_folder_replaced_by_a_symlink_is_not_followed(tmp_path):
     (private / "private.md").write_text("# Not course material")
     registry, rag = FileRegistry(tmp_path / "home"), FakeRag()
     link_source(registry, "os", corpus, None)
-    indexer = SourceIndexer(SubjectCatalog(registry, InMemorySubjectStore()), rag)
+    indexer = SourceIndexer(
+        SubjectCatalog(registry, InMemorySubjectStore()), rag, RecordingRevalidator()
+    )
     await indexer.run("os", None)
     corpus.rename(tmp_path / "moved")
     corpus.symlink_to(private)

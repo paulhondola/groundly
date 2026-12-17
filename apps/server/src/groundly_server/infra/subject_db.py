@@ -1,0 +1,134 @@
+"""subject.db has one owner: its engine, tables, version and upgrade. Modules map their own rows
+onto these tables. It holds what cannot be rebuilt from the sources, so an earlier file is
+upgraded in place, never rebuilt."""
+
+from datetime import UTC, datetime
+from pathlib import Path
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Column,
+    Engine,
+    Float,
+    ForeignKey,
+    Integer,
+    MetaData,
+    Table,
+    Text,
+    UniqueConstraint,
+)
+
+from groundly_server.infra.db import sqlite_engine
+from groundly_server.modules.subjects import StoreTooNew, SubjectNotFound
+
+SCHEMA_VERSION = 2
+
+metadata = MetaData()
+subject_table = Table(
+    "subject",
+    metadata,
+    Column("name", Text, primary_key=True),
+    Column("created_at", Text, nullable=False),
+)
+materials_table = Table(
+    "materials",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("source", Text, nullable=False),
+    Column("relative_path", Text, nullable=False),
+    Column("sha256", Text, nullable=False),
+    Column("size", Integer, nullable=False),
+    Column("mtime_ns", Integer, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("available", Boolean, nullable=False),
+    Column("pages", Integer),
+    Column("chunks", Integer, nullable=False),
+    Column("error", Text),
+    Column("indexed_at", Text, nullable=False),
+    UniqueConstraint("source", "relative_path"),
+    CheckConstraint("status IN ('indexed','failed','skipped')", name="material_status"),
+)
+topics_table = Table(
+    "topics",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("parent_id", Integer, ForeignKey("topics.id", ondelete="CASCADE")),
+    Column("position", Integer, nullable=False),
+    Column("title", Text, nullable=False),
+    Column("summary", Text, nullable=False),
+    sqlite_autoincrement=True,  # a deleted topic's id is never given to another
+)
+evidence_table = Table(
+    "evidence",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("handle", Text, nullable=False, unique=True),
+    Column("source", Text, nullable=False),
+    Column("relative_path", Text, nullable=False),
+    Column("sha256", Text, nullable=False),
+    Column("page", Integer),
+    Column("heading_path", Text),
+    Column("text", Text, nullable=False),
+    Column("representation", Text, nullable=False),
+    Column("profile", Text, nullable=False),
+    Column("created_at", Text, nullable=False),
+)
+evidence_confirmations_table = Table(
+    "evidence_confirmations",
+    metadata,
+    Column("evidence_id", Integer, ForeignKey("evidence.id", ondelete="CASCADE"), primary_key=True),
+    Column("sha256", Text, nullable=False),
+    Column("page", Integer),
+)
+topic_evidence_table = Table(
+    "topic_evidence",
+    metadata,
+    Column("topic_id", Integer, ForeignKey("topics.id", ondelete="CASCADE"), primary_key=True),
+    Column(
+        "evidence_id", Integer, ForeignKey("evidence.id", ondelete="RESTRICT"), primary_key=True
+    ),
+    Column("position", Integer, nullable=False),
+    Column("score", Float, nullable=False),
+)
+
+
+class SubjectDatabase:
+    def __init__(self, home: Path) -> None:
+        self._home = home
+        self._engines: dict[str, Engine] = {}
+
+    def _path(self, subject: str) -> Path:
+        return self._home / "subjects" / subject / "subject.db"
+
+    def exists(self, subject: str) -> bool:
+        return self._path(subject).is_file()
+
+    def engine(self, subject: str) -> Engine:
+        """Refused once the subject's manifest is gone: a job that races a removal fails by name
+        and never recreates the subject's folder."""
+        if not (self._home / "subjects" / subject / "manifest.json").is_file():
+            raise SubjectNotFound(subject)
+        path = self._path(subject)
+        engine = self._engines.get(subject)
+        if engine is not None and path.is_file():  # a removed subject starts a fresh db
+            return engine
+        engine = sqlite_engine(path, foreign_keys=True)
+        with engine.begin() as conn:
+            # The write lock comes before the version is read, so two openers upgrade in turn,
+            # and pysqlite would otherwise commit each CREATE TABLE on its own.
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+            version = conn.exec_driver_sql("PRAGMA user_version").scalar() or 0
+            if version > SCHEMA_VERSION:
+                raise StoreTooNew(path.name, version)
+            if version < SCHEMA_VERSION:
+                metadata.create_all(conn)  # adds only the missing tables
+                if version == 0:
+                    conn.execute(
+                        subject_table.insert().values(
+                            name=subject, created_at=datetime.now(UTC).isoformat()
+                        )
+                    )
+                conn.exec_driver_sql(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        self._engines[subject] = engine
+        return engine

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -450,3 +451,23 @@ async def test_clear_cache_internal_invalid_target_maps_to_422(core):
     from groundly_server.hosts.api import _STATUS
 
     assert _STATUS[InvalidCacheClearTarget] == 422
+
+
+async def test_a_schema_7_index_is_rebuilt_without_extraction(core, tmp_path):
+    _app, client = core
+    folder = tmp_path / "old"
+    folder.mkdir()
+    (folder / "faults.md").write_text("# Faults\n\nA page fault occurs on a missing page.")
+    await _index_subject(client, "demo", folder)
+    index_db = tmp_path / "home/subjects/demo/representations/default/index.db"
+    with sqlite3.connect(index_db) as c:
+        c.execute("PRAGMA user_version = 7")
+
+    stale = await client.get("/api/subjects/demo/search", params={"q": "page fault"})
+    assert stale.status_code == 409, stale.text
+    assert "has no usable index" in stale.json()["detail"]
+
+    job = await _index_subject(client, "demo", folder)
+    assert (job["cache"]["hits"], job["cache"]["misses"]) == (1, 0), job
+    again = await client.get("/api/subjects/demo/search", params={"q": "page fault"})
+    assert again.status_code == 200 and again.json()["hits"], again.text

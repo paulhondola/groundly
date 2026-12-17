@@ -5,8 +5,10 @@ from pathlib import Path
 import httpx
 import pytest
 from groundly_contracts.rag import (
+    RagBatchSearchRequest,
     RagFile,
     RagFileOutcome,
+    RagHeadingsRequest,
     RagIndexDone,
     RagIndexRequest,
     RagPageRequest,
@@ -352,6 +354,7 @@ async def test_core_refuses_inconsistent_page_replies(page, chunks):
                         "sha256": revision * 64,
                         "heading_path": None,
                         "text": "passage",
+                        "handle": "a1" * 8,
                     }
                     for number, revision in chunks
                 ]
@@ -387,6 +390,7 @@ async def test_search_rejects_bad_evidence_without_echoing_text(change, error):
         "page": 1,
         "heading_path": None,
         "text": "private course passage",
+        "handle": "a1" * 8,
         "sha256": "a" * 64,
         "score": 0.9,
         "explain": {
@@ -642,3 +646,132 @@ def test_rag_file_outcome_rejects_malformed_cache_counters():
             cache=CacheStats(hits=0),
             cache_warnings=["unknown_warning"],
         )
+
+
+def _batch_hit(sha="a"):
+    return {
+        "source": "src",
+        "relative_path": "a.pdf",
+        "page": 1,
+        "heading_path": None,
+        "text": "private course passage",
+        "handle": "a1" * 8,
+        "sha256": sha * 64,
+        "score": 0.9,
+    }
+
+
+@pytest.mark.parametrize(
+    ("results", "error"),
+    [
+        ([[_batch_hit()]], "one result per query"),
+        ([[_batch_hit(), _batch_hit()], []], "more hits"),
+        ([[_batch_hit()], [_batch_hit("b")]], "mixed revisions"),
+    ],
+)
+async def test_batch_search_rejects_bad_evidence_without_echoing_text(results, error):
+    def handler(request):
+        return httpx.Response(200, json={"results": results})
+
+    rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
+    with pytest.raises(RagFailed, match=error) as exc:
+        await rag.search_batch(RagBatchSearchRequest(subject="s", queries=["q", "r"], k=1))
+    assert "private course passage" not in str(exc.value)
+
+
+async def test_batch_search_of_an_unindexed_subject_is_named():
+    def handler(request):
+        return httpx.Response(404, json={"detail": "subject s has no index"})
+
+    rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
+    with pytest.raises(IndexNotBuilt, match="no usable index yet"):
+        await rag.search_batch(RagBatchSearchRequest(subject="s", queries=["q"], k=1))
+
+
+async def test_batch_search_round_trips_against_the_rag_app(tmp_path, cached_models):
+    note = tmp_path / "note.md"
+    note.write_text("# Deadlock\n\ncircular wait")
+    sha = hashlib.sha256(note.read_bytes()).hexdigest()
+    app = create_app(
+        models=cached_models,
+        token="t",
+        home=tmp_path,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+    )
+    rag = _rag(
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app),
+            base_url="http://rag",
+            headers={"Authorization": "Bearer t"},
+        )
+    )
+    request = RagIndexRequest(
+        subject="s",
+        operation="op-00004",
+        files=[RagFile(source="src", path=str(note), relative_path="note.md", sha256=sha)],
+    )
+    [event async for event in rag.index(request)]
+    queries = ["circular wait", "deadlock"]
+    batch = await rag.search_batch(RagBatchSearchRequest(subject="s", queries=queries, k=3))
+    single = [await rag.search(RagSearchRequest(subject="s", query=q, k=3)) for q in queries]
+    assert batch.results == [r.hits for r in single] and batch.results[0]
+
+
+def _file_headings(relative_path):
+    return {
+        "relative_path": relative_path,
+        "sha256": "a" * 64,
+        "headings": [{"page": 1, "heading_path": "private heading"}],
+    }
+
+
+@pytest.mark.parametrize(
+    ("files", "error"),
+    [
+        ([_file_headings("week_1/a.md"), _file_headings("week_1/a.md")], "duplicate files"),
+        ([_file_headings("weekX1/b.md")], "outside"),
+        ([_file_headings("week_1.md")], "outside"),
+        ([{"relative_path": "week_1/a.md"}], "validation"),
+    ],
+)
+async def test_headings_reply_that_breaks_the_request_is_refused(files, error):
+    def handler(request):
+        return httpx.Response(200, json={"files": files})
+
+    rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
+    with pytest.raises(RagFailed, match=error) as exc:
+        await rag.headings(RagHeadingsRequest(subject="s", source="src", prefix="week_1"))
+    assert "private heading" not in str(exc.value) and "week" not in str(exc.value)
+
+
+async def test_headings_round_trip_against_the_rag_app(tmp_path, cached_models):
+    note = tmp_path / "note.md"
+    note.write_text("# Deadlock\n\ncircular wait")
+    sha = hashlib.sha256(note.read_bytes()).hexdigest()
+    app = create_app(
+        models=cached_models,
+        token="t",
+        home=tmp_path,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+    )
+    rag = _rag(
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app),
+            base_url="http://rag",
+            headers={"Authorization": "Bearer t"},
+        )
+    )
+    request = RagHeadingsRequest(subject="s", source="src", prefix="a #1 100%")
+    with pytest.raises(IndexNotBuilt, match="no usable index yet"):
+        await rag.headings(request)
+    index = RagIndexRequest(
+        subject="s",
+        operation="op-00004",
+        files=[RagFile(source="src", path=str(note), relative_path="a #1 100%/n.md", sha256=sha)],
+    )
+    [event async for event in rag.index(index)]
+    [file] = (await rag.headings(request)).files
+    assert (file.relative_path, file.sha256) == ("a #1 100%/n.md", sha)
+    assert [h.heading_path for h in file.headings] == ["Deadlock"]

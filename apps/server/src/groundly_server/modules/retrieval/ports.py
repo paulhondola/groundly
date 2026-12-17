@@ -1,6 +1,8 @@
 from typing import Protocol
 
 from groundly_contracts.rag import (
+    RagHeadingsRequest,
+    RagHeadingsResponse,
     RagPageRequest,
     RagPageResponse,
     RagSearchRequest,
@@ -27,3 +29,5 @@ class RagSearcher(Protocol):
     async def search(self, request: RagSearchRequest) -> RagSearchResponse: ...
 
     async def page(self, request: RagPageRequest) -> RagPageResponse: ...
+
+    async def headings(self, request: RagHeadingsRequest) -> RagHeadingsResponse: ...

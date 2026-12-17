@@ -1,5 +1,6 @@
 """Search orchestration: run channels, fuse with RRF, optional cross-encoder rerank."""
 
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 from groundly_contracts.rag import RagChunk, RagHit, RagHitExplain
@@ -53,6 +54,65 @@ class _Candidate:
         return self.fused_score if self.rerank_score is None else self.rerank_score
 
 
+def _candidates(
+    store: IndexStore, eq: EncodedQuery, pool: int, span=traced
+) -> tuple[dict[str, list[int]], list[_Candidate]]:
+    """Every channel's ranking and the fused passages, read inside the caller's snapshot."""
+    rankings: dict[str, list[int]] = {}
+    for ch in store.channels:
+        with span(f"channel {ch.name}") as ch_span:
+            ids = ch.search(store.conn, eq, CHANNEL_K)
+            if ch_span:
+                ch_span.set_attribute("groundly.count", len(ids))
+            rankings[ch.name] = ids
+    with span("fuse") as fuse_span:
+        fused = rrf(list(rankings.values()))[:pool]
+        if fuse_span:
+            fuse_span.set_attribute("groundly.count", len(fused))
+    resolved = store.chunks([cid for cid, _ in fused])
+    ranking_map = store.ranking_texts(list(resolved))
+    return rankings, [
+        _Candidate(
+            cid,
+            *resolved[cid],
+            ranking_map.get(cid, resolved[cid][2].text),
+            rank,
+            score,
+        )
+        for rank, (cid, score) in enumerate(fused, 1)
+        if cid in resolved
+    ]
+
+
+def _rerank(reranker: Reranker, batches: list[tuple[str, list[_Candidate]]]) -> None:
+    """Score every query's candidates in one call, then order each query's own list."""
+    pairs = [(query, c.ranking_text) for query, candidates in batches for c in candidates]
+    if not pairs:
+        return
+    with traced("rerank", count=len(pairs)):
+        scores = validate_scores(reranker.compute_score(pairs), len(pairs))
+        scored = [c for _, candidates in batches for c in candidates]
+        for candidate, score in zip(scored, scores, strict=True):
+            candidate.rerank_score = score
+        for _, candidates in batches:
+            # Stable sort keeps fused order on equal reranker scores.
+            candidates.sort(key=lambda c: c.score, reverse=True)
+
+
+def _hit(c: _Candidate, explain: RagHitExplain | None = None) -> RagHit:
+    return RagHit(
+        source=c.source,
+        relative_path=c.relative_path,
+        sha256=c.chunk.sha256,
+        page=c.chunk.page,
+        heading_path=c.chunk.heading_path,
+        text=c.chunk.text,
+        handle=c.chunk.handle,
+        score=c.score,
+        explain=explain,
+    )
+
+
 def search(
     store: IndexStore,
     embedder: Embedder,
@@ -73,38 +133,9 @@ def search(
     # must come from one WAL snapshot. Release it before running the cross-encoder.
     with store.conn:
         store.conn.execute("BEGIN")
-        rankings: dict[str, list[int]] = {}
-        for ch in store.channels:
-            with traced(f"channel {ch.name}") as ch_span:
-                ids = ch.search(store.conn, eq, CHANNEL_K)
-                ch_span.set_attribute("groundly.count", len(ids))
-                rankings[ch.name] = ids
-        with traced("fuse") as fuse_span:
-            fused = rrf(list(rankings.values()))[:pool]
-            fuse_span.set_attribute("groundly.count", len(fused))
-        candidate_ids = [cid for cid, _ in fused]
-        resolved = store.chunks(candidate_ids)
-        ranking_map = store.ranking_texts(list(resolved))
-
-    candidates = [
-        _Candidate(
-            cid,
-            *resolved[cid],
-            ranking_map.get(cid, resolved[cid][2].text),
-            rank,
-            score,
-        )
-        for rank, (cid, score) in enumerate(fused, 1)
-        if cid in resolved
-    ]
-    if rerank and candidates:
-        with traced("rerank", count=len(candidates)):
-            pairs = [(query, c.ranking_text) for c in candidates]
-            scores = validate_scores(reranker.compute_score(pairs), len(pairs))
-            for candidate, score in zip(candidates, scores, strict=True):
-                candidate.rerank_score = score
-            # Stable sort keeps fused order on equal reranker scores.
-            candidates.sort(key=lambda c: c.score, reverse=True)
+        rankings, candidates = _candidates(store, eq, pool)
+    if rerank:
+        _rerank(reranker, [(query, candidates)])
 
     channel_ranks = (
         {name: {cid: rank for rank, cid in enumerate(ids, 1)} for name, ids in rankings.items()}
@@ -121,16 +152,38 @@ def search(
                 fused_rank=c.fused_rank,
                 rerank_score=c.rerank_score,
             )
-        hits.append(
-            RagHit(
-                source=c.source,
-                relative_path=c.relative_path,
-                sha256=c.chunk.sha256,
-                page=c.chunk.page,
-                heading_path=c.chunk.heading_path,
-                text=c.chunk.text,
-                score=c.score,
-                explain=details,
-            )
-        )
+        hits.append(_hit(c, details))
     return hits
+
+
+def encode_queries(embedder: Embedder, queries: list[str]) -> list[EncodedQuery]:
+    """Encode a batch of queries in one embedder call."""
+    return [
+        EncodedQuery(text=query, dense=dense, sparse=sparse)
+        for query, (dense, sparse) in zip(queries, embedder.encode(queries), strict=True)
+    ]
+
+
+def search_many(
+    store: IndexStore,
+    embedder: Embedder,
+    reranker: Reranker,
+    queries: list[str],
+    k: int,
+    *,
+    rerank: bool = True,
+    encoded: list[EncodedQuery] | None = None,
+) -> list[list[RagHit]]:
+    """`search` for many queries: one encode, one snapshot for all of them, one rerank call."""
+    if k <= 0:
+        return [[] for _ in queries]
+    eqs = encoded if encoded is not None else encode_queries(embedder, queries)
+    pool = max(RERANK_POOL, k) if rerank else k
+    with store.conn:
+        store.conn.execute("BEGIN")
+        with traced("channels", count=len(queries)):
+            # No span per query: a batch holds up to 150 of them.
+            found = [_candidates(store, eq, pool, lambda _: nullcontext())[1] for eq in eqs]
+    if rerank:
+        _rerank(reranker, list(zip(queries, found, strict=True)))
+    return [[_hit(c) for c in candidates[:k]] for candidates in found]

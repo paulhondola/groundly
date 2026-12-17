@@ -17,7 +17,7 @@ class Cancelled(Exception):
     """The request that started this unit of work was cancelled before it committed."""
 
 
-def sqlite_engine(path: Path) -> Engine:
+def sqlite_engine(path: Path, *, foreign_keys: bool = False) -> Engine:
     path.parent.mkdir(parents=True, exist_ok=True)
     engine = create_engine(f"sqlite:///{path}", poolclass=NullPool)
 
@@ -26,6 +26,8 @@ def sqlite_engine(path: Path) -> Engine:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA busy_timeout=5000")
+        if foreign_keys:
+            cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 
     return engine

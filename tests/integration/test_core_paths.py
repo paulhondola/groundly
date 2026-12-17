@@ -8,6 +8,7 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ResourceError, ToolError
 from groundly_server.app import build_app
+from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.retrieval import citation_uri
 from groundly_server.modules.subjects import Manifest, Material, Source
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
@@ -178,7 +179,7 @@ async def test_outline_keeps_the_folder_tree(core, tmp_path):
     folder.mkdir()
     FileRegistry(tmp_path / "home").write_manifest(Manifest("demo", "OS", "t"))
     FileRegistry(tmp_path / "home").write_sources("demo", [Source("corpus", folder)])
-    await SqlSubjectStore(tmp_path / "home").save(
+    await SqlSubjectStore(SubjectDatabase(tmp_path / "home")).save(
         "demo",
         [
             _material("corpus", "Lectures/02-memory.pdf", 2),
@@ -206,7 +207,7 @@ async def test_outline_keeps_the_folder_tree(core, tmp_path):
     }
     async with Client(app.state.mcp) as mcp:
         result = await mcp.call_tool("outline", {"subject": "demo"})
-    assert result.structured_content == body
+    assert result.structured_content == {**body, "topics": [], "headings": None, "omitted": []}
 
 
 async def test_title_is_a_label_never_an_id(core, tmp_path):

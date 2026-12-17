@@ -34,7 +34,11 @@ from groundly_server.modules.indexing.domain import (
     UnknownSource,
     plan_source,
 )
-from groundly_server.modules.indexing.ports import RagIndexer, SourceCatalog
+from groundly_server.modules.indexing.ports import (
+    EvidenceRevalidator,
+    RagIndexer,
+    SourceCatalog,
+)
 from groundly_server.modules.subjects import Material, Source, SubjectName, SubjectNotFound
 
 log = logging.getLogger(__name__)
@@ -264,9 +268,12 @@ OnOutcome = Callable[[FileOutcome], Awaitable[None]]
 
 
 class SourceIndexer:
-    def __init__(self, catalog: SourceCatalog, rag: RagIndexer) -> None:
+    def __init__(
+        self, catalog: SourceCatalog, rag: RagIndexer, evidence: EvidenceRevalidator
+    ) -> None:
         self._catalog = catalog
         self._rag = rag
+        self._evidence = evidence
 
     async def run(
         self,
@@ -378,6 +385,10 @@ class SourceIndexer:
                 log.warning("cache prune failed for %s: %s", subject, type(exc).__name__)
                 if "prune_failed" not in cache_warnings:
                     cache_warnings.append("prune_failed")
+            try:
+                await self._evidence.revalidate(subject)
+            except Exception as exc:  # noqa: BLE001 - the files are indexed; the next run retries
+                log.warning("evidence recheck failed for %s: %s", subject, type(exc).__name__)
 
         result = IndexResult(
             subject=subject,
