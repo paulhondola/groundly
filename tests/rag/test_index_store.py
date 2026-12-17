@@ -195,6 +195,29 @@ def test_page_chunks_returns_one_page_in_order_or_the_whole_file(tmp_path):
     store.close()
 
 
+def test_passages_are_found_by_handle(tmp_path):
+    store, emb = IndexStore(tmp_path / "index.db"), HashEmbedder()
+    a_chunks = [ChunkData(text="alpha", heading_path="H1", page=3, token_count=1)]
+    b_chunks = [ChunkData(text="beta", heading_path=None, page=None, token_count=1)]
+    store.replace_file("s", "a.pdf", A, a_chunks, emb.encode(["alpha"]))
+    store.replace_file("t", "b.md", B, b_chunks, emb.encode(["beta"]))
+    ha = passage_handle("s", "a.pdf", A, 0, 3, "alpha")
+    hb = passage_handle("t", "b.md", B, 0, None, "beta")
+
+    found = {p.handle: p for p in store.passages([ha, "0" * 16, hb])}
+    assert set(found) == {ha, hb}
+    a, b = found[ha], found[hb]
+    assert (a.source, a.relative_path, a.sha256, a.page, a.heading_path, a.text) == (
+        "s", "a.pdf", A, 3, "H1", "alpha"
+    )  # fmt: skip
+    assert (b.source, b.relative_path, b.sha256, b.page, b.text) == ("t", "b.md", B, None, "beta")
+
+    other = [ChunkData(text="alpha", heading_path="H1", page=3, token_count=1)]
+    store.replace_file("s", "a.pdf", B, other, emb.encode(["alpha"]))
+    assert [p.handle for p in store.passages([ha])] == []
+    store.close()
+
+
 def test_headings_list_each_files_pages_in_order(tmp_path):
     store, emb = IndexStore(tmp_path / "index.db"), HashEmbedder()
 

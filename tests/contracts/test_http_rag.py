@@ -12,6 +12,7 @@ from groundly_contracts.rag import (
     RagIndexDone,
     RagIndexRequest,
     RagPageRequest,
+    RagPassagesRequest,
     RagSearchRequest,
 )
 from groundly_rag.app import create_app
@@ -775,3 +776,69 @@ async def test_headings_round_trip_against_the_rag_app(tmp_path, cached_models):
     [file] = (await rag.headings(request)).files
     assert (file.relative_path, file.sha256) == ("a #1 100%/n.md", sha)
     assert [h.heading_path for h in file.headings] == ["Deadlock"]
+
+
+def _passage(handle="a" * 16, sha="a" * 64):
+    return {
+        "handle": handle,
+        "source": "src",
+        "relative_path": "n.md",
+        "sha256": sha,
+        "page": 1,
+        "heading_path": None,
+        "text": "private passage",
+    }
+
+
+@pytest.mark.parametrize(
+    ("passages", "error"),
+    [
+        ([_passage("b" * 16)], "not asked for"),
+        ([_passage(), _passage()], "twice"),
+        ([_passage(), _passage("c" * 16, "b" * 64)], "mixed revisions"),
+    ],
+)
+async def test_passages_reply_that_breaks_the_request_is_refused(passages, error):
+    def handler(request):
+        return httpx.Response(200, json={"passages": passages})
+
+    rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
+    request = RagPassagesRequest(subject="s", handles=["a" * 16, "c" * 16])
+    with pytest.raises(RagFailed, match=error) as exc:
+        await rag.passages(request)
+    assert "private passage" not in str(exc.value)
+
+
+async def test_passages_round_trip_against_the_rag_app(tmp_path, cached_models):
+    note = tmp_path / "note.md"
+    note.write_text("# Deadlock\n\ncircular wait")
+    sha = hashlib.sha256(note.read_bytes()).hexdigest()
+    app = create_app(
+        models=cached_models,
+        token="t",
+        home=tmp_path,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+    )
+    rag = _rag(
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app),
+            base_url="http://rag",
+            headers={"Authorization": "Bearer t"},
+        )
+    )
+    with pytest.raises(IndexNotBuilt, match="no usable index yet"):
+        await rag.passages(RagPassagesRequest(subject="s", handles=["0" * 16]))
+    index = RagIndexRequest(
+        subject="s",
+        operation="op-00005",
+        files=[RagFile(source="src", path=str(note), relative_path="n.md", sha256=sha)],
+    )
+    [event async for event in rag.index(index)]
+    [chunk] = (
+        await rag.page(RagPageRequest(subject="s", source="src", relative_path="n.md"))
+    ).chunks
+    asked = RagPassagesRequest(subject="s", handles=[chunk.handle, "0" * 16])
+    [passage] = (await rag.passages(asked)).passages
+    assert (passage.handle, passage.sha256, passage.text) == (chunk.handle, sha, chunk.text)
+    assert "circular wait" in passage.text

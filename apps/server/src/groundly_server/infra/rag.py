@@ -40,6 +40,8 @@ from groundly_contracts.rag import (
     RagInstallRequest,
     RagPageRequest,
     RagPageResponse,
+    RagPassagesRequest,
+    RagPassagesResponse,
     RagSearchRequest,
     RagSearchResponse,
     RagUninstallResponse,
@@ -308,6 +310,28 @@ class HttpRag:
             path != prefix and not path.startswith(f"{prefix}/") for path in paths
         ):
             raise RagFailed("the RAG service returned headings from outside the requested path")
+        return result
+
+    async def passages(self, request: RagPassagesRequest) -> RagPassagesResponse:
+        response = await self._post("reading passages", "/passages", request, timeout=60)
+        if response.status_code == 404:
+            # Core has already found the subject: only its index can be missing or outdated.
+            raise IndexNotBuilt(request.subject)
+        if response.status_code != 200:
+            raise self._fail(response)
+        result = _reply(RagPassagesResponse, response)
+        asked = set(request.handles)
+        seen: set[str] = set()
+        revisions: dict[tuple[str, str], str] = {}
+        for passage in result.passages:
+            if passage.handle not in asked:
+                raise RagFailed("the RAG service returned a passage that was not asked for")
+            if passage.handle in seen:
+                raise RagFailed("the RAG service returned the same passage twice")
+            seen.add(passage.handle)
+            key = (passage.source, passage.relative_path)
+            if revisions.setdefault(key, passage.sha256) != passage.sha256:
+                raise RagFailed("the RAG service mixed revisions of a material")
         return result
 
     async def indexed(self, subject: str) -> list[RagIndexedFile]:

@@ -16,6 +16,7 @@ from groundly_contracts.rag import (
     RagFileHeadings,
     RagHeading,
     RagIndexedFile,
+    RagPassage,
 )
 
 from groundly_rag.channels import CHANNELS, Channel
@@ -400,6 +401,28 @@ class IndexStore:
         return [
             RagChunk(page=pg, heading_path=hp, text=t, sha256=h, handle=ph)
             for pg, hp, t, h, ph in rows
+        ]
+
+    def passages(self, handles: list[str]) -> list[RagPassage]:
+        """The passages of the current index that carry these handles; unknown ones are left out."""
+        unique = list(dict.fromkeys(handles))
+        if not unique:
+            return []
+        placeholders = ",".join("?" for _ in unique)
+        rows = self._conn.execute(
+            f"""SELECT c.handle, c.source, c.relative_path, f.sha256, c.page, c.heading_path,
+                       c.text
+                FROM chunks c
+                JOIN files f ON f.source = c.source AND f.relative_path = c.relative_path
+                WHERE c.handle IN ({placeholders})
+                ORDER BY c.id""",
+            unique,
+        ).fetchall()
+        return [
+            RagPassage(
+                handle=h, source=s, relative_path=p, sha256=sha, page=pg, heading_path=hp, text=t
+            )
+            for h, s, p, sha, pg, hp, t in rows
         ]
 
     def headings(self, source: str, prefix: str | None) -> list[RagFileHeadings]:

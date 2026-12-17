@@ -14,6 +14,9 @@ from groundly_rag.reranker import Reranker, validate_scores
 CHANNEL_K = 50  # candidates pulled per channel before fusion
 RRF_K = 60  # standard reciprocal-rank-fusion constant
 RERANK_POOL = 12  # minimum fused candidates passed to the cross-encoder
+# Queries scored per reranker call. The scoring lock is free between groups, so other searches
+# take their turn instead of waiting for a whole batch.
+RERANK_GROUP = 8
 
 
 def rrf(rankings: list[list[int]], k: int = RRF_K) -> list[tuple[int, float]]:
@@ -85,15 +88,21 @@ def _candidates(
 
 
 def _rerank(reranker: Reranker, batches: list[tuple[str, list[_Candidate]]]) -> None:
-    """Score every query's candidates in one call, then order each query's own list."""
-    pairs = [(query, c.ranking_text) for query, candidates in batches for c in candidates]
-    if not pairs:
+    """Score each query's candidates, RERANK_GROUP queries per scoring call, then order each
+    query's own list."""
+    count = sum(len(candidates) for _, candidates in batches)
+    if not count:
         return
-    with traced("rerank", count=len(pairs)):
-        scores = validate_scores(reranker.compute_score(pairs), len(pairs))
-        scored = [c for _, candidates in batches for c in candidates]
-        for candidate, score in zip(scored, scores, strict=True):
-            candidate.rerank_score = score
+    with traced("rerank", count=count):
+        for start in range(0, len(batches), RERANK_GROUP):
+            group = batches[start : start + RERANK_GROUP]
+            pairs = [(query, c.ranking_text) for query, candidates in group for c in candidates]
+            if not pairs:
+                continue
+            scores = validate_scores(reranker.compute_score(pairs), len(pairs))
+            scored = [c for _, candidates in group for c in candidates]
+            for candidate, score in zip(scored, scores, strict=True):
+                candidate.rerank_score = score
         for _, candidates in batches:
             # Stable sort keeps fused order on equal reranker scores.
             candidates.sort(key=lambda c: c.score, reverse=True)
@@ -174,7 +183,7 @@ def search_many(
     rerank: bool = True,
     encoded: list[EncodedQuery] | None = None,
 ) -> list[list[RagHit]]:
-    """`search` for many queries: one encode, one snapshot for all of them, one rerank call."""
+    """`search` for many queries: one encode, one snapshot for all of them, reranked in groups."""
     if k <= 0:
         return [[] for _ in queries]
     eqs = encoded if encoded is not None else encode_queries(embedder, queries)

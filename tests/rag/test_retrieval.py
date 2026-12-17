@@ -742,6 +742,26 @@ def test_a_batch_encodes_once_and_reranks_once(tmp_path):
     assert encoded == [_QUERIES] and rer.calls == 1
 
 
+def test_a_batch_is_reranked_eight_queries_at_a_time(tmp_path):
+    store, emb = _three_topics(tmp_path)
+    queries = [f"{_QUERIES[i % 3]} {i}" for i in range(20)]
+    calls: list[list[tuple[str, str]]] = []
+
+    def score(pairs):
+        calls.append(pairs)
+        return [float(len(text) % 7) for _, text in pairs]
+
+    rer = _CountingReranker(score)
+    batch = search_many(store, emb, rer, queries, 12)
+    assert [{q for q, _ in pairs} for pairs in calls] == [
+        set(queries[:8]),
+        set(queries[8:16]),
+        set(queries[16:]),
+    ]
+    assert [len(pairs) for pairs in calls] == [8 * 12, 8 * 12, 4 * 12]
+    assert batch == [search(store, emb, rer, q, 12) for q in queries]
+
+
 def test_an_empty_store_answers_every_query_without_reranking(tmp_path):
     store = IndexStore(tmp_path / "index.db")
     rer = _CountingReranker(fail=True)
