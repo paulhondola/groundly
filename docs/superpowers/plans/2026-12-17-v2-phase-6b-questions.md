@@ -383,15 +383,15 @@ class QuestionStore(Protocol):
 **Interfaces:**
 - Consumes: the tools (Task 9), and `indexed` from `tests/conftest.py`.
 
-- [ ] **Step 1: Write the life-cycle test** `test_questions_follow_their_files`, through real index jobs on a copy of `tests/fixtures/corpus/Lectures/01-processes.pdf` and a Markdown file:
+- [x] **Step 1: Write the life-cycle test** `test_questions_follow_their_files`, through real index jobs on a copy of `tests/fixtures/corpus/Lectures/01-processes.pdf` and a Markdown file:
   - Map both, and store one question citing a PDF passage, one citing the Markdown passage, and one citing both.
   - Insert a blank first page into the PDF, as `_insert_blank_first_page` does, and index again. A new question, with another stem, that cites the old handle is `unknown_passage`. `topic` gives the untouched passage a new handle, which `get_page` also shows, and a new question citing it is accepted.
   - Edit the Markdown passage and index again. Its question is `source_changed` with its stem kept, the one citing both isn't, and the counts are right in `outline` and `GET /tree`.
   - Restore the original bytes and index again: no question is marked.
-- [ ] **Step 2: Write** `test_evidence_only_a_question_cites_is_followed`: submit a map whose topic no longer uses a passage that a question cites. The evidence stays. Move that passage to another page and index again: the question isn't marked. Remove the question: the evidence row is gone.
-- [ ] **Step 3: Write** `test_both_gates_accept_a_file_on_an_unplugged_source`: index a folder, rename it away, run the index again, then submit a map and a question on its passages. Both are accepted, and `topic` shows the passage `current` with `available` false, a uri and a handle.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/integration/test_questions.py -q`. Expected: pass. If one fails, find the cause in the code of Tasks 4 to 9 and fix it there.
-- [ ] **Step 5: Commit** `test(grounding): follow questions through file changes`.
+- [x] **Step 2: Write** `test_evidence_only_a_question_cites_is_followed`: submit a map whose topic no longer uses a passage that a question cites. The evidence stays. Move that passage to another page and index again: the question isn't marked. Remove the question: the evidence row is gone.
+- [x] **Step 3: Write** `test_both_gates_accept_a_file_on_an_unplugged_source`: index a folder, rename it away, run the index again, then submit a map and a question on its passages. Both are accepted, and `topic` shows the passage `current` with `available` false, a uri and a handle.
+- [x] **Step 4: Run** `uv run --locked pytest tests/integration/test_questions.py -q`. Expected: pass. If one fails, find the cause in the code of Tasks 4 to 9 and fix it there.
+- [x] **Step 5: Commit** `test(grounding): follow questions through file changes`.
 
 ### Task 11: The page under test in a browser
 

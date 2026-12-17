@@ -2,6 +2,9 @@
 reads the counts and removes. The relay does the same."""
 
 import json
+import shutil
+import sqlite3
+from contextlib import asynccontextmanager
 
 import pytest
 from fastmcp import Client
@@ -13,7 +16,8 @@ from groundly_server.infra.workers import IndexNotBuilt, RagUnavailable
 from groundly_server.modules.grounding import PassageMismatch, TopicChanged, UnknownQuestions
 from groundly_server.modules.grounding.adapters import SqlQuestionStore
 
-from tests.integration.test_topic_map import _call, _mapping
+from tests.conftest import indexed
+from tests.integration.test_topic_map import PDF, _call, _insert_blank_first_page, _mapping
 from tests.worker import FixedWorker
 
 OPTIONS = ("OPTMARK-a", "OPTMARK-b", "OPTMARK-c")
@@ -267,3 +271,154 @@ async def test_the_tools_are_annotated_for_the_host(core):
         tools = {t.name: t.annotations for t in await mcp.list_tools()}
     assert tools["topic"].read_only_hint is True
     assert tools["remove_questions"].destructive_hint is True
+
+
+NOTES = "# Notes\n\nzebrafish quorum ledger harmonica lantern\n"
+NOTE_TOPIC = {"title": "zebrafish quorum ledger", "summary": "zebrafish quorum ledger harmonica"}
+
+
+def _single(passages, number):
+    """A question on the first passage's words that cites every passage given."""
+    return {
+        "kind": "single",
+        "stem": _stem(passages[0], number),
+        "options": [{"text": "a", "correct": True}, {"text": "b", "correct": False}],
+        "handles": [p["handle"] for p in passages],
+    }
+
+
+@asynccontextmanager
+async def _course(core, tmp_path):
+    """A Markdown file and a PDF, indexed, and the MCP client: `pdf` and `notes` are their files,
+    `topic` the topic that Core gave the PDF's words."""
+    app, client = core
+    folder = tmp_path / "corpus"
+    folder.mkdir()
+    pdf, notes = folder / PDF.name, folder / "notes.md"
+    shutil.copy(PDF, pdf)
+    notes.write_text(NOTES)
+    await indexed(client, "demo", path=str(folder))
+    found = await client.get("/api/subjects/demo/search", params={"q": "circular wait deadlock"})
+    words = found.json()["hits"][0]["text"].split()
+    pdf_topic = {"title": " ".join(words[:3]), "summary": " ".join(words[:12])}
+    async with Client(app.state.mcp) as mcp:
+        yield mcp, client, folder, pdf_topic
+
+
+async def _topic_ids(mcp, *topics):
+    """Submit the topics and read each one back as `topic` shows it."""
+    result = await _call(mcp, "submit_tree", tree=list(topics))
+    assert result["accepted"], result["rejections"]
+    return [(t["id"], await _call(mcp, "topic", topic_id=t["id"])) for t in result["topics"]]
+
+
+async def _counts(mcp, client):
+    """(question_count, changed_question_count) of each topic in `outline` and in `GET /tree`."""
+    outline = (await _call(mcp, "outline"))["topics"]
+    tree = (await client.get("/api/subjects/demo/tree")).json()["topics"]
+    keys = ("question_count", "changed_question_count")
+    assert [[t[k] for k in keys] for t in outline] == [[t[k] for k in keys] for t in tree]
+    return [tuple(t[k] for k in keys) for t in outline]
+
+
+async def test_questions_follow_their_files(core, tmp_path):
+    async with _course(core, tmp_path) as (mcp, client, folder, pdf_topic):
+        (pdf_id, pdf_read), (note_id, note_read) = await _topic_ids(mcp, pdf_topic, NOTE_TOPIC)
+        (pdf_passage, *_), (note_passage,) = pdf_read["sources"], note_read["sources"]
+        for topic_id, passages, number in (
+            (pdf_id, [pdf_passage], 1),
+            (note_id, [note_passage], 2),
+            (pdf_id, [pdf_passage, note_passage], 3),
+        ):
+            stored = await _call(
+                mcp, "submit_questions", topic_id=topic_id, questions=[_single(passages, number)]
+            )
+            assert stored["rejected"] == [], stored
+        assert await _counts(mcp, client) == [(2, 0), (1, 0)]
+
+        _insert_blank_first_page(folder / PDF.name)
+        assert (await indexed(client, "demo"))["state"] == "succeeded"
+        old = pdf_passage["handle"]
+        late = await _call(
+            mcp,
+            "submit_questions",
+            topic_id=pdf_id,
+            questions=[{**_single([pdf_passage], 4), "handles": [old]}],
+        )
+        assert [r["reason"] for r in late["rejected"]] == ["unknown_passage"], late
+        moved = next(
+            s
+            for s in (await _call(mcp, "topic", topic_id=pdf_id))["sources"]
+            if s["text"] == pdf_passage["text"]
+        )
+        assert (moved["state"], moved["page"]) == ("current", pdf_passage["page"] + 1)
+        assert moved["handle"] and moved["handle"] != old
+        page = await client.get("/api/page", params={"uri": moved["uri"]})
+        assert moved["handle"] in [c["handle"] for c in page.json()["chunks"]]
+        again = await _call(
+            mcp, "submit_questions", topic_id=pdf_id, questions=[_single([moved], 4)]
+        )
+        assert again["rejected"] == [], again
+        assert await _counts(mcp, client) == [(3, 0), (1, 0)]
+
+        original = (folder / "notes.md").read_bytes()
+        (folder / "notes.md").write_bytes(original.replace(b"harmonica", b"accordion"))
+        assert (await indexed(client, "demo"))["state"] == "succeeded"
+        assert await _counts(mcp, client) == [(3, 0), (1, 1)]
+        (kept,) = (await _call(mcp, "topic", topic_id=note_id))["questions"]
+        assert kept["source_changed"] is True and "STEMMARK2" in kept["stem"]
+        assert not any(
+            q["source_changed"] for q in (await _call(mcp, "topic", topic_id=pdf_id))["questions"]
+        )
+
+        (folder / "notes.md").write_bytes(original)
+        assert (await indexed(client, "demo"))["state"] == "succeeded"
+        assert await _counts(mcp, client) == [(3, 0), (1, 0)]
+
+
+def _evidence_handles(tmp_path):
+    with sqlite3.connect(tmp_path / "home/subjects/demo/subject.db") as conn:
+        return {row[0] for row in conn.execute("SELECT handle FROM evidence")}
+
+
+async def test_evidence_only_a_question_cites_is_followed(core, tmp_path):
+    async with _course(core, tmp_path) as (mcp, client, folder, pdf_topic):
+        ((topic_id, read),) = await _topic_ids(mcp, pdf_topic)
+        (passage, *_) = read["sources"]
+        stored = await _call(
+            mcp, "submit_questions", topic_id=topic_id, questions=[_single([passage], 1)]
+        )
+        assert stored["rejected"] == [], stored
+
+        # The same topic, with words from the notes: no passage of the PDF is its source now.
+        again = await _call(mcp, "submit_tree", tree=[{"id": topic_id, **NOTE_TOPIC}])
+        assert again["accepted"], again["rejections"]
+        sources = (await _call(mcp, "topic", topic_id=topic_id))["sources"]
+        assert {s["relative_path"] for s in sources} == {"notes.md"}
+        assert passage["handle"] in _evidence_handles(tmp_path)
+
+        _insert_blank_first_page(folder / PDF.name)
+        assert (await indexed(client, "demo"))["state"] == "succeeded"
+        assert await _counts(mcp, client) == [(1, 0)]
+
+        (question,) = (await _call(mcp, "topic", topic_id=topic_id))["questions"]
+        removed = await _call(mcp, "remove_questions", question_ids=[question["id"]])
+        assert removed == {"ids": [question["id"]]}
+    assert passage["handle"] not in _evidence_handles(tmp_path)
+
+
+async def test_both_gates_accept_a_file_on_an_unplugged_source(core, tmp_path):
+    async with _course(core, tmp_path) as (mcp, client, folder, pdf_topic):
+        folder.rename(tmp_path / "unplugged")
+        assert (await indexed(client, "demo"))["state"] == "succeeded"
+
+        ((topic_id, read),) = await _topic_ids(mcp, pdf_topic)
+        (passage, *_) = read["sources"]
+        assert (passage["state"], passage["available"]) == ("current", False)
+        assert passage["uri"] and passage["handle"]
+
+        stored = await _call(
+            mcp, "submit_questions", topic_id=topic_id, questions=[_single([passage], 1)]
+        )
+        assert stored["rejected"] == [], stored
+        assert await _counts(mcp, client) == [(1, 0)]
