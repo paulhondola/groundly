@@ -8,9 +8,11 @@ import sqlite3
 from collections import defaultdict
 
 import pytest
+from groundly_contracts.api import SubtopicRef, TopicRef
 from groundly_contracts.rag import RagBatchSearchResponse, RagHit, RagIndexedFile
 from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.grounding import (
+    GetTopic,
     GetTopics,
     GetTree,
     MapChanged,
@@ -19,9 +21,11 @@ from groundly_server.modules.grounding import (
     QuestionDraft,
     SubmitTree,
     TopicDraft,
+    UnknownTopic,
 )
 from groundly_server.modules.grounding.adapters import SqlMapStore, SqlQuestionStore
 from groundly_server.modules.grounding.application import (
+    GetTopicHandler,
     GetTopicsHandler,
     GetTreeHandler,
     SubmitTreeHandler,
@@ -110,8 +114,8 @@ class Demo:
         self.held = FakeHeld()
         link_source(self.registry, "os", folder, None)
 
-    async def file(self, sha=SHA, available=True, path="a.pdf"):
-        material = Material("course", path, sha, 1, 1, "indexed", available, 1, 1, None, "now")
+    async def file(self, sha=SHA, available=True, path="a.pdf", status="indexed"):
+        material = Material("course", path, sha, 1, 1, status, available, 1, 1, None, "now")
         await self.files.save("os", [material])
 
     async def submit(self, *tree, subject="os"):
@@ -122,6 +126,9 @@ class Demo:
 
     async def tree(self, subject="os"):
         return await GetTreeHandler(self.catalog, self.maps).handle(GetTree(subject))
+
+    async def topic(self, topic_id, subject="os"):
+        return await GetTopicHandler(self.catalog, self.maps).handle(GetTopic(subject, topic_id))
 
     async def topics(self, subject="os"):
         return await GetTopicsHandler(self.catalog, self.maps).handle(GetTopics(subject))
@@ -137,10 +144,10 @@ class Demo:
         await self.maps.replace("os", list(topics), shape(await self.maps.read("os")))
         return await self.maps.read("os")
 
-    async def ask(self, topic_id):
+    async def ask(self, topic_id, stem="Why?"):
         """One accepted question on a leaf topic, as the question gate stores it."""
         question = QuestionDraft(
-            "single", "Why?", None, (Option("yes", True), Option("no", False)), None, ("h",)
+            "single", stem, None, (Option("yes", True), Option("no", False)), None, ("h",)
         )
         await self.questions.add("os", topic_id, [Checked(0, question, (_PASSAGE,), None, True)])
 
@@ -277,15 +284,89 @@ async def test_a_link_follows_only_current_evidence_to_its_confirmed_page(demo):
 
     async def source():
         (found,) = (await demo.tree()).topics[0].sources
-        return (found.state, found.page, found.uri.partition("#")[2], found.available)
+        return (found.state, found.page, (found.uri or "").partition("#")[2], found.available)
 
     await demo.file(sha=NEW)
-    assert await source() == ("changed", 1, "page=1", True)
+    assert await source() == ("changed", 1, "", True)
     (waiting,) = await demo.maps.unconfirmed("os")
     await demo.maps.confirm("os", [Confirmation(waiting.handle, NEW, 5, "n5")])
     assert await source() == ("current", 5, "page=5", True)
     await demo.file(sha=NEW, available=False)
-    assert await source() == ("removed", 1, "page=1", False)
+    assert await source() == ("removed", 1, "", False)
+
+
+async def test_a_source_has_a_uri_only_while_it_resolves_to_its_text(demo):
+    await demo.submit(_draft("Processes"))
+    (big,) = await demo.topics()
+
+    async def uris():
+        (in_tree,) = (await demo.tree()).topics[0].sources
+        (in_topic,) = (await demo.topic(big.id)).sources
+        assert in_tree.uri == in_topic.uri
+        return in_tree.uri
+
+    current = "groundly://os/course/a.pdf#page=1"
+    assert await uris() == current
+    shutil.rmtree(demo.folder)  # an unplugged source still holds what was indexed
+    assert await uris() == current
+    await demo.file(status="failed")  # the last indexing of the file failed
+    assert await uris() is None
+    await demo.file()
+    await demo.file(sha=NEW)  # the file changed
+    assert await uris() is None
+
+
+async def test_a_topic_is_read_with_its_family_its_handles_and_its_questions(demo):
+    (big,) = await demo.store_map(
+        _planned(None, "Big", None, _planned(None, "Small"), _planned(None, "Other"))
+    )
+    small, other = big.subtopics
+    await demo.ask(small.id, "First?")
+    await demo.ask(small.id, "Second?")
+
+    detail = await demo.topic(small.id)
+    assert (detail.subject, detail.id, detail.title, detail.summary) == (
+        "os",
+        small.id,
+        "Small",
+        "about Small",
+    )
+    assert detail.parent == TopicRef(id=big.id, title="Big") and detail.subtopics == []
+    (passage,) = detail.sources
+    assert (passage.handle, passage.state, passage.available) == (
+        _handle("shared"),
+        "current",
+        True,
+    )
+    assert passage.uri == "groundly://os/course/a.pdf#page=1" and not detail.source_changed
+    assert [(q.stem, q.kind, q.source_changed) for q in detail.questions] == [
+        ("First?", "single", False),
+        ("Second?", "single", False),
+    ]
+
+    whole = await demo.topic(big.id)
+    assert whole.parent is None and whole.questions == []
+    assert whole.subtopics == [
+        SubtopicRef(id=small.id, title="Small", question_count=2, changed_question_count=0),
+        SubtopicRef(id=other.id, title="Other", question_count=0, changed_question_count=0),
+    ]
+    (node,) = (await demo.tree()).topics
+    assert (node.question_count, node.changed_question_count) == (2, 0)
+    (summary,) = await demo.topics()
+    assert (summary.question_count, summary.changed_question_count) == (2, 0)
+
+    await demo.file(sha=NEW)  # nothing it cites is current any more
+    detail = await demo.topic(small.id)
+    assert detail.source_changed and detail.sources[0].handle is None
+    assert [q.source_changed for q in detail.questions] == [True, True]
+    assert (await demo.topics())[0].changed_question_count == 2
+
+
+async def test_an_unknown_topic_is_named(demo):
+    with pytest.raises(UnknownTopic) as unknown:
+        await demo.topic(12)
+    assert str(unknown.value) == "topic 12 is not in os's map — call outline for topic ids"
+    assert isinstance(unknown.value, LookupError)
 
 
 @pytest.mark.parametrize("call", ["submit", "tree", "topics"])

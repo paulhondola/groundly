@@ -2,7 +2,14 @@
 
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StringConstraints,
+    model_validator,
+)
 
 
 class _Strict(BaseModel):
@@ -329,10 +336,11 @@ RejectionReason = Literal[
 
 
 class TopicSource(_Strict):
-    """A stored passage behind a topic. `page` and `uri` follow it into the file's present
-    revision only while `state` is current."""
+    """A stored passage behind a topic. `page` follows it into the file's present revision only
+    while `state` is current; `uri` is set only then, and only while the file's last indexing
+    succeeded."""
 
-    uri: str
+    uri: str | None
     source: str
     relative_path: str
     page: int | None
@@ -347,6 +355,8 @@ class TopicNode(_Strict):
     title: str
     summary: str
     source_changed: bool
+    question_count: int
+    changed_question_count: int
     sources: list[TopicSource]
     subtopics: list["TopicNode"]
 
@@ -362,7 +372,47 @@ class TopicSummary(_Strict):
     summary: str
     source_count: int
     source_changed: bool
+    question_count: int
+    changed_question_count: int
     subtopics: list["TopicSummary"]
+
+
+class TopicPassage(TopicSource):
+    """`handle` is what `submit_questions` cites, or None while the index doesn't hold the
+    passage as stored."""
+
+    handle: str | None
+
+
+class TopicRef(_Strict):
+    id: int
+    title: str
+
+
+class SubtopicRef(TopicRef):
+    question_count: int
+    changed_question_count: int
+
+
+class TopicQuestion(_Strict):
+    """What a topic lists of a stored question: never its options, code or answer."""
+
+    id: int
+    kind: Literal["single", "multiple", "open"]
+    stem: str
+    source_changed: bool
+
+
+class TopicDetail(_Strict):
+    subject: str
+    id: int
+    title: str
+    summary: str
+    source_changed: bool
+    parent: TopicRef | None
+    subtopics: list[SubtopicRef]
+    sources: list[TopicPassage]
+    questions: list[TopicQuestion]
 
 
 class NearestPassage(_Strict):
@@ -444,3 +494,23 @@ class TopicInput(BaseModel):
     summary: str
     id: int | None = None
     subtopics: list["TopicInput"] = []
+
+
+class OptionInput(BaseModel):
+    """An option as an agent sends it. Unknown fields are ignored; an empty text is the gate's
+    to refuse, so one bad option fails its question and not the call."""
+
+    text: str = ""
+    correct: StrictBool
+
+
+class QuestionInput(BaseModel):
+    """A question as an agent sends it. Every field has a default so that a missing one is
+    refused as that question's fault, and unknown fields are ignored."""
+
+    kind: str = ""
+    stem: str = ""
+    code: str | None = None
+    options: list[OptionInput] = []
+    reference_answer: str | None = None
+    handles: list[str] = []

@@ -2,11 +2,17 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from typing import Any, cast
 
 from groundly_contracts.api import (
     NearestPassage,
     SubjectTree,
+    SubtopicRef,
+    TopicDetail,
     TopicNode,
+    TopicPassage,
+    TopicQuestion,
+    TopicRef,
     TopicSource,
     TopicSummary,
     TreeRejection,
@@ -20,11 +26,13 @@ from groundly_server.modules.grounding.domain import (
     INDEX_INCOMPLETE,
     POOL,
     REPRESENTATION,
+    Evidence,
     FileState,
     Passage,
     Rejection,
     Topic,
     TopicDraft,
+    UnknownTopic,
     clean,
     plan,
     queries,
@@ -49,8 +57,27 @@ def _summary(topic: Topic) -> TopicSummary:
         summary=topic.summary,
         source_count=len(topic.sources),
         source_changed=topic.source_changed,
+        question_count=topic.question_count,
+        changed_question_count=topic.changed_question_count,
         subtopics=[_summary(t) for t in topic.subtopics],
     )
+
+
+def _source(subject: str, present: dict[str, bool], s: Evidence) -> dict[str, Any]:
+    return {
+        # A link only while it resolves to the stored text: current, in a file indexed in full.
+        "uri": citation_uri(subject, s.source, s.relative_path, s.page)
+        if s.state == "current" and s.indexed
+        else None,
+        "source": s.source,
+        "relative_path": s.relative_path,
+        "page": s.page,
+        "heading_path": s.heading_path,
+        "text": s.text,
+        "state": s.state,
+        # "removed" is exactly a file the last scan did not find.
+        "available": s.state != "removed" and present.get(s.source, False),
+    }
 
 
 def _node(subject: str, present: dict[str, bool], topic: Topic) -> TopicNode:
@@ -59,20 +86,9 @@ def _node(subject: str, present: dict[str, bool], topic: Topic) -> TopicNode:
         title=topic.title,
         summary=topic.summary,
         source_changed=topic.source_changed,
-        sources=[
-            TopicSource(
-                uri=citation_uri(subject, s.source, s.relative_path, s.page),
-                source=s.source,
-                relative_path=s.relative_path,
-                page=s.page,
-                heading_path=s.heading_path,
-                text=s.text,
-                state=s.state,
-                # "removed" is exactly a file the last scan did not find.
-                available=s.state != "removed" and present.get(s.source, False),
-            )
-            for s in topic.sources
-        ],
+        question_count=topic.question_count,
+        changed_question_count=topic.changed_question_count,
+        sources=[TopicSource(**_source(subject, present, s)) for s in topic.sources],
         subtopics=[_node(subject, present, t) for t in topic.subtopics],
     )
 
@@ -214,3 +230,64 @@ class GetTopicsHandler:
 
     async def handle(self, q: GetTopics) -> list[TopicSummary]:
         return [_summary(t) for t in await self._maps.read(known_subject(self._files, q.subject))]
+
+
+def _locate(topics: Sequence[Topic], topic_id: int, parent: Topic | None = None):
+    for topic in topics:
+        if topic.id == topic_id:
+            return topic, parent
+        if found := _locate(topic.subtopics, topic_id, topic):
+            return found
+    return None
+
+
+@query
+@dataclass(frozen=True)
+class GetTopic(Query[TopicDetail]):
+    """One topic with what an agent needs before writing questions for it."""
+
+    subject: str
+    topic_id: int
+
+
+class GetTopicHandler:
+    def __init__(self, files: CourseFiles, maps: MapStore) -> None:
+        self._files = files
+        self._maps = maps
+
+    async def handle(self, q: GetTopic) -> TopicDetail:
+        subject = known_subject(self._files, q.subject)
+        found = _locate(await self._maps.read(subject), q.topic_id)
+        if found is None:
+            raise UnknownTopic(subject, q.topic_id)
+        topic, parent = found
+        present = await self._files.source_availability(subject)
+        return TopicDetail(
+            subject=subject,
+            id=topic.id,
+            title=topic.title,
+            summary=topic.summary,
+            source_changed=topic.source_changed,
+            parent=None if parent is None else TopicRef(id=parent.id, title=parent.title),
+            subtopics=[
+                SubtopicRef(
+                    id=t.id,
+                    title=t.title,
+                    question_count=t.question_count,
+                    changed_question_count=t.changed_question_count,
+                )
+                for t in topic.subtopics
+            ],
+            sources=[
+                TopicPassage(**_source(subject, present, s), handle=s.handle) for s in topic.sources
+            ],
+            questions=[
+                TopicQuestion(
+                    id=question.id,
+                    kind=cast(Any, question.kind),
+                    stem=question.stem,
+                    source_changed=question.source_changed,
+                )
+                for question in topic.questions
+            ],
+        )

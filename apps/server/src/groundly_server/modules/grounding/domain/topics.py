@@ -52,6 +52,11 @@ class MapChanged(RuntimeError):
         )
 
 
+class UnknownTopic(LookupError):
+    def __init__(self, subject: str, topic_id: int) -> None:
+        super().__init__(f"topic {topic_id} is not in {subject}'s map — call outline for topic ids")
+
+
 @dataclass(frozen=True)
 class TopicDraft:
     title: str

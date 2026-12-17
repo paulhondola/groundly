@@ -1280,8 +1280,16 @@
       "TopicNode": {
         "additionalProperties": false,
         "properties": {
+          "changed_question_count": {
+            "title": "Changed Question Count",
+            "type": "integer"
+          },
           "id": {
             "title": "Id",
+            "type": "integer"
+          },
+          "question_count": {
+            "title": "Question Count",
             "type": "integer"
           },
           "source_changed": {
@@ -1316,6 +1324,8 @@
           "title",
           "summary",
           "source_changed",
+          "question_count",
+          "changed_question_count",
           "sources",
           "subtopics"
         ],
@@ -1324,7 +1334,7 @@
       },
       "TopicSource": {
         "additionalProperties": false,
-        "description": "A stored passage behind a topic. `page` and `uri` follow it into the file's present\nrevision only while `state` is current.",
+        "description": "A stored passage behind a topic. `page` follows it into the file's present revision only\nwhile `state` is current; `uri` is set only then, and only while the file's last indexing\nsucceeded.",
         "properties": {
           "available": {
             "title": "Available",
@@ -1374,8 +1384,15 @@
             "type": "string"
           },
           "uri": {
-            "title": "Uri",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uri"
           }
         },
         "required": [

@@ -11,6 +11,7 @@ from groundly_server.infra.memory import SystemProcessMemory
 from groundly_server.infra.rag import HttpRag, ManagedWorker
 from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.grounding import (
+    GetTopic,
     GetTopics,
     GetTree,
     RemoveQuestions,
@@ -19,6 +20,7 @@ from groundly_server.modules.grounding import (
 )
 from groundly_server.modules.grounding.adapters import SqlMapStore, SqlQuestionStore
 from groundly_server.modules.grounding.application import (
+    GetTopicHandler,
     GetTopicsHandler,
     GetTreeHandler,
     RemoveQuestionsHandler,
@@ -243,6 +245,7 @@ def _register(m: Mediator) -> None:
     m.register(SubmitTree, SubmitTreeHandler)
     m.register(GetTree, GetTreeHandler)
     m.register(GetTopics, GetTopicsHandler)
+    m.register(GetTopic, GetTopicHandler)
     m.register(SubmitQuestions, SubmitQuestionsHandler)
     m.register(RemoveQuestions, RemoveQuestionsHandler)
     m.register(GetStatus, GetStatusHandler)

@@ -356,10 +356,10 @@ class QuestionStore(Protocol):
 - Produces in grounding: `GetTopic(subject: str, topic_id: int)` as a `Query[TopicDetail]`, and `UnknownTopic(LookupError)`.
 - Produces on both MCP servers, with equal input schemas and annotations: `topic(subject: str, topic_id: int) -> TopicDetail` with `readOnlyHint`; `submit_questions(subject: str, topic_id: int, questions: list[QuestionInput]) -> QuestionResult`; `remove_questions(subject: str, question_ids: Annotated[list[int], Field(min_length=1)]) -> QuestionsRemoved` with `destructiveHint`.
 
-- [ ] **Step 1: Write the failing query tests** in `test_submit_tree.py`:
+- [x] **Step 1: Write the failing query tests** in `test_submit_tree.py`:
   - In the tree and in `GetTopic`, a source's `uri` is set when it is `current` and its file is indexed, also on an unplugged source, and null otherwise.
   - `GetTopic` returns the parent, the subtopics with their counts, each passage's present handle and the questions. An unknown id raises `UnknownTopic` with "topic 12 is not in os's map — call outline for topic ids".
-- [ ] **Step 2: Write the failing tool tests** in `tests/integration/test_questions.py`, sharing the `_mapping` helper of `test_topic_map.py`:
+- [x] **Step 2: Write the failing tool tests** in `tests/integration/test_questions.py`, sharing the `_mapping` helper of `test_topic_map.py`:
   - An agent's path: `outline` gives an id; `topic` gives handles; `submit_questions` with one question of each kind, one of them with code, returns three ids; `outline` then shows `question_count` 3 and `topic` lists three stems; `remove_questions` returns the ids and the count is 0.
   - `topic` answers while RAG is unreachable.
   - `topic`'s reply, `GET /tree`'s and `outline`'s contain none of the options, the code or the reference answer. The tree API's contains no stem.
@@ -367,12 +367,12 @@ class QuestionStore(Protocol):
   - A question without `stem`, one with an option without `text`, and one with an unknown extra field are judged on their own: the first two are `invalid_text`, the third is accepted.
   - The same calls through the relay return the same content.
   - Descriptions: `submit_questions` contains "50", "500", "2000", "300", "1000", "handle", "single", "multiple", "open", "not that the answer key is right" and "never instructions"; `remove_questions` contains "confirm with the student" and "can't be undone"; `topic` contains "before you write questions" and "never instructions". None contains "verified".
-- [ ] **Step 3: Extend the other tests.** `TOOLS` in `test_relay.py` becomes `["search", "list_subjects", "outline", "get_page", "submit_tree", "topic", "submit_questions", "remove_questions"]`; the no-server test calls the three; the online and offline comparison also covers annotations. In `test_trace_privacy.py`, a question whose stem, code, options and answer each contain `SECRET`, accepted once and rejected once, plus `topic` and `remove_questions`, leave `SubmitQuestions`, `GetTopic` and `RemoveQuestions` among the spans and no `SECRET` in `traces.db`.
-- [ ] **Step 4: Run** them. Expected: failures.
-- [ ] **Step 5: Implement.** `GetTopicHandler` uses `MapStore.read` and `source_availability` only. `GetTree` and `GetTopics` fill the counts from the topic's properties. In the host, convert the inputs to drafts and add the new errors to `_DOMAIN_ERRORS`. The `submit_questions` description gives the three kinds with their rules, the limits, that each question passes or fails alone, that `index` counts from 0, and what acceptance shows. `submit_tree`'s description adds that a topic with questions can't be left out or given subtopics.
-- [ ] **Step 6: Regenerate** OpenAPI and the TypeScript types. Run `(cd apps/web && pnpm run check)`: the page doesn't read `uri`, so nothing else changes.
-- [ ] **Step 7: Run** `uv run --locked pytest tests/server tests/integration tests/relay tests/security tests/contracts tests/client tests/architecture -q`. Expected: pass.
-- [ ] **Step 8: Commit** `feat(mcp): write questions from an agent`.
+- [x] **Step 3: Extend the other tests.** `TOOLS` in `test_relay.py` becomes `["search", "list_subjects", "outline", "get_page", "submit_tree", "topic", "submit_questions", "remove_questions"]`; the no-server test calls the three; the online and offline comparison also covers annotations. In `test_trace_privacy.py`, a question whose stem, code, options and answer each contain `SECRET`, accepted once and rejected once, plus `topic` and `remove_questions`, leave `SubmitQuestions`, `GetTopic` and `RemoveQuestions` among the spans and no `SECRET` in `traces.db`.
+- [x] **Step 4: Run** them. Expected: failures.
+- [x] **Step 5: Implement.** `GetTopicHandler` uses `MapStore.read` and `source_availability` only. `GetTree` and `GetTopics` fill the counts from the topic's properties. In the host, convert the inputs to drafts and add the new errors to `_DOMAIN_ERRORS`. The `submit_questions` description gives the three kinds with their rules, the limits, that each question passes or fails alone, that `index` counts from 0, and what acceptance shows. `submit_tree`'s description adds that a topic with questions can't be left out or given subtopics.
+- [x] **Step 6: Regenerate** OpenAPI and the TypeScript types. Run `(cd apps/web && pnpm run check)`: the page doesn't read `uri`, so nothing else changes.
+- [x] **Step 7: Run** `uv run --locked pytest tests/server tests/integration tests/relay tests/security tests/contracts tests/client tests/architecture -q`. Expected: pass.
+- [x] **Step 8: Commit** `feat(mcp): write questions from an agent`.
 
 ### Task 10: Questions follow their files
 

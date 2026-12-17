@@ -800,8 +800,12 @@ export interface components {
     };
     /** TopicNode */
     TopicNode: {
+      /** Changed Question Count */
+      changed_question_count: number;
       /** Id */
       id: number;
+      /** Question Count */
+      question_count: number;
       /** Source Changed */
       source_changed: boolean;
       /** Sources */
@@ -815,8 +819,9 @@ export interface components {
     };
     /**
      * TopicSource
-     * @description A stored passage behind a topic. `page` and `uri` follow it into the file's present
-     *     revision only while `state` is current.
+     * @description A stored passage behind a topic. `page` follows it into the file's present revision only
+     *     while `state` is current; `uri` is set only then, and only while the file's last indexing
+     *     succeeded.
      */
     TopicSource: {
       /** Available */
@@ -837,7 +842,7 @@ export interface components {
       /** Text */
       text: string;
       /** Uri */
-      uri: string;
+      uri: string | null;
     };
     /** Uninstalled */
     Uninstalled: {

@@ -6,6 +6,8 @@ from groundly_server.modules.grounding.application.questions import (
     SubmitQuestionsHandler,
 )
 from groundly_server.modules.grounding.application.topics import (
+    GetTopic,
+    GetTopicHandler,
     GetTopics,
     GetTopicsHandler,
     GetTree,
@@ -15,6 +17,8 @@ from groundly_server.modules.grounding.application.topics import (
 )
 
 __all__ = [
+    "GetTopic",
+    "GetTopicHandler",
     "GetTopics",
     "GetTopicsHandler",
     "GetTree",

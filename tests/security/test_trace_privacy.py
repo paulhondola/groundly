@@ -140,3 +140,54 @@ async def test_no_map_or_outline_path_reaches_a_trace(core, tmp_path):
         rows = c.execute("select * from spans").fetchall()
     assert {"SubmitTree", "GetHeadings", "GetTopics"} <= {row[3] for row in rows}
     assert "SECRET" not in repr(rows)
+
+
+async def test_no_question_text_reaches_a_trace(core, tmp_path):
+    app, client = core
+    db = tmp_path / "traces-questions.db"
+    folder = tmp_path / "course"
+    folder.mkdir()
+    (folder / "notes.md").write_text("# Heading\n\nzebrafish quorum ledger harmonica lantern\n")
+
+    setup_tracing("groundly-server", db)
+    try:
+        await indexed(client, "course", path=str(folder))
+        async with Client(app.state.mcp) as mcp:
+
+            async def call(tool, **arguments):
+                result = await mcp.call_tool(tool, {"subject": "course", **arguments})
+                return result.structured_content
+
+            tree = [{"title": "zebrafish quorum ledger", "summary": "harmonica lantern"}]
+            topic_id = (await call("submit_tree", tree=tree))["topics"][0]["id"]
+            handle = (await call("topic", topic_id=topic_id))["sources"][0]["handle"]
+
+            def question(stem, handles):
+                return {
+                    "kind": "single",
+                    "stem": stem,
+                    "code": "SECRET_code = 1",
+                    "options": [
+                        {"text": "SECRET_right", "correct": True},
+                        {"text": "SECRET_wrong", "correct": False},
+                    ],
+                    "handles": handles,
+                }
+
+            stem = "SECRET_stem zebrafish quorum ledger harmonica lantern"
+            result = await call(
+                "submit_questions",
+                topic_id=topic_id,
+                questions=[question(stem, [handle]), question("SECRET_other", ["SECRET_handle"])],
+            )
+            assert [a["index"] for a in result["accepted"]] == [0]
+            assert [r["index"] for r in result["rejected"]] == [1]
+            (read,) = (await call("topic", topic_id=topic_id))["questions"]
+            await call("remove_questions", question_ids=[read["id"]])
+    finally:
+        shutdown_tracing()
+
+    with sqlite3.connect(db) as c:
+        rows = c.execute("select * from spans").fetchall()
+    assert {"SubmitQuestions", "GetTopic", "RemoveQuestions"} <= {row[3] for row in rows}
+    assert "SECRET" not in repr(rows)

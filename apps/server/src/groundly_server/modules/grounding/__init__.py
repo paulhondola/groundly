@@ -1,4 +1,5 @@
 from groundly_server.modules.grounding.application import (
+    GetTopic,
     GetTopics,
     GetTree,
     RemoveQuestions,
@@ -14,9 +15,11 @@ from groundly_server.modules.grounding.domain import (
     TopicChanged,
     TopicDraft,
     UnknownQuestions,
+    UnknownTopic,
 )
 
 __all__ = [
+    "GetTopic",
     "GetTopics",
     "GetTree",
     "MapChanged",
@@ -30,4 +33,5 @@ __all__ = [
     "TopicChanged",
     "TopicDraft",
     "UnknownQuestions",
+    "UnknownTopic",
 ]
