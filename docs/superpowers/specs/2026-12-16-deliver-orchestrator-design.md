@@ -160,6 +160,12 @@ Not covered: closing a session in the middle of a task, a blocked agent, a refus
 
 Phase 6a, on 17 December 2026. The [retrospective](../../../factory/retros/2026-12-17-phase-6a.md) has the details. The reviewers took the session's model and ran on Sonnet, so each reviewer's file now names Opus.
 
+The plan had contradicted its spec in three places, and the implementer built what the plan said. Three things follow from that run:
+
+- **`plan-checker`**, a read-only agent on Opus, compares the plan with the whole spec in `/phase`, before Paul approves it. Implementers and the requirements reviewer follow the spec where the plan differs.
+- **History.** The script adds every command that can change a run to `.git/groundly-delivery/<plan>.jsonl`, with its refusal, CI result or review. Later runs never overwrite it.
+- **`/retro`** writes the retrospective of a merged run from that history and the transcripts. Paul approves every change that comes out of it, and a lesson has to happen twice before it becomes a rule, unless it's serious.
+
 ## Auto-fix after the run
 
 Added on 16 December 2026 at Paul's request. Auto-fix is on by default once a run is `done`, and covers the time until the merge. It isn't on earlier, because the run already sends CI failures to the Sonnet `ci-fixer`, and a second trigger would start a second fixer for the same failure. The same `ci-fixer` handles later CI failures, with at most two fixes before asking. Merge conflicts and review comments go to Paul first. Auto-fix belongs to the Claude desktop app, so a terminal session reports that it's off. Fixes made after `done` haven't been seen by the ten reviewers, and the orchestrator says so.

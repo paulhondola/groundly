@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 
 import { ci, ready, review, type PullRequest } from "../src/github.ts";
 import { parsePlan } from "../src/plan.ts";
-import { draftPlan, fix, load, note, pendingTask, round, save, start, status, task, type Finding, type Review, type Run } from "../src/run.ts";
+import { draftPlan, fix, load, note, pendingTask, remember, round, save, start, status, task, type Finding, type Review, type Run } from "../src/run.ts";
 
 const PLAN_PATH = "docs/superpowers/plans/feature.md";
 const PLAN = `# Plan
@@ -389,6 +389,44 @@ test("notes are kept in order", (t) => {
   note(root, "second");
   assert.deepEqual(recorded(root).notes, ["first", "second"]);
   assert.throws(() => note(root, "  "), /empty/i);
+});
+
+test("the history of a run outlives the next one", (t) => {
+  const { root, commit } = fixture(t);
+  const other = "docs/superpowers/plans/other.md";
+  commit("Other plan", { [other]: PLAN });
+  const cli = (...args: string[]) => spawnSync(process.execPath,
+    [join(import.meta.dirname, "../src/cli.ts"), ...args], { cwd: root, encoding: "utf8" });
+  const history = (plan: string) => readFileSync(join(root, `.git/groundly-delivery/${plan}.jsonl`), "utf8")
+    .trim().split("\n").map((line) => JSON.parse(line));
+  assert.equal(cli("task", "1").status, 1); // no run yet, so nowhere to keep it
+
+  cli("start", PLAN_PATH);
+  cli("note", "Paul: use the short name");
+  cli("status");
+  const refused = cli("task", "2");
+  assert.equal(refused.status, 1);
+  const first = history("feature");
+  assert.deepEqual(first.map(({ command }) => command),
+    [["start", PLAN_PATH], ["note", "Paul: use the short name"], ["task", "2"]]);
+  assert.deepEqual(first.map(({ refused }) => refused), [undefined, undefined, refused.stderr.trim()]);
+  assert.ok(first.every(({ at, head }) => !Number.isNaN(Date.parse(at)) && head === recorded(root).head));
+
+  save(root, { ...recorded(root), done: true });
+  assert.equal(cli("start", other).status, 0);
+  assert.deepEqual(history("feature"), first);
+  assert.deepEqual(history("other").map(({ command }) => command), [["start", other]]);
+});
+
+test("the history keeps each CI result and review", async (t) => {
+  const f = await reviewed(t, [advice]);
+  const { ci, review } = recorded(f.root);
+  remember(f.root, ["review", "report.json"], {});
+  const [entry] = readFileSync(join(f.root, ".git/groundly-delivery/feature.jsonl"), "utf8").trim().split("\n");
+  assert.deepEqual(JSON.parse(entry ?? "").review, review);
+  remember(f.root, ["ci"], {});
+  const last = readFileSync(join(f.root, ".git/groundly-delivery/feature.jsonl"), "utf8").trim().split("\n").at(-1);
+  assert.deepEqual(JSON.parse(last ?? "").ci, ci);
 });
 
 const pr = (headRefOid: string, changes: Partial<PullRequest> = {}): PullRequest => ({

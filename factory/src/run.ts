@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 
 import { branch, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
 import { findPr, type PullRequest } from "./github.ts";
@@ -85,6 +85,16 @@ export function save(root: string, run: Run): Run {
   writeFileSync(path + ".tmp", JSON.stringify(run, null, 2) + "\n", { flush: true });
   renameSync(path + ".tmp", path);
   return run;
+}
+
+// Adds a command to its run's history, which later runs never overwrite.
+export function remember(root: string, command: string[], { refused }: { refused?: string }): void {
+  const run = load(root);
+  if (!run) return;
+  const [name = ""] = command;
+  const result = !refused && (name === "ci" || name === "review") ? { [name]: run[name] } : {};
+  const entry = { at: new Date().toISOString(), head: run.head, command, refused, ...result };
+  appendFileSync(join(dirname(recordPath(root)), `${basename(run.plan, ".md")}.jsonl`), JSON.stringify(entry) + "\n");
 }
 
 const planAt = (root: string, revision: string, path: string) => parsePlan(git(root, "show", `${revision}:${path}`));

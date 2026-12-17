@@ -4,10 +4,11 @@
 | --- | --- | --- |
 | `/phase <phase or idea>` | A phase you want to build | An approved spec and a committed plan |
 | `/deliver <plan>` | That plan | A reviewed PR, ready for you to merge |
+| `/retro <plan>` | The merged run | What worked, what didn't, and the changes to approve |
 
 ## Plan
 
-`/phase` reads the architecture and the previous phase, then grills you on what's still open. You choose how to test doubts, and you approve the spec. It writes the plan in the format `/deliver` needs and checks it. Nothing is built or pushed.
+`/phase` reads the architecture and the previous phase, then grills you on what's still open. You choose how to test doubts, and you approve the spec. It writes the plan in the format `/deliver` needs and checks it, and a separate `plan-checker` agent compares it with the whole spec. Nothing is built or pushed.
 
 ## Deliver
 
@@ -40,11 +41,13 @@ Keep the session open, and don't edit the checkout during a run.
 - **See where it stands:** `/deliver`
 - **Resume** after a crash, a closed session or a weekly limit: type `/deliver <plan>` again. Finished tasks aren't repeated.
 - **Change the plan, or merge `main` into the branch:** commit it, then type `/deliver <plan>` again. You'll be asked to confirm.
-- **Stop for good:** end the session and run `rm -r .git/groundly-delivery`. Commits and the PR stay.
+- **Stop for good:** end the session and run `rm .git/groundly-delivery/run.json`. The history, commits and the PR stay.
 
 ### After a run
 
 In the Claude desktop app, Auto-fix turns on when the PR is ready. New CI failures go to the Sonnet `ci-fixer`, while merge conflicts and review comments come to you first. Keep the session open until you merge. A terminal session doesn't have Auto-fix.
+
+`.git/groundly-delivery/<plan>.jsonl` keeps the run's history: every command, refusal, CI result and review. The next run doesn't overwrite it. After you merge, `/retro <plan>` turns it and the session's transcripts into a page in [`retros/`](retros/).
 
 ## Change the tooling
 
@@ -61,10 +64,8 @@ pnpm test
 | --- | --- |
 | `src/cli.ts` | Commands and JSON output |
 | `src/plan.ts` | Splits a plan into tasks and boxes |
-| `src/run.ts` | The run record, the task and fix checks, and the next step |
+| `src/run.ts` | The run record and history, the task and fix checks, and the next step |
 | `src/github.ts` | The PR, CI, the review and readiness |
 | `src/git.ts` | Runs `git` and `gh` |
-
-[`retros/`](retros/) has a retrospective of each run.
 
 The instructions are in `.claude/skills/phase/` and `.claude/skills/deliver/`, and the agents in `.claude/agents/`. Claude Code only loads them from there. CI runs the type check and the tests.

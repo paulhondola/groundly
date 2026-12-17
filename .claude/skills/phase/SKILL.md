@@ -52,6 +52,8 @@ Use the `superpowers:writing-plans` skill, with these differences because `/deli
 
 Then check the plan against the checkout. Every path, name, signature and command it mentions exists or is created by an earlier task, and every acceptance criterion in the spec has a task that proves it. Run `node factory/src/cli.ts plan <plan>` and fix what it refuses.
 
+Last, start the `plan-checker` agent with only the plan's path. You wrote the plan, so you would read it the way you meant it. Check each problem it reports against both texts. Correct the plan where it is right, and take every `spec gap` to Paul. If the corrections change what a step builds, run it once more. Done when every problem is corrected, decided by Paul or shown to be wrong.
+
 ## 6. Hand over
 
-Commit the plan. Check that the branch contains the current `origin/main` and has nothing uncommitted. Give Paul the link to the plan, its task list, the rule files it declares, what you corrected in step 5 and the remaining risks. End with the exact `/deliver <plan>` line, and ask Paul to type it in a new session. Typing it approves the plan. Pushing and starting the run are up to Paul.
+Commit the plan. Check that the branch contains the current `origin/main` and has nothing uncommitted. Give Paul the link to the plan, its task list, the rule files it declares, what you and the `plan-checker` corrected in step 5 and the remaining risks. End with the exact `/deliver <plan>` line, and ask Paul to type it in a new session. Typing it approves the plan. Pushing and starting the run are up to Paul.
