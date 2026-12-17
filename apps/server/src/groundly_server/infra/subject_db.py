@@ -12,6 +12,7 @@ from sqlalchemy import (
     Engine,
     Float,
     ForeignKey,
+    Index,
     Integer,
     MetaData,
     Table,
@@ -22,7 +23,7 @@ from sqlalchemy import (
 from groundly_server.infra.db import sqlite_engine
 from groundly_server.modules.subjects import StoreTooNew, SubjectNotFound
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 metadata = MetaData()
 subject_table = Table(
@@ -80,6 +81,7 @@ evidence_confirmations_table = Table(
     Column("evidence_id", Integer, ForeignKey("evidence.id", ondelete="CASCADE"), primary_key=True),
     Column("sha256", Text, nullable=False),
     Column("page", Integer),
+    Column("handle", Text),  # the passage's handle in the confirmed revision; null from schema 2
 )
 topic_evidence_table = Table(
     "topic_evidence",
@@ -90,6 +92,41 @@ topic_evidence_table = Table(
     ),
     Column("position", Integer, nullable=False),
     Column("score", Float, nullable=False),
+)
+questions_table = Table(
+    "questions",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("topic_id", Integer, ForeignKey("topics.id", ondelete="RESTRICT"), nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("stem", Text, nullable=False),
+    Column("code", Text),
+    Column("reference_answer", Text),
+    Column("created_at", Text, nullable=False),
+    CheckConstraint("kind IN ('single','multiple','open')", name="question_kind"),
+    Index("ix_questions_topic_id", "topic_id"),
+    sqlite_autoincrement=True,  # Phase 7's answers refer to ids, so none is given twice
+)
+question_options_table = Table(
+    "question_options",
+    metadata,
+    Column(
+        "question_id", Integer, ForeignKey("questions.id", ondelete="CASCADE"), primary_key=True
+    ),
+    Column("position", Integer, primary_key=True),
+    Column("text", Text, nullable=False),
+    Column("correct", Boolean, nullable=False),
+)
+question_evidence_table = Table(
+    "question_evidence",
+    metadata,
+    Column(
+        "question_id", Integer, ForeignKey("questions.id", ondelete="CASCADE"), primary_key=True
+    ),
+    Column(
+        "evidence_id", Integer, ForeignKey("evidence.id", ondelete="RESTRICT"), primary_key=True
+    ),
+    Column("position", Integer, nullable=False),
 )
 
 
@@ -122,6 +159,10 @@ class SubjectDatabase:
             if version > SCHEMA_VERSION:
                 raise StoreTooNew(path.name, version)
             if version < SCHEMA_VERSION:
+                if version == 2:  # create_all leaves an existing table as it is
+                    conn.exec_driver_sql(
+                        "ALTER TABLE evidence_confirmations ADD COLUMN handle TEXT"
+                    )
                 metadata.create_all(conn)  # adds only the missing tables
                 if version == 0:
                     conn.execute(

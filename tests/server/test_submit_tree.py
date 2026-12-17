@@ -239,7 +239,7 @@ async def test_a_link_follows_only_current_evidence_to_its_confirmed_page(demo):
     await demo.file(sha=NEW)
     assert await source() == ("changed", 1, "page=1", True)
     (waiting,) = await demo.maps.unconfirmed("os")
-    await demo.maps.confirm("os", [Confirmation(waiting.handle, NEW, 5)])
+    await demo.maps.confirm("os", [Confirmation(waiting.handle, NEW, 5, "n5")])
     assert await source() == ("current", 5, "page=5", True)
     await demo.file(sha=NEW, available=False)
     assert await source() == ("removed", 1, "page=1", False)

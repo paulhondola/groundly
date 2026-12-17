@@ -37,17 +37,17 @@ async def test_availability_flips_without_touching_outcomes(tmp_path):
     assert not m.available and m.status == "indexed"
 
 
-async def test_schema_is_version_2(tmp_path):
+async def test_schema_is_version_3(tmp_path):
     await SqlSubjectStore(SubjectDatabase(tmp_path)).save("os", [_m("a", "x.pdf", status="failed")])
     with sqlite3.connect(tmp_path / "subjects" / "os" / "subject.db") as c:
-        assert c.execute("pragma user_version").fetchone()[0] == 2
+        assert c.execute("pragma user_version").fetchone()[0] == 3
 
 
 async def test_a_newer_schema_is_named(tmp_path):
     folder = tmp_path / "subjects" / "os"
     with sqlite3.connect(folder / "subject.db") as c:
-        c.execute("PRAGMA user_version = 3")
-    with pytest.raises(StoreTooNew, match="schema 3"):
+        c.execute("PRAGMA user_version = 4")
+    with pytest.raises(StoreTooNew, match="schema 4"):
         await SqlSubjectStore(SubjectDatabase(tmp_path)).materials("os")
 
 

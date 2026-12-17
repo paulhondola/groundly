@@ -75,6 +75,20 @@ def _rows(database, table):
         return conn.execute(f"SELECT * FROM {table} ORDER BY 1, 2").fetchall()
 
 
+def _cite(database, handle):
+    """A question on the first topic that cites the snapshot, as the question bank will."""
+    with sqlite3.connect(database._path("os")) as conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute(
+            "INSERT INTO questions (topic_id, kind, stem, created_at) "
+            "SELECT MIN(id), 'open', '?', 't' FROM topics"
+        )
+        conn.execute(
+            "INSERT INTO question_evidence SELECT 1, id, 0 FROM evidence WHERE handle = ?",
+            (handle,),
+        )
+
+
 def _everything(database):
     return [
         _rows(database, t)
@@ -220,7 +234,7 @@ async def test_evidence_never_changes(database, store):
 
     (pending,) = await store.unconfirmed("os")
     assert pending == Unconfirmed("h1", "course", "a.pdf", "s2", 1, "text of h1")
-    await store.confirm("os", [Confirmation(pending.handle, "s2", 2)])
+    await store.confirm("os", [Confirmation(pending.handle, "s2", 2, "n2")])
     assert _rows(database, "evidence") == before
     (topic,) = await store.read("os")
     assert (topic.sources[0].state, topic.sources[0].page) == ("current", 2)
@@ -229,7 +243,7 @@ async def test_evidence_never_changes(database, store):
     _change(database, "a.pdf", sha256="s3")
     (topic,) = await store.read("os")
     assert (topic.sources[0].state, topic.sources[0].page) == ("changed", 1)
-    await store.confirm("os", [Confirmation(pending.handle, "s3", 3)])
+    await store.confirm("os", [Confirmation(pending.handle, "s3", 3, "n3")])
     (topic,) = await store.read("os")
     assert (topic.sources[0].state, topic.sources[0].page) == ("current", 3)
 
@@ -239,6 +253,68 @@ async def test_evidence_never_changes(database, store):
     _change(database, "a.pdf", available=False)
     (topic,) = await store.read("os")
     assert topic.sources[0].state == "removed"
+
+
+async def _present(store):
+    (topic,) = await store.read("os")
+    (source,) = topic.sources
+    return source.handle, source.indexed, source.state
+
+
+def _forget_confirmed_handle(database):
+    with sqlite3.connect(database._path("os")) as conn:
+        conn.execute("UPDATE evidence_confirmations SET handle = NULL")
+
+
+async def test_the_present_handle_follows_the_evidence(database, store):
+    await store.replace("os", [_topic("One", _passage("h1"))], frozenset())
+    assert await _present(store) == ("h1", True, "current")
+
+    for status in ("failed", "skipped"):  # the index does not hold it, though the file is as read
+        _change(database, "a.pdf", status=status)
+        assert await _present(store) == (None, False, "current")
+    _change(database, "a.pdf", status="indexed")
+    assert await _present(store) == ("h1", True, "current")
+
+    _change(database, "a.pdf", sha256="s2")
+    assert await _present(store) == (None, True, "changed")
+    await store.confirm("os", [Confirmation("h1", "s2", 1, "n1")])
+    assert await _present(store) == ("n1", True, "current")
+    _change(database, "a.pdf", status="failed")
+    assert await _present(store) == (None, False, "current")
+    _change(database, "a.pdf", status="indexed")
+    _forget_confirmed_handle(database)  # confirmed before schema 3
+    assert await _present(store) == (None, True, "current")
+
+    _change(database, "a.pdf", sha256="s3")
+    assert await _present(store) == (None, True, "changed")
+    _change(database, "a.pdf", available=False)
+    assert await _present(store) == (None, True, "removed")
+    _change(database, "a.pdf", sha256="s1", available=True)
+    assert await _present(store) == ("h1", True, "current")
+
+
+async def test_a_confirmation_without_a_handle_waits_until_it_gets_one(database, store):
+    await store.replace("os", [_topic("One", _passage("h1"))], frozenset())
+    _change(database, "a.pdf", sha256="s2")
+    await store.confirm("os", [Confirmation("h1", "s2", 1, "n1")])
+    assert await store.unconfirmed("os") == []
+    _forget_confirmed_handle(database)
+    (waiting,) = await store.unconfirmed("os")
+    assert (waiting.handle, waiting.sha256) == ("h1", "s2")
+    await store.confirm("os", [Confirmation("h1", "s2", 1, "n1")])
+    assert await store.unconfirmed("os") == []
+    assert [row[-1] for row in _rows(database, "evidence_confirmations")] == ["n1"]
+
+
+async def test_evidence_a_question_cites_is_kept_when_the_map_drops_it(database, store):
+    await store.replace("os", [_topic("One", _passage("h1"))], frozenset())
+    _cite(database, "h1")
+    (topic,) = await store.read("os")
+    await store.replace(
+        "os", [_topic("One", _passage("h2", "b.pdf"), id=topic.id)], await _ids(store)
+    )
+    assert [row[1] for row in _rows(database, "evidence")] == ["h1", "h2"]
 
 
 async def test_a_confirmation_never_lands_on_the_snapshot_that_took_a_row_id(database, store):
@@ -252,14 +328,14 @@ async def test_a_confirmation_never_lands_on_the_snapshot_that_took_a_row_id(dat
     newer = _passage("h2", "b.pdf")
     await store.replace("os", [_topic("Three", kept, newer)], await _ids(store))
     assert max((row[0], row[1]) for row in _rows(database, "evidence")) == (dropped, "h2")
-    await store.confirm("os", [Confirmation(pending.handle, "s2", 9)])
+    await store.confirm("os", [Confirmation(pending.handle, "s2", 9, "n9")])
     assert _rows(database, "evidence_confirmations") == []
 
 
 async def test_dropping_confirmed_evidence_drops_its_confirmation(database, store):
     await store.replace("os", [_topic("One", _passage("h1"))], frozenset())
     _change(database, "a.pdf", sha256="s2")
-    await store.confirm("os", [Confirmation("h1", "s2", 3)])
+    await store.confirm("os", [Confirmation("h1", "s2", 3, "n1")])
     assert len(_rows(database, "evidence_confirmations")) == 1
     await store.replace("os", [_topic("Two", _passage("h2", "b.pdf"))], await _ids(store))
     assert [row[1] for row in _rows(database, "evidence")] == ["h2"]
@@ -276,7 +352,7 @@ async def test_only_stale_indexed_evidence_is_unconfirmed(database, store):
     _change(database, "failed.pdf", sha256="s2", status="failed")
     _change(database, "confirmed.pdf", sha256="s2")
     _change(database, "stale.pdf", sha256="s2")
-    await store.confirm("os", [Confirmation("confirmed.pdf", "s2", 1)])
+    await store.confirm("os", [Confirmation("confirmed.pdf", "s2", 1, "n1")])
     assert [u.relative_path for u in await store.unconfirmed("os")] == ["stale.pdf"]
     _change(database, "confirmed.pdf", sha256="s3")  # past the confirmed revision
     assert [(u.relative_path, u.sha256) for u in await store.unconfirmed("os")] == [

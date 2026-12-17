@@ -2,6 +2,7 @@
 
 import io
 import shutil
+import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -150,6 +151,42 @@ async def test_evidence_follows_its_file(core, tmp_path, monkeypatch):
     notes.write_bytes(original)
     _, note = await reindexed()
     assert [s["state"] for s in note["sources"]] == ["current"]
+
+
+async def test_an_old_confirmation_gets_its_handle_at_the_next_run(core, tmp_path):
+    app, client = core
+    folder = tmp_path / "corpus"
+    folder.mkdir()
+    pdf = folder / PDF.name
+    shutil.copy(PDF, pdf)
+    await indexed(client, "demo", path=str(folder))
+    found = await client.get("/api/subjects/demo/search", params={"q": "circular wait deadlock"})
+    words = found.json()["hits"][0]["text"].split()
+    topic = TopicDraft(" ".join(words[:3]), " ".join(words[:12]))
+    result = await _submit(app, "demo", topic)
+    assert result.accepted, result.rejections
+
+    _insert_blank_first_page(pdf)
+    assert (await indexed(client, "demo"))["state"] == "succeeded"
+    database = tmp_path / "home/subjects/demo/subject.db"
+
+    def confirmed_handles():
+        with sqlite3.connect(database) as conn:
+            return [row[0] for row in conn.execute("SELECT handle FROM evidence_confirmations")]
+
+    assert all(confirmed_handles())  # confirmed with its handle, as schema 3 does
+    with sqlite3.connect(database) as conn:  # as a file confirmed under schema 2 is left
+        conn.execute("UPDATE evidence_confirmations SET handle = NULL")
+    assert not any(confirmed_handles())
+
+    assert (await indexed(client, "demo"))["state"] == "succeeded"  # no file changed
+    (node,) = (await client.get("/api/subjects/demo/tree")).json()["topics"]
+    expected = []
+    for source in node["sources"]:
+        page = await client.get("/api/page", params={"uri": source["uri"]})
+        (chunk,) = [c for c in page.json()["chunks"] if c["text"] == source["text"]]
+        expected.append(chunk["handle"])
+    assert sorted(confirmed_handles()) == sorted(expected)
 
 
 def test_a_map_refused_at_commit_is_a_conflict():

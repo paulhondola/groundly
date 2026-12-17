@@ -38,10 +38,10 @@ class Revalidator:
                 continue
             confirmations = []
             for s in snapshots:
-                pages = [
-                    c.page for c in response.chunks if (c.sha256, c.text) == (s.sha256, s.text)
-                ]
-                if pages:
-                    page = s.page if s.page in pages else pages[0]
-                    confirmations.append(Confirmation(s.handle, s.sha256, page))
+                found = [c for c in response.chunks if (c.sha256, c.text) == (s.sha256, s.text)]
+                if found:
+                    chosen = next((c for c in found if c.page == s.page), found[0])
+                    confirmations.append(
+                        Confirmation(s.handle, s.sha256, chosen.page, chosen.handle)
+                    )
             await self._store.confirm(subject, confirmations)

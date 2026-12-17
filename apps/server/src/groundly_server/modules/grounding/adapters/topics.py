@@ -10,6 +10,7 @@ from groundly_server.infra.subject_db import (
     evidence_confirmations_table,
     evidence_table,
     materials_table,
+    question_evidence_table,
     topic_evidence_table,
     topics_table,
 )
@@ -100,7 +101,12 @@ class SqlMapStore:
                 _materials.available,
                 _materials.status == "indexed",
                 _materials.sha256 != _evidence.sha256,
-                or_(_confirmed.sha256.is_(None), _confirmed.sha256 != _materials.sha256),
+                # no confirmation, one at another revision, or one made before handles were kept
+                or_(
+                    _confirmed.sha256.is_(None),
+                    _confirmed.sha256 != _materials.sha256,
+                    _confirmed.handle.is_(None),
+                ),
             )
             .order_by(_evidence.id)
         )
@@ -121,15 +127,15 @@ class SqlMapStore:
                 for c in confirmations:
                     # By handle, never row id: a map stored since `unconfirmed` may have dropped
                     # the snapshot and given its row id to another one.
-                    snapshot = select(_evidence.id, literal(c.sha256), literal(c.page)).where(
-                        _evidence.handle == c.handle
-                    )
+                    snapshot = select(
+                        _evidence.id, literal(c.sha256), literal(c.page), literal(c.new_handle)
+                    ).where(_evidence.handle == c.handle)
                     conn.execute(
                         insert(evidence_confirmations_table)
-                        .from_select(["evidence_id", "sha256", "page"], snapshot)
+                        .from_select(["evidence_id", "sha256", "page", "handle"], snapshot)
                         .on_conflict_do_update(
                             index_elements=["evidence_id"],
-                            set_={"sha256": c.sha256, "page": c.page},
+                            set_={"sha256": c.sha256, "page": c.page, "handle": c.new_handle},
                         )
                     )
                 check()
@@ -149,8 +155,11 @@ def _read(conn: Connection) -> list[Topic]:
             _evidence.text,
             _confirmed.sha256.label("confirmed_sha256"),
             _confirmed.page.label("confirmed_page"),
+            _confirmed.handle.label("confirmed_handle"),
+            _evidence.handle,
             _materials.sha256.label("file_sha256"),
             _materials.available,
+            _materials.status,
         )
         .select_from(
             topic_evidence_table.join(evidence_table)
@@ -164,6 +173,9 @@ def _read(conn: Connection) -> list[Topic]:
         file = None if row.file_sha256 is None else FileState(row.file_sha256, row.available)
         state = evidence_state(row.sha256, row.confirmed_sha256, file)
         moved = state == "current" and row.confirmed_sha256 == row.file_sha256
+        indexed = row.status == "indexed"
+        # The index holds a passage only while its file's last indexing succeeded.
+        present = (row.confirmed_handle if moved else row.handle) if indexed else None
         sources.setdefault(row.topic_id, []).append(
             Evidence(
                 row.source,
@@ -172,6 +184,8 @@ def _read(conn: Connection) -> list[Topic]:
                 row.heading_path,
                 row.text,
                 state,
+                present if state == "current" else None,
+                indexed,
             )
         )
     children: dict[int | None, list] = {}
@@ -226,4 +240,9 @@ def _replace(conn: Connection, topics: list[PlannedTopic], expected: frozenset[i
     # Only now that every kept topic has its new parent: dropping a parent cascades to the rows
     # still under it.
     conn.execute(delete(topics_table).where(_topics.id.not_in(kept)))
-    conn.execute(delete(evidence_table).where(_evidence.id.not_in(select(_links.evidence_id))))
+    conn.execute(
+        delete(evidence_table).where(
+            _evidence.id.not_in(select(_links.evidence_id)),
+            _evidence.id.not_in(select(question_evidence_table.c.evidence_id)),
+        )
+    )

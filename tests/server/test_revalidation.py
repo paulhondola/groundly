@@ -16,7 +16,12 @@ def _pending(handle, path="a.pdf", text="circular wait", page=2):
 
 
 def _chunk(text="circular wait", page=2, sha=NOW):
-    return RagChunk(page=page, heading_path=None, text=text, sha256=sha, handle="a1" * 8)
+    return RagChunk(page=page, heading_path=None, text=text, sha256=sha, handle=_handle(page, text))
+
+
+def _handle(page, text="circular wait"):
+    """The handle the text has on that page of the new revision."""
+    return f"{page:02d}{len(text):02d}".ljust(16, "0")
 
 
 class Store:
@@ -53,9 +58,9 @@ async def test_each_changed_file_is_read_once_and_whole():
     store = Store(_pending("h1"), _pending("h2", text="fork"), _pending("h3", "b.pdf"))
     pages = Pages(a=[_chunk(), _chunk("fork", 3)], b=[_chunk(page=1)])
     assert await _revalidate(store, pages) == [
-        Confirmation("h1", NOW, 2),
-        Confirmation("h2", NOW, 3),
-        Confirmation("h3", NOW, 1),
+        Confirmation("h1", NOW, 2, _handle(2)),
+        Confirmation("h2", NOW, 3, _handle(3, "fork")),
+        Confirmation("h3", NOW, 1, _handle(1)),
     ]
     assert pages.requests == [
         RagPageRequest(subject="os", source="course", relative_path=path)
@@ -77,7 +82,8 @@ async def test_only_identical_text_confirms(text):
 @pytest.mark.parametrize("pages, expected", [((1, 2, 3), 2), ((3, 4), 3)])
 async def test_the_original_page_wins_then_the_first_match(pages, expected):
     found = await _revalidate(Store(_pending("h1")), Pages(a=[_chunk(page=p) for p in pages]))
-    assert [c.page for c in found] == [expected]
+    # the handle is the one of the passage on the page it chose
+    assert [(c.page, c.new_handle) for c in found] == [(expected, _handle(expected))]
 
 
 @pytest.mark.parametrize("chunks", [[_chunk(sha="c" * 64)], []])
@@ -89,5 +95,5 @@ async def test_a_file_that_cannot_be_read_is_logged_by_type_and_the_next_is_chec
     store = Store(_pending("h1", "secret.pdf"), _pending("h2", "b.pdf"))
     pages = Pages(secret=RagFailed("could not read course/secret.pdf"), b=[_chunk()])
     with caplog.at_level(logging.WARNING):
-        assert await _revalidate(store, pages) == [Confirmation("h2", NOW, 2)]
+        assert await _revalidate(store, pages) == [Confirmation("h2", NOW, 2, _handle(2))]
     assert "RagFailed" in caplog.text and "secret" not in caplog.text

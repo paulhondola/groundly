@@ -52,6 +52,8 @@ class Evidence:
     heading_path: str | None
     text: str
     state: EvidenceState
+    handle: str | None
+    indexed: bool  # the file's material has the status `indexed`
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,7 @@ class Confirmation:
     handle: str
     sha256: str
     page: int | None
+    new_handle: str
 
 
 def evidence_state(sha256: str, confirmed: str | None, file: FileState | None) -> EvidenceState:

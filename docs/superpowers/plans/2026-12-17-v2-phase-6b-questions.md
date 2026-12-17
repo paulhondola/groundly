@@ -121,20 +121,20 @@ Run with `/deliver`.
 | `question_options` | `question_id` → `questions.id` `CASCADE` and `position` (primary key), `text`, `correct` Boolean |
 | `question_evidence` | `question_id` → `questions.id` `CASCADE` and `evidence_id` → `evidence.id` `RESTRICT` (primary key), `position` |
 
-- [ ] **Step 1: Move, without changing behavior.** Turn the three files into packages: `domain/{__init__,evidence,topics}.py`, `application/{__init__,evidence,topics}.py`, `adapters/{__init__,evidence,topics}.py`. Evidence modules hold what both gates need: passages, file states, snapshots, revalidation and storing evidence. Each `__init__.py` re-exports what is imported from it today, so no import outside the module changes, except the test that patches `adapters.run_unit_of_work`: patch it where it is now used. Run `uv run --locked pytest tests/server tests/architecture -q`. Expected: pass. Commit `refactor(grounding): split the module by gate`.
-- [ ] **Step 2: Write the failing schema tests** in `test_subject_db.py`:
+- [x] **Step 1: Move, without changing behavior.** Turn the three files into packages: `domain/{__init__,evidence,topics}.py`, `application/{__init__,evidence,topics}.py`, `adapters/{__init__,evidence,topics}.py`. Evidence modules hold what both gates need: passages, file states, snapshots, revalidation and storing evidence. Each `__init__.py` re-exports what is imported from it today, so no import outside the module changes, except the test that patches `adapters.run_unit_of_work`: patch it where it is now used. Run `uv run --locked pytest tests/server tests/architecture -q`. Expected: pass. Commit `refactor(grounding): split the module by gate`.
+- [x] **Step 2: Write the failing schema tests** in `test_subject_db.py`:
   - Schema 1 and schema 2 files open as version 3 with every row intact. Write schema 2 as SQL text like `SCHEMA_1`, with one row in each of its tables. The confirmation's `handle` is null.
   - A failed upgrade from schema 2 leaves version 2, its rows and its columns unchanged. Two databases can open a schema 2 file at once.
   - A topic with a question can't be deleted, also when its parent is deleted: `IntegrityError`. A snapshot a question cites can't be deleted. Deleting a question deletes its options and links. A deleted question's id isn't given again.
-- [ ] **Step 3: Write the failing handle tests:**
+- [x] **Step 3: Write the failing handle tests:**
   - In `test_map_store.py`, `test_the_present_handle_follows_the_evidence`: a current source at the snapshot's revision has the snapshot's handle; after `confirm`, the confirmation's `new_handle`; with a confirmation whose `handle` is null, `None`; when changed or removed, `None`; while the file's status is `failed` or `skipped`, `None` with `indexed` false, although the state stays `current`; and when the file returns to the snapshot's revision, the snapshot's again.
   - `unconfirmed` also returns a snapshot confirmed at the present revision whose confirmation has no handle, and no longer returns it after `confirm`.
   - In `test_revalidation.py`, the confirmation carries the handle of the passage it chose, also when the same text is on several pages.
-- [ ] **Step 4: Run** them. Expected: failures.
-- [ ] **Step 5: Implement.** In `SubjectDatabase.engine`, `create_all` adds the missing tables. Only a version 2 file then needs `ALTER TABLE evidence_confirmations ADD COLUMN handle TEXT`, in the same transaction; from version 1 the table is new. In `unconfirmed`, a row waits when its file's revision is not the snapshot's and it has no confirmation, one at another revision, or one without a handle. `Revalidator` picks the passage as today, on the original page or else the first, and stores that passage's handle.
-- [ ] **Step 6: Prove the repair through a real run.** In `tests/integration/test_topic_map.py` add `test_an_old_confirmation_gets_its_handle_at_the_next_run`: map a PDF passage, insert a blank first page and index again, set `handle` to NULL in `evidence_confirmations` with `sqlite3`, and index again without changing a file. The column then holds the handle that `GET /api/page` gives for that passage.
-- [ ] **Step 7: Run** `uv run --locked pytest tests/server tests/integration/test_topic_map.py tests/architecture -q`. Expected: pass.
-- [ ] **Step 8: Commit** `feat(grounding): add the question bank's schema and present handles`.
+- [x] **Step 4: Run** them. Expected: failures.
+- [x] **Step 5: Implement.** In `SubjectDatabase.engine`, `create_all` adds the missing tables. Only a version 2 file then needs `ALTER TABLE evidence_confirmations ADD COLUMN handle TEXT`, in the same transaction; from version 1 the table is new. In `unconfirmed`, a row waits when its file's revision is not the snapshot's and it has no confirmation, one at another revision, or one without a handle. `Revalidator` picks the passage as today, on the original page or else the first, and stores that passage's handle.
+- [x] **Step 6: Prove the repair through a real run.** In `tests/integration/test_topic_map.py` add `test_an_old_confirmation_gets_its_handle_at_the_next_run`: map a PDF passage, insert a blank first page and index again, set `handle` to NULL in `evidence_confirmations` with `sqlite3`, and index again without changing a file. The column then holds the handle that `GET /api/page` gives for that passage.
+- [x] **Step 7: Run** `uv run --locked pytest tests/server tests/integration/test_topic_map.py tests/architecture -q`. Expected: pass.
+- [x] **Step 8: Commit** `feat(grounding): add the question bank's schema and present handles`.
 
 ### Task 5: The question gate's rules
 
