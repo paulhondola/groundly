@@ -15,7 +15,18 @@ The tests use disposable local repositories to verify Git worktree isolation, ow
 
 ## Host rehearsal
 
-Run the following scenario once with Codex and once with the Claude Code surface used for delivery. Seed a disposable clone and its local bare `origin/main` with the implementation commit. Give the fixture its own `GROUNDLY_WORKSPACE_HOME`, separate from existing phases. For host-level tests, put a disposable `gh` shim first on the host's PATH and verify it before starting delivery. Model it on `fakeGh` in [the delivery tests](test/deliver.test.ts). Have it log calls, separate PR state by branch and CI by accepted SHA, refuse unknown calls, and let the operator flip A's CI from pending to success. Do not change the live repository or use its remote for this fixture.
+Run the following scenario once with Codex and once with the Claude Code surface used for delivery. Seed a disposable clone and its local bare `origin/main` with the implementation commit. From the clean implementation worktree, use:
+
+```sh
+fixture=$(mktemp -d /tmp/groundly-host-rehearsal.XXXXXX)
+git clone --bare --no-local "$PWD" "$fixture/origin.git"
+git --git-dir="$fixture/origin.git" branch -f main HEAD
+git clone -b main "$fixture/origin.git" "$fixture/driver"
+export GROUNDLY_WORKSPACE_HOME="$fixture/workspaces"
+cd "$fixture/driver"
+```
+
+For host-level tests, put a disposable `gh` shim first on the host's PATH and verify it before starting delivery. Model it on `fakeGh` in [the delivery tests](test/deliver.test.ts). Have it log calls, separate PR state by branch and CI by accepted SHA, refuse unknown calls, and let the operator flip A's CI from pending to success. Do not change the live repository or use its remote for this fixture.
 
 1. In Codex open two sessions rooted in the fixture. Use `$phase`, `$deliver`, and `$retro`. In Claude Code launch two sessions from the respective checkout paths and use `/phase`, `/deliver`, and `/retro`. In each host, test opening or attaching the generated workspace and test opening a fresh session directly at the printed path.
 2. Start A with a two-task plan whose tasks change disposable fixture files. Let its implementers finish and stop at controlled pending CI. Record the agent's Git top-level path and current branch from inside the implementer. Capture A's head, Git status, status JSON, and the names of its delivery metadata files from the absolute Git directory.

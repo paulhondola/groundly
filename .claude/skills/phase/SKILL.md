@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 Plan this with Paul: $ARGUMENTS
 
-If the argument is empty, inspect the roadmap and confirm the next phase ID before opening a workspace. For an unnumbered idea, choose a stable lowercase slug. When resuming inside a registered phase workspace, reuse its ID.
+If the argument is empty, inspect the roadmap and confirm the next phase ID before opening a workspace. For an unnumbered idea, choose a stable lowercase slug. Check `node factory/src/cli.ts workspace current` first. When resuming inside a registered phase workspace, reuse its ID.
 
 Run `node factory/src/cli.ts workspace <phase-id>` from the trusted repository. It creates or reopens the phase worktree and prints its absolute root and branch. Use that root for every command and agent from this point. In Codex, attach the Git-created worktree to the chat when the tool is available. If this host cannot launch a session or scope an agent to that checkout, give Paul the exact path and `/phase <id>` (Claude Code) or `$phase <id>` (Codex) to resume from it. Verify the Git root and branch before writes. An existing phase in a legacy checkout stays there unless explicitly moved with its work preserved.
 

@@ -1,3 +1,5 @@
+import { ensureWorkspace } from "../src/workspace.ts";
+import { git as gitIn } from "../src/git.ts";
 import { acquireClaim, withClaim } from "../src/claim.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -551,6 +553,34 @@ test("CI cannot record a result after the workspace writer is replaced", async (
   }), /session replacement/);
   assert.equal(recorded(root).ci, null);
   assert.deepEqual(recorded(root).notes, ["recorded while CI waited"]);
+});
+
+test("another phase can commit a plan while a delivery waits for CI", async (t) => {
+  const { root, gh, base, head } = published(t);
+  const a = acquireClaim(root, "deliver", "a");
+  const original = recorded(root);
+  gh.reply("run list", ciRow("in_progress"));
+  const result = await ci(root, {
+    write: (operation) => withClaim(root, a.token, operation),
+    wait: async () => {
+      const other = ensureWorkspace(root, "parallel", join(base, "workspaces"));
+      const b = acquireClaim(other.root, "phase", "b");
+      const plan = join(other.root, PLAN_PATH);
+      withClaim(other.root, b.token, () => {
+        mkdirSync(dirname(plan), { recursive: true });
+        writeFileSync(plan, PLAN);
+        gitIn(other.root, "add", PLAN_PATH);
+        gitIn(other.root, "commit", "-m", "Plan the parallel phase");
+      });
+      assert.notEqual(gitIn(other.root, "rev-parse", "HEAD"), head());
+      assert.equal(load(other.root), null);
+      assert.deepEqual(recorded(root), original);
+      assert.equal(gitIn(root, "status", "--porcelain"), "");
+      gh.reply("run list", ciRow("completed", "success"));
+    },
+  });
+  assert.equal(result.result, "passed");
+  assert.equal(recorded(root).head, original.head);
 });
 
 test("a missing bound PR does not trigger publication of another PR", async (t) => {

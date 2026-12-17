@@ -7,7 +7,7 @@ import { git } from "./git.ts";
 import { ci, ready, review } from "./github.ts";
 import { archiveRetrospective, removePhaseWorkspace, resolveRetrospective } from "./retrospective.ts";
 import { draftPlan, fix, note, recordSession, remember, round, start, status, task, validateWorkspacePlan, type RoundKind } from "./run.ts";
-import { ensureWorkspace, renameWorkspace } from "./workspace.ts";
+import { ensureWorkspace, phaseWorkspace, renameWorkspace } from "./workspace.ts";
 
 async function main(args: string[]): Promise<unknown> {
   const root = git(process.cwd(), "rev-parse", "--show-toplevel");
@@ -20,6 +20,7 @@ async function main(args: string[]): Promise<unknown> {
     throw new Error("Usage: retro resolve [plan-or-pr] | retro archive <report-path>");
   }
   if (name === "workspace") {
+    if (value === "current" && args.length === 2) return phaseWorkspace(root);
     if (value === "remove" && flag && args.length === 3) {
       removePhaseWorkspace(root, flag);
       return { removed: flag };
@@ -28,7 +29,7 @@ async function main(args: string[]): Promise<unknown> {
     if (value && (args.length === 2 || (args.length === 4 && flag === "--home" && home))) {
       return ensureWorkspace(root, value, home ?? process.env.GROUNDLY_WORKSPACE_HOME ?? join(homedir(), ".codex", "worktrees"));
     }
-    throw new Error("Usage: workspace <phase> [--home <absolute-path>] | workspace rename <phase>");
+    throw new Error("Usage: workspace <phase> [--home <absolute-path>] | workspace current | workspace rename <phase> | workspace remove <phase>");
   }
   if (name === "claim") {
     if (value === "release" && args.length === 2) {
@@ -81,7 +82,7 @@ async function main(args: string[]): Promise<unknown> {
       } else if (value && args.length === 2 && name === "review") {
         result = review(root, JSON.parse(readFileSync(value, "utf8")));
       } else {
-        throw new Error("Usage: plan | workspace | claim | start | status | task | fix | note | round | ci | review | ready");
+        throw new Error("Usage: plan | workspace | claim | retro | locate | start | status | task | fix | note | round | ci | review | ready");
       }
       remember(root, args, {});
       return result;
