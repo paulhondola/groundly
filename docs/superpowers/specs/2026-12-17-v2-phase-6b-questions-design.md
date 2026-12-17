@@ -53,6 +53,7 @@ A handle includes its file's revision, so editing a file gives every passage in 
 | --- | --- |
 | `current`, file at the snapshot's revision | The snapshot's |
 | `current`, confirmed in a later revision | The confirmation's. Null if it was confirmed before this version, until the next `groundly index` |
+| `current`, but the file's last indexing failed or was skipped, so the index doesn't hold it | Null |
 | `changed`, `removed` | Null |
 
 ## The question gate
@@ -69,7 +70,7 @@ The `grounding` module owns it. Its limits and search settings are constants of 
 
 A `single` or `multiple` question may carry `code`, a block to ask about. `reference_answer` on those kinds is refused as `invalid_text`, and so is `code` or options on an `open` one.
 
-Limits in characters: stem 500, code 2,000, option 300, reference answer 1,000. Text is stripped before it is checked and stored; code loses only blank lines at its start and end, because its indentation matters. Two stems or two options are the same when they match ignoring case and surrounding space.
+Limits in characters: stem 500, code 2,000, option 300, reference answer 1,000. Text is stripped before it is checked and stored; code loses only blank lines at its start and end, because its indentation matters. An empty optional text counts as not given. Two stems or two options are the same when they match ignoring case and surrounding space.
 
 **The call.** These faults reject the whole call before anything else, with `index` null:
 
@@ -92,14 +93,14 @@ Limits in characters: stem 500, code 2,000, option 300, reference answer 1,000. 
 | `wrong_citation_count` | No handle, or more than 5 different ones. Repeated handles count once. |
 | `duplicate_question` | The topic already has this stem, or an accepted question earlier in the call does. |
 | `bank_full` | The topic holds 200 questions, counting those accepted earlier in the call. |
-| `index_incomplete` | A handle isn't in the index, and [the index is incomplete](#an-incomplete-index). Finish indexing. |
-| `unknown_passage` | A handle isn't in the index: mistyped, or its file was indexed again since. Search again. |
+| `index_incomplete` | A handle isn't in the index, and [the index is incomplete](#an-incomplete-index). Connect any unplugged source and finish indexing. |
+| `unknown_passage` | A handle isn't in the index: mistyped, or its file was indexed again since. Search for its text. |
 | `sources_outdated` | A cited passage's file changed or was deleted since it was indexed, or Core doesn't know it. Run `groundly index`. |
 | `not_answerable_from_sources` | The search returned none of the cited passages. |
 
 The rows down to `bank_full` are the structural checks. They need no model and no RAG call, so a call in which every question fails them never starts RAG. Of two questions in one call with the same stem, the second is a duplicate only if the first is accepted.
 
-**The search** uses the stem, the code, and the correct options or the reference answer, joined by newlines. RAG fuses all channels without reranking and returns 20 passages. One cited passage must be among them. All questions of a call are searched in one batch. A file on an unplugged source is accepted, as in 6a. A subject whose index is missing or from an older version fails the tool with today's message, which says to index it.
+**The search** uses the stem, the code, and the correct options or the reference answer, joined by newlines. RAG fuses all channels without reranking and returns 20 passages. One cited passage must be among them. All questions of a call are searched in one batch. A file on an unplugged source is accepted, as in 6a. A subject whose index is missing or from an older version fails the tool, once a check needs the index, with today's message, which says to index it.
 
 Every cited passage must exist and be current, and all of them are stored as evidence, although only one had to be found again. The gate shows that a question is well formed and about the passages it cites. It never shows that the answer key is right, and no text may say so.
 
@@ -112,7 +113,7 @@ Every cited passage must exist and be current, and all of them are stored as evi
 
 The rest are stored in one transaction. Cancelling before the commit stores nothing.
 
-The reply lists `accepted` (`index` in the call, new `id`) and `rejected` (`index`, `reason`, `detail` in plain words), each in call order. Rejections are a normal result, not a tool error. A call whose arguments have the wrong types, such as text for a list, is a tool error and stores nothing.
+The reply lists `accepted` (`index` in the call, new `id`) and `rejected` (`index`, `reason`, `detail` in plain words), each in call order. Rejections are a normal result, not a tool error. A call whose arguments have the wrong types, such as text for a list, or an option without `correct`, is a tool error and stores nothing.
 
 ## Questions and their evidence
 
@@ -133,7 +134,7 @@ If RAG ever returns a stored handle with another source, path, revision, page or
 
 ## An incomplete index
 
-The index is incomplete when Core records a file as available and indexed, and the index doesn't hold that file at that revision. It happens while an index is rebuilt and after a rebuild was interrupted. Files that failed or were skipped don't count, because another run wouldn't add them. Core asks RAG which files it holds, and only when a question or topic is about to be rejected for `unknown_passage` or `below_relevance_cutoff`. The next `groundly index` completes it.
+The index is incomplete when Core records a file as available and indexed, and the index doesn't hold that file at that revision. It happens while an index is rebuilt and after a rebuild was interrupted. Files that failed or were skipped don't count, because another run wouldn't add them. Core asks RAG which files it holds, and only when a question or topic is about to be rejected for `unknown_passage` or `below_relevance_cutoff`. The next `groundly index` completes it, once every source is connected: a rebuild can't read files on an unplugged one, so the message says to connect it first.
 
 ## Storage
 
@@ -165,15 +166,15 @@ A topic that has questions can't be deleted: the foreign key refuses it, behind 
 
 **Counts.** Each topic in `outline` and in the tree API has `question_count` and `changed_question_count`. A topic with subtopics has the sum of theirs.
 
-**A uri is given only while it resolves to the stored text.** A stored passage's `uri` is null unless its state is `current`, in `topic` and in the tree API. On the page, only a current PDF on a connected source is a link. This settles 6a's state table, which promised a link for every current passage.
+**A uri is given only while it resolves to the stored text.** A stored passage's `uri` is null unless its state is `current` and its file's last indexing succeeded, in `topic` and in the tree API. While an index is incomplete a uri may not open yet. On the page, only a current PDF on a connected source is a link. This settles 6a's state table, which promised a link for every current passage.
 
-**Headings.** `outline(subject, path)` adds `not_indexed`: files at or under `path` that Core found at the last scan but the index doesn't hold, because indexing failed, was skipped or hasn't finished. The whole reply stays under 40,000 characters: up to 30,000 for `headings`, with at least one file always whole, even if that file alone is larger, and up to 10,000 for `omitted` and `not_indexed` together, `omitted` first. `truncated` is true when some of those paths didn't fit; the tool then says to ask for one folder at a time.
+**Headings.** `outline(subject, path)` adds `not_indexed`: files at or under `path` that Core found at the last scan but the index doesn't hold, because indexing failed, was skipped or hasn't finished. Core records a new file once it has been processed, so new files that an interrupted run never reached aren't listed, and the tool says so. The whole reply stays under 40,000 characters: up to 30,000 for `headings`, with at least one file always whole, even if that file alone is larger, and up to 10,000 for `omitted` and `not_indexed` together, `omitted` first. `truncated` is true when some of those paths didn't fit; the tool then says to ask for one folder at a time.
 
 **HTTP.** The tree API gains the counts. No route submits, reads or removes questions.
 
-**Core to RAG.** `POST /passages` takes up to 250 handles of one subject and returns the passages it holds, with their files and revisions. Core refuses a reply with a handle it didn't ask for, the same handle twice, or two revisions of one file. The gate's search uses the existing batch route. A malformed handle is an `unknown_passage` and never reaches RAG.
+**Core to RAG.** `POST /passages` takes up to 250 handles of one subject and returns the passages it holds, with their files and revisions. Core refuses a reply with a handle it didn't ask for, the same handle twice, or two revisions of one file. The gate's search uses the existing batch route. A question with a malformed handle is an `unknown_passage`, whatever the state of the index, and that handle never reaches RAG.
 
-Traces carry counts, durations and outcomes, never a stem, option, answer, code, title or path.
+Traces carry at most counts, durations and outcomes, never a stem, option, answer, code, title or path.
 
 Stems, options, answers and code are course data for every agent that reads them, and the tool descriptions say so.
 
@@ -223,12 +224,13 @@ The browser is a separate download (`uv run playwright install --only-shell chro
 9. **Incomplete index.** With an indexed file missing from the index, an unknown handle and an unmatched topic are `index_incomplete`. With only a failed file missing they are not.
 10. **Headings.** A failed file is listed in `not_indexed`. A folder whose headings and paths both overflow gives a reply under 40,000 characters with `truncated` set.
 11. **Interfaces.** The three tools behave the same through `/mcp` and the stdio relay, and name the missing server when none runs. The tool surface test, OpenAPI and generated types match. `topic` never returns an option, code or answer, and no HTTP route does. No question text reaches a trace.
-12. **Page, in the browser tests.** The files drawer with no map, with a map, when the map fails, and its remembered choice. A current PDF is linked; an unplugged, changed or removed one isn't, and each shows only its own message. Groundly stopped shows one message. Counts at zero, one, several and with changed sources. Markup in a title, summary or passage shows as text. At 375 px the panel opens, closes on Escape and returns focus.
+12. **Page, in the browser tests.** The files drawer with no map, with a map, when the map fails, and its remembered choice. A current PDF is linked; an unplugged, changed or removed one isn't, and each shows only its own message. A changed passage on an unplugged source shows both. Groundly stopped shows one message. Counts at zero, one, several and with changed sources. Markup in a title, summary or passage shows as text. At 375 px the panel opens, closes on Escape and returns focus.
 13. **Skills.** The install, status, replace, decline, planted-link and uninstall tests cover both skills. `groundly-grade` is untouched.
 14. **Parity.** The rows for `topic`, `submit_questions` and `remove_questions`, and the skill and tree rows, name their v2 tests.
 
 ## Risks accepted
 
+- In a subject with 20 passages or fewer the search returns all of them, so it rejects no question. The other checks still apply. Real courses hold hundreds or thousands.
 - About 3 in 100 wrong citations pass, as in v1. The student sees a question's passages only from Phase 7.
 - The gate doesn't check that a question belongs to the topic it was submitted to.
 - Duplicates are found by exact text, within one topic.
