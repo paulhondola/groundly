@@ -189,6 +189,12 @@ Each phase leaves a running system. Check each increment end to end against v1 w
 | --- | --- | --- |
 | [5a](2026-12-14-v2-phase-5a-pipeline-design.md) | Reuse verified extraction across chunkers | Stage verified input bytes. Cache structured pages per subject. Inspect and clear the cache with `groundly cache`. Structural chunking passed its quality and cost gate and is the default. Fixed-size windows run through tests and benchmarks. |
 
+### Merged from Phase 6
+
+| Phase | Feature | Delivered behavior |
+| --- | --- | --- |
+| [6a](2026-12-17-v2-phase-6a-topic-map-design.md) | Map a course into topics with evidence | Added `submit_tree` behind the topic gate, the map and page headings in `outline`, the topic tree API, evidence snapshots with revalidation, the map on the subject page with a file drawer, the mapping skill and `groundly skill install/uninstall`. |
+
 ### Order of the remaining phases
 
 **6a, 6b, 7, 8, 5b, 5c, 5d, 5e, 9, 10.** Phase numbers are names, not positions. The thesis experiments (5b–5e) start on **1 March 2027 at the latest**, even if Phase 8 is unfinished.
@@ -199,7 +205,6 @@ Each phase leaves a running system. Check each increment end to end against v1 w
 
 | Phase | Feature | Planned behavior |
 | --- | --- | --- |
-| [6a](2026-12-17-v2-phase-6a-topic-map-design.md) | Map a course into topics with evidence | Add `submit_tree` behind the topic gate, the map and page headings in `outline`, the topic tree API, evidence snapshots with revalidation, the map on the subject page with a file drawer, the mapping skill and `groundly skill install/uninstall`. |
 | 6b | Admit evidence-backed questions | Add passage handles to public results, `topic`, `submit_questions` and `remove_questions` behind the question gate, question counts on the map and the question-writing skill. |
 | 7 | Take tests, review attempts and track mastery | Serve the question bank, tests, answer checks and attempt history on the page. Add grading through `review_answers` and mastery reporting through `progress`. |
 | 8 | Queue and monitor sandboxed agent runs | Select an agent, inspect provider quota, start, stop and dequeue runs. Launch through ACP and the Sandbox service with scoped tokens and stream job events over `/api/events`. |

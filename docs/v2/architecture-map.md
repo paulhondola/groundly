@@ -2,7 +2,7 @@
 
 The architecture as decided, one diagram per concern, each part marked with the phase that builds it. After a phase merges, update the marks here; the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) stays the source of truth for decisions and their reasons.
 
-**Legend.** Green marks features built through Phase 5a. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
+**Legend.** Green marks features built through Phase 6a. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
 
 **Principle.** Core holds the business state and rules and routes every operation through Mediary. Everything that computes, loads a model or runs an untrusted process is an isolated service: a child process of Core on loopback with its own token, started on demand, reached only from a handler Mediary dispatched.
 
@@ -63,7 +63,7 @@ flowchart TB
     classDef built fill:#dcfce7,stroke:#16a34a
     classDef planned fill:#f3f4f6,stroke:#9ca3af,stroke-dasharray:4 3
 
-    MED[Mediary]:::built --> SUB & RET & IDX & JOB & SYS
+    MED[Mediary]:::built --> SUB & RET & IDX & JOB & SYS & GRD
     MED --> LATER
 
     subgraph Modules["modules: reached only through their package API"]
@@ -72,7 +72,8 @@ flowchart TB
         IDX[indexing]:::built
         JOB[jobs]:::built
         SYS[system]:::built
-        LATER[grounding · assessments · runs · sharing]:::planned
+        GRD[grounding]:::built
+        LATER[assessments · runs · sharing]:::planned
     end
 
     RET --> MC[MaterialCatalog]:::built
@@ -90,7 +91,8 @@ flowchart TB
 | subjects, retrieval, indexing, jobs | 1–2 |
 | Narrow consumer-owned ports (`MaterialCatalog`, `SourceCatalog`, `SubjectGate`), one import-linter contract per module, worker error types moved to infra | 3, with `get_page` (increment 1), whose new catalog reads need them |
 | `system` (status, model operations, idle stop) | 4 |
-| grounding 6a (evidence, topic map), 6b (questions) · assessments 7 · runs 8 · sharing 9 | as listed |
+| `grounding` (evidence, topic gate and map) | 6a |
+| grounding questions 6b · assessments 7 · runs 8 · sharing 9 | as listed |
 
 A module reaches another only through its `__init__` (messages, results, errors, domain values). What it needs from another module it declares as its own port; the provider implements it structurally and the composition root wires it.
 
@@ -365,11 +367,11 @@ flowchart LR
     HIT --> FLAG[stale · available]:::built
     FLAG --> URI[groundly:// URI]:::built
     URI --> PAGE[get_page]:::built
-    FLAG --> TG[Topic gate]:::planned
-    FLAG --> PH[Passage handle]:::planned
+    FLAG --> TG[Topic gate]:::built
+    FLAG --> PH[Passage handle]:::built
     PH --> GATE[Question gate]:::planned
-    TG & GATE --> EV[(Evidence snapshot)]:::planned
-    EV -. file changes .-> HIST[Historical]:::planned
+    TG & GATE --> EV[(Evidence snapshot)]:::built
+    EV -. file changes .-> HIST[Historical]:::built
     HIST -. same text found .-> EV
 ```
 
