@@ -91,6 +91,7 @@ def test_a_no_keeps_the_different_copy(target):
     assert result.exit_code == 0, result.output
     assert target.read_text() == "edited"
     assert f"skipped {target}" in result.output
+    assert "nothing was installed" in result.output and "map my course" not in result.output
 
 
 def test_uninstall_removes_the_skill_and_its_empty_folder(target):

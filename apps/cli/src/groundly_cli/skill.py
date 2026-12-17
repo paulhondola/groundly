@@ -115,12 +115,14 @@ def install(
     _refuse_symlinks()
     skipped: list[Path] = []
     declined: set[Path] = set()
+    current = False
     for skills_dir in _active_dirs():
         for name in NAMES:
             target, packaged = skills_dir / name / "SKILL.md", _packaged(name)
             if target.exists():
                 if target.read_bytes() == packaged:
                     typer.echo(f"{name}: already installed  ({target})")
+                    current = True
                     continue
                 if target.resolve() in declined:
                     continue
@@ -131,9 +133,13 @@ def install(
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(packaged)
             typer.echo(f"installed {target}")
+            current = True
 
     for target in skipped:
         typer.echo(f"skipped {target}")
+    if not current:
+        typer.echo("nothing was installed")
+        return
     typer.echo(f"Connect Claude Code to Groundly: {CONNECT_COMMAND}")
     typer.echo(f"Connect Codex to Groundly: {CODEX_CONNECT_COMMAND}")
     typer.echo(f"Then, for Codex, {CODEX_TIMEOUT_HINT}")
