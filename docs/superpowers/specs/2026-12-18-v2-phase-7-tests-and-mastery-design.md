@@ -78,7 +78,7 @@ A test covers one **scope**: a topic without subtopics, a big topic with all its
 
 A question is **usable** when at least one of its passages is current. Source-changed questions are never drawn. Their recorded answers keep counting.
 
-**The order.** Questions are taken one per topic in turn, until the test is full. Topics take turns in this order: never practised first, then least recently practised, with ties in map order. Within a topic: never answered first, then those whose last answer was wrong, then the rest from least to most recently answered. Ties go by question id.
+**The order.** Questions are taken one per topic in turn, until the test is full. Topics take turns in this order: never practised first, then least recently practised, with ties in map order. Within a topic: never answered first, then those whose last answer was wrong, then the rest, both from least to most recently answered. Ties go by question id.
 
 An answer awaiting review counts as answered here, not as wrong.
 
@@ -172,7 +172,7 @@ Titles, stems, reference answers, passages and the student's text are data for t
 
 **A result** has the time, scope, score, number awaiting review, number drawn, and the current mastery of each topic it touched that is still on the map. Each answer has its ids, kind and state (`correct`, `wrong`, `awaiting`, `unreviewable`), the student's response, the comment, and, while the question exists, its stem, code, options with the correct ones, reference answer and passages. The score is correct out of graded answers, and provisional while any answer awaits review.
 
-An unknown topic, question or attempt is `404`, a replaced bank or a test with no question left is `409`, and a malformed request is `422`. A number too large for SQLite is malformed, never a server error. Each names its cause in words for a student, not for an agent.
+An unknown topic, question or attempt is `404`, a replaced bank or a test with no question left is `409`, and a malformed request is `422`. A number too large for SQLite is malformed, never a server error. Each names its cause in words for a student, not for an agent. The one exception is a value of the wrong JSON type, which keeps the framework's own text: only a hand-made request causes it, because the page checks its own links and explains them in plain words.
 
 ### Who sees a key
 
@@ -202,7 +202,7 @@ The existing design system applies, in light and dark. No state is shown by colo
 - **The panel** adds "Not started", and "12 questions, 2 from changed sources, left out of tests". With usable questions it offers the length and **Start test**. A length is offered only if the next shorter one doesn't already cover the scope, and 10 is chosen first when offered. With no usable question it gives the sentence to say to the agent: `write questions on <topic>`.
 - **The header** offers **Test the whole course** when the course has a usable question.
 - **Past tests** are listed under the map, newest first: date, scope, score and "provisional" where it applies. Each links to its result. A scope that is gone reads "Removed topic".
-- If the progress can't be read, the map still works and one message names the cause.
+- If the progress can't be read, the map still works and one message names the cause. The panel then says nothing about mastery.
 
 Repairs that touch the same components:
 
@@ -216,9 +216,10 @@ Repairs that touch the same components:
 
 - One question per screen, with its place ("Question 3 of 10"), and a control per question that shows whether it is answered, or checked and right or wrong. **Back** and **Next** move, and the last screen has **Submit**.
 - Left and right arrows move, and digits choose an option, except while typing.
-- Submit asks first when questions are unanswered, with their number, because they count as wrong.
+- Submit asks first when questions are unanswered, with their number, because they count as wrong. A written answer of only spaces is unanswered here too.
 - The test, its answers, checks and token are kept in the tab's session storage. A reload continues it. Closing the tab ends it and records nothing. Leaving for the map and starting the same scope and length again continues it, and another length draws a new test.
-- After Submit the stored test is cleared and the result opens. If Submit fails, every answer stays and the cause is shown. After a replaced bank or a test with no question left, the stored test is cleared and a new one is offered.
+- After Submit the stored test is cleared and the result opens. If Submit fails, every answer stays and the cause is shown. After a replaced bank or a test with no question left, the stored test is cleared and **Start a new test** is offered. After a replaced bank it leads to the map, because the old topic id may belong to another topic now. With no question left it draws the same scope again.
+- A scope with no usable question says that there is nothing to test yet, gives the sentence to say to the agent, `write questions on <topic>`, and links to the map. For the whole course `<topic>` stays as written, for the student to fill in.
 
 ### The result
 
@@ -307,6 +308,7 @@ The map and the result load again when the window gets focus, so a student retur
 
 ## Risks accepted
 
+- An agent still grading while its subject is removed and added again can record reviews on new answers that got the same ids, and reviews are final. It needs a new map, new questions and a new test within one grading session.
 - The page alone locks a checked answer. A hand-made request could check and then submit another choice. The only person it misleads is the student.
 - Any program on the student's computer can forge an `Origin`. The check stops other websites, not local software.
 - Two agents grading one test at once: the second gets `already_reviewed`. Nothing is recorded twice.
