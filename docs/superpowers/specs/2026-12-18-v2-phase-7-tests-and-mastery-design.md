@@ -215,7 +215,7 @@ Repairs that touch the same components:
 `/s/<subject>/test?topic=<id>&n=<length>`, without `topic` for the whole course.
 
 - One question per screen, with its place ("Question 3 of 10"), and a control per question that shows whether it is answered, or checked and right or wrong. **Back** and **Next** move, and the last screen has **Submit**.
-- Left and right arrows move, and digits choose an option, except while typing.
+- Left and right arrows move, and digits choose an option, except while typing. In a focused code block the arrows scroll it.
 - Submit asks first when questions are unanswered, with their number, because they count as wrong. A written answer of only spaces is unanswered here too.
 - The test, its answers, checks and token are kept in the tab's session storage. A reload continues it. Closing the tab ends it and records nothing. Leaving for the map and starting the same scope and length again continues it, and another length draws a new test.
 - After Submit the stored test is cleared and the result opens. If Submit fails, every answer stays and the cause is shown. After a replaced bank or a test with no question left, the stored test is cleared and **Start a new test** is offered. After a replaced bank it leads to the map, because the old topic id may belong to another topic now. With no question left it draws the same scope again.
