@@ -392,6 +392,7 @@ test("notes are kept in order", (t) => {
   note(root, "second");
   assert.deepEqual(recorded(root).notes, ["first", "second"]);
   assert.throws(() => note(root, "  "), /empty/i);
+  assert.throws(() => note(root, "--help"), /starts with --/);
 });
 
 test("the history of a run outlives the next one", (t) => {

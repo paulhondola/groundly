@@ -199,7 +199,8 @@ export function validateWorkspacePlan(root: string, path: string): void {
   readCommittedPlan(root, path);
 }
 
-export function registerPhasePlan(root: string, path: string): void {
+// `checked` is the commit the last plan-checker read. A plan, spec or rule edited since then is unchecked.
+export function registerPhasePlan(root: string, path: string, checked: string): void {
   checkPlanPath(path);
   const workspace = phaseWorkspace(root);
   requireCondition(workspace, "Open a registered phase workspace");
@@ -210,6 +211,9 @@ export function registerPhasePlan(root: string, path: string): void {
   const base = git(root, "merge-base", "origin/main", "HEAD");
   requireCondition(current?.plan === path || Boolean(git(root, "diff", "--diff-filter=AM", "--name-only", base, "HEAD", "--", path)),
     "The plan must be added or edited on this phase branch");
+  const [edited] = git(root, "diff", "--name-only", "--no-renames", "-z", checked, "HEAD", "--",
+    path, "docs/superpowers/specs", ".claude/rules").split("\0").filter(Boolean);
+  requireCondition(!edited, `${edited} changed after the plan check at ${checked}. Run a plan-checker on the current commit first.`);
   bindWorkspacePlan(root, path);
 }
 
@@ -326,6 +330,7 @@ export function fix(root: string): Run {
 
 export function note(root: string, text: string): Run {
   requireCondition(text.trim(), "The note is empty");
+  requireCondition(!text.trim().startsWith("--"), `A note can't be an option: ${text.trim()} starts with --`);
   const run = loadActive(root);
   return save(root, { ...run, notes: [...run.notes, text.trim()] });
 }

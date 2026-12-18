@@ -28,6 +28,9 @@ def test_delivery_agents_cannot_delegate():
 def test_deliver_is_started_by_a_person_and_handles_every_step():
     _, meta, body = (ROOT / ".claude/skills/deliver/SKILL.md").read_text().split("---", 2)
     assert "disable-model-invocation: true" in meta.splitlines()
+    # The frontmatter covers only the turn that typed the command, so a resumed run checks too.
+    assert "model: opus" in meta.splitlines()
+    assert "isn't Opus" in body
     assert all(f"| `{step}` |" in body for step in STEPS)
     done = next(line for line in body.splitlines() if line.startswith("| `done` |"))
     assert "Auto-fix" in done
@@ -38,8 +41,21 @@ def test_phase_is_started_by_a_person_and_ends_where_deliver_begins():
     assert "disable-model-invocation: true" in meta.splitlines()
     assert "node factory/src/cli.ts plan <plan>" in body
     assert "`/deliver <plan>`" in body
-    assert "`plan-checker`" in body
+    assert "two `plan-checker` agents" in body
+    assert "workspace plan <plan-path> <checked-commit>" in body
     assert "`factory/retros/`" in body
+
+
+def test_an_unmet_criterion_is_a_blocker_wherever_severity_is_written():
+    rule = "An unmet mandatory criterion is a blocker"
+    for path in (".claude/agents/requirements-reviewer.md", ".claude/skills/deliver/SKILL.md"):
+        assert rule in (ROOT / path).read_text(), path
+
+
+def test_a_finding_during_a_task_is_checked_before_the_next_one():
+    body = (ROOT / ".claude/skills/deliver/SKILL.md").read_text()
+    task = next(line for line in body.splitlines() if line.startswith("| `task` |"))
+    assert "automatic check" in task and "`review-fixer`" in task
 
 
 def test_the_plan_checker_is_read_only_and_runs_on_opus():
