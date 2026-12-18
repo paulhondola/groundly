@@ -64,6 +64,7 @@ Names are from `tests/agents/test_quiz.py` at `d4cc0fb`. Keep each name in v2 un
 | `test_pending_reviews_carry_the_stem_reference_answer_and_sources`, `test_a_verdict_makes_the_score_final_and_counts_toward_mastery`, `test_the_comment_is_returned_on_the_result_unchanged`, `test_a_second_verdict_and_an_unknown_id_are_refused`, `test_one_bad_verdict_records_none`, `test_an_unreviewable_answer_is_not_listed_and_cannot_be_reviewed`, `test_answers_awaiting_review_come_in_batches_oldest_first` | Task 6 |
 | `test_a_malformed_verdict_is_invalid_text`, `test_an_empty_or_repeated_review_list_is_invalid_text` | Changed: wrong shapes are refused by the tool's schema (Task 8), a repeated id by `duplicate_answer_id` (Task 6) |
 | `test_the_removed_question_refusal_names_the_cause` | Changed: a removed question is left out; only a test with none left is refused (Task 4). The `unknown_question` case of `test_a_bad_attempt_is_refused_and_nothing_is_written` becomes `NothingLeft` for the same reason |
+| The cases with another question's option, in that test and in `test_check_answer_refuses_open_foreign_options_and_unknown_ids` | Changed: options are positions, so the case becomes a position the question doesn't have (Task 4) |
 | `test_quiz_loads_no_model` | Replaced by `test_the_practice_tools_answer_while_rag_is_unreachable` (Task 8) |
 | `test_subject_card_counts_leaves_mastery_and_last_test`, `test_subject_card_without_tests_or_readable_progress`, `test_subject_card_of_an_unmapped_subject_is_empty` | Dropped: the home page shows no mastery in v2 |
 
@@ -528,7 +529,7 @@ class AttemptResult(AttemptSummary): drawn: int; answers: list[AnswerResult]; to
   - `test_a_removed_question_does_not_end_the_test`: Check on it shows the cause at the question, and the rest can be submitted.
   - `test_an_empty_scope_says_what_to_tell_the_agent`: "nothing to test yet", `write questions on <topic>` with the topic's title, or with `<topic>` as written for the whole course, and a link to the map. Once questions are written, opening the same test again in that tab draws them. And `test_a_broken_link_names_its_cause` for `n=7`, `n=abc`, `topic=abc`, an unknown topic and an unknown subject, each with a sentence for a student and a way back to the map.
   - `test_a_stored_test_that_cannot_be_read_is_replaced` (Review Focus 4): broken JSON, an object without questions, and session storage that throws. Each draws a test.
-  - `test_the_browsers_own_keys_still_work` (Review Focus 5): Alt+Left goes back in history; arrows in a focused code block scroll it, and a digit there still chooses an option.
+  - `test_the_browsers_own_keys_still_work` (Review Focus 5): on Alt+Left the page doesn't prevent the event and the question stays the same (headless Chromium doesn't go back in history for a simulated key, so don't assert that); arrows in a focused code block scroll it, and a digit there still chooses an option.
   - `test_question_text_is_shown_as_text`: markup in a stem, code, option and written answer, and no script runs.
   - `test_a_test_fits_a_phone`: at 375 px, with a long word in a stem and a wide code block, only the code block scrolls sideways.
 - [ ] **Step 2: Run** them. Expected: failures.
