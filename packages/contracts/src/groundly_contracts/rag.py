@@ -8,7 +8,7 @@ from groundly_contracts.api import CacheStats, CacheWarning
 
 # A content revision: the sha256 of the file's bytes, lowercase hex.
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
-# Names one indexed passage of one revision. Private between Core and RAG.
+# Names one indexed passage of one revision; public as the id a question cites.
 Handle = Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]
 
 
@@ -171,6 +171,30 @@ class RagFileHeadings(_Strict):
 
 class RagHeadingsResponse(_Strict):
     files: list[RagFileHeadings]
+
+
+class RagPassagesRequest(_Strict):
+    subject: str
+    representation: str = "default"
+    handles: list[Handle] = Field(min_length=1, max_length=250)
+
+
+class RagPassage(_Strict):
+    """A passage named by its handle, with the revision of the file it comes from."""
+
+    handle: Handle
+    source: SourceName
+    relative_path: RelativePath
+    sha256: Sha256
+    page: int | None = Field(ge=1)
+    heading_path: str | None
+    text: str = Field(min_length=1)
+
+
+class RagPassagesResponse(_Strict):
+    """Only the passages the index holds; a handle it does not know is left out."""
+
+    passages: list[RagPassage]
 
 
 class RagIndexedRequest(_Strict):

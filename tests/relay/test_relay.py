@@ -11,7 +11,16 @@ from tests.conftest import indexed
 
 QUERY = "circular wait deadlock conditions"
 PDF = Path(__file__).parents[1] / "fixtures/corpus/Lectures/01-processes.pdf"
-TOOLS = ["search", "list_subjects", "outline", "get_page", "submit_tree"]
+TOOLS = [
+    "search",
+    "list_subjects",
+    "outline",
+    "get_page",
+    "submit_tree",
+    "topic",
+    "submit_questions",
+    "remove_questions",
+]
 
 
 def lectures(tmp_path: Path) -> str:
@@ -38,6 +47,9 @@ async def test_no_server_means_every_call_names_it():
         ("outline", {"subject": "demo", "path": "corpus"}),
         ("get_page", {"uri": "groundly://demo/corpus/a.pdf"}),
         ("submit_tree", {"subject": "demo", "tree": [{"title": "t", "summary": "s"}]}),
+        ("topic", {"subject": "demo", "topic_id": 1}),
+        ("submit_questions", {"subject": "demo", "topic_id": 1, "questions": []}),
+        ("remove_questions", {"subject": "demo", "question_ids": [1]}),
     ]
     async with Client(build_relay(lambda: None)) as relay:
         for name, arguments in calls:
@@ -66,8 +78,8 @@ async def test_the_relay_lists_the_servers_tools(core):
         Client(build_relay(lambda: FastMCPTransport(app.state.mcp))) as online,
         Client(build_relay(lambda: None)) as offline,
     ):
-        on = {t.name: t.input_schema for t in await online.list_tools()}
-        off = {t.name: t.input_schema for t in await offline.list_tools()}
+        on = {t.name: (t.input_schema, t.annotations) for t in await online.list_tools()}
+        off = {t.name: (t.input_schema, t.annotations) for t in await offline.list_tools()}
     assert list(on) == list(off) == TOOLS
     assert on == off
 

@@ -8,23 +8,35 @@ import sqlite3
 from collections import defaultdict
 
 import pytest
-from groundly_contracts.rag import RagBatchSearchResponse, RagHit
+from groundly_contracts.api import SubtopicRef, TopicRef
+from groundly_contracts.rag import RagBatchSearchResponse, RagHit, RagIndexedFile
 from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.grounding import (
+    GetTopic,
     GetTopics,
     GetTree,
     MapChanged,
     MaterialChanged,
+    Option,
+    QuestionDraft,
     SubmitTree,
     TopicDraft,
+    UnknownTopic,
 )
-from groundly_server.modules.grounding.adapters import SqlMapStore
+from groundly_server.modules.grounding.adapters import SqlMapStore, SqlQuestionStore
 from groundly_server.modules.grounding.application import (
+    GetTopicHandler,
     GetTopicsHandler,
     GetTreeHandler,
     SubmitTreeHandler,
 )
-from groundly_server.modules.grounding.domain import Confirmation, Passage, PlannedTopic
+from groundly_server.modules.grounding.domain import (
+    Checked,
+    Confirmation,
+    Passage,
+    PlannedTopic,
+    shape,
+)
 from groundly_server.modules.subjects import Material, SubjectNotFound
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.modules.subjects.application import SubjectCatalog, link_source
@@ -66,6 +78,18 @@ def _hit(query, score):
     )
 
 
+class FakeHeld:
+    """The files the index holds; `calls` counts how often it was asked."""
+
+    def __init__(self):
+        self.files = [RagIndexedFile(source="course", relative_path="a.pdf", sha256=SHA)]
+        self.calls = 0
+
+    async def indexed(self, subject):
+        self.calls += 1
+        return self.files
+
+
 class Admissions:
     def __init__(self):
         self._locks = defaultdict(asyncio.Lock)
@@ -84,20 +108,27 @@ class Demo:
         self.files = SqlSubjectStore(database)
         self.catalog = SubjectCatalog(self.registry, self.files)
         self.maps = SqlMapStore(database)
+        self.questions = SqlQuestionStore(database)
         self.admissions = Admissions()
         self.search = FakeSearch()
+        self.held = FakeHeld()
         link_source(self.registry, "os", folder, None)
 
-    async def file(self, sha=SHA, available=True):
-        material = Material("course", "a.pdf", sha, 1, 1, "indexed", available, 1, 1, None, "now")
+    async def file(self, sha=SHA, available=True, path="a.pdf", status="indexed"):
+        material = Material("course", path, sha, 1, 1, status, available, 1, 1, None, "now")
         await self.files.save("os", [material])
 
     async def submit(self, *tree, subject="os"):
-        handler = SubmitTreeHandler(self.catalog, self.search, self.maps, self.admissions)
+        handler = SubmitTreeHandler(
+            self.catalog, self.search, self.maps, self.held, self.admissions
+        )
         return await handler.handle(SubmitTree(subject, tree))
 
     async def tree(self, subject="os"):
         return await GetTreeHandler(self.catalog, self.maps).handle(GetTree(subject))
+
+    async def topic(self, topic_id, subject="os"):
+        return await GetTopicHandler(self.catalog, self.maps).handle(GetTopic(subject, topic_id))
 
     async def topics(self, subject="os"):
         return await GetTopicsHandler(self.catalog, self.maps).handle(GetTopics(subject))
@@ -106,7 +137,26 @@ class Demo:
         """Another submission's map, committed without the gate."""
         passage = Passage(_handle(title), "course", "a.pdf", SHA, 1, None, title, 2.0)
         planned = PlannedTopic(None, title, title, (passage,), ())
-        await self.maps.replace("os", [planned], await self.maps.topic_ids("os"))
+        await self.maps.replace("os", [planned], shape(await self.maps.read("os")))
+
+    async def store_map(self, *topics):
+        """A map committed without the gate; every topic cites the one passage."""
+        await self.maps.replace("os", list(topics), shape(await self.maps.read("os")))
+        return await self.maps.read("os")
+
+    async def ask(self, topic_id, stem="Why?"):
+        """One accepted question on a leaf topic, as the question gate stores it."""
+        question = QuestionDraft(
+            "single", stem, None, (Option("yes", True), Option("no", False)), None, ("h",)
+        )
+        await self.questions.add("os", topic_id, [Checked(0, question, (_PASSAGE,), None, True)])
+
+
+_PASSAGE = Passage(_handle("shared"), "course", "a.pdf", SHA, 1, None, "shared", 2.0)
+
+
+def _planned(id, title, summary=None, *subtopics):
+    return PlannedTopic(id, title, summary or f"about {title}", (_PASSAGE,), subtopics)
 
 
 @pytest.fixture
@@ -234,15 +284,89 @@ async def test_a_link_follows_only_current_evidence_to_its_confirmed_page(demo):
 
     async def source():
         (found,) = (await demo.tree()).topics[0].sources
-        return (found.state, found.page, found.uri.partition("#")[2], found.available)
+        return (found.state, found.page, (found.uri or "").partition("#")[2], found.available)
 
     await demo.file(sha=NEW)
-    assert await source() == ("changed", 1, "page=1", True)
+    assert await source() == ("changed", 1, "", True)
     (waiting,) = await demo.maps.unconfirmed("os")
-    await demo.maps.confirm("os", [Confirmation(waiting.handle, NEW, 5)])
+    await demo.maps.confirm("os", [Confirmation(waiting.handle, NEW, 5, "n5")])
     assert await source() == ("current", 5, "page=5", True)
     await demo.file(sha=NEW, available=False)
-    assert await source() == ("removed", 1, "page=1", False)
+    assert await source() == ("removed", 1, "", False)
+
+
+async def test_a_source_has_a_uri_only_while_it_resolves_to_its_text(demo):
+    await demo.submit(_draft("Processes"))
+    (big,) = await demo.topics()
+
+    async def uris():
+        (in_tree,) = (await demo.tree()).topics[0].sources
+        (in_topic,) = (await demo.topic(big.id)).sources
+        assert in_tree.uri == in_topic.uri
+        return in_tree.uri
+
+    current = "groundly://os/course/a.pdf#page=1"
+    assert await uris() == current
+    shutil.rmtree(demo.folder)  # an unplugged source still holds what was indexed
+    assert await uris() == current
+    await demo.file(status="failed")  # the last indexing of the file failed
+    assert await uris() is None
+    await demo.file()
+    await demo.file(sha=NEW)  # the file changed
+    assert await uris() is None
+
+
+async def test_a_topic_is_read_with_its_family_its_handles_and_its_questions(demo):
+    (big,) = await demo.store_map(
+        _planned(None, "Big", None, _planned(None, "Small"), _planned(None, "Other"))
+    )
+    small, other = big.subtopics
+    await demo.ask(small.id, "First?")
+    await demo.ask(small.id, "Second?")
+
+    detail = await demo.topic(small.id)
+    assert (detail.subject, detail.id, detail.title, detail.summary) == (
+        "os",
+        small.id,
+        "Small",
+        "about Small",
+    )
+    assert detail.parent == TopicRef(id=big.id, title="Big") and detail.subtopics == []
+    (passage,) = detail.sources
+    assert (passage.handle, passage.state, passage.available) == (
+        _handle("shared"),
+        "current",
+        True,
+    )
+    assert passage.uri == "groundly://os/course/a.pdf#page=1" and not detail.source_changed
+    assert [(q.stem, q.kind, q.source_changed) for q in detail.questions] == [
+        ("First?", "single", False),
+        ("Second?", "single", False),
+    ]
+
+    whole = await demo.topic(big.id)
+    assert whole.parent is None and whole.questions == []
+    assert whole.subtopics == [
+        SubtopicRef(id=small.id, title="Small", question_count=2, changed_question_count=0),
+        SubtopicRef(id=other.id, title="Other", question_count=0, changed_question_count=0),
+    ]
+    (node,) = (await demo.tree()).topics
+    assert (node.question_count, node.changed_question_count) == (2, 0)
+    (summary,) = await demo.topics()
+    assert (summary.question_count, summary.changed_question_count) == (2, 0)
+
+    await demo.file(sha=NEW)  # nothing it cites is current any more
+    detail = await demo.topic(small.id)
+    assert detail.source_changed and detail.sources[0].handle is None
+    assert [q.source_changed for q in detail.questions] == [True, True]
+    assert (await demo.topics())[0].changed_question_count == 2
+
+
+async def test_an_unknown_topic_is_named(demo):
+    with pytest.raises(UnknownTopic) as unknown:
+        await demo.topic(12)
+    assert str(unknown.value) == "topic 12 is not in os's map — call outline for topic ids"
+    assert isinstance(unknown.value, LookupError)
 
 
 @pytest.mark.parametrize("call", ["submit", "tree", "topics"])
@@ -250,3 +374,100 @@ async def test_an_unknown_subject_is_refused(demo, call):
     with pytest.raises(SubjectNotFound):
         await getattr(demo, call)(subject="nope")
     assert not (demo.home / "subjects" / "nope").exists()
+
+
+async def test_a_tree_that_would_lose_questions_never_reaches_search(demo):
+    (kept,) = await demo.store_map(_planned(None, "Kept"))
+    await demo.ask(kept.id)
+    result = await demo.submit(_draft("Other"))
+    (rejection,) = result.rejections
+    assert not result.accepted and (rejection.reason, rejection.path) == (
+        "topic_has_questions",
+        ["Kept"],
+    )
+    assert demo.search.requests == []
+    assert [t.title for t in await demo.topics()] == ["Kept"]
+
+
+async def test_a_topic_that_matches_nothing_is_index_incomplete_when_a_file_is_missing(demo):
+    demo.search.score = 0.5
+    demo.held.files = []
+    (rejection,) = (await demo.submit(_draft("Volcanoes"))).rejections
+    assert (rejection.reason, rejection.score) == ("index_incomplete", 0.5)
+    assert rejection.nearest.uri == "groundly://os/course/a.pdf#page=1"
+    assert "the index is missing some of this course's files, so this topic's passages" in (
+        rejection.detail
+    )
+    assert "`groundly index`" in rejection.detail
+
+    demo.held.files = [RagIndexedFile(source="course", relative_path="a.pdf", sha256=SHA)]
+    (rejection,) = (await demo.submit(_draft("Volcanoes"))).rejections
+    assert rejection.reason == "below_relevance_cutoff"
+
+
+async def test_the_index_is_read_only_for_a_topic_below_the_cutoff(demo):
+    assert (await demo.submit(_draft("Processes"))).accepted
+    assert demo.held.calls == 0
+
+    await demo.file(sha=NEW)  # the matching passages now come from an older revision
+    (rejection,) = (await demo.submit(_draft("Processes"))).rejections
+    assert rejection.reason == "sources_outdated" and demo.held.calls == 0
+
+
+async def test_a_file_indexed_during_the_search_makes_the_index_incomplete(demo):
+    demo.search.score = 0.5
+    demo.search.during = lambda: demo.file(path="c.pdf")
+    (rejection,) = (await demo.submit(_draft("Volcanoes"))).rejections
+    assert rejection.reason == "index_incomplete" and demo.held.calls == 1
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        lambda a, a1, b: [_planned(a, "A!", None, _planned(a1, "A1")), _planned(b, "B")],
+        lambda a, a1, b: [_planned(a, "A", "reworded", _planned(a1, "A1")), _planned(b, "B")],
+        lambda a, a1, b: [_planned(b, "B"), _planned(a, "A", None, _planned(a1, "A1"))],
+        lambda a, a1, b: [_planned(a, "A"), _planned(b, "B", None, _planned(a1, "A1"))],
+    ],
+    ids=["title", "summary", "order", "subtopic moved"],
+)
+async def test_any_other_change_of_the_map_during_the_search_is_named(demo, other):
+    a, b = await demo.store_map(
+        _planned(None, "A", None, _planned(None, "A1")), _planned(None, "B")
+    )
+    (a1,) = a.subtopics
+    theirs = other(a.id, a1.id, b.id)
+
+    async def rewrite():
+        await demo.store_map(*theirs)
+
+    demo.search.during = rewrite
+    mine = (_draft("A", _draft("A1", id=a1.id), id=a.id), _draft("B", id=b.id))
+    with pytest.raises(MapChanged):
+        await demo.submit(*mine)
+    assert [t.title for t in await demo.topics()] == [t.title for t in theirs]
+
+
+async def test_questions_stored_during_the_search_under_a_topic_it_removes_or_splits(demo):
+    one, two = await demo.store_map(_planned(None, "One"), _planned(None, "Two"))
+    for mine in (
+        (_draft("Two", id=two.id),),
+        (_draft("One", _draft("Part"), id=one.id), _draft("Two", id=two.id)),
+    ):
+        demo.search.during = lambda: demo.ask(one.id)
+        with pytest.raises(MapChanged):
+            await demo.submit(*mine)
+        demo.search.during = None
+        assert [t.title for t in await demo.topics()] == ["One", "Two"]
+        stored = await demo.maps.read("os")
+        assert [t.question_count for t in stored] == [1, 0]
+        await demo.questions.remove("os", [q.id for t in stored for q in t.questions])
+
+
+async def test_questions_stored_during_the_search_under_a_topic_it_keeps_do_not_matter(demo):
+    one, two = await demo.store_map(_planned(None, "One"), _planned(None, "Two"))
+    demo.search.during = lambda: demo.ask(one.id)
+    result = await demo.submit(_draft("One", id=one.id), _draft("Two!", id=two.id))
+    assert result.accepted
+    stored = await demo.maps.read("os")
+    assert [(t.title, t.question_count) for t in stored] == [("One", 1), ("Two!", 0)]

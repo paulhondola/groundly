@@ -3,6 +3,7 @@
   import { Dialog } from "bits-ui";
   import { Button } from "#lib/components/ui/button/index.js";
   import type { TopicNode } from "#lib/map/filter.js";
+  import { questionCount } from "#lib/map/questions.js";
   import { isPdf, materialHref } from "#lib/subjects/material.js";
 
   interface Props {
@@ -32,6 +33,15 @@
     </Button>
   </div>
   <p class="text-sm leading-relaxed">{shown.summary}</p>
+  <p class="text-sm text-muted-foreground">
+    {#if shown.question_count === 0}
+      No questions yet
+    {:else}
+      {questionCount(shown.question_count)}{shown.changed_question_count > 0
+        ? `, ${shown.changed_question_count} from changed sources`
+        : ""}
+    {/if}
+  </p>
   {#if shown.source_changed}
     <p class="text-sm text-muted-foreground">Ask your agent to update the map.</p>
   {/if}

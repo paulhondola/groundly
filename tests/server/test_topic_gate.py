@@ -5,11 +5,14 @@ import pytest
 from groundly_server.modules.grounding.domain import (
     FileState,
     Passage,
+    Question,
+    Topic,
     TopicDraft,
     clean,
     evidence_state,
     plan,
     queries,
+    shape,
     structural_rejections,
 )
 
@@ -29,8 +32,13 @@ def _topic(title="Deadlocks", summary="Why threads wait", **rest):
     return TopicDraft(title, summary, **rest)
 
 
-def _reasons(tree, known_ids=frozenset()):
-    return [r.reason for r in structural_rejections(clean(tree), known_ids)]
+def _stored(id, title="Stored", *subtopics, questions=0):
+    asked = tuple(Question(100 * id + n, "open", f"Q{n}?", False) for n in range(questions))
+    return Topic(id, title, "about it", (), tuple(subtopics), asked)
+
+
+def _reasons(tree, stored=()):
+    return [r.reason for r in structural_rejections(clean(tree), stored)]
 
 
 def test_off_topic_node_rejects_whole_tree_with_score_and_nearest():
@@ -123,6 +131,31 @@ def test_outdated_sources_are_named_as_such():
     assert rejection.reason == "below_relevance_cutoff"
 
 
+def test_the_nearest_passage_is_the_best_eligible_one_or_none():
+    best, worse = _passage(0.9, page=2), _passage(0.2, page=3)
+    stale = _passage(9.0, sha256=OTHER)
+    _, (rejection,) = plan([_topic()], [[worse, stale, best]], FILES)
+    assert (rejection.reason, rejection.score, rejection.nearest) == (
+        "sources_outdated",
+        0.9,
+        best,
+    )
+    _, (rejection,) = plan([_topic()], [[_passage(0.5, sha256=OTHER)]], FILES)
+    assert (rejection.reason, rejection.score, rejection.nearest) == (
+        "below_relevance_cutoff",
+        None,
+        None,
+    )
+
+
+def test_a_shape_is_the_nested_ids_titles_and_summaries_without_questions():
+    stored = [_stored(1, "A", _stored(2, "B", questions=1), questions=0), _stored(3, "C")]
+    assert shape(stored) == (
+        (1, "A", "about it", ((2, "B", "about it", ()),)),
+        (3, "C", "about it", ()),
+    )
+
+
 def test_queries_follow_the_tree_order():
     tree = [_topic("A", "a", subtopics=(_topic("B", "b"),)), _topic("C", "c")]
     assert queries(tree) == ["A\na", "B\nb", "C\nc"]
@@ -164,25 +197,90 @@ def test_invalid_text(topic, expected):
 
 def test_an_untitled_topic_is_named_by_its_position():
     tree = [_topic(), _topic(title="  ", subtopics=(_topic(), _topic(title="")))]
-    paths = [r.path for r in structural_rejections(clean(tree), frozenset())]
+    paths = [r.path for r in structural_rejections(clean(tree), ())]
     assert paths == [("#2",), ("#2", "#2")]
 
 
 def test_too_deep():
     assert _reasons([_topic(subtopics=(_topic(),))]) == []
     deep = [_topic("A", subtopics=(_topic("B", subtopics=(_topic("C"),)),))]
-    (rejection,) = structural_rejections(deep, frozenset())
+    (rejection,) = structural_rejections(deep, ())
     assert (rejection.reason, rejection.path) == ("too_deep", ("A", "B"))
 
 
 def test_unknown_topic_id():
-    assert _reasons([_topic(id=7)], {7}) == []
-    assert _reasons([_topic(id=8)], {7}) == ["unknown_topic_id"]
+    assert _reasons([_topic(id=7)], [_stored(7)]) == []
+    assert _reasons([_topic(id=8)], [_stored(7)]) == ["unknown_topic_id"]
 
 
 def test_duplicate_topic_id_is_found_across_levels():
-    assert _reasons([_topic(id=7, subtopics=(_topic(id=8),))], {7, 8}) == []
-    assert _reasons([_topic(id=7, subtopics=(_topic(id=7),))], {7, 8}) == ["duplicate_topic_id"]
+    stored = [_stored(7, "A", _stored(8, "B"))]
+    assert _reasons([_topic(id=7, subtopics=(_topic(id=8),))], stored) == []
+    assert _reasons([_topic(id=7, subtopics=(_topic(id=7),))], stored) == ["duplicate_topic_id"]
+
+
+def test_leaving_out_a_topic_with_questions_names_its_stored_path():
+    stored = [
+        _stored(12, "Locks", questions=3),
+        _stored(13, "Big", _stored(14, "Sub", questions=1), _stored(15, "Other")),
+        _stored(16, "Empty"),
+    ]
+    found = structural_rejections(clean([_topic("Anything")]), stored)
+    assert [(r.reason, r.path) for r in found] == [
+        ("topic_has_questions", ("Locks",)),
+        ("topic_has_questions", ("Big", "Sub")),
+    ]
+    assert (
+        found[0].detail == "it has 3 questions — keep it with id 12, or remove its questions first"
+    )
+    assert (
+        found[1].detail == "it has 1 question — keep it with id 14, or remove its questions first"
+    )
+
+
+def test_a_topic_with_questions_cannot_be_sent_with_subtopics():
+    stored = [_stored(12, "Locks", questions=3)]
+    tree = [_topic("Mutexes", id=12, subtopics=(_topic("Spin"),))]
+    (rejection,) = structural_rejections(clean(tree), stored)
+    assert (rejection.reason, rejection.path) == ("topic_has_questions", ("Mutexes",))
+    assert rejection.detail == (
+        "it has 3 questions, and a topic with subtopics can't hold any — keep it without "
+        "subtopics, or remove its questions first"
+    )
+    stored = [_stored(13, "Big", _stored(14, "Sub", questions=1))]
+    tree = [_topic("Big", id=13, subtopics=(_topic("Sub", id=14, subtopics=(_topic("X"),)),))]
+    assert "topic_has_questions" in _reasons(tree, stored)
+
+
+def test_a_topic_with_questions_may_be_renamed_moved_or_made_a_big_topic():
+    stored = [
+        _stored(12, "Locks", questions=3),
+        _stored(13, "Big", _stored(14, "Sub", questions=1)),
+    ]
+    renamed = [_topic("Mutexes", id=12), _topic("Big", id=13, subtopics=(_topic("S", id=14),))]
+    assert _reasons(renamed, stored) == []
+    moved = [_topic("Big", id=13, subtopics=(_topic("Locks", id=12), _topic("Sub", id=14)))]
+    assert _reasons(moved, stored) == []
+    big = [_topic("Locks", id=12), _topic("Sub", id=14), _topic("Big", id=13)]
+    assert _reasons(big, stored) == []
+
+
+def test_a_topic_without_questions_may_be_left_out():
+    stored = [_stored(1, "A"), _stored(2, "Big", _stored(3, "Kept", questions=2))]
+    tree = [_topic("Kept", id=3)]
+    assert _reasons(tree, stored) == []
+
+
+def test_topic_has_questions_comes_with_the_other_faults_but_not_the_whole_tree_ones():
+    stored = [_stored(12, "Locks", questions=3)]
+    assert _reasons([_topic(title=""), _topic("New", id=9)], stored) == [
+        "invalid_text",
+        "unknown_topic_id",
+        "topic_has_questions",
+    ]
+    assert _reasons([], stored) == ["empty_tree"]
+    tree = [_topic()] * 151
+    assert _reasons(tree, stored) == ["too_large"]
 
 
 def test_every_fault_in_a_tree_is_reported():

@@ -38,6 +38,8 @@ from groundly_contracts.rag import (
     RagInstallRequest,
     RagPageRequest,
     RagPageResponse,
+    RagPassagesRequest,
+    RagPassagesResponse,
     RagSearchRequest,
     RagSearchResponse,
     RagUninstallResponse,
@@ -413,6 +415,18 @@ def create_app(
     @app.post("/page")
     async def page(req: RagPageRequest) -> RagPageResponse:
         return await run_in_threadpool(_page, req)
+
+    def _passages(req: RagPassagesRequest) -> RagPassagesResponse:
+        path = _index_path(home, req.subject, req.representation)
+        store = _open_readonly(path, req.subject)
+        try:
+            return RagPassagesResponse(passages=store.passages(req.handles))
+        finally:
+            store.close()
+
+    @app.post("/passages")
+    async def passages(req: RagPassagesRequest) -> RagPassagesResponse:
+        return await run_in_threadpool(_passages, req)
 
     @app.post("/headings")
     async def headings(req: RagHeadingsRequest) -> RagHeadingsResponse:

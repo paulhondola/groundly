@@ -352,6 +352,7 @@ def test_search_explain_formats_absent_channels_and_optional_rerank(monkeypatch)
                 hits=[
                     SearchHit(
                         uri="groundly://demo/corpus/a.pdf#page=1",
+                        handle="a" * 16,
                         source="corpus",
                         relative_path="a.pdf",
                         page=1,
@@ -363,6 +364,7 @@ def test_search_explain_formats_absent_channels_and_optional_rerank(monkeypatch)
                     ),
                     SearchHit(
                         uri="groundly://demo/corpus/b.pdf#page=2",
+                        handle="b" * 16,
                         source="corpus",
                         relative_path="b.pdf",
                         page=2,
@@ -460,7 +462,10 @@ def test_title_and_remove_ask_before_deleting(monkeypatch):
     assert r.exit_code == 0 and FakeSubjects.calls[-1] == ("title", "os", "Operating Systems")
     FakeSubjects.calls.clear()
     r = CliRunner().invoke(app, ["remove", "os"], input="n\n")
-    prompt = "Remove os? Its index and topic map are deleted; linked folders are not touched. [y/N]"
+    prompt = (
+        "Remove os? Its index, topic map and questions are deleted; "
+        "linked folders are not touched. [y/N]"
+    )
     assert prompt in r.output and r.exit_code == 1 and FakeSubjects.calls == []
     r = CliRunner().invoke(app, ["remove", "os"], input="y\n")
     assert r.exit_code == 0 and FakeSubjects.calls == [("remove", "os")]

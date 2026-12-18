@@ -20,7 +20,7 @@ ANTIGRAVITY_CONNECT_HINT = (
     'add "groundly": {"command": "groundly", "args": ["mcp"]} to mcpServers in '
     "~/.gemini/config/mcp_config.json"
 )
-NAMES = ("groundly-map",)
+NAMES = ("groundly-map", "groundly-questions")
 HOSTS = (".claude", ".codex", ".gemini/config")
 
 
@@ -145,6 +145,7 @@ def install(
     typer.echo(f"Then, for Codex, {CODEX_TIMEOUT_HINT}")
     typer.echo(f"Connect Antigravity to Groundly: {ANTIGRAVITY_CONNECT_HINT}")
     typer.echo("Then, in your agent, say: map my course")
+    typer.echo("Once the map is stored, say: write questions on <topic>")
 
 
 @skill_app.command()

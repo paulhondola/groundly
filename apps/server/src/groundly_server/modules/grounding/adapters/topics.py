@@ -1,8 +1,6 @@
 """The topic map in subject.db. Evidence rows are written once and never updated: what happens to
 a file afterwards is recorded beside them."""
 
-from datetime import UTC, datetime
-
 from sqlalchemy import Connection, and_, delete, literal, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
 
@@ -15,19 +13,25 @@ from groundly_server.infra.subject_db import (
     topic_evidence_table,
     topics_table,
 )
+from groundly_server.modules.grounding.adapters.evidence import (
+    check_files,
+    check_stored,
+    drop_unused_evidence,
+    store_evidence,
+)
+from groundly_server.modules.grounding.adapters.questions import read_questions
 from groundly_server.modules.grounding.domain import (
     PROFILE,
-    REPRESENTATION,
     Confirmation,
     Evidence,
     FileState,
     MapChanged,
-    MaterialChanged,
-    Passage,
+    MapShape,
     PlannedTopic,
     Topic,
     Unconfirmed,
     evidence_state,
+    shape,
 )
 
 _topics = topics_table.c
@@ -44,17 +48,6 @@ class SqlMapStore:
     def __init__(self, database: SubjectDatabase) -> None:
         self._database = database
 
-    async def topic_ids(self, subject: str) -> frozenset[int]:
-        if not self._database.exists(subject):
-            return frozenset()
-        engine = self._database.engine(subject)
-
-        def work(_check) -> frozenset[int]:
-            with engine.connect() as conn:
-                return frozenset(conn.scalars(select(_topics.id)))
-
-        return await run_unit_of_work(work)
-
     async def read(self, subject: str) -> list[Topic]:
         if not self._database.exists(subject):
             return []
@@ -67,9 +60,7 @@ class SqlMapStore:
 
         return await run_unit_of_work(work)
 
-    async def replace(
-        self, subject: str, topics: list[PlannedTopic], expected: frozenset[int]
-    ) -> None:
+    async def replace(self, subject: str, topics: list[PlannedTopic], expected: MapShape) -> None:
         engine = self._database.engine(subject)
 
         def work(check) -> None:
@@ -104,7 +95,12 @@ class SqlMapStore:
                 _materials.available,
                 _materials.status == "indexed",
                 _materials.sha256 != _evidence.sha256,
-                or_(_confirmed.sha256.is_(None), _confirmed.sha256 != _materials.sha256),
+                # no confirmation, one at another revision, or one made before handles were kept
+                or_(
+                    _confirmed.sha256.is_(None),
+                    _confirmed.sha256 != _materials.sha256,
+                    _confirmed.handle.is_(None),
+                ),
             )
             .order_by(_evidence.id)
         )
@@ -125,15 +121,15 @@ class SqlMapStore:
                 for c in confirmations:
                     # By handle, never row id: a map stored since `unconfirmed` may have dropped
                     # the snapshot and given its row id to another one.
-                    snapshot = select(_evidence.id, literal(c.sha256), literal(c.page)).where(
-                        _evidence.handle == c.handle
-                    )
+                    snapshot = select(
+                        _evidence.id, literal(c.sha256), literal(c.page), literal(c.new_handle)
+                    ).where(_evidence.handle == c.handle)
                     conn.execute(
                         insert(evidence_confirmations_table)
-                        .from_select(["evidence_id", "sha256", "page"], snapshot)
+                        .from_select(["evidence_id", "sha256", "page", "handle"], snapshot)
                         .on_conflict_do_update(
                             index_elements=["evidence_id"],
-                            set_={"sha256": c.sha256, "page": c.page},
+                            set_={"sha256": c.sha256, "page": c.page, "handle": c.new_handle},
                         )
                     )
                 check()
@@ -153,8 +149,11 @@ def _read(conn: Connection) -> list[Topic]:
             _evidence.text,
             _confirmed.sha256.label("confirmed_sha256"),
             _confirmed.page.label("confirmed_page"),
+            _confirmed.handle.label("confirmed_handle"),
+            _evidence.handle,
             _materials.sha256.label("file_sha256"),
             _materials.available,
+            _materials.status,
         )
         .select_from(
             topic_evidence_table.join(evidence_table)
@@ -168,6 +167,9 @@ def _read(conn: Connection) -> list[Topic]:
         file = None if row.file_sha256 is None else FileState(row.file_sha256, row.available)
         state = evidence_state(row.sha256, row.confirmed_sha256, file)
         moved = state == "current" and row.confirmed_sha256 == row.file_sha256
+        indexed = row.status == "indexed"
+        # The index holds a passage only while its file's last indexing succeeded.
+        present = (row.confirmed_handle if moved else row.handle) if indexed else None
         sources.setdefault(row.topic_id, []).append(
             Evidence(
                 row.source,
@@ -176,27 +178,53 @@ def _read(conn: Connection) -> list[Topic]:
                 row.heading_path,
                 row.text,
                 state,
+                present if state == "current" else None,
+                indexed,
             )
         )
     children: dict[int | None, list] = {}
     for row in conn.execute(select(topics_table).order_by(_topics.position)):
         children.setdefault(row.parent_id, []).append(row)
 
+    questions = read_questions(conn)
+
     def build(parent: int | None) -> tuple[Topic, ...]:
         return tuple(
-            Topic(r.id, r.title, r.summary, tuple(sources.get(r.id, ())), build(r.id))
+            Topic(
+                r.id,
+                r.title,
+                r.summary,
+                tuple(sources.get(r.id, ())),
+                build(r.id),
+                questions.get(r.id, ()),
+            )
             for r in children.get(parent, ())
         )
 
     return list(build(None))
 
 
-def _replace(conn: Connection, topics: list[PlannedTopic], expected: frozenset[int]) -> None:
-    if frozenset(conn.scalars(select(_topics.id))) != expected:
+def _loses_questions(stored: list[Topic], topics: list[PlannedTopic]) -> bool:
+    """True when a topic that has questions would go, or would get subtopics."""
+    kept = {t.id: t for big in topics for t in (big, *big.subtopics) if t.id is not None}
+
+    def lost(found: list[Topic]) -> bool:
+        return any(
+            (t.questions and (t.id not in kept or kept[t.id].subtopics)) or lost(list(t.subtopics))
+            for t in found
+        )
+
+    return lost(stored)
+
+
+def _replace(conn: Connection, topics: list[PlannedTopic], expected: MapShape) -> None:
+    stored = _read(conn)
+    if shape(stored) != expected or _loses_questions(stored, topics):
         raise MapChanged()
     passages = {p.handle: p for big in topics for t in (big, *big.subtopics) for p in t.sources}
-    _check_files(conn, list(passages.values()))
-    evidence_ids = _store_evidence(conn, list(passages.values()))
+    check_stored(conn, list(passages.values()))
+    check_files(conn, list(passages.values()))
+    evidence_ids = store_evidence(conn, list(passages.values()), PROFILE)
 
     conn.execute(delete(topic_evidence_table))
     kept: list[int] = []
@@ -230,40 +258,4 @@ def _replace(conn: Connection, topics: list[PlannedTopic], expected: frozenset[i
     # Only now that every kept topic has its new parent: dropping a parent cascades to the rows
     # still under it.
     conn.execute(delete(topics_table).where(_topics.id.not_in(kept)))
-    conn.execute(delete(evidence_table).where(_evidence.id.not_in(select(_links.evidence_id))))
-
-
-def _check_files(conn: Connection, passages: list[Passage]) -> None:
-    files = {
-        (row.source, row.relative_path): FileState(row.sha256, row.available)
-        for row in conn.execute(select(materials_table))
-    }
-    for p in passages:
-        file = files.get((p.source, p.relative_path))
-        if evidence_state(p.sha256, None, file) != "current":
-            raise MaterialChanged(p.relative_path)
-
-
-def _store_evidence(conn: Connection, passages: list[Passage]) -> dict[str, int]:
-    """Each passage's row id by handle. A snapshot already stored is reused as it is."""
-    now = datetime.now(UTC).isoformat()
-    for p in passages:
-        conn.execute(
-            insert(evidence_table)
-            .values(
-                handle=p.handle,
-                source=p.source,
-                relative_path=p.relative_path,
-                sha256=p.sha256,
-                page=p.page,
-                heading_path=p.heading_path,
-                text=p.text,
-                representation=REPRESENTATION,
-                profile=PROFILE,
-                created_at=now,
-            )
-            .on_conflict_do_nothing(index_elements=["handle"])
-        )
-    handles = [p.handle for p in passages]
-    query = select(_evidence.handle, _evidence.id).where(_evidence.handle.in_(handles))
-    return {row.handle: row.id for row in conn.execute(query)}
+    drop_unused_evidence(conn)

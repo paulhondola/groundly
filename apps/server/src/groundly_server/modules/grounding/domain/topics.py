@@ -1,15 +1,21 @@
-"""The topic gate's rules: what a map must look like, which passages support a topic, and whether
-a stored passage still matches its file. The gate shows that a topic is in the course, never that
-its summary is true."""
+"""The topic gate's rules: what a map must look like and which passages support a topic. The gate
+shows that a topic is in the course, never that its summary is true."""
 
-from collections.abc import Mapping, Sequence
-from collections.abc import Set as AbstractSet
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import Literal, TypeAlias
+
+from groundly_server.modules.grounding.domain.evidence import (
+    Evidence,
+    Files,
+    Passage,
+    evidence_state,
+)
+from groundly_server.modules.grounding.domain.questions import Question
 
 MAX_TOPICS, MAX_TITLE, MAX_SUMMARY = 150, 200, 500
 CUTOFF, POOL, MAX_SOURCES = 1.0, 12, 5
-REPRESENTATION, PROFILE = "default", "topic-gate-1"
+PROFILE = "topic-gate-1"
 
 Reason = Literal[
     "empty_tree",
@@ -20,12 +26,18 @@ Reason = Literal[
     "duplicate_topic_id",
     "sources_outdated",
     "below_relevance_cutoff",
+    "topic_has_questions",
+    "index_incomplete",
 ]
-EvidenceState = Literal["current", "changed", "removed"]
 
 _BELOW_CUTOFF = (
     "no passage in this course matches closely enough (needs a score of 1.0) — reword it in the "
     "course's own terms, or drop it"
+)
+INDEX_INCOMPLETE = (
+    "the index is missing some of this course's files, so this topic's passages may not be in it "
+    "yet — connect any unplugged source, run `groundly index` and let it finish, then submit "
+    "again"
 )
 _OUTDATED = (
     "the passages that match come from files that changed or were deleted since they were "
@@ -40,12 +52,9 @@ class MapChanged(RuntimeError):
         )
 
 
-class MaterialChanged(RuntimeError):
-    def __init__(self, relative_path: str) -> None:
-        super().__init__(
-            f"{relative_path} changed while the map was being checked — nothing was stored, "
-            "submit the map again"
-        )
+class UnknownTopic(LookupError):
+    def __init__(self, subject: str, topic_id: int) -> None:
+        super().__init__(f"topic {topic_id} is not in {subject}'s map — call outline for topic ids")
 
 
 @dataclass(frozen=True)
@@ -54,26 +63,6 @@ class TopicDraft:
     summary: str
     id: int | None = None
     subtopics: tuple["TopicDraft", ...] = ()
-
-
-@dataclass(frozen=True)
-class Passage:
-    handle: str
-    source: str
-    relative_path: str
-    sha256: str
-    page: int | None
-    heading_path: str | None
-    text: str
-    score: float
-
-
-@dataclass(frozen=True)
-class FileState:
-    """A material as Core last scanned it."""
-
-    sha256: str
-    present: bool  # the scan found the file
 
 
 @dataclass(frozen=True)
@@ -94,21 +83,6 @@ class PlannedTopic:
     subtopics: tuple["PlannedTopic", ...]
 
 
-Files = Mapping[tuple[str, str], FileState]  # keyed by (source, relative_path)
-
-
-@dataclass(frozen=True)
-class Evidence:
-    """A stored passage as it reads today: `page` follows it into the confirmed revision."""
-
-    source: str
-    relative_path: str
-    page: int | None
-    heading_path: str | None
-    text: str
-    state: EvidenceState
-
-
 @dataclass(frozen=True)
 class Topic:
     id: int
@@ -116,31 +90,33 @@ class Topic:
     summary: str
     sources: tuple[Evidence, ...]
     subtopics: tuple["Topic", ...]
+    questions: tuple[Question, ...] = ()  # its own, in id order
 
     @property
     def source_changed(self) -> bool:
         return all(source.state != "current" for source in self.sources)
 
+    @property
+    def question_count(self) -> int:
+        return len(self.questions) + sum(t.question_count for t in self.subtopics)
 
-@dataclass(frozen=True)
-class Unconfirmed:
-    """A stored passage whose file has a revision it has not been looked for in."""
-
-    handle: str
-    source: str
-    relative_path: str
-    sha256: str  # the file's present revision
-    page: int | None  # the snapshot's
-    text: str
+    @property
+    def changed_question_count(self) -> int:
+        own = sum(q.source_changed for q in self.questions)
+        return own + sum(t.changed_question_count for t in self.subtopics)
 
 
-@dataclass(frozen=True)
-class Confirmation:
-    """The passage's exact text was found in revision `sha256`, on `page`."""
+# (id, title, summary, subtopics) of every topic in course order: what a submission was judged
+# against. Questions are not part of it; `replace` checks those on their own.
+MapShape: TypeAlias = "tuple[tuple[int, str, str, MapShape], ...]"
 
-    handle: str
-    sha256: str
-    page: int | None
+
+def shape(topics: Sequence[Topic]) -> MapShape:
+    return tuple((t.id, t.title, t.summary, shape(t.subtopics)) for t in topics)
+
+
+def _questions(count: int) -> str:
+    return f"{count} question" + ("" if count == 1 else "s")
 
 
 def clean(tree: Sequence[TopicDraft]) -> tuple[TopicDraft, ...]:
@@ -150,10 +126,21 @@ def clean(tree: Sequence[TopicDraft]) -> tuple[TopicDraft, ...]:
     )
 
 
-def structural_rejections(
-    tree: Sequence[TopicDraft], known_ids: AbstractSet[int]
-) -> list[Rejection]:
-    """Every fault that needs no search, over a cleaned tree."""
+def _stored_by_id(stored: Sequence[Topic]) -> dict[int, tuple[Topic, tuple[str, ...]]]:
+    found: dict[int, tuple[Topic, tuple[str, ...]]] = {}
+
+    def walk(topics: Sequence[Topic], parent: tuple[str, ...]) -> None:
+        for topic in topics:
+            found[topic.id] = (topic, (*parent, topic.title))
+            walk(topic.subtopics, found[topic.id][1])
+
+    walk(stored, ())
+    return found
+
+
+def structural_rejections(tree: Sequence[TopicDraft], stored: Sequence[Topic]) -> list[Rejection]:
+    """Every fault that needs no search, over a cleaned tree and the map as stored."""
+    known = _stored_by_id(stored)
     if not tree:
         return [Rejection((), "empty_tree", "the map needs at least one big topic")]
     count = len(tree) + sum(len(t.subtopics) for t in tree)
@@ -177,7 +164,7 @@ def structural_rejections(
                     detail = f"the {name} is {len(text)} characters; the limit is {limit}"
                     rejections.append(Rejection(path, "invalid_text", detail))
             if topic.id is not None:
-                if topic.id not in known_ids:
+                if topic.id not in known:
                     detail = (
                         f"id {topic.id} is not in the current map — leave id out for a new topic"
                     )
@@ -186,6 +173,13 @@ def structural_rejections(
                     detail = f"id {topic.id} is used more than once"
                     rejections.append(Rejection(path, "duplicate_topic_id", detail))
                 seen.add(topic.id)
+                asked = len(known[topic.id][0].questions) if topic.id in known else 0
+                if asked and topic.subtopics:
+                    detail = (
+                        f"it has {_questions(asked)}, and a topic with subtopics can't hold any — "
+                        "keep it without subtopics, or remove its questions first"
+                    )
+                    rejections.append(Rejection(path, "topic_has_questions", detail))
             if parent and topic.subtopics:
                 detail = "a subtopic cannot have subtopics of its own"
                 rejections.append(Rejection(path, "too_deep", detail))
@@ -193,6 +187,13 @@ def structural_rejections(
                 check(topic.subtopics, path)
 
     check(tree, ())
+    for topic_id, (topic, path) in known.items():
+        if topic.questions and topic_id not in seen:
+            detail = (
+                f"it has {_questions(len(topic.questions))} — keep it with id {topic_id}, or "
+                "remove its questions first"
+            )
+            rejections.append(Rejection(path, "topic_has_questions", detail))
     return rejections
 
 
@@ -237,11 +238,3 @@ def plan(
 
     planned = choose(tree, ())
     return ([] if rejections else planned), rejections
-
-
-def evidence_state(sha256: str, confirmed: str | None, file: FileState | None) -> EvidenceState:
-    """`sha256` is the revision a passage was taken from, `confirmed` a later one in which its
-    exact text was found again."""
-    if file is None or not file.present:
-        return "removed"
-    return "current" if file.sha256 in (sha256, confirmed) else "changed"

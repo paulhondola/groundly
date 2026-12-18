@@ -43,6 +43,17 @@ jobs:
       - run: uv run --locked lint-imports
       - run: uv run --locked pytest tests/architecture tests/bench tests/integration tests/e2e tests/security -m "not slow" -q
 
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run --locked playwright install --with-deps --only-shell chromium
+      - run: uv run --locked pytest tests/browser -q
+
   web:
     runs-on: ubuntu-latest
     defaults:

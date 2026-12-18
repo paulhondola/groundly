@@ -1,0 +1,293 @@
+"""Put a topic map through the gate and read the stored one."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from typing import Any, cast
+
+from groundly_contracts.api import (
+    NearestPassage,
+    SubjectTree,
+    SubtopicRef,
+    TopicDetail,
+    TopicNode,
+    TopicPassage,
+    TopicQuestion,
+    TopicRef,
+    TopicSource,
+    TopicSummary,
+    TreeRejection,
+    TreeResult,
+)
+from groundly_contracts.rag import RagBatchSearchRequest
+from mediary.cqrs import Command, Query, command, query
+
+from groundly_server.modules.grounding.application.evidence import index_incomplete, known_subject
+from groundly_server.modules.grounding.domain import (
+    INDEX_INCOMPLETE,
+    POOL,
+    REPRESENTATION,
+    Evidence,
+    FileState,
+    Passage,
+    Rejection,
+    Topic,
+    TopicDraft,
+    UnknownTopic,
+    clean,
+    plan,
+    queries,
+    shape,
+    structural_rejections,
+)
+from groundly_server.modules.grounding.ports import (
+    Admissions,
+    CourseFiles,
+    HeldFiles,
+    MapStore,
+    PassageSearch,
+)
+from groundly_server.modules.retrieval import citation_uri
+from groundly_server.modules.subjects import SubjectNotFound
+
+
+def _summary(topic: Topic) -> TopicSummary:
+    return TopicSummary(
+        id=topic.id,
+        title=topic.title,
+        summary=topic.summary,
+        source_count=len(topic.sources),
+        source_changed=topic.source_changed,
+        question_count=topic.question_count,
+        changed_question_count=topic.changed_question_count,
+        subtopics=[_summary(t) for t in topic.subtopics],
+    )
+
+
+def _source(subject: str, present: dict[str, bool], s: Evidence) -> dict[str, Any]:
+    return {
+        # A link only while it resolves to the stored text: current, in a file indexed in full.
+        "uri": citation_uri(subject, s.source, s.relative_path, s.page)
+        if s.state == "current" and s.indexed
+        else None,
+        "source": s.source,
+        "relative_path": s.relative_path,
+        "page": s.page,
+        "heading_path": s.heading_path,
+        "text": s.text,
+        "state": s.state,
+        # "removed" is exactly a file the last scan did not find.
+        "available": s.state != "removed" and present.get(s.source, False),
+    }
+
+
+def _node(subject: str, present: dict[str, bool], topic: Topic) -> TopicNode:
+    return TopicNode(
+        id=topic.id,
+        title=topic.title,
+        summary=topic.summary,
+        source_changed=topic.source_changed,
+        question_count=topic.question_count,
+        changed_question_count=topic.changed_question_count,
+        sources=[TopicSource(**_source(subject, present, s)) for s in topic.sources],
+        subtopics=[_node(subject, present, t) for t in topic.subtopics],
+    )
+
+
+def _rejected(subject: str, rejections: Sequence[Rejection]) -> TreeResult:
+    return TreeResult(
+        accepted=False,
+        rejections=[
+            TreeRejection(
+                path=list(r.path),
+                reason=r.reason,
+                detail=r.detail,
+                score=r.score,
+                nearest=None
+                if (p := r.nearest) is None
+                else NearestPassage(
+                    uri=citation_uri(subject, p.source, p.relative_path, p.page),
+                    page=p.page,
+                    heading_path=p.heading_path,
+                ),
+            )
+            for r in rejections
+        ],
+        topics=None,
+    )
+
+
+@command
+@dataclass(frozen=True)
+class SubmitTree(Command[TreeResult]):
+    subject: str
+    tree: tuple[TopicDraft, ...]
+
+
+class SubmitTreeHandler:
+    def __init__(
+        self,
+        files: CourseFiles,
+        rag: PassageSearch,
+        maps: MapStore,
+        held: HeldFiles,
+        admissions: Admissions,
+    ) -> None:
+        self._files = files
+        self._rag = rag
+        self._maps = maps
+        self._held = held
+        self._admissions = admissions
+
+    async def handle(self, cmd: SubmitTree) -> TreeResult:
+        """The search holds no admission and no transaction. The map and the files are read before
+        it, and `replace` refuses to store if either has moved since."""
+        subject = known_subject(self._files, cmd.subject)
+        tree = clean(cmd.tree)
+        stored = await self._maps.read(subject)
+        if rejections := structural_rejections(tree, stored):
+            return _rejected(subject, rejections)
+        files = {
+            (m.source, m.relative_path): FileState(m.sha256, m.available)
+            for m in await self._files.materials(subject)
+        }
+        response = await self._rag.search_batch(
+            RagBatchSearchRequest(
+                subject=subject,
+                representation=REPRESENTATION,
+                queries=queries(tree),
+                k=POOL,
+                rerank=True,
+            )
+        )
+        results = [
+            [
+                Passage(
+                    h.handle,
+                    h.source,
+                    h.relative_path,
+                    h.sha256,
+                    h.page,
+                    h.heading_path,
+                    h.text,
+                    h.score,
+                )
+                for h in hits
+            ]
+            for hits in response.results
+        ]
+        topics, rejections = plan(tree, results, files)
+        if rejections:
+            if any(r.reason == "below_relevance_cutoff" for r in rejections):
+                # The materials read before the search would call a file indexed meanwhile missing.
+                materials = await self._files.materials(subject)
+                if await index_incomplete(subject, materials, self._held):
+                    rejections = [
+                        replace(r, reason="index_incomplete", detail=INDEX_INCOMPLETE)
+                        if r.reason == "below_relevance_cutoff"
+                        else r
+                        for r in rejections
+                    ]
+            return _rejected(subject, rejections)
+        async with self._admissions.admission(subject):
+            # A removal holds this admission too, so the subject cannot go from here on.
+            if not self._files.exists(subject):
+                raise SubjectNotFound(subject)
+            await self._maps.replace(subject, topics, shape(stored))
+            stored = await self._maps.read(subject)
+        return TreeResult(accepted=True, rejections=[], topics=[_summary(t) for t in stored])
+
+
+@query
+@dataclass(frozen=True)
+class GetTree(Query[SubjectTree]):
+    subject: str
+
+
+class GetTreeHandler:
+    def __init__(self, files: CourseFiles, maps: MapStore) -> None:
+        self._files = files
+        self._maps = maps
+
+    async def handle(self, q: GetTree) -> SubjectTree:
+        subject = known_subject(self._files, q.subject)
+        topics = await self._maps.read(subject)
+        present = await self._files.source_availability(subject)
+        return SubjectTree(subject=subject, topics=[_node(subject, present, t) for t in topics])
+
+
+@query
+@dataclass(frozen=True)
+class GetTopics(Query[list[TopicSummary]]):
+    """The map without its passages."""
+
+    subject: str
+
+
+class GetTopicsHandler:
+    def __init__(self, files: CourseFiles, maps: MapStore) -> None:
+        self._files = files
+        self._maps = maps
+
+    async def handle(self, q: GetTopics) -> list[TopicSummary]:
+        return [_summary(t) for t in await self._maps.read(known_subject(self._files, q.subject))]
+
+
+def _locate(topics: Sequence[Topic], topic_id: int, parent: Topic | None = None):
+    for topic in topics:
+        if topic.id == topic_id:
+            return topic, parent
+        if found := _locate(topic.subtopics, topic_id, topic):
+            return found
+    return None
+
+
+@query
+@dataclass(frozen=True)
+class GetTopic(Query[TopicDetail]):
+    """One topic with what an agent needs before writing questions for it."""
+
+    subject: str
+    topic_id: int
+
+
+class GetTopicHandler:
+    def __init__(self, files: CourseFiles, maps: MapStore) -> None:
+        self._files = files
+        self._maps = maps
+
+    async def handle(self, q: GetTopic) -> TopicDetail:
+        subject = known_subject(self._files, q.subject)
+        found = _locate(await self._maps.read(subject), q.topic_id)
+        if found is None:
+            raise UnknownTopic(subject, q.topic_id)
+        topic, parent = found
+        present = await self._files.source_availability(subject)
+        return TopicDetail(
+            subject=subject,
+            id=topic.id,
+            title=topic.title,
+            summary=topic.summary,
+            source_changed=topic.source_changed,
+            parent=None if parent is None else TopicRef(id=parent.id, title=parent.title),
+            subtopics=[
+                SubtopicRef(
+                    id=t.id,
+                    title=t.title,
+                    question_count=t.question_count,
+                    changed_question_count=t.changed_question_count,
+                )
+                for t in topic.subtopics
+            ],
+            sources=[
+                TopicPassage(**_source(subject, present, s), handle=s.handle) for s in topic.sources
+            ],
+            questions=[
+                TopicQuestion(
+                    id=question.id,
+                    kind=cast(Any, question.kind),
+                    stem=question.stem,
+                    source_changed=question.source_changed,
+                )
+                for question in topic.questions
+            ],
+        )

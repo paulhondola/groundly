@@ -1,5 +1,6 @@
 """Search and read a subject's evidence."""
 
+import json
 import logging
 from dataclasses import dataclass
 
@@ -19,6 +20,7 @@ from mediary.cqrs import Query, query
 from groundly_server.infra.workers import RagFailed
 from groundly_server.modules.retrieval.domain import (
     HEADINGS_BUDGET,
+    PATHS_BUDGET,
     UnknownPath,
     citation_uri,
     parse_citation_uri,
@@ -82,6 +84,7 @@ class SearchHandler:
             hits.append(
                 SearchHit(
                     uri=citation_uri(subject, h.source, h.relative_path, h.page),
+                    handle=h.handle,
                     source=h.source,
                     relative_path=h.relative_path,
                     page=h.page,
@@ -133,6 +136,7 @@ class GetPageHandler:
         chunks = [
             PageChunk(
                 uri=citation_uri(c.subject, c.source, c.relative_path, ch.page),
+                handle=ch.handle,
                 page=ch.page,
                 heading_path=ch.heading_path,
                 text=ch.text,
@@ -192,10 +196,36 @@ class GetHeadingsHandler:
                     PageHeading(page=h.page, heading_path=h.heading_path) for h in file.headings
                 ],
             )
-            used += len(entry.model_dump_json())
+            used += len(entry.model_dump_json()) + 1
             # `used` only grows, so every file after the first that does not fit is left out too.
             if files and used > HEADINGS_BUDGET:
                 omitted.append(entry.path)
             else:
                 files.append(entry)
-        return HeadingList(files=files, omitted=omitted)
+        indexed = {f.relative_path for f in response.files}
+        missing = [
+            f"{source}/{path}"
+            for path, row in sorted(rows.items())
+            if row.available
+            and path not in indexed
+            and (not separator or path == prefix or path.startswith(f"{prefix}/"))
+        ]
+        # `omitted` fills the path budget first; the first name that doesn't fit ends both lists.
+        paths_used = 0
+        fits = True
+        kept: list[list[str]] = []
+        for names in (omitted, missing):
+            keep: list[str] = []
+            for name in names if fits else ():
+                paths_used += len(json.dumps(name)) + 1
+                if paths_used > PATHS_BUDGET:
+                    fits = False
+                    break
+                keep.append(name)
+            kept.append(keep)
+        return HeadingList(
+            files=files,
+            omitted=kept[0],
+            not_indexed=kept[1],
+            truncated=len(kept[0]) < len(omitted) or len(kept[1]) < len(missing),
+        )

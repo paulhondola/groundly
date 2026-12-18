@@ -146,6 +146,7 @@ def test_page_calls_the_page_route_with_uri_query():
     uri = "groundly://demo/corpus/Lectures/01%20intro.pdf#page=2"
     chunk = {
         "uri": uri,
+        "handle": "c" * 16,
         "page": 2,
         "heading_path": "1.1",
         "text": "round robin",

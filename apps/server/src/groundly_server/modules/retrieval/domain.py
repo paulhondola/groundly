@@ -7,8 +7,10 @@ from urllib.parse import quote, unquote
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
 
-# The most characters of headings one reply carries, so an agent can keep it in view.
-HEADINGS_BUDGET = 40_000
+# Characters one outline reply carries, so an agent can keep it in view: headings, then the
+# file names that didn't fit or have no headings. The other 500 hold the reply's other fields.
+HEADINGS_BUDGET = 30_000
+PATHS_BUDGET = 9_500
 
 
 class UnknownPath(LookupError):

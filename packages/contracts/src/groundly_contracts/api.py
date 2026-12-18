@@ -2,7 +2,14 @@
 
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StringConstraints,
+    model_validator,
+)
 
 
 class _Strict(BaseModel):
@@ -95,6 +102,7 @@ class JobList(_Strict):
 
 class SearchHit(_Strict):
     uri: str
+    handle: str = Field(description="Names this passage; `submit_questions` cites it.")
     source: str
     relative_path: str
     page: int | None
@@ -126,6 +134,7 @@ class SearchResult(_Strict):
 
 class PageChunk(_Strict):
     uri: str
+    handle: str = Field(description="Names this passage; `submit_questions` cites it.")
     page: int | None
     heading_path: str | None
     text: str
@@ -253,10 +262,13 @@ class FileHeadings(_Strict):
 
 
 class HeadingList(_Strict):
-    """`omitted` names the files that did not fit in this reply, to be asked for next."""
+    """`omitted` names the files whose headings did not fit in this reply, to be asked for next.
+    `not_indexed` names files whose text can't be read yet. `truncated`: some names did not fit."""
 
     files: list[FileHeadings]
     omitted: list[str]
+    not_indexed: list[str]
+    truncated: bool
 
 
 class CourseOutline(_Strict):
@@ -269,6 +281,14 @@ class CourseOutline(_Strict):
     topics: list["TopicSummary"] | None
     headings: list[FileHeadings] | None
     omitted: list[str]
+    not_indexed: list[str] = Field(
+        description="Files at or under `path` that the index has no text for: indexing failed, "
+        "was skipped or hasn't finished. Empty without a path."
+    )
+    truncated: bool = Field(
+        description="Some file names in `omitted` or `not_indexed` did not fit: ask for one "
+        "folder at a time."
+    )
 
 
 class CacheUsage(_Strict):
@@ -310,14 +330,17 @@ RejectionReason = Literal[
     "duplicate_topic_id",
     "sources_outdated",
     "below_relevance_cutoff",
+    "topic_has_questions",
+    "index_incomplete",
 ]
 
 
 class TopicSource(_Strict):
-    """A stored passage behind a topic. `page` and `uri` follow it into the file's present
-    revision only while `state` is current."""
+    """A stored passage behind a topic. `page` follows it into the file's present revision only
+    while `state` is current; `uri` is set only then, and only while the file's last indexing
+    succeeded."""
 
-    uri: str
+    uri: str | None
     source: str
     relative_path: str
     page: int | None
@@ -332,6 +355,8 @@ class TopicNode(_Strict):
     title: str
     summary: str
     source_changed: bool
+    question_count: int
+    changed_question_count: int
     sources: list[TopicSource]
     subtopics: list["TopicNode"]
 
@@ -347,7 +372,47 @@ class TopicSummary(_Strict):
     summary: str
     source_count: int
     source_changed: bool
+    question_count: int
+    changed_question_count: int
     subtopics: list["TopicSummary"]
+
+
+class TopicPassage(TopicSource):
+    """`handle` is what `submit_questions` cites, or None while the index doesn't hold the
+    passage as stored."""
+
+    handle: str | None
+
+
+class TopicRef(_Strict):
+    id: int
+    title: str
+
+
+class SubtopicRef(TopicRef):
+    question_count: int
+    changed_question_count: int
+
+
+class TopicQuestion(_Strict):
+    """What a topic lists of a stored question: never its options, code or answer."""
+
+    id: int
+    kind: Literal["single", "multiple", "open"]
+    stem: str
+    source_changed: bool
+
+
+class TopicDetail(_Strict):
+    subject: str
+    id: int
+    title: str
+    summary: str
+    source_changed: bool
+    parent: TopicRef | None
+    subtopics: list[SubtopicRef]
+    sources: list[TopicPassage]
+    questions: list[TopicQuestion]
 
 
 class NearestPassage(_Strict):
@@ -374,6 +439,53 @@ class TreeResult(_Strict):
     topics: list[TopicSummary] | None
 
 
+# Mirrors the question gate's reasons in Core's domain.
+QuestionReason = Literal[
+    "unknown_topic_id",
+    "not_a_leaf_topic",
+    "no_questions",
+    "too_large",
+    "code_questions_unsupported",
+    "unknown_kind",
+    "invalid_text",
+    "wrong_answer_key",
+    "duplicate_option",
+    "wrong_citation_count",
+    "duplicate_question",
+    "bank_full",
+    "index_incomplete",
+    "unknown_passage",
+    "sources_outdated",
+    "not_answerable_from_sources",
+]
+
+
+class AcceptedQuestion(_Strict):
+    """`index` is the question's 0-based position in the call."""
+
+    index: int
+    id: int
+
+
+class QuestionRejection(_Strict):
+    """`index` is None for a fault of the whole call."""
+
+    index: int | None
+    reason: QuestionReason
+    detail: str
+
+
+class QuestionResult(_Strict):
+    """Both lists are in call order."""
+
+    accepted: list[AcceptedQuestion]
+    rejected: list[QuestionRejection]
+
+
+class QuestionsRemoved(_Strict):
+    ids: list[int]
+
+
 class TopicInput(BaseModel):
     """A topic as an agent sends it. Unknown fields are ignored, so a topic can be sent back as
     `outline` gave it."""
@@ -382,3 +494,23 @@ class TopicInput(BaseModel):
     summary: str
     id: int | None = None
     subtopics: list["TopicInput"] = []
+
+
+class OptionInput(BaseModel):
+    """An option as an agent sends it. Unknown fields are ignored; an empty text is the gate's
+    to refuse, so one bad option fails its question and not the call."""
+
+    text: str = ""
+    correct: StrictBool
+
+
+class QuestionInput(BaseModel):
+    """A question as an agent sends it. Every field has a default so that a missing one is
+    refused as that question's fault, and unknown fields are ignored."""
+
+    kind: str = ""
+    stem: str = ""
+    code: str | None = None
+    options: list[OptionInput] = []
+    reference_answer: str | None = None
+    handles: list[str] = []

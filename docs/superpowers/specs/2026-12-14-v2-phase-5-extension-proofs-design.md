@@ -24,11 +24,12 @@ One large PR would bury the cost of each adapter in the pipeline refactor. A sep
 
 ## To settle before 5b
 
-Exploring 5b found four points that its design has to resolve. 5b can probably be smaller than described below.
+Exploring 5b and 6b found five points that its design has to resolve. 5b can probably be smaller than described below.
 
 - **OCR languages do nothing today.** The bundled PP-OCRv6 model is multilingual: `ro`, `de`, `fr` and the default all select the same file. Greek, Russian, Korean and Arabic are refused. A language setting needs an engine that reacts to it.
 - **Profile compatibility has nothing to check.** Every index holds the dense, sparse and BM25 channels, so no profile can be incompatible until an index without one exists.
 - **Two rules conflict.** Plain indexing updates only standard Docling, and an outdated active index refuses searches. A student with another index active would lose search after an ordinary `groundly index`.
+- **Both gates must stay fixed.** They pass only their depth and reranking to RAG. Once profiles can change channels, fusion or candidate depth, the gates have to fix those too.
 - **Maps and questions exist by then.** Adding per-representation state migrates `subject.db` files that hold them.
 
 ## What changes an index

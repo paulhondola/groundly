@@ -10,20 +10,33 @@ from groundly_server.infra.mediation import build_mediator
 from groundly_server.infra.memory import SystemProcessMemory
 from groundly_server.infra.rag import HttpRag, ManagedWorker
 from groundly_server.infra.subject_db import SubjectDatabase
-from groundly_server.modules.grounding import GetTopics, GetTree, SubmitTree
-from groundly_server.modules.grounding.adapters import SqlMapStore
+from groundly_server.modules.grounding import (
+    GetTopic,
+    GetTopics,
+    GetTree,
+    RemoveQuestions,
+    SubmitQuestions,
+    SubmitTree,
+)
+from groundly_server.modules.grounding.adapters import SqlMapStore, SqlQuestionStore
 from groundly_server.modules.grounding.application import (
+    GetTopicHandler,
     GetTopicsHandler,
     GetTreeHandler,
+    RemoveQuestionsHandler,
     Revalidator,
+    SubmitQuestionsHandler,
     SubmitTreeHandler,
 )
 from groundly_server.modules.grounding.ports import (
     Admissions,
     CourseFiles,
+    HeldFiles,
     MapStore,
+    PassageLookup,
     PassagePages,
     PassageSearch,
+    QuestionStore,
 )
 from groundly_server.modules.indexing.application import (
     IndexRun,
@@ -166,6 +179,10 @@ class CoreProvider(Provider):
     def map_store(self, database: SubjectDatabase) -> MapStore:
         return SqlMapStore(database)
 
+    @provide
+    def question_store(self, database: SubjectDatabase) -> QuestionStore:
+        return SqlQuestionStore(database)
+
     material_files = provide(LocalMaterialFiles, provides=MaterialFiles)
 
     subject_catalog = provide(
@@ -196,6 +213,8 @@ class CoreProvider(Provider):
             RagIndexer,
             RagSearcher,
             PassageSearch,
+            PassageLookup,
+            HeldFiles,
             PassagePages,
             RagAdmin,
             ModelAdmin,
@@ -226,6 +245,9 @@ def _register(m: Mediator) -> None:
     m.register(SubmitTree, SubmitTreeHandler)
     m.register(GetTree, GetTreeHandler)
     m.register(GetTopics, GetTopicsHandler)
+    m.register(GetTopic, GetTopicHandler)
+    m.register(SubmitQuestions, SubmitQuestionsHandler)
+    m.register(RemoveQuestions, RemoveQuestionsHandler)
     m.register(GetStatus, GetStatusHandler)
     m.register(ListModels, ListModelsHandler)
     m.register(InstallModels, InstallModelsHandler)
