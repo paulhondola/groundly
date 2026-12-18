@@ -23,7 +23,7 @@ from sqlalchemy import (
 from groundly_server.infra.db import sqlite_engine
 from groundly_server.modules.subjects import StoreTooNew, SubjectNotFound
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 metadata = MetaData()
 subject_table = Table(
@@ -128,6 +128,10 @@ question_evidence_table = Table(
     ),
     Column("position", Integer, nullable=False),
 )
+# Deleting a snapshot checks this table by evidence, which the primary key cannot serve.
+question_evidence_index = Index(
+    "ix_question_evidence_evidence_id", question_evidence_table.c.evidence_id
+)
 
 
 class SubjectDatabase:
@@ -163,7 +167,9 @@ class SubjectDatabase:
                     conn.exec_driver_sql(
                         "ALTER TABLE evidence_confirmations ADD COLUMN handle TEXT"
                     )
-                metadata.create_all(conn)  # adds only the missing tables
+                metadata.create_all(conn)  # adds only the missing tables, with their indexes
+                if version == 3:
+                    question_evidence_index.create(conn)
                 if version == 0:
                     conn.execute(
                         subject_table.insert().values(
