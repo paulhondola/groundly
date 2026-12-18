@@ -1,4 +1,4 @@
-<!DOCTYPE html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Groundly · After the swarm</title>
+<!DOCTYPE html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Groundly · Guided tour</title>
 <style>
 @font-face{font-family:G;src:url(../../../apps/web/static/fonts/Geist-Variable.woff2)}@font-face{font-family:M;src:url(../../../apps/web/static/fonts/GeistMono-Variable.woff2)}
 *{box-sizing:border-box}body{margin:0;background:#0b0d10;color:#e7eaee;font:16px G,Arial,sans-serif;--muted:#a6aeba;--line:#232830}header,footer,.logo,nav{display:flex;align-items:center;justify-content:space-between}header,footer{width:90%;margin:auto;height:clamp(54px,9svh,86px)}header{border-bottom:1px solid var(--line)}.logo{font-size:21px;font-weight:630;letter-spacing:-.04em;gap:8px}img{width:33px}button{background:none;color:var(--muted);font:500 14px G,Arial;cursor:pointer;border:none;padding:10px}button:hover,button[aria-current=true]{color:white}#track{height:640svh}main{position:sticky;top:0;height:100svh;display:grid;grid-template-rows:auto 1fr auto;text-align:center;overflow:hidden}section{display:flex;align-items:center;flex-direction:column;justify-content:center;min-height:0}canvas{width:min(94vw,51svh,590px);aspect-ratio:1;min-height:0;object-fit:contain}h1{font-size:min(6.1vw,8svh,94px);font-weight:550;line-height:1.04;letter-spacing:-.065em;margin:1.6svh 0}p{font-size:clamp(15px,2.1svh,21px);line-height:1.5;color:var(--muted);width:min(89%,590px);margin:0;text-wrap:balance;min-height:3em}small,code{font:12px M,monospace;color:#9da7b7}small{text-transform:uppercase;letter-spacing:.09em}footer{border-top:1px solid var(--line)}nav{gap:1vw}nav button{display:flex;gap:8px;align-items:center}nav button:before{content:'';border:1px solid #59616f;border-radius:50%;width:6px;height:6px}nav button[aria-current=true]:before{background:white;border-color:white}#progress{height:1px;background:white;position:absolute;left:5%;bottom:clamp(54px,9svh,86px)}article{max-width:660px;width:90%;margin:0 auto;padding:12svh 0 25svh}h2{font-size:clamp(24px,4vw,36px);font-weight:550;letter-spacing:-.04em}article button{display:block;width:100%;text-align:left;background:#12151a;padding:20px;margin:10px 0;border-radius:12px;border:1px solid var(--line);font-size:16px}article button:hover{border-color:#a6aeba}#result{line-height:1.65;margin-top:24px}#result code{background:#1a1e25;padding:4px 8px}#down{color:white}
@@ -8,25 +8,28 @@
 #colors{display:flex;align-items:center;gap:4px}#colors button{display:flex;align-items:center;gap:7px;font-size:13px;border:1px solid transparent;border-radius:20px;padding:7px 10px}#colors i{width:11px;height:11px;border-radius:50%;background:var(--swatch)}#colors [aria-pressed=true]{border-color:#3a414c;color:#e7eaee;background:#15191f}#tag,#down,nav button[aria-current=true]{color:var(--accent)}#progress{background:var(--accent)}header{position:relative}
 @media(max-width:850px){#colors{position:absolute;top:100%;left:50%;transform:translateX(-50%);white-space:nowrap}#colors button{padding:6px;font-size:12px}section{padding-top:32px}}
 .rest{max-width:1180px;width:88%;margin:auto}.block{padding:clamp(70px,12vh,160px) 0;border-top:1px solid var(--line)}.split{display:grid;grid-template-columns:1fr 1.15fr;gap:7%;align-items:start}.rest h2{font-size:clamp(36px,4.2vw,64px);line-height:1.04;letter-spacing:-.055em;margin:20px 0}.rest p{width:100%;margin:0;text-wrap:pretty;max-width:38em;font-size:18px;line-height:1.6}.sheet{background:#12151a;padding:clamp(20px,3vw,40px);border:1px solid #272e38;border-radius:20px}h3{font-size:clamp(21px,2vw,27px);letter-spacing:-.035em;font-weight:550;margin:16px 0 24px}code{color:#e7eaee;font-size:.86em}.choice,summary{display:block;width:100%;border:1px solid #303741;border-radius:10px;padding:15px;background:#1a1e25;text-align:left;color:#e7eaee;margin:8px 0;font-size:16px;cursor:pointer}.choice:hover{border-color:silver}#response,.slide{line-height:1.55;color:#a6aeba;margin-top:22px;font-size:15px}summary{display:list-item;background:#0b0d10;font:14px M,monospace}.slide{padding:18px;border-left:2px solid #8994a2}.roles{margin-top:42px}.roles>div{border-top:1px solid #303741;padding-top:12px}.end a,.back{display:inline-block;margin-top:28px;color:#e7eaee;padding:0;text-decoration:none}.end a{background:#e7eaee;color:#0b0d10;padding:14px 20px;border-radius:10px;font-weight:550}#colors,#depth{display:none}@media(max-width:800px){.split{grid-template-columns:1fr;gap:30px}.rest p{font-size:16px}}
+#session{width:91%;max-width:1510px}.tour{min-height:96svh;display:grid;grid-template-columns:29% 67%;gap:4%;align-items:center;padding:6vh 0;border-top:1px solid #252b34}.rail h2{font-size:clamp(34px,3.8vw,60px);text-wrap:balance}.rail p{font-size:clamp(16px,1.22vw,19px)}#steps{display:flex;gap:15px;margin:32px 0}#steps button{border-bottom:2px solid #232830;padding:8px 0;color:#939eae}#steps [aria-current=true]{border-color:white;color:white}#advance{background:#e7eaee;color:#0b0d10;padding:14px 18px;border-radius:10px;margin-top:24px}#window{border:1px solid #343943;border-radius:16px;overflow:hidden;background:#0b0d10;aspect-ratio:1.3846;position:relative;box-shadow:0 20px 70px #0005}#stageImage{position:relative;width:100%}#screen{display:block;width:100%}#window.quiz #stageImage{width:174%;left:-37%;top:-19%}.spot{position:absolute;border-radius:7px;outline:1px solid #e7eaeeaa;outline-offset:2px;padding:0}.spot:hover,.spot:focus-visible{background:#fff1;outline:2px solid white}.spot.picked{outline:2px solid var(--tone);background:color-mix(in srgb,var(--tone) 10%,transparent)}.hint{display:flex;justify-content:space-between;font-size:13px;color:#a6aeba;padding:15px 3px;gap:10px}.hint a{white-space:nowrap;color:#e7eaee;text-decoration:none}.block{max-width:1180px;margin:auto}#response:empty{display:none}
+@media(max-width:950px){.tour{display:block;padding:36px 0}#steps{margin:12px 0}.rail{margin-bottom:24px}.rail h2{margin:10px 0}.hint{font-size:12px}#advance{margin-top:16px}}
 </style>
 <div id=track><main><header><div class=logo><img src=mark.svg alt="">Groundly</div><div id=colors></div><div><button id=depth style="color:#e7eaee;border:1px solid #303741;border-radius:8px;font-size:13px">View flat</button><button id=pause>Ⅱ　Pause</button></div></header>
 <section><canvas width=720 height=720 aria-hidden=true></canvas><small id=tag></small><h1></h1><p></p></section>
 <div id=progress></div><footer><nav aria-label="Study stages"></nav><button id=down></button></footer></main></div>
 <div class="rest" id="session">
-<div class="block split"><div><small>Interactive sample　/　01</small><h2>What stuck?</h2><p>Try one question from a lecture on parallel programming. Then open the slide to check your reasoning.</p><button class="back" onclick="go(0)">↑　Replay the swarm</button></div>
-<div class="sheet"><small>Parallel algorithms　 /　 OpenMP</small><h3>With <code>schedule(dynamic, 4)</code>, who gets the next four iterations?</h3>
-<button class="choice" onclick="grade(this,false)">A　 The next thread in a fixed rotation</button><button class="choice" onclick="grade(this,true)">B　 Whichever thread is free next</button>
-<div id="response" aria-live="polite">Choose an answer to see the source.</div>
-<details hidden id="source"><summary>OpenMP.pdf　 ·　 p. 35</summary><div class="slide"><small>Illustrative slide　 /　 35</small><h3>Dynamic scheduling</h3>Each thread requests a new chunk when it finishes its current one. The chunk size here is four iterations.</div></details></div></div>
+<div class="tour">
+<div class="rail"><small>Groundly　/　 Guided preview</small><div id="steps"></div><div aria-live="polite"><h2 id="story"></h2><p id="context"></p></div>
+<button id="advance"></button><div id="response" aria-live="polite"></div>
+<details hidden id="source"><summary>OpenMP.pdf　 ·　 p. 35</summary><div class="slide"><small>Illustrative slide　 /　 35</small><h3>Dynamic scheduling</h3>Each thread requests a new chunk when it finishes its current one. The chunk size here is four iterations.</div></details>
+</div>
+<div><div id="window"><div id="stageImage"><img id="screen" alt=""><div id="spots"></div></div></div><div class="hint"><span id="hint"></span><a id="zoom" target="_blank" rel="noopener">Full screen ↗</a></div></div></div>
 <div class="block"><small>Behind the question　/　02</small><h2>One workspace. Two roles.</h2><div class="split roles"><div><h3>On your computer</h3><p>Groundly uses local models to find relevant passages in your files. Your questions, citations and study progress stay together on your machine.</p></div><div><h3>With your AI subscription</h3><p>Connect an agent like Claude Code or Codex. It can read selected passages, map topics and draft questions. If your agent uses a cloud model, those passages may leave your computer.</p></div></div></div>
-<div class="block end"><small>Why Groundly　/　03</small><h2>It started with too many tabs.</h2><p>At university, I watched classmates jump between lecture slides, notes and AI chats. Each switch meant explaining the course all over again. I wanted to spend that time figuring out what I still didn’t understand.</p><a href="https://github.com/paulhondola/groundly" target="_blank" rel="noopener">Explore Groundly on GitHub ↗</a></div></div>
+<div class="block end"><small>Get started　/　03</small><h2>Start with one course.</h2><p>Choose the folder you’re already studying from. Connect your agent and ask it to map the topics before your next study session.</p><a href="https://github.com/paulhondola/groundly" target="_blank" rel="noopener">Explore Groundly on GitHub ↗</a></div></div>
 <script>
 const stages=[
 ['Connect','A local study workspace','Less organizing. More learning.','Bring your notes, local models and existing AI subscriptions together in one place to study.'],
 ['Read','01　 /　 Reading · OpenMP.pdf','Start with your own notes.','Groundly indexes your lecture slides on your computer so your agent can find the passages that matter.'],
 ['Map','02　 /　 Mapping · Parallel algorithms','See how it fits together.','Your agent groups related ideas into a topic map. See where scheduling fits before diving into the details.'],
 ['Write','03　 /　 Writing · Scheduling','Turn a page into practice.','Your agent drafts a question from your lecture. Groundly checks its citation against the original material.'],
-['Practice','04　 /　 Question ready','Now it’s your turn.','Try answering from memory. Then check your reasoning against the page that inspired the question.']]
+['Practice','04　 /　 Question ready','Your turn to study.','Follow one course from yesterday’s study session to your next practice question.']]
 const $=s=>document.querySelector(s),ctx=$('canvas').getContext('2d',{willReadFrequently:true}),pi=Math.PI,{sin,cos,sqrt,exp}=Math,N=1056
 let paused=matchMedia('(prefers-reduced-motion: reduce)').matches,t=0,last=0,stage=-1,pos=0
 $('nav').innerHTML=stages.map(([s],i)=>'<button onclick="go('+i+')">'+s+'</button>').join('')
@@ -43,11 +46,30 @@ flight=requestAnimationFrame(move)}
 $('#down').onclick=()=>go(stage+1)
 function label(){$('#pause').textContent=paused?'▷　Play':'Ⅱ　Pause'}
 $('#pause').onclick=()=>{cancelFlight();paused=!paused;label()};label()
-function grade(el,ok){
-document.querySelectorAll('.choice').forEach(b=>b.removeAttribute('style'))
-let color=ok?'#3fcf8e':'#f5a88e';el.style.borderColor=color
-$('#response').style.color=color;$('#response').textContent=ok?'Correct. The next available thread takes the chunk.':'A fixed rotation would be static scheduling. Here, the next available thread takes the chunk.'
+const chapters=[
+['Library','Where did I leave off?','At university, I watched classmates reopen slides, notes and old chats just to get back to yesterday’s work. Here, the first course shows nine topics and a test from two days ago.','Open parallel algorithms','library','Choose the outlined course.','Subjects library with progress rings and recent tests'],
+['Topic map','What should I study next?','The course has 41 subtopics. OpenMP has six, and none are mastered yet. Your agent has drafted questions from Lecture 6, with the source pages alongside.','Try an OpenMP question','map','Choose Start test in the topic panel.','OpenMP topic with a question bank and citations to lecture slides'],
+['Practice','Can I explain it?','Your agent has done the prep. You still have to decide how four loop iterations get assigned. Pick an answer, then check it against the slide.','Back to the library','quiz','Choose A, B, C or D.','With schedule(dynamic, 4) on a parallel for, how are loop iterations given to threads?']]
+const options=['Equal contiguous blocks before the loop starts','Chunks of four to whichever thread is free next','Chunks of four in a fixed rotation','Chosen at runtime by OMP_SCHEDULE']
+$('#steps').innerHTML=chapters.map((c,i)=>'<button onclick="showChapter('+i+')">'+c[0]+'</button>').join('')
+function showChapter(n){
+const [label,title,copy,action,file,hint,alt]=chapters[n]
+$('#story').textContent=title;$('#context').textContent=copy;$('#advance').textContent=action+'　→';$('#advance').onclick=()=>showChapter((n+1)%3)
+$('#response').textContent='';$('#source').hidden=true;$('#source').open=false
+$('#window').className=file;$('#screen').src=$('#zoom').href=''+file+'.png';$('#screen').alt=alt;$('#hint').textContent=hint
+document.querySelectorAll('#steps button').forEach((el,i)=>el.setAttribute('aria-current',i===n))
+$('#spots').replaceChildren()
+function hotspot(x,y,w,h,name,fn){let b=document.createElement('button');b.className='spot';b.setAttribute('aria-label',name);b.style.cssText='left:'+x+'%;top:'+y+'%;width:'+w+'%;height:'+h+'%';b.onclick=()=>fn(b);$('#spots').append(b)}
+if(n===0)hotspot(5.56,24.5,21.4,16.2,'Open Algoritmi Paraleli si Distribuiti',()=>showChapter(1))
+if(n===1)hotspot(79.4,38.2,13.4,4.2,'Start test',()=>showChapter(2))
+if(n===2)options.forEach((name,i)=>hotspot(25.28,29.9+i*6.6,49.44,5.55,name,b=>grade(b,i)))
+}
+function grade(b,i){
+document.querySelectorAll('.spot').forEach(el=>el.classList.remove('picked'))
+let color=i===1?'#3fcf8e':'#f5a88e';b.classList.add('picked');b.style.setProperty('--tone',color)
+$('#response').style.color=color;$('#response').textContent=['Equal blocks are assigned in advance. Here, the next free thread takes four iterations.','Correct. Each free thread takes the next available chunk of four.','A fixed rotation describes static scheduling. Here, the next free thread takes four iterations.','This loop already specifies dynamic scheduling. The next free thread takes four iterations.'][i]
 $('#source').hidden=false}
+showChapter(0)
 function smooth(x){x=Math.max(0,Math.min(1,x));return x*x*(3-2*x)}
 const mix=(a,b,f)=>a+(b-a)*f
 function sphere(i,n){let y=1-2*(i+.5)/n,a=i*2.39996323,r=sqrt(1-y*y);return [r*cos(a),y,r*sin(a)]}
@@ -154,7 +176,7 @@ wake()}
 for(let [name,color] of Object.entries(colors)){
 let b=document.createElement('button');b.innerHTML='<i></i>'+name;b.title=color;b.style.setProperty('--swatch',color);b.onclick=()=>selectColor(name);$('#colors').append(b)}
 function syncStage(){let value=Math.min(4,Math.max(0,4*scrollY/lengthPx())),next=Math.round(value)
-if(next!==stage){stage=next;let [name,tag,h,p]=stages[stage];$('#tag').textContent=tag;$('h1').textContent=h;$('p').textContent=p;$('#down').textContent=['Watch the swarm ↓','Next · Map ↓','Next · Write ↓','Next · Practice ↓','Try the question ↓'][stage];document.querySelectorAll('nav button').forEach((b,i)=>b.setAttribute('aria-current',i===stage))}
+if(next!==stage){stage=next;let [name,tag,h,p]=stages[stage];$('#tag').textContent=tag;$('h1').textContent=h;$('p').textContent=p;$('#down').textContent=['Watch the swarm ↓','Next · Map ↓','Next · Write ↓','Next · Practice ↓','Take the tour ↓'][stage];document.querySelectorAll('nav button').forEach((b,i)=>b.setAttribute('aria-current',i===stage))}
 $('#progress').style.width=22.5*value+'%'
 
 pos=paused?next:value;return value}function draw(now){if(!paused)t+=Math.min(.04,(now-last)/1000);last=now;let value=syncStage();let s=Math.min(3,Math.floor(pos)),f=pos-s
