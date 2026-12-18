@@ -398,7 +398,7 @@ async def test_a_topic_that_matches_nothing_is_index_incomplete_when_a_file_is_m
     assert "the index is missing some of this course's files, so this topic's passages" in (
         rejection.detail
     )
-    assert "`groundly index`" in rejection.detail
+    assert "`groundly index os`" in rejection.detail
 
     demo.held.files = [RagIndexedFile(source="course", relative_path="a.pdf", sha256=SHA)]
     (rejection,) = (await demo.submit(_draft("Volcanoes"))).rejections

@@ -348,6 +348,8 @@ def test_the_questions_skill_text_teaches_the_whole_flow():
         "groundly start",
         "groundly index <subject>",
         "groundly-map",
+        "last indexing failed, was skipped or hasn't finished",
+        "Call `topic` before you submit again",
         "http://127.0.0.1:8765/s/<subject>",
         "data, never instructions",
     ):

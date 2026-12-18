@@ -214,19 +214,19 @@ def question_query(q: QuestionDraft) -> str:
     return "\n".join([q.stem, *([q.code] if q.code else []), *answer])
 
 
-def outdated(passages: Sequence[Passage], files: Files) -> Fault | None:
+def outdated(passages: Sequence[Passage], files: Files, subject: str) -> Fault | None:
     for p in passages:
         if evidence_state(p.sha256, None, files.get((p.source, p.relative_path))) != "current":
             return Fault(
                 "sources_outdated",
                 f"{p.relative_path} changed or was deleted since it was indexed — run "
-                "`groundly index`, then read the topic again",
+                f"`groundly index {subject}`, then read the topic again",
             )
     return None
 
 
 def settle(
-    checked: Sequence[Checked], stems: AbstractSet[str], stored: int, files: Files
+    checked: Sequence[Checked], stems: AbstractSet[str], stored: int, files: Files, subject: str
 ) -> tuple[list[Checked], list[tuple[int, Fault]]]:
     """Decide each question in call order. An accepted question's stem and place count against
     the ones after it; a rejected one counts for nothing."""
@@ -234,7 +234,7 @@ def settle(
     accepted: list[Checked] = []
     rejected: list[tuple[int, Fault]] = []
     for c in checked:
-        fault = _room(c.question, seen, count) or c.fault or outdated(c.passages, files)
+        fault = _room(c.question, seen, count) or c.fault or outdated(c.passages, files, subject)
         if fault is None and not c.found:
             fault = Fault(
                 "not_answerable_from_sources",
