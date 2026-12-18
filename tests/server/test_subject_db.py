@@ -6,6 +6,7 @@ import pytest
 from groundly_server.infra.subject_db import (
     SubjectDatabase,
     evidence_table,
+    question_evidence_index,
     question_evidence_table,
     question_options_table,
     questions_table,
@@ -210,6 +211,26 @@ def test_a_failed_upgrade_from_schema_2_changes_nothing(tmp_path):
     assert _state(path) == state and state[0] == 2
     assert _rows(path) == before  # the handle column is not there either
     database.engine("os")
+    assert _state(path)[0] == 4
+
+
+def test_a_failed_upgrade_from_schema_3_changes_nothing(tmp_path, monkeypatch):
+    path = _schema_3(tmp_path)
+    before, state = _rows(path), _state(path)
+    real = question_evidence_index.create
+
+    def create_then_fail(conn):
+        real(conn)
+        raise RuntimeError("disk full")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(question_evidence_index, "create", create_then_fail)
+        with pytest.raises(RuntimeError, match="disk full"):
+            SubjectDatabase(tmp_path).engine("os")
+    assert _state(path) == state and state[0] == 3
+    assert _rows(path) == before
+    assert "ix_question_evidence_evidence_id" not in _evidence_lookup(path)
+    SubjectDatabase(tmp_path).engine("os")
     assert _state(path)[0] == 4
 
 

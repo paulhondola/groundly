@@ -2,20 +2,25 @@
 commit share a transaction. It never writes it."""
 
 import ast
+import re
 from pathlib import Path
 
 GROUNDING = Path(__file__).parents[2] / "apps/server/src/groundly_server/modules/grounding"
 WRITES = {"insert", "update", "delete"}
+RAW_WRITE = re.compile(r"\b(INTO|UPDATE|DELETE\s+FROM)\s+[\"`\[]?materials\b", re.IGNORECASE)
 
 
 def _writes_materials(source: str) -> list[int]:
-    """Lines that build a write on `materials_table`, as a function or as the table's method."""
+    """Lines that build a write on `materials_table`, as a function, as the table's method or
+    as SQL text."""
 
     def is_materials(node: ast.AST) -> bool:
         return isinstance(node, ast.Name) and node.id == "materials_table"
 
     lines = []
     for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Constant) and RAW_WRITE.search(str(node.value)):
+            lines.append(node.lineno)
         if not isinstance(node, ast.Call):
             continue
         func = node.func
@@ -39,6 +44,8 @@ def test_the_check_sees_every_way_to_write():
         "sa.update(materials_table)",
         "conn.execute(delete(materials_table).where(x))",
         "materials_table.insert()",
+        "conn.exec_driver_sql('UPDATE materials SET available = 0')",
+        "conn.exec_driver_sql('INSERT INTO materials VALUES (1)')",
     ):
         assert _writes_materials(write) == [1], write
     assert _writes_materials("select(materials_table)") == []
