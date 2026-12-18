@@ -1,0 +1,165 @@
+<!DOCTYPE html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Groundly · Study workspace prototype</title>
+<style>
+@font-face{font-family:G;src:url(../../../apps/web/static/fonts/Geist-Variable.woff2)}@font-face{font-family:M;src:url(../../../apps/web/static/fonts/GeistMono-Variable.woff2)}
+*{box-sizing:border-box}body{margin:0;background:#0b0d10;color:#e7eaee;font:16px G,Arial,sans-serif;--muted:#a6aeba;--line:#232830}header,footer,.logo,nav{display:flex;align-items:center;justify-content:space-between}header,footer{width:90%;margin:auto;height:clamp(54px,9svh,86px)}header{border-bottom:1px solid var(--line)}.logo{font-size:21px;font-weight:630;letter-spacing:-.04em;gap:8px}img{width:33px}button{background:none;color:var(--muted);font:500 14px G,Arial;cursor:pointer;border:none;padding:10px}button:hover,button[aria-current=true]{color:white}#track{height:640svh}main{position:sticky;top:0;height:100svh;display:grid;grid-template-rows:auto 1fr auto;text-align:center;overflow:hidden}section{display:flex;align-items:center;flex-direction:column;justify-content:center;min-height:0}canvas{width:min(94vw,51svh,590px);aspect-ratio:1;min-height:0;object-fit:contain}h1{font-size:min(6.1vw,8svh,94px);font-weight:550;line-height:1.04;letter-spacing:-.065em;margin:1.6svh 0}p{font-size:clamp(15px,2.1svh,21px);line-height:1.5;color:var(--muted);width:min(89%,590px);margin:0;text-wrap:balance;min-height:3em}small,code{font:12px M,monospace;color:#9da7b7}small{text-transform:uppercase;letter-spacing:.09em}footer{border-top:1px solid var(--line)}nav{gap:1vw}nav button{display:flex;gap:8px;align-items:center}nav button:before{content:'';border:1px solid #59616f;border-radius:50%;width:6px;height:6px}nav button[aria-current=true]:before{background:white;border-color:white}#progress{height:1px;background:white;position:absolute;left:5%;bottom:clamp(54px,9svh,86px)}article{max-width:660px;width:90%;margin:0 auto;padding:12svh 0 25svh}h2{font-size:clamp(24px,4vw,36px);font-weight:550;letter-spacing:-.04em}article button{display:block;width:100%;text-align:left;background:#12151a;padding:20px;margin:10px 0;border-radius:12px;border:1px solid var(--line);font-size:16px}article button:hover{border-color:#a6aeba}#result{line-height:1.65;margin-top:24px}#result code{background:#1a1e25;padding:4px 8px}#down{color:white}
+@media(max-width:760px){h1{font-size:min(11vw,6svh);max-width:94%;text-wrap:balance}canvas{width:min(91vw,42svh)}footer{height:96px;flex-direction:column;justify-content:center}#progress{bottom:96px}nav{gap:0;width:100%;justify-content:space-evenly}nav button{font-size:12px;padding:10px 4px}nav button:before{display:none}small{font-size:10px}p{font-size:15px;min-height:4.5em}}
+@media(max-height:550px){canvas{width:34svh}p{font-size:13px}h1{font-size:6svh}header,footer{height:42px}#progress{bottom:42px}}
+@media(max-width:600px){#compare{position:absolute;right:5%;top:9svh;background:#12151a;border-radius:8px;font-size:12px}}
+#colors{display:flex;align-items:center;gap:4px}#colors button{display:flex;align-items:center;gap:7px;font-size:13px;border:1px solid transparent;border-radius:20px;padding:7px 10px}#colors i{width:11px;height:11px;border-radius:50%;background:var(--swatch)}#colors [aria-pressed=true]{border-color:#3a414c;color:#e7eaee;background:#15191f}#tag,#down,nav button[aria-current=true]{color:var(--accent)}#progress{background:var(--accent)}header{position:relative}
+@media(max-width:850px){#colors{position:absolute;top:100%;left:50%;transform:translateX(-50%);white-space:nowrap}#colors button{padding:6px;font-size:12px}section{padding-top:32px}}
+</style>
+<div id=track><main><header><div class=logo><img src=mark.svg alt="">Groundly</div><div id=colors></div><div><button id=depth style="color:#e7eaee;border:1px solid #303741;border-radius:8px;font-size:13px">View flat</button><button id=pause>Ⅱ　Pause</button></div></header>
+<section><canvas width=720 height=720 aria-hidden=true></canvas><small id=tag></small><h1></h1><p></p></section>
+<div id=progress></div><footer><nav aria-label="Study stages"></nav><button id=down></button></footer></main></div>
+<article><small>Sample question　 /　 Parallel algorithms</small><h2>With schedule(dynamic, 4), which thread gets the next four iterations?</h2><button onclick="answer(false)">A　 The next thread in a fixed rotation</button><button onclick="answer(true)">B　 Whichever thread is free next</button><div id=result aria-live=polite></div><button onclick="go(0)">↑　 Replay the session</button></article>
+<script>
+const stages=[
+['Connect','A local study workspace','Less organizing. More learning.','Bring your notes, local models and existing AI subscriptions together in one place to study.'],
+['Read','01　 /　 Reading · OpenMP.pdf','Start with your own notes.','Groundly indexes your lecture slides on your computer so your agent can find the passages that matter.'],
+['Map','02　 /　 Mapping · Parallel algorithms','See how it fits together.','Your agent groups related ideas into a topic map. See where scheduling fits before diving into the details.'],
+['Write','03　 /　 Writing · Scheduling','Turn a page into practice.','Your agent drafts a question from your lecture. Groundly checks its citation against the original material.'],
+['Practice','04　 /　 Question ready','Now it’s your turn.','Try answering from memory. Then check your reasoning against the page that inspired the question.']]
+const $=s=>document.querySelector(s),ctx=$('canvas').getContext('2d',{willReadFrequently:true}),pi=Math.PI,{sin,cos,sqrt,exp}=Math,N=1056
+let paused=matchMedia('(prefers-reduced-motion: reduce)').matches,t=0,last=0,stage=-1,pos=0
+$('nav').innerHTML=stages.map(([s],i)=>'<button onclick="go('+i+')">'+s+'</button>').join('')
+function lengthPx(){return $('#track').offsetHeight-$('main').offsetHeight}
+let flight=0
+function cancelFlight(){cancelAnimationFrame(flight)}
+for(const event of ['wheel','touchstart','keydown','pointerdown'])addEventListener(event,cancelFlight,{passive:true})
+function go(i){
+cancelFlight()
+const start=scrollY,end=i===5?$('#track').offsetHeight:lengthPx()*i/4,begin=performance.now(),duration=i===5?850:Math.min(7000,3600*Math.max(1,Math.abs(i-pos)))
+if(paused){scrollTo(0,end);return}
+function move(now){let u=Math.min(1,(now-begin)/duration);scrollTo(0,mix(start,end,u-.55*sin(2*pi*u)/(2*pi)));if(u<1)flight=requestAnimationFrame(move)}
+flight=requestAnimationFrame(move)}
+$('#down').onclick=()=>go(stage+1)
+function label(){$('#pause').textContent=paused?'▷　Play':'Ⅱ　Pause'}
+$('#pause').onclick=()=>{cancelFlight();paused=!paused;label()};label()
+function answer(ok){$('#result').style.color=ok?'#3fcf8e':'#f5a88e';$('#result').innerHTML=(ok?'Correct. ':'That’s a fixed schedule. ')+'With dynamic scheduling, a free thread takes the next available chunk. <code>OpenMP.pdf · p.35</code>'}
+function smooth(x){x=Math.max(0,Math.min(1,x));return x*x*(3-2*x)}
+const mix=(a,b,f)=>a+(b-a)*f
+function sphere(i,n){let y=1-2*(i+.5)/n,a=i*2.39996323,r=sqrt(1-y*y);return [r*cos(a),y,r*sin(a)]}
+const points=Array.from({length:N},(_,i)=>sphere(i,N))
+function shape(parts){
+const dots=[]
+for(const [d,weight=1,opacity=.94,radius=1] of parts){
+const path=document.createElementNS('http://www.w3.org/2000/svg','path')
+path.setAttribute('d',d)
+dots.push({path,weight,opacity,radius,length:path.getTotalLength()})}
+let total=dots.reduce((a,p)=>a+p.length*p.weight,0)
+return points.map((_,i)=>{
+let dist=(i+.5)*total/N
+for(let p of dots){
+if(dist<p.length*p.weight){let v=p.path.getPointAtLength(dist/p.weight);return [v.x/100,v.y/100,0,p.opacity,p.radius]}
+dist-=p.length*p.weight}
+})}
+function circle(x,y,r){return 'M'+(x-r)+' '+y+'a'+r+' '+r+' 0 1 0 '+(2*r)+' 0a'+r+' '+r+' 0 1 0 '+(-2*r)+' 0'}
+let book=[['M0 -46 Q-41 -76 -91 -58 V56 Q-41 38 0 68 Q41 38 91 56 V-58 Q41 -76 0 -46 Z M0 -46 V68',1.25],['M-91 -48 L-101 -45 V68 Q-50 52 0 77 Q50 52 101 68 V-45 L91 -48',1,.65]]
+for(let side of [-1,1])for(let row=0;row<7;row++){
+let y=-39+row*12
+book.push(['M'+side*15+' '+(y+6)+' Q'+side*41+' '+(y-7)+' '+side*(row===6?53:76)+' '+(y+(row===6?-4:0)),.66,.52,.76])}
+let tree=[['M0 -51 V-32 M-61 -9 V-32 H61 V-9 M-61 25 V42 M61 25 V42 M-90 62 V42 H-32 V62 M32 62 V42 H90 V62',1,.62]]
+for(let [x,y,r] of [[0,-75,24],[-61,8,17],[61,8,17],[-90,74,12],[-32,74,12],[32,74,12],[90,74,12]]){
+tree.push([circle(x,y,r),1.25],[circle(x,y,r*.54),.93,.48,.8],[circle(x,y,r*.21),1,.8,.82])}
+let question=[]
+for(let j=-4;j<=4;j++){
+let r=44+j*2.7
+question.push(['M'+(-r)+' -39 C'+(-r)+' '+(-39-r*1.35)+' '+r+' '+(-39-r*1.35)+' '+r+' -39 C'+r+' 1 '+(j*2.7)+' -5 '+(j*2.7)+' 28 V39',1,.95-Math.abs(j)*.07,.91],[circle(0,73,8+j*1.45),1,.87,.94])}
+let check=[[circle(0,0,88),1,.54],[circle(0,0,84),1,.32]]
+for(let j=-4;j<=4;j++)check.push(['M-44 '+(j*2.2)+' L-12 '+(32+j*2.2)+' L49 '+(-31+j*2.2),1,.97,.94])
+const shapes=[null,shape(book),shape(tree),shape(question),shape(check)]
+let dimensional=true
+$('#depth').onclick=()=>{dimensional=!dimensional;$('#depth').textContent=dimensional?'View flat':'View 3D';wake()}
+const models=[null,[],[],[],[]]
+function sample(arr,n,fn){for(let j=0;j<n;j++)arr.push(fn(j/n,j))}
+function page(side,u,v,level){
+const ridge=sin(u*pi),lift=.21*ridge+.10*u
+return [side*(.91*u+.014),v*1.14-.57+.12-.13*ridge-.07*u+.042*level,lift-.12*level+.025*cos(v*pi),level?.55:.98,level?.78:1]}
+for(let side of [-1,1]){
+const arr=models[1]
+for(let l=0;l<3;l++){
+const n=l?34:52
+sample(arr,n,u=>page(side,u,1,l))
+sample(arr,n,v=>page(side,1,v,l))
+sample(arr,n,u=>page(side,u,0,l))}
+sample(arr,42,v=>page(side,0,v,0))
+for(let row=0;row<8;row++)sample(arr,row===7?14:16,u=>{
+let p=page(side,.14+u*(row===7?.44:.75),.15+.095*row,0)
+p[3]=.64;p[4]=.76;return p})
+}
+const balls=[[0,-.67,.05,.255],[-.54,-.01,-.24,.19],[.54,-.01,.22,.19],[-.83,.64,.19,.14],[-.28,.64,-.25,.14],[.28,.64,.32,.14],[.83,.64,-.17,.14]]
+balls.forEach(([x,y,z,r],j)=>{
+let n=[220,132,132,80,80,80,80][j]
+sample(models[2],n,(_,i)=>{let [a,b,c]=sphere(i,n);return [x+r*a,y+r*b,z+r*c,.58+.41*c,1+.28*c]})
+if(j){const parent=balls[Math.floor((j-1)/2)]
+sample(models[2],42,(u,i)=>{let v=.16+.64*u;return [mix(parent[0],x,v)+.023*sin(i*.64),mix(parent[1],y,v),mix(parent[2],z,v)+.023*cos(i*.64),.75,.8]})}})
+const cloud=[],anchors=[],links=[],tree3=models[2]
+let constellation=true,seed=172
+function random(){seed=seed*16807%2147483647;return seed/2147483647}
+for(let j=0;j<18;j++){
+const center=sphere(j,18).map(x=>x*(.72+.18*random())+.076*(random()-.5))
+const count=[95,39,62,47,83,26][j%6],radius=.10+.00145*count
+anchors.push(cloud.length)
+cloud.push([...center,1,1.9+random()*.72])
+let tilt=random()*pi
+for(let k=1;k<count;k++){
+const [x,y,z]=sphere(k,count),r=radius*Math.pow(random(),.57)
+cloud.push([center[0]+r*(x*cos(tilt)-.68*y*sin(tilt)),center[1]+r*(x*sin(tilt)+.68*y*cos(tilt)),center[2]+r*z*.84,.31+.57*random(),.47+.47*random()])
+}}
+for(let a of anchors){
+let near=anchors.filter(b=>a!==b).sort((b,c)=>distance(a,b)-distance(a,c))
+for(let b of near.slice(0,3))if(!links.some(([i,j])=>i===b&&j===a))links.push([a,b])
+}
+function distance(i,j){return Math.hypot(...[0,1,2].map(n=>cloud[i][n]-cloud[j][n]))}
+models[2]=cloud
+
+function tube(arr,d,steps,around,r){
+let path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',d)
+let len=path.getTotalLength()
+sample(arr,steps*around,(_,i)=>{
+let u=Math.floor(i/around)/(steps-1),a=2*pi*(i%around)/around+u*1.6,p=path.getPointAtLength(u*len),q=path.getPointAtLength(u*len-.25),w=path.getPointAtLength(u*len+.25),b=Math.atan2(w.y-q.y,w.x-q.x)
+return [p.x/100-r*cos(a)*sin(b),p.y/100+r*cos(a)*cos(b),r*sin(a)+.11*sin(u*pi*2),.55+.41*sin(a),.92+.19*sin(a)]})}
+tube(models[3],'M-46 -38 C-46 -98 46 -99 46 -40 C46 3 0 -7 0 34',76,12,.126)
+sample(models[3],144,(_,i)=>{let [x,y,z]=sphere(i,144);return [.145*x,.74+.145*y,.145*z,.58+.4*z,1+.24*z]})
+sample(models[4],576,(_,i)=>{let a=2*pi*Math.floor(i/6)/96,b=i*pi/3,r=.87+.055*cos(b);return [r*cos(a),r*sin(a),.055*sin(b)-.13,.46+.28*sin(b),.83]})
+tube(models[4],'M-45 -3 L-15 28 Q-12 31 -9 28 L45 -31',48,10,.085)
+models[4].slice(576).forEach(p=>p[2]+=.19)
+function target(s,i){
+if(s&&!dimensional)return shapes[s][i]
+if(s){
+let [x,y,z,alpha,r]=models[s][i],yaw=s===2&&constellation?t*.083+.27:.38*sin(t*.35+.75),pitch=s===1?.44+.09*cos(t*.31):.16*cos(t*.29),roll=.045*sin(t*.25)
+let xx=x*cos(yaw)+z*sin(yaw),zz=z*cos(yaw)-x*sin(yaw),yy=y*cos(pitch)-zz*sin(pitch),depth=y*sin(pitch)+zz*cos(pitch),scale=1/(1-.24*depth)
+return [(xx*cos(roll)-yy*sin(roll))*scale,(xx*sin(roll)+yy*cos(roll))*scale,depth,Math.min(1,alpha*(.89+depth*.55)),r*scale]}
+
+let [x,y,z]=points[i],a=t*.071,b=.98+.017*sin(2.5*y+t*.62)+.019*cos(4*x-2*z+t*.4),depth=z*cos(a)-x*sin(a)
+return [(x*cos(a)+z*sin(a))*b,y*b,depth,.54+.44*depth,1]}
+const colors={'Silver':'#E7EAEE','Periwinkle':'#A6B4FF','Ice':'#84D9F5','Amber':'#F2C878'}
+let accent
+function selectColor(name){
+accent=colors[name];document.documentElement.style.setProperty('--accent',accent)
+for(let b of $('#colors').children)b.setAttribute('aria-pressed',b.textContent===name)
+wake()}
+for(let [name,color] of Object.entries(colors)){
+let b=document.createElement('button');b.innerHTML='<i></i>'+name;b.title=color;b.style.setProperty('--swatch',color);b.onclick=()=>selectColor(name);$('#colors').append(b)}
+function syncStage(){let value=Math.min(4,Math.max(0,4*scrollY/lengthPx())),next=Math.round(value)
+if(next!==stage){stage=next;let [name,tag,h,p]=stages[stage];$('#tag').textContent=tag;$('h1').textContent=h;$('p').textContent=p;$('#down').textContent=['Watch the swarm ↓','Next · Map ↓','Next · Write ↓','Next · Practice ↓','Try the question ↓'][stage];document.querySelectorAll('nav button').forEach((b,i)=>b.setAttribute('aria-current',i===stage))}
+$('#progress').style.width=22.5*value+'%'
+
+pos=paused?next:value;return value}function draw(now){if(!paused)t+=Math.min(.04,(now-last)/1000);last=now;let value=syncStage();let s=Math.min(3,Math.floor(pos)),f=pos-s
+ctx.setTransform(295,0,0,295,360,360);ctx.clearRect(-2,-2,4,4);ctx.fillStyle='#e7eaee';ctx.strokeStyle=accent
+if(dimensional&&constellation&&Math.abs(pos-2)<.35){
+const fade=smooth(1-(Math.abs(pos-2)-.08)/.27)
+for(let j=0;j<links.length;j++){
+const [a,b]=links[j],v=target(2,a),w=target(2,b),z=(v[2]+w[2])/2
+const pulse=Math.pow(.5+.5*cos(t*.62+j*2.4),10)
+ctx.globalAlpha=fade*(.22+.16*z+.26*pulse);ctx.lineWidth=.0043+.0018*z
+ctx.beginPath();ctx.moveTo(v[0],v[1]);ctx.lineTo(w[0],w[1]);ctx.stroke()
+}}
+let batches=Array.from({length:16},()=>new Path2D());for(let i=0;i<N;i++){let a=target(s,i),b=target(s+1,i),k=i*.035+sin(i*.18)*.25,g=smooth((f-.095-.19*(.5+.5*sin(k+i*.011)))/.62),drift=sin(pi*g),angle=k+3.1*g+.36*sin(t*.46+k),r=drift*(.29+.12*sin(2*k+t*.35)+.06*cos(i*2.4)),x=mix(a[0],b[0],g)+r*cos(angle),y=mix(a[1],b[1],g)+r*sin(angle)+.07*drift*sin(5*k+t*.52),z=mix(a[2],b[2],g)+.23*drift*cos(angle)
+let path=batches[Math.round(15*Math.min(1,mix(a[3],b[3],g)+.16*drift))],radius=.0105*(1+z*.37)*mix(a[4],b[4],g);path.moveTo(x+radius,y);path.arc(x,y,radius,0,2*pi)} batches.forEach((path,j)=>{ctx.globalAlpha=j/15;ctx.fillStyle=j>=12?accent:"#e7eaee";ctx.fill(path)})
+if(!paused&&scrollY<lengthPx()+innerHeight*.65&&(dimensional||value<.905||Math.abs(value-Math.round(value))>.09))requestAnimationFrame(loop);else running=false}
+let running=false
+function loop(now){running=true;draw(now)}
+function wake(){if(!running){running=true;requestAnimationFrame(loop)}}
+addEventListener('scroll',()=>{syncStage();wake()});addEventListener('resize',wake);$('#pause').addEventListener('click',wake);history.scrollRestoration='manual';selectColor('Silver');scrollTo(0,0);wake()
+</script></html>
