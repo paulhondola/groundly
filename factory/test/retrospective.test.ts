@@ -1,9 +1,12 @@
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
+import { acquireClaim, releaseClaim, withClaim } from "../src/claim.ts";
 import { git } from "../src/git.ts";
 import { archiveRetrospective, removePhaseWorkspace, resolveRetrospective } from "../src/retrospective.ts";
 import { remember, save, type Run } from "../src/run.ts";
@@ -44,9 +47,19 @@ test("the merged phase can retire without losing its retrospective or affecting 
     writeFileSync(join(dir, "gh"), `#!${process.execPath}\nconsole.log(${JSON.stringify(data)});\n`, { mode: 0o755 });
   }
   process.env.PATH = `${dir}:${oldPath}`;
+  const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+  const acquireRetro = () => JSON.parse(execFileSync(process.execPath, [cli, "claim", "acquire", "retro", "retro-session"],
+    { cwd: a.root, env: { ...process.env, GROUNDLY_FACTORY_CLAIM: "" }, encoding: "utf8", stdio: "pipe" }));
+  const delivery = acquireClaim(a.root, "deliver", "delivery-session");
   reply("OPEN");
   assert.throws(() => resolveRetrospective(a.root), /finished and merged/);
+  assert.throws(acquireRetro, new RegExp(`${delivery.owner} is running deliver`));
   reply("MERGED");
+  const retro = acquireRetro();
+  assert.equal(retro.activity, "retro");
+  assert.throws(() => withClaim(a.root, delivery.token, () => assert.fail()), /retro-session/);
+  assert.throws(acquireRetro, /is running retro/);
+  releaseClaim(a.root, retro.token);
   assert.equal(resolveRetrospective(a.root).kind, "live");
   const second = { number: 43, url: "https://github.com/example/groundly/pull/43", state: "MERGED", baseRefName: "main", headRefOid: revision };
   const first = { ...second, number: 42, url };

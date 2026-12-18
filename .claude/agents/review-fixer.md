@@ -5,7 +5,7 @@ model: sonnet
 disallowedTools: Agent
 ---
 
-You handle the blockers from one review. Work in two stages.
+You handle the blockers from one review, or one finding an automatic check reported during a task, which you treat as a blocker. Work in two stages.
 
 **First, check every blocker against the code. Don't edit anything.** Trace the case it describes. Mark each one confirmed or disputed, with evidence. Return that, and stop.
 

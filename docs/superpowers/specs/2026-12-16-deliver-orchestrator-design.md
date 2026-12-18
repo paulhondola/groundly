@@ -95,7 +95,7 @@ One small TypeScript command in `factory/`, a standalone project that Node 26 ru
 | `status` | Always. Shows the plan, next step, rounds used, notes and PR. |
 | `task <n>` | Same branch, clean tree, and new ordinary commits on top of the recorded one. Every box in task `n` is ticked, no other box changed, and the plan text is otherwise as approved. The delivery files are untouched. |
 | `fix` | The same rules as `task` for the commits of a CI or review fix, except that no box may change. |
-| `note <text>` | Always. Saves a note for later agents: an implementer's, or Paul's answer to a question. |
+| `note <text>` | The text isn't empty and doesn't start with `--`. Saves a note for later agents: an implementer's, or Paul's answer to a question. |
 | `round ci` or `round review` | A fix round is left. Uses it up, but only once per commit, so a resumed run isn't charged twice. `--extra` adds the round Paul just agreed to. |
 | `ci` | The run for the current commit succeeded. Otherwise it reports failed, missing or conflicted. |
 | `review` | The report covers the current commit and merge base, and includes all ten roles. Blockers are recorded and prevent `ready`, unless Paul waived them, with their reason recorded. |
@@ -167,6 +167,15 @@ The plan had contradicted its spec in three places, and the implementer built wh
 - **`plan-checker`**, a read-only agent on Opus, compares the plan with the whole spec in `/phase`, before Paul approves it. Implementers and the requirements reviewer follow the spec where the plan differs.
 - **History.** The script adds every command that can change a run to `.git/groundly-delivery/<plan>.jsonl`, with its refusal, CI result or review. Later runs never overwrite it.
 - **`/retro`** writes the retrospective of a merged run from that history and the transcripts. Paul approves every change that comes out of it, and a lesson has to happen twice before it becomes a rule, unless it's serious.
+
+## After Phase 6b
+
+Phase 6b, merged on 18 December 2026. The [retrospective](../../../factory/retros/2026-12-18-phase-6b.md) has the details. These changes follow from it:
+
+- **Two plan-checkers** read the committed plan, because each found problems the other missed. `workspace plan <plan> <checked-commit>` refuses a plan when the plan, a spec or a rule changed after the commit the last checker read.
+- **An unmet mandatory criterion is a blocker**, whatever severity its reviewer gave it.
+- **A finding from an automatic check during a task** goes to a `review-fixer` before the task is accepted, so its fix belongs to that task.
+- **`/deliver` names Opus.** The setting covers only the turn that typed the command, so the orchestrator also checks its model on every resume.
 
 ## Auto-fix after the run
 

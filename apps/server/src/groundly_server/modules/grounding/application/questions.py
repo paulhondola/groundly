@@ -51,7 +51,7 @@ _NOT_INDEXED = (
 )
 _INCOMPLETE = (
     "the index is missing some of this course's files — connect any unplugged source, run "
-    "`groundly index` and let it finish, then submit again"
+    "`groundly index {subject}` and let it finish, then submit again"
 )
 
 
@@ -153,9 +153,9 @@ class SubmitQuestionsHandler:
                     if incomplete is None:
                         incomplete = await index_incomplete(subject, materials, self._held)
                     if incomplete:
-                        fault = Fault("index_incomplete", _INCOMPLETE)
+                        fault = Fault("index_incomplete", _INCOMPLETE.format(subject=subject))
             else:
-                fault = outdated(passages, files)
+                fault = outdated(passages, files, subject)
             checked.append(Checked(index, q, passages, fault, False))
 
         asked = [c for c in checked if c.fault is None]

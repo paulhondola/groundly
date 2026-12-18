@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { acquireClaim, releaseClaim, withClaim, type Activity } from "./claim.ts";
+import { acquireClaim, currentClaim, releaseClaim, withClaim, type Activity } from "./claim.ts";
 import { git } from "./git.ts";
 import { ci, ready, review } from "./github.ts";
 import { archiveRetrospective, removePhaseWorkspace, resolveRetrospective } from "./retrospective.ts";
@@ -11,6 +11,18 @@ import { draftPlan, fix, note, recordSession, registerPhasePlan, remember, round
 import { ensureWorkspace, phaseWorkspace, renameWorkspace } from "./workspace.ts";
 
 const factoryCli = fileURLToPath(import.meta.url);
+
+// A finished run keeps its claim until the PR is merged. Its retrospective is the next writer.
+function finishedDelivery(root: string): string | undefined {
+  const current = currentClaim(root);
+  if (current?.activity !== "deliver") return undefined;
+  try {
+    resolveRetrospective(root);
+    return current.owner;
+  } catch {
+    return undefined; // Not merged, or GitHub can't say: the refusal names the writer to recover.
+  }
+}
 
 async function main(args: string[]): Promise<unknown> {
   const root = git(process.cwd(), "rev-parse", "--show-toplevel");
@@ -28,12 +40,14 @@ async function main(args: string[]): Promise<unknown> {
       removePhaseWorkspace(root, flag);
       return { removed: flag };
     }
-    if (value === "plan" && flag && args.length === 3) return write(() => { registerPhasePlan(root, flag); return { plan: flag }; });
+    if (value === "plan" && flag && home && args.length === 4) {
+      return write(() => { registerPhasePlan(root, flag, home); return { plan: flag }; });
+    }
     if (value === "rename" && flag && args.length === 3) return write(() => renameWorkspace(root, flag));
     if (value && (args.length === 2 || (args.length === 4 && flag === "--home" && home))) {
       return { ...ensureWorkspace(root, value, home ?? process.env.GROUNDLY_WORKSPACE_HOME ?? join(homedir(), "Developer", "groundly-worktrees")), factoryCli };
     }
-    throw new Error("Usage: workspace <phase> [--home <absolute-path>] | workspace current | workspace plan <path> | workspace rename <phase> | workspace remove <phase>");
+    throw new Error("Usage: workspace <phase> [--home <absolute-path>] | workspace current | workspace plan <path> <checked-commit> | workspace rename <phase> | workspace remove <phase>");
   }
   if (name === "claim") {
     if (value === "release" && args.length === 2) {
@@ -41,7 +55,7 @@ async function main(args: string[]): Promise<unknown> {
       return { released: true };
     }
     if (value === "acquire" && flag && home && args.length === 4 && flag !== "cleanup") {
-      return acquireClaim(root, flag as Activity, home, undefined, token);
+      return acquireClaim(root, flag as Activity, home, flag === "retro" && !token ? finishedDelivery(root) : undefined, token);
     }
     if (value === "recover" && flag && home && args[4] && args.length === 5 && home !== "cleanup") {
       return acquireClaim(root, home as Activity, args[4], flag);

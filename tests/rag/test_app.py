@@ -64,19 +64,13 @@ def rag(tmp_path, cached_models):
 async def test_every_route_needs_the_token(tmp_path):
     app = create_app(token="t", home=tmp_path, embedder=HashEmbedder())
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://rag") as c:
-        for method, path in [
-            ("GET", "/health"),
-            ("POST", "/index"),
-            ("POST", "/indexed"),
-            ("POST", "/index/op-00001/cancel"),
-            ("POST", "/search"),
-            ("POST", "/search/batch"),
-            ("POST", "/page"),
-            ("POST", "/subjects/os/drop"),
-            ("GET", "/models"),
-            ("POST", "/models/install"),
-            ("POST", "/models/uninstall"),
-        ]:
+        routes = [
+            (method, route.path.format(**dict.fromkeys(route.param_convertors, "x")))
+            for route in app.routes
+            for method in route.methods
+        ]
+        assert ("POST", "/passages") in routes
+        for method, path in routes:
             for headers in ({}, {"Authorization": "Bearer wrong"}):
                 r = await c.request(method, path, headers=headers)
                 assert r.status_code == 401, path

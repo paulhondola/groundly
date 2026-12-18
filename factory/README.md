@@ -18,7 +18,7 @@ flowchart TB
         spec --> approve{"You approve<br/>the spec?"}:::you
         approve -- "changes" --> spec
         approve -- "yes" --> plan["Write the plan,<br/>script checks its format"]:::session
-        plan --> checker["plan-checker<br/>compares plan and spec"]:::opus
+        plan --> checker["Two plan-checkers<br/>compare plan and spec"]:::opus
         checker -- "problems" --> plan
     end
 
@@ -67,7 +67,7 @@ A failure the change didn't cause is rerun once before anyone fixes anything. Wh
 
 ## Plan
 
-`/phase` reads the architecture and the previous phase, then grills you on what's still open. You choose how to test doubts, and you approve the spec. It writes the plan in the format `/deliver` needs and checks it, and a separate `plan-checker` agent compares it with the whole spec. Nothing is built or pushed.
+`/phase` reads the architecture and the previous phase, then grills you on what's still open. You choose how to test doubts, and you approve the spec. It writes the plan in the format `/deliver` needs and checks it, and two separate `plan-checker` agents compare it with the whole spec. A plan or spec edited after its last check can't be handed over. Nothing is built or pushed.
 
 ## Deliver
 
@@ -75,7 +75,7 @@ A failure the change didn't cause is rerun once before anyone fixes anything. Wh
 
 ### Start
 
-Run `/phase <id>` in Claude Code or `$phase <id>` in Codex. The factory creates or reopens its Git worktree. By default a new checkout is `~/Developer/groundly-worktrees/<id>` on branch `v2-phase-<id>`. Set `GROUNDLY_WORKSPACE_HOME` to an absolute directory to use a different parent. Work on an existing phase in its original checkout. For a fresh delivery session, open the exact workspace path from the planning handoff.
+Run `/phase <id>` in Claude Code or `$phase <id>` in Codex. The factory creates or reopens its Git worktree. By default a new checkout is `~/Developer/groundly-worktrees/<id>` on branch `v2-phase-<id>`. Set `GROUNDLY_WORKSPACE_HOME` to an absolute directory to use a different parent. Work on an existing phase in its original checkout. If you rename its branch between `codex/v2-phase-<id>` and `v2-phase-<id>` before delivery starts, run `/phase <id>` again so the factory records the new name. For a fresh delivery session, open the exact workspace path from the planning handoff.
 
 In Claude Code, launch from that directory and type `/deliver docs/superpowers/plans/<plan>.md`. In Codex, open the directory and invoke `$deliver` with that path. This approves the committed plan. The planning handoff records which plan belongs to that workspace. The factory can plan or deliver another phase concurrently in its own worktree. The Git worktree isolates checkout files and run state. Git remotes, the upstream base and any Groundly services you start are shared.
 
@@ -93,7 +93,7 @@ Keep the session open, and don't edit the checkout during a run.
 
 - **Status:** invoke the delivery skill with no plan in the phase workspace. Status is read-only and available to another session.
 - **Resume:** after a stopped session, reopen the same workspace and invoke delivery with the same plan. Finished tasks aren't repeated.
-- **Recover a writer:** if a stopped session left a claim, confirm that its orchestrator, agents and post-ready monitor are stopped. Use the owner ID in the refusal with `node factory/src/cli.ts claim recover <owner> <activity> <new-session-label>` in the same workspace. Pass the new token when invoking the skill again and to guarded commands via `GROUNDLY_FACTORY_CLAIM`. Keep that token local. A normal handoff releases the claim with `claim release`.
+- **Recover a writer:** if a stopped session left a claim, confirm that its orchestrator, agents and post-ready monitor are stopped. Use the owner ID in the refusal with `node factory/src/cli.ts claim recover <owner> <activity> <new-session-label>` in the same workspace. Pass the new token when invoking the skill again and to guarded commands via `GROUNDLY_FACTORY_CLAIM`. Keep that token local. A normal handoff releases the claim with `claim release`. A finished delivery needs no recovery: `/retro` takes its claim over once the PR is merged.
 - **Change the plan or incorporate `main`:** commit the approved change, then resume delivery. The script asks for acceptance when the plan has changed or a merge has been added.
 
 ### After a run

@@ -24,7 +24,7 @@ Write questions from a course's own material and store them in Groundly's questi
 7. **Read every passage.**
     - A passage whose `uri` ends in `#page=N` is a page. Open it with `get_page`, passing the `uri` exactly as given (never URL-encoded), and read the whole page, once. When the page stops mid-idea, change `N` to read the next one.
     - A passage whose `uri` has no `#page` comes from a whole file (plain text, a notebook, most Markdown and Word files). Never open it with `get_page`, which returns the entire file. Work from the passage text `topic` gave you, and `search` its `heading_path` for the passages around it.
-    - A passage whose `uri` is null comes from a file that changed or was removed since the topic was mapped. Work from its text only if the topic's other passages support it, and cite nothing from it.
+    - A passage whose `uri` is null can't be opened. Its `state` says why. `changed` or `removed`: its file changed or was deleted since the topic was mapped, so work from its text only if the topic's other passages support it. `current`: the course still says this, but the file's last indexing failed, was skipped or hasn't finished, so tell the student to run `groundly index <subject>`.
     - A passage whose `handle` is null can't be cited. `search` for its text and cite the hit with the same text, if there is one.
     - A hit or page chunk marked `stale` was read from an older revision of its file. It can't be cited either.
 8. **Fill the gaps.** `search` the topic's title and the key terms of its summary for material the passages miss. Keep only what is about this topic.
@@ -68,7 +68,9 @@ Write questions from a course's own material and store them in Groundly's questi
     - `sources_outdated`: a cited passage comes from a file that changed or was deleted since it was indexed. Rewording will not help. Tell the student to run `groundly index <subject>` and wait for it to finish, then call `topic` again for new handles and write again.
     - `index_incomplete`: the index is missing some of the course's files. Tell the student to connect any unplugged source, run `groundly index <subject>` and let it finish, then call `topic` again for new handles.
     - `not_answerable_from_sources`: the question's own text doesn't find any passage it cites. Cite the passages it is drawn from, or rewrite it from them. Drop a question the course does not support.
-23. **If the call fails with "was removed or given subtopics",** nothing was stored for that topic. Call `outline` and choose again.
+23. **If the call itself fails:**
+    - With "was removed or given subtopics", nothing was stored for that topic. Call `outline` and choose again.
+    - With no answer (a timeout or a lost connection), the questions may already be stored. Call `topic` before you submit again, and send only those whose stems it doesn't list.
 
 ## Hand over
 

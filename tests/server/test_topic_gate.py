@@ -45,7 +45,7 @@ def test_off_topic_node_rejects_whole_tree_with_score_and_nearest():
     tree = [_topic(subtopics=(_topic("French Revolution"),))]
     nearest = _passage(-5.0, page=2)
 
-    topics, rejections = plan(tree, [[_passage(3.0)], [_passage(-7.0), nearest]], FILES)
+    topics, rejections = plan(tree, [[_passage(3.0)], [_passage(-7.0), nearest]], FILES, "os")
 
     assert topics == []
     (rejection,) = rejections
@@ -55,17 +55,17 @@ def test_off_topic_node_rejects_whole_tree_with_score_and_nearest():
     assert (rejection.score, rejection.nearest) == (-5.0, nearest)
 
     # a failing big topic does not hide its subtopic's failure
-    _, rejections = plan(tree, [[_passage(-5.0)], [_passage(-5.0)]], FILES)
+    _, rejections = plan(tree, [[_passage(-5.0)], [_passage(-5.0)]], FILES, "os")
     assert [r.path for r in rejections] == [("Deadlocks",), ("Deadlocks", "French Revolution")]
 
 
 def test_score_exactly_at_cutoff_passes_and_below_is_rejected():
     at = _passage(1.0)
-    topics, rejections = plan([_topic()], [[at]], FILES)
+    topics, rejections = plan([_topic()], [[at]], FILES, "os")
     assert rejections == []
     assert [t.sources for t in topics] == [(at,)]
 
-    topics, rejections = plan([_topic()], [[_passage(0.999)]], FILES)
+    topics, rejections = plan([_topic()], [[_passage(0.999)]], FILES, "os")
     assert topics == []
     assert [(r.reason, r.score) for r in rejections] == [("below_relevance_cutoff", 0.999)]
 
@@ -74,7 +74,7 @@ def test_an_accepted_tree_keeps_its_shape_and_ids():
     tree = [_topic(id=4, subtopics=(_topic("Detection", "Finding the cycle"),)), _topic("Locks")]
     first, second, third = _passage(2.0, page=1), _passage(2.0, page=2), _passage(2.0, page=3)
 
-    (big, other), rejections = plan(tree, [[first], [second], [third]], FILES)
+    (big, other), rejections = plan(tree, [[first], [second], [third]], FILES, "os")
 
     assert rejections == []
     assert (big.id, big.title, big.summary, big.sources) == (
@@ -90,10 +90,10 @@ def test_an_accepted_tree_keeps_its_shape_and_ids():
 
 def test_sources_are_the_best_five_at_or_above_the_cutoff():
     scores = [0.5, 4.0, 0.999, 1.0, 7.0, 2.0, -3.0, 6.0, 1.5, 3.0, 5.0, 0.0]
-    topics, _ = plan([_topic()], [[_passage(s) for s in scores]], FILES)
+    topics, _ = plan([_topic()], [[_passage(s) for s in scores]], FILES, "os")
     assert [p.score for p in topics[0].sources] == [7.0, 6.0, 5.0, 4.0, 3.0]
 
-    topics, _ = plan([_topic()], [[_passage(s) for s in (0.999, 1.0, 2.0)]], FILES)
+    topics, _ = plan([_topic()], [[_passage(s) for s in (0.999, 1.0, 2.0)]], FILES, "os")
     assert [p.score for p in topics[0].sources] == [2.0, 1.0]
 
 
@@ -109,7 +109,7 @@ def test_sources_are_the_best_five_at_or_above_the_cutoff():
 )
 def test_only_present_passages_count(unusable):
     good = _passage(2.0)
-    topics, rejections = plan([_topic()], [[_passage(9.0, **unusable), good]], FILES)
+    topics, rejections = plan([_topic()], [[_passage(9.0, **unusable), good]], FILES, "os")
     assert rejections == []
     assert topics[0].sources == (good,)
 
@@ -118,29 +118,29 @@ def test_outdated_sources_are_named_as_such():
     nearest = _passage(0.5)
     outdated = _passage(5.0, sha256=OTHER)
 
-    _, (rejection,) = plan([_topic()], [[outdated, nearest]], FILES)
+    _, (rejection,) = plan([_topic()], [[outdated, nearest]], FILES, "os")
     assert rejection.reason == "sources_outdated"
-    assert "`groundly index`" in rejection.detail
+    assert "`groundly index os`" in rejection.detail
     assert (rejection.score, rejection.nearest) == (0.5, nearest)
 
-    _, (rejection,) = plan([_topic()], [[outdated]], FILES)
+    _, (rejection,) = plan([_topic()], [[outdated]], FILES, "os")
     assert rejection.reason == "sources_outdated"
     assert (rejection.score, rejection.nearest) == (None, None)
 
-    _, (rejection,) = plan([_topic()], [[_passage(0.9, sha256=OTHER), nearest]], FILES)
+    _, (rejection,) = plan([_topic()], [[_passage(0.9, sha256=OTHER), nearest]], FILES, "os")
     assert rejection.reason == "below_relevance_cutoff"
 
 
 def test_the_nearest_passage_is_the_best_eligible_one_or_none():
     best, worse = _passage(0.9, page=2), _passage(0.2, page=3)
     stale = _passage(9.0, sha256=OTHER)
-    _, (rejection,) = plan([_topic()], [[worse, stale, best]], FILES)
+    _, (rejection,) = plan([_topic()], [[worse, stale, best]], FILES, "os")
     assert (rejection.reason, rejection.score, rejection.nearest) == (
         "sources_outdated",
         0.9,
         best,
     )
-    _, (rejection,) = plan([_topic()], [[_passage(0.5, sha256=OTHER)]], FILES)
+    _, (rejection,) = plan([_topic()], [[_passage(0.5, sha256=OTHER)]], FILES, "os")
     assert (rejection.reason, rejection.score, rejection.nearest) == (
         "below_relevance_cutoff",
         None,

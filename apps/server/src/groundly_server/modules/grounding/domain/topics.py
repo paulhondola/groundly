@@ -36,12 +36,12 @@ _BELOW_CUTOFF = (
 )
 INDEX_INCOMPLETE = (
     "the index is missing some of this course's files, so this topic's passages may not be in it "
-    "yet — connect any unplugged source, run `groundly index` and let it finish, then submit "
-    "again"
+    "yet — connect any unplugged source, run `groundly index {subject}` and let it finish, then "
+    "submit again"
 )
 _OUTDATED = (
     "the passages that match come from files that changed or were deleted since they were "
-    "indexed — run `groundly index`, then submit again"
+    "indexed — run `groundly index {subject}`, then submit again"
 )
 
 
@@ -203,7 +203,7 @@ def queries(tree: Sequence[TopicDraft]) -> list[str]:
 
 
 def plan(
-    tree: Sequence[TopicDraft], results: Sequence[Sequence[Passage]], files: Files
+    tree: Sequence[TopicDraft], results: Sequence[Sequence[Passage]], files: Files, subject: str
 ) -> tuple[list[PlannedTopic], list[Rejection]]:
     """Choose each topic's sources from its search results. One rejected topic rejects the whole
     tree, so no topics come back with rejections."""
@@ -226,7 +226,8 @@ def plan(
                 nearest = eligible[0] if eligible else None
                 score = nearest.score if nearest else None
                 if any(p.score >= CUTOFF for p in passages):
-                    rejection = Rejection(path, "sources_outdated", _OUTDATED, score, nearest)
+                    detail = _OUTDATED.format(subject=subject)
+                    rejection = Rejection(path, "sources_outdated", detail, score, nearest)
                 else:
                     rejection = Rejection(
                         path, "below_relevance_cutoff", _BELOW_CUTOFF, score, nearest

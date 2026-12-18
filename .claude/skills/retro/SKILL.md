@@ -9,7 +9,7 @@ Write the retrospective of this run: $ARGUMENTS
 
 Run `node factory/src/cli.ts retro resolve [plan-or-PR]` to locate the merged run. With no argument, use the finished delivery in the current phase workspace. An archived result already has a committed retrospective. Return its path and commit. If the command resolves a live run in another workspace, open the session there before writing. If its branch predates the current CLI or skill, use the trusted `factoryCli` path from the resolution with that workspace as cwd and load the current skill from the same trusted checkout. A PR without a factory run uses the existing PR-only retrospective flow.
 
-Acquire `node factory/src/cli.ts claim acquire retro <session-label>` before writing. Keep the token local and supply it as `GROUNDLY_FACTORY_CLAIM` for guarded commands. Pass an existing recovered token to the same acquire command to reuse the claim. The previous delivery session and any Auto-fix writers must have stopped before recovery. Read [factory/retros/](../../../factory/retros/) for the existing format.
+Acquire `node factory/src/cli.ts claim acquire retro <session-label>` before writing. It takes over the finished delivery's claim once its PR is merged. Keep the token local and supply it as `GROUNDLY_FACTORY_CLAIM` for guarded commands. Pass an existing recovered token to the same acquire command to reuse the claim. The previous delivery session and any Auto-fix writers must have stopped first. Read [factory/retros/](../../../factory/retros/) for the existing format.
 
 ## 1. Collect
 
