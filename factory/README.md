@@ -75,7 +75,7 @@ A failure the change didn't cause is rerun once before anyone fixes anything. Wh
 
 ### Start
 
-Run `/phase <id>` in Claude Code or `$phase <id>` in Codex. The factory creates or reopens its Git worktree. By default a new checkout is `~/Developer/groundly-worktrees/<id>` on branch `v2-phase-<id>`. Set `GROUNDLY_WORKSPACE_HOME` to an absolute directory to use a different parent. Work on an existing phase in its original checkout. For a fresh delivery session, open the exact workspace path from the planning handoff.
+Run `/phase <id>` in Claude Code or `$phase <id>` in Codex. The factory creates or reopens its Git worktree. By default a new checkout is `~/Developer/groundly-worktrees/<id>` on branch `v2-phase-<id>`. Set `GROUNDLY_WORKSPACE_HOME` to an absolute directory to use a different parent. Work on an existing phase in its original checkout. If you rename its branch between `codex/v2-phase-<id>` and `v2-phase-<id>` before delivery starts, run `/phase <id>` again so the factory records the new name. For a fresh delivery session, open the exact workspace path from the planning handoff.
 
 In Claude Code, launch from that directory and type `/deliver docs/superpowers/plans/<plan>.md`. In Codex, open the directory and invoke `$deliver` with that path. This approves the committed plan. The planning handoff records which plan belongs to that workspace. The factory can plan or deliver another phase concurrently in its own worktree. The Git worktree isolates checkout files and run state. Git remotes, the upstream base and any Groundly services you start are shared.
 

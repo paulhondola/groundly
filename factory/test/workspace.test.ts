@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { registerPhasePlan, validateWorkspacePlan } from "../src/run.ts";
 import { git } from "../src/git.ts";
-import { commonGitDir, ensureWorkspace, findWorkspace, renameWorkspace } from "../src/workspace.ts";
+import { bindWorkspacePlan, commonGitDir, ensureWorkspace, findWorkspace, phaseWorkspace, renameWorkspace, stateDirectory } from "../src/workspace.ts";
 
 test("phases share Git objects while keeping drafts and run directories separate", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "factory worktrees "));
@@ -81,4 +81,34 @@ test("phases share Git objects while keeping drafts and run directories separate
   assert.doesNotThrow(() => validateWorkspacePlan(a.root, plan));
   assert.throws(() => validateWorkspacePlan(a.root, inherited), /registered for/);
   assert.throws(() => validateWorkspacePlan(root, plan), /Open this plan in its phase workspace/);
+});
+
+test("reopening a phase accepts its branch renamed between the codex/ and the current form until delivery starts", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "factory renamed "));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  git(root, "init", "-b", "main");
+  git(root, "-c", "user.name=Test", "-c", "user.email=t@example.invalid", "commit", "--allow-empty", "-m", "base");
+  git(root, "init", "--bare", "origin");
+  git(root, "remote", "add", "origin", join(root, "origin"));
+  git(root, "push", "origin", "main");
+  git(root, "branch", "codex/v2-phase-7");
+  const home = join(root, "home");
+  const opened = ensureWorkspace(root, "7", home);
+  assert.equal(opened.branch, "codex/v2-phase-7");
+  const plan = "docs/superpowers/plans/test.md";
+  bindWorkspacePlan(opened.root, plan);
+
+  git(opened.root, "branch", "-m", "v2-phase-7");
+  assert.deepEqual(ensureWorkspace(root, "7", home), { ...opened, branch: "v2-phase-7", plan });
+  assert.equal(phaseWorkspace(opened.root)?.branch, "v2-phase-7");
+
+  // A retrospective's branch is not the phase's branch.
+  git(opened.root, "switch", "-c", "retro-phase-7");
+  assert.equal(ensureWorkspace(root, "7", home).branch, "v2-phase-7");
+
+  // A delivery belongs to the branch it started on.
+  git(opened.root, "switch", "v2-phase-7");
+  writeFileSync(join(stateDirectory(opened.root), "run.json"), "{}");
+  git(opened.root, "branch", "-m", "codex/v2-phase-7");
+  assert.equal(ensureWorkspace(root, "7", home).branch, "v2-phase-7");
 });
