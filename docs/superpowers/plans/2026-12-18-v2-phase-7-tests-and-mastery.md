@@ -14,7 +14,7 @@ Run with `/deliver`.
 
 ## Global Constraints
 
-- Work from the repository root on branch `codex/v2-phase-7`. Read `AGENTS.md`, its three rule files and the spec first. The two rule files above were already changed with the spec; no task edits them.
+- Work from the repository root on branch `v2-phase-7`. Read `AGENTS.md`, its three rule files and the spec first. The two rule files above were already changed with the spec; no task edits them.
 - Run Python only through `uv run --locked`.
 - Limits: lengths 5, 10 and 20; 1 to 20 answers an attempt; a written answer of at most 4,000 characters; 1 to 20 reviews a call; a comment of at most 1,000 characters; at most 20 answers and 40,000 characters in one `answers_to_review` reply. Mastered means at least 10 graded answers with at least 9 of the last 10 correct.
 - A key or a reference answer leaves Core only in the cases of the spec's table "Who sees a key".
@@ -66,6 +66,18 @@ Names are from `tests/agents/test_quiz.py` at `d4cc0fb`. Keep each name in v2 un
 | `test_the_removed_question_refusal_names_the_cause` | Changed: a removed question is left out; only a test with none left is refused (Task 4). The `unknown_question` case of `test_a_bad_attempt_is_refused_and_nothing_is_written` becomes `NothingLeft` for the same reason |
 | `test_quiz_loads_no_model` | Replaced by `test_the_practice_tools_answer_while_rag_is_unreachable` (Task 8) |
 | `test_subject_card_counts_leaves_mastery_and_last_test`, `test_subject_card_without_tests_or_readable_progress`, `test_subject_card_of_an_unmapped_subject_is_empty` | Dropped: the home page shows no mastery in v2 |
+
+v1's other test files cover the same behavior at the store, the routes and the tools:
+
+| v1 tests | v2 |
+| --- | --- |
+| `tests/core/test_progress.py`: the round trip, whole-course scope, order, token, review and newer-file tests | Task 2, under its own names. The order the history is listed in is Task 5 |
+| `tests/core/test_progress.py`: the version 1 upgrade and the `test_check_progress_*` tests | Not ported: v2 reads no v1 file, and checking a file on restore is Phase 9 |
+| `tests/web/test_app.py`: draws, submits, tokens, history, checks, origin and JSON body, and an unreadable `progress.db` | Tasks 7 and 9. `test_a_check_on_an_id_beyond_64_bits_is_404` changes to 422, and v1's 400s to 422 |
+| `tests/web/test_app.py`: `test_a_removed_question_refusal_reaches_the_page_with_its_cause` | Changed: the rest of the test is graded (Tasks 4 and 10) |
+| `tests/web/test_app.py`: `test_tree_nodes_carry_bank_size_and_mastery` | Changed: mastery has its own route (Tasks 5 and 7) |
+| `tests/web/test_app.py`: body size, deep nesting and the locked-database 503 | Not ported: a body limit is Phase 9, and v2 waits out a lock as its other stores do |
+| `tests/mcp/test_mcp_server.py`: `progress` and `review_answers` | Task 8, with `review_answers` split in two tools |
 
 ---
 
@@ -263,7 +275,8 @@ class InvalidTest(ValueError): ...
 
 def draw(topics: Sequence[Topic], history: Sequence[Answer], topic_id: int | None, n: int) -> list[int]: ...
 def mastery(topics: Sequence[Topic], history: Sequence[Answer]) -> dict[int, Mastery]: ...
-def check_call(token: str, answers: Sequence[Given]) -> None: ...  # faults that need no question
+def check_id(name: str, value: int) -> None: ...  # raises InvalidTest outside 1 to 2^63-1
+def check_call(token: str, topic_id: int | None, answers: Sequence[Given]) -> None: ...  # faults that need no question
 def grade(key: Key, given: Given) -> NewAnswer: ...  # raises InvalidTest
 def answer_state(answer: Answer, exists: bool) -> Literal["correct", "wrong", "awaiting", "unreviewable"]: ...
 ```
@@ -274,11 +287,12 @@ def answer_state(answer: Answer, exists: bool) -> Literal["correct", "wrong", "a
   - `test_a_changed_question_is_never_drawn`: an item with `usable=False` never comes, in any scope. A scope with only such items gives `[]`.
   - `test_the_least_recently_practised_topic_goes_first`: never practised topics in map order, then by their last answer. An answer awaiting review counts as practised.
   - `test_an_answer_awaiting_review_counts_as_answered_not_wrong`: the question sorts with the answered ones, by when it was answered.
-  - `test_ties_go_by_question_id`; `test_a_big_topic_without_subtopics_is_its_own_scope`; `test_the_whole_course_follows_map_order`: a big topic without subtopics placed between two with subtopics keeps its place.
+  - `test_wrong_answers_come_back_least_recent_first`: of two questions last answered wrong, the one answered longer ago comes first, also when its id is higher.
+  - `test_ties_go_by_question_id`, for questions never answered; `test_a_big_topic_without_subtopics_is_its_own_scope`; `test_the_whole_course_follows_map_order`: a big topic without subtopics placed between two with subtopics keeps its place.
   - `test_a_big_topics_window_is_its_subtopics_answers_together`: `graded` is the sum, and `recent` and `recent_correct` cover the last 10 graded answers of all its subtopics in stored order, so `recent` is never above 10.
   - `test_old_answers_of_a_topic_that_got_subtopics_do_not_decide_its_state` (Review Focus 2): ten correct answers recorded on topic 1, which now has subtopics 2 and 3 without answers: `not_started`, 0 of 2 mastered.
   - `test_an_unknown_scope_is_refused` raises `UnknownScope`; a length other than 5, 10 and 20 raises `InvalidTest`.
-  - `test_every_fault_in_an_attempt_is_named`, parametrized over `check_call` and `grade`: an empty or over-100-character token; no answers; 21 answers; one question twice; an id outside 1 to 2^63−1; both or neither of `selected` and `text`; text of 4,001 characters; text for a choice question; positions for an open one; a position below 0 or not below `options`; two positions for `single`. Each message names the fault, and the question id where there is one, and never repeats the student's text.
+  - `test_every_fault_in_an_attempt_is_named`, parametrized over `check_call` and `grade`: an empty or over-100-character token; no answers; 21 answers; one question twice; a question or topic id outside 1 to 2^63−1 (a null topic is the whole course); both or neither of `selected` and `text`; text of 4,001 characters; text for a choice question; positions for an open one; a position below 0 or not below `options`; two positions for `single`. Each message names the fault, and the question id where there is one, and never repeats the student's text.
   - `test_the_same_option_twice_is_one_choice`: `(1, 1)` for `single` is one option.
 - [ ] **Step 2: Run** `uv run --locked pytest tests/server/test_practice_rules.py -q`. Expected: import errors.
 - [ ] **Step 3: Implement.** `draw` takes one question per topic in turn. `grade` gives `correct=None` only for a written answer that isn't blank; it stores the text as sent, and the positions sorted and without repeats.
@@ -313,7 +327,7 @@ class AttemptCreated: id: int
 - Produces in `tests/server/practice_bank.py`: a `Bank` over a temporary home with subject `os`, the real `SubjectDatabase`, `ProgressDatabase`, `BankReader` and stores, and real handlers. Its map has one big topic with two subtopics; each subtopic has five questions, in order `single`, `single`, `multiple`, `single`, `open`. It offers the ids by topic, each question's key, submitting answers, removing questions through `RemoveQuestionsHandler`, and changing a file.
 
 - [ ] **Step 1: Write the failing tests** in `tests/server/test_practice_tests.py`. Port the v1 tests listed above for this task, then add:
-  - `test_a_draw_carries_the_banks_marker`; `test_a_scope_without_usable_questions_is_an_empty_test`, also for a subject without a map, where `bank` is null; `test_drawing_creates_no_progress_file`.
+  - `test_a_draw_carries_the_banks_marker`; `test_a_scope_without_usable_questions_is_an_empty_test`, also for an indexed subject without a map, which has a marker, and for one without a `subject.db`, where `bank` is null; `test_drawing_creates_no_progress_file`.
   - `test_a_question_with_one_current_passage_is_drawn`, also when that passage's source is unplugged, and `test_a_question_changed_after_the_draw_is_graded`.
   - `test_a_removed_question_is_left_out`: submit five answers after removing one question. Four are stored, `drawn` is 5. With all five removed: `NothingLeft`, "every question in this test was removed — start a new test", and no file.
   - `test_the_same_token_returns_its_attempt_whatever_changed_since`: in a row; at the same time with `asyncio.gather`; after one of its questions was removed; after all were; and with malformed answers. Always the same id and one attempt.
@@ -321,10 +335,13 @@ class AttemptCreated: id: int
   - `test_a_removal_waits_for_a_save`: with a real `JobRunner` as `Admissions` and the real `RemoveSubjectHandler`, hold the submit at its commit as the cancellation tests do. The removal finishes only after it, and leaves no folder. `test_a_question_removal_waits_for_a_save` does the same with `RemoveQuestionsHandler`.
   - `test_a_cancelled_submit_stores_nothing`.
   - `test_a_written_answer_at_the_limit_is_kept_as_sent` (Review Focus 3): 4,000 characters of `ș`, `ț` and emoji are stored unchanged.
+  - `test_a_topic_id_too_large_for_sqlite_is_malformed`: `InvalidTest` from the draw and from a submit, which stores nothing.
+  - `test_an_unknown_subject_is_refused_by_name`: `SubjectNotFound` from all three handlers, also for a subject that was removed. Tasks 5 and 6 extend its parameters with their handlers.
   - `test_checking_a_removed_question_is_named` (`QuestionGone`) and `test_an_open_question_has_no_check` (`InvalidTest`).
 - [ ] **Step 2: Run** them. Expected: failures.
 - [ ] **Step 3: Implement.**
-  - `DrawTest` reads the overview and the history, draws, then reads the drawn questions. If the second read has another marker it raises `BankReplaced`. A question missing from it is left out.
+  - Every handler of this module, here and in Tasks 5 and 6, first parses the subject's name and raises `SubjectNotFound` when the subject doesn't exist, as `known_subject` does in `grounding`. `SubmitAttempt` and `ReviewAnswers` check that inside the admission.
+  - `DrawTest` checks the topic id with `check_id`, reads the overview and the history, draws, then reads the drawn questions. If the second read has another marker it raises `BankReplaced`. A question missing from it is left out.
   - `CheckAnswer` checks the id's range, the marker, the question, then grades with `grade`. It writes nothing.
   - `SubmitAttempt` does everything inside the subject's admission, in the spec's order: subject exists, known token, marker, `check_call`, the questions that still exist, `NothingLeft`, `grade` for each, `add` with `drawn=len(answers)`.
   - The handlers turn the bank's values into domain types. Wire `BankReader`, `SqlBankStore`, `ProgressDatabase`, `SqlAttemptStore`, the ports and the three handlers in `container.py`; `SubjectCatalog` provides `Subjects` and `JobRunner` provides `Admissions`.
@@ -372,7 +389,7 @@ class AttemptResult(AttemptSummary): drawn: int; answers: list[AnswerResult]; to
   - `test_a_removed_question_keeps_its_outcome_and_loses_its_text`: `removed` is true, stem, code, reference answer are null, options and sources empty, and the student's own text is still there. A removed choice counts in the score; a removed unjudged open answer is `unreviewable` and in neither `graded` nor `awaiting`.
   - `test_a_result_opens_after_its_topics_left_the_map`: `topics` lists only those still there.
   - `test_an_attempt_id_too_large_for_sqlite_is_malformed` (`InvalidTest`).
-- [ ] **Step 2: Run** them. Expected: failures.
+- [ ] **Step 2: Run** them, with `test_an_unknown_subject_is_refused_by_name` extended by the three new handlers. Expected: failures.
 - [ ] **Step 3: Implement.** The history uses the overview only, never the questions in full. `GetAttempt` picks the attempt from `read`, which mastery needs anyway. Register the three handlers.
 - [ ] **Step 4: Run** `uv run --locked pytest tests/server tests/architecture tests/contracts -q`. Expected: pass.
 - [ ] **Step 5: Commit** `feat(practice): show results, past tests and mastery`.
@@ -394,7 +411,7 @@ class AttemptResult(AttemptSummary): drawn: int; answers: list[AnswerResult]; to
   - `test_a_blank_answer_needs_no_review`: it isn't listed, and reviewing it is `already_reviewed`, because its outcome is final.
   - `test_two_agents_recording_at_once_record_once`: with `asyncio.gather`, one succeeds and the other is `already_reviewed`.
   - `test_a_review_moves_the_score_and_mastery_at_its_place_in_time`: ten graded answers on a topic where the third awaits; judging it changes the window in the order the answers were submitted.
-- [ ] **Step 2: Run** them. Expected: failures.
+- [ ] **Step 2: Run** them, with `test_an_unknown_subject_is_refused_by_name` extended by the two new handlers. Expected: failures.
 - [ ] **Step 3: Implement.** Read the 20 oldest in full, then add answers while the sum of their `model_dump_json()` plus separators stays within a budget of 39,500 characters; the rest of the 40,000 holds the reply's other fields. `ReviewAnswers` holds the admission, finds the faults from the history and the overview, then calls `record`, which checks again inside its transaction. Ids are compared in Python, so none too large reaches SQLite. Register both handlers.
 - [ ] **Step 4: Run** `uv run --locked pytest tests/server tests/architecture tests/contracts -q`. Expected: pass.
 - [ ] **Step 5: Commit** `feat(practice): let an agent review written answers`.
@@ -419,11 +436,11 @@ class AttemptResult(AttemptSummary): drawn: int; answers: list[AnswerResult]; to
 - [ ] **Step 1: Write the failing tests** in `tests/integration/test_practice_http.py`, on the `core` fixture with a course indexed, mapped and given questions of all three kinds as in `tests/integration/test_questions.py`. Requests that write send `Origin: http://127.0.0.1:8765`.
   - `test_a_test_is_taken_over_http`: draw, check, submit, result, history, progress. `POST /attempts` without `topic_id` is a whole-course attempt.
   - `test_no_reply_gives_a_key_away`: the raw text of the draw, `/tree` and `/progress`, and of the MCP tools `topic` and `outline`, holds neither `"correct"` nor `"reference_answer"` as a field, nor the reference answer's text. The option texts appear only in the draw.
-  - `test_each_refusal_has_its_status_and_cause`: the table above, an unknown subject, `n=7`, and a topic, question, attempt and option number of 2^63 (422, never 500). Every `detail` the handlers raise is a sentence that names no tool.
+  - `test_each_refusal_has_its_status_and_cause`: the table above, an unknown subject, `n=7`, and a topic, question, attempt and option number of 2^63 (422, never 500). Every `detail` the handlers raise is a sentence that names no tool. A value of the wrong JSON type keeps FastAPI's own 422, which the page never causes.
   - `test_a_subject_added_again_refuses_an_old_test`: draw, remove the subject, index, map and write questions again. Submit and Check are 409 with `code` `test_over`, and `GET /attempts` is empty.
-  - `test_a_broken_progress_file_costs_only_the_practice_routes`: with `user_version = 99`, and with random bytes. `/progress`, `/attempts` and `/test` are 409, name `progress.db` and have no `code`; `/tree` and the MCP tools `outline` and `topic` still answer.
+  - `test_a_broken_progress_file_costs_only_the_practice_routes`: with `user_version = 99`, and with random bytes, written before Core first opens the file, because an open engine isn't checked again. `/progress`, `/attempts` and `/test` are 409, name `progress.db` and have no `code`; `/tree` and the MCP tools `outline` and `topic` still answer.
   - `test_the_practice_routes_never_need_rag`, with `FixedWorker.use` patched to raise as in `test_topic_answers_while_rag_is_unreachable`.
-- [ ] **Step 2: Write the failing perimeter tests** in `test_perimeter.py`: `test_the_pages_own_writes_need_its_origin`, parametrized over both POST routes: no `Origin`, a foreign one and `null` are 403, a form body is 415, and no `progress.db` appears. `test_the_clis_writes_need_no_origin`: `POST /api/subjects/demo/title` without one still works.
+- [ ] **Step 2: Write the failing perimeter tests** in `test_perimeter.py`: `test_the_pages_own_writes_need_its_origin`, parametrized over both POST routes: no `Origin`, a foreign one and `null` are 403, a form body is 415, and no `progress.db` appears. The page's own origin passes under each name `Perimeter` accepts, `groundly.localhost` included. `test_the_clis_writes_need_no_origin`: `POST /api/subjects/demo/title` without one still works.
 - [ ] **Step 3: Run** both files. Expected: 404s.
 - [ ] **Step 4: Implement.** The two routes take a dependency that refuses a request without an `Origin` header with 403; `Perimeter` already refuses a foreign one. Use no Pydantic limits on ids, lengths or counts, so the domain's sentences reach the student. Add `code` in the error handler from an attribute of those two exceptions.
 - [ ] **Step 5: Regenerate** OpenAPI and the TypeScript types.
@@ -473,19 +490,20 @@ class AttemptResult(AttemptSummary): drawn: int; answers: list[AnswerResult]; to
 | fewer | "3 answered" |
 
 - [ ] **Step 1: Write the failing browser tests** in `test_map_practice.py`. Prepare answers through the HTTP routes.
-  - `test_each_mastery_form_shows_on_the_map_and_in_the_panel`: the five rows. The panel of a topic not started says "Not started"; the map says nothing for it.
+  - `test_each_mastery_form_shows_on_the_map_and_in_the_panel`: the five rows. The panel of a topic not started says "Not started"; the map says nothing for it. While the progress loads or after it failed, the panel has no mastery line at all.
   - `test_the_panel_offers_lengths_that_fit`, for 3, 7 and 25 usable questions: values 5; 5 and 10; 5, 10 and 20. 10 is chosen when offered, else 5. A length that takes the whole scope reads "All 7". **Start test** leads to `/s/demo/test?topic=<id>&n=<length>`.
   - `test_changed_questions_are_counted_and_left_out`: "12 questions, 2 from changed sources, left out of tests", and the lengths count only the usable ones. Update the text in `test_the_panel_counts_questions_from_changed_sources`.
   - `test_a_topic_without_usable_questions_says_what_to_tell_the_agent`: ``write questions on <topic>`` with the topic's title, and no Start test; both for no questions at all and for only changed ones.
   - `test_the_whole_course_can_be_tested`: the header link leads to `/s/demo/test?n=10` when any topic has a usable question, and is absent otherwise.
   - `test_past_tests_are_listed_newest_first`: date, scope, score, "provisional" where it applies, "Whole course", "Removed topic" for a scope that has gone, and a link to `/s/demo/attempts/<id>`. Without tests there is no such section.
-  - `test_unreadable_progress_costs_one_message`: with `user_version = 99` in `progress.db`, the map and its panel work and exactly one alert names `progress.db`.
+  - `test_unreadable_progress_costs_one_message`: with `user_version = 99` in `progress.db`, the map and its panel work, exactly one alert names `progress.db`, and the panel doesn't say "Not started". Write the file before Core first opens it.
   - `test_the_map_updates_when_the_window_gets_focus`: submit a test over HTTP while the page is open, dispatch `focus`, and the mastery and the past test appear.
   - `test_the_panel_is_never_below_the_map`: at 768 and 1024 px wide, with the Files drawer open and closed, the panel is a dialog, or its top is level with the map's and its left edge is right of it. The page never scrolls sideways.
   - `test_the_open_topic_is_marked_by_more_than_color`: only the open topic's button holds the marker icon.
-  - `test_try_again_loads_what_failed`: the tree fails, then the outline; the alert has **Try again**, and pressing it once the route works shows the map or the files.
+  - `test_every_topic_button_looks_like_one`: at rest, a big topic's button and a subtopic's both have a visible border.
+  - `test_try_again_loads_what_failed`: the tree fails, then the outline; a **Try again** button stands beside the alert, not inside it, and pressing it once the route works shows the map or the files.
 - [ ] **Step 2: Run** `uv run --locked pytest tests/browser -q`. Expected: the new tests fail.
-- [ ] **Step 3: Implement**, with the Impeccable skill and the page's existing tokens, in light and dark. Usable is `question_count − changed_question_count` from the tree, so Start test doesn't depend on the progress. The page's failures are shown once per distinct message, so `test_a_stopped_core_leaves_one_alert` still holds with four queries. The panel gets its own media query, separate from the drawer's, and the row never wraps. The window's focus handler reloads all four queries.
+- [ ] **Step 3: Implement**, with the Impeccable skill and the page's existing tokens, in light and dark. Usable is `question_count − changed_question_count` from the tree, so Start test doesn't depend on the progress. The page's failures are shown once per distinct message, so `test_a_stopped_core_leaves_one_alert` still holds with four queries. The panel gets its own media query, separate from the drawer's, and the row never wraps. The window's focus handler reloads all four queries. **Try again** shows only for a map or file list that has no data yet, so the existing alert tests keep their exact text.
 - [ ] **Step 4: Build** as the constraints say, then run `uv run --locked pytest tests/browser tests/integration/test_page.py tests/architecture -q`. Expected: pass.
 - [ ] **Step 5: Commit** `feat(web): show mastery, past tests and Start test on the map`.
 
@@ -500,19 +518,19 @@ class AttemptResult(AttemptSummary): drawn: int; answers: list[AnswerResult]; to
 - Produces in `session.ts`: the stored test `{ n, bank, token, questions, answers, checks, current }` under the session storage key `groundly:test:<subject>:<topic id or "all">`, with load, save and clear. `load` returns null for anything that isn't a whole test of the length asked for. The token is 16 random bytes from `crypto.getRandomValues` as hex, which also works outside a secure context.
 
 - [ ] **Step 1: Write the failing browser tests** in `test_taking_a_test.py`:
-  - `test_a_whole_test_by_keyboard`: all three kinds. The place reads "Question 1 of 3". Digits choose, arrows move, typed digits and arrows in the answer box stay there. Check shows right or wrong, the correct options and the passages, and locks the question. The last screen has Submit, and the result's address opens. The stored attempt has the answers that were on screen, although the options were shuffled.
+  - `test_a_whole_test_by_keyboard`: all three kinds. The place reads "Question 1 of 3". Digits choose, arrows move, typed digits and arrows in the answer box stay there. Check shows right or wrong, the correct options and the passages, and locks the question. The last screen has Submit, the result's address opens, and the stored test is gone: the same Start test link then draws a new test with another token. The stored attempt has the answers that were on screen, although the options were shuffled.
   - `test_a_reload_continues_the_test`: position, answers, checks and option order survive. Going back to the map and starting the same scope and length continues it; another length draws a new test.
   - `test_unanswered_questions_are_asked_about_first`: Submit names their number and that they count as wrong. Cancel returns to the test, confirm submits.
   - `test_a_failed_submit_keeps_every_answer`: let the first POST reach Core and drop its reply with `page.route`. The cause is shown, the answers are there after a reload, and the second Submit opens the result. One attempt exists.
   - `test_a_test_that_is_over_offers_a_new_one`: remove every question, and, in a second case, remove the subject and add it again. Submit shows the cause and **Start a new test**, the stored test is gone, and the button draws a new one. A Check on a replaced bank does the same. A 409 without a `code`, from a newer `progress.db`, keeps the answers instead.
   - `test_a_removed_question_does_not_end_the_test`: Check on it shows the cause at the question, and the rest can be submitted.
-  - `test_an_empty_scope_says_what_to_tell_the_agent`, and `test_a_broken_link_names_its_cause` for `n=7`, `topic=abc`, an unknown topic and an unknown subject.
+  - `test_an_empty_scope_says_what_to_tell_the_agent`, and `test_a_broken_link_names_its_cause` for `n=7`, `n=abc`, `topic=abc`, an unknown topic and an unknown subject, each with a sentence for a student and a way back to the map.
   - `test_a_stored_test_that_cannot_be_read_is_replaced` (Review Focus 4): broken JSON, an object without questions, and session storage that throws. Each draws a test.
   - `test_the_browsers_own_keys_still_work` (Review Focus 5): Alt+Left goes back in history; arrows in a focused code block scroll it.
   - `test_question_text_is_shown_as_text`: markup in a stem, code, option and written answer, and no script runs.
   - `test_a_test_fits_a_phone`: at 375 px, with a long word in a stem and a wide code block, only the code block scrolls sideways.
 - [ ] **Step 2: Run** them. Expected: failures.
-- [ ] **Step 3: Implement**, with the Impeccable skill. One question per screen, with native radio buttons, checkboxes and a text area of at most 4,000 characters. Left and Right move and prevent the browser's change of radio button; Up and Down stay native. Ignore both shortcuts with a modifier key, in a text field, in a focused scrollable code block and while a dialog is open. The controls for each question say "answered", "right" or "wrong" in text or an accessible name, not by color alone. Moving puts focus on the question. Submit can't be pressed twice while a request is open. Send one answer for every drawn question, `selected: []` or `text: ""` when unanswered. The scope's title comes from the tree.
+- [ ] **Step 3: Implement**, with the Impeccable skill. One question per screen, with native radio buttons, checkboxes and a text area of at most 4,000 characters. Left and Right move and prevent the browser's change of radio button; Up and Down stay native. Ignore both shortcuts with a modifier key, in a text field, in a focused scrollable code block and while a dialog is open. The controls for each question say "answered", "right" or "wrong" in text or an accessible name, not by color alone. Moving puts focus on the question. Submit can't be pressed twice while a request is open. Send one answer for every drawn question, `selected: []` or `text: ""` when unanswered. The scope's title comes from the tree. The page checks itself that `topic` and `n` are whole numbers and says so in its own words. After a successful Submit it clears the stored test, then opens the result.
 - [ ] **Step 4: Build**, then run `uv run --locked pytest tests/browser tests/integration/test_page.py tests/architecture -q`. Expected: pass.
 - [ ] **Step 5: Commit** `feat(web): take a test on the page`.
 
@@ -531,7 +549,7 @@ class AttemptResult(AttemptSummary): drawn: int; answers: list[AnswerResult]; to
   - `test_a_question_removed_before_submitting_is_mentioned`: "1 question was removed before you submitted and isn't counted", and the plural form for 2.
   - `test_a_review_arrives_when_the_window_gets_focus`: record it through `review_answers` while the page is open, dispatch `focus`, and the state, the comment and a final score show.
   - `test_the_result_lists_the_mastery_of_its_topics`, with "Not started" when every answer awaits review.
-  - `test_an_unknown_attempt_names_its_cause`, with a way back to the map.
+  - `test_an_unknown_attempt_names_its_cause`, also for `/attempts/abc`, which the page refuses in its own words; both with a way back to the map.
   - `test_answers_and_comments_are_shown_as_text`: markup in the stem, code, options, written answer, reference answer and comment.
   - `test_the_result_fits_a_phone` at 375 px.
 - [ ] **Step 2: Run** them. Expected: failures.
@@ -543,7 +561,7 @@ class AttemptResult(AttemptSummary): drawn: int; answers: list[AnswerResult]; to
 
 **Files:**
 - Create: `apps/cli/src/groundly_cli/skills/groundly-grade/SKILL.md`
-- Modify: `apps/cli/src/groundly_cli/{skill,app}.py`, `apps/cli/src/groundly_cli/skills/groundly-questions/SKILL.md`
+- Modify: `apps/cli/src/groundly_cli/{skill,app}.py`, `apps/cli/src/groundly_cli/skills/groundly-questions/SKILL.md`, `docs/v2/parity.md` (the rows of `groundly skill install`, `groundly skill uninstall` and `groundly remove`)
 - Test: `tests/cli/test_skill.py`, `tests/cli/test_cli.py`
 
 **Interfaces:**
@@ -559,7 +577,7 @@ class AttemptResult(AttemptSummary): drawn: int; answers: list[AnswerResult]; to
 - [ ] **Step 2: Run** `uv run --locked pytest tests/cli -q`. Expected: failures.
 - [ ] **Step 3: Write `groundly-grade`** from v1's text (`git show d4cc0fb:groundly/skills/groundly-grade/SKILL.md`). Keep its standard for judging. Change what the spec's Skills section names: read with `answers_to_review`, record with `review_answers`, repeat while `remaining` is above 0; after a call that fails without a reply, read the waiting answers again before recording; open a page only when a passage's `uri` is set; a passage in state `changed` or `removed` is still the text the question was written from; no steps for page runs. Use the same connection step as the other two skills.
 - [ ] **Step 4: Change `groundly-questions`.** Add a short section for "test me" and "quiz me": find the scope in `progress`, whole course if the student names none; usable is `question_count` minus `changed_question_count`; below 10, write questions first as the rest of the skill says; then give `http://127.0.0.1:8765/s/<subject>` and say which topic to open, or **Test the whole course**, and to press **Start test**. Never ask the questions in the chat and never show an answer. Replace "Tests aren't available yet" in the hand over with the same link.
-- [ ] **Step 5: Run** `uv run --locked pytest tests/cli tests/architecture -q`. Expected: pass.
+- [ ] **Step 5: Update the three parity rows**, because an architecture test requires every v2 test named there to exist. Run `uv run --locked pytest tests/cli tests/architecture -q`. Expected: pass.
 - [ ] **Step 6: Commit** `feat(cli): install the grading skill and start tests from "test me"`.
 
 ### Task 13: Parity, the architecture map and the whole suite
@@ -569,7 +587,7 @@ class AttemptResult(AttemptSummary): drawn: int; answers: list[AnswerResult]; to
 
 **Interfaces:** none.
 
-- [ ] **Step 1: Update the parity rows.** `progress`, `review_answers`, the five test routes and the two pages become `redesigned`, each with its decision from the spec and tests that exist. Update the rows of `GET /api/subjects/{subject}/tree` (mastery now has its own route), `/s/{subject}`, `groundly skill install`, `groundly skill uninstall` and `groundly remove`. Replace every test name in the file that no longer exists, `test_the_grade_skill_is_never_touched` included: list the file's test names and check each with `grep`.
+- [ ] **Step 1: Update the parity rows.** `progress`, `review_answers`, the five test routes and the two pages become `redesigned`, each with its decision from the spec and tests that exist. Update the rows of `GET /api/subjects/{subject}/tree` (mastery now has its own route) and `/s/{subject}`.
 - [ ] **Step 2: Update the architecture map.** `practice` and `progress.db` are built; the module diagram and table show `practice` with its ports to `grounding`, `subjects` and `jobs`; the phase table links the Phase 7 spec.
 - [ ] **Step 3: Run the whole suite** in the foreground: `uv run --locked pytest -m "not slow" -q`, then the four checks of the constraints, `uv run --locked --all-packages lint-imports --no-cache`, and the web build, which must leave no difference in `git status`. Expected: all pass.
 - [ ] **Step 4: Commit** `docs(v2): record Phase 7 in the parity matrix and the architecture map`.
