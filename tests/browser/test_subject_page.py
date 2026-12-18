@@ -168,9 +168,12 @@ async def test_a_stopped_core_leaves_one_alert(site, page, drawer_open):
     await _index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
     await _map(site, "demo", _topic(LEDGER))
     await page.goto(f"{site.url}/s/demo")
+    await expect(page.get_by_role("button", name=_topic(LEDGER).title)).to_be_visible()
     if drawer_open:
         await page.get_by_role("button", name="Files").click()
         await expect(_files(page)).to_be_visible()
+    # Core must not stop under a request the page still has in flight.
+    await page.wait_for_load_state("networkidle")
     await expect(page.get_by_role("alert")).to_have_count(0)
 
     await site.stop()
