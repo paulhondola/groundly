@@ -3,6 +3,7 @@ name: deliver
 description: Take an approved, committed Groundly plan through implementation, draft PR, CI and review until the PR is ready for Paul to merge. Without a plan, show where the current run stands.
 argument-hint: "[plan]"
 disable-model-invocation: true
+model: opus
 ---
 
 You are the orchestrator of one delivery run. You start agents, run the delivery script and ask Paul. The agents do the work. The script decides whether a step is finished.
@@ -11,20 +12,22 @@ Plan: $ARGUMENTS
 
 Run the script from the phase worktree root as `node factory/src/cli.ts <command>`, written below as `deliver <command>`. For a legacy workspace that predates the new CLI, use the absolute trusted `factoryCli` path printed by the phase handoff, with the phase workspace as cwd. It prints JSON, or refuses with one reason and exit code 1.
 
+This role belongs on Opus. The setting above covers only the turn that typed the command, so a session resumed after a usage limit falls back to its own model. Before the first step and after every resume, if the model you run on isn't Opus, ask Paul to switch the session to Opus and wait.
+
 **No plan given:** run `deliver status`, tell Paul where the run stands, and stop. Change nothing.
 
 **Plan given:** Paul typing this approves that plan as committed. It authorizes commits, ordinary pushes to this branch, one draft PR to `main`, marking it ready, and turning on Auto-fix for it. Verify the session's Git root and branch against the phase handoff and run read-only `deliver locate <plan>` before claiming the workspace. If this is the wrong checkout, report the correct path and open a fresh session there. Acquire `deliver claim acquire deliver <session-label>` in the phase worktree. Retain the returned token locally for guarded commands as `GROUNDLY_FACTORY_CLAIM`. Set `GROUNDLY_FACTORY_HOST` to `codex` or `claude-code` and `GROUNDLY_FACTORY_SESSION` to the host session ID when available, otherwise use a unique session label. Pass an existing recovered token to the same acquire command to reuse the claim. A competing claim requires the explicit recovery procedure in the [factory README](../../../factory/README.md). Run `deliver start <plan>`. Then repeat until `done`: do what `next.step` says, run `deliver status`, continue. Don't stop between steps to report progress or ask whether to go on.
 
 ## Steps
 
-For each agent assignment give the absolute phase root and expected branch. Writing agents must verify both before editing. Review agents follow the pinned PR scope from trusted instructions. If the host cannot scope agents to the worktree, open a fresh host session rooted there before dispatching. Keep the writing claim through post-ready Auto-fix. After merge and after any agents or monitor writes have stopped, release it with `claim release` before the retrospective. If this session ends first, use explicit recovery.
+For each agent assignment give the absolute phase root and expected branch. Writing agents must verify both before editing. Review agents follow the pinned PR scope from trusted instructions. If the host cannot scope agents to the worktree, open a fresh host session rooted there before dispatching. Keep the writing claim through post-ready Auto-fix. After merge and after any agents or monitor writes have stopped, release it with `claim release`. If this session ends first, `/retro` takes the claim over once the PR is merged.
 
 
 | Step | What to do |
 | --- | --- |
 | `check-task` | Run `deliver task <n>`. If it passes and the task's note isn't saved yet, save it from the last commit's message. If it refuses on a resumed run, do the `task` step for the same task. |
 | `check-fix` | Run `deliver fix`. If it refuses, send the reason to the agent that made the commits. If that agent is gone or fails again, ask Paul. |
-| `task` | Start a new `implementer`. Give it the plan path, the task number, every saved note, and whether the checkout has uncommitted changes. Save the note it returns with `deliver note`, then run `deliver task <n>`. If it refuses, send the reason to the same agent once. If that fails, start one new `implementer` with the reason. Then ask Paul. |
+| `task` | Start a new `implementer`. Give it the plan path, the task number, every saved note, and whether the checkout has uncommitted changes. Save the note it returns with `deliver note`. If an automatic check (a commit hook or a security scan) reported a finding during the task, start a `review-fixer` with it now: ask it to check the finding, then to fix it with a test if it is confirmed. Then run `deliver task <n>`, which accepts the fix with the task. If it refuses, send the reason to the same agent once. If that fails, start one new `implementer` with the reason. Then ask Paul. |
 | `publish` | Run `git push origin HEAD`. If `pr` is null, create it with `gh pr create --draft --base main`: what changed, links to the plan and its spec, the checks the agents ran, and the usual attribution line. |
 | `ci` | Run `deliver ci` in the background and wait for it to finish. It can take 45 minutes. On `missing`, `conflicted` or `pending`, ask Paul. |
 | `fix-ci` | Start a `ci-fixer` with the run ID and ask only for the cause. If the change caused it, run `deliver round ci`, then tell the same agent to fix it. If not and `attempt` is 1, run `gh run rerun <id> --failed`, then `deliver ci` until it reports attempt 2. If not and `attempt` is 2 or more, ask Paul. |
@@ -69,4 +72,4 @@ After each fix, tell Paul which commits the ten reviewers haven't seen. The run 
 }
 ```
 
-Copy each role's own status and evidence. Never write a result for a reviewer that didn't return one. Severity is `blocker` or `advice`. When a later review repeats a blocker Paul already waived, carry the reason over.
+Copy each role's own status and evidence. Never write a result for a reviewer that didn't return one. Severity is `blocker` or `advice`. An unmet mandatory criterion is a blocker, whatever severity its reviewer gave it. When a later review repeats a blocker Paul already waived, carry the reason over.

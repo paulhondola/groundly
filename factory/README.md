@@ -18,7 +18,7 @@ flowchart TB
         spec --> approve{"You approve<br/>the spec?"}:::you
         approve -- "changes" --> spec
         approve -- "yes" --> plan["Write the plan,<br/>script checks its format"]:::session
-        plan --> checker["plan-checker<br/>compares plan and spec"]:::opus
+        plan --> checker["Two plan-checkers<br/>compare plan and spec"]:::opus
         checker -- "problems" --> plan
     end
 
@@ -67,7 +67,7 @@ A failure the change didn't cause is rerun once before anyone fixes anything. Wh
 
 ## Plan
 
-`/phase` reads the architecture and the previous phase, then grills you on what's still open. You choose how to test doubts, and you approve the spec. It writes the plan in the format `/deliver` needs and checks it, and a separate `plan-checker` agent compares it with the whole spec. Nothing is built or pushed.
+`/phase` reads the architecture and the previous phase, then grills you on what's still open. You choose how to test doubts, and you approve the spec. It writes the plan in the format `/deliver` needs and checks it, and two separate `plan-checker` agents compare it with the whole spec. A plan or spec edited after its last check can't be handed over. Nothing is built or pushed.
 
 ## Deliver
 
@@ -93,7 +93,7 @@ Keep the session open, and don't edit the checkout during a run.
 
 - **Status:** invoke the delivery skill with no plan in the phase workspace. Status is read-only and available to another session.
 - **Resume:** after a stopped session, reopen the same workspace and invoke delivery with the same plan. Finished tasks aren't repeated.
-- **Recover a writer:** if a stopped session left a claim, confirm that its orchestrator, agents and post-ready monitor are stopped. Use the owner ID in the refusal with `node factory/src/cli.ts claim recover <owner> <activity> <new-session-label>` in the same workspace. Pass the new token when invoking the skill again and to guarded commands via `GROUNDLY_FACTORY_CLAIM`. Keep that token local. A normal handoff releases the claim with `claim release`.
+- **Recover a writer:** if a stopped session left a claim, confirm that its orchestrator, agents and post-ready monitor are stopped. Use the owner ID in the refusal with `node factory/src/cli.ts claim recover <owner> <activity> <new-session-label>` in the same workspace. Pass the new token when invoking the skill again and to guarded commands via `GROUNDLY_FACTORY_CLAIM`. Keep that token local. A normal handoff releases the claim with `claim release`. A finished delivery needs no recovery: `/retro` takes its claim over once the PR is merged.
 - **Change the plan or incorporate `main`:** commit the approved change, then resume delivery. The script asks for acceptance when the plan has changed or a merge has been added.
 
 ### After a run

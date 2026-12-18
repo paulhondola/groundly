@@ -175,14 +175,15 @@ class SubmitTreeHandler:
             ]
             for hits in response.results
         ]
-        topics, rejections = plan(tree, results, files)
+        topics, rejections = plan(tree, results, files, subject)
         if rejections:
             if any(r.reason == "below_relevance_cutoff" for r in rejections):
                 # The materials read before the search would call a file indexed meanwhile missing.
                 materials = await self._files.materials(subject)
                 if await index_incomplete(subject, materials, self._held):
+                    detail = INDEX_INCOMPLETE.format(subject=subject)
                     rejections = [
-                        replace(r, reason="index_incomplete", detail=INDEX_INCOMPLETE)
+                        replace(r, reason="index_incomplete", detail=detail)
                         if r.reason == "below_relevance_cutoff"
                         else r
                         for r in rejections

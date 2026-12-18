@@ -70,6 +70,20 @@ def test_capability_rows_are_well_formed():
             assert tests, f"{name}: {status} without v2 tests"
 
 
+def test_every_v2_test_a_capability_names_exists():
+    root = MATRIX.parents[2]
+    missing = []
+    for name, *_, tests in _table("Capabilities"):
+        for ref in filter(None, (part.strip(" `") for part in tests.split(","))):
+            path, _, test = ref.partition("::")
+            file = root / path
+            if not file.is_file() or not re.search(
+                rf"^(async )?def {re.escape(test)}\(", file.read_text(), re.MULTILINE
+            ):
+                missing.append(f"{name}: {ref}")
+    assert not missing, missing
+
+
 def test_every_high_risk_area_names_a_v1_test():
     rows = _table("High-risk behavior tests")
     assert {row[0] for row in rows} == AREAS

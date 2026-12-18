@@ -17,6 +17,7 @@ from groundly_contracts.rag import (
     RagPassagesResponse,
 )
 from groundly_server.infra.subject_db import SubjectDatabase
+from groundly_server.infra.workers import RagCrashed, RagFailed
 from groundly_server.modules.grounding import (
     Option,
     QuestionDraft,
@@ -33,7 +34,14 @@ from groundly_server.modules.grounding.application import (
     SubmitQuestionsHandler,
     SubmitTreeHandler,
 )
-from groundly_server.modules.grounding.domain import Passage, PlannedTopic, QuestionReason, shape
+from groundly_server.modules.grounding.domain import (
+    MAX_HANDLES,
+    MAX_QUESTIONS,
+    Passage,
+    PlannedTopic,
+    QuestionReason,
+    shape,
+)
 from groundly_server.modules.jobs.application import JobRunner
 from groundly_server.modules.subjects import Material, RemoveSubject, SubjectNotFound
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
@@ -301,6 +309,7 @@ async def test_a_missing_handle_is_index_incomplete_when_an_indexed_file_is_miss
     (rejected,) = result.rejected
     assert rejected.reason == "index_incomplete"
     assert rejected.detail.startswith("the index is missing some of this course's files")
+    assert "`groundly index os`" in rejected.detail
     assert demo.rag.indexed_calls == 1
 
     demo.rag.held[0] = RagIndexedFile(source="course", relative_path="a.pdf", sha256=NEW)
@@ -442,6 +451,39 @@ async def test_accepted_and_rejected_are_in_call_order(demo):
         (5, "unknown_passage"),
     ]
     assert await demo.bank() == ["a", "b"]
+
+
+@pytest.mark.parametrize("step", ["passages", "search_batch"])
+@pytest.mark.parametrize("error", [RagFailed("out of memory"), RagCrashed("exit code 9")])
+async def test_a_worker_failure_fails_the_call_once_and_stores_nothing(
+    demo, monkeypatch, step, error
+):
+    topic = await demo.leaf()
+    asked = []
+
+    async def fail(request):
+        asked.append(request)
+        raise error
+
+    with monkeypatch.context() as broken:
+        broken.setattr(demo.rag, step, fail)
+        with pytest.raises(type(error), match=str(error.args[0])[:12]):
+            await demo.submit(topic, _q("one"))
+    assert len(asked) == 1  # never tried again
+    assert await demo.bank() == []
+    assert len((await demo.submit(topic, _q("one"))).accepted) == 1
+
+
+async def test_the_largest_call_fits_in_one_lookup(demo):
+    topic = await demo.leaf()
+    largest = [
+        _q(f"q{i}", *(_handle(f"{i}-{j}") for j in range(MAX_HANDLES)))
+        for i in range(MAX_QUESTIONS)
+    ]
+    result = await demo.submit(topic, *largest)
+    (lookup,) = demo.rag.lookups
+    assert len(lookup.handles) == MAX_QUESTIONS * MAX_HANDLES
+    assert {r.reason for r in result.rejected} == {"unknown_passage"}
 
 
 async def test_cancelling_during_the_search_stores_nothing(demo):

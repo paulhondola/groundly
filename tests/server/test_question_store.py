@@ -241,9 +241,8 @@ async def test_a_file_changed_meanwhile_rejects_only_the_questions_citing_it(dat
     assert [r[0] for r in _rows(database, "SELECT handle FROM evidence WHERE handle = 'h2'")] == []
 
 
-async def test_a_cancelled_add_stores_nothing(database, maps, store, monkeypatch):
-    topic = await _leaf(maps)
-    before = _tables(database)
+async def _cancel_before_commit(monkeypatch, call):
+    """Cancel `call` once its work is done and only the check before the commit is left."""
     reached, release, finished = threading.Event(), threading.Event(), threading.Event()
     real = question_adapters.run_unit_of_work
 
@@ -262,13 +261,31 @@ async def test_a_cancelled_add_stores_nothing(database, maps, store, monkeypatch
         return await real(held)
 
     monkeypatch.setattr(question_adapters, "run_unit_of_work", paused)
-    task = asyncio.create_task(store.add("os", topic, [_checked(0, "Never", _passage("h1"))]))
+    task = asyncio.create_task(call)
     assert await asyncio.to_thread(reached.wait, 5)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
     release.set()
     assert await asyncio.to_thread(finished.wait, 5)
+
+
+async def test_a_cancelled_add_stores_nothing(database, maps, store, monkeypatch):
+    topic = await _leaf(maps)
+    before = _tables(database)
+    await _cancel_before_commit(
+        monkeypatch, store.add("os", topic, [_checked(0, "Never", _passage("h1"))])
+    )
+    assert _tables(database) == before
+
+
+async def test_a_cancelled_removal_keeps_the_questions_and_their_evidence(
+    database, maps, store, monkeypatch
+):
+    topic = await _leaf(maps)
+    accepted, _ = await store.add("os", topic, [_checked(0, "Kept", _passage("h1"))])
+    before = _tables(database)
+    await _cancel_before_commit(monkeypatch, store.remove("os", [accepted[0][1]]))
     assert _tables(database) == before
 
 

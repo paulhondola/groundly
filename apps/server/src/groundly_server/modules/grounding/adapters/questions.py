@@ -61,7 +61,7 @@ class SqlQuestionStore:
                 # The write lock comes before anything is read, so what is checked here still
                 # holds at the commit.
                 conn.exec_driver_sql("BEGIN IMMEDIATE")
-                result = _add(conn, topic_id, checked)
+                result = _add(conn, subject, topic_id, checked)
                 check()
                 return result
 
@@ -118,7 +118,7 @@ def read_questions(conn: Connection) -> dict[int, tuple[Question, ...]]:
 
 
 def _add(
-    conn: Connection, topic_id: int, checked: Sequence[Checked]
+    conn: Connection, subject: str, topic_id: int, checked: Sequence[Checked]
 ) -> tuple[list[tuple[int, int]], list[tuple[int, Fault]]]:
     if conn.scalar(select(_topics.id).where(_topics.id == topic_id)) is None or conn.scalar(
         select(_topics.id).where(_topics.parent_id == topic_id).limit(1)
@@ -131,7 +131,7 @@ def _add(
         (row.source, row.relative_path): FileState(row.sha256, row.available)
         for row in conn.execute(select(materials_table))
     }
-    accepted, rejected = settle(checked, {same_text(s) for s in held}, len(held), files)
+    accepted, rejected = settle(checked, {same_text(s) for s in held}, len(held), files, subject)
 
     evidence_ids = store_evidence(
         conn, list({p.handle: p for c in accepted for p in c.passages}.values()), QUESTION_PROFILE

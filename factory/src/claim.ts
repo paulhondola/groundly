@@ -40,6 +40,8 @@ export function acquireClaim(root: string, activity: Activity, session: string, 
   });
 }
 
+export const currentClaim = (root: string) => transaction(root, (_db, current) => current);
+
 export function releaseClaim(root: string, token: string): void {
   transaction(root, (db, current) => {
     requireCondition(token && current?.token === token, "This session no longer owns the workspace");

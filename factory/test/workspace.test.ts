@@ -61,8 +61,23 @@ test("phases share Git objects while keeping drafts and run directories separate
   git(a.root, "add", plan);
   git(a.root, "-c", "user.name=Test", "-c", "user.email=t@example.invalid", "commit", "-m", "Phase plan");
   assert.throws(() => validateWorkspacePlan(a.root, inherited), /Finish the \/phase handoff/);
-  assert.throws(() => registerPhasePlan(a.root, inherited), /added or edited/);
-  registerPhasePlan(a.root, plan);
+  const checked = git(a.root, "rev-parse", "HEAD");
+  assert.throws(() => registerPhasePlan(a.root, inherited, checked), /added or edited/);
+  const spec = "docs/superpowers/specs/test-design.md";
+  const edit = (path: string, body: string) => {
+    mkdirSync(join(a.root, path, ".."), { recursive: true });
+    writeFileSync(join(a.root, path), body);
+    git(a.root, "add", path);
+    git(a.root, "-c", "user.name=Test", "-c", "user.email=t@example.invalid", "commit", "-m", `Edit ${path}`);
+    return git(a.root, "rev-parse", "HEAD");
+  };
+  const specChanged = edit(spec, "# Design\n");
+  assert.throws(() => registerPhasePlan(a.root, plan, checked), /test-design\.md changed after the plan check/);
+  const planChanged = edit(plan, `${planBody}\nA late fix.\n`);
+  assert.throws(() => registerPhasePlan(a.root, plan, specChanged), /test\.md changed after the plan check/);
+  assert.throws(() => registerPhasePlan(a.root, plan, "no-such-commit"), /no-such-commit/);
+  edit("notes.md", "Unrelated\n");
+  registerPhasePlan(a.root, plan, planChanged);
   assert.doesNotThrow(() => validateWorkspacePlan(a.root, plan));
   assert.throws(() => validateWorkspacePlan(a.root, inherited), /registered for/);
   assert.throws(() => validateWorkspacePlan(root, plan), /Open this plan in its phase workspace/);
