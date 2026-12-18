@@ -248,7 +248,8 @@ The map and the result load again when the window gets focus, so a student retur
 
 **`groundly-questions`** also takes "test me" and "quiz me":
 
-- It counts the scope's usable questions from `progress`. With fewer than 10 it writes questions first, as it does today.
+- It counts the scope's usable questions from `progress`. With fewer than 10 it writes questions first, until the scope has 10 usable ones.
+- Wherever the skill brings a subtopic to 10 questions, only usable ones count, because tests leave out the changed ones. The limit of 200 still counts every question.
 - It then gives the link `http://127.0.0.1:8765/s/<subject>` and says which topic to open and to press Start test.
 - It never asks the questions in the chat and never shows an answer.
 - It no longer says that tests aren't available.
