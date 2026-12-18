@@ -31,7 +31,7 @@ async function main(args: string[]): Promise<unknown> {
     if (value === "plan" && flag && args.length === 3) return write(() => { registerPhasePlan(root, flag); return { plan: flag }; });
     if (value === "rename" && flag && args.length === 3) return write(() => renameWorkspace(root, flag));
     if (value && (args.length === 2 || (args.length === 4 && flag === "--home" && home))) {
-      return { ...ensureWorkspace(root, value, home ?? process.env.GROUNDLY_WORKSPACE_HOME ?? join(homedir(), ".codex", "worktrees")), factoryCli };
+      return { ...ensureWorkspace(root, value, home ?? process.env.GROUNDLY_WORKSPACE_HOME ?? join(homedir(), "Developer", "groundly-worktrees")), factoryCli };
     }
     throw new Error("Usage: workspace <phase> [--home <absolute-path>] | workspace current | workspace plan <path> | workspace rename <phase> | workspace remove <phase>");
   }

@@ -107,12 +107,13 @@ export function ensureWorkspace(root: string, phase: string, workspaceHome: stri
   return changeInventory(root, phase, () => {
     const existing = reuse();
     if (existing) return existing;
-    const target = join(workspaceHome, phase, "groundly");
-    const name = `codex/v2-phase-${phase}`;
+    const target = join(workspaceHome, phase);
+    const name = `v2-phase-${phase}`;
     mkdirSync(dirname(target), { recursive: true });
     requireCondition(!existsSync(target), `Workspace destination exists: ${target}`);
-    const branches = git(root, "for-each-ref", "--format=%(refname:short)", `refs/heads/${name}`, `refs/heads/v2-phase-${phase}`).split("\n");
-    const legacy = branches.includes(`v2-phase-${phase}`) ? `v2-phase-${phase}` : null;
+    // Phases opened before the default moved keep their codex/ branch.
+    const branches = git(root, "for-each-ref", "--format=%(refname:short)", `refs/heads/${name}`, `refs/heads/codex/${name}`).split("\n");
+    const legacy = branches.includes(`codex/${name}`) ? `codex/${name}` : null;
     requireCondition(!legacy || !branches.includes(name), `Two local branches match phase ${phase}`);
     if (legacy || branches.includes(name)) git(root, "worktree", "add", target, legacy ?? name);
     else git(root, "worktree", "add", "-b", name, target, "origin/main");

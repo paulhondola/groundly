@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -31,6 +31,8 @@ test("phases share Git objects while keeping drafts and run directories separate
   const [first, second] = await Promise.all([command(), command()]);
   const a = JSON.parse(first.stdout);
   assert.deepEqual(a, JSON.parse(second.stdout));
+  assert.equal(a.branch, "v2-phase-6b");
+  assert.equal(a.root, realpathSync(join(home, "6b")));
   const stalled = new DatabaseSync(join(commonGitDir(root), "groundly-delivery", "phase-locks", "6b.sqlite"));
   stalled.exec("BEGIN IMMEDIATE");
   const b = (() => {
