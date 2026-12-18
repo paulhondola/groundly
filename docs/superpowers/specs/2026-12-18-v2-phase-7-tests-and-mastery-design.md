@@ -92,7 +92,7 @@ The bank's marker is the creation time stored in `subject.db` (`subject.created_
 
 The student may check a choice question before submitting. Groundly returns whether the choice is right, the correct positions and the question's passages. It stores nothing.
 
-The page then locks that question. The server doesn't enforce the lock. Open questions have no check.
+The page offers Check once an option is chosen, and locks the question afterwards. The server doesn't enforce the lock. Open questions have no check.
 
 ## Submitting
 
@@ -117,7 +117,7 @@ An unanswered question is wrong. A written answer of only spaces is wrong at onc
 
 ## Reviewing written answers
 
-An answer **awaits review** when it is open, not yet judged, and its question still exists. If its question is removed first, it becomes **cannot be reviewed**: it leaves the score and is never offered. This is worked out on read.
+An answer **awaits review** when it is open, not yet judged, and its question still exists. If its question is removed first, it becomes **cannot be reviewed**: it leaves the score and is never offered. This is worked out on read. A question removed while a reply is being put together counts as removed already.
 
 **`answers_to_review(subject)`** returns the oldest answers awaiting review, up to 20, and `remaining`, the number not included. The reply stays under 40,000 characters, with at least one answer always whole. Each has its `answer_id`, question id, stem, reference answer, the student's text, and the question's stored passages with path, page, heading, text, state and `uri`.
 
@@ -219,7 +219,7 @@ Repairs that touch the same components:
 - Submit asks first when questions are unanswered, with their number, because they count as wrong. A written answer of only spaces is unanswered here too.
 - The test, its answers, checks and token are kept in the tab's session storage. A reload continues it. Closing the tab ends it and records nothing. Leaving for the map and starting the same scope and length again continues it, and another length draws a new test.
 - After Submit the stored test is cleared and the result opens. If Submit fails, every answer stays and the cause is shown. After a replaced bank or a test with no question left, the stored test is cleared and **Start a new test** is offered. After a replaced bank it leads to the map, because the old topic id may belong to another topic now. With no question left it draws the same scope again.
-- A scope with no usable question says that there is nothing to test yet, gives the sentence to say to the agent, `write questions on <topic>`, and links to the map. For the whole course `<topic>` stays as written, for the student to fill in.
+- A scope with no usable question is not kept in the tab. The page says that there is nothing to test yet, gives the sentence to say to the agent, `write questions on <topic>`, and links to the map. For the whole course `<topic>` stays as written, for the student to fill in.
 
 ### The result
 
