@@ -37,3 +37,15 @@ export const attemptsQuery = (subject: string) =>
       return data;
     },
   });
+
+export const attemptQuery = (subject: string, id: number) =>
+  queryOptions({
+    queryKey: ["attempt", subject, id],
+    queryFn: async () => {
+      const { data, error } = await api.GET("/api/subjects/{subject}/attempts/{attempt_id}", {
+        params: { path: { subject, attempt_id: id } },
+      });
+      if (error) throw new Error(message(error, "could not load this result"));
+      return data;
+    },
+  });

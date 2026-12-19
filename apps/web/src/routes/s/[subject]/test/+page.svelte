@@ -1,6 +1,7 @@
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
   import { tick, untrack } from "svelte";
+  import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { api } from "#lib/api/client.js";
   import { errorCode, message } from "#lib/api/errors.js";
@@ -236,8 +237,7 @@
         if (!ended(error)) submitError = message(error, "could not submit the test");
       } else {
         clear(key);
-        // A full load: the result is read fresh, whatever this page cached.
-        window.location.assign(`${mapHref}/attempts/${data.id}`);
+        await goto(`${mapHref}/attempts/${data.id}`);
       }
     } catch (error) {
       submitError = message(error, "could not submit the test");

@@ -546,7 +546,7 @@ class AttemptResult(AttemptSummary): drawn: int; answers: list[AnswerResult]; to
 **Interfaces:**
 - Consumes: `AttemptResult` (Task 5), `Passages`, `masteryLabel`, `message` (Task 9).
 
-- [ ] **Step 1: Write the failing browser tests** in `test_result_page.py`:
+- [x] **Step 1: Write the failing browser tests** in `test_result_page.py`:
   - `test_the_result_shows_each_state`: correct, wrong, awaiting review, "question removed" with its outcome, and "cannot be reviewed" for a removed open answer. Each existing question shows its id, the student's answer, the correct options or reference answer, and its passages behind a toggle, with a link only for a current PDF on a connected source. An unanswered question says so.
   - `test_a_provisional_score_says_what_to_tell_the_agent`: "provisional", the number awaiting, and `grade my test`. None of it without waiting answers.
   - `test_a_question_removed_before_submitting_is_mentioned`: "1 question was removed before you submitted and isn't counted", and the plural form for 2.
@@ -555,10 +555,10 @@ class AttemptResult(AttemptSummary): drawn: int; answers: list[AnswerResult]; to
   - `test_an_unknown_attempt_names_its_cause`, also for `/attempts/abc`, which the page refuses in its own words; both with a way back to the map.
   - `test_answers_and_comments_are_shown_as_text`: markup in the stem, code, options, written answer, reference answer and comment.
   - `test_the_result_fits_a_phone` at 375 px.
-- [ ] **Step 2: Run** them. Expected: failures.
-- [ ] **Step 3: Implement**, with the Impeccable skill. The state is always in words. Extend `test_the_page_and_its_deep_links_serve_the_spa` with both new addresses.
-- [ ] **Step 4: Build**, then run `uv run --locked pytest tests/browser tests/integration/test_page.py tests/architecture -q`. Expected: pass.
-- [ ] **Step 5: Commit** `feat(web): show a test's result`.
+- [x] **Step 2: Run** them. Expected: failures.
+- [x] **Step 3: Implement**, with the Impeccable skill. The state is always in words. Extend `test_the_page_and_its_deep_links_serve_the_spa` with both new addresses.
+- [x] **Step 4: Build**, then run `uv run --locked pytest tests/browser tests/integration/test_page.py tests/architecture -q`. Expected: pass.
+- [x] **Step 5: Commit** `feat(web): show a test's result`.
 
 ### Task 12: The skills and `groundly remove`
 
