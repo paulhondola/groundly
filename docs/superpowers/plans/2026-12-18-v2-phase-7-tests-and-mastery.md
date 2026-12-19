@@ -590,10 +590,10 @@ class AttemptResult(AttemptSummary): drawn: int; answers: list[AnswerResult]; to
 
 **Interfaces:** none.
 
-- [ ] **Step 1: Update the parity rows.** `progress`, `review_answers`, the five test routes and the two pages become `redesigned`, each with its decision from the spec and tests that exist. Update the rows of `GET /api/subjects/{subject}/tree` (mastery now has its own route) and `/s/{subject}`.
-- [ ] **Step 2: Update the architecture map.** `practice` and `progress.db` are built; the module diagram and table show `practice` with its ports to `grounding`, `subjects` and `jobs`; the phase table links the Phase 7 spec.
-- [ ] **Step 3: Run the whole suite** in the foreground: `uv run --locked pytest -m "not slow" -q`, then the four checks of the constraints, `uv run --locked --all-packages lint-imports --no-cache`, and the web build, which must leave no difference in `git status`. Expected: all pass.
-- [ ] **Step 4: Commit** `docs(v2): record Phase 7 in the parity matrix and the architecture map`.
+- [x] **Step 1: Update the parity rows.** `progress`, `review_answers`, the five test routes and the two pages become `redesigned`, each with its decision from the spec and tests that exist. Update the rows of `GET /api/subjects/{subject}/tree` (mastery now has its own route) and `/s/{subject}`.
+- [x] **Step 2: Update the architecture map.** `practice` and `progress.db` are built; the module diagram and table show `practice` with its ports to `grounding`, `subjects` and `jobs`; the phase table links the Phase 7 spec.
+- [x] **Step 3: Run the whole suite** in the foreground: `uv run --locked pytest -m "not slow" -q`, then the four checks of the constraints, `uv run --locked --all-packages lint-imports --no-cache`, and the web build, which must leave no difference in `git status`. Expected: all pass.
+- [x] **Step 4: Commit** `docs(v2): record Phase 7 in the parity matrix and the architecture map`.
 
 ## Where each acceptance item is proved
 
