@@ -1,7 +1,7 @@
 """The topic map in subject.db. Evidence rows are written once and never updated: what happens to
 a file afterwards is recorded beside them."""
 
-from sqlalchemy import Connection, and_, delete, literal, or_, select, update
+from sqlalchemy import Connection, delete, literal, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
 
 from groundly_server.infra.db import run_unit_of_work
@@ -14,23 +14,22 @@ from groundly_server.infra.subject_db import (
     topics_table,
 )
 from groundly_server.modules.grounding.adapters.evidence import (
+    SAME_FILE,
     check_files,
     check_stored,
     drop_unused_evidence,
+    evidence_by_owner,
     store_evidence,
 )
 from groundly_server.modules.grounding.adapters.questions import read_questions
 from groundly_server.modules.grounding.domain import (
     PROFILE,
     Confirmation,
-    Evidence,
-    FileState,
     MapChanged,
     MapShape,
     PlannedTopic,
     Topic,
     Unconfirmed,
-    evidence_state,
     shape,
 )
 
@@ -39,9 +38,6 @@ _evidence = evidence_table.c
 _materials = materials_table.c
 _links = topic_evidence_table.c
 _confirmed = evidence_confirmations_table.c
-_SAME_FILE = and_(
-    _materials.source == _evidence.source, _materials.relative_path == _evidence.relative_path
-)
 
 
 class SqlMapStore:
@@ -56,7 +52,7 @@ class SqlMapStore:
         def work(_check) -> list[Topic]:
             with engine.begin() as conn:
                 conn.exec_driver_sql("BEGIN")  # both selects see one map
-                return _read(conn)
+                return read_map(conn)
 
         return await run_unit_of_work(work)
 
@@ -87,7 +83,7 @@ class SqlMapStore:
                 _evidence.text,
             )
             .select_from(
-                evidence_table.join(materials_table, _SAME_FILE).outerjoin(
+                evidence_table.join(materials_table, SAME_FILE).outerjoin(
                     evidence_confirmations_table
                 )
             )
@@ -137,51 +133,8 @@ class SqlMapStore:
         await run_unit_of_work(work)
 
 
-def _read(conn: Connection) -> list[Topic]:
-    rows = conn.execute(
-        select(
-            _links.topic_id,
-            _evidence.source,
-            _evidence.relative_path,
-            _evidence.sha256,
-            _evidence.page,
-            _evidence.heading_path,
-            _evidence.text,
-            _confirmed.sha256.label("confirmed_sha256"),
-            _confirmed.page.label("confirmed_page"),
-            _confirmed.handle.label("confirmed_handle"),
-            _evidence.handle,
-            _materials.sha256.label("file_sha256"),
-            _materials.available,
-            _materials.status,
-        )
-        .select_from(
-            topic_evidence_table.join(evidence_table)
-            .outerjoin(evidence_confirmations_table)
-            .outerjoin(materials_table, _SAME_FILE)
-        )
-        .order_by(_links.topic_id, _links.position)
-    )
-    sources: dict[int, list[Evidence]] = {}
-    for row in rows:
-        file = None if row.file_sha256 is None else FileState(row.file_sha256, row.available)
-        state = evidence_state(row.sha256, row.confirmed_sha256, file)
-        moved = state == "current" and row.confirmed_sha256 == row.file_sha256
-        indexed = row.status == "indexed"
-        # The index holds a passage only while its file's last indexing succeeded.
-        present = (row.confirmed_handle if moved else row.handle) if indexed else None
-        sources.setdefault(row.topic_id, []).append(
-            Evidence(
-                row.source,
-                row.relative_path,
-                row.confirmed_page if moved else row.page,
-                row.heading_path,
-                row.text,
-                state,
-                present if state == "current" else None,
-                indexed,
-            )
-        )
+def read_map(conn: Connection) -> list[Topic]:
+    sources = evidence_by_owner(conn, topic_evidence_table, "topic_id")
     children: dict[int | None, list] = {}
     for row in conn.execute(select(topics_table).order_by(_topics.position)):
         children.setdefault(row.parent_id, []).append(row)
@@ -218,7 +171,7 @@ def _loses_questions(stored: list[Topic], topics: list[PlannedTopic]) -> bool:
 
 
 def _replace(conn: Connection, topics: list[PlannedTopic], expected: MapShape) -> None:
-    stored = _read(conn)
+    stored = read_map(conn)
     if shape(stored) != expected or _loses_questions(stored, topics):
         raise MapChanged()
     passages = {p.handle: p for big in topics for t in (big, *big.subtopics) for p in t.sources}

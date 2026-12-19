@@ -20,6 +20,7 @@ from groundly_server.modules.grounding.domain import (
     Fault,
     MapShape,
     PlannedTopic,
+    StoredQuestion,
     Topic,
     Unconfirmed,
 )
@@ -95,4 +96,19 @@ class QuestionStore(Protocol):
 
     async def remove(self, subject: str, ids: Sequence[int]) -> None:
         """All of them or none. Raises UnknownQuestions."""
+        ...
+
+
+class BankStore(Protocol):
+    """Reads of a subject's question bank, each in one transaction with the subject's marker. A
+    subject without a subject.db has no marker and an empty bank, and none is created."""
+
+    async def overview(self, subject: str) -> tuple[str | None, list[Topic]]:
+        """The marker and the map, whose topics carry their own questions."""
+        ...
+
+    async def questions(
+        self, subject: str, ids: Sequence[int]
+    ) -> tuple[str | None, dict[int, StoredQuestion]]:
+        """The marker and each of the questions that exist, in full; an unknown id is left out."""
         ...

@@ -1,11 +1,13 @@
 """Evidence rows are written once and never updated, whichever gate stores them first."""
 
+from collections.abc import Collection
 from datetime import UTC, datetime
 
-from sqlalchemy import Connection, delete, select
+from sqlalchemy import Connection, Table, and_, delete, select
 from sqlalchemy.dialects.sqlite import insert
 
 from groundly_server.infra.subject_db import (
+    evidence_confirmations_table,
     evidence_table,
     materials_table,
     question_evidence_table,
@@ -13,6 +15,7 @@ from groundly_server.infra.subject_db import (
 )
 from groundly_server.modules.grounding.domain import (
     REPRESENTATION,
+    Evidence,
     FileState,
     MaterialChanged,
     Passage,
@@ -21,6 +24,11 @@ from groundly_server.modules.grounding.domain import (
 )
 
 _evidence = evidence_table.c
+_confirmed = evidence_confirmations_table.c
+_materials = materials_table.c
+SAME_FILE = and_(
+    _materials.source == _evidence.source, _materials.relative_path == _evidence.relative_path
+)
 
 
 def check_stored(conn: Connection, passages: list[Passage]) -> None:
@@ -93,3 +101,59 @@ def drop_unused_evidence(conn: Connection) -> None:
             _evidence.id.not_in(select(question_evidence_table.c.evidence_id)),
         )
     )
+
+
+def evidence_by_owner(
+    conn: Connection, link: Table, owner: str, only: Collection[int] | None = None
+) -> dict[int, list[Evidence]]:
+    """Each topic's or question's passages in citation order, as they read today. `link` is the
+    table that cites them, `owner` its column naming who does, and `only` limits it to those ids.
+    A passage's state, page and handle are decided here for both."""
+    owner_column = link.c[owner]
+    rows = (
+        select(
+            owner_column.label("owner_id"),
+            _evidence.source,
+            _evidence.relative_path,
+            _evidence.sha256,
+            _evidence.page,
+            _evidence.heading_path,
+            _evidence.text,
+            _confirmed.sha256.label("confirmed_sha256"),
+            _confirmed.page.label("confirmed_page"),
+            _confirmed.handle.label("confirmed_handle"),
+            _evidence.handle,
+            _materials.sha256.label("file_sha256"),
+            _materials.available,
+            _materials.status,
+        )
+        .select_from(
+            link.join(evidence_table)
+            .outerjoin(evidence_confirmations_table)
+            .outerjoin(materials_table, SAME_FILE)
+        )
+        .order_by(owner_column, link.c.position)
+    )
+    if only is not None:
+        rows = rows.where(owner_column.in_(only))
+    found: dict[int, list[Evidence]] = {}
+    for row in conn.execute(rows):
+        file = None if row.file_sha256 is None else FileState(row.file_sha256, row.available)
+        state = evidence_state(row.sha256, row.confirmed_sha256, file)
+        moved = state == "current" and row.confirmed_sha256 == row.file_sha256
+        indexed = row.status == "indexed"
+        # The index holds a passage only while its file's last indexing succeeded.
+        present = (row.confirmed_handle if moved else row.handle) if indexed else None
+        found.setdefault(row.owner_id, []).append(
+            Evidence(
+                row.source,
+                row.relative_path,
+                row.confirmed_page if moved else row.page,
+                row.heading_path,
+                row.text,
+                state,
+                present if state == "current" else None,
+                indexed,
+            )
+        )
+    return found

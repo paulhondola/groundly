@@ -4,7 +4,7 @@ stores write it through `adapters/evidence.py`."""
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from sqlalchemy import Connection, and_, delete, select
+from sqlalchemy import Connection, delete, select
 from sqlalchemy.dialects.sqlite import insert
 
 from groundly_server.infra.db import run_unit_of_work
@@ -19,6 +19,7 @@ from groundly_server.infra.subject_db import (
     topics_table,
 )
 from groundly_server.modules.grounding.adapters.evidence import (
+    SAME_FILE,
     check_stored,
     drop_unused_evidence,
     store_evidence,
@@ -42,9 +43,6 @@ _evidence = evidence_table.c
 _confirmed = evidence_confirmations_table.c
 _materials = materials_table.c
 _topics = topics_table.c
-_SAME_FILE = and_(
-    _materials.source == _evidence.source, _materials.relative_path == _evidence.relative_path
-)
 
 
 class SqlQuestionStore:
@@ -98,7 +96,7 @@ def read_questions(conn: Connection) -> dict[int, tuple[Question, ...]]:
         ).select_from(
             question_evidence_table.join(evidence_table)
             .outerjoin(evidence_confirmations_table)
-            .outerjoin(materials_table, _SAME_FILE)
+            .outerjoin(materials_table, SAME_FILE)
         )
     )
     for row in rows:

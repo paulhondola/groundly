@@ -133,14 +133,14 @@ class BankReader:
 
 - Produces in `grounding/ports.py`: `BankStore` with the two reads `BankReader` needs, implemented by `adapters.SqlBankStore(database: SubjectDatabase)`. `BankReader` isn't exported by the package; the container imports it from `application`.
 
-- [ ] **Step 1: Write the failing tests** in `tests/server/test_bank_reader.py`, on a real `SubjectDatabase` prepared as in `tests/server/test_question_store.py`:
+- [x] **Step 1: Write the failing tests** in `tests/server/test_bank_reader.py`, on a real `SubjectDatabase` prepared as in `tests/server/test_question_store.py`:
   - `test_the_overview_lists_topics_in_map_order_with_their_questions`: a big topic with two subtopics and a big topic without any, questions on the leaves. The ids, kinds and order match, `marker` equals the `created_at` in the `subject` table, and a question whose only file changed has `source_changed`.
   - `test_a_question_comes_in_full`: a `multiple` question with code and an `open` one. Options keep their order and their `correct` marks; the reference answer, code and topic id are as stored; `sources` equals what `GetTree` gives for the same passages, for a current one, one whose file changed, one whose file was removed and one on an unplugged source.
   - `test_an_unknown_id_is_left_out` and `test_a_subject_without_subject_db_has_an_empty_bank`: the latter gives `BankOverview(None, ())` and `(None, {})`, and creates no file.
-- [ ] **Step 2: Run** `uv run --locked pytest tests/server/test_bank_reader.py -q`. Expected: import errors.
-- [ ] **Step 3: Implement.** Move the code that turns evidence rows into `Evidence` out of `_read` in `adapters/topics.py` into one function in `adapters/evidence.py` that serves both `topic_evidence` and `question_evidence`, so a passage's state, page and handle are decided in one place. Move `_source` from `application/topics.py` to `application/evidence.py` under a public name, for the map and the bank. `overview` reads the marker and the map in one transaction, reusing `_read`. `questions` reads the marker, the questions, their options and passages in one transaction.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/server tests/architecture tests/integration/test_topic_map.py -q`. Expected: pass, with no change to the existing map tests.
-- [ ] **Step 5: Commit** `feat(grounding): let another module read the question bank`.
+- [x] **Step 2: Run** `uv run --locked pytest tests/server/test_bank_reader.py -q`. Expected: import errors.
+- [x] **Step 3: Implement.** Move the code that turns evidence rows into `Evidence` out of `_read` in `adapters/topics.py` into one function in `adapters/evidence.py` that serves both `topic_evidence` and `question_evidence`, so a passage's state, page and handle are decided in one place. Move `_source` from `application/topics.py` to `application/evidence.py` under a public name, for the map and the bank. `overview` reads the marker and the map in one transaction, reusing `_read`. `questions` reads the marker, the questions, their options and passages in one transaction.
+- [x] **Step 4: Run** `uv run --locked pytest tests/server tests/architecture tests/integration/test_topic_map.py -q`. Expected: pass, with no change to the existing map tests.
+- [x] **Step 5: Commit** `feat(grounding): let another module read the question bank`.
 
 ### Task 2: `progress.db` and the `practice` module
 
