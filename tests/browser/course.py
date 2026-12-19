@@ -84,13 +84,18 @@ def _question(kind: str, stem: str, handle: str) -> dict:
     return question | {"options": [{"text": t, "correct": ok} for t, ok in options]}
 
 
-async def ask(site, text: str, topic_id: int, kind="single", count=1, mark="") -> list[int]:
+async def ask(
+    site, text: str, topic_id: int, kind="single", count=1, mark="", suffix="", **extra
+) -> list[int]:
     """Store `count` questions on the first passage that `text` finds, through the agent's
-    tool; returns their ids."""
+    tool; returns their ids. `suffix` ends each stem; `extra` (code, options) overrides fields."""
     hit = (await site.client.get("/api/subjects/demo/search", params={"q": text})).json()["hits"][0]
     start = " ".join(hit["text"].split()[:12])
     tag = f"{topic_id}{kind[0]}{mark}"
-    questions = [_question(kind, f"{start} STEMMARK{tag}x{i}", hit["handle"]) for i in range(count)]
+    questions = [
+        _question(kind, f"{start} STEMMARK{tag}x{i}{suffix}", hit["handle"]) | extra
+        for i in range(count)
+    ]
     async with Client(site.app.state.mcp) as mcp:
         arguments = {"subject": "demo", "topic_id": topic_id, "questions": questions}
         stored = (await mcp.call_tool("submit_questions", arguments)).structured_content
