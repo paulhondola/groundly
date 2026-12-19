@@ -10,10 +10,13 @@ import pytest
 from playwright.async_api import expect
 
 from tests.browser.course import (
+    AMBER,
     BEACON,
+    CEDAR,
     JUNIPER,
     LEDGER,
     MARBLE,
+    SPRUCE,
     UNREACHABLE,
     VELVET,
     all_kinds,
@@ -53,13 +56,14 @@ async def _options(panel) -> tuple[list[str], list[str]]:
 
 
 async def test_each_mastery_form_shows_on_the_map_and_in_the_panel(site, page):
-    await index(site, **_files(LEDGER, BEACON, VELVET, MARBLE, JUNIPER))
+    await index(site, **_files(LEDGER, BEACON, VELVET, MARBLE, JUNIPER, AMBER, SPRUCE, CEDAR))
     await map_course(
         site,
         "demo",
         draft(LEDGER, draft(BEACON), draft(VELVET)),
-        draft(MARBLE),
+        draft(AMBER, draft(MARBLE)),
         draft(JUNIPER),
+        draft(SPRUCE, draft(CEDAR)),
     )
     ids = await _ids(site)
     mastered, other = ids[title(BEACON)], ids[title(MARBLE)]
@@ -67,6 +71,7 @@ async def test_each_mastery_form_shows_on_the_map_and_in_the_panel(site, page):
     await ask(site, MARBLE, other, count=10)
     await ask(site, JUNIPER, ids[title(JUNIPER)], count=3)
     await ask(site, VELVET, ids[title(VELVET)])
+    await ask(site, CEDAR, ids[title(CEDAR)])
     await take(site, mastered, 10, right=10)
     await take(site, other, 10, right=7)
     await take(site, ids[title(JUNIPER)], 5, right=3)
@@ -90,6 +95,7 @@ async def test_each_mastery_form_shows_on_the_map_and_in_the_panel(site, page):
         title(BEACON): "mastered",
         seven: "7 of last 10 correct",
         three: "3 answered",
+        title(AMBER): "0 of 1 subtopic mastered",
     }
     for name, text in expected.items():
         await expect(page.locator(f"#topic-{ids[name]}")).to_contain_text(text)
@@ -98,6 +104,10 @@ async def test_each_mastery_form_shows_on_the_map_and_in_the_panel(site, page):
     for word in ("started", "answered", "mastered", "correct"):
         await expect(button).not_to_contain_text(word)
     await expect(await open_topic(page, started)).to_contain_text("Not started")
+    idle = title(SPRUCE)
+    for word in ("subtopics", "started", "mastered"):
+        await expect(page.locator(f"#topic-{ids[idle]}")).not_to_contain_text(word)
+    await expect(await open_topic(page, idle)).to_contain_text("Not started")
 
     await page.unroute("**/api/subjects/demo/progress")
     await page.route(

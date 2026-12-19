@@ -4,11 +4,11 @@ export type TopicProgress = components["schemas"]["TopicProgress"];
 
 /** What a topic's mastery says on the map; null while there is nothing to say. */
 export function masteryLabel(topic: TopicProgress): string | null {
+  if (topic.state === "not_started") return null;
   const subtopics = topic.subtopics.length;
   if (subtopics > 0) {
     return `${topic.subtopics_mastered ?? 0} of ${subtopics} ${subtopics === 1 ? "subtopic" : "subtopics"} mastered`;
   }
-  if (topic.state === "not_started") return null;
   if (topic.state === "mastered") return "mastered";
   return topic.graded >= 10
     ? `${topic.recent_correct} of last 10 correct`
