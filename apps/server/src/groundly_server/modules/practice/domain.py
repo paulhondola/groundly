@@ -1,6 +1,6 @@
 """What a student has answered, stored as they gave it: nothing here is derived."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from itertools import chain
 from typing import Literal
@@ -115,6 +115,11 @@ class BankReplaced(RuntimeError):
 class NothingLeft(RuntimeError):
     def __init__(self) -> None:
         super().__init__("every question in this test was removed — start a new test")
+
+
+class UnknownAttempt(LookupError):
+    def __init__(self, subject: str) -> None:
+        super().__init__(f"{subject} has no such test")
 
 
 class QuestionGone(LookupError):
@@ -280,3 +285,10 @@ def answer_state(
     if answer.correct is None:
         return "awaiting" if exists else "unreviewable"
     return "correct" if answer.correct else "wrong"
+
+
+def score(answers: Sequence[Answer], exists: Callable[[int], bool]) -> tuple[int, int, int]:
+    """(correct, graded, awaiting); an answer that cannot be reviewed is in none of them."""
+    states = [answer_state(a, exists(a.question_id)) for a in answers]
+    correct = states.count("correct")
+    return correct, correct + states.count("wrong"), states.count("awaiting")

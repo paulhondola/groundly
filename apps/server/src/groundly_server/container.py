@@ -68,12 +68,22 @@ from groundly_server.modules.jobs.application import (
     RetryJobHandler,
 )
 from groundly_server.modules.jobs.ports import IndexExecutor, JobStore, SubjectGate
-from groundly_server.modules.practice import CheckAnswer, DrawTest, SubmitAttempt
+from groundly_server.modules.practice import (
+    CheckAnswer,
+    DrawTest,
+    GetAttempt,
+    GetProgress,
+    ListAttempts,
+    SubmitAttempt,
+)
 from groundly_server.modules.practice import ports as practice
 from groundly_server.modules.practice.adapters import SqlAttemptStore
 from groundly_server.modules.practice.application import (
     CheckAnswerHandler,
     DrawTestHandler,
+    GetAttemptHandler,
+    GetProgressHandler,
+    ListAttemptsHandler,
     SubmitAttemptHandler,
 )
 from groundly_server.modules.retrieval import GetHeadings, GetPage, Search
@@ -291,6 +301,9 @@ def _register(m: Mediator) -> None:
     m.register(DrawTest, DrawTestHandler)
     m.register(CheckAnswer, CheckAnswerHandler)
     m.register(SubmitAttempt, SubmitAttemptHandler)
+    m.register(GetProgress, GetProgressHandler)
+    m.register(ListAttempts, ListAttemptsHandler)
+    m.register(GetAttempt, GetAttemptHandler)
     m.register(GetStatus, GetStatusHandler)
     m.register(ListModels, ListModelsHandler)
     m.register(InstallModels, InstallModelsHandler)

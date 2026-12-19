@@ -406,6 +406,84 @@ class AttemptCreated(_Strict):
     id: int
 
 
+AnswerState = Literal["correct", "wrong", "awaiting", "unreviewable"]
+MasteryState = Literal["not_started", "in_progress", "mastered"]
+
+
+class TopicProgress(_Strict):
+    """`recent` is how many of the last 10 graded answers exist. A big topic reads its
+    subtopics' answers and counts their questions."""
+
+    id: int
+    title: str
+    question_count: int
+    changed_question_count: int
+    graded: int
+    recent: int
+    recent_correct: int
+    state: MasteryState
+    subtopics_mastered: int | None
+    subtopics: list["TopicProgress"]
+
+
+class SubjectProgress(_Strict):
+    subject: str
+    awaiting_review: int
+    topics: list[TopicProgress]
+
+
+class Score(_Strict):
+    correct: int
+    graded: int
+    awaiting: int
+
+
+class AttemptSummary(_Strict):
+    """`scope_title` is null for the whole course and for a topic that has gone; `scope_topic_id`
+    tells them apart. A score is provisional while `score.awaiting` is above 0."""
+
+    id: int
+    submitted_at: str
+    scope_topic_id: int | None
+    scope_title: str | None
+    score: Score
+
+
+class AttemptList(_Strict):
+    attempts: list[AttemptSummary]
+
+
+class ResultOption(_Strict):
+    position: int
+    text: str
+    correct: bool
+
+
+class AnswerResult(_Strict):
+    """A removed question keeps its outcome and the student's own answer, and loses its text."""
+
+    answer_id: int
+    question_id: int
+    topic_id: int
+    kind: QuestionKind
+    state: AnswerState
+    removed: bool
+    stem: str | None
+    code: str | None
+    options: list[ResultOption]
+    selected: list[int] | None
+    text: str | None
+    reference_answer: str | None
+    comment: str | None
+    sources: list[TopicSource]
+
+
+class AttemptResult(AttemptSummary):
+    drawn: int
+    answers: list[AnswerResult]
+    topics: list[TopicProgress]
+
+
 class TopicNode(_Strict):
     id: int
     title: str

@@ -383,7 +383,7 @@ class AttemptResult(AttemptSummary): drawn: int; answers: list[AnswerResult]; to
 
 `scope_title` is null both for the whole course and for a topic that has gone; `scope_topic_id` tells them apart. A test is provisional while `score.awaiting` is above 0.
 
-- [ ] **Step 1: Write the failing tests** in `tests/server/test_practice_results.py` with `Bank`. Port the v1 tests listed above for this task, then add:
+- [x] **Step 1: Write the failing tests** in `tests/server/test_practice_results.py` with `Bank`. Port the v1 tests listed above for this task, then add:
   - `test_progress_counts_changed_questions_and_waiting_answers`: the two counts per topic equal those of `GetTopics`, a big topic has its subtopics' sums, and an unreviewable answer isn't counted as waiting.
   - `test_progress_of_a_subject_without_tests_creates_no_file`: every topic is `not_started`. The same for `ListAttempts`.
   - `test_a_result_tells_how_many_questions_were_drawn`: `drawn` 5 with four answers.
@@ -391,10 +391,10 @@ class AttemptResult(AttemptSummary): drawn: int; answers: list[AnswerResult]; to
   - `test_a_result_opens_after_its_topics_left_the_map`: `topics` lists only those still there.
   - `test_a_question_removed_between_the_two_reads_shows_as_removed`: the bank's overview still has it, `questions` doesn't. The result opens, with the question as after any removal.
   - `test_an_attempt_id_too_large_for_sqlite_is_malformed` (`InvalidTest`).
-- [ ] **Step 2: Run** them, with `test_an_unknown_subject_is_refused_by_name` extended by the three new handlers. Expected: failures.
-- [ ] **Step 3: Implement.** The history uses the overview only, never the questions in full. In `GetAttempt` a question missing from either read is removed. `GetAttempt` picks the attempt from `read`, which mastery needs anyway. Register the three handlers.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/server tests/architecture tests/contracts -q`. Expected: pass.
-- [ ] **Step 5: Commit** `feat(practice): show results, past tests and mastery`.
+- [x] **Step 2: Run** them, with `test_an_unknown_subject_is_refused_by_name` extended by the three new handlers. Expected: failures.
+- [x] **Step 3: Implement.** The history uses the overview only, never the questions in full. In `GetAttempt` a question missing from either read is removed. `GetAttempt` picks the attempt from `read`, which mastery needs anyway. Register the three handlers.
+- [x] **Step 4: Run** `uv run --locked pytest tests/server tests/architecture tests/contracts -q`. Expected: pass.
+- [x] **Step 5: Commit** `feat(practice): show results, past tests and mastery`.
 
 ### Task 6: Reviewing written answers
 

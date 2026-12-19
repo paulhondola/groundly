@@ -10,8 +10,11 @@ from groundly_server.modules.practice import (
     BankReplaced,
     CheckAnswer,
     DrawTest,
+    GetAttempt,
+    GetProgress,
     Given,
     InvalidTest,
+    ListAttempts,
     NothingLeft,
     QuestionGone,
     SubmitAttempt,
@@ -380,7 +383,7 @@ async def test_an_open_question_has_no_check(bank):
         await bank.check(_open(bank), ())
 
 
-@pytest.mark.parametrize("name", ["draw", "check", "submit"])
+@pytest.mark.parametrize("name", ["draw", "check", "submit", "progress", "history", "result"])
 @pytest.mark.parametrize("removed", [False, True])
 async def test_an_unknown_subject_is_refused_by_name(bank, name, removed):
     subject = "os" if removed else "nope"
@@ -390,8 +393,18 @@ async def test_an_unknown_subject_is_refused_by_name(bank, name, removed):
         "draw": DrawTest(subject, None, 5),
         "check": CheckAnswer(subject, 1, "m", (0,)),
         "submit": SubmitAttempt(subject, "t", "m", None, (Given(1, (0,), None),)),
+        "progress": GetProgress(subject),
+        "history": ListAttempts(subject),
+        "result": GetAttempt(subject, 1),
     }
-    handlers = {"draw": bank.draws, "check": bank.checks, "submit": bank.handler()}
+    handlers = {
+        "draw": bank.draws,
+        "check": bank.checks,
+        "submit": bank.handler(),
+        "progress": bank.progress,
+        "history": bank.history,
+        "result": bank.results,
+    }
     with pytest.raises(SubjectNotFound):
         await handlers[name].handle(messages[name])
     assert not bank.progress_file().exists()

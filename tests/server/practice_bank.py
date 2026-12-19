@@ -16,11 +16,20 @@ from groundly_server.modules.grounding.domain import (
     PlannedTopic,
     QuestionDraft,
 )
-from groundly_server.modules.practice import CheckAnswer, DrawTest, Given, SubmitAttempt
+from groundly_server.modules.practice import (
+    CheckAnswer,
+    DrawTest,
+    GetAttempt,
+    Given,
+    SubmitAttempt,
+)
 from groundly_server.modules.practice.adapters import SqlAttemptStore
 from groundly_server.modules.practice.application import (
     CheckAnswerHandler,
     DrawTestHandler,
+    GetAttemptHandler,
+    GetProgressHandler,
+    ListAttemptsHandler,
     SubmitAttemptHandler,
 )
 from groundly_server.modules.subjects import Manifest
@@ -85,6 +94,9 @@ class Bank:
         self.reader = BankReader(self.files, SqlBankStore(self.subject_db))
         self.draws = DrawTestHandler(self.files, self.reader, self.attempts)
         self.checks = CheckAnswerHandler(self.files, self.reader)
+        self.progress = GetProgressHandler(self.files, self.reader, self.attempts)
+        self.history = ListAttemptsHandler(self.files, self.reader, self.attempts)
+        self.results = GetAttemptHandler(self.files, self.reader, self.attempts)
         self.big, self.subs = 0, []
         self.ids: dict[int, list[int]] = {}
         self.kinds: dict[int, str] = {}
@@ -154,6 +166,12 @@ class Bank:
         bank = bank or await self.marker()
         cmd = SubmitAttempt("os", token, bank, topic, tuple(answers))
         return (await (handler or self.handler()).handle(cmd)).id
+
+    async def result(self, attempt_id, reader=None):
+        handler = (
+            self.results if reader is None else GetAttemptHandler(self.files, reader, self.attempts)
+        )
+        return await handler.handle(GetAttempt("os", attempt_id))
 
     async def stored(self):
         return await self.attempts.read("os")

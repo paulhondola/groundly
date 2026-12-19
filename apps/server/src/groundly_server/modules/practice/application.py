@@ -1,32 +1,48 @@
 """Practice's use cases: the student's answers, scored and summed on every read."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import cast
 
 from groundly_contracts.api import (
+    AnswerResult,
     AttemptCreated,
+    AttemptList,
+    AttemptResult,
+    AttemptSummary,
     CheckResult,
     DrawnOption,
     DrawnQuestion,
     DrawnTest,
     QuestionKind,
+    ResultOption,
+    Score,
+    SubjectProgress,
+    TopicProgress,
 )
 from mediary.cqrs import Command, Query, command, query
 
 from groundly_server.modules.grounding import BankQuestion, BankTopic
 from groundly_server.modules.practice.domain import (
+    Answer,
+    Attempt,
     BankReplaced,
     Given,
     InvalidTest,
     Item,
     Key,
+    Mastery,
     NothingLeft,
     QuestionGone,
     Topic,
+    UnknownAttempt,
+    answer_state,
     check_call,
     check_id,
     draw,
     grade,
+    mastery,
+    score,
 )
 from groundly_server.modules.practice.ports import (
     Admissions,
@@ -182,3 +198,156 @@ class SubmitAttemptHandler:
                 subject, cmd.token, cmd.topic_id, len(cmd.answers), graded
             )
         return AttemptCreated(id=created)
+
+
+def _question_ids(topics: Sequence[Topic]) -> set[int]:
+    return {i for t in topics for i in (*(q.id for q in t.questions), *_question_ids(t.subtopics))}
+
+
+def _counts(topic: Topic) -> tuple[int, int]:
+    """(questions, questions left out of tests) of a topic and everything under it."""
+    subs = [_counts(t) for t in topic.subtopics]
+    return (
+        len(topic.questions) + sum(n for n, _ in subs),
+        sum(not q.usable for q in topic.questions) + sum(c for _, c in subs),
+    )
+
+
+def _progress(topic: Topic, known: dict[int, Mastery]) -> TopicProgress:
+    m = known[topic.id]
+    questions, changed = _counts(topic)
+    return TopicProgress(
+        id=topic.id,
+        title=topic.title,
+        question_count=questions,
+        changed_question_count=changed,
+        graded=m.graded,
+        recent=m.recent,
+        recent_correct=m.recent_correct,
+        state=m.state,
+        subtopics_mastered=m.subtopics_mastered,
+        subtopics=[_progress(t, known) for t in topic.subtopics],
+    )
+
+
+def _flat(topics: Sequence[Topic]) -> list[Topic]:
+    return [x for t in topics for x in (t, *_flat(t.subtopics))]
+
+
+def _summary(attempt: Attempt, topics: Sequence[Topic], present: set[int]) -> AttemptSummary:
+    scope = next((t for t in _flat(topics) if t.id == attempt.scope_topic_id), None)
+    correct, graded, awaiting = score(attempt.answers, present.__contains__)
+    return AttemptSummary(
+        id=attempt.id,
+        submitted_at=attempt.submitted_at,
+        scope_topic_id=attempt.scope_topic_id,
+        scope_title=None if scope is None else scope.title,
+        score=Score(correct=correct, graded=graded, awaiting=awaiting),
+    )
+
+
+@query
+@dataclass(frozen=True)
+class GetProgress(Query[SubjectProgress]):
+    subject: str
+
+
+class GetProgressHandler:
+    def __init__(self, subjects: Subjects, bank: QuestionBank, attempts: AttemptStore) -> None:
+        self._subjects = subjects
+        self._bank = bank
+        self._attempts = attempts
+
+    async def handle(self, q: GetProgress) -> SubjectProgress:
+        subject = _known(self._subjects, q.subject)
+        topics = tuple(_topic(t) for t in (await self._bank.overview(subject)).topics)
+        present = _question_ids(topics)
+        history = [a for attempt in await self._attempts.read(subject) for a in attempt.answers]
+        known = mastery(topics, history)
+        return SubjectProgress(
+            subject=subject,
+            awaiting_review=sum(
+                answer_state(a, a.question_id in present) == "awaiting" for a in history
+            ),
+            topics=[_progress(t, known) for t in topics],
+        )
+
+
+@query
+@dataclass(frozen=True)
+class ListAttempts(Query[AttemptList]):
+    subject: str
+
+
+class ListAttemptsHandler:
+    def __init__(self, subjects: Subjects, bank: QuestionBank, attempts: AttemptStore) -> None:
+        self._subjects = subjects
+        self._bank = bank
+        self._attempts = attempts
+
+    async def handle(self, q: ListAttempts) -> AttemptList:
+        subject = _known(self._subjects, q.subject)
+        topics = tuple(_topic(t) for t in (await self._bank.overview(subject)).topics)
+        present = _question_ids(topics)
+        stored = await self._attempts.read(subject)
+        return AttemptList(attempts=[_summary(a, topics, present) for a in reversed(stored)])
+
+
+@query
+@dataclass(frozen=True)
+class GetAttempt(Query[AttemptResult]):
+    subject: str
+    attempt_id: int
+
+
+def _result(answer: Answer, question: BankQuestion | None) -> AnswerResult:
+    choice = answer.kind != "open"
+    options = [] if question is None else question.options
+    return AnswerResult(
+        answer_id=answer.id,
+        question_id=answer.question_id,
+        topic_id=answer.topic_id,
+        kind=cast(QuestionKind, answer.kind),
+        state=answer_state(answer, question is not None),
+        removed=question is None,
+        stem=None if question is None else question.stem,
+        code=None if question is None else question.code,
+        options=[
+            ResultOption(position=p, text=o.text, correct=o.correct) for p, o in enumerate(options)
+        ],
+        selected=list(answer.response) if choice and not isinstance(answer.response, str) else None,
+        text=answer.response if isinstance(answer.response, str) else None,
+        reference_answer=None if question is None else question.reference_answer,
+        comment=answer.comment,
+        sources=[] if question is None else list(question.sources),
+    )
+
+
+class GetAttemptHandler:
+    def __init__(self, subjects: Subjects, bank: QuestionBank, attempts: AttemptStore) -> None:
+        self._subjects = subjects
+        self._bank = bank
+        self._attempts = attempts
+
+    async def handle(self, q: GetAttempt) -> AttemptResult:
+        subject = _known(self._subjects, q.subject)
+        check_id("the attempt id", q.attempt_id)
+        topics = tuple(_topic(t) for t in (await self._bank.overview(subject)).topics)
+        stored = await self._attempts.read(subject)
+        attempt = next((a for a in stored if a.id == q.attempt_id), None)
+        if attempt is None:
+            raise UnknownAttempt(subject)
+        # A question the bank's two reads disagree about was removed in between.
+        _, found = await self._bank.questions(subject, [a.question_id for a in attempt.answers])
+        present = _question_ids(topics) & found.keys()
+        known = mastery(topics, [a for t in stored for a in t.answers])
+        touched = {a.topic_id for a in attempt.answers}
+        return AttemptResult(
+            **_summary(attempt, topics, present).model_dump(),
+            drawn=attempt.drawn,
+            answers=[
+                _result(a, found.get(a.question_id) if a.question_id in present else None)
+                for a in attempt.answers
+            ],
+            topics=[_progress(t, known) for t in _flat(topics) if t.id in touched],
+        )
