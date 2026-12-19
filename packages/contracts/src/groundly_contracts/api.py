@@ -502,7 +502,7 @@ class AnswersToReview(_Strict):
 class ReviewInput(BaseModel):
     """A verdict as an agent sends it. Unknown fields are ignored."""
 
-    answer_id: int
+    answer_id: StrictInt
     correct: StrictBool
     comment: str = Field(max_length=1000)
 

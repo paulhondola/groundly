@@ -412,9 +412,19 @@ class GetAnswersToReviewHandler:
         async with self._admissions.admission(subject):
             _require_subject(self._subjects, subject)
             history = [a for attempt in await self._attempts.read(subject) for a in attempt.answers]
-            pending = [a for a in history if a.correct is None]
-            _, found = await self._bank.questions(subject, [a.question_id for a in pending])
-            waiting = _awaiting(pending, set(found))
+            topics = tuple(_topic(t) for t in (await self._bank.overview(subject)).topics)
+            waiting = _awaiting(history, _question_ids(topics))
+            found: dict[int, BankQuestion] = {}
+            while waiting:
+                # Hydrate evidence only for the next batch; counts need only the bank's ids.
+                wanted = [a.question_id for a in waiting[:REVIEW_BATCH]]
+                _, found = await self._bank.questions(subject, wanted)
+                missing = set(wanted) - found.keys()
+                if not missing:
+                    break
+                # If the two reads disagree, exclude all answers to vanished questions and
+                # refill the batch, preserving the order and remaining count.
+                waiting = [a for a in waiting if a.question_id not in missing]
             batch = waiting[:REVIEW_BATCH]
             offered: list[AwaitingAnswer] = []
             size = 0

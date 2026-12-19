@@ -115,3 +115,33 @@ async def test_the_descriptions_say_when_to_call_them(core):
         assert "verified" not in tools[name], name
     assert annotations["progress"].read_only_hint is True
     assert annotations["answers_to_review"].read_only_hint is True
+
+
+@pytest.mark.parametrize("through_relay", [False, True])
+@pytest.mark.parametrize("bad_id", [True, 1.0, "1"])
+async def test_a_review_id_must_be_an_integer(core, tmp_path, through_relay, bad_id):
+    app, _ = core
+    async with _course(core, tmp_path) as (mcp, client, topic_id, ids):
+        attempt = await _submit_written(client, topic_id, ids, "tab-1")
+        async with AsyncExitStack() as stack:
+            if through_relay:
+                relay = build_relay(lambda: FastMCPTransport(app.state.mcp))
+                mcp = await stack.enter_async_context(Client(relay))
+            (waiting,) = (await _call(mcp, "answers_to_review"))["answers"]
+            assert waiting["answer_id"] == 1
+            with pytest.raises(ToolError):
+                await _call(
+                    mcp,
+                    "review_answers",
+                    reviews=[
+                        {
+                            "answer_id": bad_id,
+                            "correct": True,
+                            "comment": COMMENT,
+                        }
+                    ],
+                )
+            assert (await _call(mcp, "answers_to_review"))["answers"] == [waiting]
+        result = (await client.get(f"/api/subjects/demo/attempts/{attempt}")).json()
+        assert result["score"] == {"correct": 0, "graded": 0, "awaiting": 1}
+        assert result["answers"][0]["comment"] is None

@@ -115,6 +115,8 @@
 
   // Every failure is shown once, however many queries share it. An open drawer shows the
   // outline's own.
+  const drawerRetry = $derived(!!outline.error &&
+    (!outline.data || (!tree.data && tree.error?.message === outline.error.message)));
   const alerts = $derived.by(() => {
     const shown: { text: string; retry: boolean }[] = [];
     const seen = new Set<string>(filesOpen && outline.error ? [outline.error.message] : []);
@@ -175,6 +177,7 @@
     <FilesDrawer
       outline={outline.data}
       error={outline.error?.message}
+      retry={drawerRetry}
       wide={wide.current}
       open={filesOpen}
       onclose={() => setFiles(false)}

@@ -251,3 +251,25 @@ async def test_removed_questions_are_excluded_from_all_waiting_answers(bank):
     shown = await bank.waiting(Racing())
     assert [a.question_id for a in shown.answers] == [newest, newest]
     assert shown.remaining == 0
+
+
+async def test_review_hydrates_only_the_first_batch_of_existing_questions(bank):
+    await _many(bank, 25, 10)
+    old = (await bank.stored())[0].answers[0].question_id
+    await bank.remove(old)
+    calls = []
+
+    class Recording:
+        async def overview(self, subject):
+            return await bank.reader.overview(subject)
+
+        async def questions(self, subject, ids):
+            calls.append(tuple(ids))
+            assert len(ids) <= 20
+            assert old not in ids
+            return await bank.reader.questions(subject, ids)
+
+    shown = await bank.waiting(Recording())
+    assert len(shown.answers) == 20 and shown.remaining == 4
+    assert [a.answer_id for a in shown.answers] == list(range(2, 22))
+    assert len(calls) == 1

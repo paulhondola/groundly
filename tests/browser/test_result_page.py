@@ -238,3 +238,44 @@ async def test_only_touched_topics_show_after_a_remap(site, page):
     rows = page.get_by_role("region", name="Mastery of these topics").locator("li")
     await expect(rows).to_have_count(1)
     await expect(rows.first).to_contain_text(title(LEDGER))
+
+
+async def test_a_failed_result_refresh_is_visible_and_retryable(site, page):
+    tid = await _course(site)
+    attempt = await take(site, tid, 5)
+    await page.goto(_url(site, attempt))
+    score = page.get_by_text("2 of 2 correct")
+    await expect(score).to_be_visible()
+    pattern = f"**/api/subjects/demo/attempts/{attempt}"
+    status = 503
+
+    async def fail(route):
+        await route.fulfill(status=status, json={"detail": "No result today"})
+
+    await page.route(pattern, fail)
+    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+    await expect(page.get_by_role("alert")).to_contain_text("No result today")
+    await expect(score).to_be_visible()
+    retry = page.get_by_role("button", name="Try again")
+    await expect(retry).to_be_visible()
+    await _review(site, True, "well argued")
+    await page.unroute(pattern)
+    await retry.click()
+    await expect(page.get_by_text("3 of 3 correct")).to_be_visible()
+    await expect(page.get_by_role("alert")).to_have_count(0)
+
+    status = 404
+    await page.route(pattern, fail)
+    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+    await expect(page.get_by_role("alert")).to_contain_text("No result today")
+    await expect(page.get_by_text("3 of 3 correct")).to_have_count(0)
+    await expect(page.get_by_role("heading", name="Your answers")).to_have_count(0)
+    await expect(retry).to_be_visible()
+
+    # A subsequent temporary outage must not bring the deleted test back from the cache.
+    status = 503
+    async with page.expect_response(lambda response: response.status == 503):
+        await retry.click()
+    await page.wait_for_load_state("networkidle")
+    await expect(page.get_by_text("3 of 3 correct")).to_have_count(0)
+    await expect(page.get_by_role("heading", name="Your answers")).to_have_count(0)

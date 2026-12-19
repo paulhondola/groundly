@@ -17,6 +17,7 @@
     save,
     shuffled,
     storageKey,
+    submissionFor,
     type Answer,
     type StoredTest,
   } from "#lib/practice/session.js";
@@ -75,7 +76,7 @@
     checkingId = null;
     problems = {};
     loading = true;
-    const stored = load(storage, wanted.n);
+    const stored = load(storage, wanted.n, wanted.topic);
     if (stored) {
       test = stored;
       loading = false;
@@ -103,7 +104,7 @@
           checks: {},
           current: 0,
         };
-        save(storage, $state.snapshot(test));
+        save(storage, $state.snapshot(test), true);
       }
     } catch (error) {
       if (mine === generation) failure = { text: message(error, "could not draw a test"), retry: true };
@@ -119,6 +120,7 @@
     const wanted = { n: scope.n, topic: scope.topic };
     const storage = key;
     untrack(() => void start(wanted, storage));
+    return () => { generation++; };
   });
 
   function persist() {
@@ -171,7 +173,7 @@
   function ended(error: unknown): boolean {
     const code = errorCode(error);
     if (code !== "bank_replaced" && code !== "nothing_left") return false;
-    clear(key);
+    if (test) clear(key, test.token);
     test = null;
     over = { text: message(error, "this test is over"), code };
     return true;
@@ -223,17 +225,7 @@
       }
       // The reply can be lost after Core commits. Keep the exact payload with the token and
       // freeze the answers so a retry (also after reloading) describes the same attempt.
-      test.submission = {
-        token: test.token,
-        bank: test.bank,
-        ...(scope.topic !== null ? { topic_id: scope.topic } : {}),
-        answers: test.questions.map((q) => {
-          const a = answerOf(q.id);
-          return q.kind === "open"
-            ? { question_id: q.id, text: a.text }
-            : { question_id: q.id, selected: [...a.selected] };
-        }),
-      };
+      test.submission = submissionFor(test, scope.topic);
       persist();
     }
     submitting = true;
@@ -249,7 +241,7 @@
       if (error) {
         if (!ended(error)) submitError = message(error, "could not submit the test");
       } else {
-        clear(key);
+        clear(key, body.token);
         await goto(`${mapHref}/attempts/${data.id}`);
       }
     } catch (error) {

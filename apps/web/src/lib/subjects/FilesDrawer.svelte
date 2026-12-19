@@ -9,6 +9,7 @@
     /** The outline as far as it has loaded; a failed reload keeps the last one. */
     outline: components["schemas"]["SubjectOutline"] | undefined;
     error: string | undefined;
+    retry: boolean;
     /** Beside the map; otherwise a modal drawer over it. */
     wide: boolean;
     open: boolean;
@@ -17,14 +18,14 @@
     returnFocus: () => void;
   }
 
-  let { outline, error, wide, open, onclose, onretry, returnFocus }: Props = $props();
+  let { outline, error, retry, wide, open, onclose, onretry, returnFocus }: Props = $props();
 </script>
 
 {#snippet files()}
   {#if error}
     <div class="flex flex-col items-start gap-2">
       <p class="text-sm text-destructive" role="alert">{error}</p>
-      {#if !outline}
+      {#if retry}
         <Button variant="outline" size="sm" onclick={onretry}>Try again</Button>
       {/if}
     </div>

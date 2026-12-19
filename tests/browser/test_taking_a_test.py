@@ -449,3 +449,89 @@ async def test_a_pending_check_freezes_the_choice(site, page):
         release.set()
     await expect(page.get_by_role("status")).to_be_visible()
     assert (await _stored(page, tid))["answers"] == before
+
+
+@pytest.mark.parametrize("action", ["check", "submit"])
+async def test_a_delayed_reply_cannot_change_a_new_test_after_navigation(site, page, action):
+    await _course(site, kinds=False, count=3)
+    await page.goto(_url(site))
+    await expect(page.get_by_text("Question 1 of 3")).to_be_visible()
+    await page.keyboard.press("1")
+    entered, release = asyncio.Event(), asyncio.Event()
+    pattern = "**/questions/*/check" if action == "check" else "**/api/subjects/demo/attempts"
+
+    async def delay(route):
+        if route.request.method != "POST":
+            await route.continue_()
+            return
+        reply = await route.fetch()
+        assert reply.ok
+        entered.set()
+        await release.wait()
+        await route.fulfill(response=reply)
+
+    await page.route(pattern, delay)
+    if action == "check":
+        await page.get_by_role("button", name="Check", exact=True).click()
+    else:
+        await _to_submit(page)
+    await asyncio.wait_for(entered.wait(), timeout=10)
+    try:
+        first = await _stored(page, None)
+        await page.get_by_role("link", name="Back to demo").click()
+        start = page.get_by_role("link", name="Test the whole course")
+        await expect(start).to_be_visible()
+        await start.click()
+        await expect(page).to_have_url(_url(site, n=10))
+        await expect(page.get_by_text("Question 1 of 3")).to_be_visible()
+        second = await _stored(page, None)
+        assert second["token"] != first["token"]
+    finally:
+        release.set()
+    await page.wait_for_load_state("networkidle")
+    assert page.url == _url(site, n=10)
+    assert await _stored(page, None) == second
+
+
+@pytest.mark.parametrize(
+    "damage", ["empty", "duplicate", "foreign", "wrong_kind", "scope", "changed"]
+)
+async def test_a_corrupt_pending_submission_is_replaced(site, page, damage):
+    tid = await _course(site)
+    await page.goto(_url(site, tid))
+    await expect(page.get_by_text("Question 1 of 3")).to_be_visible()
+    before = await _stored(page, tid)
+    answers = [
+        {"question_id": q["id"], "text": ""}
+        if q["kind"] == "open"
+        else {"question_id": q["id"], "selected": []}
+        for q in before["questions"]
+    ]
+    submission = {
+        "token": before["token"],
+        "bank": before["bank"],
+        "topic_id": tid,
+        "answers": answers,
+    }
+    if damage == "empty":
+        submission["answers"] = []
+    elif damage == "duplicate":
+        answers[-1] = answers[0]
+    elif damage == "foreign":
+        answers[0]["question_id"] = 9999
+    elif damage == "wrong_kind":
+        a = next(a for a in answers if "text" in a)
+        a.pop("text")
+        a["selected"] = [0]
+    elif damage == "scope":
+        submission["topic_id"] = tid + 1
+    else:
+        next(a for a in answers if "text" in a)["text"] = "not the stored response"
+    before["submission"] = submission
+    key = f"groundly:test:demo:{tid}"
+    await page.evaluate("([k, v]) => sessionStorage.setItem(k, v)", [key, json.dumps(before)])
+    await page.reload()
+    await _show(page, "open")
+    await expect(page.get_by_role("textbox")).to_be_enabled()
+    after = await _stored(page, tid)
+    assert after["token"] != before["token"] and "submission" not in after

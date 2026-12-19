@@ -42,9 +42,16 @@ export const attemptQuery = (subject: string, id: number) =>
   queryOptions({
     queryKey: ["attempt", subject, id],
     queryFn: async () => {
-      const { data, error } = await api.GET("/api/subjects/{subject}/attempts/{attempt_id}", {
-        params: { path: { subject, attempt_id: id } },
-      });
+      const { data, error, response } = await api.GET(
+        "/api/subjects/{subject}/attempts/{attempt_id}",
+        {
+          params: { path: { subject, attempt_id: id } },
+        },
+      );
+      // A definitive absence replaces previously cached result data; a transient failure
+      // continues to expose the last successful read with its error.
+      if (response.status === 404)
+        return { notFound: message(error, "could not load this result") };
       if (error) throw new Error(message(error, "could not load this result"));
       return data;
     },
