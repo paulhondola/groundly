@@ -2,7 +2,7 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { Button } from "#lib/components/ui/button/index.js";
   import AnswerCard from "#lib/practice/AnswerCard.svelte";
-  import { masteryLabel, type TopicProgress } from "#lib/practice/mastery.js";
+  import { masteryLabel } from "#lib/practice/mastery.js";
   import { attemptQuery } from "#lib/practice/queries.js";
   import type { PageProps } from "./$types.js";
 
@@ -20,9 +20,7 @@
   // which is how a student comes back from the agent that grades the test.
   const refresh = () => void (valid && result.refetch());
 
-  const topics = $derived(
-    (result.data?.topics ?? []).flatMap((t): TopicProgress[] => [t, ...t.subtopics]),
-  );
+  const topics = $derived(result.data?.topics ?? []);
   const removed = $derived(
     result.data ? Math.max(0, result.data.drawn - result.data.answers.length) : 0,
   );

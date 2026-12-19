@@ -212,3 +212,80 @@ async def test_a_removed_subject_starts_an_empty_history(tmp_path, store):
     assert await store.find("os", "t1") is None
     await store.add("os", "t1", None, 1, [_choice()])
     assert len(await store.read("os")) == 1
+
+
+async def test_read_uses_one_snapshot(tmp_path, database, store):
+    from sqlalchemy import event
+
+    await store.add("os", "first", None, 1, [_choice()])
+    engine = database.engine("os")
+    written = False
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def interleave(_conn, _cursor, statement, _params, _context, _many):
+        nonlocal written
+        if written or "FROM answers" not in statement:
+            return
+        written = True
+        with sqlite3.connect(_file(tmp_path)) as writer:
+            attempt = writer.execute(
+                "INSERT INTO attempts (token, submitted_at, drawn) VALUES ('second', 't', 1)"
+            ).lastrowid
+            writer.execute(
+                "INSERT INTO answers (attempt_id, position, question_id, topic_id, kind, response) "
+                "VALUES (?, 0, 1, 1, 'single', '[0]')",
+                (attempt,),
+            )
+
+    assert len(await store.read("os")) == 1
+    assert written
+    assert len(await store.read("os")) == 2
+
+
+async def test_a_delayed_read_cannot_recreate_progress(tmp_path, store, monkeypatch):
+    await store.add("os", "first", None, 1, [_choice()])
+    entered, release = asyncio.Event(), asyncio.Event()
+    real = practice_adapters.run_unit_of_work
+
+    async def delayed(work):
+        entered.set()
+        await release.wait()
+        return await real(work)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(practice_adapters, "run_unit_of_work", delayed)
+        reading = asyncio.create_task(store.read("os"))
+        await entered.wait()
+        FileRegistry(tmp_path).remove("os")
+        FileRegistry(tmp_path).write_manifest(Manifest("os", None, "new"))
+        release.set()
+        with pytest.raises(ProgressUnreadable, match="progress.db"):
+            await reading
+    assert not _file(tmp_path).exists()
+    await store.add("os", "second", None, 1, [_choice()])
+    assert len(await store.read("os")) == 1
+
+
+async def test_failed_storage_does_not_expose_private_parameters(database, store):
+    import traceback
+
+    await store.add("os", "first", None, 1, [_open()])
+    answer = (await store.read("os"))[0].answers[0]
+    with database.engine("os").begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TRIGGER broken_insert BEFORE INSERT ON answers "
+            "BEGIN SELECT RAISE(FAIL, 'storage fault'); END"
+        )
+        conn.exec_driver_sql(
+            "CREATE TRIGGER broken_update BEFORE UPDATE ON answers "
+            "BEGIN SELECT RAISE(FAIL, 'storage fault'); END"
+        )
+    for operation in (
+        lambda: store.add("os", "SECRET_TOKEN", None, 1, [_open(text="SECRET_ANSWER")]),
+        lambda: store.record("os", [Review(answer.id, True, "SECRET_COMMENT")]),
+    ):
+        with pytest.raises(ProgressUnreadable, match="progress.db") as fault:
+            await operation()
+        assert "SECRET" not in "".join(traceback.format_exception(fault.value))
+    assert len(await store.read("os")) == 1
+    assert (await store.read("os"))[0].answers[0].comment is None

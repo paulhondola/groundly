@@ -15,6 +15,8 @@ export interface Check {
 }
 
 /** A test in progress, kept in the tab's session storage. Options are stored already shuffled. */
+export type Submission = components["schemas"]["AttemptBody"];
+
 export interface StoredTest {
   n: number;
   bank: string;
@@ -23,6 +25,7 @@ export interface StoredTest {
   answers: Record<string, Answer>;
   checks: Record<string, Check>;
   current: number;
+  submission?: Submission;
 }
 
 export const MAX_TEXT = 4000;
@@ -52,9 +55,25 @@ function validQuestion(q: unknown): boolean {
   );
 }
 
+function validSubmission(value: unknown, token: unknown, bank: unknown): boolean {
+  return (
+    isRecord(value) &&
+    value.token === token &&
+    value.bank === bank &&
+    (value.topic_id == null || typeof value.topic_id === "number") &&
+    Array.isArray(value.answers) &&
+    value.answers.every(
+      (a) =>
+        isRecord(a) &&
+        typeof a.question_id === "number" &&
+        (numbers(a.selected) || typeof a.text === "string"),
+    )
+  );
+}
+
 function validTest(t: unknown, n: number): t is StoredTest {
   if (!isRecord(t) || t.n !== n) return false;
-  const { questions, answers, checks, current } = t;
+  const { questions, answers, checks, current, submission } = t;
   return (
     typeof t.bank === "string" &&
     typeof t.token === "string" &&
@@ -70,6 +89,7 @@ function validTest(t: unknown, n: number): t is StoredTest {
       (c) =>
         isRecord(c) && typeof c.correct === "boolean" && numbers(c.key) && Array.isArray(c.sources),
     ) &&
+    (submission === undefined || validSubmission(submission, t.token, t.bank)) &&
     Number.isInteger(current) &&
     (current as number) >= 0 &&
     (current as number) < questions.length

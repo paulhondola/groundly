@@ -1,13 +1,21 @@
 """The student's attempts in progress.db, each stored whole or not at all."""
 
 import json
-from collections.abc import Sequence
+import sqlite3
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
+from typing import TypeVar
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import StatementError
 
 from groundly_server.infra.db import run_unit_of_work
-from groundly_server.infra.progress_db import ProgressDatabase, answers_table, attempts_table
+from groundly_server.infra.progress_db import (
+    ProgressDatabase,
+    answers_table,
+    attempts_table,
+    progress_error,
+)
 from groundly_server.modules.practice.domain import (
     MAX_ID,
     Answer,
@@ -20,6 +28,14 @@ from groundly_server.modules.practice.domain import (
 
 _attempts = attempts_table.c
 _answers = answers_table.c
+T = TypeVar("T")
+
+
+async def _work(work: Callable[[Callable[[], None]], T]) -> T:
+    try:
+        return await run_unit_of_work(work)
+    except (StatementError, sqlite3.DatabaseError) as error:
+        raise progress_error(error) from None
 
 
 def _response(kind: str, text: str) -> tuple[int, ...] | str:
@@ -34,10 +50,11 @@ class SqlAttemptStore:
     async def read(self, subject: str) -> list[Attempt]:
         if not self._database.exists(subject):
             return []
-        engine = self._database.engine(subject)
+        engine = self._database.engine(subject, create=False)
 
         def work(_check) -> list[Attempt]:
             with engine.connect() as conn:
+                conn.exec_driver_sql("BEGIN")
                 rows = conn.execute(select(attempts_table).order_by(_attempts.id)).all()
                 by_attempt: dict[int, list[Answer]] = {row.id: [] for row in rows}
                 for a in conn.execute(select(answers_table).order_by(_answers.position)):
@@ -57,18 +74,18 @@ class SqlAttemptStore:
                 for r in rows
             ]
 
-        return await run_unit_of_work(work)
+        return await _work(work)
 
     async def find(self, subject: str, token: str) -> int | None:
         if not self._database.exists(subject):
             return None
-        engine = self._database.engine(subject)
+        engine = self._database.engine(subject, create=False)
 
         def work(_check) -> int | None:
             with engine.connect() as conn:
                 return conn.scalar(select(_attempts.id).where(_attempts.token == token))
 
-        return await run_unit_of_work(work)
+        return await _work(work)
 
     async def add(
         self,
@@ -110,7 +127,7 @@ class SqlAttemptStore:
                 check()
                 return attempt_id
 
-        return await run_unit_of_work(work)
+        return await _work(work)
 
     async def record(self, subject: str, reviews: Sequence[Review]) -> None:
         engine = self._database.engine(subject)
@@ -152,4 +169,4 @@ class SqlAttemptStore:
                     )
                 check()
 
-        await run_unit_of_work(work)
+        await _work(work)

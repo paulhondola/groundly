@@ -50,7 +50,7 @@
   let over = $state<{ text: string; code: string } | null>(null);
   let submitting = $state(false);
   let submitError = $state<string | null>(null);
-  let checking = $state(false);
+  let checkingId = $state<number | null>(null);
   let problems = $state<Record<string, string>>({});
   let confirming = $state(false);
   let dialog = $state<HTMLDialogElement>();
@@ -71,6 +71,8 @@
     failure = null;
     over = null;
     submitError = null;
+    submitting = false;
+    checkingId = null;
     problems = {};
     loading = true;
     const stored = load(storage, wanted.n);
@@ -147,7 +149,7 @@
   }
 
   function choose(position: number) {
-    if (!test || !current || test.checks[current.id]) return;
+    if (!test || !current || test.checks[current.id] || checkingId === current.id || test.submission) return;
     const a = answerOf(current.id);
     const selected =
       current.kind === "single"
@@ -160,7 +162,7 @@
   }
 
   function write(text: string) {
-    if (!test || !current) return;
+    if (!test || !current || test.submission) return;
     test.answers[current.id] = { ...answerOf(current.id), text };
     persist();
   }
@@ -176,16 +178,18 @@
   }
 
   async function check() {
-    if (!test || !current || checking) return;
+    if (!test || !current || checkingId !== null || test.submission || test.checks[current.id]) return;
+    const mine = generation;
     const { id } = current;
     const selected = answerOf(id).selected;
-    checking = true;
+    checkingId = id;
     delete problems[id];
     try {
       const { data, error } = await api.POST("/api/subjects/{subject}/questions/{question_id}/check", {
         params: { path: { subject, question_id: id } },
         body: { bank: test.bank, selected },
       });
+      if (mine !== generation) return;
       if (error) {
         if (!ended(error)) problems[id] = message(error, "could not check this answer");
       } else {
@@ -193,9 +197,10 @@
         persist();
       }
     } catch (error) {
-      problems[id] = message(error, "could not check this answer");
+      if (mine === generation) problems[id] = message(error, "could not check this answer");
+    } finally {
+      if (mine === generation) checkingId = null;
     }
-    checking = false;
   }
 
   const unanswered = $derived(
@@ -203,36 +208,44 @@
   );
 
   async function submit(confirmed = false) {
-    if (!test || submitting) return;
-    const tooLong = test.questions.findIndex((q) => chars(answerOf(q.id).text) > MAX_TEXT);
-    if (tooLong >= 0) {
-      problems[test.questions[tooLong]!.id] = `Shorten this answer to at most ${MAX_TEXT} characters.`;
-      await go(tooLong);
-      return;
-    }
-    if (unanswered.length > 0 && !confirmed) {
-      confirming = true;
-      dialog?.showModal();
-      return;
+    if (!test || submitting || checkingId !== null) return;
+    if (!test.submission) {
+      const tooLong = test.questions.findIndex((q) => chars(answerOf(q.id).text) > MAX_TEXT);
+      if (tooLong >= 0) {
+        problems[test.questions[tooLong]!.id] = `Shorten this answer to at most ${MAX_TEXT} characters.`;
+        await go(tooLong);
+        return;
+      }
+      if (unanswered.length > 0 && !confirmed) {
+        confirming = true;
+        dialog?.showModal();
+        return;
+      }
+      // The reply can be lost after Core commits. Keep the exact payload with the token and
+      // freeze the answers so a retry (also after reloading) describes the same attempt.
+      test.submission = {
+        token: test.token,
+        bank: test.bank,
+        ...(scope.topic !== null ? { topic_id: scope.topic } : {}),
+        answers: test.questions.map((q) => {
+          const a = answerOf(q.id);
+          return q.kind === "open"
+            ? { question_id: q.id, text: a.text }
+            : { question_id: q.id, selected: [...a.selected] };
+        }),
+      };
+      persist();
     }
     submitting = true;
     submitError = null;
-    const { token, bank, questions } = test;
+    const mine = generation;
+    const body = $state.snapshot(test.submission);
     try {
       const { data, error } = await api.POST("/api/subjects/{subject}/attempts", {
         params: { path: { subject } },
-        body: {
-          token,
-          bank,
-          ...(scope.topic !== null ? { topic_id: scope.topic } : {}),
-          answers: questions.map((q) => {
-            const a = answerOf(q.id);
-            return q.kind === "open"
-              ? { question_id: q.id, text: a.text }
-              : { question_id: q.id, selected: a.selected };
-          }),
-        },
+        body,
       });
+      if (mine !== generation) return;
       if (error) {
         if (!ended(error)) submitError = message(error, "could not submit the test");
       } else {
@@ -240,9 +253,10 @@
         await goto(`${mapHref}/attempts/${data.id}`);
       }
     } catch (error) {
-      submitError = message(error, "could not submit the test");
+      if (mine === generation) submitError = message(error, "could not submit the test");
+    } finally {
+      if (mine === generation) submitting = false;
     }
-    submitting = false;
   }
 
   function stopConfirming() {
@@ -356,7 +370,8 @@
           answer={answerOf(current.id)}
           check={test.checks[current.id]}
           problem={problems[current.id]}
-          {checking}
+          checking={checkingId !== null}
+          locked={checkingId === current.id || test.submission !== undefined}
           onchoose={choose}
           ontext={write}
           oncheck={check}
@@ -368,12 +383,15 @@
       {#if submitError}
         <p class="text-destructive" role="alert">{submitError}</p>
       {/if}
+      {#if test.submission && !submitting}
+        <p class="text-sm text-muted-foreground">Submission is awaiting confirmation. Submit again to see your result.</p>
+      {/if}
       <div class="flex flex-wrap items-center justify-between gap-2">
         <Button variant="outline" disabled={test.current === 0} onclick={() => go(test!.current - 1)}>
           Back
         </Button>
         {#if last}
-          <Button disabled={submitting} onclick={() => submit()}>Submit</Button>
+          <Button disabled={submitting || checkingId !== null} onclick={() => submit()}>Submit</Button>
         {:else}
           <Button onclick={() => go(test!.current + 1)}>Next</Button>
         {/if}

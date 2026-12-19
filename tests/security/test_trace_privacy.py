@@ -193,7 +193,7 @@ async def test_no_question_text_reaches_a_trace(core, tmp_path):
     assert "SECRET" not in repr(rows)
 
 
-async def test_no_answer_or_review_reaches_a_trace(core, tmp_path):
+async def test_no_answer_or_review_reaches_a_trace(core, tmp_path, caplog):
     app, client = core
     db = tmp_path / "traces-practice.db"
     folder = tmp_path / "course"
@@ -275,6 +275,32 @@ async def test_no_answer_or_review_reaches_a_trace(core, tmp_path):
             await call("progress")
             (waiting,) = (await call("answers_to_review"))["answers"]
             review = {"answer_id": waiting["answer_id"], "correct": True, "comment": "SECRET_note"}
+            progress_db = tmp_path / "home/subjects/course/progress.db"
+            for table, action in (("attempts", "INSERT"), ("answers", "INSERT")):
+                with sqlite3.connect(progress_db) as conn:
+                    conn.execute(
+                        f"CREATE TRIGGER broken BEFORE {action} ON {table} "
+                        "BEGIN SELECT RAISE(FAIL, 'storage fault'); END"
+                    )
+                failed = await client.post(
+                    f"{base}/attempts",
+                    json={"token": "SECRET_failed", "bank": drawn["bank"], "answers": answers},
+                    headers=origin,
+                )
+                assert failed.status_code == 409 and "SECRET" not in failed.text
+                with sqlite3.connect(progress_db) as conn:
+                    conn.execute("DROP TRIGGER broken")
+            with sqlite3.connect(progress_db) as conn:
+                conn.execute(
+                    "CREATE TRIGGER broken BEFORE UPDATE ON answers "
+                    "BEGIN SELECT RAISE(FAIL, 'storage fault'); END"
+                )
+            with pytest.raises(ToolError, match="progress.db") as fault:
+                await call("review_answers", reviews=[review])
+            assert "SECRET" not in str(fault.value)
+            with sqlite3.connect(progress_db) as conn:
+                conn.execute("DROP TRIGGER broken")
+            assert "SECRET" not in caplog.text
             await call("review_answers", reviews=[review])
             with pytest.raises(ToolError):
                 await call("review_answers", reviews=[review])

@@ -225,3 +225,16 @@ async def test_the_result_fits_a_phone(site, page):
     assert await page.evaluate(
         "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
     )
+
+
+async def test_only_touched_topics_show_after_a_remap(site, page):
+    tid = await _course(site, kinds=False)
+    ids = await ask(site, LEDGER, tid)
+    attempt = await take(site, tid, 5)
+    await remove_questions(site, *ids)
+    await index(site, **{"b.md": f"# B\n\n{CEDAR}"})
+    await map_course(site, "demo", replace(draft(LEDGER, draft(CEDAR)), id=tid))
+    await page.goto(_url(site, attempt))
+    rows = page.get_by_role("region", name="Mastery of these topics").locator("li")
+    await expect(rows).to_have_count(1)
+    await expect(rows.first).to_contain_text(title(LEDGER))

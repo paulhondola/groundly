@@ -114,8 +114,10 @@ async def test_each_mastery_form_shows_on_the_map_and_in_the_panel(site, page):
         "**/api/subjects/demo/progress",
         lambda route: route.fulfill(status=500, json={"detail": "no progress today"}),
     )
-    await page.reload()
+    await page.evaluate("window.dispatchEvent(new Event('focus'))")
     await expect(page.get_by_role("alert")).to_have_text("no progress today")
+    await expect(await open_topic(page, seven)).not_to_contain_text("7 of last 10 correct")
+    await expect(page.locator(f"#topic-{ids[seven]}")).not_to_contain_text("7 of last 10 correct")
     await expect(await open_topic(page, started)).not_to_contain_text("started")
 
 

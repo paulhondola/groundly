@@ -110,7 +110,7 @@
 
   // Mastery by topic id, for the map and the panel.
   const mastery = $derived(
-    new Map((progress.data?.topics ?? []).flatMap((t) => [t, ...t.subtopics]).map((t) => [t.id, t])),
+    new Map((progress.isError ? [] : progress.data?.topics ?? []).flatMap((t) => [t, ...t.subtopics]).map((t) => [t.id, t])),
   );
 
   // Every failure is shown once, however many queries share it. An open drawer shows the

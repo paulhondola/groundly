@@ -443,3 +443,40 @@ async def test_the_container_resolves_the_three_handlers(tmp_path):
                 await mediator.send(SubmitAttempt("os", "t", "m", None, (Given(1, (0,), None),)))
     finally:
         await container.close()
+
+
+async def test_a_removed_question_with_an_oversized_position_is_refused(bank):
+    removed, surviving = bank.ids[bank.subs[0]][:2]
+    await bank.remove(removed)
+    with pytest.raises(InvalidTest, match="option position"):
+        await bank.submit([Given(removed, (2**63,), None), bank.given(surviving)])
+    assert not bank.progress_file().exists()
+
+
+async def test_a_subject_removal_waits_for_a_progress_read(tmp_path, monkeypatch):
+    runner = JobRunner(InMemoryJobStore(), NoJobs(), now=lambda: "t")
+    await runner.start()
+    try:
+        bank = await Bank(tmp_path, runner).build()
+        await bank.submit([bank.given(bank.ids[bank.subs[0]][0])])
+        entered, release = asyncio.Event(), asyncio.Event()
+        real = bank.attempts.read
+
+        async def hold(subject):
+            entered.set()
+            await release.wait()
+            return await real(subject)
+
+        monkeypatch.setattr(bank.attempts, "read", hold)
+        reading = asyncio.create_task(bank.progress.handle(GetProgress("os")))
+        await entered.wait()
+        removing = asyncio.create_task(
+            RemoveSubjectHandler(bank.registry, SlowDrop([]), runner).handle(RemoveSubject("os"))
+        )
+        await asyncio.sleep(0.05)
+        waiting = not removing.done()
+        release.set()
+        await asyncio.wait_for(asyncio.gather(reading, removing), 10)
+        assert waiting
+    finally:
+        await runner.shutdown()

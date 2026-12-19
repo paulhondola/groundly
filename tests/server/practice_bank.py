@@ -97,12 +97,14 @@ class Bank:
         self.questions = SqlQuestionStore(self.subject_db)
         self.attempts = SqlAttemptStore(self.progress_db)
         self.reader = BankReader(self.files, SqlBankStore(self.subject_db))
-        self.draws = DrawTestHandler(self.files, self.reader, self.attempts)
-        self.checks = CheckAnswerHandler(self.files, self.reader)
-        self.progress = GetProgressHandler(self.files, self.reader, self.attempts)
-        self.history = ListAttemptsHandler(self.files, self.reader, self.attempts)
-        self.results = GetAttemptHandler(self.files, self.reader, self.attempts)
-        self.waiting_handler = GetAnswersToReviewHandler(self.files, self.reader, self.attempts)
+        self.draws = DrawTestHandler(self.files, self.reader, self.attempts, self.admissions)
+        self.checks = CheckAnswerHandler(self.files, self.reader, self.admissions)
+        self.progress = GetProgressHandler(self.files, self.reader, self.attempts, self.admissions)
+        self.history = ListAttemptsHandler(self.files, self.reader, self.attempts, self.admissions)
+        self.results = GetAttemptHandler(self.files, self.reader, self.attempts, self.admissions)
+        self.waiting_handler = GetAnswersToReviewHandler(
+            self.files, self.reader, self.attempts, self.admissions
+        )
         self.big, self.subs = 0, []
         self.ids: dict[int, list[int]] = {}
         self.kinds: dict[int, str] = {}
@@ -175,7 +177,9 @@ class Bank:
 
     async def result(self, attempt_id, reader=None):
         handler = (
-            self.results if reader is None else GetAttemptHandler(self.files, reader, self.attempts)
+            self.results
+            if reader is None
+            else GetAttemptHandler(self.files, reader, self.attempts, self.admissions)
         )
         return await handler.handle(GetAttempt("os", attempt_id))
 
@@ -183,7 +187,7 @@ class Bank:
         handler = (
             self.waiting_handler
             if reader is None
-            else GetAnswersToReviewHandler(self.files, reader, self.attempts)
+            else GetAnswersToReviewHandler(self.files, reader, self.attempts, self.admissions)
         )
         return await handler.handle(GetAnswersToReview("os"))
 

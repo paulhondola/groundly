@@ -143,7 +143,7 @@ async def test_the_history_does_not_load_question_sources(bank):
 
     from groundly_server.modules.practice.application import ListAttemptsHandler
 
-    handler = ListAttemptsHandler(bank.files, NoQuestions(), bank.attempts)
+    handler = ListAttemptsHandler(bank.files, NoQuestions(), bank.attempts, bank.admissions)
     assert len((await handler.handle(ListAttempts("os"))).attempts) == 1
 
 

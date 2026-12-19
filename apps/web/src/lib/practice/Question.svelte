@@ -10,12 +10,13 @@
     check: Check | undefined;
     problem: string | undefined;
     checking: boolean;
+    locked: boolean;
     onchoose: (position: number) => void;
     ontext: (text: string) => void;
     oncheck: () => void;
   }
 
-  let { subject, question, answer, check, problem, checking, onchoose, ontext, oncheck }: Props =
+  let { subject, question, answer, check, problem, checking, locked, onchoose, ontext, oncheck }: Props =
     $props();
 
   const choice = $derived(question.kind !== "open");
@@ -35,7 +36,7 @@
   {/if}
 
   {#if choice}
-    <fieldset class="flex min-w-0 flex-col gap-2" disabled={check !== undefined}>
+    <fieldset class="flex min-w-0 flex-col gap-2" disabled={locked || check !== undefined}>
       <legend class="mb-2 text-sm text-muted-foreground">
         {question.kind === "single" ? "Choose one answer." : "Choose every answer that applies."}
         Press a number to choose.
@@ -73,7 +74,7 @@
       <div>
         <Button
           variant="outline"
-          disabled={answer.selected.length === 0 || checking}
+          disabled={answer.selected.length === 0 || checking || locked}
           onclick={oncheck}>Check</Button
         >
       </div>
@@ -87,6 +88,7 @@
         id={`text-${question.id}`}
         rows="8"
         value={answer.text}
+        disabled={locked}
         oninput={(event) => ontext(event.currentTarget.value)}
         aria-describedby={`count-${question.id}`}
         class="w-full rounded-md border border-input bg-background p-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground"

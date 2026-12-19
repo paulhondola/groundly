@@ -16,7 +16,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.exc import DatabaseError, OperationalError
+from sqlalchemy.exc import StatementError
 
 from groundly_server.infra.db import sqlite_engine
 from groundly_server.modules.practice import ProgressUnreadable
@@ -65,7 +65,7 @@ class ProgressDatabase:
     def exists(self, subject: str) -> bool:
         return self._path(subject).is_file()
 
-    def engine(self, subject: str) -> Engine:
+    def engine(self, subject: str, *, create: bool = True) -> Engine:
         """Refused once the subject's manifest is gone, so a race with a removal never recreates
         the subject's folder."""
         if not (self._home / "subjects" / subject / "manifest.json").is_file():
@@ -74,9 +74,13 @@ class ProgressDatabase:
         engine = self._engines.get(subject)
         if engine is not None and path.is_file():  # a removed subject starts a fresh file
             return engine
-        engine = sqlite_engine(path, foreign_keys=True)
+        # Only initialization may create the file. Cached engines never recreate a path when
+        # a delayed worker opens a connection after removal.
+        initializer = sqlite_engine(
+            path, foreign_keys=True, existing=not create, hide_parameters=True
+        )
         try:
-            with engine.begin() as conn:
+            with initializer.begin() as conn:
                 # The write lock comes before the version is read, so two openers create in turn.
                 conn.exec_driver_sql("BEGIN IMMEDIATE")
                 version = conn.exec_driver_sql("PRAGMA user_version").scalar() or 0
@@ -85,9 +89,21 @@ class ProgressDatabase:
                 if version < SCHEMA_VERSION:
                     metadata.create_all(conn)
                     conn.exec_driver_sql(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        except (DatabaseError, sqlite3.DatabaseError) as error:
-            if isinstance(error, (OperationalError, sqlite3.OperationalError)):
-                raise  # a lock is not damage
-            raise ProgressUnreadable(path.name) from error
+        except (StatementError, sqlite3.DatabaseError) as error:
+            raise progress_error(error) from None
+        finally:
+            initializer.dispose()
+        engine = sqlite_engine(path, foreign_keys=True, existing=True, hide_parameters=True)
         self._engines[subject] = engine
         return engine
+
+
+def progress_error(error: StatementError | sqlite3.DatabaseError) -> ProgressUnreadable:
+    """Never include SQL, parameters or SQLite's potentially private error text."""
+    original = error.orig if isinstance(error, StatementError) else error
+    code = getattr(original, "sqlite_errorcode", 0) & 0xFF
+    if code in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+        return ProgressUnreadable()
+    if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+        return ProgressUnreadable(reason="is busy — try again")
+    return ProgressUnreadable(reason="could not be read or written")

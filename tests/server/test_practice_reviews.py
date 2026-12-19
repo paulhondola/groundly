@@ -230,3 +230,24 @@ async def test_a_review_moves_the_score_and_mastery_at_its_place_in_time(bank):
     assert after.state == "mastered"
     (first, *_) = await bank.stored()
     assert (await bank.result(first.id)).score.graded == 1
+
+
+async def test_removed_questions_are_excluded_from_all_waiting_answers(bank):
+    oldest, newest = _open(bank, bank.subs[0]), _open(bank, bank.subs[1])
+    for i in range(20):
+        await bank.submit([bank.given(oldest)], token=f"old-{i}")
+    for i in range(2):
+        await bank.submit([bank.given(newest)], token=f"new-{i}")
+    await bank.submit([bank.given(oldest)], token="last")
+
+    class Racing:
+        async def overview(self, subject):
+            return await bank.reader.overview(subject)
+
+        async def questions(self, subject, ids):
+            marker, found = await bank.reader.questions(subject, ids)
+            return marker, {i: q for i, q in found.items() if i != oldest}
+
+    shown = await bank.waiting(Racing())
+    assert [a.question_id for a in shown.answers] == [newest, newest]
+    assert shown.remaining == 0

@@ -55,8 +55,10 @@ class ReviewRefused(ValueError):
 
 
 class ProgressUnreadable(RuntimeError):
-    def __init__(self, name: str = "progress.db") -> None:
-        super().__init__(f"{name} is damaged and cannot be read")
+    def __init__(
+        self, name: str = "progress.db", *, reason: str = "is damaged and cannot be read"
+    ) -> None:
+        super().__init__(f"{name} {reason}")
 
 
 @dataclass(frozen=True)
@@ -243,6 +245,8 @@ def _shape(given: Given) -> None:
         raise InvalidTest(f"the answer to question {q} is longer than {MAX_TEXT} characters")
     if given.selected is not None and any(p < 0 for p in given.selected):
         raise InvalidTest(f"question {q} has a negative option position")
+    if given.selected is not None and any(p > MAX_ID for p in given.selected):
+        raise InvalidTest(f"question {q} has an option position greater than {MAX_ID}")
 
 
 def check_call(token: str, topic_id: int | None, answers: Sequence[Given]) -> None:

@@ -1,9 +1,11 @@
 """Taking a test on the page, in Chromium against the committed build. Questions are written
 through the agent's tool; answers are made on the page the way a student makes them."""
 
+import asyncio
 import json
 import re
 
+import pytest
 from playwright.async_api import expect
 
 from tests.browser.course import (
@@ -61,7 +63,9 @@ async def _show(page, kind: str) -> None:
     raise AssertionError(f"no {kind} question")
 
 
-async def test_a_whole_test_by_keyboard(site, page):
+@pytest.mark.parametrize("width", [1280, 375])
+async def test_a_whole_test_by_keyboard(site, page, width):
+    await page.set_viewport_size({"width": width, "height": 800})
     tid = await _course(site)
     await page.goto(_url(site, tid))
     await expect(page.get_by_text("Question 1 of 3")).to_be_visible()
@@ -72,6 +76,7 @@ async def test_a_whole_test_by_keyboard(site, page):
 
     for kind in ("single", "multiple"):
         await _show(page, kind)
+        assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         await expect(check).to_be_disabled()
         await page.keyboard.press("1")
         await expect(page.locator("input:checked")).to_have_count(1)
@@ -82,9 +87,14 @@ async def test_a_whole_test_by_keyboard(site, page):
         await expect(page.get_by_role("status")).to_contain_text(re.compile("Right|Wrong"))
         await expect(page.get_by_text("Correct answer").first).to_be_visible()
         await expect(page.get_by_role("list", name="Passages")).to_be_visible()
+        assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         await expect(page.locator("input").first).to_be_disabled()
         await page.keyboard.press("2")  # locked: nothing changes
         await expect(page.locator("input:checked")).to_have_count(1)
+        if kind == "single":
+            await page.reload()
+            await expect(page.get_by_role("status")).to_be_visible()
+            await expect(page.locator("input").first).to_be_disabled()
 
     await _show(page, "open")
     box = page.get_by_role("textbox")
@@ -95,9 +105,12 @@ async def test_a_whole_test_by_keyboard(site, page):
     await expect(page.get_by_text(re.compile("Question \\d of 3"))).to_be_visible()
     assert await _kind(page) == "open"
     await box.fill("my written answer")
+    assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     await _show(page, "open")
     await page.get_by_role("button", name="Submit").click()
     await expect(page).to_have_url(re.compile(r"/s/demo/attempts/\d+$"))
+    await expect(page.get_by_role("heading", name="Your answers")).to_be_visible()
+    assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     attempt = (await site.client.get("/api/subjects/demo/attempts")).json()["attempts"][0]["id"]
     result = (await site.client.get(f"/api/subjects/demo/attempts/{attempt}")).json()
     assert await _stored(page, tid) is None
@@ -178,11 +191,14 @@ async def test_a_failed_submit_keeps_every_answer(site, page):
     await _show(page, "open")
     await page.get_by_role("textbox").fill("kept")
     calls = []
+    entered, release = asyncio.Event(), asyncio.Event()
 
     async def lose_reply(route):
-        calls.append(1)
+        calls.append(route.request.post_data_json)
         if len(calls) == 1:
             await route.fetch()
+            entered.set()
+            await release.wait()
             await route.abort()
         else:
             await route.continue_()
@@ -195,18 +211,32 @@ async def test_a_failed_submit_keeps_every_answer(site, page):
     submit = page.get_by_role("button", name="Submit")
     await submit.click()
     await page.get_by_role("button", name="Submit anyway").click()
+    await entered.wait()
+    try:
+        await _show(page, "open")
+        await expect(page.get_by_role("textbox")).to_be_disabled()
+        await _show(page, "single")
+        await expect(page.locator("input").first).to_be_disabled()
+        await page.keyboard.press("2")
+    finally:
+        release.set()
     await expect(page.get_by_role("alert")).to_have_text(UNREACHABLE)
     await page.reload()
     await _show(page, "open")
     await expect(page.get_by_role("textbox")).to_have_value("kept")
+    await expect(page.get_by_role("textbox")).to_be_disabled()
     await _show(page, "single")
+    await expect(page.locator("input").first).to_be_disabled()
+    expected = (await _stored(page, tid))["answers"]
+    await page.keyboard.press("2")
+    assert (await _stored(page, tid))["answers"] == expected
     await expect(page.locator("input:checked")).to_have_count(1)
     while not await page.get_by_role("button", name="Submit").count():
         await page.keyboard.press("ArrowRight")
     await page.get_by_role("button", name="Submit").click()
-    await page.get_by_role("button", name="Submit anyway").click()
     await expect(page).to_have_url(re.compile(r"/attempts/\d+$"))
     assert len((await site.client.get("/api/subjects/demo/attempts")).json()["attempts"]) == 1
+    assert len(calls) == 2 and calls[0] == calls[1]
 
 
 async def _to_submit(page):
@@ -337,7 +367,7 @@ async def test_a_refused_storage_still_draws_a_test(site, page):
 
 async def test_the_browsers_own_keys_still_work(site, page):
     tid = await _course(site, kinds=False)
-    await ask(site, LEDGER, tid, count=2, code="line one\nline two")
+    await ask(site, LEDGER, tid, count=2, code="line one" * 100)
     await ask(site, LEDGER, tid, kind="open", mark="c")
     await page.goto(_url(site, tid))
     await expect(page.get_by_text("Question 1 of 3")).to_be_visible()
@@ -354,7 +384,9 @@ async def test_the_browsers_own_keys_still_work(site, page):
     await expect(page.get_by_text("Question 1 of 3")).to_be_visible()
     code = page.locator("[data-code]")
     await code.focus()
+    assert await code.evaluate("c => c.scrollWidth > c.clientWidth")
     await page.keyboard.press("ArrowRight")
+    await page.wait_for_function("document.querySelector('[data-code]').scrollLeft > 0")
     await expect(page.get_by_text("Question 1 of 3")).to_be_visible()
     assert (await page.evaluate("window.__prevented")).pop() is False
     await page.keyboard.press("1")
@@ -391,3 +423,29 @@ async def test_a_test_fits_a_phone(site, page):
         "(() => { const c = document.querySelector('[data-code]'); return c.scrollWidth > c.clientWidth })()"
     )
     await expect(page.get_by_role("button", name="Submit")).to_be_visible()
+
+
+async def test_a_pending_check_freezes_the_choice(site, page):
+    tid = await _course(site)
+    await page.goto(_url(site, tid))
+    await _show(page, "single")
+    await page.keyboard.press("1")
+    before = (await _stored(page, tid))["answers"]
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def delay(route):
+        entered.set()
+        await release.wait()
+        await route.continue_()
+
+    await page.route("**/questions/*/check", delay)
+    await page.get_by_role("button", name="Check", exact=True).click()
+    await entered.wait()
+    try:
+        await expect(page.locator("input").first).to_be_disabled()
+        await page.keyboard.press("2")
+        assert (await _stored(page, tid))["answers"] == before
+    finally:
+        release.set()
+    await expect(page.get_by_role("status")).to_be_visible()
+    assert (await _stored(page, tid))["answers"] == before
