@@ -284,7 +284,7 @@ def answer_state(answer: Answer, exists: bool) -> Literal["correct", "wrong", "a
 
 `history` is every recorded answer in stored order.
 
-- [ ] **Step 1: Write the failing tests.** Port the ten v1 tests listed above for this task, then add:
+- [x] **Step 1: Write the failing tests.** Port the ten v1 tests listed above for this task, then add:
   - `test_a_changed_question_is_never_drawn`: an item with `usable=False` never comes, in any scope. A scope with only such items gives `[]`.
   - `test_the_least_recently_practised_topic_goes_first`: never practised topics in map order, then by their last answer. An answer awaiting review counts as practised.
   - `test_an_answer_awaiting_review_counts_as_answered_not_wrong`: the question sorts with the answered ones, by when it was answered.
@@ -295,10 +295,10 @@ def answer_state(answer: Answer, exists: bool) -> Literal["correct", "wrong", "a
   - `test_an_unknown_scope_is_refused` raises `UnknownScope`; a length other than 5, 10 and 20 raises `InvalidTest`.
   - `test_every_fault_in_an_attempt_is_named`, parametrized over `check_call` and `grade`: an empty or over-100-character token; no answers; 21 answers; one question twice; a question or topic id outside 1 to 2^63−1 (a null topic is the whole course); both or neither of `selected` and `text`; text of 4,001 characters; text for a choice question; positions for an open one; a position below 0 or not below `options`; two positions for `single`. Each message names the fault, and the question id where there is one, and never repeats the student's text.
   - `test_the_same_option_twice_is_one_choice`: `(1, 1)` for `single` is one option.
-- [ ] **Step 2: Run** `uv run --locked pytest tests/server/test_practice_rules.py -q`. Expected: import errors.
-- [ ] **Step 3: Implement.** `draw` takes one question per topic in turn. `grade` gives `correct=None` only for a written answer that isn't blank; it stores the text as sent, and the positions sorted and without repeats.
-- [ ] **Step 4: Run** it again, with `tests/architecture`. Expected: pass.
-- [ ] **Step 5: Commit** `feat(practice): draw tests, grade choices and work out mastery`.
+- [x] **Step 2: Run** `uv run --locked pytest tests/server/test_practice_rules.py -q`. Expected: import errors.
+- [x] **Step 3: Implement.** `draw` takes one question per topic in turn. `grade` gives `correct=None` only for a written answer that isn't blank; it stores the text as sent, and the positions sorted and without repeats.
+- [x] **Step 4: Run** it again, with `tests/architecture`. Expected: pass.
+- [x] **Step 5: Commit** `feat(practice): draw tests, grade choices and work out mastery`.
 
 ### Task 4: Draw, check and submit
 
