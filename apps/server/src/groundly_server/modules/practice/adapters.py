@@ -9,6 +9,7 @@ from sqlalchemy import select, update
 from groundly_server.infra.db import run_unit_of_work
 from groundly_server.infra.progress_db import ProgressDatabase, answers_table, attempts_table
 from groundly_server.modules.practice.domain import (
+    MAX_ID,
     Answer,
     Attempt,
     NewAnswer,
@@ -122,7 +123,7 @@ class SqlAttemptStore:
                     row.id: row
                     for row in conn.execute(
                         select(_answers.id, _answers.kind, _answers.correct).where(
-                            _answers.id.in_(ids)
+                            _answers.id.in_([i for i in ids if 0 < i <= MAX_ID])
                         )
                     )
                 }
@@ -130,12 +131,15 @@ class SqlAttemptStore:
                 seen: set[int] = set()
                 for i in ids:
                     row = rows.get(i)
-                    if i in seen:
-                        faults.append((i, "duplicate_answer_id"))
-                    elif row is None or row.kind != "open":
-                        faults.append((i, "unknown_answer_id"))
+                    reason: ReviewReason | None = None
+                    if row is None or row.kind != "open":
+                        reason = "unknown_answer_id"
                     elif row.correct is not None:
-                        faults.append((i, "already_reviewed"))
+                        reason = "already_reviewed"
+                    elif i in seen:
+                        reason = "duplicate_answer_id"
+                    if reason and all(f != i for f, _ in faults):
+                        faults.append((i, reason))
                     seen.add(i)
                 if faults:
                     raise ReviewRefused(faults)

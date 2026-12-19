@@ -6,16 +6,19 @@ from typing import cast
 
 from groundly_contracts.api import (
     AnswerResult,
+    AnswersToReview,
     AttemptCreated,
     AttemptList,
     AttemptResult,
     AttemptSummary,
+    AwaitingAnswer,
     CheckResult,
     DrawnOption,
     DrawnQuestion,
     DrawnTest,
     QuestionKind,
     ResultOption,
+    ReviewsRecorded,
     Score,
     SubjectProgress,
     TopicProgress,
@@ -34,6 +37,8 @@ from groundly_server.modules.practice.domain import (
     Mastery,
     NothingLeft,
     QuestionGone,
+    Review,
+    ReviewRefused,
     Topic,
     UnknownAttempt,
     answer_state,
@@ -42,6 +47,7 @@ from groundly_server.modules.practice.domain import (
     draw,
     grade,
     mastery,
+    review_faults,
     score,
 )
 from groundly_server.modules.practice.ports import (
@@ -351,3 +357,95 @@ class GetAttemptHandler:
             ],
             topics=[_progress(t, known) for t in _flat(topics) if t.id in touched],
         )
+
+
+REVIEW_BATCH = 20
+REVIEW_BUDGET = 39_500  # of the 40,000 characters a reply may hold; the rest is its other fields
+
+
+def _awaiting(history: Sequence[Answer], present: set[int]) -> list[Answer]:
+    return [a for a in history if a.correct is None and a.question_id in present]
+
+
+@query
+@dataclass(frozen=True)
+class GetAnswersToReview(Query[AnswersToReview]):
+    subject: str
+
+
+class GetAnswersToReviewHandler:
+    def __init__(self, subjects: Subjects, bank: QuestionBank, attempts: AttemptStore) -> None:
+        self._subjects = subjects
+        self._bank = bank
+        self._attempts = attempts
+
+    async def handle(self, q: GetAnswersToReview) -> AnswersToReview:
+        subject = _known(self._subjects, q.subject)
+        present = _question_ids(
+            tuple(_topic(t) for t in (await self._bank.overview(subject)).topics)
+        )
+        history = [a for attempt in await self._attempts.read(subject) for a in attempt.answers]
+        waiting = _awaiting(history, present)
+        batch = waiting[:REVIEW_BATCH]
+        _, found = await self._bank.questions(subject, [a.question_id for a in batch])
+        offered: list[AwaitingAnswer] = []
+        size = 0
+        for a in batch:
+            if (f := found.get(a.question_id)) is None:
+                continue  # removed since the overview was read
+            item = AwaitingAnswer(
+                answer_id=a.id,
+                question_id=a.question_id,
+                stem=f.stem,
+                reference_answer=f.reference_answer or "",
+                answer=str(a.response),
+                sources=list(f.sources),
+            )
+            size += len(item.model_dump_json()) + 1
+            if offered and size > REVIEW_BUDGET:
+                break
+            offered.append(item)
+        kept = len([a for a in batch if a.question_id in found])
+        return AnswersToReview(
+            subject=subject,
+            answers=offered,
+            remaining=len(waiting) - len(batch) + kept - len(offered),
+        )
+
+
+@command
+@dataclass(frozen=True)
+class ReviewAnswers(Command[ReviewsRecorded]):
+    subject: str
+    reviews: tuple[Review, ...]
+
+
+class ReviewAnswersHandler:
+    def __init__(
+        self,
+        subjects: Subjects,
+        bank: QuestionBank,
+        attempts: AttemptStore,
+        admissions: Admissions,
+    ) -> None:
+        self._subjects = subjects
+        self._bank = bank
+        self._attempts = attempts
+        self._admissions = admissions
+
+    async def handle(self, cmd: ReviewAnswers) -> ReviewsRecorded:
+        subject = SubjectName.parse(cmd.subject)
+        async with self._admissions.admission(subject):
+            if not self._subjects.exists(subject):
+                raise SubjectNotFound(subject)
+            if not cmd.reviews:
+                raise InvalidTest("give at least one review")
+            present = _question_ids(
+                tuple(_topic(t) for t in (await self._bank.overview(subject)).topics)
+            )
+            history = [a for attempt in await self._attempts.read(subject) for a in attempt.answers]
+            if faults := review_faults(cmd.reviews, {a.id: a for a in history}, present):
+                raise ReviewRefused(faults)
+            await self._attempts.record(subject, cmd.reviews)
+            remaining = len(_awaiting(history, present)) - len(cmd.reviews)
+        return ReviewsRecorded(ids=[r.answer_id for r in cmd.reviews], remaining=remaining)

@@ -484,6 +484,34 @@ class AttemptResult(AttemptSummary):
     topics: list[TopicProgress]
 
 
+class AwaitingAnswer(_Strict):
+    answer_id: int
+    question_id: int
+    stem: str
+    reference_answer: str
+    answer: str
+    sources: list[TopicSource]
+
+
+class AnswersToReview(_Strict):
+    subject: str
+    answers: list[AwaitingAnswer]
+    remaining: int
+
+
+class ReviewInput(BaseModel):
+    """A verdict as an agent sends it. Unknown fields are ignored."""
+
+    answer_id: int
+    correct: StrictBool
+    comment: str = Field(max_length=1000)
+
+
+class ReviewsRecorded(_Strict):
+    ids: list[int]
+    remaining: int
+
+
 class TopicNode(_Strict):
     id: int
     title: str

@@ -19,17 +19,22 @@ from groundly_server.modules.grounding.domain import (
 from groundly_server.modules.practice import (
     CheckAnswer,
     DrawTest,
+    GetAnswersToReview,
     GetAttempt,
     Given,
+    Review,
+    ReviewAnswers,
     SubmitAttempt,
 )
 from groundly_server.modules.practice.adapters import SqlAttemptStore
 from groundly_server.modules.practice.application import (
     CheckAnswerHandler,
     DrawTestHandler,
+    GetAnswersToReviewHandler,
     GetAttemptHandler,
     GetProgressHandler,
     ListAttemptsHandler,
+    ReviewAnswersHandler,
     SubmitAttemptHandler,
 )
 from groundly_server.modules.subjects import Manifest
@@ -97,6 +102,7 @@ class Bank:
         self.progress = GetProgressHandler(self.files, self.reader, self.attempts)
         self.history = ListAttemptsHandler(self.files, self.reader, self.attempts)
         self.results = GetAttemptHandler(self.files, self.reader, self.attempts)
+        self.waiting_handler = GetAnswersToReviewHandler(self.files, self.reader, self.attempts)
         self.big, self.subs = 0, []
         self.ids: dict[int, list[int]] = {}
         self.kinds: dict[int, str] = {}
@@ -132,8 +138,8 @@ class Bank:
             self.kinds.update(zip(self.ids[topic], KINDS, strict=True))
         return self
 
-    async def add_question(self, topic, passages, kind="single"):
-        accepted, _ = await self.questions.add("os", topic, [_checked(0, kind, "extra", passages)])
+    async def add_question(self, topic, passages, kind="single", stem="extra"):
+        accepted, _ = await self.questions.add("os", topic, [_checked(0, kind, stem, passages)])
         self.kinds[accepted[0][1]] = kind
         return accepted[0][1]
 
@@ -172,6 +178,18 @@ class Bank:
             self.results if reader is None else GetAttemptHandler(self.files, reader, self.attempts)
         )
         return await handler.handle(GetAttempt("os", attempt_id))
+
+    async def waiting(self, reader=None):
+        handler = (
+            self.waiting_handler
+            if reader is None
+            else GetAnswersToReviewHandler(self.files, reader, self.attempts)
+        )
+        return await handler.handle(GetAnswersToReview("os"))
+
+    async def review(self, *reviews: Review):
+        handler = ReviewAnswersHandler(self.files, self.reader, self.attempts, self.admissions)
+        return await handler.handle(ReviewAnswers("os", reviews))
 
     async def stored(self):
         return await self.attempts.read("os")

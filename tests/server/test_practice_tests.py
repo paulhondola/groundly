@@ -10,6 +10,7 @@ from groundly_server.modules.practice import (
     BankReplaced,
     CheckAnswer,
     DrawTest,
+    GetAnswersToReview,
     GetAttempt,
     GetProgress,
     Given,
@@ -17,10 +18,13 @@ from groundly_server.modules.practice import (
     ListAttempts,
     NothingLeft,
     QuestionGone,
+    Review,
+    ReviewAnswers,
     SubmitAttempt,
     UnknownScope,
 )
 from groundly_server.modules.practice import adapters as practice_adapters
+from groundly_server.modules.practice.application import ReviewAnswersHandler
 from groundly_server.modules.subjects import RemoveSubject, SubjectNotFound
 from groundly_server.modules.subjects.application import RemoveSubjectHandler
 
@@ -383,7 +387,9 @@ async def test_an_open_question_has_no_check(bank):
         await bank.check(_open(bank), ())
 
 
-@pytest.mark.parametrize("name", ["draw", "check", "submit", "progress", "history", "result"])
+@pytest.mark.parametrize(
+    "name", ["draw", "check", "submit", "progress", "history", "result", "waiting", "review"]
+)
 @pytest.mark.parametrize("removed", [False, True])
 async def test_an_unknown_subject_is_refused_by_name(bank, name, removed):
     subject = "os" if removed else "nope"
@@ -396,6 +402,8 @@ async def test_an_unknown_subject_is_refused_by_name(bank, name, removed):
         "progress": GetProgress(subject),
         "history": ListAttempts(subject),
         "result": GetAttempt(subject, 1),
+        "waiting": GetAnswersToReview(subject),
+        "review": ReviewAnswers(subject, (Review(1, True, "ok"),)),
     }
     handlers = {
         "draw": bank.draws,
@@ -404,6 +412,8 @@ async def test_an_unknown_subject_is_refused_by_name(bank, name, removed):
         "progress": bank.progress,
         "history": bank.history,
         "result": bank.results,
+        "waiting": bank.waiting_handler,
+        "review": ReviewAnswersHandler(bank.files, bank.reader, bank.attempts, bank.admissions),
     }
     with pytest.raises(SubjectNotFound):
         await handlers[name].handle(messages[name])

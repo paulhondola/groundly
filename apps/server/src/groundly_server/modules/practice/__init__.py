@@ -1,9 +1,11 @@
 from groundly_server.modules.practice.application import (
     CheckAnswer,
     DrawTest,
+    GetAnswersToReview,
     GetAttempt,
     GetProgress,
     ListAttempts,
+    ReviewAnswers,
     SubmitAttempt,
 )
 from groundly_server.modules.practice.domain import (
@@ -29,6 +31,7 @@ __all__ = [
     "BankReplaced",
     "CheckAnswer",
     "DrawTest",
+    "GetAnswersToReview",
     "GetAttempt",
     "GetProgress",
     "Given",
@@ -39,6 +42,7 @@ __all__ = [
     "ProgressUnreadable",
     "QuestionGone",
     "Review",
+    "ReviewAnswers",
     "ReviewReason",
     "ReviewRefused",
     "SubmitAttempt",

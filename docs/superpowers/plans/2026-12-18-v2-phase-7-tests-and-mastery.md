@@ -406,7 +406,7 @@ class AttemptResult(AttemptSummary): drawn: int; answers: list[AnswerResult]; to
 - Produces in `groundly_contracts.api`: `AwaitingAnswer(answer_id: int, question_id: int, stem: str, reference_answer: str, answer: str, sources: list[TopicSource])`, `AnswersToReview(subject: str, answers: list[AwaitingAnswer], remaining: int)`, `ReviewsRecorded(ids: list[int], remaining: int)`, all `_Strict`; and `ReviewInput(BaseModel)` with `answer_id: int`, `correct: StrictBool`, `comment: str` of at most 1,000 characters, which ignores unknown fields as `QuestionInput` does.
 - Produces messages: `GetAnswersToReview(subject) -> AnswersToReview`, `ReviewAnswers(subject, reviews: tuple[Review, ...]) -> ReviewsRecorded`.
 
-- [ ] **Step 1: Write the failing tests** in `tests/server/test_practice_reviews.py`. Port the v1 tests listed above for this task, then add:
+- [x] **Step 1: Write the failing tests** in `tests/server/test_practice_reviews.py`. Port the v1 tests listed above for this task, then add:
   - `test_the_reply_stays_under_40000_characters`: 25 waiting answers with long passages and text. `model_dump_json()` of the reply is under 40,000 characters, the answers are the oldest in order, and `len(answers) + remaining` is 25. With short ones, exactly 20 come and `remaining` is 5.
   - `test_one_oversized_answer_still_comes_whole`: the oldest alone is above the limit; it comes, alone and complete.
   - `test_a_question_removed_between_the_two_reads_is_not_offered`: its answer is in neither `answers` nor `remaining`.
@@ -414,10 +414,10 @@ class AttemptResult(AttemptSummary): drawn: int; answers: list[AnswerResult]; to
   - `test_a_blank_answer_needs_no_review`: it isn't listed, and reviewing it is `already_reviewed`, because its outcome is final.
   - `test_two_agents_recording_at_once_record_once`: with `asyncio.gather`, one succeeds and the other is `already_reviewed`.
   - `test_a_review_moves_the_score_and_mastery_at_its_place_in_time`: ten graded answers on a topic where the third awaits; judging it changes the window in the order the answers were submitted.
-- [ ] **Step 2: Run** them, with `test_an_unknown_subject_is_refused_by_name` extended by the two new handlers. Expected: failures.
-- [ ] **Step 3: Implement.** Read the 20 oldest in full and drop those whose question is missing, from `remaining` too. Then add answers while the sum of their `model_dump_json()` plus separators stays within a budget of 39,500 characters; the rest of the 40,000 holds the reply's other fields. `ReviewAnswers` holds the admission, finds the faults from the history and the overview, then calls `record`, which checks again inside its transaction. Ids are compared in Python, so none too large reaches SQLite. Register both handlers.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/server tests/architecture tests/contracts -q`. Expected: pass.
-- [ ] **Step 5: Commit** `feat(practice): let an agent review written answers`.
+- [x] **Step 2: Run** them, with `test_an_unknown_subject_is_refused_by_name` extended by the two new handlers. Expected: failures.
+- [x] **Step 3: Implement.** Read the 20 oldest in full and drop those whose question is missing, from `remaining` too. Then add answers while the sum of their `model_dump_json()` plus separators stays within a budget of 39,500 characters; the rest of the 40,000 holds the reply's other fields. `ReviewAnswers` holds the admission, finds the faults from the history and the overview, then calls `record`, which checks again inside its transaction. Ids are compared in Python, so none too large reaches SQLite. Register both handlers.
+- [x] **Step 4: Run** `uv run --locked pytest tests/server tests/architecture tests/contracts -q`. Expected: pass.
+- [x] **Step 5: Commit** `feat(practice): let an agent review written answers`.
 
 ### Task 7: The HTTP routes
 

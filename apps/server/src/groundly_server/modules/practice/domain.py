@@ -49,7 +49,8 @@ class ReviewRefused(ValueError):
     def __init__(self, faults: Sequence[tuple[int, ReviewReason]]) -> None:
         self.faults = tuple(faults)
         super().__init__(
-            "reviews refused: " + ", ".join(f"answer {i} ({reason})" for i, reason in self.faults)
+            "reviews refused, none recorded: "
+            + ", ".join(f"answer {i} ({reason})" for i, reason in self.faults)
         )
 
 
@@ -292,3 +293,25 @@ def score(answers: Sequence[Answer], exists: Callable[[int], bool]) -> tuple[int
     states = [answer_state(a, exists(a.question_id)) for a in answers]
     correct = states.count("correct")
     return correct, correct + states.count("wrong"), states.count("awaiting")
+
+
+def review_faults(
+    reviews: Sequence[Review], answers: dict[int, Answer], present: set[int]
+) -> list[tuple[int, ReviewReason]]:
+    """Each faulty id once, with the first reason that applies; a removed question's answer
+    cannot be reviewed."""
+    faults: list[tuple[int, ReviewReason]] = []
+    seen: set[int] = set()
+    for r in reviews:
+        answer = answers.get(r.answer_id)
+        reason: ReviewReason | None = None
+        if answer is None or answer.kind != "open" or answer.question_id not in present:
+            reason = "unknown_answer_id"
+        elif answer.correct is not None:
+            reason = "already_reviewed"
+        elif r.answer_id in seen:
+            reason = "duplicate_answer_id"
+        if reason and all(i != r.answer_id for i, _ in faults):
+            faults.append((r.answer_id, reason))
+        seen.add(r.answer_id)
+    return faults
