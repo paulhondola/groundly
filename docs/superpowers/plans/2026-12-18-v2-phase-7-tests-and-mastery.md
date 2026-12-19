@@ -492,7 +492,7 @@ class AttemptResult(AttemptSummary): drawn: int; answers: list[AnswerResult]; to
 | `graded` of 10 or more | "7 of last 10 correct" |
 | fewer | "3 answered" |
 
-- [ ] **Step 1: Write the failing browser tests** in `test_map_practice.py`. Prepare answers through the HTTP routes.
+- [x] **Step 1: Write the failing browser tests** in `test_map_practice.py`. Prepare answers through the HTTP routes.
   - `test_each_mastery_form_shows_on_the_map_and_in_the_panel`: the five rows. The panel of a topic not started says "Not started"; the map says nothing for it. While the progress loads or after it failed, the panel has no mastery line at all.
   - `test_the_panel_offers_lengths_that_fit`, for 3, 7 and 25 usable questions: values 5; 5 and 10; 5, 10 and 20. 10 is chosen when offered, else 5. A length that takes the whole scope reads "All 7". **Start test** leads to `/s/demo/test?topic=<id>&n=<length>`.
   - `test_changed_questions_are_counted_and_left_out`: "12 questions, 2 from changed sources, left out of tests", and the lengths count only the usable ones. Update the text in `test_the_panel_counts_questions_from_changed_sources`.
@@ -505,10 +505,10 @@ class AttemptResult(AttemptSummary): drawn: int; answers: list[AnswerResult]; to
   - `test_the_open_topic_is_marked_by_more_than_color`: only the open topic's button holds the marker icon.
   - `test_every_topic_button_looks_like_one`: at rest, a big topic's button and a subtopic's both have a visible border.
   - `test_try_again_loads_what_failed`: the tree fails, then the outline; a **Try again** button stands beside the alert, not inside it, and pressing it once the route works shows the map or the files. In a third case every route fails, then works: one press shows the map and leaves no alert.
-- [ ] **Step 2: Run** `uv run --locked pytest tests/browser -q`. Expected: the new tests fail.
-- [ ] **Step 3: Implement**, with the Impeccable skill and the page's existing tokens, in light and dark. Usable is `question_count − changed_question_count` from the tree, so Start test doesn't depend on the progress. The page's failures are shown once per distinct message, so `test_a_stopped_core_leaves_one_alert` still holds with four queries. The panel gets its own media query, separate from the drawer's, and the row never wraps. The window's focus handler reloads all four queries. **Try again** shows only for a map or file list that has no data yet, so the existing alert tests keep their exact text. It reloads all four queries, as the focus handler does.
-- [ ] **Step 4: Build** as the constraints say, then run `uv run --locked pytest tests/browser tests/integration/test_page.py tests/architecture -q`. Expected: pass.
-- [ ] **Step 5: Commit** `feat(web): show mastery, past tests and Start test on the map`.
+- [x] **Step 2: Run** `uv run --locked pytest tests/browser -q`. Expected: the new tests fail.
+- [x] **Step 3: Implement**, with the Impeccable skill and the page's existing tokens, in light and dark. Usable is `question_count − changed_question_count` from the tree, so Start test doesn't depend on the progress. The page's failures are shown once per distinct message, so `test_a_stopped_core_leaves_one_alert` still holds with four queries. The panel gets its own media query, separate from the drawer's, and the row never wraps. The window's focus handler reloads all four queries. **Try again** shows only for a map or file list that has no data yet, so the existing alert tests keep their exact text. It reloads all four queries, as the focus handler does.
+- [x] **Step 4: Build** as the constraints say, then run `uv run --locked pytest tests/browser tests/integration/test_page.py tests/architecture -q`. Expected: pass.
+- [x] **Step 5: Commit** `feat(web): show mastery, past tests and Start test on the map`.
 
 ### Task 10: Taking a test
 

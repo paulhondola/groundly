@@ -3,17 +3,16 @@
   import { tick } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { api } from "#lib/api/client.js";
+  import { message } from "#lib/api/errors.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import TopicMap from "#lib/map/TopicMap.svelte";
   import TopicPanel from "#lib/map/TopicPanel.svelte";
+  import PastTests from "#lib/practice/PastTests.svelte";
+  import { progressQuery, attemptsQuery, treeQuery } from "#lib/practice/queries.js";
   import FilesDrawer from "#lib/subjects/FilesDrawer.svelte";
   import type { PageProps } from "./$types.js";
 
   let { params }: PageProps = $props();
-
-  function detail(error: unknown): string {
-    return String((error as { detail?: unknown }).detail ?? `could not load ${params.subject}`);
-  }
 
   const outline = createQuery(() => ({
     queryKey: ["outline", params.subject],
@@ -21,23 +20,18 @@
       const { data, error } = await api.GET("/api/subjects/{subject}/outline", {
         params: { path: { subject: params.subject } },
       });
-      if (error) throw new Error(detail(error));
+      if (error) throw new Error(message(error, `could not load ${params.subject}`));
       return data;
     },
   }));
+  const tree = createQuery(() => treeQuery(params.subject));
+  const progress = createQuery(() => progressQuery(params.subject));
+  const attempts = createQuery(() => attemptsQuery(params.subject));
 
-  const tree = createQuery(() => ({
-    queryKey: ["tree", params.subject],
-    queryFn: async () => {
-      const { data, error } = await api.GET("/api/subjects/{subject}/tree", {
-        params: { path: { subject: params.subject } },
-      });
-      if (error) throw new Error(detail(error));
-      return data;
-    },
-  }));
-
+  // The drawer sits beside the map from 768px. The panel needs room of its own beside the map,
+  // so with the drawer open it waits for a wider window and is a sheet until then.
   const wide = new MediaQuery("min-width: 768px");
+  const roomy = new MediaQuery("min-width: 70rem");
 
   const topics = $derived(tree.data?.topics ?? []);
   let selectedId = $state<number | null>(null);
@@ -78,9 +72,11 @@
     }
   }
 
+  const panelBeside = $derived(wide.current && (!filesOpen || roomy.current));
+
   async function select(id: number) {
     selectedId = lastId = id;
-    if (!wide.current) return; // the sheet focuses its own heading when it opens
+    if (!panelBeside) return; // the sheet focuses its own heading when it opens
     await tick();
     document.getElementById("topic-panel-title")?.focus();
   }
@@ -93,7 +89,7 @@
 
   async function close() {
     selectedId = null;
-    if (!wide.current) return; // the sheet returns focus once it has released it
+    if (!panelBeside) return; // the sheet returns focus once it has released it
     await tick();
     focusTopic();
   }
@@ -108,7 +104,32 @@
   function refresh() {
     void outline.refetch();
     void tree.refetch();
+    void progress.refetch();
+    void attempts.refetch();
   }
+
+  // Mastery by topic id, for the map and the panel.
+  const mastery = $derived(
+    new Map((progress.data?.topics ?? []).flatMap((t) => [t, ...t.subtopics]).map((t) => [t.id, t])),
+  );
+
+  // Every failure is shown once, however many queries share it. An open drawer shows the
+  // outline's own.
+  const alerts = $derived.by(() => {
+    const shown: { text: string; retry: boolean }[] = [];
+    const seen = new Set<string>(filesOpen && outline.error ? [outline.error.message] : []);
+    const add = (error: Error | null, retry: boolean, prefix = "") => {
+      if (!error || seen.has(error.message)) return;
+      seen.add(error.message);
+      shown.push({ text: prefix + error.message, retry });
+    };
+    add(tree.error, !tree.data);
+    add(outline.error, !outline.data, "Files: ");
+    add(progress.error, false);
+    add(attempts.error, false);
+    return shown;
+  });
+  const usableAnywhere = $derived(topics.some((t) => t.question_count > t.changed_question_count));
 </script>
 
 <svelte:head>
@@ -125,15 +146,22 @@
         <span>Groundly</span>
       </a>
     </nav>
-    <Button
-      id="files-button"
-      variant="outline"
-      size="sm"
-      aria-expanded={filesOpen}
-      onclick={() => setFiles(!filesOpen)}
-    >
-      Files
-    </Button>
+    <div class="flex items-center gap-2">
+      {#if usableAnywhere}
+        <Button href={`/s/${encodeURIComponent(params.subject)}/test?n=10`} size="sm">
+          Test the whole course
+        </Button>
+      {/if}
+      <Button
+        id="files-button"
+        variant="outline"
+        size="sm"
+        aria-expanded={filesOpen}
+        onclick={() => setFiles(!filesOpen)}
+      >
+        Files
+      </Button>
+    </div>
   </header>
 
   <div class="flex flex-col gap-1 [overflow-wrap:anywhere]">
@@ -150,16 +178,20 @@
       wide={wide.current}
       open={filesOpen}
       onclose={() => setFiles(false)}
+      onretry={refresh}
       returnFocus={() => document.getElementById("files-button")?.focus()}
     />
-    <div class="flex min-w-0 flex-1 flex-wrap items-start gap-4 lg:gap-6">
-      <div class="flex min-w-0 flex-[999_1_22rem] flex-col gap-3">
-        {#if outline.isError && !filesOpen && outline.error.message !== tree.error?.message}
-          <p class="text-destructive" role="alert">Files: {outline.error.message}</p>
-        {/if}
-        <!-- An open drawer already shows the same failure. -->
-        {#if tree.isError && !(filesOpen && outline.error?.message === tree.error.message)}
-          <p class="text-destructive" role="alert">{tree.error.message}</p>
+    <div class="flex min-w-0 flex-1 flex-nowrap items-start gap-4 lg:gap-6">
+      <div class="flex min-w-0 flex-1 flex-col gap-3">
+        {#if alerts.length > 0}
+          <div class="flex flex-col items-start gap-2">
+            {#each alerts as alert (alert.text)}
+              <p class="text-destructive" role="alert">{alert.text}</p>
+            {/each}
+            {#if alerts.some((alert) => alert.retry)}
+              <Button variant="outline" size="sm" onclick={refresh}>Try again</Button>
+            {/if}
+          </div>
         {/if}
         {#if tree.isPending}
           <p class="text-muted-foreground">Loading…</p>
@@ -175,13 +207,15 @@
             </p>
           </div>
         {:else if tree.data}
-          <TopicMap {topics} {selectedId} onselect={select} />
+          <TopicMap {topics} {selectedId} progress={mastery} onselect={select} />
         {/if}
+        <PastTests subject={params.subject} attempts={attempts.data?.attempts ?? []} />
       </div>
       <TopicPanel
         subject={params.subject}
         topic={selected}
-        wide={wide.current}
+        progress={selected ? mastery.get(selected.id) : undefined}
+        wide={panelBeside}
         onclose={close}
         returnFocus={focusTopic}
       />

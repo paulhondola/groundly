@@ -1,0 +1,1 @@
+import{M as e,W as t,j as n,vt as r,w as i,y as a,yt as o}from"../chunks/dh-hJbsD.js";function s(s,c){o(c,!0);var l=e(),u=t(l);a(u,()=>c.params.subject,r=>{var a=e(),o=t(a);i(o,()=>c.children),n(r,a)}),n(s,l),r()}export{s as component};
