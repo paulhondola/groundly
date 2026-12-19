@@ -107,6 +107,8 @@ class InvalidTest(ValueError):
 
 
 class BankReplaced(RuntimeError):
+    code = "bank_replaced"
+
     def __init__(self, subject: str) -> None:
         super().__init__(
             f"{subject} was removed and added again since this test was drawn — start a new test"
@@ -114,6 +116,8 @@ class BankReplaced(RuntimeError):
 
 
 class NothingLeft(RuntimeError):
+    code = "nothing_left"
+
     def __init__(self) -> None:
         super().__init__("every question in this test was removed — start a new test")
 

@@ -436,19 +436,19 @@ class AttemptResult(AttemptSummary): drawn: int; answers: list[AnswerResult]; to
 | `BankReplaced`, `NothingLeft`, `ProgressUnreadable` | 409 |
 | `InvalidTest` | 422 |
 
-- [ ] **Step 1: Write the failing tests** in `tests/integration/test_practice_http.py`, on the `core` fixture with a course indexed, mapped and given questions of all three kinds as in `tests/integration/test_questions.py`. Requests that write send `Origin: http://127.0.0.1:8765`.
+- [x] **Step 1: Write the failing tests** in `tests/integration/test_practice_http.py`, on the `core` fixture with a course indexed, mapped and given questions of all three kinds as in `tests/integration/test_questions.py`. Requests that write send `Origin: http://127.0.0.1:8765`.
   - `test_a_test_is_taken_over_http`: draw, check, submit, result, history, progress. `POST /attempts` without `topic_id` is a whole-course attempt.
   - `test_no_reply_gives_a_key_away`: the raw text of the draw, `/tree` and `/progress`, and of the MCP tools `topic` and `outline`, holds neither `"correct"` nor `"reference_answer"` as a field, nor the reference answer's text. The option texts appear only in the draw.
   - `test_each_refusal_has_its_status_and_cause`: the table above, an unknown subject, `n=7`, and a topic, question, attempt and option number of 2^63 (422, never 500). Every `detail` the handlers raise is a sentence that names no tool. A value of the wrong JSON type keeps FastAPI's own 422, which the page never causes.
   - `test_a_subject_added_again_refuses_an_old_test`: draw, remove the subject, index, map and write questions again. Submit and Check are 409 with `code` `bank_replaced`, and `GET /attempts` is empty.
   - `test_a_broken_progress_file_costs_only_the_practice_routes`: with `user_version = 99`, and with random bytes, written before Core first opens the file, because an open engine isn't checked again. `/progress`, `/attempts` and `/test` are 409, name `progress.db` and have no `code`; `/tree` and the MCP tools `outline` and `topic` still answer.
   - `test_the_practice_routes_never_need_rag`, with `FixedWorker.use` patched to raise as in `test_topic_answers_while_rag_is_unreachable`.
-- [ ] **Step 2: Write the failing perimeter tests** in `test_perimeter.py`: `test_the_pages_own_writes_need_its_origin`, parametrized over both POST routes: no `Origin`, a foreign one and `null` are 403, a form body is 415, and no `progress.db` appears. The page's own origin passes under each name `Perimeter` accepts, `groundly.localhost` included. `test_the_clis_writes_need_no_origin`: `POST /api/subjects/demo/title` without one still works.
-- [ ] **Step 3: Run** both files. Expected: 404s.
-- [ ] **Step 4: Implement.** The two routes take a dependency that refuses a request without an `Origin` header with 403; `Perimeter` already refuses a foreign one. Use no Pydantic limits on ids, lengths or counts, so the domain's sentences reach the student. Add `code` in the error handler from an attribute of those two exceptions.
-- [ ] **Step 5: Regenerate** OpenAPI and the TypeScript types.
-- [ ] **Step 6: Run** `uv run --locked pytest tests/integration/test_practice_http.py tests/security/test_perimeter.py tests/architecture -q`. Expected: pass.
-- [ ] **Step 7: Commit** `feat(api): serve tests, results and progress to the page`.
+- [x] **Step 2: Write the failing perimeter tests** in `test_perimeter.py`: `test_the_pages_own_writes_need_its_origin`, parametrized over both POST routes: no `Origin`, a foreign one and `null` are 403, a form body is 415, and no `progress.db` appears. The page's own origin passes under each name `Perimeter` accepts, `groundly.localhost` included. `test_the_clis_writes_need_no_origin`: `POST /api/subjects/demo/title` without one still works.
+- [x] **Step 3: Run** both files. Expected: 404s.
+- [x] **Step 4: Implement.** The two routes take a dependency that refuses a request without an `Origin` header with 403; `Perimeter` already refuses a foreign one. Use no Pydantic limits on ids, lengths or counts, so the domain's sentences reach the student. Add `code` in the error handler from an attribute of those two exceptions.
+- [x] **Step 5: Regenerate** OpenAPI and the TypeScript types.
+- [x] **Step 6: Run** `uv run --locked pytest tests/integration/test_practice_http.py tests/security/test_perimeter.py tests/architecture -q`. Expected: pass.
+- [x] **Step 7: Commit** `feat(api): serve tests, results and progress to the page`.
 
 ### Task 8: The MCP tools
 

@@ -4,13 +4,20 @@ from dataclasses import asdict
 from typing import Annotated
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from groundly_contracts.api import (
+    AttemptBody,
+    AttemptCreated,
+    AttemptList,
+    AttemptResult,
     CacheClearBody,
     CacheClearResult,
     CacheListing,
     CacheStats,
+    CheckBody,
+    CheckResult,
+    DrawnTest,
     Empty,
     IndexBody,
     JobDetail,
@@ -24,6 +31,7 @@ from groundly_contracts.api import (
     SubjectInfo,
     SubjectList,
     SubjectOutline,
+    SubjectProgress,
     SubjectTree,
     TitleBody,
     Uninstalled,
@@ -45,6 +53,22 @@ from groundly_server.modules.jobs import (
     NotRetryable,
     RetryJob,
     RetryRefused,
+)
+from groundly_server.modules.practice import (
+    BankReplaced,
+    CheckAnswer,
+    DrawTest,
+    GetAttempt,
+    GetProgress,
+    Given,
+    InvalidTest,
+    ListAttempts,
+    NothingLeft,
+    ProgressUnreadable,
+    QuestionGone,
+    SubmitAttempt,
+    UnknownAttempt,
+    UnknownScope,
 )
 from groundly_server.modules.retrieval import (
     GetPage,
@@ -111,6 +135,55 @@ async def outline(subject: str, mediator: FromDishka[Mediator]) -> SubjectOutlin
 async def tree(subject: str, mediator: FromDishka[Mediator]) -> SubjectTree:
     """The topic map with the passages behind each topic; never starts the RAG service."""
     return await mediator.send(GetTree(subject))
+
+
+async def _needs_origin(request: Request) -> None:
+    """Routes only the page uses refuse a request with no Origin; the CLI sends none. Perimeter
+    already refused a foreign one."""
+    if "origin" not in request.headers:
+        raise HTTPException(403, "this route is for the page")
+
+
+@router.get("/subjects/{subject}/progress")
+async def progress(subject: str, mediator: FromDishka[Mediator]) -> SubjectProgress:
+    return await mediator.send(GetProgress(subject))
+
+
+@router.get("/subjects/{subject}/test")
+async def draw_test(
+    subject: str, mediator: FromDishka[Mediator], topic: int | None = None, n: int = 10
+) -> DrawnTest:
+    return await mediator.send(DrawTest(subject, topic, n))
+
+
+@router.post(
+    "/subjects/{subject}/questions/{question_id}/check", dependencies=[Depends(_needs_origin)]
+)
+async def check_answer(
+    subject: str, question_id: int, body: CheckBody, mediator: FromDishka[Mediator]
+) -> CheckResult:
+    return await mediator.send(CheckAnswer(subject, question_id, body.bank, tuple(body.selected)))
+
+
+@router.post("/subjects/{subject}/attempts", dependencies=[Depends(_needs_origin)])
+async def submit_attempt(
+    subject: str, body: AttemptBody, mediator: FromDishka[Mediator]
+) -> AttemptCreated:
+    given = tuple(
+        Given(a.question_id, None if a.selected is None else tuple(a.selected), a.text)
+        for a in body.answers
+    )
+    return await mediator.send(SubmitAttempt(subject, body.token, body.bank, body.topic_id, given))
+
+
+@router.get("/subjects/{subject}/attempts")
+async def attempts(subject: str, mediator: FromDishka[Mediator]) -> AttemptList:
+    return await mediator.send(ListAttempts(subject))
+
+
+@router.get("/subjects/{subject}/attempts/{attempt_id}")
+async def attempt(subject: str, attempt_id: int, mediator: FromDishka[Mediator]) -> AttemptResult:
+    return await mediator.send(GetAttempt(subject, attempt_id))
 
 
 def _job_info(job: Job, linked: str | None = None) -> JobInfo:
@@ -257,13 +330,23 @@ _STATUS: dict[type[Exception], int] = {
     RagFailed: 502,
     StoreTooNew: 409,
     WorkerBusy: 409,
+    UnknownScope: 404,
+    QuestionGone: 404,
+    UnknownAttempt: 404,
+    BankReplaced: 409,
+    NothingLeft: 409,
+    ProgressUnreadable: 409,
+    InvalidTest: 422,
 }
 
 
 def add_error_handlers(app: FastAPI) -> None:
     async def handler(_request: Request, exc: Exception) -> JSONResponse:
         status = next(code for t, code in _STATUS.items() if isinstance(exc, t))
-        return JSONResponse({"detail": str(exc)}, status_code=status)
+        body = {"detail": str(exc)}
+        if isinstance(exc, BankReplaced | NothingLeft):
+            body["code"] = exc.code
+        return JSONResponse(body, status_code=status)
 
     for exc_type in _STATUS:
         app.add_exception_handler(exc_type, handler)
