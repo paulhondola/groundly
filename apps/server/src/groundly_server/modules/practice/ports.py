@@ -1,6 +1,8 @@
 from collections.abc import Sequence
+from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 
+from groundly_server.modules.grounding import BankOverview, BankQuestion
 from groundly_server.modules.practice.domain import Attempt, NewAnswer, Review
 
 
@@ -19,3 +21,19 @@ class AttemptStore(Protocol):
     ) -> int: ...  # the id of the attempt that has this token, new or not
 
     async def record(self, subject: str, reviews: Sequence[Review]) -> None: ...  # all or none
+
+
+class QuestionBank(Protocol):
+    async def overview(self, subject: str) -> BankOverview: ...
+
+    async def questions(
+        self, subject: str, ids: Sequence[int]
+    ) -> tuple[str | None, dict[int, BankQuestion]]: ...  # marker, and those that exist
+
+
+class Subjects(Protocol):
+    def exists(self, subject: str) -> bool: ...
+
+
+class Admissions(Protocol):
+    def admission(self, subject: str) -> AbstractAsyncContextManager[object]: ...

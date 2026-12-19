@@ -1,19 +1,35 @@
+from groundly_server.modules.practice.application import CheckAnswer, DrawTest, SubmitAttempt
 from groundly_server.modules.practice.domain import (
     Answer,
     Attempt,
+    BankReplaced,
+    Given,
+    InvalidTest,
     NewAnswer,
+    NothingLeft,
     ProgressUnreadable,
+    QuestionGone,
     Review,
     ReviewReason,
     ReviewRefused,
+    UnknownScope,
 )
 
 __all__ = [
     "Answer",
     "Attempt",
+    "BankReplaced",
+    "CheckAnswer",
+    "DrawTest",
+    "Given",
+    "InvalidTest",
     "NewAnswer",
+    "NothingLeft",
     "ProgressUnreadable",
+    "QuestionGone",
     "Review",
     "ReviewReason",
     "ReviewRefused",
+    "SubmitAttempt",
+    "UnknownScope",
 ]

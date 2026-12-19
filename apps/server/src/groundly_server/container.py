@@ -8,6 +8,7 @@ from mediary.ext.dishka import MediaryProvider
 
 from groundly_server.infra.mediation import build_mediator
 from groundly_server.infra.memory import SystemProcessMemory
+from groundly_server.infra.progress_db import ProgressDatabase
 from groundly_server.infra.rag import HttpRag, ManagedWorker
 from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.grounding import (
@@ -18,8 +19,13 @@ from groundly_server.modules.grounding import (
     SubmitQuestions,
     SubmitTree,
 )
-from groundly_server.modules.grounding.adapters import SqlMapStore, SqlQuestionStore
+from groundly_server.modules.grounding.adapters import (
+    SqlBankStore,
+    SqlMapStore,
+    SqlQuestionStore,
+)
 from groundly_server.modules.grounding.application import (
+    BankReader,
     GetTopicHandler,
     GetTopicsHandler,
     GetTreeHandler,
@@ -30,6 +36,7 @@ from groundly_server.modules.grounding.application import (
 )
 from groundly_server.modules.grounding.ports import (
     Admissions,
+    BankStore,
     CourseFiles,
     HeldFiles,
     MapStore,
@@ -61,6 +68,14 @@ from groundly_server.modules.jobs.application import (
     RetryJobHandler,
 )
 from groundly_server.modules.jobs.ports import IndexExecutor, JobStore, SubjectGate
+from groundly_server.modules.practice import CheckAnswer, DrawTest, SubmitAttempt
+from groundly_server.modules.practice import ports as practice
+from groundly_server.modules.practice.adapters import SqlAttemptStore
+from groundly_server.modules.practice.application import (
+    CheckAnswerHandler,
+    DrawTestHandler,
+    SubmitAttemptHandler,
+)
 from groundly_server.modules.retrieval import GetHeadings, GetPage, Search
 from groundly_server.modules.retrieval.application import (
     GetHeadingsHandler,
@@ -183,11 +198,32 @@ class CoreProvider(Provider):
     def question_store(self, database: SubjectDatabase) -> QuestionStore:
         return SqlQuestionStore(database)
 
+    @provide
+    def bank_store(self, database: SubjectDatabase) -> BankStore:
+        return SqlBankStore(database)
+
+    question_bank = provide(BankReader, provides=practice.QuestionBank)
+
+    @provide
+    def progress_database(self) -> ProgressDatabase:
+        return ProgressDatabase(self._settings.home)
+
+    @provide
+    def attempt_store(self, database: ProgressDatabase) -> practice.AttemptStore:
+        return SqlAttemptStore(database)
+
     material_files = provide(LocalMaterialFiles, provides=MaterialFiles)
 
     subject_catalog = provide(
         SubjectCatalog,
-        provides=AnyOf[MaterialCatalog, SourceCatalog, SubjectGate, CacheSubjects, CourseFiles],
+        provides=AnyOf[
+            MaterialCatalog,
+            SourceCatalog,
+            SubjectGate,
+            CacheSubjects,
+            CourseFiles,
+            practice.Subjects,
+        ],
     )
 
     # APP scope: its dependencies are file and HTTP adapters holding no live connection.
@@ -199,7 +235,11 @@ class CoreProvider(Provider):
     def job_store(self) -> JobStore:
         return SqlJobStore(self._settings.home / "jobs.db")
 
-    @provide(provides=AnyOf[JobRunner, ActiveJobs, JobActivity, SubjectJobs, Admissions])
+    @provide(
+        provides=AnyOf[
+            JobRunner, ActiveJobs, JobActivity, SubjectJobs, Admissions, practice.Admissions
+        ]
+    )
     def job_runner(self, store: JobStore, executor: IndexExecutor) -> JobRunner:
         return JobRunner(store, executor)
 
@@ -248,6 +288,9 @@ def _register(m: Mediator) -> None:
     m.register(GetTopic, GetTopicHandler)
     m.register(SubmitQuestions, SubmitQuestionsHandler)
     m.register(RemoveQuestions, RemoveQuestionsHandler)
+    m.register(DrawTest, DrawTestHandler)
+    m.register(CheckAnswer, CheckAnswerHandler)
+    m.register(SubmitAttempt, SubmitAttemptHandler)
     m.register(GetStatus, GetStatusHandler)
     m.register(ListModels, ListModelsHandler)
     m.register(InstallModels, InstallModelsHandler)

@@ -7,6 +7,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StrictBool,
+    StrictInt,
     StringConstraints,
     model_validator,
 )
@@ -348,6 +349,61 @@ class TopicSource(_Strict):
     text: str
     state: EvidenceState
     available: bool
+
+
+QuestionKind = Literal["single", "multiple", "open"]
+
+
+class DrawnOption(_Strict):
+    position: int
+    text: str
+
+
+class DrawnQuestion(_Strict):
+    """A question as a test shows it: no key and no reference answer."""
+
+    id: int
+    topic_id: int
+    kind: QuestionKind
+    stem: str
+    code: str | None
+    options: list[DrawnOption]
+
+
+class DrawnTest(_Strict):
+    """`bank` is the marker to send back with a check or a submit; null while the subject has no
+    question bank."""
+
+    bank: str | None
+    questions: list[DrawnQuestion]
+
+
+class CheckBody(_Strict):
+    bank: str
+    selected: list[StrictInt]
+
+
+class CheckResult(_Strict):
+    correct: bool
+    key: list[int]
+    sources: list[TopicSource]
+
+
+class AnswerInput(_Strict):
+    question_id: StrictInt
+    selected: list[StrictInt] | None = None
+    text: str | None = None
+
+
+class AttemptBody(_Strict):
+    token: str
+    bank: str
+    topic_id: StrictInt | None = None
+    answers: list[AnswerInput]
+
+
+class AttemptCreated(_Strict):
+    id: int
 
 
 class TopicNode(_Strict):

@@ -105,6 +105,23 @@ class InvalidTest(ValueError):
     pass
 
 
+class BankReplaced(RuntimeError):
+    def __init__(self, subject: str) -> None:
+        super().__init__(
+            f"{subject} was removed and added again since this test was drawn — start a new test"
+        )
+
+
+class NothingLeft(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__("every question in this test was removed — start a new test")
+
+
+class QuestionGone(LookupError):
+    def __init__(self) -> None:
+        super().__init__("this question was removed")
+
+
 def _leaves(topic: Topic) -> list[Topic]:
     return [leaf for sub in topic.subtopics for leaf in _leaves(sub)] or [topic]
 

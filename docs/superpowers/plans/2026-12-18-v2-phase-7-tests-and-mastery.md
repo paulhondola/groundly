@@ -327,7 +327,7 @@ class AttemptCreated: id: int
 - Produces messages, exported by `practice`'s package: `DrawTest(subject, topic_id: int | None, n: int) -> DrawnTest`, `CheckAnswer(subject, question_id, bank, selected: tuple[int, ...]) -> CheckResult`, `SubmitAttempt(subject, token, bank, topic_id, answers: tuple[Given, ...]) -> AttemptCreated`. Errors in the domain: `BankReplaced(subject)`, `NothingLeft()`, `QuestionGone()`.
 - Produces in `tests/server/practice_bank.py`: a `Bank` over a temporary home with subject `os`, the real `SubjectDatabase`, `ProgressDatabase`, `BankReader` and stores, and real handlers. Its map has one big topic with two subtopics; each subtopic has five questions, in order `single`, `single`, `multiple`, `single`, `open`. It offers the ids by topic, each question's key, submitting answers, removing questions through `RemoveQuestionsHandler`, and changing a file.
 
-- [ ] **Step 1: Write the failing tests** in `tests/server/test_practice_tests.py`. Port the v1 tests listed above for this task, then add:
+- [x] **Step 1: Write the failing tests** in `tests/server/test_practice_tests.py`. Port the v1 tests listed above for this task, then add:
   - `test_a_draw_carries_the_banks_marker`; `test_a_scope_without_usable_questions_is_an_empty_test`, also for an indexed subject without a map, which has a marker, and for one without a `subject.db`, where `bank` is null; `test_drawing_creates_no_progress_file`.
   - `test_a_question_with_one_current_passage_is_drawn`, also when that passage's source is unplugged, and `test_a_question_changed_after_the_draw_is_graded`.
   - `test_a_removed_question_is_left_out`: submit five answers after removing one question. Four are stored, `drawn` is 5. With all five removed: `NothingLeft`, "every question in this test was removed — start a new test", and no file.
@@ -339,15 +339,15 @@ class AttemptCreated: id: int
   - `test_a_topic_id_too_large_for_sqlite_is_malformed`: `InvalidTest` from the draw and from a submit, which stores nothing.
   - `test_an_unknown_subject_is_refused_by_name`: `SubjectNotFound` from all three handlers, also for a subject that was removed. Tasks 5 and 6 extend its parameters with their handlers.
   - `test_checking_a_removed_question_is_named` (`QuestionGone`) and `test_an_open_question_has_no_check` (`InvalidTest`).
-- [ ] **Step 2: Run** them. Expected: failures.
-- [ ] **Step 3: Implement.**
+- [x] **Step 2: Run** them. Expected: failures.
+- [x] **Step 3: Implement.**
   - Every handler of this module, here and in Tasks 5 and 6, first parses the subject's name and raises `SubjectNotFound` when the subject doesn't exist, as `known_subject` does in `grounding`. `SubmitAttempt` and `ReviewAnswers` check that inside the admission.
   - `DrawTest` checks the topic id with `check_id`, reads the overview and the history, draws, then reads the drawn questions. If the second read has another marker it raises `BankReplaced`. A question missing from it is left out.
   - `CheckAnswer` checks the id's range, the marker, the question, then grades with `grade`. It writes nothing.
   - `SubmitAttempt` does everything inside the subject's admission, in the spec's order: subject exists, known token, marker, `check_call`, the questions that still exist, `NothingLeft`, `grade` for each, `add` with `drawn=len(answers)`.
   - The handlers turn the bank's values into domain types. Wire `BankReader`, `SqlBankStore`, `ProgressDatabase`, `SqlAttemptStore`, the ports and the three handlers in `container.py`; `SubjectCatalog` provides `Subjects` and `JobRunner` provides `Admissions`.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/server tests/architecture tests/contracts -q`. Expected: pass.
-- [ ] **Step 5: Commit** `feat(practice): draw, check and submit a test`.
+- [x] **Step 4: Run** `uv run --locked pytest tests/server tests/architecture tests/contracts -q`. Expected: pass.
+- [x] **Step 5: Commit** `feat(practice): draw, check and submit a test`.
 
 ### Task 5: Results, past tests and progress
 
