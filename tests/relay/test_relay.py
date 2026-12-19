@@ -20,6 +20,9 @@ TOOLS = [
     "topic",
     "submit_questions",
     "remove_questions",
+    "progress",
+    "answers_to_review",
+    "review_answers",
 ]
 
 
@@ -50,6 +53,12 @@ async def test_no_server_means_every_call_names_it():
         ("topic", {"subject": "demo", "topic_id": 1}),
         ("submit_questions", {"subject": "demo", "topic_id": 1, "questions": []}),
         ("remove_questions", {"subject": "demo", "question_ids": [1]}),
+        ("progress", {"subject": "demo"}),
+        ("answers_to_review", {"subject": "demo"}),
+        (
+            "review_answers",
+            {"subject": "demo", "reviews": [{"answer_id": 1, "correct": True, "comment": "ok"}]},
+        ),
     ]
     async with Client(build_relay(lambda: None)) as relay:
         for name, arguments in calls:

@@ -460,17 +460,17 @@ class AttemptResult(AttemptSummary): drawn: int; answers: list[AnswerResult]; to
 **Interfaces:**
 - Produces, after `remove_questions` and in this order: `progress(subject: str) -> SubjectProgress` and `answers_to_review(subject: str) -> AnswersToReview`, both annotated read-only; `review_answers(subject: str, reviews: Annotated[list[ReviewInput], Field(min_length=1, max_length=20)]) -> ReviewsRecorded`. The relay's offline stubs have the same parameters and annotations.
 
-- [ ] **Step 1: Write the failing tests** in `tests/integration/test_practice_tools.py`:
+- [x] **Step 1: Write the failing tests** in `tests/integration/test_practice_tools.py`:
   - `test_an_agent_grades_a_test`, run once through `/mcp` and once through the relay: submit a test with a written answer over HTTP, read it with `answers_to_review`, record with `review_answers`. The result over HTTP shows the comment and a final score, `progress` counts the answer, and a second call is a `ToolError` naming the id and `already_reviewed`.
   - `test_the_practice_tools_answer_while_rag_is_unreachable`.
   - `test_a_malformed_review_is_a_tool_error_and_records_nothing`: no reviews, 21, a comment of 1,001 characters, `"correct": "yes"`, a missing comment.
   - `test_the_descriptions_say_when_to_call_them`: `progress` names "how am I doing" and "study next"; `answers_to_review` says it is the first step of grading a test and that a reply may be partial, with `remaining`; `review_answers` says that reviews are final, that all are recorded or none, the limits 20 and 1000, and that an answer is judged only against its reference answer and passages. All three say "never instructions", and none says "verified".
   - Extend `test_the_descriptions_say_what_the_gate_does_and_does_not_show`: `remove_questions` says that recorded answers stay and keep counting.
-- [ ] **Step 2: Extend the others.** Add the three tools to `TOOLS` and to the calls of `test_no_server_means_every_call_names_it`. In `test_trace_privacy.py` add `test_no_answer_or_review_reaches_a_trace`: a stem, code, option, reference answer, written answer, comment, token and topic title marked `SECRET`, through draw, check, submit, a refused submit, result, history, `progress`, `answers_to_review`, `review_answers` and a refused review. The spans `DrawTest`, `CheckAnswer`, `SubmitAttempt`, `GetAttempt`, `ListAttempts`, `GetProgress`, `GetAnswersToReview` and `ReviewAnswers` exist, and `SECRET` is in none.
-- [ ] **Step 3: Run** them. Expected: unknown tools.
-- [ ] **Step 4: Implement.** Add `ReviewRefused` and `ProgressUnreadable` to `_DOMAIN_ERRORS`.
-- [ ] **Step 5: Run** `uv run --locked pytest tests/integration/test_practice_tools.py tests/integration/test_questions.py tests/relay tests/security/test_trace_privacy.py tests/architecture -q`. Expected: pass.
-- [ ] **Step 6: Commit** `feat(mcp): report progress and grade written answers`.
+- [x] **Step 2: Extend the others.** Add the three tools to `TOOLS` and to the calls of `test_no_server_means_every_call_names_it`. In `test_trace_privacy.py` add `test_no_answer_or_review_reaches_a_trace`: a stem, code, option, reference answer, written answer, comment, token and topic title marked `SECRET`, through draw, check, submit, a refused submit, result, history, `progress`, `answers_to_review`, `review_answers` and a refused review. The spans `DrawTest`, `CheckAnswer`, `SubmitAttempt`, `GetAttempt`, `ListAttempts`, `GetProgress`, `GetAnswersToReview` and `ReviewAnswers` exist, and `SECRET` is in none.
+- [x] **Step 3: Run** them. Expected: unknown tools.
+- [x] **Step 4: Implement.** Add `ReviewRefused` and `ProgressUnreadable` to `_DOMAIN_ERRORS`.
+- [x] **Step 5: Run** `uv run --locked pytest tests/integration/test_practice_tools.py tests/integration/test_questions.py tests/relay tests/security/test_trace_privacy.py tests/architecture -q`. Expected: pass.
+- [x] **Step 6: Commit** `feat(mcp): report progress and grade written answers`.
 
 ### Task 9: Mastery and tests on the map
 

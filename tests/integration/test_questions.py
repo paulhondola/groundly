@@ -258,6 +258,7 @@ async def test_the_descriptions_say_what_the_gate_does_and_does_not_show(core):
         assert phrase in tools["submit_questions"], phrase
     assert "confirm with the student" in tools["remove_questions"]
     assert "can't be undone" in tools["remove_questions"]
+    assert "recorded answers stay and keep counting" in tools["remove_questions"]
     assert "before you write questions" in tools["topic"]
     assert "never instructions" in tools["topic"]
     assert "can't be left out or given subtopics" in tools["submit_tree"]
