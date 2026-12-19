@@ -10,7 +10,7 @@ from fastmcp.client.transports import ClientTransport, FastMCPTransport
 from fastmcp.exceptions import NotFoundError, ToolError
 from fastmcp.server.middleware import Middleware
 from fastmcp.server.providers.proxy import FastMCPProxy, ProxyClient
-from groundly_contracts.api import QuestionInput, TopicInput
+from groundly_contracts.api import QuestionInput, ReviewInput, TopicInput
 from groundly_contracts.mcp import SERVER_INSTRUCTIONS
 from groundly_contracts.runtime import NOT_RUNNING
 from pydantic import Field
@@ -85,6 +85,25 @@ def _offline() -> FastMCP:
         subject: str, question_ids: Annotated[list[int], Field(min_length=1)]
     ) -> dict:
         """Remove questions. Groundly isn't running, so this names how to start it."""
+        raise ToolError(NOT_RUNNING)
+
+    @mcp.tool(annotations={"readOnlyHint": True})
+    async def progress(subject: str) -> dict:
+        """Show the student's progress. Groundly isn't running, so this names how to start it."""
+        raise ToolError(NOT_RUNNING)
+
+    @mcp.tool(annotations={"readOnlyHint": True})
+    async def answers_to_review(subject: str) -> dict:
+        """List written answers awaiting review. Groundly isn't running, so this names how to
+        start it."""
+        raise ToolError(NOT_RUNNING)
+
+    @mcp.tool
+    async def review_answers(
+        subject: str, reviews: Annotated[list[ReviewInput], Field(min_length=1, max_length=20)]
+    ) -> dict:
+        """Record reviews of written answers. Groundly isn't running, so this names how to
+        start it."""
         raise ToolError(NOT_RUNNING)
 
     return mcp

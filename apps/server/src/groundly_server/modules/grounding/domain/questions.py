@@ -7,7 +7,12 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from groundly_server.modules.grounding.domain.evidence import Files, Passage, evidence_state
+from groundly_server.modules.grounding.domain.evidence import (
+    Evidence,
+    Files,
+    Passage,
+    evidence_state,
+)
 
 MAX_QUESTIONS, MAX_BANK, MAX_HANDLES = 50, 200, 5
 MAX_STEM, MAX_CODE, MAX_OPTION, MAX_ANSWER = 500, 2_000, 300, 1_000
@@ -65,6 +70,21 @@ class Question:
 class Option:
     text: str
     correct: bool
+
+
+@dataclass(frozen=True)
+class StoredQuestion:
+    """A stored question in full. An option's position is its index; `sources` keep citation
+    order."""
+
+    id: int
+    topic_id: int
+    kind: str
+    stem: str
+    code: str | None
+    options: tuple[Option, ...]
+    reference_answer: str | None
+    sources: tuple[Evidence, ...]
 
 
 @dataclass(frozen=True)

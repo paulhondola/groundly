@@ -1,0 +1,477 @@
+"""Practice's use cases: the student's answers, scored and summed on every read."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import cast
+
+from groundly_contracts.api import (
+    AnswerResult,
+    AnswersToReview,
+    AttemptCreated,
+    AttemptList,
+    AttemptResult,
+    AttemptSummary,
+    AwaitingAnswer,
+    CheckResult,
+    DrawnOption,
+    DrawnQuestion,
+    DrawnTest,
+    QuestionKind,
+    ResultOption,
+    ReviewsRecorded,
+    Score,
+    SubjectProgress,
+    TopicProgress,
+)
+from mediary.cqrs import Command, Query, command, query
+
+from groundly_server.modules.grounding import BankQuestion, BankTopic
+from groundly_server.modules.practice.domain import (
+    Answer,
+    Attempt,
+    BankReplaced,
+    Given,
+    InvalidTest,
+    Item,
+    Key,
+    Mastery,
+    NothingLeft,
+    QuestionGone,
+    Review,
+    ReviewRefused,
+    Topic,
+    UnknownAttempt,
+    answer_state,
+    check_call,
+    check_id,
+    draw,
+    grade,
+    mastery,
+    review_faults,
+    score,
+)
+from groundly_server.modules.practice.ports import (
+    Admissions,
+    AttemptStore,
+    QuestionBank,
+    Subjects,
+)
+from groundly_server.modules.subjects import SubjectName, SubjectNotFound
+
+
+def _require_subject(subjects: Subjects, subject: str) -> None:
+    if not subjects.exists(subject):
+        raise SubjectNotFound(subject)
+
+
+def _topic(topic: BankTopic) -> Topic:
+    return Topic(
+        topic.id,
+        topic.title,
+        tuple(Item(q.id, not q.source_changed) for q in topic.questions),
+        tuple(_topic(t) for t in topic.subtopics),
+    )
+
+
+def _key(q: BankQuestion) -> Key:
+    return Key(
+        q.id,
+        q.topic_id,
+        q.kind,
+        len(q.options),
+        frozenset(i for i, o in enumerate(q.options) if o.correct),
+    )
+
+
+@query
+@dataclass(frozen=True)
+class DrawTest(Query[DrawnTest]):
+    subject: str
+    topic_id: int | None
+    n: int
+
+
+class DrawTestHandler:
+    def __init__(
+        self, subjects: Subjects, bank: QuestionBank, attempts: AttemptStore, admissions: Admissions
+    ) -> None:
+        self._subjects = subjects
+        self._bank = bank
+        self._admissions = admissions
+        self._attempts = attempts
+
+    async def handle(self, q: DrawTest) -> DrawnTest:
+        subject = SubjectName.parse(q.subject)
+        async with self._admissions.admission(subject):
+            _require_subject(self._subjects, subject)
+            if q.topic_id is not None:
+                check_id("the topic id", q.topic_id)
+            overview = await self._bank.overview(subject)
+            history = [a for attempt in await self._attempts.read(subject) for a in attempt.answers]
+            ids = draw(tuple(_topic(t) for t in overview.topics), history, q.topic_id, q.n)
+            if not ids:
+                return DrawnTest(bank=overview.marker, questions=[])
+            marker, found = await self._bank.questions(subject, ids)
+            if marker != overview.marker:
+                raise BankReplaced(subject)
+            return DrawnTest(
+                bank=marker,
+                questions=[
+                    DrawnQuestion(
+                        id=f.id,
+                        topic_id=f.topic_id,
+                        kind=cast(QuestionKind, f.kind),
+                        stem=f.stem,
+                        code=f.code,
+                        options=[
+                            DrawnOption(position=p, text=o.text) for p, o in enumerate(f.options)
+                        ],
+                    )
+                    for i in ids
+                    if (f := found.get(i)) is not None
+                ],
+            )
+
+
+@query
+@dataclass(frozen=True)
+class CheckAnswer(Query[CheckResult]):
+    subject: str
+    question_id: int
+    bank: str
+    selected: tuple[int, ...]
+
+
+class CheckAnswerHandler:
+    def __init__(self, subjects: Subjects, bank: QuestionBank, admissions: Admissions) -> None:
+        self._subjects = subjects
+        self._bank = bank
+        self._admissions = admissions
+
+    async def handle(self, q: CheckAnswer) -> CheckResult:
+        subject = SubjectName.parse(q.subject)
+        async with self._admissions.admission(subject):
+            _require_subject(self._subjects, subject)
+            check_id("the question id", q.question_id)
+            marker, found = await self._bank.questions(subject, [q.question_id])
+            if marker != q.bank:
+                raise BankReplaced(subject)
+            question = found.get(q.question_id)
+            if question is None:
+                raise QuestionGone()
+            if question.kind == "open":
+                raise InvalidTest(f"question {question.id} is open and has no check")
+            key = _key(question)
+            graded = grade(key, Given(question.id, q.selected, None))
+            return CheckResult(
+                correct=bool(graded.correct),
+                key=sorted(key.correct),
+                sources=list(question.sources),
+            )
+
+
+@command
+@dataclass(frozen=True)
+class SubmitAttempt(Command[AttemptCreated]):
+    subject: str
+    token: str
+    bank: str
+    topic_id: int | None
+    answers: tuple[Given, ...]
+
+
+class SubmitAttemptHandler:
+    def __init__(
+        self,
+        subjects: Subjects,
+        bank: QuestionBank,
+        attempts: AttemptStore,
+        admissions: Admissions,
+    ) -> None:
+        self._subjects = subjects
+        self._bank = bank
+        self._attempts = attempts
+        self._admissions = admissions
+
+    async def handle(self, cmd: SubmitAttempt) -> AttemptCreated:
+        subject = SubjectName.parse(cmd.subject)
+        async with self._admissions.admission(subject):
+            if not self._subjects.exists(subject):
+                raise SubjectNotFound(subject)
+            if (known := await self._attempts.find(subject, cmd.token)) is not None:
+                return AttemptCreated(id=known)
+            marker, _ = await self._bank.questions(subject, [])
+            if marker != cmd.bank:
+                raise BankReplaced(subject)
+            check_call(cmd.token, cmd.topic_id, cmd.answers)
+            _, found = await self._bank.questions(subject, [g.question_id for g in cmd.answers])
+            graded = [
+                grade(_key(found[g.question_id]), g) for g in cmd.answers if g.question_id in found
+            ]
+            if not graded:
+                raise NothingLeft()
+            created = await self._attempts.add(
+                subject, cmd.token, cmd.topic_id, len(cmd.answers), graded
+            )
+        return AttemptCreated(id=created)
+
+
+def _question_ids(topics: Sequence[Topic]) -> set[int]:
+    return {i for t in topics for i in (*(q.id for q in t.questions), *_question_ids(t.subtopics))}
+
+
+def _counts(topic: Topic) -> tuple[int, int]:
+    """(questions, questions left out of tests) of a topic and everything under it."""
+    subs = [_counts(t) for t in topic.subtopics]
+    return (
+        len(topic.questions) + sum(n for n, _ in subs),
+        sum(not q.usable for q in topic.questions) + sum(c for _, c in subs),
+    )
+
+
+def _progress(topic: Topic, known: dict[int, Mastery]) -> TopicProgress:
+    m = known[topic.id]
+    questions, changed = _counts(topic)
+    return TopicProgress(
+        id=topic.id,
+        title=topic.title,
+        question_count=questions,
+        changed_question_count=changed,
+        graded=m.graded,
+        recent=m.recent,
+        recent_correct=m.recent_correct,
+        state=m.state,
+        subtopics_mastered=m.subtopics_mastered,
+        subtopics=[_progress(t, known) for t in topic.subtopics],
+    )
+
+
+def _flat(topics: Sequence[Topic]) -> list[Topic]:
+    return [x for t in topics for x in (t, *_flat(t.subtopics))]
+
+
+def _summary(attempt: Attempt, topics: Sequence[Topic], present: set[int]) -> AttemptSummary:
+    scope = next((t for t in _flat(topics) if t.id == attempt.scope_topic_id), None)
+    correct, graded, awaiting = score(attempt.answers, present.__contains__)
+    return AttemptSummary(
+        id=attempt.id,
+        submitted_at=attempt.submitted_at,
+        scope_topic_id=attempt.scope_topic_id,
+        scope_title=None if scope is None else scope.title,
+        score=Score(correct=correct, graded=graded, awaiting=awaiting),
+    )
+
+
+@query
+@dataclass(frozen=True)
+class GetProgress(Query[SubjectProgress]):
+    subject: str
+
+
+class GetProgressHandler:
+    def __init__(
+        self, subjects: Subjects, bank: QuestionBank, attempts: AttemptStore, admissions: Admissions
+    ) -> None:
+        self._subjects = subjects
+        self._bank = bank
+        self._admissions = admissions
+        self._attempts = attempts
+
+    async def handle(self, q: GetProgress) -> SubjectProgress:
+        subject = SubjectName.parse(q.subject)
+        async with self._admissions.admission(subject):
+            _require_subject(self._subjects, subject)
+            topics = tuple(_topic(t) for t in (await self._bank.overview(subject)).topics)
+            present = _question_ids(topics)
+            history = [a for attempt in await self._attempts.read(subject) for a in attempt.answers]
+            known = mastery(topics, history)
+            return SubjectProgress(
+                subject=subject,
+                awaiting_review=sum(
+                    answer_state(a, a.question_id in present) == "awaiting" for a in history
+                ),
+                topics=[_progress(t, known) for t in topics],
+            )
+
+
+@query
+@dataclass(frozen=True)
+class ListAttempts(Query[AttemptList]):
+    subject: str
+
+
+class ListAttemptsHandler:
+    def __init__(
+        self, subjects: Subjects, bank: QuestionBank, attempts: AttemptStore, admissions: Admissions
+    ) -> None:
+        self._subjects = subjects
+        self._bank = bank
+        self._admissions = admissions
+        self._attempts = attempts
+
+    async def handle(self, q: ListAttempts) -> AttemptList:
+        subject = SubjectName.parse(q.subject)
+        async with self._admissions.admission(subject):
+            _require_subject(self._subjects, subject)
+            topics = tuple(_topic(t) for t in (await self._bank.overview(subject)).topics)
+            present = _question_ids(topics)
+            stored = await self._attempts.read(subject)
+            return AttemptList(attempts=[_summary(a, topics, present) for a in reversed(stored)])
+
+
+@query
+@dataclass(frozen=True)
+class GetAttempt(Query[AttemptResult]):
+    subject: str
+    attempt_id: int
+
+
+def _result(answer: Answer, question: BankQuestion | None) -> AnswerResult:
+    choice = answer.kind != "open"
+    options = [] if question is None else question.options
+    return AnswerResult(
+        answer_id=answer.id,
+        question_id=answer.question_id,
+        topic_id=answer.topic_id,
+        kind=cast(QuestionKind, answer.kind),
+        state=answer_state(answer, question is not None),
+        removed=question is None,
+        stem=None if question is None else question.stem,
+        code=None if question is None else question.code,
+        options=[
+            ResultOption(position=p, text=o.text, correct=o.correct) for p, o in enumerate(options)
+        ],
+        selected=list(answer.response) if choice and not isinstance(answer.response, str) else None,
+        text=answer.response if isinstance(answer.response, str) else None,
+        reference_answer=None if question is None else question.reference_answer,
+        comment=answer.comment,
+        sources=[] if question is None else list(question.sources),
+    )
+
+
+class GetAttemptHandler:
+    def __init__(
+        self, subjects: Subjects, bank: QuestionBank, attempts: AttemptStore, admissions: Admissions
+    ) -> None:
+        self._subjects = subjects
+        self._bank = bank
+        self._admissions = admissions
+        self._attempts = attempts
+
+    async def handle(self, q: GetAttempt) -> AttemptResult:
+        subject = SubjectName.parse(q.subject)
+        async with self._admissions.admission(subject):
+            _require_subject(self._subjects, subject)
+            check_id("the attempt id", q.attempt_id)
+            topics = tuple(_topic(t) for t in (await self._bank.overview(subject)).topics)
+            stored = await self._attempts.read(subject)
+            attempt = next((a for a in stored if a.id == q.attempt_id), None)
+            if attempt is None:
+                raise UnknownAttempt(subject)
+            # A question the bank's two reads disagree about was removed in between.
+            _, found = await self._bank.questions(subject, [a.question_id for a in attempt.answers])
+            present = _question_ids(topics) & found.keys()
+            known = mastery(topics, [a for t in stored for a in t.answers])
+            touched = {a.topic_id for a in attempt.answers}
+            return AttemptResult(
+                **_summary(attempt, topics, present).model_dump(),
+                drawn=attempt.drawn,
+                answers=[
+                    _result(a, found.get(a.question_id) if a.question_id in present else None)
+                    for a in attempt.answers
+                ],
+                topics=[_progress(t, known) for t in _flat(topics) if t.id in touched],
+            )
+
+
+REVIEW_BATCH = 20
+REVIEW_BUDGET = 39_500  # of the 40,000 characters a reply may hold; the rest is its other fields
+
+
+def _awaiting(history: Sequence[Answer], present: set[int]) -> list[Answer]:
+    return [a for a in history if a.correct is None and a.question_id in present]
+
+
+@query
+@dataclass(frozen=True)
+class GetAnswersToReview(Query[AnswersToReview]):
+    subject: str
+
+
+class GetAnswersToReviewHandler:
+    def __init__(
+        self, subjects: Subjects, bank: QuestionBank, attempts: AttemptStore, admissions: Admissions
+    ) -> None:
+        self._subjects = subjects
+        self._bank = bank
+        self._admissions = admissions
+        self._attempts = attempts
+
+    async def handle(self, q: GetAnswersToReview) -> AnswersToReview:
+        subject = SubjectName.parse(q.subject)
+        async with self._admissions.admission(subject):
+            _require_subject(self._subjects, subject)
+            history = [a for attempt in await self._attempts.read(subject) for a in attempt.answers]
+            pending = [a for a in history if a.correct is None]
+            _, found = await self._bank.questions(subject, [a.question_id for a in pending])
+            waiting = _awaiting(pending, set(found))
+            batch = waiting[:REVIEW_BATCH]
+            offered: list[AwaitingAnswer] = []
+            size = 0
+            for a in batch:
+                f = found[a.question_id]
+                item = AwaitingAnswer(
+                    answer_id=a.id,
+                    question_id=a.question_id,
+                    stem=f.stem,
+                    reference_answer=f.reference_answer or "",
+                    answer=str(a.response),
+                    sources=list(f.sources),
+                )
+                size += len(item.model_dump_json()) + 1
+                if offered and size > REVIEW_BUDGET:
+                    break
+                offered.append(item)
+            return AnswersToReview(
+                subject=subject,
+                answers=offered,
+                remaining=len(waiting) - len(offered),
+            )
+
+
+@command
+@dataclass(frozen=True)
+class ReviewAnswers(Command[ReviewsRecorded]):
+    subject: str
+    reviews: tuple[Review, ...]
+
+
+class ReviewAnswersHandler:
+    def __init__(
+        self,
+        subjects: Subjects,
+        bank: QuestionBank,
+        attempts: AttemptStore,
+        admissions: Admissions,
+    ) -> None:
+        self._subjects = subjects
+        self._bank = bank
+        self._attempts = attempts
+        self._admissions = admissions
+
+    async def handle(self, cmd: ReviewAnswers) -> ReviewsRecorded:
+        subject = SubjectName.parse(cmd.subject)
+        async with self._admissions.admission(subject):
+            if not self._subjects.exists(subject):
+                raise SubjectNotFound(subject)
+            if not cmd.reviews:
+                raise InvalidTest("give at least one review")
+            present = _question_ids(
+                tuple(_topic(t) for t in (await self._bank.overview(subject)).topics)
+            )
+            history = [a for attempt in await self._attempts.read(subject) for a in attempt.answers]
+            if faults := review_faults(cmd.reviews, {a.id: a for a in history}, present):
+                raise ReviewRefused(faults)
+            await self._attempts.record(subject, cmd.reviews)
+            remaining = len(_awaiting(history, present)) - len(cmd.reviews)
+        return ReviewsRecorded(ids=[r.answer_id for r in cmd.reviews], remaining=remaining)

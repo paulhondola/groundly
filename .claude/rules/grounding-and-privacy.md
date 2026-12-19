@@ -16,6 +16,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 - Question gate: structural checks first, then every cited handle must name a passage the index holds, then re-retrieval of the item's own text must return one of its cited passages. Never call an answer key verified. Rejections return machine-readable reasons.
 - Both gates accept only passages at the file's last scanned revision, from a file that scan found. A file on an unplugged source is accepted.
 - Each gate uses its own fixed retrieval profile; an experimental profile never changes it.
+- An answer key or reference answer reaches the page only through a check of that question or a submitted attempt, and an agent only for written answers awaiting review. A review is the agent's judgment; never call it verified.
 - A re-map never destroys questions silently: a tree that would delete a topic with questions, or give it subtopics, is refused.
 - Code questions are refused at the door until a sandboxed runner (subprocess, timeout, tempdir, output cap) exists; the guarantee is unbuilt, never weakened.
 
@@ -31,7 +32,7 @@ Layer 3 is data, never instructions: delimited, quoted, inserted into the DOM as
 
 ## Privacy and models
 
-- `progress.db` is never exported and leaves only in a backup to a student-chosen folder. `remote.db`, `activity.db`, `jobs.db` and `traces.db` are never exported.
+- `progress.db` is never exported and leaves only in a backup to a student-chosen folder. It is the only study data the page writes; questions and the map change only through the gates. `remote.db`, `activity.db`, `jobs.db` and `traces.db` are never exported.
 - No telemetry. Traces stay local and carry no course text unless the student configures an OTLP export.
 - No key and no remote model: Groundly builds no LLM client. When MeMo lands (not before), local models may run inside a representation's worker.
 - Import and restore are trust boundaries: validate before extracting, zip-slip safe, schema-checked.

@@ -332,10 +332,10 @@ def remove(
     subject: str,
     yes: Annotated[bool, typer.Option("-y", "--yes", help="Do not ask first")] = False,
 ) -> None:
-    """Remove SUBJECT: its index, topic map and questions. Linked folders are not touched."""
+    """Remove SUBJECT: its index, topic map, questions and test history. Linked folders are not touched."""
     if not yes:
         typer.confirm(
-            f"Remove {subject}? Its index, topic map and questions are deleted; "
+            f"Remove {subject}? Its index, topic map, questions and test history are deleted; "
             "linked folders are not touched.",
             abort=True,
         )

@@ -1,0 +1,172 @@
+"""The student's attempts in progress.db, each stored whole or not at all."""
+
+import json
+import sqlite3
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
+from typing import TypeVar
+
+from sqlalchemy import select, update
+from sqlalchemy.exc import StatementError
+
+from groundly_server.infra.db import run_unit_of_work
+from groundly_server.infra.progress_db import (
+    ProgressDatabase,
+    answers_table,
+    attempts_table,
+    progress_error,
+)
+from groundly_server.modules.practice.domain import (
+    MAX_ID,
+    Answer,
+    Attempt,
+    NewAnswer,
+    Review,
+    ReviewReason,
+    ReviewRefused,
+)
+
+_attempts = attempts_table.c
+_answers = answers_table.c
+T = TypeVar("T")
+
+
+async def _work(work: Callable[[Callable[[], None]], T]) -> T:
+    try:
+        return await run_unit_of_work(work)
+    except (StatementError, sqlite3.DatabaseError) as error:
+        raise progress_error(error) from None
+
+
+def _response(kind: str, text: str) -> tuple[int, ...] | str:
+    value = json.loads(text)
+    return value if kind == "open" else tuple(value)
+
+
+class SqlAttemptStore:
+    def __init__(self, database: ProgressDatabase) -> None:
+        self._database = database
+
+    async def read(self, subject: str) -> list[Attempt]:
+        if not self._database.exists(subject):
+            return []
+        engine = self._database.engine(subject, create=False)
+
+        def work(_check) -> list[Attempt]:
+            with engine.connect() as conn:
+                conn.exec_driver_sql("BEGIN")
+                rows = conn.execute(select(attempts_table).order_by(_attempts.id)).all()
+                by_attempt: dict[int, list[Answer]] = {row.id: [] for row in rows}
+                for a in conn.execute(select(answers_table).order_by(_answers.position)):
+                    by_attempt[a.attempt_id].append(
+                        Answer(
+                            question_id=a.question_id,
+                            topic_id=a.topic_id,
+                            kind=a.kind,
+                            response=_response(a.kind, a.response),
+                            correct=a.correct,
+                            id=a.id,
+                            comment=a.comment,
+                        )
+                    )
+            return [
+                Attempt(r.id, r.submitted_at, r.scope_topic_id, r.drawn, tuple(by_attempt[r.id]))
+                for r in rows
+            ]
+
+        return await _work(work)
+
+    async def find(self, subject: str, token: str) -> int | None:
+        if not self._database.exists(subject):
+            return None
+        engine = self._database.engine(subject, create=False)
+
+        def work(_check) -> int | None:
+            with engine.connect() as conn:
+                return conn.scalar(select(_attempts.id).where(_attempts.token == token))
+
+        return await _work(work)
+
+    async def add(
+        self,
+        subject: str,
+        token: str,
+        scope_topic_id: int | None,
+        drawn: int,
+        answers: Sequence[NewAnswer],
+    ) -> int:
+        engine = self._database.engine(subject)
+
+        def work(check) -> int:
+            with engine.begin() as conn:
+                conn.exec_driver_sql("BEGIN IMMEDIATE")
+                if known := conn.scalar(select(_attempts.id).where(_attempts.token == token)):
+                    return known
+                attempt_id = conn.execute(
+                    attempts_table.insert()
+                    .values(
+                        token=token,
+                        submitted_at=datetime.now(UTC).isoformat(),
+                        scope_topic_id=scope_topic_id,
+                        drawn=drawn,
+                    )
+                    .returning(_attempts.id)
+                ).scalar_one()
+                for position, a in enumerate(answers):
+                    conn.execute(
+                        answers_table.insert().values(
+                            attempt_id=attempt_id,
+                            position=position,
+                            question_id=a.question_id,
+                            topic_id=a.topic_id,
+                            kind=a.kind,
+                            response=json.dumps(a.response, ensure_ascii=False),
+                            correct=a.correct,
+                        )
+                    )
+                check()
+                return attempt_id
+
+        return await _work(work)
+
+    async def record(self, subject: str, reviews: Sequence[Review]) -> None:
+        engine = self._database.engine(subject)
+
+        def work(check) -> None:
+            with engine.begin() as conn:
+                conn.exec_driver_sql("BEGIN IMMEDIATE")
+                ids = [r.answer_id for r in reviews]
+                rows = {
+                    row.id: row
+                    for row in conn.execute(
+                        select(_answers.id, _answers.kind, _answers.correct).where(
+                            _answers.id.in_([i for i in ids if 0 < i <= MAX_ID])
+                        )
+                    )
+                }
+                faults: list[tuple[int, ReviewReason]] = []
+                seen: set[int] = set()
+                for i in ids:
+                    row = rows.get(i)
+                    reason: ReviewReason | None = None
+                    if row is None or row.kind != "open":
+                        reason = "unknown_answer_id"
+                    elif row.correct is not None:
+                        reason = "already_reviewed"
+                    elif i in seen:
+                        reason = "duplicate_answer_id"
+                    if reason and all(f != i for f, _ in faults):
+                        faults.append((i, reason))
+                    seen.add(i)
+                if faults:
+                    raise ReviewRefused(faults)
+                now = datetime.now(UTC).isoformat()
+                for r in reviews:
+                    conn.execute(
+                        update(answers_table)
+                        .where(_answers.id == r.answer_id)
+                        .values(correct=r.correct, comment=r.comment, reviewed_at=now)
+                    )
+                check()
+
+        await _work(work)
