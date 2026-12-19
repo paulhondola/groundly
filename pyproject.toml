@@ -107,6 +107,7 @@ containers = [
     "groundly_server.modules.retrieval",
     "groundly_server.modules.system",
     "groundly_server.modules.grounding",
+    "groundly_server.modules.practice",
 ]
 layers = ["(adapters)", "(application)", "(ports)", "(domain)"]
 exhaustive = false
@@ -184,6 +185,18 @@ forbidden_modules = [
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
+name = "practice reaches other modules only through their package API"
+type = "forbidden"
+source_modules = ["groundly_server.modules.practice"]
+forbidden_modules = [
+    "groundly_server.modules.*.application",
+    "groundly_server.modules.*.ports",
+    "groundly_server.modules.*.domain",
+    "groundly_server.modules.*.adapters",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
 name = "Adapters and infrastructure are wired only by the composition root"
 type = "forbidden"
 source_modules = ["groundly_server.modules", "groundly_server.hosts"]
@@ -208,6 +221,7 @@ forbidden_modules = [
     "groundly_server.modules.*.domain",
     "groundly_server.infra.db",
     "groundly_server.infra.subject_db",
+    "groundly_server.infra.progress_db",
     "sqlalchemy",
     "sqlite3",
 ]

@@ -209,7 +209,7 @@ class AttemptStore(Protocol):
 
 - Produces: `practice.adapters.SqlAttemptStore(database: ProgressDatabase)`.
 
-- [ ] **Step 1: Write the failing store tests** in `tests/server/test_progress_db.py`:
+- [x] **Step 1: Write the failing store tests** in `tests/server/test_progress_db.py`:
   - `test_the_first_attempt_creates_the_file_and_reading_never_does`: `read` and `find` on a subject without one return `[]` and `None` and create no file; `add` creates it at version 1, with WAL, a busy timeout and foreign keys on.
   - `test_an_attempt_round_trips_choice_and_open_answers`: positions, text with diacritics and newlines, `drawn` larger than the number of answers, a null scope.
   - `test_attempts_and_answers_keep_the_order_they_were_stored_in`, also when a later attempt has an earlier `submitted_at`.
@@ -217,11 +217,11 @@ class AttemptStore(Protocol):
   - `test_a_cancelled_add_stores_nothing`, like `test_a_cancelled_add_stores_nothing` in `test_question_store.py`.
   - `test_reviews_are_all_or_none`: a batch with one id that is unknown, belongs to a choice answer, or already has a verdict raises `ReviewRefused` and changes no row. A good batch sets `correct`, `comment` and `reviewed_at`.
   - `test_a_newer_file_is_refused_by_name` (`StoreTooNew`, naming `progress.db`), `test_a_damaged_file_is_refused_by_name` (a file of random bytes raises `ProgressUnreadable`, naming `progress.db`), `test_a_subject_without_a_manifest_never_gets_one` (`SubjectNotFound`, no folder created), `test_a_removed_subject_starts_an_empty_history` (the folder is deleted and written again while the `ProgressDatabase` object lives on).
-- [ ] **Step 2: Write the failing architecture tests.** Add `practice` to `MODULES` and to the parametrized list in `test_import_contracts.py`. In `test_progress_ownership.py`, `test_only_practices_adapter_uses_progress_db` reads every Python file of `groundly_server` and finds imports of `infra.progress_db` only in `modules/practice/adapters.py` (or files of that package) and `container.py`. `test_practice_never_touches_subject_db` finds no import of `infra.subject_db` and no raw SQL naming one of its tables in `modules/practice`. `test_grounding_never_imports_practice` finds none in `modules/grounding`.
-- [ ] **Step 3: Run** both. Expected: import errors and missing contracts.
-- [ ] **Step 4: Implement.** `engine` follows `SubjectDatabase.engine`: refuse without a manifest, take the write lock before reading the version, refuse a newer one. A damaged file surfaces as SQLite's `DatabaseError`, raw or wrapped by SQLAlchemy; turn it into `ProgressUnreadable`, but let an `OperationalError` such as a lock pass. `add` takes `BEGIN IMMEDIATE`, looks the token up, and calls `check()` last. In `pyproject.toml` add `practice` to "Core module layers", add its own "practice reaches other modules only through their package API" contract, and add `groundly_server.infra.progress_db` to what hosts may not import.
-- [ ] **Step 5: Run** `uv run --locked pytest tests/server/test_progress_db.py tests/architecture -q`. Expected: pass.
-- [ ] **Step 6: Commit** `feat(practice): keep the student's answers in progress.db`.
+- [x] **Step 2: Write the failing architecture tests.** Add `practice` to `MODULES` and to the parametrized list in `test_import_contracts.py`. In `test_progress_ownership.py`, `test_only_practices_adapter_uses_progress_db` reads every Python file of `groundly_server` and finds imports of `infra.progress_db` only in `modules/practice/adapters.py` (or files of that package) and `container.py`. `test_practice_never_touches_subject_db` finds no import of `infra.subject_db` and no raw SQL naming one of its tables in `modules/practice`. `test_grounding_never_imports_practice` finds none in `modules/grounding`.
+- [x] **Step 3: Run** both. Expected: import errors and missing contracts.
+- [x] **Step 4: Implement.** `engine` follows `SubjectDatabase.engine`: refuse without a manifest, take the write lock before reading the version, refuse a newer one. A damaged file surfaces as SQLite's `DatabaseError`, raw or wrapped by SQLAlchemy; turn it into `ProgressUnreadable`, but let an `OperationalError` such as a lock pass. `add` takes `BEGIN IMMEDIATE`, looks the token up, and calls `check()` last. In `pyproject.toml` add `practice` to "Core module layers", add its own "practice reaches other modules only through their package API" contract, and add `groundly_server.infra.progress_db` to what hosts may not import.
+- [x] **Step 5: Run** `uv run --locked pytest tests/server/test_progress_db.py tests/architecture -q`. Expected: pass.
+- [x] **Step 6: Commit** `feat(practice): keep the student's answers in progress.db`.
 
 ### Task 3: The rules of a test
 
