@@ -9,6 +9,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
+    Connection,
     Engine,
     Float,
     ForeignKey,
@@ -18,6 +19,7 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    select,
 )
 
 from groundly_server.infra.db import sqlite_engine
@@ -132,6 +134,11 @@ question_evidence_table = Table(
 question_evidence_index = Index(
     "ix_question_evidence_evidence_id", question_evidence_table.c.evidence_id
 )
+
+
+def created_at(conn: Connection) -> str:
+    """When the subject's database was created: it changes if the subject is removed and made again."""
+    return conn.execute(select(subject_table.c.created_at)).scalar_one()
 
 
 class SubjectDatabase:

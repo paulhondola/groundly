@@ -2,7 +2,7 @@
 
 The architecture as decided, one diagram per concern, each part marked with the phase that builds it. After a phase merges, update the marks here; the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) stays the source of truth for decisions and their reasons.
 
-**Legend.** Green marks features built through Phase 6b. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
+**Legend.** Green marks features built through Phase 7. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
 
 **Principle.** Core holds the business state and rules and routes every operation through Mediary. Everything that computes, loads a model or runs an untrusted process is an isolated service: a child process of Core on loopback with its own token, started on demand, reached only from a handler Mediary dispatched.
 
@@ -63,7 +63,7 @@ flowchart TB
     classDef built fill:#dcfce7,stroke:#16a34a
     classDef planned fill:#f3f4f6,stroke:#9ca3af,stroke-dasharray:4 3
 
-    MED[Mediary]:::built --> SUB & RET & IDX & JOB & SYS & GRD
+    MED[Mediary]:::built --> SUB & RET & IDX & JOB & SYS & GRD & PRA
     MED --> LATER
 
     subgraph Modules["modules: reached only through their package API"]
@@ -73,7 +73,8 @@ flowchart TB
         JOB[jobs]:::built
         SYS[system]:::built
         GRD[grounding]:::built
-        LATER[assessments · runs · sharing]:::planned
+        PRA[practice]:::built
+        LATER[runs · sharing]:::planned
     end
 
     RET --> MC[MaterialCatalog]:::built
@@ -84,6 +85,12 @@ flowchart TB
     JOB -. implements .-> AJ[ActiveJobs]:::built
     JOB --> IE
     SUB --> AJ
+    PRA --> QB[QuestionBank]:::built
+    PRA --> SJ[Subjects]:::built
+    PRA --> AD[Admissions]:::built
+    GRD -. implements .-> QB
+    SUB -. implements .-> SJ
+    JOB -. implements .-> AD
 ```
 
 | Part | Phase |
@@ -93,7 +100,8 @@ flowchart TB
 | `system` (status, model operations, idle stop) | 4 |
 | `grounding` (evidence, topic gate and map) | 6a |
 | `grounding` questions (question gate and bank) | 6b |
-| assessments 7 · runs 8 · sharing 9 | as listed |
+| `practice` (tests, attempts, mastery, reviews; reads the bank through `QuestionBank`, the subject's existence through `Subjects` and holds a subject's admission through `Admissions`) | 7 |
+| runs 8 · sharing 9 | as listed |
 
 A module reaches another only through its `__init__` (messages, results, errors, domain values). What it needs from another module it declares as its own port; the provider implements it structurally and the composition root wires it.
 
@@ -301,7 +309,7 @@ flowchart TB
         subgraph Subject["subjects/name"]
             MAN[manifest.json · sources.toml]:::built
             SDB[(subject.db)]:::built
-            PDB[(progress.db)]:::planned
+            PDB[(progress.db)]:::built
             IDB[(representations/id/index.db)]:::built
             CACHE[extraction-cache]:::built
         end
@@ -323,7 +331,7 @@ flowchart TB
 | Representation catalog and per-file outcomes in `subject.db` | 5b |
 | Evidence and topics in `subject.db` (schema 2, upgraded in place) | 6a |
 | Questions in `subject.db` | 6b |
-| `progress.db` | 7 |
+| `progress.db` (attempts and answers, owned by `infra/progress_db.py`, used only by `practice`) | 7 |
 | General configuration commands, `remote.db`, `activity.db`, managed copies | 9 |
 
 The index stays in the home, never in a linked folder: an unplugged source stays searchable, SQLite never runs on a synced or network filesystem, and Groundly never writes into the student's folders. Linked files are indexed in place, never copied. v2 assumes a v2-only home (no users of v1 data).
@@ -483,4 +491,5 @@ See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-d
 | 5e | Compare experimental semantic splitting against structural and fixed-size chunks. |
 | [6a](../superpowers/specs/2026-12-17-v2-phase-6a-topic-map-design.md) | `grounding` module, evidence snapshots and revalidation, topic gate with batched search, one owner for `subject.db`, map on the page. |
 | 6b | Question gate on passage handles, question bank. |
+| [7](../superpowers/specs/2026-12-18-v2-phase-7-tests-and-mastery-design.md) | `practice` module and `progress.db`: tests on the page, attempts, mastery, `progress`, `answers_to_review` and `review_answers`, the `groundly-grade` skill. |
 | 8 | ACP bridge and Sandbox services, with v1's permission seam and its isolation tests kept inside the sandbox; the run token held by the bridge, never the agent; runs as jobs; one running job per subject; `/api/events`; runs unavailable on Windows, recorded as a deliberate parity change. |

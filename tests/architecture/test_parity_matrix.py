@@ -90,3 +90,9 @@ def test_every_high_risk_area_names_a_v1_test():
     for area, test, phase in rows:
         assert re.fullmatch(r"tests/[\w/]+\.py::test_\w+", test), f"{area}: {test!r}"
         assert phase.isdigit() and 0 <= int(phase) <= 10, f"{area}: phase {phase!r}"
+
+
+def test_phase_seven_capabilities_name_v2_tests():
+    for name, _, _, phase, status, _, tests in _table("Capabilities"):
+        if phase == "7":
+            assert status in {"ported", "redesigned"} and tests, name
