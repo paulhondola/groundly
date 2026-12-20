@@ -424,3 +424,21 @@ async def test_a_cached_map_keeps_the_closed_files_drawers_retry(site, page):
     await page.get_by_role("button", name="Try again").click()
     await expect(page.get_by_role("button", name=title(LEDGER))).to_be_visible()
     await expect(page.get_by_role("alert")).to_have_count(0)
+
+
+async def test_a_404_attempts_refresh_clears_cached_past_tests(site, page):
+    await index(site, **_files(LEDGER))
+    await map_course(site, "demo", draft(LEDGER))
+    tid = (await _ids(site))[title(LEDGER)]
+    await ask(site, LEDGER, tid, count=5)
+    attempt_id = await take(site, tid, 5, right=5)
+    await page.goto(f"{site.url}/s/demo")
+    past_link = page.locator(f'a[href="/s/demo/attempts/{attempt_id}"]')
+    await expect(past_link).to_be_visible()
+    await page.route(
+        "**/api/subjects/demo/attempts",
+        lambda route: route.fulfill(status=404, json={"detail": "subject demo not found"}),
+    )
+    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+    await expect(page.get_by_role("alert")).to_contain_text("subject demo not found")
+    await expect(past_link).to_have_count(0)

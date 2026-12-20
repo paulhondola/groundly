@@ -113,6 +113,13 @@
     new Map((progress.isError ? [] : progress.data?.topics ?? []).flatMap((t) => [t, ...t.subtopics]).map((t) => [t.id, t])),
   );
 
+  const attemptsNotFound = $derived(
+    attempts.data && "notFound" in attempts.data ? new Error(attempts.data.notFound) : null,
+  );
+  const pastAttempts = $derived(
+    attempts.data && !("notFound" in attempts.data) ? attempts.data.attempts : [],
+  );
+
   // Each message is shown once and is retryable if any query with that message needs a retry.
   const groupedErrors = $derived.by(() => {
     const shown = new Map<string, { text: string; retry: boolean }>();
@@ -125,7 +132,7 @@
     add(tree.error, !tree.data);
     add(outline.error, !outline.data, "Files: ");
     add(progress.error, false);
-    add(attempts.error, false);
+    add(attempts.error ?? attemptsNotFound, false);
     return shown;
   });
   const drawerRetry = $derived(!!outline.error && !!groupedErrors.get(outline.error.message)?.retry);
@@ -215,7 +222,7 @@
         {:else if tree.data}
           <TopicMap {topics} {selectedId} progress={mastery} onselect={select} />
         {/if}
-        <PastTests subject={params.subject} attempts={attempts.data?.attempts ?? []} />
+        <PastTests subject={params.subject} attempts={pastAttempts} />
       </div>
       <TopicPanel
         subject={params.subject}

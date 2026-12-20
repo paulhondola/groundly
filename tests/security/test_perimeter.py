@@ -115,23 +115,43 @@ async def test_rag_cache_routes_require_bearer_token(tmp_path):
             assert bad_auth.status_code == 401
 
 
-PAGE_WRITES = [
-    ("/api/subjects/demo/questions/1/check", {"bank": "b", "selected": [0]}),
-    ("/api/subjects/demo/attempts", {"token": "t", "bank": "b", "answers": []}),
-]
+async def test_the_pages_own_writes_need_its_origin(core, tmp_path):
+    from tests.integration.test_practice_http import _course, _draw
 
-
-@pytest.mark.parametrize(("path", "body"), PAGE_WRITES)
-async def test_the_pages_own_writes_need_its_origin(core, tmp_path, path, body):
-    _app, client = core
-    for headers in ({}, {"Origin": "http://evil.example"}, {"Origin": "null"}):
-        assert (await client.post(path, json=body, headers=headers)).status_code == 403
-    form = {"Content-Type": "application/x-www-form-urlencoded", "Origin": "http://127.0.0.1:8765"}
-    assert (await client.post(path, content="a=b", headers=form)).status_code == 415
-    assert not list((tmp_path / "home").rglob("progress.db"))
-    for host in ("127.0.0.1", "localhost", "groundly.localhost"):
-        r = await client.post(path, json=body, headers={"Origin": f"http://{host}:8765"})
-        assert r.status_code == 404, (host, r.text)  # past the perimeter: the subject is unknown
+    async with _course(core, tmp_path) as (_mcp, client, topic_id, ids):
+        drawn = await _draw(client, topic=topic_id, n=5)
+        writes = [
+            (
+                f"/api/subjects/demo/questions/{ids[0]}/check",
+                {"bank": drawn["bank"], "selected": [0]},
+            ),
+            (
+                "/api/subjects/demo/attempts",
+                {
+                    "token": "perimeter-tab",
+                    "bank": drawn["bank"],
+                    "topic_id": topic_id,
+                    "answers": [{"question_id": ids[0], "selected": [0]}],
+                },
+            ),
+        ]
+        for path, body in writes:
+            for headers in ({}, {"Origin": "http://evil.example"}, {"Origin": "null"}):
+                assert (await client.post(path, json=body, headers=headers)).status_code == 403
+            form = {
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Origin": "http://127.0.0.1:8765",
+            }
+            assert (await client.post(path, content="a=b", headers=form)).status_code == 415
+        assert not list((tmp_path / "home").rglob("progress.db"))
+        assert (await client.get("/api/subjects/demo/attempts")).json()["attempts"] == []
+        for idx, host in enumerate(("127.0.0.1", "localhost", "groundly.localhost")):
+            for path, body in writes:
+                payload = {**body, "token": f"perimeter-{idx}"} if "token" in body else body
+                r = await client.post(
+                    path, json=payload, headers={"Origin": f"http://{host}:8765"}
+                )
+                assert r.status_code == 200, (host, path, r.text)
 
 
 async def test_the_clis_writes_need_no_origin(core):

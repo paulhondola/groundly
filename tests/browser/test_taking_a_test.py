@@ -79,9 +79,19 @@ async def test_a_whole_test_by_keyboard(site, page, width):
         assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         await expect(check).to_be_disabled()
         await page.keyboard.press("1")
-        await expect(page.locator("input:checked")).to_have_count(1)
-        label = page.locator("label:has(input:checked)")
-        chosen[kind] = (await label.inner_text()).split(".", 1)[1].strip()
+        if kind == "multiple":
+            await page.keyboard.press("2")
+            await expect(page.locator("input:checked")).to_have_count(2)
+            await page.keyboard.press("2")
+            await expect(page.locator("input:checked")).to_have_count(1)
+            await page.keyboard.press("2")
+            await expect(page.locator("input:checked")).to_have_count(2)
+        else:
+            await expect(page.locator("input:checked")).to_have_count(1)
+        labels = page.locator("label:has(input:checked)")
+        chosen[kind] = [
+            text.split(".", 1)[1].strip() for text in await labels.all_inner_texts()
+        ]
         await expect(check).to_be_enabled()
         await check.click()
         await expect(page.get_by_role("status")).to_contain_text(re.compile("Right|Wrong"))
@@ -89,8 +99,8 @@ async def test_a_whole_test_by_keyboard(site, page, width):
         await expect(page.get_by_role("list", name="Passages")).to_be_visible()
         assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         await expect(page.locator("input").first).to_be_disabled()
-        await page.keyboard.press("2")  # locked: nothing changes
-        await expect(page.locator("input:checked")).to_have_count(1)
+        await page.keyboard.press("3" if kind == "multiple" else "2")  # locked: nothing changes
+        await expect(page.locator("input:checked")).to_have_count(2 if kind == "multiple" else 1)
         if kind == "single":
             await page.reload()
             await expect(page.get_by_role("status")).to_be_visible()
@@ -118,7 +128,7 @@ async def test_a_whole_test_by_keyboard(site, page, width):
     for kind in ("single", "multiple"):
         answer = by_kind[kind]
         texts = {o["position"]: o["text"] for o in answer["options"]}
-        assert [texts[p] for p in answer["selected"]] == [chosen[kind]]
+        assert sorted(texts[p] for p in answer["selected"]) == sorted(chosen[kind])
     assert by_kind["open"]["text"] == "my written answer"
 
     await page.goto(_url(site, tid))
