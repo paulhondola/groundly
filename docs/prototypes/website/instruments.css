@@ -54,16 +54,6 @@
 .blueprint .intro p{margin:8px 0;max-width:none}
 .atlas .workspace{display:grid;grid-template-columns:minmax(0,1fr) clamp(315px,28vw,406px)}
 .atlas .plan{display:grid;place-items:center;min-width:0}
-#board{position:relative;width:min(100%,max(620px,78svh));aspect-ratio:720/680;container-type:inline-size}
-#wires{position:absolute;inset:0}
-#nodes button{position:absolute;transform:translate(-50%,-50%);border:none;background:transparent;display:flex;flex-direction:column;align-items:center;gap:.45cqw;color:#b1bac8;font-size:2.35cqw;padding:0;white-space:nowrap;min-width:15%;border-radius:8px}
-#nodes button span{background:#0d1015;padding:0 .6cqw;border-radius:4px}
-#nodes button svg{width:10.4cqw;height:10.4cqw;overflow:visible}
-#nodes button .dots{opacity:.42}
-#nodes button.near .dots,#nodes button:hover .dots{opacity:.82}
-#nodes button[aria-pressed=true] .dots{opacity:1}
-#nodes button:hover,#nodes button[aria-pressed=true]{color:white}
-#nodes button:hover .edge,#nodes button[aria-pressed=true] .edge{stroke:#fff}
 #inspector{padding:clamp(18px,2vw,32px);border-left:1px solid #2a3038;min-width:0;background:#101318}
 #reading h2{font-size:32px;margin:12px 0}
 #reading p{font-size:15px;margin:10px 0 20px}
@@ -76,7 +66,7 @@
 .atlas.expanded{position:fixed;inset:0;z-index:10;overflow:auto;border-radius:0}
 body:has(.expanded){overflow:hidden}
 .expanded .toolbar{position:sticky;top:0;background:#101318;z-index:4}
-.expanded #board{width:min(100%,calc(105svh - 160px))}
+
 .atlas .strip{order:initial}
 @media(max-width:850px){
 .atlas .workspace{display:contents}
@@ -89,9 +79,9 @@ body:has(.expanded){overflow:hidden}
 .atlas #expand{font-size:0}
 .atlas #expand:after{font-size:17px;content:"↗"}
 .atlas.expanded #expand:after{content:"×"}
-.atlas #board{width:min(100%,58svh)}
-.atlas.expanded #board{width:100%}
-#nodes button{font-size:max(11px,2.7cqw)}
+
+
+
 #reading h2{font-size:25px;margin:6px 0}
 #reading p{margin:6px 0 10px}
 .atlas .strip{padding:10px}
@@ -99,6 +89,52 @@ body:has(.expanded){overflow:hidden}
 .atlas .strip small{margin-left:auto}
 }
 
-.atlas #wires{width:100%;height:100%;max-height:none}
 
-#board{scroll-margin-top:60px}
+
+
+
+.atlas .plan{display:block;position:relative;min-width:0;background:#0a0d11}
+#board{height:clamp(530px,72svh,940px);overflow:hidden;position:relative;touch-action:none;cursor:grab;user-select:none;background-image:radial-gradient(#303844 1px,transparent 1px);outline-offset:-3px}
+#board.drag{cursor:grabbing}
+.expanded #board{height:calc(100svh - 155px)}
+#places,#lens{position:absolute;z-index:2;display:flex;align-items:center;padding:4px;gap:2px;background:#13181ef5;border:1px solid #323b46;border-radius:10px;box-shadow:0 6px 24px #0005}
+#places{top:12px;left:12px}#lens{bottom:12px;right:12px}
+#places button,#lens button{font-size:13px;border:0;padding:7px 10px}
+#places button:hover,#lens button:hover{background:#303845;color:white}
+#lens output{font:12px M,monospace;width:50px;text-align:center}
+#world{position:absolute;top:0;left:0;transform-origin:0 0;will-change:transform}
+.atlas #wires{position:absolute;top:0;left:0;width:1600px;height:1200px;max-height:none;pointer-events:none;overflow:visible}
+.atlas #wires text{font:18px M,monospace;letter-spacing:1px}
+.unit{position:absolute;transform:translate(-50%,-50%);width:225px;text-align:center}
+.unit .orb{display:flex;flex-direction:column;align-items:center;width:100%;padding:0;background:none!important;border:0!important;color:#d3d9e2!important;font-size:23px}
+.unit .orb svg{width:93px;height:93px;overflow:visible}
+.unit .orb span{background:#0b0e12;padding:0 7px;border-radius:4px}
+.unit .dots{opacity:.55}.unit.near .dots,.unit.chosen .dots,.unit:hover .dots{opacity:1}
+.unit.chosen .rim,.unit:hover .rim{stroke:white;stroke-width:2}
+.unit .inside{display:none}
+.deep .unit{background:#11161d;border:1px solid #3c4653;border-radius:11px;width:232px;padding:10px;text-align:left;box-shadow:0 6px 18px #0004}
+.deep .unit.chosen{border-color:#e7eaee}
+.deep .unit.future{border-style:dashed}
+.deep .unit .orb{flex-direction:row;gap:6px;justify-content:start;font-size:15px;margin-bottom:7px}
+.deep .unit .orb svg{width:28px;height:28px}
+.deep .unit .orb span{background:none;padding:0}
+.deep .inside{display:block}
+.inside button{display:flex;align-items:center;gap:6px;width:100%;text-align:left;font-size:11px;padding:5px;border:0;border-top:1px solid #29313b;border-radius:0;color:#c0c9d4;background:none}
+.inside button:hover,.inside button.on{color:white;background:#252d38}
+.inside button:before{content:'·';color:white}
+.inside button.target:after{content:'↗';margin-left:auto}
+#reading .detail{padding:10px 12px;border-left:2px solid #ccd4df;background:#191e26;font-size:14px}
+#inspector{max-height:clamp(530px,72svh,940px);overflow:auto}
+.expanded #inspector{max-height:calc(100svh - 155px)}
+@media(max-width:850px){.atlas .plan{width:100%}#board{height:clamp(380px,58svh,650px)}.expanded #board{height:65svh}#places{left:6px;top:6px;gap:0}#places button{font-size:12px;padding:6px}#lens{right:6px;bottom:6px}#lens button{padding:5px 9px}#inspector,.expanded #inspector{max-height:none;overflow:visible}}
+
+.atlas .workspace .plan{display:block;width:100%;min-width:0}
+#board{width:100%}
+#world{width:1600px;height:1200px;pointer-events:none}
+.unit button{pointer-events:auto}
+
+#board{overflow:clip}
+#nodes .unit{pointer-events:none}
+#nodes .unit button{pointer-events:auto}
+.unit.future .rim{stroke-dasharray:6 5}
+.unit.chosen .orb span{text-decoration:underline;text-underline-offset:4px}
