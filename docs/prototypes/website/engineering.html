@@ -1,12 +1,12 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Engineering · Groundly</title><link rel="stylesheet" href="showcase.css">
 <link rel="stylesheet" href="instruments.css"><body class="lab blueprint"><header><a class="brand" href="index.html"><img src="mark.svg" alt="">Groundly</a><div class="links"><a href="index.html#session">Tour</a><a href="research.html">Research</a><a href="engineering.html" aria-current="page">Engineering</a></div></header>
-<main><div class="intro"><small>Engineering　 /　 System blueprint</small><h1>Follow a request.</h1><p>What wakes up when you search a lecture? Trace the work from the study page to the retrieval service and back. Switch tasks to see which parts stay idle.</p></div>
-<div class="instrument"><div class="toolbar"><small>01　 /　 Local services</small><div class="controls" id="actions"></div></div>
-<div class="sheetGrid"><div class="plan"><svg id="diagram" viewBox="0 0 620 444" role="img" aria-label="Groundly request path"></svg></div>
-<div class="margin"><small>Request trace　 /　 Simulation</small><div id="steps" style="width:100%"></div><p id="explain"></p></div></div>
-<div class="strip"><button id="play" class="bright">Play trace</button><button id="next">Next step →</button><small id="count"></small></div></div>
-<p class="caption">Select a step to inspect it. The diagram illustrates service boundaries and request order. Timing is simulated.</p>
-<a class="source" style="margin-bottom:40px" href="https://github.com/paulhondola/groundly/blob/0a9b3a9/apps/server/src/groundly_server/infra/supervisor.py">Inspect the service supervisor ↗</a>
+<main><div class="intro"><small>Engineering　 /　 Interactive blueprint</small><h1>Inside Groundly.</h1><p>Select a component to follow its connections, or play a request from start to finish.</p></div>
+<div class="instrument atlas">
+<div class="toolbar"><div class="controls" id="actions"></div><button id="expand" aria-pressed="false">Expand map ↗</button></div>
+<div class="workspace"><div class="plan"><div id="board"><svg id="wires" viewBox="0 0 720 680" aria-hidden="true"></svg><div id="nodes"></div></div></div>
+<aside id="inspector"><div id="reading" aria-live="polite"></div><div id="connections"></div><a id="sourceLink" target="_blank" rel="noopener">View source ↗</a></aside></div>
+<div class="strip"><button id="play" class="bright">Play search</button><button id="prev">← Back</button><button id="next">Next →</button><small id="count"></small></div></div>
+<p class="caption">Solid boundaries group Core and RAG internals. The dashed link shows process control. Request playback is a simulation of the v2 design at commit 0a9b3a9.</p>
 <section><small>02　 /　 Hexagonal architecture</small><h2>How do you swap an OCR engine?</h2>
 <p>The thesis asks whether a new extraction method can fit without changing the study rules. Groundly separates those rules from the code that reads files and runs models.</p>
 <div class="columns"><div><small>01　 Inputs</small><h3>Web, CLI and MCP</h3><p>Different ways to ask for a course operation. They all reach the same Core server.</p></div><div><small>02　 Core</small><h3>Rules and ports</h3><p>Core defines what evidence it needs and checks citations before accepting a question.</p></div><div><small>03　 RAG service</small><h3>Models and adapters</h3><p>Extraction, indexing and retrieval run here. The OCR adapter sits inside this service, so changing it can leave Core untouched.</p></div></div>

@@ -47,3 +47,58 @@
   .blueprint .strip{gap:7px}
   .blueprint .strip small{letter-spacing:0;font-size:10px}
 }
+
+.blueprint main{width:min(94%,1540px)}
+.blueprint .intro{padding:30px 0 18px}
+.blueprint .intro h1{font-size:clamp(36px,4vw,60px);margin:10px 0}
+.blueprint .intro p{margin:8px 0;max-width:none}
+.atlas .workspace{display:grid;grid-template-columns:minmax(0,1fr) clamp(315px,28vw,406px)}
+.atlas .plan{display:grid;place-items:center;min-width:0}
+#board{position:relative;width:min(100%,max(620px,78svh));aspect-ratio:720/680;container-type:inline-size}
+#wires{position:absolute;inset:0}
+#nodes button{position:absolute;transform:translate(-50%,-50%);border:none;background:transparent;display:flex;flex-direction:column;align-items:center;gap:.45cqw;color:#b1bac8;font-size:2.35cqw;padding:0;white-space:nowrap;min-width:15%;border-radius:8px}
+#nodes button span{background:#0d1015;padding:0 .6cqw;border-radius:4px}
+#nodes button svg{width:10.4cqw;height:10.4cqw;overflow:visible}
+#nodes button .dots{opacity:.42}
+#nodes button.near .dots,#nodes button:hover .dots{opacity:.82}
+#nodes button[aria-pressed=true] .dots{opacity:1}
+#nodes button:hover,#nodes button[aria-pressed=true]{color:white}
+#nodes button:hover .edge,#nodes button[aria-pressed=true] .edge{stroke:#fff}
+#inspector{padding:clamp(18px,2vw,32px);border-left:1px solid #2a3038;min-width:0;background:#101318}
+#reading h2{font-size:32px;margin:12px 0}
+#reading p{font-size:15px;margin:10px 0 20px}
+#connections{margin:15px 0}
+#connections button{display:grid;grid-template-columns:1fr auto;align-items:center;gap:3px 8px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid #282e37;border-radius:0;padding:10px 3px}
+#connections button:hover{background:#ffffff08}
+#connections button span{font-size:13px;font-weight:400;color:#adb6c2;grid-column:1/-1}
+#sourceLink{text-decoration:underline;text-underline-offset:5px}
+#connections button[aria-current=true]{border-left:2px solid #e7eaee;padding-left:9px}
+.atlas.expanded{position:fixed;inset:0;z-index:10;overflow:auto;border-radius:0}
+body:has(.expanded){overflow:hidden}
+.expanded .toolbar{position:sticky;top:0;background:#101318;z-index:4}
+.expanded #board{width:min(100%,calc(105svh - 160px))}
+.atlas .strip{order:initial}
+@media(max-width:850px){
+.atlas .workspace{display:contents}
+.atlas .plan{order:1}
+.atlas .strip{order:2}
+.atlas #inspector{order:3;border:0;border-top:1px solid #292f38}
+.atlas .toolbar{padding:9px;gap:5px}
+.atlas .controls{gap:4px}
+.atlas .toolbar button{font-size:12px;padding:7px}
+.atlas #expand{font-size:0}
+.atlas #expand:after{font-size:17px;content:"↗"}
+.atlas.expanded #expand:after{content:"×"}
+.atlas #board{width:min(100%,58svh)}
+.atlas.expanded #board{width:100%}
+#nodes button{font-size:max(11px,2.7cqw)}
+#reading h2{font-size:25px;margin:6px 0}
+#reading p{margin:6px 0 10px}
+.atlas .strip{padding:10px}
+.atlas .strip button{font-size:12px}
+.atlas .strip small{margin-left:auto}
+}
+
+.atlas #wires{width:100%;height:100%;max-height:none}
+
+#board{scroll-margin-top:60px}
