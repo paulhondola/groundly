@@ -3,6 +3,7 @@
 import asyncio
 import os
 import threading
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -55,10 +56,17 @@ from groundly_server.modules.subjects.ports import (
 REGISTRY_WRITE = threading.Lock()
 
 
+async def _source_presence(sources: Sequence[Source]) -> dict[Source, bool]:
+    """Probe exactly the listed source paths off the event loop: an unplugged network drive
+    can hang a directory check."""
+    return {s: await asyncio.to_thread(s.path.is_dir) for s in sources}
+
+
 async def source_availability(registry: SubjectRegistry, subject: str) -> dict[str, bool]:
-    """Each listed source by name: available when its folder is a directory right now. The check
-    runs off the event loop, since an unplugged network drive can hang it."""
-    return {s.name: await asyncio.to_thread(s.path.is_dir) for s in registry.sources(subject)}
+    return {
+        s.name: present
+        for s, present in (await _source_presence(registry.sources(subject))).items()
+    }
 
 
 def _manifest(registry: SubjectRegistry, subject: str) -> Manifest:
@@ -168,6 +176,9 @@ class SubjectCatalog:
 
     async def source_availability(self, subject: str) -> dict[str, bool]:
         return await source_availability(self._registry, subject)
+
+    async def source_presence(self, sources: Sequence[Source]) -> dict[Source, bool]:
+        return await _source_presence(sources)
 
 
 @query

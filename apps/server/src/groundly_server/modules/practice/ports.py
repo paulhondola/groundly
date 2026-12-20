@@ -2,8 +2,9 @@ from collections.abc import Sequence
 from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 
-from groundly_server.modules.grounding import BankOverview, BankQuestion
+from groundly_server.modules.grounding import BankAvailability, BankOverview, BankQuestion
 from groundly_server.modules.practice.domain import Attempt, NewAnswer, Review
+from groundly_server.modules.subjects import Source
 
 
 class AttemptStore(Protocol):
@@ -26,8 +27,12 @@ class AttemptStore(Protocol):
 class QuestionBank(Protocol):
     async def overview(self, subject: str) -> BankOverview: ...
 
+    def sources(self, subject: str) -> list[Source]: ...
+
+    async def availability(self, sources: Sequence[Source]) -> BankAvailability: ...
+
     async def questions(
-        self, subject: str, ids: Sequence[int]
+        self, subject: str, ids: Sequence[int], availability: BankAvailability | None = None
     ) -> tuple[str | None, dict[int, BankQuestion]]: ...  # marker, and those that exist
 
 

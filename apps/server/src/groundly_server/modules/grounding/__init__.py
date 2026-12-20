@@ -1,4 +1,5 @@
 from groundly_server.modules.grounding.application import (
+    BankAvailability,
     BankItem,
     BankOverview,
     BankQuestion,
@@ -23,6 +24,7 @@ from groundly_server.modules.grounding.domain import (
 )
 
 __all__ = [
+    "BankAvailability",
     "BankItem",
     "BankOverview",
     "BankQuestion",

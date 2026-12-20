@@ -148,8 +148,11 @@ async def test_a_question_removed_between_the_two_reads_is_not_offered(bank):
         async def overview(self, subject):
             return await bank.reader.overview(subject)
 
-        async def questions(self, subject, ids):
-            marker, found = await bank.reader.questions(subject, ids)
+        availability = bank.reader.availability
+        sources = bank.reader.sources
+
+        async def questions(self, subject, ids, availability=None):
+            marker, found = await bank.reader.questions(subject, ids, availability)
             return marker, {i: q for i, q in found.items() if i != qid}
 
     shown = await bank.waiting(Racing())
@@ -244,8 +247,11 @@ async def test_removed_questions_are_excluded_from_all_waiting_answers(bank):
         async def overview(self, subject):
             return await bank.reader.overview(subject)
 
-        async def questions(self, subject, ids):
-            marker, found = await bank.reader.questions(subject, ids)
+        availability = bank.reader.availability
+        sources = bank.reader.sources
+
+        async def questions(self, subject, ids, availability=None):
+            marker, found = await bank.reader.questions(subject, ids, availability)
             return marker, {i: q for i, q in found.items() if i != oldest}
 
     shown = await bank.waiting(Racing())
@@ -263,13 +269,16 @@ async def test_review_hydrates_only_the_first_batch_of_existing_questions(bank):
         async def overview(self, subject):
             return await bank.reader.overview(subject)
 
-        async def questions(self, subject, ids):
+        availability = bank.reader.availability
+        sources = bank.reader.sources
+
+        async def questions(self, subject, ids, availability=None):
             calls.append(tuple(ids))
             assert len(ids) <= 20
             assert old not in ids
-            return await bank.reader.questions(subject, ids)
+            return await bank.reader.questions(subject, ids, availability)
 
     shown = await bank.waiting(Recording())
     assert len(shown.answers) == 20 and shown.remaining == 4
     assert [a.answer_id for a in shown.answers] == list(range(2, 22))
-    assert len(calls) == 1
+    assert calls == [(), tuple(a.question_id for a in shown.answers)]

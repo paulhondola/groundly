@@ -36,6 +36,7 @@ from groundly_server.modules.grounding.application import (
 )
 from groundly_server.modules.grounding.ports import (
     Admissions,
+    BankFiles,
     BankStore,
     CourseFiles,
     HeldFiles,
@@ -236,6 +237,7 @@ class CoreProvider(Provider):
             SubjectGate,
             CacheSubjects,
             CourseFiles,
+            BankFiles,
             practice.Subjects,
         ],
     )

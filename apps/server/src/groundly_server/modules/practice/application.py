@@ -1,6 +1,7 @@
 """Practice's use cases: the student's answers, scored and summed on every read."""
 
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import cast
 
@@ -25,7 +26,7 @@ from groundly_contracts.api import (
 )
 from mediary.cqrs import Command, Query, command, query
 
-from groundly_server.modules.grounding import BankQuestion, BankTopic
+from groundly_server.modules.grounding import BankAvailability, BankQuestion, BankTopic
 from groundly_server.modules.practice.domain import (
     Answer,
     Attempt,
@@ -62,6 +63,29 @@ from groundly_server.modules.subjects import SubjectName, SubjectNotFound
 def _require_subject(subjects: Subjects, subject: str) -> None:
     if not subjects.exists(subject):
         raise SubjectNotFound(subject)
+
+
+@asynccontextmanager
+async def _evidence_read(
+    subjects: Subjects, bank: QuestionBank, admissions: Admissions, subject: str
+) -> AsyncIterator[tuple[str | None, BankAvailability]]:
+    """Capture the bank and source identities under admission, probe the linked folders outside
+    it, and reacquire it to assemble a fresh snapshot of the same bank."""
+    async with admissions.admission(subject):
+        _require_subject(subjects, subject)
+        marker, _ = await bank.questions(subject, [])
+        if marker is None:
+            yield marker, {}
+            return
+        sources = bank.sources(subject)
+    while True:
+        availability = await bank.availability(sources)
+        async with admissions.admission(subject):
+            _require_subject(subjects, subject)
+            sources = bank.sources(subject)
+            if set(sources) == availability.keys():
+                yield marker, availability
+                return
 
 
 def _topic(topic: BankTopic) -> Topic:
@@ -150,11 +174,13 @@ class CheckAnswerHandler:
 
     async def handle(self, q: CheckAnswer) -> CheckResult:
         subject = SubjectName.parse(q.subject)
-        async with self._admissions.admission(subject):
-            _require_subject(self._subjects, subject)
-            check_id("the question id", q.question_id)
-            marker, found = await self._bank.questions(subject, [q.question_id])
-            if marker != q.bank:
+        check_id("the question id", q.question_id)
+        async with _evidence_read(self._subjects, self._bank, self._admissions, subject) as (
+            before,
+            present,
+        ):
+            marker, found = await self._bank.questions(subject, [q.question_id], present)
+            if marker != q.bank or marker != before:
                 raise BankReplaced(subject)
             question = found.get(q.question_id)
             if question is None:
@@ -360,16 +386,25 @@ class GetAttemptHandler:
 
     async def handle(self, q: GetAttempt) -> AttemptResult:
         subject = SubjectName.parse(q.subject)
-        async with self._admissions.admission(subject):
-            _require_subject(self._subjects, subject)
-            check_id("the attempt id", q.attempt_id)
-            topics = tuple(_topic(t) for t in (await self._bank.overview(subject)).topics)
+        check_id("the attempt id", q.attempt_id)
+        async with _evidence_read(self._subjects, self._bank, self._admissions, subject) as (
+            before,
+            availability,
+        ):
+            overview = await self._bank.overview(subject)
+            if overview.marker != before:
+                raise BankReplaced(subject)
+            topics = tuple(_topic(t) for t in overview.topics)
             stored = await self._attempts.read(subject)
             attempt = next((a for a in stored if a.id == q.attempt_id), None)
             if attempt is None:
                 raise UnknownAttempt(subject)
             # A question the bank's two reads disagree about was removed in between.
-            _, found = await self._bank.questions(subject, [a.question_id for a in attempt.answers])
+            marker, found = await self._bank.questions(
+                subject, [a.question_id for a in attempt.answers], availability
+            )
+            if marker != overview.marker:
+                raise BankReplaced(subject)
             present = _question_ids(topics) & found.keys()
             known = mastery(topics, [a for t in stored for a in t.answers])
             touched = {a.topic_id for a in attempt.answers}
@@ -409,16 +444,23 @@ class GetAnswersToReviewHandler:
 
     async def handle(self, q: GetAnswersToReview) -> AnswersToReview:
         subject = SubjectName.parse(q.subject)
-        async with self._admissions.admission(subject):
-            _require_subject(self._subjects, subject)
+        async with _evidence_read(self._subjects, self._bank, self._admissions, subject) as (
+            before,
+            availability,
+        ):
+            overview = await self._bank.overview(subject)
+            if overview.marker != before:
+                raise BankReplaced(subject)
             history = [a for attempt in await self._attempts.read(subject) for a in attempt.answers]
-            topics = tuple(_topic(t) for t in (await self._bank.overview(subject)).topics)
+            topics = tuple(_topic(t) for t in overview.topics)
             waiting = _awaiting(history, _question_ids(topics))
             found: dict[int, BankQuestion] = {}
             while waiting:
                 # Hydrate evidence only for the next batch; counts need only the bank's ids.
                 wanted = [a.question_id for a in waiting[:REVIEW_BATCH]]
-                _, found = await self._bank.questions(subject, wanted)
+                marker, found = await self._bank.questions(subject, wanted, availability)
+                if marker != overview.marker:
+                    raise BankReplaced(subject)
                 missing = set(wanted) - found.keys()
                 if not missing:
                     break

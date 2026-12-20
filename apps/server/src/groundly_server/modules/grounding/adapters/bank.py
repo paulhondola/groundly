@@ -37,7 +37,7 @@ class SqlBankStore:
         return await run_unit_of_work(work)
 
     async def questions(
-        self, subject: str, ids: Sequence[int]
+        self, subject: str, ids: Sequence[int], *, include_sources: bool
     ) -> tuple[str | None, dict[int, StoredQuestion]]:
         if not self._database.exists(subject):
             return None, {}
@@ -48,6 +48,8 @@ class SqlBankStore:
             with engine.begin() as conn:
                 conn.exec_driver_sql("BEGIN")
                 marker = created_at(conn)
+                if not wanted:
+                    return marker, {}
                 rows = conn.execute(select(questions_table).where(_questions.id.in_(wanted))).all()
                 found = {r.id for r in rows}
                 options: dict[int, list[Option]] = {}
@@ -57,7 +59,11 @@ class SqlBankStore:
                     .order_by(_options.question_id, _options.position)
                 ):
                     options.setdefault(o.question_id, []).append(Option(o.text, o.correct))
-                sources = evidence_by_owner(conn, question_evidence_table, "question_id", found)
+                sources = (
+                    evidence_by_owner(conn, question_evidence_table, "question_id", found)
+                    if include_sources
+                    else {}
+                )
                 return marker, {
                     r.id: StoredQuestion(
                         r.id,

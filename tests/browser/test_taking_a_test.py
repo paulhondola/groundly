@@ -535,3 +535,43 @@ async def test_a_corrupt_pending_submission_is_replaced(site, page, damage):
     await expect(page.get_by_role("textbox")).to_be_enabled()
     after = await _stored(page, tid)
     assert after["token"] != before["token"] and "submission" not in after
+
+
+@pytest.mark.parametrize(
+    "damage", ["null_source", "bad_source", "foreign", "open", "bad_key", "no_answer", None]
+)
+async def test_a_saved_check_is_validated_on_reload(site, page, damage):
+    tid = await _course(site)
+    await page.goto(_url(site, tid))
+    await _show(page, "single")
+    await page.keyboard.press("1")
+    await page.get_by_role("button", name="Check", exact=True).click()
+    await expect(page.get_by_role("status")).to_be_visible()
+    before = await _stored(page, tid)
+    (qid,) = before["checks"]
+    checked = before["checks"][qid]
+    if damage == "null_source":
+        checked["sources"] = [None]
+    elif damage == "bad_source":
+        checked["sources"][0]["relative_path"] = None
+    elif damage == "foreign":
+        before["checks"]["9999"] = before["checks"].pop(qid)
+    elif damage == "open":
+        open_id = str(next(q["id"] for q in before["questions"] if q["kind"] == "open"))
+        before["checks"][open_id] = before["checks"].pop(qid)
+    elif damage == "bad_key":
+        checked["key"] = [9999]
+    elif damage == "no_answer":
+        del before["answers"][qid]
+    key = f"groundly:test:demo:{tid}"
+    await page.evaluate("([k, v]) => sessionStorage.setItem(k, v)", [key, json.dumps(before)])
+    await page.reload()
+    await _show(page, "single")
+    after = await _stored(page, tid)
+    if damage is None:
+        assert after["token"] == before["token"] and after["checks"] == before["checks"]
+        await expect(page.get_by_role("status")).to_be_visible()
+        await expect(page.get_by_role("list", name="Passages")).to_be_visible()
+    else:
+        assert after["token"] != before["token"] and after["checks"] == {}
+        await expect(page.locator("input").first).to_be_enabled()

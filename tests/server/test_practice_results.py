@@ -137,8 +137,10 @@ async def test_the_history_does_not_load_question_sources(bank):
 
     class NoQuestions:
         overview = bank.reader.overview
+        availability = bank.reader.availability
+        sources = bank.reader.sources
 
-        async def questions(self, subject, ids):
+        async def questions(self, subject, ids, availability=None):
             raise AssertionError("the history read a question")
 
     from groundly_server.modules.practice.application import ListAttemptsHandler
@@ -206,6 +208,8 @@ async def test_a_question_removed_between_the_two_reads_shows_as_removed(bank):
             return before
 
         questions = bank.reader.questions
+        availability = bank.reader.availability
+        sources = bank.reader.sources
 
     result = await bank.result(made, reader=Stale())
     assert [a.removed for a in result.answers] == [True, False]

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import threading
+from pathlib import Path
 
 import pytest
 from groundly_server.modules.jobs.application import JobRunner
@@ -25,7 +26,7 @@ from groundly_server.modules.practice import (
 )
 from groundly_server.modules.practice import adapters as practice_adapters
 from groundly_server.modules.practice.application import ReviewAnswersHandler
-from groundly_server.modules.subjects import RemoveSubject, SubjectNotFound
+from groundly_server.modules.subjects import RemoveSubject, Source, SubjectNotFound
 from groundly_server.modules.subjects.application import RemoveSubjectHandler
 
 from tests.server.fakes import InMemoryJobStore
@@ -480,3 +481,113 @@ async def test_a_subject_removal_waits_for_a_progress_read(tmp_path, monkeypatch
         assert waiting
     finally:
         await runner.shutdown()
+
+
+async def test_draw_and_submit_do_not_probe_linked_source_availability(bank, monkeypatch):
+    async def unavailable(subject):
+        raise AssertionError("a test that returns no passages probed the filesystem")
+
+    monkeypatch.setattr(bank.files, "source_availability", unavailable)
+    assert len((await bank.draw()).questions) == 10
+    await bank.submit([bank.given(bank.ids[bank.subs[0]][0])])
+
+
+@pytest.mark.parametrize("name", ["check", "result", "waiting"])
+async def test_a_stalled_availability_probe_does_not_hold_admission(bank, monkeypatch, name):
+    choice, written = bank.ids[bank.subs[0]][0], _open(bank)
+    attempt = await bank.submit([bank.given(choice), bank.given(written)])
+    entered, release = asyncio.Event(), asyncio.Event()
+    real = bank.files.source_availability
+
+    async def hold(subject):
+        entered.set()
+        await release.wait()
+        return await real(subject)
+
+    monkeypatch.setattr(bank.files, "source_availability", hold)
+    reads = {
+        "check": lambda: bank.check(choice, (0,)),
+        "result": lambda: bank.result(attempt),
+        "waiting": bank.waiting,
+    }
+    reading = asyncio.create_task(reads[name]())
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        # Removing a question requires the same admission. The read must then use the new bank.
+        await asyncio.wait_for(bank.remove(choice, written), 2)
+        release.set()
+        if name == "check":
+            with pytest.raises(QuestionGone):
+                await asyncio.wait_for(reading, 2)
+        else:
+            shown = await asyncio.wait_for(reading, 2)
+            if name == "result":
+                assert all(a.removed for a in shown.answers)
+            else:
+                assert not shown.answers
+    finally:
+        release.set()
+        await asyncio.gather(reading, return_exceptions=True)
+
+
+async def test_an_availability_probe_cannot_describe_a_replaced_source(bank, monkeypatch):
+    choice = bank.ids[bank.subs[0]][0]
+    entered, release = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def hold(subject):
+        current = dict(bank.files.present)
+        calls.append(current)
+        if len(calls) == 1:
+            entered.set()
+            await release.wait()
+        return current
+
+    monkeypatch.setattr(bank.files, "source_availability", hold)
+    reading = asyncio.create_task(bank.check(choice, (0,)))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        async with asyncio.timeout(2), bank.admissions.admission("os"):
+            bank.files.linked = [Source("course", Path("/new-course"))]
+            bank.files.present = {"course": False}
+        release.set()
+        checked = await asyncio.wait_for(reading, 2)
+        assert calls == [{"course": True}, {"course": False}]
+        assert checked.sources[0].state == "current" and not checked.sources[0].available
+    finally:
+        release.set()
+        await asyncio.gather(reading, return_exceptions=True)
+
+
+@pytest.mark.parametrize("name", ["check", "result", "waiting"])
+async def test_evidence_reads_refuse_a_bank_replaced_during_availability_probe(
+    bank, monkeypatch, name
+):
+    choice, written = bank.ids[bank.subs[0]][0], _open(bank)
+    marker = await bank.marker()
+    attempt = await bank.submit([bank.given(choice), bank.given(written)])
+    entered, release = asyncio.Event(), asyncio.Event()
+    real = bank.files.source_availability
+
+    async def hold(subject):
+        entered.set()
+        await release.wait()
+        return await real(subject)
+
+    monkeypatch.setattr(bank.files, "source_availability", hold)
+    reads = {
+        "check": lambda: bank.check(choice, (0,), bank=marker),
+        "result": lambda: bank.result(attempt),
+        "waiting": bank.waiting,
+    }
+    reading = asyncio.create_task(reads[name]())
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        async with asyncio.timeout(2), bank.admissions.admission("os"):
+            bank.replace_bank()
+        release.set()
+        with pytest.raises(BankReplaced):
+            await asyncio.wait_for(reading, 2)
+    finally:
+        release.set()
+        await asyncio.gather(reading, return_exceptions=True)

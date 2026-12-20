@@ -42,9 +42,15 @@ async def test_subject_catalog_reports_existence_and_availability(tmp_path: Path
     assert catalog.exists("demo") is True
     assert catalog.exists("nope") is False
     assert await catalog.source_availability("demo") == {"course": True}
+    assert await catalog.source_presence(catalog.sources("demo")) == {
+        Source("course", course.resolve()): True
+    }
 
     course.rename(tmp_path / "moved")
     assert await catalog.source_availability("demo") == {"course": False}
+    assert await catalog.source_presence(catalog.sources("demo")) == {
+        Source("course", course.resolve()): False
+    }
 
 
 async def test_subject_catalog_delegates_sources_and_materials(tmp_path: Path) -> None:

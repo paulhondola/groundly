@@ -3,6 +3,7 @@ real reader and handlers. Only the files the passages cite are faked."""
 
 import asyncio
 import shutil
+from pathlib import Path
 
 from groundly_server.infra.progress_db import ProgressDatabase
 from groundly_server.infra.subject_db import SubjectDatabase, materials_table
@@ -37,7 +38,7 @@ from groundly_server.modules.practice.application import (
     ReviewAnswersHandler,
     SubmitAttemptHandler,
 )
-from groundly_server.modules.subjects import Manifest
+from groundly_server.modules.subjects import Manifest, Source
 from groundly_server.modules.subjects.adapters import FileRegistry
 from sqlalchemy import insert, text, update
 
@@ -63,12 +64,20 @@ class Files:
     def __init__(self, registry):
         self._registry = registry
         self.present = {"course": True}
+        self.linked = [Source("course", Path("/course"))]
 
     def exists(self, subject):
         return self._registry.manifest(subject) is not None
 
     async def source_availability(self, subject):
         return self.present
+
+    def sources(self, subject):
+        return list(self.linked)
+
+    async def source_presence(self, sources):
+        present = await self.source_availability("os")
+        return {s: present.get(s.name, False) for s in sources}
 
 
 def passage(handle, path="a.pdf"):

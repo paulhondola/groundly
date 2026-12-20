@@ -1,6 +1,7 @@
 """The question bank as another module reads it: the same evidence the map shows."""
 
 import sqlite3
+from pathlib import Path
 
 import pytest
 from groundly_server.infra.subject_db import SubjectDatabase, materials_table
@@ -15,7 +16,7 @@ from groundly_server.modules.grounding.domain import (
     PlannedTopic,
     QuestionDraft,
 )
-from groundly_server.modules.subjects import Manifest
+from groundly_server.modules.subjects import Manifest, Source
 from groundly_server.modules.subjects.adapters import FileRegistry
 from sqlalchemy import insert, update
 
@@ -29,6 +30,12 @@ class _Files:
 
     async def source_availability(self, subject):
         return self._present
+
+    def sources(self, subject):
+        return [Source(name, Path("/") / name) for name in self._present]
+
+    async def source_presence(self, sources):
+        return {s: self._present[s.name] for s in sources}
 
 
 @pytest.fixture
@@ -141,7 +148,10 @@ async def test_a_question_comes_in_full(database):
     _change(database, "c.pdf", available=False)  # its file was not found by the last scan
     present = {"course": False}  # the source is unplugged
 
-    marker, found = await _reader(database, present).questions("os", [first, second, 999])
+    reader = _reader(database, present)
+    marker, found = await reader.questions(
+        "os", [first, second, 999], await reader.availability(reader.sources("os"))
+    )
 
     assert marker is not None and sorted(found) == [first, second]
     q = found[first]

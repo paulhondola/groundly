@@ -396,3 +396,31 @@ async def test_a_cached_files_drawer_keeps_the_maps_retry(site, page):
     await page.get_by_role("button", name="Try again").click()
     await expect(page.get_by_role("button", name=title(LEDGER))).to_be_visible()
     await expect(page.get_by_role("alert")).to_have_count(0)
+
+
+async def test_a_cached_map_keeps_the_closed_files_drawers_retry(site, page):
+    await index(site, **_files(LEDGER))
+    await map_course(site, "demo", draft(LEDGER))
+    tree_pattern = "**/api/subjects/demo/tree"
+    outline_pattern = "**/api/subjects/demo/outline"
+
+    async def unavailable(route):
+        await route.fulfill(status=503, json={"detail": "Groundly is unavailable"})
+
+    await page.route(outline_pattern, unavailable)
+    await page.goto(f"{site.url}/s/demo")
+    await expect(page.get_by_role("button", name=title(LEDGER))).to_be_visible()
+    await expect(page.get_by_role("alert")).to_have_text("Files: Groundly is unavailable")
+    await expect(page.get_by_role("button", name="Files")).to_have_attribute(
+        "aria-expanded", "false"
+    )
+    await page.route(tree_pattern, unavailable)
+    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+    await expect(page.get_by_role("alert")).to_have_text("Groundly is unavailable")
+    await expect(page.get_by_role("alert")).to_have_count(1)
+    await expect(page.get_by_role("button", name="Try again")).to_be_visible()
+    await page.unroute(tree_pattern)
+    await page.unroute(outline_pattern)
+    await page.get_by_role("button", name="Try again").click()
+    await expect(page.get_by_role("button", name=title(LEDGER))).to_be_visible()
+    await expect(page.get_by_role("alert")).to_have_count(0)

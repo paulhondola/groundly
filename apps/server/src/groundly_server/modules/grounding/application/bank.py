@@ -8,7 +8,10 @@ from groundly_contracts.api import TopicSource
 
 from groundly_server.modules.grounding.application.evidence import topic_source
 from groundly_server.modules.grounding.domain import Option, Topic
-from groundly_server.modules.grounding.ports import BankStore, CourseFiles
+from groundly_server.modules.grounding.ports import BankFiles, BankStore
+from groundly_server.modules.subjects import Source
+
+BankAvailability = dict[Source, bool]
 
 
 @dataclass(frozen=True)
@@ -41,7 +44,7 @@ class BankQuestion:
     code: str | None
     options: tuple[Option, ...]  # a position is an index
     reference_answer: str | None
-    sources: tuple[TopicSource, ...]  # in citation order
+    sources: tuple[TopicSource, ...]  # in citation order, when availability was requested
 
 
 def _topic(topic: Topic) -> BankTopic:
@@ -54,7 +57,7 @@ def _topic(topic: Topic) -> BankTopic:
 
 
 class BankReader:
-    def __init__(self, files: CourseFiles, bank: BankStore) -> None:
+    def __init__(self, files: BankFiles, bank: BankStore) -> None:
         self._files = files
         self._bank = bank
 
@@ -62,13 +65,19 @@ class BankReader:
         marker, topics = await self._bank.overview(subject)
         return BankOverview(marker, tuple(_topic(t) for t in topics))
 
+    def sources(self, subject: str) -> list[Source]:
+        return self._files.sources(subject)
+
+    async def availability(self, sources: Sequence[Source]) -> BankAvailability:
+        return await self._files.source_presence(sources)
+
     async def questions(
-        self, subject: str, ids: Sequence[int]
+        self, subject: str, ids: Sequence[int], availability: BankAvailability | None = None
     ) -> tuple[str | None, dict[int, BankQuestion]]:
-        marker, stored = await self._bank.questions(subject, ids)
-        if not stored:
-            return marker, {}
-        present = await self._files.source_availability(subject)
+        marker, stored = await self._bank.questions(
+            subject, ids, include_sources=availability is not None
+        )
+        present = {s.name: available for s, available in (availability or {}).items()}
         return marker, {
             i: BankQuestion(
                 q.id,

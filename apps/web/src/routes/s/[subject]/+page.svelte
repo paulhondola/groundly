@@ -113,17 +113,14 @@
     new Map((progress.isError ? [] : progress.data?.topics ?? []).flatMap((t) => [t, ...t.subtopics]).map((t) => [t.id, t])),
   );
 
-  // Every failure is shown once, however many queries share it. An open drawer shows the
-  // outline's own.
-  const drawerRetry = $derived(!!outline.error &&
-    (!outline.data || (!tree.data && tree.error?.message === outline.error.message)));
-  const alerts = $derived.by(() => {
-    const shown: { text: string; retry: boolean }[] = [];
-    const seen = new Set<string>(filesOpen && outline.error ? [outline.error.message] : []);
+  // Each message is shown once and is retryable if any query with that message needs a retry.
+  const groupedErrors = $derived.by(() => {
+    const shown = new Map<string, { text: string; retry: boolean }>();
     const add = (error: Error | null, retry: boolean, prefix = "") => {
-      if (!error || seen.has(error.message)) return;
-      seen.add(error.message);
-      shown.push({ text: prefix + error.message, retry });
+      if (!error) return;
+      const existing = shown.get(error.message);
+      if (existing) existing.retry ||= retry;
+      else shown.set(error.message, { text: prefix + error.message, retry });
     };
     add(tree.error, !tree.data);
     add(outline.error, !outline.data, "Files: ");
@@ -131,6 +128,12 @@
     add(attempts.error, false);
     return shown;
   });
+  const drawerRetry = $derived(!!outline.error && !!groupedErrors.get(outline.error.message)?.retry);
+  const alerts = $derived(
+    [...groupedErrors]
+      .filter(([message]) => !filesOpen || message !== outline.error?.message)
+      .map(([, alert]) => alert),
+  );
   const usableAnywhere = $derived(topics.some((t) => t.question_count > t.changed_question_count));
 </script>
 
