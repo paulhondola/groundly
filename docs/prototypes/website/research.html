@@ -1,11 +1,15 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Research · Groundly</title><link rel="stylesheet" href="showcase.css">
-<body class="lab"><header><a class="brand" href="index.html"><img src="mark.svg" alt="">Groundly</a><div class="links"><a href="index.html#session">Tour</a><a href="research.html" aria-current="page">Research</a><a href="engineering.html">Engineering</a></div></header>
-<main><div class="feature"><div><small>Bachelor’s thesis　 /　 Retrieval</small><h1>Why this passage?</h1>
-<p>A search for “the next chunk of work” might find the right words on the wrong slide. Try three ways of searching the same lecture, then combine their rankings.</p>
-<a class="source" href="https://github.com/paulhondola/groundly/blob/0a9b3a9/services/rag/src/groundly_rag/retrieval.py">Read the retrieval code ↗</a></div><div class="demo" data-kind="research"></div></div>
-<section><small>01　 /　 Interactive example</small><h2>Three rankings, one result.</h2><p class="statement" id="calc"></p>
-<p>BM25 matches keywords. Dense search compares meaning. Sparse search weights individual terms. Each channel gives a passage ranked <em>r</em> a contribution of 1 / (60 + r). Groundly sums these contributions using reciprocal rank fusion.</p>
-<p>The rankings above are illustrative. The scores are calculated here using Groundly’s formula, before optional reranking. Line lengths show position, not score magnitude.</p></section>
+<link rel="stylesheet" href="instruments.css"><body class="lab book"><header><a class="brand" href="index.html"><img src="mark.svg" alt="">Groundly</a><div class="links"><a href="index.html#session">Tour</a><a href="research.html" aria-current="page">Research</a><a href="engineering.html">Engineering</a></div></header>
+<main><div class="intro"><small>Research notebook　 /　 Experiment 01</small><h1>Which passage wins?</h1><p>“Who gets the next chunk of work?” Three searches of one OpenMP lecture give three different answers. Switch channels on or off to see which passage comes first.</p></div>
+<div class="instrument">
+<div class="toolbar"><small>Fig. 01　 /　 Search channels</small><div class="controls" id="channels"></div></div>
+<div class="sheetGrid"><div class="graphPaper"><svg id="chart" viewBox="0 0 620 376" role="img" aria-label="Passage ranks by channel and final position"></svg></div>
+<div class="margin" aria-live="polite"><small id="trial"></small><h3 id="winner"></h3><p id="observe"></p><code id="calc"></code></div></div>
+<div class="strip"><small>Illustrative rankings　·　k = 60</small><div class="controls"><button id="reset">Reset</button><button class="bright" id="record">Record trial ↓</button></div></div></div>
+<p class="caption">Follow each numbered passage across the columns. Higher means a better rank. The final column shows the combined result before reranking.</p>
+<section><small>Lab notes　 /　 Session only</small><h2>Trial log</h2><table><thead><tr><th>Trial</th><th>Channels</th><th>First place</th><th>Score</th><th></th></tr></thead><tbody id="journal"></tbody></table>
+<p id="empty">Record a trial, change the channels and compare. Reloading clears your notes.</p>
+<details><summary>How the scores are calculated</summary><p>BM25 matches keywords. Dense search compares meaning. Sparse search weights individual terms. Each selected channel gives a passage ranked <em>r</em> a contribution of 1 / (60 + r). Groundly sums these contributions using reciprocal rank fusion.</p><p>The ranks are sample inputs. This notebook computes scores locally using Groundly’s formula.</p><a class="source" href="https://github.com/paulhondola/groundly/blob/0a9b3a9/services/rag/src/groundly_rag/retrieval.py">Read the retrieval code ↗</a></details></section>
 <section><small>02　 /　 Measured · Groundly v1</small><h2>What did the first version achieve?</h2>
 <p>One parallel algorithms course, 200 files and 50 search queries. These measurements establish the comparison point for v2 on a 16 GB M1 Pro MacBook Pro.</p>
 <div class="columns"><div><div class="metric">94%</div><p>Queries with the exact target in the top eight results.</p></div><div><div class="metric">920 ms</div><p>Median search latency. The 95th percentile was 1,304 ms.</p></div><div><div class="metric">259.5 s</div><p>Median indexing time across five runs, producing 1,395 chunks.</p></div></div>
@@ -14,4 +18,4 @@
 <details open><summary>OCR comparison · Proposed experiment</summary><p>Keep the lecture pages and queries fixed. Compare Docling with RapidOCR, Granite-Docling and MinerU on formulas, tables and scanned text. Track transcription errors, retrieval hits, runtime and peak memory together.</p></details>
 <details><summary>MeMo · Future research</summary><p>Could a learned memory help recall concepts across lectures? Compare its output against the original passages. Keep generated recall separate from evidence a student can cite.</p></details></section></main>
 <footer><a href="index.html#explore">← Back to Groundly</a><a href="engineering.html">Engineering →</a></footer>
-<script src="showcase.js"></script></body></html>
+<script src="notebook.js"></script></body></html>

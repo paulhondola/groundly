@@ -1,0 +1,49 @@
+.lab{--ink:#e7eaee;--hair:#2a3038;--dim:#a6aeba}
+.lab .intro{padding:clamp(38px,5vw,78px) 0 34px}
+.lab .intro h1{font-size:clamp(42px,5.6vw,76px);margin:14px 0}
+.lab .intro p{max-width:660px}
+.lab button{cursor:pointer;color:var(--ink);font:500 14px G,Arial;background:#14181e;border:1px solid #373e48;border-radius:7px;padding:10px 15px}
+.lab button:hover{border-color:#a6aeba}
+.lab button[aria-pressed=true],.lab .bright{background:var(--ink);color:#101318;border-color:var(--ink)}
+.lab button:disabled{opacity:.45;cursor:default}
+.instrument{border:1px solid var(--hair);overflow:hidden;background:#0e1115}
+.lab .toolbar,.lab .strip{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:18px 24px;flex-wrap:wrap}
+.toolbar{border-bottom:1px solid var(--hair)}.strip{border-top:1px solid var(--hair)}
+.lab .controls{display:flex;gap:7px;flex-wrap:wrap}
+.instrument svg{display:block;width:100%;height:auto;font-family:M,monospace}
+.lab .caption{font-size:14px;margin:12px 0 38px;max-width:none}
+.lab .sheetGrid{display:grid;grid-template-columns:1.75fr 1fr}
+.lab .margin{border-left:1px solid var(--hair);padding:28px;display:flex;flex-direction:column;justify-content:center;align-items:start}
+.lab .margin p{font-size:16px;margin:8px 0 20px}
+.lab .margin h3{margin:12px 0 4px;font-size:26px}
+.lab .margin code{display:block;color:var(--ink);line-height:1.8}
+.book .intro h1,.book h2,.book .margin h3{font-family:Georgia,serif;font-weight:400;letter-spacing:-.043em}
+.book .instrument{border-radius:4px;background:#111418}
+.book .graphPaper{background:repeating-linear-gradient(0deg,#ffffff06 0 1px,transparent 1px 30px);display:flex;align-items:center;padding:18px 0}
+.book .margin{border-left:3px double #383f48}
+.book .toolbar{justify-content:flex-start}.book .controls{margin-left:auto}
+.book table{font:13px M,monospace;border-collapse:collapse;width:100%;text-align:left}
+.book th,.book td{padding:14px 8px;border-bottom:1px solid var(--hair);font-weight:400}
+.book th{color:#939eae}.book #journal td:last-child{text-align:right}
+.book #journal button{font-size:12px;padding:6px 9px}
+.book .strip small{letter-spacing:0;text-transform:none}
+.blueprint .instrument{border-radius:12px}
+.blueprint .plan{display:grid;align-items:center;background:radial-gradient(#303641 .8px,transparent .9px) center/18px 18px,linear-gradient(90deg,#ffffff05 1px,transparent 1px) center/90px 90px,linear-gradient(#ffffff05 1px,transparent 1px) center/90px 90px;background-color:#0b0e12}
+.blueprint .margin{justify-content:start;padding:28px 20px}
+.blueprint .margin button{background:transparent;text-align:left;display:flex;width:100%;gap:13px;align-items:center;border:0;border-bottom:1px solid var(--hair);border-radius:0;padding:16px 6px;color:#929ca9}
+.blueprint .margin button[aria-current=true]{color:white;background:#ffffff09;box-shadow:inset 2px 0 #e7eaee}
+.blueprint .margin b{font:12px M,monospace}
+.blueprint .margin p{margin:18px 0 0;font-size:15px;min-height:5em}
+.blueprint .strip{justify-content:start}.blueprint .strip small{margin-left:auto}
+@media(max-width:850px){.lab .sheetGrid{display:block}.lab .margin{border-left:none;border-top:1px solid var(--hair);padding:20px}.lab .toolbar,.lab .strip{padding:14px}.book .controls{margin-left:0}.lab button{font-size:13px;padding:8px 11px}.book .graphPaper{padding:0}.book table{font-size:11px}.book th,.book td{padding:10px 4px}.blueprint .margin button{padding:11px 6px}.blueprint .margin p{min-height:0}.blueprint .strip small{margin-left:0}.lab .intro{padding:30px 0 16px}.lab .intro p{font-size:15px}.lab .intro h1{font-size:39px}}
+@media(prefers-reduced-motion:reduce){.instrument animateMotion{display:none}}
+@media(max-width:530px){.book table{table-layout:fixed;font-size:10px}.book th:first-child{width:12%}.book th:nth-child(4){width:21%}.book th:last-child{width:18%}.book #journal button{padding:5px}.book td{overflow-wrap:anywhere}}
+@media(max-width:850px){
+  .blueprint .instrument{display:flex;flex-direction:column}
+  .blueprint .sheetGrid{display:contents}
+  .blueprint .margin{order:4;display:grid;grid-template-columns:1fr}
+  .blueprint .margin p{grid-row:2;margin:8px 0;min-height:4.5em}
+  .blueprint .plan svg{max-height:42svh}
+  .blueprint .strip{gap:7px}
+  .blueprint .strip small{letter-spacing:0;font-size:10px}
+}
