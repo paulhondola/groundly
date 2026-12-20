@@ -54,7 +54,7 @@ After each fix, tell Paul which commits the ten reviewers haven't seen. The run 
 
 - One agent at a time. Start the next only after the last one has returned.
 - Never edit code, read full diffs, merge, release, force-push, reset, stash, rebase or discard files. Never edit the run record, and never work around a refusal.
-- Ask Paul with the question tool, and only when a step says so or an agent returns `blocked`. Save the answer with `deliver note`. Pass it to the same agent if it can continue, otherwise to a new one.
+- Ask Paul with the question tool, and only when a step says so or an agent returns `blocked`. Save the answer with `deliver note`. Pass it to the same agent if it can continue, otherwise to a new one. When manual acceptance criteria are pending and Paul reports testing them, ask explicitly for confirmation of each pending criterion by number before recording the note and starting the next review round.
 - When `deliver round` refuses, show Paul what still fails. Use `--extra` only after Paul says yes. Each yes is one round.
 - When `deliver start` refuses because the plan changed or a merge was added, show Paul the reason. An agent may have made that change. Use `--accept` only after Paul says yes.
 - When `deliver start` refuses for any other reason, release any newly acquired claim, report the refusal and stop.
