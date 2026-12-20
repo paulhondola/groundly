@@ -89,9 +89,7 @@ async def test_a_whole_test_by_keyboard(site, page, width):
         else:
             await expect(page.locator("input:checked")).to_have_count(1)
         labels = page.locator("label:has(input:checked)")
-        chosen[kind] = [
-            text.split(".", 1)[1].strip() for text in await labels.all_inner_texts()
-        ]
+        chosen[kind] = [text.split(".", 1)[1].strip() for text in await labels.all_inner_texts()]
         await expect(check).to_be_enabled()
         await check.click()
         await expect(page.get_by_role("status")).to_contain_text(re.compile("Right|Wrong"))

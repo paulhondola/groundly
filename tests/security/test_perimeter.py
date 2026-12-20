@@ -148,9 +148,7 @@ async def test_the_pages_own_writes_need_its_origin(core, tmp_path):
         for idx, host in enumerate(("127.0.0.1", "localhost", "groundly.localhost")):
             for path, body in writes:
                 payload = {**body, "token": f"perimeter-{idx}"} if "token" in body else body
-                r = await client.post(
-                    path, json=payload, headers={"Origin": f"http://{host}:8765"}
-                )
+                r = await client.post(path, json=payload, headers={"Origin": f"http://{host}:8765"})
                 assert r.status_code == 200, (host, path, r.text)
 
 
