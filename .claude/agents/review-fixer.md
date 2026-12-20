@@ -9,7 +9,7 @@ You handle the blockers from one review, or one finding an automatic check repor
 
 **First, check every blocker against the code. Don't edit anything.** Trace the case it describes. Mark each one confirmed or disputed, with evidence. Return that, and stop.
 
-**Then, only when told to, fix the confirmed ones.** For each, write a test that fails because of the problem, then fix the cause. If a test isn't possible, say why. Leave disputed blockers and advice alone. Don't change the plan's boxes.
+**Then, only when told to, fix the confirmed ones.** For each, write a test that fails because of the problem, then fix the cause. Before committing, check the symmetric case of any guard, deduplication or persisted schema you touched (for example, both open and closed states, or every field in the same stored record), and never widen an admission or lock boundary across filesystem or network probes. If a test isn't possible, say why. Leave disputed blockers and advice alone. Don't change the plan's boxes.
 
 ## Always
 

@@ -22,16 +22,17 @@
   const visible = $derived(filterTopics(topics, query));
 </script>
 
-{#snippet marks(topic: TopicNode)}
+{#snippet marks(topic: TopicNode, selected: boolean)}
   {@const mastery = progress.has(topic.id) ? masteryLabel(progress.get(topic.id)!) : null}
+  {@const tone = selected ? "text-foreground" : "text-muted-foreground"}
   {#if mastery}
-    <span class="text-xs font-normal text-muted-foreground">{mastery}</span>
+    <span class={["text-xs font-normal", tone]}>{mastery}</span>
   {/if}
   {#if topic.question_count > 0}
-    <span class="text-xs font-normal text-muted-foreground">{questionCount(topic.question_count)}</span>
+    <span class={["text-xs font-normal", tone]}>{questionCount(topic.question_count)}</span>
   {/if}
   {#if topic.source_changed}
-    <span class="rounded border border-border px-1 text-xs font-normal text-muted-foreground">source changed</span>
+    <span class={["rounded border border-border px-1 text-xs font-normal", tone]}>source changed</span>
   {/if}
 {/snippet}
 
@@ -67,7 +68,7 @@
                 {#if selectedId === topic.id}<ChevronRight class="size-4 shrink-0" aria-hidden="true" />{/if}
                 {topic.title}
               </span>
-              <span class="flex flex-wrap items-center gap-2">{@render marks(topic)}</span>
+              <span class="flex flex-wrap items-center gap-2">{@render marks(topic, selectedId === topic.id)}</span>
             </button>
           </h2>
           {#if topic.subtopics.length > 0}
@@ -83,7 +84,7 @@
                   >
                     {#if selectedId === sub.id}<ChevronRight class="size-4 shrink-0" aria-hidden="true" />{/if}
                     <span>{sub.title}</span>
-                    {@render marks(sub)}
+                    {@render marks(sub, selectedId === sub.id)}
                   </button>
                 </li>
               {/each}

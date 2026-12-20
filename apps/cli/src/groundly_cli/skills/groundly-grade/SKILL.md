@@ -15,7 +15,7 @@ Judge the written (`open`) answers of tests the student took on Groundly's page.
 ## Read the answers
 
 3. **Call `answers_to_review`** with the subject. It returns up to 20 answers awaiting review, oldest first, each with its `answer_id`, its question's stem and reference answer, the student's answer and the passages the question cites, plus `remaining`: how many more wait for a later call.
-4. **Open a page when a passage is too short to judge by,** only when its `uri` is set: pass the `uri` exactly as given to `get_page`. A `uri` without `#page` opens the whole file, so judge such a passage from its text instead. A passage whose `uri` is null can't be opened. One in state `changed` or `removed` is still the text the question was written from: judge by it.
+4. **Open a page when a passage is too short to judge by,** only when its `uri` is set: pass the `uri` exactly as given to `get_page`. Use that page context only if it still contains the saved passage; if a reindex changed the page, judge from the saved passage alone. A `uri` without `#page` opens the whole file, so judge such a passage from its text instead. A passage whose `uri` is null can't be opened. One in state `changed` or `removed` is still the text the question was written from: judge by it.
 
 ## Judge each answer
 

@@ -112,3 +112,38 @@ test("reopening a phase accepts its branch renamed between the codex/ and the cu
   git(opened.root, "branch", "-m", "codex/v2-phase-7");
   assert.equal(ensureWorkspace(root, "7", home).branch, "v2-phase-7");
 });
+
+test("opening a phase installs lefthook hooks when lefthook.yml is present", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "factory-lefthook-"));
+  const oldPath = process.env.PATH;
+  t.after(() => { process.env.PATH = oldPath; rmSync(dir, { recursive: true, force: true }); });
+  const root = join(dir, "repo");
+  mkdirSync(root);
+  git(root, "init", "-b", "main");
+  writeFileSync(join(root, "lefthook.yml"), "pre-commit:\n  jobs:\n    - name: staged-diff\n      run: git diff --cached --check\n");
+  git(root, "add", "lefthook.yml");
+  git(root, "-c", "user.name=Test", "-c", "user.email=t@example.invalid", "commit", "-m", "base");
+  git(dir, "init", "--bare", "origin");
+  git(root, "remote", "add", "origin", join(dir, "origin"));
+  git(root, "push", "origin", "main");
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  const hook = join(commonGitDir(root), "hooks", "pre-commit");
+  writeFileSync(join(bin, "lefthook"), `#!${process.execPath}
+const fs = require("node:fs");
+if (process.argv[2] !== "install") process.exit(1);
+fs.mkdirSync(${JSON.stringify(join(commonGitDir(root), "hooks"))}, { recursive: true });
+fs.writeFileSync(${JSON.stringify(hook)}, "#!/bin/sh\\n# lefthook\\n", { mode: 0o755 });
+`, { mode: 0o755 });
+  process.env.PATH = `${bin}:${oldPath}`;
+  const home = join(dir, "worktrees");
+  const ws = ensureWorkspace(root, "8", home);
+  assert.equal(readFileSync(hook, "utf8").includes("lefthook"), true);
+  // Once installed, reopening succeeds without calling lefthook again.
+  rmSync(join(bin, "lefthook"));
+  assert.equal(ensureWorkspace(root, "8", home).root, ws.root);
+  // Removing the hook when lefthook fails refuses clearly.
+  rmSync(hook);
+  writeFileSync(join(bin, "lefthook"), `#!${process.execPath}\nprocess.exit(1);\n`, { mode: 0o755 });
+  assert.throws(() => ensureWorkspace(root, "8", home), /Install lefthook hooks/);
+});

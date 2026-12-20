@@ -30,9 +30,12 @@ export const attemptsQuery = (subject: string) =>
   queryOptions({
     queryKey: ["attempts", subject],
     queryFn: async () => {
-      const { data, error } = await api.GET("/api/subjects/{subject}/attempts", {
+      const { data, error, response } = await api.GET("/api/subjects/{subject}/attempts", {
         params: { path: { subject } },
       });
+      // A definitive absence replaces previously cached past-test links.
+      if (response.status === 404)
+        return { notFound: message(error, `could not load the tests of ${subject}`) };
       if (error) throw new Error(message(error, `could not load the tests of ${subject}`));
       return data;
     },

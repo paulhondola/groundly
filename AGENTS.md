@@ -42,6 +42,7 @@ uv run --locked pytest
 uv run --locked --all-packages lint-imports --no-cache
 uv run --locked --all-packages pyrefly check
 uv run --locked --all-packages ruff check src apps packages services tests
+uv run --locked ruff format --check .
 ```
 
 ## Working rules

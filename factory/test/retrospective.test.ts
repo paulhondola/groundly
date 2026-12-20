@@ -99,3 +99,53 @@ test("the merged phase can retire without losing its retrospective or affecting 
   assert.deepEqual(resolveRetrospective(primary, url), { kind: "archive", archive: archived });
   assert.equal(git(primary, "show", `${archived.report.commit}:${report}`), "# Report");
 });
+
+test("a delivery whose PR was merged before ready still resolves, takes over the claim and archives", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "factory-retro-early-"));
+  const oldPath = process.env.PATH;
+  t.after(() => { process.env.PATH = oldPath; rmSync(dir, { force: true, recursive: true }); });
+  const primary = join(dir, "primary");
+  mkdirSync(primary);
+  git(primary, "init", "-b", "main");
+  git(primary, "config", "user.email", "test@example.invalid");
+  git(primary, "config", "user.name", "Factory test");
+  git(primary, "config", "commit.gpgsign", "false");
+  writeFileSync(join(primary, "README.md"), "# Groundly\n");
+  git(primary, "add", "README.md");
+  git(primary, "commit", "-m", "Base");
+  git(dir, "init", "--bare", "origin");
+  git(primary, "remote", "add", "origin", join(dir, "origin"));
+  git(primary, "push", "origin", "main");
+  const ws = ensureWorkspace(primary, "7", join(dir, "worktrees"));
+  const url = "https://github.com/example/groundly/pull/69";
+  const revision = git(ws.root, "rev-parse", "HEAD");
+  const run: Run = {
+    plan: "docs/superpowers/plans/7.md", branch: ws.branch, base: revision, start: revision, head: revision,
+    planBlob: revision, rounds: { ci: { heads: [], limit: 3 }, review: { heads: [], limit: 3 } },
+    notes: [], ci: null, review: null, done: false, pr: { number: 69, url },
+    sessions: [{ host: "codex", session: "test-session", root: ws.root }],
+  };
+  save(ws.root, run);
+  remember(ws.root, ["fix"], {});
+  const data = JSON.stringify({ number: 69, url, state: "MERGED", isDraft: false, baseRefName: "main", headRefOid: revision });
+  writeFileSync(join(dir, "gh"), `#!${process.execPath}\nconsole.log(${JSON.stringify(data)});\n`, { mode: 0o755 });
+  process.env.PATH = `${dir}:${oldPath}`;
+  const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+  acquireClaim(ws.root, "deliver", "delivery-session");
+  const resolved = resolveRetrospective(primary, "69");
+  assert.equal(resolved.kind, "live");
+  assert.equal(resolved.kind === "live" && resolved.mergedBeforeReady, true);
+  const retro = JSON.parse(execFileSync(process.execPath, [cli, "claim", "acquire", "retro", "retro-session"],
+    { cwd: ws.root, env: { ...process.env, GROUNDLY_FACTORY_CLAIM: "" }, encoding: "utf8", stdio: "pipe" }));
+  assert.equal(retro.activity, "retro");
+  releaseClaim(ws.root, retro.token);
+  git(ws.root, "switch", "-c", "retro/phase-7", "origin/main");
+  const report = "factory/retros/7.md";
+  mkdirSync(dirname(join(ws.root, report)), { recursive: true });
+  writeFileSync(join(ws.root, report), "# Phase 7\n");
+  git(ws.root, "add", report);
+  git(ws.root, "commit", "-m", "Retrospective");
+  const archived = archiveRetrospective(ws.root, report, url);
+  assert.equal(archived.mergedBeforeReady, true);
+  assert.deepEqual(resolveRetrospective(primary, url), { kind: "archive", archive: archived });
+});

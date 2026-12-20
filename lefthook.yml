@@ -2,3 +2,9 @@ pre-commit:
   jobs:
     - name: staged-diff
       run: git diff --cached --check
+    - name: ruff-check
+      glob: "*.py"
+      run: uv run --locked ruff check {staged_files}
+    - name: ruff-format
+      glob: "*.py"
+      run: uv run --locked ruff format --check {staged_files}
