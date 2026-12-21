@@ -47,7 +47,8 @@ def _target() -> StreamableHttpTransport | None:
 
 
 def main() -> None:
-    build_relay(_target).run()
+    # No banner: FastMCP's looks up its latest release online, and a run's relay must not.
+    build_relay(_target).run(show_banner=False)
 
 
 if __name__ == "__main__":

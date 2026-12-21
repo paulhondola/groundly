@@ -97,3 +97,19 @@ async def test_a_missing_socket_names_the_cause(socket_path, tmp_path, monkeypat
         with pytest.raises(ToolError, match="isn't running"):
             await client.call_tool("search", {"subject": "demo", "query": "q"})
         assert "search" in [t.name for t in await client.list_tools()]
+
+
+async def test_the_relay_prints_no_banner_and_so_asks_for_no_update(tmp_path):
+    """FastMCP's banner looks up its latest release online; a run's relay must not."""
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "groundly_mcp",
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
+        env={**os.environ, "GROUNDLY_HOME": str(tmp_path)},
+    )
+    _, errors = await asyncio.wait_for(process.communicate(), 30)
+    assert process.returncode == 0
+    assert "gofastmcp.com" not in errors.decode()

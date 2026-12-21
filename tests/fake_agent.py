@@ -223,6 +223,7 @@ async def answer_as_another_version(
 async def main() -> None:
     script = json.loads(Path(os.environ["FAKE_AGENT_SCRIPT"]).read_text())
     reader, writer = await stdio_streams()
+    writer.transport.set_write_buffer_limits(0)  # drain() empties it, so `exit` loses nothing
     if script["protocol_version"] != 2:
         await answer_as_another_version(script["protocol_version"], reader, writer)
         return
