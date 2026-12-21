@@ -174,8 +174,8 @@ class RunInfo(_Strict):
     flow: RunFlow
     topic_id: int | None
     agent: str
-    gate_writes: GateWrites | None   # None until the run ends
-    isolation: Isolation | None      # None until the run ends
+    gate_writes: GateWrites | None   # None until the run ends, and for a run a crashed Core left
+    isolation: Isolation | None      # None in the same two cases
 
 class RunDetail(RunInfo):
     steps: list[RunStep]
