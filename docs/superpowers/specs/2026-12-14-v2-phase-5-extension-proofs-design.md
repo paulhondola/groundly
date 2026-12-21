@@ -14,9 +14,9 @@ One large PR would bury the cost of each adapter in the pipeline refactor. A sep
 
 | PR | Feature | Evidence needed to close it |
 | --- | --- | --- |
-| [5a](2026-12-14-v2-phase-5a-pipeline-design.md) | Verify source bytes, inspect and clear a shared extraction cache, and compare page-local structural and fixed-size chunking. Fixed-size selection is internal until 5b. | Retrieval and performance gates, cache reuse, source integrity and failure isolation |
+| [5a](2026-12-14-v2-phase-5a-pipeline-design.md) | Verify source bytes, inspect and clear a shared extraction cache, and compare page-local structural and fixed-size chunking. Fixed-size selection is internal until 5b2. | Retrieval and performance gates, cache reuse, source integrity and failure isolation |
 | [5b1](2026-12-22-v2-phase-5b1-current-files-design.md) | Search only files indexed at their present revision, report the files left out, and read ignore rules from source folders. | Every file state checked across hosts, a refused rules file that changes nothing, unchanged ranking and speed |
-| 5b2 | Keep several indexes in a subject, built from named presets that choose the chunker, and switch the active one. | Switch without rebuilding, saved citations found by text in another index, both gates measured on it |
+| [5b2](2026-12-22-v2-phase-5b2-several-indexes-design.md) | Keep several indexes in a subject, built from named presets that choose the chunker, and switch the active one. | Switch without rebuilding, saved citations found by text in another index, both gates measured on it |
 | 5c | Add retrieval profiles, select RRF or a second fusion strategy and compare explained rankings on the same index. | Same index and queries, ranked results and measured differences, extension diff |
 | 5d | Install and use Granite-Docling or optional MinerU2.5 for OCR alongside standard Docling, and set OCR languages per folder where an engine reacts to them. | Real extraction with each engine, independent adapter diffs, offline and resource checks |
 | 5e | Split passages at topic changes with the existing local BGE-M3 embedder as an experimental option. | Same cached extraction, boundary and citation tests, cost and retrieval comparison, extension diff |
@@ -36,7 +36,7 @@ Exploring 5b found that its first description was too large and partly wrong. On
 
 ## What changes an index
 
-A **build preset** is a built-in name for a set of choices. Building a **representation** captures an immutable resolved configuration and its fingerprint in the subject. It identifies the provider, extraction engine and model revisions, chunking strategy and parameters, pinned embedding identity and indexed channels. When a later Groundly changes what a preset means, its index is rebuilt on its next run. A representation has one engine and one chunker across all sources. From 5d, per-source extraction settings participate in each file's processing identity, so changing a language reprocesses only the affected source.
+A **build preset** is a built-in name for a set of choices. Building a **representation** captures an immutable resolved configuration and its fingerprint in the subject. It identifies the provider, extraction engine and model revisions, chunking strategy and parameters, pinned embedding identity and indexed channels. When a later Groundly changes what a preset means, its index is rebuilt on its next run. A representation has one engine and one chunker across all sources. The extraction engine is fixed to Docling until 5d, which first makes that step replaceable in commits of its own and then adds each engine. From 5d, per-source extraction settings participate in each file's processing identity, so changing a language reprocesses only the affected source.
 
 A **retrieval profile** (5c) is a named, live global definition for querying a representation. It chooses among indexed channels, fusion and its parameters, candidate depths, reranking, top-k and filters. These changes require no indexing. Resolve once per operation so an edit cannot change a running search. Record the resolved configuration and fingerprint in benchmarks and later in accepted evidence provenance. The gates' own searches stay fixed and separate.
 
@@ -44,30 +44,9 @@ We chose persistent subject-local indexes over rebuilding a single index or keep
 
 ## Several indexes in 5b2
 
-| Student action | Effect |
-| --- | --- |
-| `groundly index apd` | Update the active index, and only that one. |
-| Index with a named preset | Build or update that index. The active one doesn't change. |
-| Switch the active index | Atomic. Allowed when the index is behind, naming how many files are waiting. Refused when it has nothing usable. |
-| Delete an index | Asks first. The active one can't be deleted. |
+The [5b2 design](2026-12-22-v2-phase-5b2-several-indexes-design.md) defines the presets, building, switching and deleting, and how a saved citation is found in another index. In short: a subject has at most one index per preset, `default` (structural) and `fixed` (fixed-size); one is active and serves searches, both gates and exports; plain indexing updates only that one; and a citation is valid while its exact text is still in its file, whichever way an index splits it.
 
-- A subject has at most one index per preset, named after it: `default` (Docling, structural chunker) and `fixed` (Docling, fixed-size chunker). `default` keeps its name because every subject's folder, its saved evidence and 9a's bundles already use it.
-- The first usable build activates itself. Later builds never switch the student.
-- Only the active index serves searches, both gates and exports. Other subjects have their own selection.
-- The page shows the active index and how many files are waiting, and switches. The CLI also builds and deletes.
-- A failed build can't replace a working index.
-- Topics, questions and progress belong to the subject and survive every switch.
-
-**Saved citations are matched by text.** A citation is valid while its exact text is still in its file, whichever way the index splits it. An agent gets a handle for it only where the active index holds the identical passage. Measured on `apd`:
-
-| 2,187 passages of the structural index, looked up in a fixed-size one | Found |
-| --- | --- |
-| As an identical passage | 948 (43%) |
-| As text on the same page, rebuilt from the stored passages and their spans | 2,187 (100%) |
-
-After one block was edited in each of 182 files, all 1,752 untouched citations in them were still found as text, and 597 (34%) as identical passages. A block that starts in two overlapping windows must be rebuilt from its longest copy; taking the first one lost text on 10 of 964 pages.
-
-**The gates on a fixed-size index.** Both cutoffs were set on the structural index. On fixed-size indexes of the same two courses, 126 of 127 real topics pass, as before (79 of 80 in `apd`, 47 of 47 in `passc`). Of the topics from the other course, 1 of 127 passes, against 4 before, and no foreign map passes whole. Real questions and wrong citations are to be measured before the 5b2 design.
+A preset is offered to students only after both gate benchmarks pass on it. Until then only the benchmarks can use it. This also holds for the engines of 5d and the chunker of 5e.
 
 ## Files left out of search, from 5b1
 

@@ -489,7 +489,7 @@ See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-d
 | 4 | On-demand services, idle settings, `groundly models`, offline use once installed, status tree, linked job spans, trace retention and lifecycle measurements. |
 | [5a](../superpowers/specs/2026-12-14-v2-phase-5a-pipeline-design.md) | Verified snapshots, shared extraction cache, `groundly cache`, structural chunking and fixed-size benchmark windows. |
 | [5b1](../superpowers/specs/2026-12-22-v2-phase-5b1-current-files-design.md) | Search only files at their last scanned revision, count the files left out, and read ignore rules. |
-| 5b2 | Keep several indexes, choose the chunker by preset, switch the active one and match saved citations by text. |
+| [5b2](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) | Keep several indexes, choose the chunker by preset, switch the active one and match saved citations by text. |
 | 5c | Select and explain an alternative to RRF on a compatible index. |
 | 5d | Add Granite-Docling and optional MinerU2.5 indexing and model management. |
 | 5e | Compare experimental semantic splitting against structural and fixed-size chunks. |

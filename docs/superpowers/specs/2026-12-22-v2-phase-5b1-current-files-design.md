@@ -195,7 +195,7 @@ A source may hold one file of rules, `.groundly/ignore`, at its top. The student
 
 ## Left for later, by name
 
-- 5b2: a second index, presets, switching, deleting, finding saved citations by text, and which index a bundle carries ([what is settled](2026-12-14-v2-phase-5-extension-proofs-design.md#several-indexes-in-5b2)). `evidence_confirmations` holds one handle per passage. If 5b2 stores a handle per index, `subject.db` needs another small upgrade.
+- 5b2: a second index, presets, switching, deleting, finding saved citations by text, and which index a bundle carries ([design](2026-12-22-v2-phase-5b2-several-indexes-design.md)). `evidence_confirmations` holds one handle per passage. 5b2 stores one per index, so `subject.db` is upgraded once more.
 - 5d: `.groundly/config.toml` with OCR languages.
 
 ## Left to the builder
