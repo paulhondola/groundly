@@ -86,7 +86,7 @@ While landing, the existing rules apply: three reviewers read the commits after 
 | `factory/src/workspace.ts` | Remove support for `codex/v2-phase-<id>` branches |
 | `factory/workspace-verification.md` | Remove the Codex rehearsal and its results |
 | `tests/architecture/test_review_suite.py` | Drop the Codex comparisons and the links test. Keep the check that each reviewer names Opus and reads the protocol |
-| `factory/test` | Update session records and drop the test for renaming `codex/` branches |
+| `factory/test` | Update session records. The test for renaming `codex/` branches becomes one for renaming a phase, which uses the same code |
 
 **Leave alone**
 
