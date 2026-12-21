@@ -1,0 +1,124 @@
+# Factory simplification
+
+**Status:** draft, waiting for Paul's approval.
+
+Two changes to the development tooling: review rounds after a fix read only the fix, and Codex goes. Nothing here ships with Groundly.
+
+## Why
+
+Paul asked whether Claude Code's ultracode could replace the factory's agents, and whether the factory could be simpler.
+
+- **Ultracode stays off.** It makes Claude write the orchestration, so it competes with `/deliver`, not with the agents. A [workflow](https://code.claude.com/docs/en/workflows) can't ask Paul anything mid-run, and a new session starts it over. The agents stay as they are.
+- **Repeat reviews cost too much.** After any fix, ten reviewers read the whole PR again. Phase 7 did that twice.
+- **Paul no longer uses Codex.** The factory still carries a second copy of every registration, and instructions for two hosts.
+
+## Scope
+
+**Goals**
+
+- A review after a fix covers the fix and the earlier blockers, not the whole PR.
+- The development tooling knows one host, Claude Code.
+
+**Non-goals**
+
+- Removing or merging agents, running reviewers in parallel, or changing the number of fix rounds.
+- Changing `/review` on its own. It still reads the whole PR.
+- Changing the three-reviewer check of a held landing.
+- Codex support in Groundly itself: `groundly skill install`, the MCP instructions and the Codex agent planned for Phase 8b. Those serve students, and dropping them would be a product decision.
+
+**Anti-goal**
+
+A blocker, waiver or piece of advice disappears because a later round didn't look at it again.
+
+## Approaches
+
+For repeat reviews:
+
+| Approach | Trade-off |
+| --- | --- |
+| **A. All ten reviewers read only the fix (Paul's pick)** | Every kind of reviewer still checks each fix, which is where Phase 7's new blockers came from. It misses older bugs the first round overlooked: round 2 caught at least three. |
+| B. Only the reviewers that found blockers, plus requirements | Fewer agents. In Phase 7's round 2 it would have skipped `performance`, which caught a problem the first fix introduced. |
+| C. Leave it | Nothing is missed, and the cost stays. |
+
+For Codex, the alternative was to leave the files unused. They would still have to be kept in sync, because a test compares them with the Claude agents.
+
+## 1. Reviews after a fix
+
+**The first review** of a run is unchanged: ten reviewers, the whole PR.
+
+**A later review** starts the same ten reviewers. Each gets:
+
+- the commit the last review covered (`since`) and the current one. The scope is `git diff <since> <head>`.
+- the blockers from the last review, including the waived ones, and the criteria that requirements left unmet or uncertain
+- this instruction: review what the fix changed, and follow it into the callers, stored data and locks it touches. Check the same case on the other side of any condition it changed. Don't look for new problems elsewhere in the PR, but report one you come across.
+
+A reviewer whose area the fix doesn't touch returns `no applicable change`, as the protocol already allows. The reviewer that raised a blocker says whether it is fixed. If it isn't, it reports the blocker again. The requirements reviewer rechecks only the criteria the fix touches and those still unmet or uncertain.
+
+**The script needs three small changes.** The earlier proposal said wording alone would do. It wouldn't, because each review replaces the last one in the run record:
+
+1. **`status` returns `since`** with the `review` step when the run has an earlier review, so a resumed session uses the right scope.
+2. **`review` carries findings forward.** It keeps the previous report's advice and waived blockers unless the new report has the same finding (same role, place and problem). Without this, a waived blocker the new round didn't mention would vanish from the record, and `deliver land` would merge a PR that should wait for Paul. Open blockers aren't carried. The new round decides those.
+3. **`start --accept` clears the review**, unless the PR is landing. Paul uses it after the plan changed or `main` was merged in, and then the whole PR needs reading again.
+
+While landing, the existing rules apply: three reviewers read the commits after `landing.reviewed`.
+
+**Wording changes**
+
+- `.claude/skills/deliver/SKILL.md`: the `review` step says what a later round gets.
+- `.claude/skills/review/SKILL.md` and `protocol.md`: the coordinator can give a narrower scope for a later round of a delivery. Coverage then means that scope.
+- The deliver orchestrator design: one line pointing here from its Review section, which says all ten run again. `factory/README.md`: one sentence on later rounds.
+
+## 2. Codex
+
+**Delete**
+
+- `.codex/`: 14 agent files, the config, the hooks and the pin guard
+- `.agents/`: five links to the Claude skills
+
+**Edit**
+
+| Where | Change |
+| --- | --- |
+| `AGENTS.md` | Remove `$review` and the sentence about `.agents` and `.codex`. `AGENTS.md` itself stays: `CLAUDE.md` loads it. |
+| `/phase`, `/deliver`, `/retro` skills, `review/smoke.md`, `factory/README.md` | Remove the Codex commands, host choices and transcript instructions |
+| The four agents that write code | Remove `.agents` and `.codex` from the list of files they can't edit |
+| `factory/src/run.ts` | Remove both folders from the delivery files. A session record keeps the session and its folder, without a host, so `GROUNDLY_FACTORY_HOST` goes |
+| `factory/src/workspace.ts` | Remove support for `codex/v2-phase-<id>` branches |
+| `factory/workspace-verification.md` | Remove the Codex rehearsal and its results |
+| `tests/architecture/test_review_suite.py` | Drop the Codex comparisons and the links test. Keep the check that each reviewer names Opus and reads the protocol |
+| `factory/test` | Update session records and drop the test for renaming `codex/` branches |
+
+**Leave alone**
+
+- Old specs, plans, retrospectives and archived runs. They record what happened. The archived Phase 7 run lists Codex sessions, and `/retro` must still open it.
+- The `codex/website-swarm` branch and its worktree. It isn't a phase, so the factory never touches it.
+
+No phase worktree or archived run uses a `codex/` branch, so removing that support breaks nothing.
+
+## Order
+
+Phases 8a and 9a are being delivered now, and the factory doesn't change during a run. Start once both have landed and no other delivery is active. This branch changes delivery files, so it can't go through `/deliver`. It is an ordinary branch and PR, reviewed with `/review`, and Paul merges it.
+
+Make the two changes as separate commits, so either can be reverted alone.
+
+## Acceptance
+
+Factory tests:
+
+1. After a review with blockers and an accepted fix, `status` returns `review` with `since` set to the commit that review covered. A run's first review has no `since`.
+2. A waived blocker missing from the next report stays in the record, and `deliver land` holds the PR.
+3. Advice missing from the next report stays in the record, and repeated findings appear once. An open blocker missing from the next report is not carried.
+4. Recording the same report again with a waiver added keeps earlier advice and doesn't leave the blocker open.
+5. `start --accept` before landing clears the review. During landing it keeps it.
+6. A later review that lacks one of the ten roles is still refused.
+7. An archived run whose sessions name a Codex host still resolves.
+
+Then:
+
+8. `git grep -i codex` finds nothing in `AGENTS.md`, `.claude/`, `factory/` outside `retros/`, or `tests/architecture/`, except the archived-run test. `.codex/` and `.agents/` are gone.
+9. `pnpm check` and `pnpm test` pass in `factory`, and so do the repository's architecture tests.
+10. The next `/retro` of a run with a second review reports what that round cost, what it found, and any bug found later that a full review should have caught. If one was missed, reconsider option A.
+
+## Left to the builder
+
+The exact wording of the skills and the reviewer instruction, and how the tests are arranged.
