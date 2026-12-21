@@ -773,11 +773,42 @@ test("a blocker waived in an earlier review still holds the landing", async (t) 
   assert.deepEqual(mergeCalls(f.gh), []);
 });
 
-test("accepting a merge clears the review, except while landing", async (t) => {
+test("a waived blocker reported again as advice keeps its waiver", (t) => {
+  const f = published(t);
+  const waived: Finding = { ...blocker, waived: "Paul: by design" };
+  review(f.root, reviewReport(f, { findings: [waived] }));
+  repaired(f);
+  const softened: Finding = { ...blocker, severity: "advice" };
+  review(f.root, reviewReport(f, { findings: [softened] }));
+  assert.deepEqual(recorded(f.root).review?.findings, [softened, waived]);
+});
+
+test("a reviewer with an open blocker can't skip the next review", (t) => {
+  const f = published(t);
+  review(f.root, reviewReport(f, { findings: [blocker, { ...blocker, role: "testing-reviewer", waived: "Paul: by design" }] }));
+  repaired(f);
+  const skippedBy = (role: string) => {
+    const report = reviewReport(f);
+    return { ...report, coverage: report.coverage.map((result) =>
+      result.role === role ? { ...result, status: "no applicable change" } : result) };
+  };
+  assert.throws(() => review(f.root, skippedBy("security-reviewer")), /security-reviewer has an open blocker/);
+  assert.deepEqual(review(f.root, skippedBy("testing-reviewer")).blockers, []);
+});
+
+test("accepting a merge asks for a full review and keeps waivers, except while landing", async (t) => {
   const f = await reviewed(t);
+  const waived: Finding = { ...blocker, waived: "Paul: by design" };
+  review(f.root, reviewReport(f, { findings: [waived, advice] }));
   f.pushMain({ "other.txt": "from main\n" });
   f.git("merge", "--no-edit", "main");
-  assert.equal(start(f.root, PLAN_PATH, { accept: true }).review, null);
+  start(f.root, PLAN_PATH, { accept: true });
+  f.git("push", "-q", "origin", "HEAD");
+  f.gh.reply("pr list", [pr(f.head())]);
+  save(f.root, { ...recorded(f.root), ci: { head: f.head(), result: "passed", runId: 7, attempt: 1 } });
+  assert.deepEqual(nextStep(f.root), { step: "review" });
+  review(f.root, reviewReport(f));
+  assert.deepEqual(recorded(f.root).review?.findings, [waived, advice]);
   const landing = await readied(t);
   const { review: kept } = recorded(landing.root);
   assert.deepEqual(start(landing.root, PLAN_PATH, { accept: true }).review, kept);

@@ -13,7 +13,7 @@ Acquire `node factory/src/cli.ts claim acquire retro <session-label>` before wri
 
 ## 1. Collect
 
-- **History:** Use `historyPath` and the run returned by `retro resolve`. They preserve the commands, refusals, CI and review outcomes, notes, and final state.
+- **History:** Use `historyPath` and the run returned by `retro resolve`. They preserve the commands, refusals, CI and review outcomes, notes, and final state. A later review's entry also lists earlier advice and waived blockers the script carried forward. A finding already in the previous review entry isn't a new one.
 - **PR:** commits, CI runs, and fixes to the same code after the run or after the merge.
 - **Transcripts:** Use the recorded delivery root and session locators. Find the checkout under `~/.claude/projects/` and inspect the session and its subagents. If a locator is only a label, match the phase path, command and run dates. Report unavailable transcripts explicitly. Count usage once per distinct message.
 - **Paul:** ask what was annoying and where a hand was needed. The transcripts can't show that.

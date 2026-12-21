@@ -52,13 +52,13 @@ For Codex, the alternative was to leave the files unused. They would still have 
 - the blockers from the last review, including the waived ones, and the criteria that requirements left unmet or uncertain
 - this instruction: review what the fix changed, and follow it into the callers, stored data and locks it touches. Check the same case on the other side of any condition it changed. Don't look for new problems elsewhere in the PR, but report one you come across.
 
-A reviewer whose area the fix doesn't touch returns `no applicable change`, as the protocol already allows. The reviewer that raised a blocker says whether it is fixed. If it isn't, it reports the blocker again. The requirements reviewer rechecks only the criteria the fix touches and those still unmet or uncertain.
+A reviewer whose area the fix doesn't touch returns `no applicable change`, as the protocol already allows, unless it raised one of the open blockers. That reviewer always says whether the blocker is fixed, and reports it again if it isn't. The script refuses a report in which it skipped. The requirements reviewer rechecks only the criteria the fix touches and those still unmet or uncertain.
 
 **The script needs three small changes.** The earlier proposal said wording alone would do. It wouldn't, because each review replaces the last one in the run record:
 
 1. **`status` returns `since`** with the `review` step when the run has an earlier review, so a resumed session uses the right scope.
-2. **`review` carries findings forward.** It keeps the previous report's advice and waived blockers unless the new report has the same finding (same role, place and problem). Without this, a waived blocker the new round didn't mention would vanish from the record, and `deliver land` would merge a PR that should wait for Paul. Open blockers aren't carried. The new round decides those.
-3. **`start --accept` clears the review**, unless the PR is landing. Paul uses it after the plan changed or `main` was merged in, and then the whole PR needs reading again.
+2. **`review` carries findings forward.** It keeps the previous report's advice and waived blockers unless the new report has the same finding (same role, place and problem). A waived blocker is only replaced by a blocker, not by the same finding as advice. Without this, a waived blocker the new round didn't mention would vanish from the record, and `deliver land` would merge a PR that should wait for Paul. Open blockers aren't carried. The new round decides those.
+3. **`start --accept` asks for a full review**, unless the PR is landing. Paul uses it after the plan changed or `main` was merged in, and then the whole PR needs reading again. Earlier advice and waivers stay, so a waived blocker still holds the PR. (The approved version cleared the whole review. The branch review showed that this dropped waivers, against the anti-goal.)
 
 While landing, the existing rules apply: three reviewers read the commits after `landing.reviewed`.
 
@@ -109,8 +109,8 @@ Factory tests:
 2. A waived blocker missing from the next report stays in the record, and `deliver land` holds the PR.
 3. Advice missing from the next report stays in the record, and repeated findings appear once. An open blocker missing from the next report is not carried.
 4. Recording the same report again with a waiver added keeps earlier advice and doesn't leave the blocker open.
-5. `start --accept` before landing clears the review. During landing it keeps it.
-6. A later review that lacks one of the ten roles is still refused.
+5. After `start --accept` before landing, the next review has no `since`, and earlier advice and waivers stay in the record. During landing the review is kept unchanged.
+6. A later review that lacks one of the ten roles is still refused, and so is one where a reviewer with an open blocker returns `no applicable change`.
 7. An archived run whose sessions name a Codex host still resolves.
 
 Then:

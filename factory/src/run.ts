@@ -23,6 +23,7 @@ export interface Finding {
 }
 
 export interface Review {
+  // Empty when a full review is due and only the findings still count.
   head: string;
   mergeBase: string;
   coverage: { role: string; head: string; status: string; evidence: string }[];
@@ -277,7 +278,8 @@ export function start(root: string, planPath: string, { accept = false } = {}): 
     const base = git(root, "merge-base", "origin/main", "HEAD");
     checkFiles(root, base, plan.body);
     // What Paul accepted changes more than a fix does, so the next review reads the whole PR.
-    const review = current.landing ? current.review : null;
+    // The findings stay, because a waiver must still hold the PR.
+    const review = current.landing ? current.review : current.review && { ...current.review, head: "" };
     return save(root, { ...current, base, planBlob, head: head(root), review });
   }
 
@@ -406,7 +408,7 @@ function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision
     if (blockers.length && !landing.fixed.includes("review")) return { step: "fix-review", blockers };
     return { step: "held", reason: landing.hold, blockers };
   }
-  if (run.review?.head !== revision) return { step: "review", ...(run.review ? { since: run.review.head } : {}) };
+  if (run.review?.head !== revision) return { step: "review", ...(run.review?.head ? { since: run.review.head } : {}) };
   const blockers = openBlockers(run.review);
   return blockers.length ? { step: "fix-review", blockers } : { step: "ready" };
 }

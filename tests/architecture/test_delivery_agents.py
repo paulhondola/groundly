@@ -87,3 +87,5 @@ def test_a_later_review_reads_only_the_fix_with_all_ten_reviewers():
     section = procedure.split("## Later rounds of a delivery\n", 1)[1].split("\n## ", 1)[0]
     assert "Still run all ten" in section
     assert "including waived ones" in section
+    assert "raised none of the listed blockers" in section
+    assert "Add for requirements-reviewer" in section

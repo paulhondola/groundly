@@ -40,7 +40,7 @@ Still run all ten. Give each the last round's blockers, including waived ones, a
 
 > Review what changed since <since> from your perspective, and follow it into the callers, stored data and locks it touches. Check the same case on the other side of any condition it changed. Don't look for new problems elsewhere in the PR, but report one you come across. If you raised one of the listed blockers, say whether it is fixed, and report it again if it isn't.
 
-requirements-reviewer rechecks only the criteria the change touches and those left unmet or uncertain. A reviewer whose area is untouched returns `no applicable change`.
+Add for requirements-reviewer: "Recheck only the criteria the change touches and those left unmet or uncertain." A reviewer that raised none of the listed blockers and whose area is untouched returns `no applicable change`. One that raised a blocker always reviews whether it is fixed.
 
 ## Freshness
 

@@ -140,20 +140,25 @@ export function review(root: string, report: Review) {
   requireCondition(report.mergeBase === mergeBase(root), "The review used another merge base");
   // A held landing is read by three reviewers, who see only what changed since the full review.
   const held = Boolean(run.landing?.hold);
+  const open = new Set(run.review ? openBlockers(run.review).map((finding) => finding.role) : []);
   for (const file of readdirSync(join(root, ".claude/agents"))) {
     const role = file.replace(/\.md$/, "");
     if (!role.endsWith("-reviewer") || (held && !HOLD_ROLES.includes(role))) continue;
     requireCondition(report.coverage.some((result) => result?.role === role && result.head === run.head &&
       ["reviewed", "no applicable change"].includes(result.status) && isText(result.evidence)),
     `The review is missing a complete result from ${role}`);
+    requireCondition(!open.has(role) || !report.coverage.some((result) => result.role === role && result.status === "no applicable change"),
+      `${role} has an open blocker from the last review, so it must review whether that is fixed`);
   }
   for (const finding of report.findings) {
     requireCondition(["blocker", "advice"].includes(finding?.severity), "A finding's severity is blocker or advice");
     requireCondition(finding.waived === undefined || isText(finding.waived), "A waived blocker needs Paul's reason");
   }
   // A later review reads only the fix, so earlier advice and waivers it doesn't mention still count.
+  // Only a blocker replaces a waiver: the same finding as advice would let the PR merge without Paul.
   const kept = (run.review?.findings ?? []).filter((old) => (old.severity === "advice" || old.waived)
-    && !report.findings.some((found) => found.role === old.role && found.where === old.where && found.problem === old.problem));
+    && !report.findings.some((found) => found.role === old.role && found.where === old.where && found.problem === old.problem
+      && (found.severity === "blocker" || old.severity === "advice")));
   const combined = { ...report, findings: [...report.findings, ...kept] };
   save(root, { ...run, review: combined, ...(run.landing && held ? { landing: { ...run.landing, reviewed: run.head } } : {}) });
   return { blockers: openBlockers(combined), advice: adviceIn(combined) };
