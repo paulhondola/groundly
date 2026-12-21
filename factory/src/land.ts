@@ -74,8 +74,13 @@ export function land(root: string): Status {
       git(root, "merge", "--no-edit", "origin/main");
     } catch (error) {
       const conflicts = git(root, "diff", "--name-only", "--diff-filter=U", "-z").split("\0").filter(Boolean);
+      // The checkout returns to the run's head either way. A resolver redoes the merge itself.
+      try {
+        git(root, "merge", "--abort");
+      } catch {
+        // The merge never started.
+      }
       if (!conflicts.length) throw error;
-      git(root, "merge", "--abort");
       save(root, { ...run, landing: { ...landing, resolving: { target, conflicts } } });
       return report();
     }

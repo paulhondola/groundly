@@ -1071,3 +1071,15 @@ test("ready can't restart a landing and clear its hold", async (t) => {
   assert.equal(land(f.root).next.step, "held");
   assert.deepEqual(mergeCalls(f.gh), []);
 });
+
+test("a merge that fails without a conflict leaves the checkout clean", async (t) => {
+  const f = await readied(t);
+  f.pushMain({ "other.txt": "from main\n" });
+  mkdirSync(join(f.base, "no-hooks"));
+  writeFileSync(join(f.base, "no-hooks", "pre-merge-commit"), "#!/bin/sh\necho refused by hook >&2\nexit 1\n", { mode: 0o755 });
+  const before = f.head();
+  assert.throws(() => land(f.root), /git merge/);
+  assert.equal(f.head(), before);
+  assert.equal(f.git("status", "--porcelain"), "");
+  assert.equal(recorded(f.root).landing?.laps, 0);
+});
