@@ -19,6 +19,32 @@ _DEVICES = (
 )
 _TEMP = ("/private/tmp", "/private/var/tmp", "/private/var/folders")
 
+# The file and network rules bind only this process, so nothing outside it may act for it:
+# no service beyond the ones named, no launch, message, job or preference, and no other
+# process to signal or to read the environment of. They close the profile, after all that a
+# launch names.
+_OTHERS = (
+    "(deny mach-lookup)",
+    "(allow mach-lookup",
+    # The user's name, and the Keychain and certificate checks of a sign-in over TLS.
+    '  (global-name "com.apple.system.opendirectoryd.libinfo")',
+    '  (global-name "com.apple.SecurityServer")',
+    '  (global-name "com.apple.securityd.xpc")',
+    '  (global-name "com.apple.trustd.agent")',
+    '  (global-name "com.apple.TrustEvaluationAgent"))',
+    "(deny mach-register)",
+    "(deny lsopen)",
+    "(deny appleevent-send)",
+    "(deny job-creation)",
+    "(deny user-preference*)",
+    "(deny signal)",
+    "(allow signal (target same-sandbox))",
+    # The environment is read through either of these, so both are closed.
+    "(deny process-info*)",
+    "(allow process-info* (target same-sandbox))",
+    '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))',
+)
+
 
 class Refused(ValueError):
     """The launch asks for something no run may have; the message names the path and the rule."""
@@ -163,5 +189,6 @@ def seatbelt_profile(request: LaunchRequest, home: Path, folder: Path) -> str:
         "(allow network-outbound",
         '  (remote unix-socket (path-literal "/private/var/run/mDNSResponder"))',
         f"  (remote unix-socket (path-literal {_quoted(socket)})))",
+        *_OTHERS,
     ]
     return "\n".join(lines) + "\n"

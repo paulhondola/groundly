@@ -3,6 +3,7 @@ folders, so each test is built to fail when the rule it is named after is remove
 
 import os
 import socket
+import subprocess
 import sys
 import tempfile
 import uuid
@@ -10,6 +11,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
+import psutil
 import pytest
 from groundly_contracts.sandbox import Launched, Output
 from groundly_sandbox.app import create_app
@@ -225,3 +227,147 @@ async def test_a_written_file_can_be_replaced_through_a_sibling(tmp_path):
             write=[str(state)],
         )
     assert out == ["new", "1"]
+
+
+def outside(*command: str) -> subprocess.CompletedProcess[str]:
+    """Run a command that no sandbox holds."""
+    return subprocess.run(command, check=False, capture_output=True, text=True)
+
+
+@pytest.fixture
+def domain():
+    """A preference domain of this test's own, gone afterwards."""
+    name = f"com.groundly.sandbox-test.{uuid.uuid4().hex}"
+    try:
+        yield name
+    finally:
+        outside("defaults", "delete", name)
+        (Path.home() / "Library" / "Preferences" / f"{name}.plist").unlink(missing_ok=True)
+
+
+@pytest.fixture
+def library() -> list[str]:
+    """An allowance under ~/Library, as Claude's Keychain folder is: it lets the preference
+    client look its way there. The folder is never made."""
+    return [str(Path.home() / "Library" / f"groundly-sandbox-test-{uuid.uuid4().hex}")]
+
+
+# The preferences daemon reads and writes the home on a caller's behalf, past the file rules.
+async def test_a_preference_cannot_be_written(domain, library):
+    async with sandbox() as client:
+        out = await sh(client, status(f"defaults write {domain} k inside"), read=library)
+    assert out == ["1"]
+    assert outside("defaults", "read", domain, "k").returncode != 0
+
+
+async def test_a_preference_set_outside_cannot_be_read(domain, library):
+    assert outside("defaults", "write", domain, "k", "outside").returncode == 0
+    async with sandbox() as client:
+        out = await sh(client, status(f"defaults read {domain} k"), read=library)
+    assert out == ["1"]
+
+
+@pytest.fixture
+def outsider():
+    """A process of this user that no sandbox holds."""
+    # Not a system binary: the kernel shows nobody the environment of those.
+    process = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        env={"GROUNDLY_SANDBOX_TEST": "outsider-secret"},
+    )
+    try:
+        yield process
+    finally:
+        process.kill()
+        process.wait()
+
+
+async def test_a_process_outside_cannot_be_signalled(outsider):
+    async with sandbox() as client:
+        assert await sh(client, status(f"kill {outsider.pid}")) == ["1"]
+    assert outsider.poll() is None
+
+
+async def test_another_runs_process_cannot_be_signalled():
+    async with sandbox() as client:
+        first = await launch(client, ["/bin/sh", "-c", "echo $$; exec sleep 30"])
+        r = await client.get(f"/sandboxes/{first.id}/stdout")
+        pid = int(Output.model_validate_json(r.content).data)
+        assert await sh(client, status(f"kill {pid}")) == ["1"]
+
+
+async def test_a_run_signals_its_own_children():
+    # A child, and a grandchild whose parent has gone.
+    script = (
+        "sleep 30 & kill $!; echo $?; "
+        'orphan=$(sh -c "sleep 30 >/dev/null & echo \\$!"); kill $orphan; echo $?'
+    )
+    async with sandbox() as client:
+        assert await sh(client, script) == ["0", "0"]
+
+
+# KERN_PROCARGS2 answers with a process's arguments and the environment it started with.
+PROCARGS = """
+import ctypes
+libc = ctypes.CDLL(None)
+mib = (ctypes.c_int * 3)(1, 49, {pid})
+size = ctypes.c_size_t(1 << 18)
+found = ctypes.create_string_buffer(size.value)
+libc.sysctl(mib, 3, found, ctypes.byref(size), None, 0)
+print(int(b"outsider-secret" in found.raw))
+"""
+
+
+async def test_the_environment_of_a_process_outside_cannot_be_read(outsider):
+    code = PROCARGS.format(pid=outsider.pid)
+    # The same question finds it from outside, so the refusal inside means something.
+    seen = outside(sys.executable, "-c", code)
+    assert seen.stdout.split() == ["1"]
+    async with sandbox() as client:
+        assert (await python(client, code)).split() == ["0"]
+
+
+# Asks the kernel and the bootstrap server what this process may do; nothing is opened or sent.
+SERVICES = """
+import ctypes, os
+libc = ctypes.CDLL(None)
+for operation in (b"lsopen", b"appleevent-send", b"job-creation"):
+    print(int(libc.sandbox_check(os.getpid(), operation, 0) != 0))
+bootstrap = ctypes.c_uint.in_dll(libc, "bootstrap_port")
+for name in (
+    b"com.apple.coreservices.launchservicesd",
+    b"com.apple.pasteboard.1",
+    b"com.apple.system.opendirectoryd.libinfo",
+    b"com.apple.TrustEvaluationAgent",
+):
+    port = ctypes.c_uint()
+    print(int(libc.bootstrap_look_up(bootstrap, name, ctypes.byref(port)) != 0))
+"""
+
+
+async def test_no_other_program_or_service_can_be_asked_to_act():
+    async with sandbox() as client:
+        out = (await python(client, SERVICES)).split()
+    assert out == ["1", "1", "1", "1", "1", "0", "0"]
+
+
+# A child that leaves the run's process group and then waits, as a detached one would.
+DETACHED = """
+import subprocess, sys, time
+child = subprocess.Popen(
+    [sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True
+)
+print(child.pid, flush=True)
+time.sleep(60)
+"""
+
+
+async def test_stopping_a_run_ends_a_detached_child():
+    # The service signals from outside, which the run's own signal rule does not bind.
+    async with sandbox() as client:
+        run = await launch(client, [sys.executable, "-c", DETACHED], read=PYTHON_READS)
+        r = await client.get(f"/sandboxes/{run.id}/stdout")
+        child = psutil.Process(int(Output.model_validate_json(r.content).data))
+        assert (await client.delete(f"/sandboxes/{run.id}")).status_code == 204
+    _, alive = psutil.wait_procs([child], timeout=5)
+    assert not alive

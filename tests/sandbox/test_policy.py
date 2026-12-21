@@ -150,6 +150,34 @@ def test_nothing_is_writable_but_the_write_paths_and_the_run_folder(home, tmp_pa
     assert len(writes) == 1 and "/opt/a" not in writes[0]  # the /dev nodes
 
 
+SERVICE_RULES = [
+    "(deny mach-lookup)",
+    "(allow mach-lookup",
+    '  (global-name "com.apple.system.opendirectoryd.libinfo")',
+    '  (global-name "com.apple.SecurityServer")',
+    '  (global-name "com.apple.securityd.xpc")',
+    '  (global-name "com.apple.trustd.agent")',
+    '  (global-name "com.apple.TrustEvaluationAgent"))',
+    "(deny mach-register)",
+    "(deny lsopen)",
+    "(deny appleevent-send)",
+    "(deny job-creation)",
+    "(deny user-preference*)",
+    "(deny signal)",
+    "(allow signal (target same-sandbox))",
+    "(deny process-info*)",
+    "(allow process-info* (target same-sandbox))",
+    '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))',
+]
+
+
+def test_the_profile_ends_with_the_service_rules(home, tmp_path):
+    # The last rule that matches wins, so nothing a launch names may follow these.
+    request = launch(read=["/opt/a"], write=["/opt/b"], deny=["/opt/a/c"])
+    lines = policy.seatbelt_profile(request, home, tmp_path).splitlines()
+    assert lines[-len(SERVICE_RULES) :] == SERVICE_RULES
+
+
 def test_an_empty_list_writes_no_rule(home, tmp_path):
     # A Seatbelt rule with no filter covers everything: `(allow file-read*)` opens the disk.
     text = policy.seatbelt_profile(launch(), home, tmp_path)
