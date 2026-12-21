@@ -66,7 +66,7 @@ Paul's two checks before the merge (spec acceptance 44 and 45) need the real Cla
 **Files:**
 - Create: `packages/contracts/src/groundly_contracts/acp.py`, `packages/contracts/src/groundly_contracts/sandbox.py`
 - Move: `apps/cli/src/groundly_cli/skills/` to `packages/contracts/src/groundly_contracts/skills/`
-- Modify: `packages/contracts/src/groundly_contracts/api.py`, `apps/cli/src/groundly_cli/skill.py`, `apps/cli/pyproject.toml` (add `groundly-contracts==2.0.0.dev0`), `tests/cli/test_skill.py` (its `_packaged` reads from `groundly_contracts`), `apps/server/src/groundly_server/modules/system/application.py`
+- Modify: `packages/contracts/src/groundly_contracts/api.py`, `apps/cli/src/groundly_cli/skill.py`, `apps/cli/pyproject.toml` (add `groundly-contracts==2.0.0.dev0`), `tests/cli/test_skill.py` (its `_packaged` reads from `groundly_contracts`), `tests/cli/test_cli.py` and `tests/client/test_client.py` (their `Status` fakes gain `bridge` and `sandbox`), `apps/server/src/groundly_server/modules/system/application.py`
 - Test: `tests/contracts/test_run_contracts.py` (new), `tests/cli` (existing skill tests)
 
 **Interfaces:**
@@ -313,6 +313,7 @@ A write path that is a file, not a folder, uses `(literal â€¦)` plus a `(regex â
 {
   "protocol_version": 2,
   "mode_takes": true,
+  "ignore_cancel": false,
   "steps": [
     {"call": "search", "arguments": {"subject": "apd", "query": "q"}},
     {"permission": "Bash"},
@@ -326,7 +327,7 @@ A write path that is a file, not a folder, uses `(literal â€¦)` plus a `(regex â
 }
 ```
 
-  Behavior: it answers `initialize` with `protocol_version`. Its session offers a `mode` config option that starts at `auto`; `session/set_config_option` changes it only when `mode_takes` is true. On `session/new` it starts the first stdio MCP server it was given and connects to it with `fastmcp.Client`. For a `call` step it sends a `tool_call_update` named `mcp__<server>__<tool>`, then, when its mode is `default`, a `session/request_permission` whose subject is that tool call; it calls the tool only when `allow_once` is selected, writes the tool's JSON result to the file named by `FAKE_AGENT_RESULTS` (one line per call), and sends the final update. `permission` and `tool_update` send those messages for the named tool without calling anything. On `session/cancel` it stops and ends the turn with `cancelled`. After the steps it sends the summary as agent message chunks and a `state_update` of `idle` with `stop_reason`. It records the session's `system_prompt` text, `cwd` and MCP server names in the file named by `FAKE_AGENT_SEEN`.
+  Behavior: it answers `initialize` with `protocol_version`. Its session offers a `mode` config option that starts at `auto`; `session/set_config_option` changes it only when `mode_takes` is true. On `session/new` it starts the first stdio MCP server it was given and connects to it with `fastmcp.Client`. For a `call` step it sends a `tool_call_update` named `mcp__<server>__<tool>`, then, when its mode is `default`, a `session/request_permission` whose subject is that tool call; it calls the tool only when `allow_once` is selected, writes the tool's JSON result to the file named by `FAKE_AGENT_RESULTS` (one line per call), and sends the final update. `permission` and `tool_update` send those messages for the named tool without calling anything. On `session/cancel` it stops and ends the turn with `cancelled`, unless `ignore_cancel` is true: then it goes on as if nothing came. After the steps it sends the summary as agent message chunks and a `state_update` of `idle` with `stop_reason`. It records the session's `system_prompt` text, `cwd`, MCP server names and every prompt it receives in the file named by `FAKE_AGENT_SEEN`.
 
 - [ ] **Step 1: Write the failing tests.**
   - `tests/relay/test_relay_socket.py`: `test_the_relay_reaches_a_server_on_a_unix_socket` (a FastMCP server with one tool served by uvicorn with `uds=`, the relay started as a subprocess over stdio); `test_without_the_variable_the_relay_reads_start_json`; `test_a_missing_socket_names_the_cause`.
@@ -467,7 +468,7 @@ class JobEvents(Protocol):
 - `cancel`: a waiting run is `cancelled` at once and leaves the queue. A working run becomes `cancelling`, its event is set, and it is recorded from the executor's outcome: `cancelled`, or what it had already become.
 - `RetryJobHandler` checks the job's kind right after it loads the job, before the subject and the state: a run raises `RunNotRetryable`.
 - An executor that raises records the run `failed`, as an index job is.
-- `shutdown` records every unfinished run `interrupted`, as it does for index jobs. For a working run it reads `so_far` before it cancels the task, and stores those gate writes and that isolation with the state.
+- `shutdown` records every unfinished run `interrupted`, as it does for index jobs. For a working run it reads `so_far` before it cancels the task, and stores those gate writes and that isolation with the state. When `so_far` gives nothing, or an executor raised, the run is recorded with zero gate writes and `held`: only a crash leaves them `NULL`.
 - A run has its own root span `job` with `job_id`, `subject`, `kind="run"`, `flow`, `agent`, linked to the request that queued it, with `groundly.outcome`, the four gate-write counts and `groundly.isolation` set at the end.
 
 - [ ] **Step 1: Write the failing tests** in `tests/server/test_run_lane.py`, with an in-memory store and a fake `RunExecutor` whose runs the test finishes by hand:
@@ -644,7 +645,7 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
 **Interfaces:**
 - Consumes: everything of Tasks 1 to 7.
 - Produces in `infra/workers.py`: `BridgeUnavailable`, `SandboxUnavailable` (pure exceptions, "the agent bridge isn't answering" and "the sandbox service isn't answering", each with the log path when a start failed).
-- Produces: `bridge_supervisor(settings) -> Supervisor[BridgeHealth]` (`argv=[sys.executable, "-m", "groundly_bridge"]`, token env `GROUNDLY_BRIDGE_TOKEN`, log `logs/bridge.log`, `idle_seconds=300`) and `sandbox_supervisor(settings) -> Supervisor[SandboxHealth]` (`groundly_sandbox`, `GROUNDLY_SANDBOX_TOKEN`, `logs/sandbox.log`, 300, with `GROUNDLY_HOME` in its environment). `HttpBridge(bridge, sandbox, settings)` implements `Agents`: for a run it holds `bridge.use(f"run {job_id}")` and `sandbox.use(f"run {job_id}")` for the whole run, builds `BridgeRunRequest` with `core=Address(url=f"http://127.0.0.1:{settings.port}/mcp", token=spec.token)` and the sandbox's address read from its client's `base_url` and `Authorization` header, follows `GET /runs/{id}/events?after=` until `ended` (each long poll with `timeout=httpx.Timeout(5, read=40)`), and validates every event. A bridge that stops answering ends the stream with an `ended` event of outcome `failed` and the cause from `BridgeUnavailable`. `HttpSandbox(sandbox)` implements `SandboxSupport` from `GET /health`.
+- Produces: `bridge_supervisor(settings) -> Supervisor[BridgeHealth]` (`argv=[sys.executable, "-m", "groundly_bridge"]`, token env `GROUNDLY_BRIDGE_TOKEN`, log `logs/bridge.log`, `idle_seconds=300`) and `sandbox_supervisor(settings) -> Supervisor[SandboxHealth]` (`groundly_sandbox`, `GROUNDLY_SANDBOX_TOKEN`, `logs/sandbox.log`, 300). Both get `GROUNDLY_HOME` in their environment explicitly, as `infra/rag.py` gives it to RAG. `HttpBridge(bridge, sandbox, settings)` implements `Agents`: for a run it holds `bridge.use(f"run {job_id}")` and `sandbox.use(f"run {job_id}")` for the whole run, builds `BridgeRunRequest` with `core=Address(url=f"http://127.0.0.1:{settings.port}/mcp", token=spec.token)` and the sandbox's address read from its client's `base_url` and `Authorization` header, follows `GET /runs/{id}/events?after=` until `ended` (each long poll with `timeout=httpx.Timeout(5, read=40)`), and validates every event. A bridge that stops answering ends the stream with an `ended` event of outcome `failed` and the cause from `BridgeUnavailable`. `HttpSandbox(sandbox)` implements `SandboxSupport` from `GET /health`.
 - Produces: `build_app(settings, worker, bridge, sandbox)`; `__main__` builds both supervisors and shuts them down with the RAG worker.
 - Produces the routes:
 
@@ -742,8 +743,8 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
 ### Task 12: The buttons and the run strip
 
 **Files:**
-- Create: `apps/web/src/lib/runs/RunButton.svelte`, `apps/web/src/lib/runs/queries.ts` (the agents query and the start mutation)
-- Modify: `apps/web/src/lib/subjects/SubjectList.svelte`, `apps/web/src/routes/s/[subject]/+page.svelte`, `apps/web/src/lib/map/TopicPanel.svelte`, `apps/web/src/routes/s/[subject]/attempts/[id]/+page.svelte`, `tests/browser/conftest.py`
+- Create: `apps/web/src/lib/runs/RunButton.svelte`, `apps/web/src/lib/runs/queries.ts` (the agents query and the start mutation), `apps/web/src/lib/runs/visit.svelte.ts`
+- Modify: `apps/web/src/routes/+layout.svelte`, `apps/web/src/lib/subjects/SubjectList.svelte`, `apps/web/src/routes/s/[subject]/+page.svelte`, `apps/web/src/lib/map/TopicPanel.svelte`, `apps/web/src/routes/s/[subject]/attempts/[id]/+page.svelte`, `tests/browser/conftest.py`
 - Test: `tests/browser/test_runs.py` (new)
 
 **Interfaces:**
@@ -751,11 +752,11 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
 - Produces: `RunButton` with props `subject: string`, `flow: "map" | "write" | "grade"`, `topicId?: number`, `offer: boolean` (the place's own condition), `label: string`, `sentence?: string` (what to tell the agent, shown where runs can't start; with none, nothing is shown there).
 
 **Behavior.**
-- It looks for its run first: it observes `jobsQuery()` with `createQuery`, so the list is fetched on every page that shows a `RunButton`, and takes the newest job of kind `run` with its subject, flow and topic. A waiting, working or cancelling run, or one that ended since this route was entered, shows its strip whatever `offer` and the agents say. That time is one value for the whole page, set by the root layout on each navigation and exported from `lib/runs/queries.ts`, not taken when a `RunButton` mounts: closing and reopening a topic's panel keeps its ended strip. For that run it also observes `jobQuery(id)`, the job detail, where the steps and the summary are.
+- It looks for its run first: it observes `jobsQuery()` with `createQuery`, so the list is fetched on every page that shows a `RunButton`, and takes the newest job of kind `run` with its subject, flow and topic. A waiting, working or cancelling run, or one that ended since this route was entered, shows its strip whatever `offer` and the agents say. That time is one value for the whole page, a `$state` rune in `lib/runs/visit.svelte.ts` that the root layout sets when it loads and in `beforeNavigate`, so it is already new when the next page's components read it; it is not taken when a `RunButton` mounts: closing and reopening a topic's panel keeps its ended strip. For that run it also observes `jobQuery(id)`, the job detail, where the steps and the summary are.
 - With no such run and `offer` false, it shows nothing and asks nothing.
 - With no such run and `offer` true, it asks `GET /api/runs/agents` (`staleTime` 60 s). While that loads it shows nothing. With an available agent it shows the button. With none, or when the request fails: if it has a `sentence`, the sentence as today, then one line with the cause (the agent's cause, or the failed request's `detail`), then the install command in `<code>` when there is one; with no `sentence`, nothing.
 - Waiting: "Waiting" and **Remove**. Working: "Working", the latest step in `runWords`, and **Stop**. Cancelling: "Stopping". Both buttons post the job's cancel route.
-- Ended, for every ended state: one outcome line, then Core's counts for the run's flow in words, zeros included, when the job has them (`gate_writes` is `null` only for a run a crashed Core left, and then no count is shown) ("Stored 8 questions, 2 rejected"; "Stored the map" or "Stored no map"; "Reviewed 5 answers"), then the agent's summary when there is one, then the button again when `offer` is true and an agent is available. The outcome line is "Done" for succeeded, the job's error for failed, "Stopped" for cancelled, and "Groundly stopped while this was running." for interrupted.
+- Ended, for every ended state: one outcome line, then Core's counts for the run's flow in words, zeros included, when the job has them (`gate_writes` is `null` only for a run a crashed Core left, and then no count is shown) ("Stored 8 questions, 2 rejected"; "Stored the map" or "Stored no map"; "Reviewed 5 answers"), then the agent's summary when there is one, then, when `offer` is true, what the no-run case shows: the button if an agent is available, else the sentence, the cause and the install command. The outcome line is "Done" for succeeded, the job's error for failed, "Stopped" for cancelled, and "Groundly stopped before this finished." for interrupted.
 - A refusal of the start request shows its `detail` beside the button.
 - The strip is `role="status"` with `aria-live="polite"`. Every text from the agent or the server is rendered as text, never as HTML.
 - Where it goes. Each place mounts one `RunButton` always and passes its condition as `offer`:
