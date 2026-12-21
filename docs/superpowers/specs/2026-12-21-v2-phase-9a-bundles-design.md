@@ -66,7 +66,7 @@ questions/evidence.jsonl
 - the format number, the Groundly version and the time it was written
 - the subject's name and title
 - the parts present
-- **the file list**: every indexed material's source, relative path, sha256, size and pages
+- **the file list**: the source, relative path, sha256, size and pages of every material that is indexed and that the last scan found
 - with `index`: the embedding pin (model, revision, dimensions) and the representation's id and kind
 - for every other entry in the zip, its sha256 and size
 - the number of passages, topics and questions
@@ -83,7 +83,7 @@ questions/evidence.jsonl
 
 - `--parts` takes a comma-separated list and defaults to `materials,index,map,questions`. A part named without the one it rests on is refused, naming it.
 - Ids travel, and so does the highest id ever given, because ids are never reused and 9b's `progress` part refers to them.
-- Failed and skipped materials are in no part.
+- Failed and skipped materials are in no part, and neither is a file the last scan no longer found. Evidence that cites such a file travels, and reads after the import as it did before the export: removed.
 - A bundle never holds `progress.db`, `remote.db`, `activity.db`, `jobs.db`, `traces.db`, an extraction cache, staging, an absolute path or a source's folder.
 
 ## Structure
@@ -113,14 +113,14 @@ Staging lives in `~/.groundly/transfers/`, a folder of Core's own: one subfolder
 `GET /api/subjects/{subject}/export?parts=` returns the bundle.
 
 1. **Admission.** Holding the subject's admission, export is refused while the subject has a queued or running job, naming it.
-2. **Freshness.** Every file in the list must be held by the index at the revision `subject.db` records. Otherwise export is refused: "3 files changed since they were indexed — run `groundly index apd`", naming up to 10.
-3. **Data.** `grounding` and RAG write their rows into staging, each from one consistent read. The admission is released.
+2. **Freshness.** With `index` chosen, every file in the list must be held by the index at the revision `subject.db` records. Otherwise export is refused: "3 files changed since they were indexed — run `groundly index apd`", naming up to 10. Without `index`, RAG is not started and this check is skipped: the materials step compares each file's digest.
+3. **Data.** `grounding` and RAG write their rows into staging, each from one consistent read. RAG writes the passages of the listed files only. The admission is released.
 4. **Materials**, when chosen. Each file is copied into the bundle while its sha256 is computed. A file that is missing, on an unplugged source, or no longer the listed revision refuses the export, naming up to 10 and pointing to `groundly index` or to `--parts` without `materials`.
 5. **Reply.** The bundle is complete in staging before the first byte is sent, so a refusal is always a status and a cause. The staged file is deleted after the reply.
 
 Unknown subject: `404`. Busy, stale, or no usable index for a chosen `index` part: `409`. A malformed `parts`: `422`.
 
-`groundly export <subject> [--to PATH] [--parts LIST] [-y]` prints the sentence and the parts with their sizes, writes to `PATH` or `./<subject>.groundly` under a temporary name, then renames it. An existing file is replaced only after a yes; `-y` skips the question.
+`groundly export <subject> [--to PATH] [--parts LIST] [-y]` prints the sentence and the parts with their sizes, writes to `PATH` or `./<subject>.groundly` under a temporary name, then renames it. A `PATH` that is a folder gets the bundle inside it. An existing file is replaced only after a yes; `-y` skips the question.
 
 ## Import
 
@@ -132,18 +132,18 @@ Unknown subject: `404`. Busy, stale, or no usable index for a chosen `index` par
 
 1. The file exists, is a zip and holds a `bundle.json` that passes the manifest checks below. Only the manifest is read.
 2. The target name is `name`, or the bundle's own.
-3. If the subject exists and `replace` is false, the request is refused: "apd already exists — import it under another name with `--as`, or replace it with `--replace`".
+3. If the subject exists and `replace` is false, the request is refused: "apd already exists — import it under another name with `--as`, or replace it with `--replace`". A folder left at that name without a manifest refuses it too, as it refuses a link.
 4. If the subject has a queued or running job, the request is refused, naming it.
 5. A job of kind `import` is queued for the target name. The reply is `202` with the job.
 
-**In the job**, holding the subject's admission like every job:
+**In the job.** It holds the subject's admission while it checks again and while it places, so a gate commit or a test never lands between the two renames:
 
 1. The manifest is checked again, and so is step 3, because the request and the job are apart in time.
 2. **Extraction** into staging, entry by entry. Each entry is read up to its declared size, and its size and sha256 must match the manifest. Materials are checked against the file list.
-3. **Subject data.** `grounding` writes the map and the questions into a staged `subject.db`. `subjects` writes the material rows from the file list.
-4. **Index.** RAG builds the staged representation from the passage files, one file at a time, through the writer indexing uses. It computes every handle itself.
-5. **Citations.** For every evidence row whose revision is the listed one, Core asks RAG for the passage with that handle in the staged index. It must exist with the same text.
-6. **Manifest and sources.** The subject gets the target name, the bundle's title, a creation time of now, and a note that it was imported, with the bundle's time and version. Every source is recorded as `copied`.
+3. **Manifest and sources.** The staged subject gets the target name, the bundle's title, a creation time of now, and a note that it was imported, with the bundle's time and version. Every source is recorded as `copied`.
+4. **Map and questions.** `grounding` writes them into a staged `subject.db`. Their numbers must be the manifest's.
+5. **Index.** RAG builds the staged representation from the passage files, one file at a time, through the writer indexing uses. It computes every handle itself. The number of passages must be the manifest's. `subjects` then writes the material rows from the file list, each indexed, with the passages RAG counted.
+6. **Citations.** For every evidence row whose revision is the listed one, Core asks RAG for the passage with that handle in the staged index. It must exist with the same text, in the same file at the same revision.
 7. **Placing.** The staged folder is renamed to the subject's folder. With `replace`, the existing subject is first moved aside, and is put back if the rename fails. Then it is deleted. If the server stops between the two renames, the next start puts it back.
 
 - An imported subject has no `progress.db`. Its new creation time is a new bank marker, so a test drawn from a replaced subject is refused as in Phase 7.
@@ -158,20 +158,20 @@ Unknown subject: `404`. Busy, stale, or no usable index for a chosen `index` par
 
 ### The checks
 
-**The manifest.** A known format; a bundle from Groundly 1 is refused by name: "made by Groundly 1 — index its files again instead". Known parts, each with the one it rests on. A part this Groundly does not know is refused by name. A valid subject name and valid source names. Every path relative, in POSIX form, with no empty, `.` or `..` segment, no NUL and no backslash, and none twice.
+**The manifest.** A known format; a bundle from Groundly 1 is refused by name: "made by Groundly 1 — index its files again instead". Known parts, each with the one it rests on. A part this Groundly does not know is refused by name. A valid subject name and valid source names. Every path relative, in POSIX form, with no empty, `.` or `..` segment, no NUL and no backslash, and none twice. No hidden segment, and no path that is both a file and a folder of another. A title of 1 to 200 characters, or none. With `index`, the representation `default` of kind `classic-rag`, the only one this Groundly serves; 5b widens this. `bundle.json` is read up to 64 MiB.
 
 **The embedding pin**, with `index`, is checked in the job by RAG, which alone knows it: "built with bge-m3 at revision X; this Groundly uses revision Y".
 
 **The zip.** Every entry is named by the manifest and every manifest entry is in the zip. No links, no duplicates, no encrypted entries, nothing outside the part folders. At most 100,000 entries. The declared sizes must fit the free space with 1 GB to spare. Extraction never follows a link and never writes outside staging.
 
-**The data.** Every line is one JSON object of the expected shape; a value of the wrong type refuses the bundle, and so does a line longer than 4 MiB. Two material paths that differ only in case or Unicode form refuse it too, because they would be one file on macOS.
+**The data.** Every line is one JSON object of the expected shape; a value of the wrong type refuses the bundle, and so does a line longer than 4 MiB. Two material paths that differ only in case or Unicode form, their source names included, refuse it too, because they would be one file on macOS.
 
 | Rows | Checks |
 | --- | --- |
 | Passages | A file in the list, at its revision; a page of at least 1 or none; text that isn't empty; 1024 finite vector values; valid sparse weights. At most 200,000 passages and 100,000 characters per text. |
 | Topics | The topic gate's structural checks: at most 150, two levels, title and summary within their limits, at least one and at most 5 pieces of evidence each. |
 | Questions | The question gate's structural checks: kinds, options, keys, lengths, 1 to 5 pieces of evidence, at most 200 per topic. Its topic exists and has no subtopics. |
-| Evidence | A valid source name and path, a sha256, text that isn't empty, a well-formed handle, each handle once. |
+| Evidence | A valid source name and path, a sha256, text that isn't empty, a well-formed handle, each handle once. A confirmation carries a handle. Evidence for a file that isn't in the list is accepted and reads as removed. |
 
 ### What import shows and does not show
 
@@ -186,6 +186,7 @@ An imported map and bank were admitted by another Groundly. This install checks 
 - Only files the scan would read are copied: hidden files, ignored folders and links are left out, as when a linked folder is scanned.
 - If the folder cannot be reached when the job runs, or holds no file the scan would read while the copy holds some, the job fails naming the cause and the copy stays. An unplugged drive often leaves an empty folder behind.
 - Running the command again for the same source mirrors again, so added, changed and removed files follow. Without a folder, `groundly index <subject>` scans the copy as it is.
+- Two sources whose names differ only in case cannot both be copies: their folders would be one on macOS.
 - A source never changes mode. `--copy` naming a linked source, or a plain link naming a copied one, is refused.
 - The original folder is never written to. The job's record of the folder stays in `jobs.db`, which is never exported.
 - `groundly remove` deletes the copies with the subject and says so. Linked files stay untouched, as before.
@@ -194,7 +195,7 @@ An imported map and bank were admitted by another Groundly. This install checks 
 ## Jobs
 
 - A job's kind is `index` or `import`.
-- A job carries optional parameters, stored as one JSON column in `jobs.db`: the bundle path and `replace` for an import; the folders to mirror, by source, for an index job.
+- A job carries optional parameters, stored as one JSON column in `jobs.db`: the bundle path and `replace` for an import; the folders to mirror, by source, for an index job. They never appear in a reply.
 - The runner picks the executor by kind. Both kinds share the index lane, so one runs at a time.
 - An import job is never merged with another request. While a subject has a queued or running import job, an index request for it is refused, naming the job.
 - Index requests still merge into the subject's queued index job, and their folders to mirror merge with them.
@@ -220,7 +221,7 @@ The import routes take a JSON body and refuse a foreign `Origin`, like the CLI's
 
 **MCP.** No tool changes. The tool surface test stays as it is.
 
-**Traces.** Export and import carry counts, sizes, durations and outcomes, never a path, a file name, a title or any text from a bundle.
+**Traces.** Export and import carry counts, sizes, durations and outcomes, never a path, a file name, a title or any text from a bundle. The subject's name, a validated identifier, is on the job's span as for every job.
 
 ## Acceptance
 
@@ -281,6 +282,7 @@ The import routes take a JSON body and refuse a foreign `Origin`, like the CLI's
 - A handle is 64 bits. Import also compares the text, so a collision cannot attach a citation to other text.
 - A bundle's data files are larger than the databases they came from before compression: 243 MB for 30,000 passages.
 - An index request for a subject being replaced by an import is refused instead of queued.
+- What is written to a subject while an import is replacing it, such as a question submitted in that minute, is replaced with it.
 - Whichever of 8 and 9a lands second resolves the jobs module by hand and regenerates the OpenAPI document and its types, and its landing is held.
 - The measurements are from one machine.
 
