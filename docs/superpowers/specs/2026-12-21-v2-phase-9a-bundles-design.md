@@ -159,7 +159,7 @@ Unknown subject: `404`. Busy, stale, or no usable index for a chosen `index` par
 
 ### The checks
 
-**The manifest.** A known format; a bundle from Groundly 1 is refused by name: "made by Groundly 1 — index its files again instead". Known parts, each with the one it rests on. A part this Groundly does not know is refused by name. A valid subject name and valid source names. Every path relative, in POSIX form, with no empty, `.` or `..` segment, no NUL and no backslash, and none twice. No hidden segment, no folder the scan ignores, no segment longer than 255 bytes, and no path that is both a file and a folder of another. A title of 1 to 200 characters, or none. With `index`, the representation `default` of kind `classic-rag`, the only one this Groundly serves; 5b widens this. `bundle.json` is read up to 64 MiB.
+**The manifest.** A known format; a bundle from Groundly 1 is refused by name: "made by Groundly 1 — index its files again instead". Known parts, each with the one it rests on. A part this Groundly does not know is refused by name. A valid subject name and valid source names. Every path relative, in POSIX form, with no empty, `.` or `..` segment, no NUL and no backslash, and none twice. No hidden segment, no folder the scan ignores, no segment longer than 255 bytes, and no path that is both a file and a folder of another, compared without regard to case or Unicode form. A title of 1 to 200 characters, or none. With `index`, the representation `default` of kind `classic-rag`, the only one this Groundly serves; 5b widens this. `bundle.json` is read up to 64 MiB.
 
 **The embedding pin**, with `index`, is checked in the job by RAG, which alone knows it: "built with bge-m3 at revision X; this Groundly uses revision Y".
 
@@ -285,6 +285,7 @@ The import routes take a JSON body and refuse a foreign `Origin`, like the CLI's
 - An index request for a subject being replaced by an import is refused instead of queued.
 - What is written to a subject while an import is replacing it, such as a question submitted in that minute, is replaced with it.
 - Whichever of 8 and 9a lands second resolves the jobs module by hand and regenerates the OpenAPI document and its types, and its landing is held.
+- A citation stays current while its file's revision does, even if the file was split into passages differently since. No such change exists today: the chunker and the extraction are pinned. Once 5b changes them, a subject indexed again without its evidence being revalidated would export a bundle that import refuses, for a citation whose passage is missing.
 - The measurements are from one machine.
 
 ## Decision changes recorded with this spec
@@ -310,7 +311,7 @@ The import routes take a JSON body and refuse a foreign `Origin`, like the CLI's
 
 - 9b: the `progress` part, backup to a folder in the unzipped form of this format, restore, a folder as an import source, the Share dialog and an import control on the page.
 - 9c: which of these routes the Tailscale socket serves. The import routes take a local path and must not be among them.
-- 5b: choosing which representation a bundle carries.
+- 5b: choosing which representation a bundle carries, and revalidating evidence when a file is split into passages differently at the same revision.
 - With the next embedding pin change: re-embedding a bundle from its passage text.
 - Phase 8 or whichever phase next edits the persistence decision: the architecture spec's "imperative mapping for writes" wording, which the Phase 7 review found out of date.
 
