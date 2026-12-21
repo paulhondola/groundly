@@ -10,6 +10,8 @@ export const commonGitDir = (root: string) => git(root, "rev-parse", "--path-for
 export const stateDirectory = (root: string) => join(gitDir(root), "groundly-delivery");
 export const archiveDirectory = (root: string) => join(commonGitDir(root), "groundly-delivery", "archive");
 const metadata = (root: string) => join(stateDirectory(root), "phase.json");
+// New phases open inside the main checkout, wherever the command runs from.
+export const defaultWorkspaceHome = (root: string) => join(dirname(commonGitDir(root)), ".claude", "worktrees");
 
 export function workspaceRoots(root: string): string[] {
   const common = commonGitDir(root);

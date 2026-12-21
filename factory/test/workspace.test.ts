@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { registerPhasePlan, validateWorkspacePlan } from "../src/run.ts";
 import { git } from "../src/git.ts";
-import { bindWorkspacePlan, commonGitDir, ensureWorkspace, findWorkspace, phaseWorkspace, renameWorkspace, stateDirectory } from "../src/workspace.ts";
+import { bindWorkspacePlan, commonGitDir, defaultWorkspaceHome, ensureWorkspace, findWorkspace, phaseWorkspace, renameWorkspace, stateDirectory } from "../src/workspace.ts";
 
 test("phases share Git objects while keeping drafts and run directories separate", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "factory worktrees "));
@@ -146,4 +146,20 @@ fs.writeFileSync(${JSON.stringify(hook)}, "#!/bin/sh\\n# lefthook\\n", { mode: 0
   rmSync(hook);
   writeFileSync(join(bin, "lefthook"), `#!${process.execPath}\nprocess.exit(1);\n`, { mode: 0o755 });
   assert.throws(() => ensureWorkspace(root, "8", home), /Install lefthook hooks/);
+});
+
+test("a phase opens under the main checkout's .claude/worktrees, from any worktree", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "factory default home "));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  git(root, "init", "-b", "main");
+  writeFileSync(join(root, "README.md"), "# Groundly\n");
+  git(root, "add", "README.md");
+  git(root, "-c", "user.name=Test", "-c", "user.email=t@example.invalid", "commit", "-m", "base");
+  git(root, "init", "--bare", "origin");
+  git(root, "remote", "add", "origin", join(root, "origin"));
+  git(root, "push", "origin", "main");
+  const a = ensureWorkspace(root, "8", defaultWorkspaceHome(root));
+  assert.equal(a.root, realpathSync(join(root, ".claude", "worktrees", "8")));
+  const b = ensureWorkspace(a.root, "9", defaultWorkspaceHome(a.root));
+  assert.equal(b.root, realpathSync(join(root, ".claude", "worktrees", "9")));
 });

@@ -1,14 +1,12 @@
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 
 import { acquireClaim, currentClaim, releaseClaim, withClaim, type Activity } from "./claim.ts";
 import { git } from "./git.ts";
 import { ci, ready, review } from "./github.ts";
 import { archiveRetrospective, removePhaseWorkspace, resolveRetrospective } from "./retrospective.ts";
 import { draftPlan, fix, note, recordSession, registerPhasePlan, remember, round, start, status, task, validateWorkspacePlan, type RoundKind } from "./run.ts";
-import { ensureWorkspace, phaseWorkspace, renameWorkspace } from "./workspace.ts";
+import { defaultWorkspaceHome, ensureWorkspace, phaseWorkspace, renameWorkspace } from "./workspace.ts";
 
 const factoryCli = fileURLToPath(import.meta.url);
 
@@ -45,7 +43,7 @@ async function main(args: string[]): Promise<unknown> {
     }
     if (value === "rename" && flag && args.length === 3) return write(() => renameWorkspace(root, flag));
     if (value && (args.length === 2 || (args.length === 4 && flag === "--home" && home))) {
-      return { ...ensureWorkspace(root, value, home ?? process.env.GROUNDLY_WORKSPACE_HOME ?? join(homedir(), "Developer", "groundly-worktrees")), factoryCli };
+      return { ...ensureWorkspace(root, value, home ?? process.env.GROUNDLY_WORKSPACE_HOME ?? defaultWorkspaceHome(root)), factoryCli };
     }
     throw new Error("Usage: workspace <phase> [--home <absolute-path>] | workspace current | workspace plan <path> <checked-commit> | workspace rename <phase> | workspace remove <phase>");
   }
