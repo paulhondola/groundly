@@ -1,6 +1,7 @@
 """Composition root, part 1: the Dishka providers. Implementations are chosen only here."""
 
 import asyncio
+from collections.abc import Mapping
 
 from dishka import AnyOf, AsyncContainer, Provider, Scope, provide
 from mediary import Mediator
@@ -58,7 +59,14 @@ from groundly_server.modules.indexing.ports import (
     RagIndexer,
     SourceCatalog,
 )
-from groundly_server.modules.jobs import CancelJob, EnqueueIndex, GetJob, ListJobs, RetryJob
+from groundly_server.modules.jobs import (
+    CancelJob,
+    EnqueueIndex,
+    GetJob,
+    JobFailed,
+    ListJobs,
+    RetryJob,
+)
 from groundly_server.modules.jobs.adapters import SqlJobStore
 from groundly_server.modules.jobs.application import (
     CancelJobHandler,
@@ -68,7 +76,12 @@ from groundly_server.modules.jobs.application import (
     ListJobsHandler,
     RetryJobHandler,
 )
-from groundly_server.modules.jobs.ports import IndexExecutor, JobStore, SubjectGate
+from groundly_server.modules.jobs.ports import (
+    ImportExecutor,
+    IndexExecutor,
+    JobStore,
+    SubjectGate,
+)
 from groundly_server.modules.practice import (
     CheckAnswer,
     DrawTest,
@@ -169,6 +182,7 @@ class DispatchingExecutor:
         sources: list[str] | None,
         on_outcome: OnOutcome | None = None,
         cancel: asyncio.Event | None = None,
+        mirror: Mapping[str, str] | None = None,  # dropped until RunIndexJob carries it
     ) -> IndexRun:
         async with self._container() as scope:
             mediator = await scope.get(Mediator)
@@ -180,6 +194,20 @@ class DispatchingExecutor:
                     cancel,
                 )
             )
+
+
+class UnavailableImporter:
+    """Stands in until bundles can be imported."""
+
+    async def run(
+        self,
+        subject: str,
+        path: str,
+        replace: bool,
+        on_outcome: OnOutcome | None,
+        cancel: asyncio.Event,
+    ) -> bool:
+        raise JobFailed("import is not available yet")
 
 
 class CoreProvider(Provider):
@@ -246,6 +274,7 @@ class CoreProvider(Provider):
     revalidator = provide(Revalidator, provides=EvidenceRevalidator)
     source_indexer = provide(SourceIndexer)
     index_executor = provide(DispatchingExecutor, provides=IndexExecutor)
+    import_executor = provide(UnavailableImporter, provides=ImportExecutor)
 
     @provide
     def job_store(self) -> JobStore:
@@ -256,8 +285,10 @@ class CoreProvider(Provider):
             JobRunner, ActiveJobs, JobActivity, SubjectJobs, Admissions, practice.Admissions
         ]
     )
-    def job_runner(self, store: JobStore, executor: IndexExecutor) -> JobRunner:
-        return JobRunner(store, executor)
+    def job_runner(
+        self, store: JobStore, executor: IndexExecutor, importer: ImportExecutor
+    ) -> JobRunner:
+        return JobRunner(store, executor, importer)
 
     @provide(provides=WorkerControl)
     def worker(self) -> ManagedWorker:

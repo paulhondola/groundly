@@ -1,12 +1,14 @@
-"""The indexing queue: one FIFO, at most one running job, and at most one queued job per subject,
-which later requests for that subject join. Jobs never restart on their own."""
+"""The index lane: one FIFO of index and import jobs, at most one running job, and at most one
+queued job per subject, which later index requests for that subject join. An import runs alone
+for its subject. Jobs never restart on their own."""
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, Literal
 
 from groundly_contracts.api import FileOutcome
 from groundly_telemetry import traced
@@ -20,18 +22,26 @@ from groundly_server.modules.jobs.domain import (
     SERVER_STOPPED,
     CoreStopping,
     Job,
+    JobFailed,
     JobNotFound,
     NotRetryable,
     RetryRefused,
     merge_sources,
 )
-from groundly_server.modules.jobs.ports import IndexExecutor, JobStore, SubjectGate
+from groundly_server.modules.jobs.ports import (
+    ImportExecutor,
+    IndexExecutor,
+    JobStore,
+    SubjectGate,
+)
 from groundly_server.modules.subjects import (
     InvalidSourceName,
     InvalidSubjectName,
     SourceName,
     SourcesFileInvalid,
     StoreTooNew,
+    SubjectBusy,
+    SubjectExists,
     SubjectName,
     SubjectNotFound,
 )
@@ -48,6 +58,7 @@ _NAMED_FAILURES = (
     UnknownSource,
     RagFailed,
     RagUnavailable,
+    JobFailed,
 )
 # shutdown() waits this long for the worker to unwind; a file in flight never delays a stop.
 _UNWIND_SECONDS = 0.5
@@ -73,10 +84,15 @@ class JobRunner:
     job of each subject in memory."""
 
     def __init__(
-        self, store: JobStore, executor: IndexExecutor, now: Callable[[], str] = _utc_now
+        self,
+        store: JobStore,
+        executor: IndexExecutor,
+        importer: ImportExecutor | None = None,
+        now: Callable[[], str] = _utc_now,
     ) -> None:
         self._store = store
         self._executor = executor
+        self._importer = importer
         self._now = now
         self._lock = asyncio.Lock()
         self._queue: asyncio.Queue[int] = asyncio.Queue()
@@ -102,26 +118,60 @@ class JobRunner:
         return self._admissions.setdefault(subject, asyncio.Lock())
 
     async def enqueue_index(
-        self, subject: str, sources: list[str] | None, retry_of: int | None = None
+        self,
+        subject: str,
+        sources: list[str] | None,
+        retry_of: int | None = None,
+        mirror: Mapping[str, str] | None = None,
     ) -> Job:
         subject = SubjectName.parse(subject)
         sources = None if sources is None else [SourceName.parse(s) for s in sources]
+        params = {"mirror": dict(mirror)} if mirror else None
         async with self._lock:
-            return await self._enqueue(subject, sources, retry_of)
+            return await self._enqueue("index", subject, sources, params, retry_of)
 
-    async def _enqueue(self, subject: str, sources: list[str] | None, retry_of: int | None) -> Job:
+    async def enqueue_import(
+        self, subject: str, path: str, replace: bool, retry_of: int | None = None
+    ) -> Job:
+        """The caller holds the subject's admission, as for an index request."""
+        subject = SubjectName.parse(subject)
+        params = {"path": path, "replace": replace}
+        async with self._lock:
+            return await self._enqueue("import", subject, None, params, retry_of)
+
+    async def refuse_busy(self, subject: str, kind: str) -> None:
+        """An import runs alone: it is refused beside any job of its subject, and any job
+        beside it."""
+        active = self.active(subject)
+        if active is not None and (
+            kind == "import" or (await self._get(active[0])).kind == "import"
+        ):
+            raise SubjectBusy(subject, *active)
+
+    async def _enqueue(
+        self,
+        kind: Literal["index", "import"],
+        subject: str,
+        sources: list[str] | None,
+        params: dict[str, Any] | None,
+        retry_of: int | None,
+    ) -> Job:
         """Refused once shutdown began: the worker is gone, so the job would never run."""
         if self._stopped:
             raise CoreStopping()
+        await self.refuse_busy(subject, kind)
         queued_id = self._queued.get(subject)
-        if queued_id is not None:
+        if queued_id is not None:  # an index job: an import is refused above
             job = await self._get(queued_id)
             job.sources = merge_sources(job.sources, sources)
+            if params is not None:
+                old = (job.params or {}).get("mirror", {})
+                job.params = {"mirror": {**old, **params["mirror"]}}
             await self._store.save(job)
             _record_enqueue(queued_id, retry_of)
             return job
         job = await self._store.add(
-            Job("index", subject, sources, created_at=self._now(), retry_of=retry_of)
+            Job(kind, subject, sources, created_at=self._now(), retry_of=retry_of, params=params)
         )
         assert job.id is not None
         self._queued[subject] = job.id
@@ -152,16 +202,22 @@ class JobRunner:
                 self._cancel.set()
             return job
 
+    async def retryable(self, job_id: int) -> Job:
+        """The job, when it may be retried now."""
+        job = await self._get(job_id)
+        if job.state not in ("failed", "interrupted", "cancelled"):
+            raise NotRetryable(job_id, job.state)
+        await self.refuse_busy(job.subject, job.kind)
+        return job
+
     async def retry(self, job_id: int) -> Job:
-        """A new job linked to the old one that scans its sources again."""
+        """A new job linked to the old one, of its kind and with its parameters."""
         async with self._lock:
-            job = await self._get(job_id)
-            if job.state not in ("failed", "interrupted", "cancelled"):
-                raise NotRetryable(job_id, job.state)
+            job = await self.retryable(job_id)
             queued_id = self._queued.get(job.subject)
             if queued_id is not None:
                 raise RetryRefused(job_id, queued_id, job.subject)
-            return await self._enqueue(job.subject, job.sources, job_id)
+            return await self._enqueue(job.kind, job.subject, job.sources, job.params, job_id)
 
     def active(self, subject: str) -> tuple[int, str] | None:
         """The subject's running (or cancelling) job, else its queued one. The worker's job is
@@ -290,10 +346,24 @@ class JobRunner:
             cache_warnings: list[str] = []
             try:
                 try:
-                    run = await self._executor.run(job.subject, job.sources, record, self._cancel)
-                    stopped = run.stopped_on_cancel
-                    unavailable = run.result.unavailable_sources
-                    cache_warnings = list(run.cache_warnings)
+                    params = job.params or {}
+                    if job.kind == "import":
+                        if self._importer is None:
+                            raise JobFailed("import is not available")
+                        stopped = await self._importer.run(
+                            job.subject, params["path"], params["replace"], record, self._cancel
+                        )
+                    else:
+                        run = await self._executor.run(
+                            job.subject,
+                            job.sources,
+                            record,
+                            self._cancel,
+                            mirror=params.get("mirror"),
+                        )
+                        stopped = run.stopped_on_cancel
+                        unavailable = run.result.unavailable_sources
+                        cache_warnings = list(run.cache_warnings)
                 except _NAMED_FAILURES as exc:
                     error = str(exc)
                 except asyncio.CancelledError:
@@ -382,6 +452,9 @@ class EnqueueIndexHandler:
         An unknown subject is refused here, before any job exists."""
         subject = SubjectName.parse(cmd.subject)
         async with self._runner.admission(subject):
+            # Before the link and the existence check: a refused request writes nothing, and a
+            # subject being imported for the first time does not exist yet.
+            await self._runner.refuse_busy(subject, "index")
             if cmd.folder is not None:
                 link = await asyncio.to_thread(
                     self._subjects.link, subject, Path(cmd.folder), cmd.name
@@ -409,13 +482,18 @@ class RetryJobHandler:
         self._subjects = subjects
 
     async def handle(self, cmd: RetryJob) -> Job:
-        """Refused for a subject that was removed since; admitted like any new job."""
+        """An index job is refused for a subject removed since, an import that keeps an existing
+        subject for one that appeared since; admitted like any new job."""
         job = await self._store.get(cmd.job_id)
         if job is None:
             raise JobNotFound(cmd.job_id)
         async with self._runner.admission(job.subject):
-            if not await asyncio.to_thread(self._subjects.exists, job.subject):
+            job = await self._runner.retryable(cmd.job_id)
+            exists = await asyncio.to_thread(self._subjects.exists, job.subject)
+            if job.kind == "index" and not exists:
                 raise SubjectNotFound(job.subject)
+            if job.kind == "import" and exists and not (job.params or {}).get("replace"):
+                raise SubjectExists(job.subject)
             return await self._runner.retry(cmd.job_id)
 
 

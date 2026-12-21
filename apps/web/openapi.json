@@ -940,7 +940,10 @@
             "type": "array"
           },
           "kind": {
-            "const": "index",
+            "enum": [
+              "index",
+              "import"
+            ],
             "title": "Kind",
             "type": "string"
           },
@@ -1087,7 +1090,10 @@
             "type": "integer"
           },
           "kind": {
-            "const": "index",
+            "enum": [
+              "index",
+              "import"
+            ],
             "title": "Kind",
             "type": "string"
           },

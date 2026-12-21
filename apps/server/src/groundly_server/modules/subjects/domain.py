@@ -39,6 +39,14 @@ class SubjectBusy(RuntimeError):
         )
 
 
+class SubjectExists(RuntimeError):
+    def __init__(self, subject: str) -> None:
+        super().__init__(
+            f"{subject} already exists — import it under another name with `--as`, "
+            "or replace it with `--replace`"
+        )
+
+
 class SubjectName:
     @staticmethod
     def parse(raw: str) -> str:

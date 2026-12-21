@@ -762,9 +762,9 @@ export interface components {
       items: components["schemas"]["FileOutcome"][];
       /**
        * Kind
-       * @constant
+       * @enum {string}
        */
-      kind: "index";
+      kind: "index" | "import";
       /** Linked */
       linked?: string | null;
       /** Reason */
@@ -811,9 +811,9 @@ export interface components {
       id: number;
       /**
        * Kind
-       * @constant
+       * @enum {string}
        */
-      kind: "index";
+      kind: "index" | "import";
       /** Linked */
       linked?: string | null;
       /** Reason */

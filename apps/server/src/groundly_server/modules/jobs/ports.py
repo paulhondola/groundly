@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Protocol
 
@@ -41,9 +41,24 @@ class IndexExecutor(Protocol):
         sources: list[str] | None,
         on_outcome: Callable[[FileOutcome], Awaitable[None]] | None = None,
         cancel: asyncio.Event | None = None,
+        mirror: Mapping[str, str] | None = None,
     ) -> IndexRun:
         """Index the subject's sources (all when None), reporting each outcome as it is
-        recorded; setting `cancel` stops it after the current file."""
+        recorded; setting `cancel` stops it after the current file. `mirror` names the folder
+        to copy into each of those copied sources first."""
+        ...
+
+
+class ImportExecutor(Protocol):
+    async def run(
+        self,
+        subject: str,
+        path: str,
+        replace: bool,
+        on_outcome: Callable[[FileOutcome], Awaitable[None]] | None,
+        cancel: asyncio.Event,
+    ) -> bool:
+        """True when it stopped on the cancel. Raises JobFailed with the cause."""
         ...
 
 

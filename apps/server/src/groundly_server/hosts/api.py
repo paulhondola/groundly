@@ -96,6 +96,7 @@ from groundly_server.modules.subjects import (
     StoreTooNew,
     SubjectBeingIndexed,
     SubjectBusy,
+    SubjectExists,
     SubjectNotFound,
 )
 from groundly_server.modules.system import (
@@ -191,6 +192,7 @@ async def attempt(subject: str, attempt_id: int, mediator: FromDishka[Mediator])
 def _job_info(job: Job, linked: str | None = None) -> JobInfo:
     data = asdict(job)
     data.pop("cache_warnings", None)
+    data.pop("params")  # holds folders and bundle paths; no reply carries them
     return JobInfo.model_validate({**data, "linked": linked})
 
 
@@ -218,9 +220,11 @@ async def job(job_id: int, mediator: FromDishka[Mediator]) -> JobDetail:
         corrupt=sum(i.cache.corrupt for i in items),
         write_failures=sum(i.cache.write_failures for i in items),
     )
+    data = asdict(found)
+    data.pop("params")
     return JobDetail.model_validate(
         {
-            **asdict(found),
+            **data,
             "items": items,
             "cache": cache,
             "cache_warnings": found.cache_warnings or [],
@@ -318,6 +322,7 @@ _STATUS: dict[type[Exception], int] = {
     LeftoverSubjectData: 409,
     SubjectBeingIndexed: 409,
     SubjectBusy: 409,
+    SubjectExists: 409,
     IndexNotBuilt: 409,
     NotRetryable: 409,
     RetryRefused: 409,

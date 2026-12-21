@@ -8,6 +8,8 @@ from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
+from groundly_server.modules.jobs import Job
+from groundly_server.modules.jobs.ports import JobStore
 from groundly_server.settings import Settings
 
 from tests.conftest import running, wait_job
@@ -433,3 +435,16 @@ async def test_prune_warning_survives_empty_job_restart(tmp_path, cached_models)
         recovered = JobDetail.model_validate(await wait_job(client, r3.json()["id"]))
         assert recovered.cache_warnings == []
         assert list((home / "subjects/demo/extraction-cache").rglob("*.jsonl.zst")) == []
+
+
+async def test_a_job_with_parameters_is_listed_and_read_without_them(core):
+    app, client = core
+    store = await app.state.dishka_container.get(JobStore)
+    params = {"mirror": {"notes": "/private/course"}}
+    job = await store.add(
+        Job("index", "demo", None, state="succeeded", created_at="t", params=params)
+    )
+    for url in ("/api/jobs", f"/api/jobs/{job.id}"):
+        r = await client.get(url)
+        assert r.status_code == 200, r.text
+        assert "/private/course" not in r.text and "params" not in r.text

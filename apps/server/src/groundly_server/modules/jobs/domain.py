@@ -1,7 +1,7 @@
 """Job lifecycle. Timestamps are passed in; the domain never reads a clock."""
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 JobState = Literal[
     "queued", "running", "succeeded", "failed", "interrupted", "cancelling", "cancelled"
@@ -33,6 +33,10 @@ class NotRetryable(RuntimeError):
         )
 
 
+class JobFailed(RuntimeError):
+    """A failure whose message is the job's cause."""
+
+
 class RetryRefused(RuntimeError):
     def __init__(self, job_id: int, queued_id: int, subject: str) -> None:
         super().__init__(
@@ -42,7 +46,7 @@ class RetryRefused(RuntimeError):
 
 @dataclass
 class Job:
-    kind: Literal["index"]
+    kind: Literal["index", "import"]
     subject: str
     sources: list[str] | None  # None means every source
     state: JobState = "queued"
@@ -55,6 +59,9 @@ class Job:
     # The sources whose folder the run could not reach; None until the job finishes.
     unavailable_sources: list[str] | None = None
     cache_warnings: list[str] | None = None
+    # index: {"mirror": {source: folder}} or None; import: {"path": str, "replace": bool}.
+    # Assign a new dict, never mutate: a retry shares it.
+    params: dict[str, Any] | None = None
     id: int | None = None
 
     def _require(self, action: str, *allowed: str) -> None:

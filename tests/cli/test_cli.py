@@ -120,7 +120,9 @@ class FakeClient:
         return SubjectList(subjects=[], broken=[])
 
     def jobs(self):
-        return JobList(jobs=[_job(8, "running"), _job(7, "failed", error="RAG down")])
+        return JobList(
+            jobs=[_job(8, "running", kind="import"), _job(7, "failed", error="RAG down")]
+        )
 
     def cancel_job(self, job_id):
         self.calls.append(("cancel", job_id))
@@ -203,8 +205,8 @@ def test_jobs_lists_cancels_and_retries(fake):
     r = CliRunner().invoke(app, ["jobs"])
     assert r.exit_code == 0, r.output
     assert r.output.splitlines() == [
-        "8  os  running  1 indexed, 0 unchanged, 0 missing, 0 failed",
-        "7  os  failed  1 indexed, 0 unchanged, 0 missing, 1 failed  — RAG down",
+        "8  import  os  running  1 indexed, 0 unchanged, 0 missing, 0 failed",
+        "7  index  os  failed  1 indexed, 0 unchanged, 0 missing, 1 failed  — RAG down",
     ]
     r = CliRunner().invoke(app, ["jobs", "cancel", "8"])
     assert r.exit_code == 0 and r.output.splitlines() == ["job 8 cancelling"]

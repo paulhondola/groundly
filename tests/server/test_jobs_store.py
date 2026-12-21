@@ -71,7 +71,8 @@ async def test_a_schema_1_jobs_db_is_upgraded_in_place(tmp_path):
     old = await store.get(1)
     assert (old.state, old.unavailable_sources) == ("failed", None)
     with sqlite3.connect(tmp_path / "jobs.db") as c:
-        assert c.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert c.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert "params" in {r[1] for r in c.execute("PRAGMA table_info(jobs)")}
 
 
 async def test_an_upgrade_interrupted_after_its_column_was_added_completes(tmp_path):
@@ -85,7 +86,8 @@ async def test_an_upgrade_interrupted_after_its_column_was_added_completes(tmp_p
         c.execute("PRAGMA user_version = 1")  # the crash came before the version was written
     await SqlJobStore(tmp_path / "jobs.db").get(1)
     with sqlite3.connect(tmp_path / "jobs.db") as c:
-        assert c.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert c.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert "params" in {r[1] for r in c.execute("PRAGMA table_info(jobs)")}
 
 
 async def test_schema_2_jobs_db_is_upgraded_to_v3_with_nullable_cache_fields(tmp_path):
@@ -118,7 +120,8 @@ async def test_schema_2_jobs_db_is_upgraded_to_v3_with_nullable_cache_fields(tmp
     assert (old_items[0].cache.hits, old_items[0].cache.misses) == (0, 0)
     assert old_items[0].cache_warnings == []
     with sqlite3.connect(tmp_path / "jobs.db") as c:
-        assert c.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert c.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert "params" in {r[1] for r in c.execute("PRAGMA table_info(jobs)")}
 
 
 async def test_cache_outcomes_and_warnings_persist_atomically_and_reject_malformed(tmp_path):
@@ -160,3 +163,54 @@ async def test_cache_outcomes_and_warnings_persist_atomically_and_reject_malform
         )
     with pytest.raises(ValidationError):
         await store.items(job.id)
+
+
+async def test_params_and_kind_round_trip(tmp_path):
+    store = SqlJobStore(tmp_path / "jobs.db")
+    params = {"path": "/b/os.zip", "replace": False}
+    job = await store.add(Job("import", "os", None, created_at="t", params=params))
+    plain = await store.add(Job("index", "os", None, created_at="t"))
+    got = await store.get(job.id)
+    assert (got.kind, got.params) == ("import", params)
+    assert (await store.get(plain.id)).params is None
+    with sqlite3.connect(tmp_path / "jobs.db") as c:
+        assert c.execute("SELECT params FROM jobs WHERE id = ?", (plain.id,)).fetchone() == (None,)
+
+
+async def test_a_version_3_file_is_upgraded_in_place_and_keeps_its_jobs(tmp_path):
+    with sqlite3.connect(tmp_path / "jobs.db") as c:
+        c.execute(
+            "CREATE TABLE jobs (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, subject TEXT NOT NULL,"
+            " sources JSON, state TEXT NOT NULL, created_at TEXT NOT NULL, started_at TEXT,"
+            " finished_at TEXT, retry_of INTEGER, error TEXT, reason TEXT,"
+            " unavailable_sources JSON, cache_warnings JSON)"
+        )
+        c.execute(
+            "CREATE TABLE job_items (job_id INTEGER, seq INTEGER, source TEXT NOT NULL,"
+            " relative_path TEXT NOT NULL, status TEXT NOT NULL, pages INTEGER,"
+            " chunks INTEGER NOT NULL, error TEXT, at TEXT NOT NULL, cache_stats JSON,"
+            " cache_warnings JSON, PRIMARY KEY (job_id, seq))"
+        )
+        for subject, state in (("os", "succeeded"), ("db", "failed")):
+            c.execute(
+                "INSERT INTO jobs (kind, subject, state, created_at) VALUES ('index', ?, ?, 't')",
+                (subject, state),
+            )
+        for job_id, name in ((1, "a.pdf"), (2, "b.pdf")):
+            c.execute(
+                "INSERT INTO job_items (job_id, seq, source, relative_path, status, pages, chunks,"
+                " at) VALUES (?, 1, 's', ?, 'indexed', 1, 2, 't')",
+                (job_id, name),
+            )
+        c.execute("PRAGMA user_version = 3")
+        items = c.execute("SELECT * FROM job_items ORDER BY job_id").fetchall()
+
+    store = SqlJobStore(tmp_path / "jobs.db")
+    jobs = [await store.get(1), await store.get(2)]
+    assert [(j.subject, j.state, j.params) for j in jobs] == [
+        ("os", "succeeded", None),
+        ("db", "failed", None),
+    ]
+    with sqlite3.connect(tmp_path / "jobs.db") as c:
+        assert c.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert c.execute("SELECT * FROM job_items ORDER BY job_id").fetchall() == items

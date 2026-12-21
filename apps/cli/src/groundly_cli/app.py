@@ -217,7 +217,7 @@ def index(
     _follow(client, job.id, verbose)
 
 
-jobs_app = typer.Typer(help="List, cancel and retry indexing jobs.")
+jobs_app = typer.Typer(help="List, cancel and retry indexing and import jobs.")
 app.add_typer(jobs_app, name="jobs")
 
 
@@ -231,7 +231,7 @@ def jobs(ctx: typer.Context) -> None:
         # ponytail: one request per listed job for its counts; add counts to JobInfo if slow.
         for job in client.jobs().jobs[:20]:
             items = client.job(job.id).items
-            parts = [str(job.id), job.subject, job.state, _summary(items), *_cause(job)]
+            parts = [str(job.id), job.kind, job.subject, job.state, _summary(items), *_cause(job)]
             typer.echo("  ".join(parts))
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc

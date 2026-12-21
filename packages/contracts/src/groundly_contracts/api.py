@@ -69,7 +69,7 @@ class JobInfo(_Strict):
     request created, on that request's answer only."""
 
     id: int
-    kind: Literal["index"]
+    kind: Literal["index", "import"]
     subject: str
     sources: list[str] | None
     state: JobState
