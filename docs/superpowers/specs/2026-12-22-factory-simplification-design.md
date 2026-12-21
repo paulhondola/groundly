@@ -97,7 +97,7 @@ No phase worktree or archived run uses a `codex/` branch, so removing that suppo
 
 ## Order
 
-Phases 8a and 9a are being delivered now, and the factory doesn't change during a run. Start once both have landed and no other delivery is active. This branch changes delivery files, so it can't go through `/deliver`. It is an ordinary branch and PR, reviewed with `/review`, and Paul merges it.
+Phases 8a and 9a are being delivered now, and the factory doesn't change during a run. Paul chose to build this meanwhile on its own branch, which can't affect them. Merge it only once both have landed and no other delivery is active. This branch changes delivery files, so it can't go through `/deliver`. It is an ordinary branch and PR, reviewed with `/review`, and Paul merges it.
 
 Make the two changes as separate commits, so either can be reverted alone.
 

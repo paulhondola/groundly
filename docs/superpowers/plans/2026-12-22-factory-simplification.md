@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Start only after phases 8a and 9a have landed and no delivery is active (Task 1, Step 1).
+- Paul chose to build this while phases 8a and 9a are being delivered. Nothing here reaches them until it is merged, so the merge waits until both have landed and no delivery is active.
 - This changes delivery files, so it can't run through `/deliver`. It is an ordinary PR, reviewed with `/review`, and Paul merges it.
 - Reviews are Tasks 1 and 2, Codex is Tasks 3 and 4. Don't mix them in a commit, so either can be reverted alone.
 - All ten reviewers still run in every round. `/review` on its own and the three-reviewer check of a held landing don't change.
@@ -41,15 +41,15 @@
 - Produces: `status().next` is `{ step: "review"; since?: string }`. `since` is the full SHA the last review covered, and is absent on a run's first review and while landing.
 - Produces: `review(root, report)` returns and records the report's findings followed by the earlier ones it kept.
 
-- [ ] **Step 1: Check that no delivery is active**
+- [ ] **Step 1: Check the branch**
 
-Run from the repository root:
+The branch contains the current `origin/main` (`git fetch origin main`, then `git merge origin/main` if it is behind). Don't write in another worktree. Before the merge, not now, this command has to show every delivery finished:
 
 ```bash
 git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r w; do f="$(git -C "$w" rev-parse --absolute-git-dir)/groundly-delivery/run.json"; [ -f "$f" ] && node -p "const r=JSON.parse(require('fs').readFileSync(process.argv[1]));r.plan+' done='+r.done" "$f"; done
 ```
 
-Expected: every line ends in `done=true`, and the PRs of phases 8a and 9a are merged. The main checkout's record may be an old finished run. If a run is active, stop and tell Paul. Then bring this branch up to date with `git fetch origin main` and `git merge origin/main`.
+Expected before the merge: every line ends in `done=true`, and the PRs of phases 8a and 9a are merged.
 
 - [ ] **Step 2: Write the failing tests**
 
@@ -360,4 +360,4 @@ git add AGENTS.md .claude factory tests && git commit -m "chore: remove Codex fr
 
 ## After the tasks
 
-Ask Paul before pushing and opening the PR. Then run `/review` on it, and Paul merges. Acceptance 10 of the spec is checked by the next `/retro` of a run that needed a second review.
+Ask Paul before pushing and opening the PR. Then run `/review` on it. Paul merges once the check in Task 1, Step 1 passes. Acceptance 10 of the spec is checked by the next `/retro` of a run that needed a second review.
