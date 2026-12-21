@@ -51,7 +51,7 @@ flowchart TB
 | RAG service, extraction child | 1; started on demand from 4 |
 | Supervisor (on-demand start, idle stop, restart on next use after a crash, unload) | 4 |
 | Remote device over Tailscale | 9 |
-| ACP bridge, Sandbox service, agent runs | 8 |
+| ACP bridge, Sandbox service, agent runs | 8a–8c |
 | MeMo service, AST service | future |
 
 `recall` is MeMo's own tool, separate from `search`. Open: whether a combined-context pipeline is added; if so, the host agent combines the two, and Core never merges generated text into `search`.
@@ -133,7 +133,7 @@ sequenceDiagram
 | --- | --- |
 | Endpoint dispatch, tracing behavior, isolated notifications | 1 |
 | `RunIndexJob` (internal command, linked spans), `StopIdleWorker`, `UnloadModels` | 4, where on-demand services need every call inside a dispatch |
-| `StartRun` (internal), run-authorization behavior, notifications feeding SSE | 8 |
+| `StartRun` (internal), run-authorization behavior, notifications feeding SSE | 8a |
 
 Rule: Core contacts a service only from a handler Mediary dispatched. An endpoint starts a dispatch; Core's own triggers (job runner, idle timer) send internal commands that no host can send because they are not exported. Only Core's own process lifetime is outside Mediary; services die with Core.
 
@@ -178,7 +178,7 @@ flowchart LR
 | Part | Phase |
 | --- | --- |
 | `GetStatus` (version, RAG ready or down) | 1 |
-| Status tree with component state, cause, process memory, loaded models and job counts | 4 (bridge and sandbox 8, remote 9, MeMo future) |
+| Status tree with component state, cause, process memory, loaded models and job counts | 4 (bridge and sandbox 8a, remote 9, MeMo future) |
 
 A probe never starts anything: a stopped service reports stopped. A running service reports its own children through `/health`. Memory is the physical footprint on macOS, where resident size misses MLX weights, and resident size through `psutil` elsewhere.
 
@@ -237,8 +237,7 @@ sequenceDiagram
     C->>B: POST /runs + run token
     B->>X: launch agent, confined
     X->>A: spawn (no ~/.groundly, no loopback)
-    A->>X: MCP over per-run socket
-    X->>B: relay
+    A->>B: MCP over the run's socket
     B->>C: /mcp + run token
     B-->>C: events
     C-->>P: /api/events
@@ -248,12 +247,14 @@ sequenceDiagram
 
 | Part | Phase |
 | --- | --- |
-| ACP bridge (profiles, binary checks, model catalog, usage, permission seam, neutral events) | 8 |
-| Sandbox service (Seatbelt on macOS, bubblewrap on Linux, per-run socket, Linux egress proxy) | 8 |
+| ACP bridge, speaking ACP v2 (Claude profile, binary checks, permission seam, the run's socket, neutral events) | 8a |
+| More profiles, model catalog, usage | 8b |
+| Sandbox service on macOS (Seatbelt; home and temp folders closed) | 8a |
+| Sandbox service on Linux (bubblewrap, egress proxy) | 8c |
 | Code runs through the sandbox (code questions stay refused until then) | future |
 | Runs on Windows | unavailable until a Windows sandbox exists |
 
-Bridge endpoints: `GET /providers`, `GET /providers/{id}/usage`, `POST /runs`, `GET /runs/{id}/events`, `POST /runs/{id}/stop`. Core imports no ACP SDK. The agent never holds the run token: the bridge adds it outside the sandbox. Core attributes every gate write to its run from the token, so bridge tool events are display only. The bridge writes its own spans; it receives none from agents.
+Bridge endpoints: `GET /providers`, `POST /runs`, `GET /runs/{id}/events`, `POST /runs/{id}/stop`, and from 8b `GET /providers/{id}/usage`. Core imports no ACP SDK. The agent never holds the run token: the bridge adds it outside the sandbox. Core attributes every gate write to its run from the token, so bridge tool events are display only. The bridge writes its own spans; it receives none from agents.
 
 ## 8. Jobs
 
@@ -289,8 +290,9 @@ flowchart LR
 | --- | --- |
 | Job states, index lane (1 running, 1 waiting per subject, sources merge), retry links attempts | 2 |
 | Model installation is a request, not a job. No shared memory permit. | 4 |
-| Run lane: kind `run`, 5 running, 10 waiting, a blocked head is skipped, quota checked before each start, 20-minute limit (v1 ran one at a time) | 8 |
-| One running job per subject across index and run lanes; a queued index job goes first | 8 |
+| Run lane: kind `run`, 5 running, 10 waiting, a blocked head is skipped, 20-minute limit (v1 ran one at a time) | 8a |
+| Quota checked before each start | 8b |
+| One running job per subject across index and run lanes; a queued index job goes first | 8a |
 
 A Core crash leaves unfinished jobs interrupted. A worker crash fails affected jobs. No attempt restarts automatically. A run records its outcome, gate writes and isolation result; streamed text goes to the page only, never to `jobs.db`.
 
@@ -417,7 +419,7 @@ flowchart LR
 | Part | Phase |
 | --- | --- |
 | Contracts, OpenAPI drift check, generated types, handwritten client, pinned MCP surface, RAG contract; the page polls jobs | 1–2 |
-| `acp` contract | 8 |
+| `acp` and `sandbox` contracts | 8a |
 | One multiplexed `GET /api/events` SSE stream, fed by Mediary notifications; clients read state first, then follow | 8 |
 
 One stream on HTTP/1.1, not a stream per job: a browser opens at most 6 connections per origin, and HTTP/2 would need TLS on loopback.
@@ -445,7 +447,7 @@ flowchart LR
 | Part | Phase |
 | --- | --- |
 | Perimeter (Host allowlist, foreign Origin refused, JSON on API writes), service tokens, `trust_env=False`, symlink refusal, course text as data | 1–2 |
-| Run token, permission seam, sandbox | 8 |
+| Run token, permission seam, sandbox | 8a |
 | Tailscale socket, import and restore trust boundary | 9 |
 
 Local processes running as the student are trusted. The sandbox is what keeps an agent out of that zone; the run token scopes it and attributes its writes.
@@ -492,4 +494,6 @@ See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-d
 | [6a](../superpowers/specs/2026-12-17-v2-phase-6a-topic-map-design.md) | `grounding` module, evidence snapshots and revalidation, topic gate with batched search, one owner for `subject.db`, map on the page. |
 | 6b | Question gate on passage handles, question bank. |
 | [7](../superpowers/specs/2026-12-18-v2-phase-7-tests-and-mastery-design.md) | `practice` module and `progress.db`: tests on the page, attempts, mastery, `progress`, `answers_to_review` and `review_answers`, the `groundly-grade` skill. |
-| 8 | ACP bridge and Sandbox services, with v1's permission seam and its isolation tests kept inside the sandbox; the run token held by the bridge, never the agent; runs as jobs; one running job per subject; `/api/events`; runs unavailable on Windows, recorded as a deliberate parity change. |
+| [8a](../superpowers/specs/2026-12-21-v2-phase-8a-agent-runs-design.md) | ACP bridge (ACP v2, Claude) and Sandbox service (macOS), with v1's permission seam and its isolation tests kept inside the sandbox; the run token held by the bridge, never the agent; runs as jobs; one running job per subject; `/api/events`; runs unavailable on Linux until 8c and on Windows, recorded as a deliberate parity change. |
+| 8b | Codex, the agent switcher, usage and the quota check; Antigravity when it speaks ACP v2. |
+| 8c | The Linux sandbox. |

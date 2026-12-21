@@ -44,12 +44,12 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `POST /api/subjects/{subject}/attempts` | api | groundly/web/app.py | 7 | redesigned | 7 spec: saves one attempt, grades choice answers in Core, needs the page's Origin, refuses a replaced bank | `tests/integration/test_practice_http.py::test_a_test_is_taken_over_http`, `tests/integration/test_practice_http.py::test_each_refusal_has_its_status_and_cause`, `tests/integration/test_practice_http.py::test_a_subject_added_again_refuses_an_old_test` |
 | `GET /api/subjects/{subject}/attempts/{id}` | api | groundly/web/app.py | 7 | redesigned | 7 spec: one result with keys, reference answers and passages for its own questions; removed questions keep the student's response | `tests/integration/test_practice_http.py::test_a_test_is_taken_over_http`, `tests/integration/test_practice_http.py::test_each_refusal_has_its_status_and_cause`, `tests/browser/test_result_page.py::test_the_result_shows_each_state` |
 | `POST /api/subjects/{subject}/questions/{id}/check` | api | groundly/web/app.py | 7 | redesigned | 7 spec: compares choice positions to the stored key, returns the answer and passages without storing an attempt, requires the page's Origin and refuses a replaced bank | `tests/integration/test_practice_http.py::test_a_test_is_taken_over_http`, `tests/integration/test_practice_http.py::test_each_refusal_has_its_status_and_cause`, `tests/integration/test_practice_http.py::test_a_subject_added_again_refuses_an_old_test` |
-| `POST /api/subjects/{subject}/runs` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | group 3: a run is a job in the run lane; unavailable on Windows until a Windows sandbox exists (group 3, Sandbox service) | |
-| `GET /api/runs` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | | |
-| `POST /api/runs/queue/remove` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | | |
-| `POST /api/runs/refresh` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | | |
-| `POST /api/runs/stop` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | | |
-| `GET /api/runs/stream` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | | |
+| `POST /api/subjects/{subject}/runs` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | 8a spec: `{flow, topic_id}` queues a job of kind `run`; needs the page's Origin; unavailable without a sandbox for the platform (Linux until 8c, Windows) | |
+| `GET /api/runs` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | 8a spec: runs are jobs, listed by `GET /api/jobs`; agents by `GET /api/runs/agents` | |
+| `POST /api/runs/queue/remove` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | 8a spec: `POST /api/jobs/{id}/cancel` removes a waiting run | |
+| `POST /api/runs/refresh` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | 8b, with the agent switcher and usage | |
+| `POST /api/runs/stop` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | 8a spec: `POST /api/jobs/{id}/cancel` stops a working run | |
+| `GET /api/runs/stream` | api | groundly/web/app.py, groundly/web/runs.py | 8 | pending | 8a spec: one `GET /api/events` stream for jobs and runs; it says what changed and the page reads the state | |
 | `GET /api/subjects/{subject}/export` | api | groundly/web/app.py, groundly/core/bundle.py | 9 | pending | | |
 | `GET /api/subjects/{subject}/export/info` | api | groundly/web/app.py | 9 | pending | | |
 | `GET /api/backup` | api | groundly/web/app.py, groundly/web/backup.py | 9 | pending | | |
@@ -71,8 +71,8 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | `/s/{subject}/attempts/{id}` | page | groundly/web/app.py, web/src | 7 | redesigned | 7 spec: the result with each answer's state, comments as text and the mastery of the topics it touched | `tests/browser/test_result_page.py::test_the_result_shows_each_state`, `tests/browser/test_result_page.py::test_a_provisional_score_says_what_to_tell_the_agent`, `tests/browser/test_result_page.py::test_the_result_lists_the_mastery_of_its_topics`, `tests/browser/test_result_page.py::test_answers_and_comments_are_shown_as_text` |
 | `/pair` | page | groundly/web/app.py, web/src | 9 | pending | | |
 | `/connections` | page | groundly/web/app.py, web/src | 9 | pending | | |
-| Agent switcher | page | web/src | 8 | pending | | |
-| Run queue | page | web/src | 8 | pending | group 3: run lane, 5 running and 10 waiting, one running job per subject | |
+| Agent switcher | page | web/src | 8 | pending | 8b | |
+| Run queue | page | web/src | 8 | pending | group 3: run lane, 5 running and 10 waiting, one running job per subject; 8a spec: the run strip beside each button and runs in the jobs panel | |
 | Share dialog | page | web/src | 9 | pending | | |
 | Header status pill and devices popover | page | web/src | 9 | pending | | |
 | Backup settings | page | web/src | 9 | pending | | |
