@@ -80,11 +80,11 @@ A failure the change didn't cause is rerun once before anyone fixes anything. Wh
 
 ### Start
 
-Run `/phase <id>` in Claude Code or `$phase <id>` in Codex. The factory creates or reopens its Git worktree. By default a new checkout is `.claude/worktrees/<id>` inside the main checkout, which `.gitignore` excludes, on branch `v2-phase-<id>`. Set `GROUNDLY_WORKSPACE_HOME` to an absolute directory to use a different parent. Work on an existing phase in its original checkout. If you rename its branch between `codex/v2-phase-<id>` and `v2-phase-<id>` before delivery starts, run `/phase <id>` again so the factory records the new name. For a fresh delivery session, open the exact workspace path from the planning handoff.
+Run `/phase <id>`. The factory creates or reopens its Git worktree. By default a new checkout is `.claude/worktrees/<id>` inside the main checkout, which `.gitignore` excludes, on branch `v2-phase-<id>`. Set `GROUNDLY_WORKSPACE_HOME` to an absolute directory to use a different parent. Work on an existing phase in its original checkout. If you rename its branch to `v2-phase-<id>` before delivery starts, run `/phase <id>` again so the factory records the new name. For a fresh delivery session, open the exact workspace path from the planning handoff.
 
-In Claude Code, launch from that directory and type `/deliver docs/superpowers/plans/<plan>.md`. In Codex, open the directory and invoke `$deliver` with that path. This approves the committed plan. The planning handoff records which plan belongs to that workspace. The factory can plan or deliver another phase concurrently in its own worktree. The Git worktree isolates checkout files and run state. Git remotes, the upstream base and any Groundly services you start are shared.
+Launch Claude Code from that directory and type `/deliver docs/superpowers/plans/<plan>.md`. This approves the committed plan. The planning handoff records which plan belongs to that workspace. The factory can plan or deliver another phase concurrently in its own worktree. The Git worktree isolates checkout files and run state. Git remotes, the upstream base and any Groundly services you start are shared.
 
-The branch must contain the current `origin/main` and have no uncommitted changes. The plan needs numbered `### Task N` headings, each with its own checkboxes. It can't change the files that control a run: `.claude` (except `.claude/rules`), `.mcp.json`, `.agents`, `.codex` and `factory`.
+The branch must contain the current `origin/main` and have no uncommitted changes. The plan needs numbered `### Task N` headings, each with its own checkboxes. It can't change the files that control a run: `.claude` (except `.claude/rules`), `.mcp.json` and `factory`.
 
 Changes to `AGENTS.md`, `CLAUDE.md`, `.claude/rules` or `.github` need a line in the plan's header that lists each file. Mentioning them elsewhere isn't enough:
 
@@ -113,7 +113,7 @@ The [landing design](../docs/superpowers/specs/2026-12-21-factory-landing-design
 
 In the Claude desktop app, Auto-fix can run while a held PR waits for you. Keep the delivery workspace and its writing claim until the PR is merged and the monitor has stopped writing. Terminal sessions report when the monitor is unavailable.
 
-After merge, run `/retro` or `$retro` in the same worktree. It locates the worktree-local history, writes the retrospective on a branch from current `origin/main`, and archives the run locally. The archive stores transcript locators rather than their contents. Once committed and archived, move any ignored local files you need to keep, then remove the clean worktree explicitly from another checkout with `node factory/src/cli.ts workspace remove <id>`. The report remains on its branch. Look up archived evidence with `node factory/src/cli.ts retro resolve <plan-or-PR>`.
+After merge, run `/retro` in the same worktree. It locates the worktree-local history, writes the retrospective on a branch from current `origin/main`, and archives the run locally. The archive stores transcript locators rather than their contents. Once committed and archived, move any ignored local files you need to keep, then remove the clean worktree explicitly from another checkout with `node factory/src/cli.ts workspace remove <id>`. The report remains on its branch. Look up archived evidence with `node factory/src/cli.ts retro resolve <plan-or-PR>`.
 
 See the [parallel-session verification runbook](workspace-verification.md) for the disposable test procedure and its coverage.
 
