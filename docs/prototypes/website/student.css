@@ -69,3 +69,36 @@ legend{font-size:clamp(21px,2vw,30px);letter-spacing:-.03em;font-weight:550;marg
  .formats button{font-size:12px}
  .actions button{font-size:13px;padding:10px}
 }
+
+/* Keep the large swarm in view through all three transformations. */
+#track{height:340svh}
+main{position:sticky;top:0;height:100svh;min-height:0}
+main footer{position:relative}
+main footer:before{content:'';position:absolute;top:-1px;left:0;height:1px;background:#d7dee8;width:var(--progress)}
+main footer [aria-current=true],main footer [aria-current=true] b{color:#fff}
+main footer [aria-current=true]{text-decoration:underline;text-underline-offset:7px}
+main p{min-height:4.5em}
+main section{padding-bottom:2svh}
+@media(max-width:600px){
+ main footer{gap:6vw}
+ main footer button:first-child{padding-top:30px}
+ h1{font-size:min(9vw,5.4svh);max-width:96%}
+ main p{min-height:6em}
+ main canvas{width:min(78vw,38svh)}
+}
+@media(max-height:620px){
+ main canvas{width:30svh}
+ main h1{font-size:5.5svh;margin:5px auto}
+ main p{font-size:13px;min-height:0}
+ main .actions{margin-top:10px}
+ main .actions button{padding:8px 12px}
+}
+@media(max-height:460px){
+ main section{display:grid;grid-template-columns:30% 65%;padding:0 3%;gap:3px 5%;align-content:center}
+ main canvas{grid-row:1/5;width:min(28vw,42svh);justify-self:center}
+ main p{width:100%;margin:auto}
+ main small{display:none}
+ main .actions{margin-top:4px}
+ main footer{padding:0}
+ main header{height:44px}
+}

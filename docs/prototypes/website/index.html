@@ -20,7 +20,7 @@ html{overflow-anchor:none}#session{width:92%;max-width:1550px}.tour{grid-templat
 <h1>Pick up where you left off.</h1>
 <p>Turn your lectures into a topic map and practice questions linked to the exact slide. Study with local models and the AI subscription you already use.</p>
 <div class="actions"><button onclick="jump(2)">Try a question →</button><button onclick="jump(0)">See how it works ↓</button></div></section>
-<footer><button onclick="jump(0)"><b>01</b>Course library</button><button onclick="jump(1)"><b>02</b>Topic map</button><button onclick="jump(2)"><b>03</b>Practice &amp; review</button></footer></main></div>
+<footer aria-label="Explore the study steps"><button>Overview</button><button><b>01</b>Library</button><button><b>02</b>Topic map</button><button><b>03</b>Practice</button></footer></main></div>
 <div class="rest" id="session">
 <div class="tour">
 <div class="viewer"><div id="steps"><canvas width="720" height="720" aria-hidden="true"></canvas></div><div id="window"></div><div class="hint"><span id="hint"></span><a id="zoom" target="_blank" rel="noopener">Full image ↗</a></div></div>
@@ -78,6 +78,7 @@ stories[1].querySelector('.jump').before(progressNote)
 const viewer=$('.viewer')
 function mobile(){return innerWidth<=950}
 function jump(n){
+cancelFlight()
 if(n===2){
   $('#practice').scrollIntoView({behavior:'instant'})
   $('#practice .formats [aria-pressed=true]').focus({preventScroll:true})
@@ -177,14 +178,64 @@ let [x,y,z]=points[i],a=t*.071,b=.98+.017*sin(2.5*y+t*.62)+.019*cos(4*x-2*z+t*.4
 return [(x*cos(a)+z*sin(a))*b,y*b,depth,.54+.44*depth,1]}
 const accent='#e7eaee'
 const mirrors=[...document.querySelectorAll('.rest canvas')].map(c=>c.getContext('2d'))
+const hero=$('main'), track=$('#track')
+const captions=[$('section small'),$('h1'),$('section p')]
+const scenes=[
+ captions.map(el=>el.textContent),
+ ['01　/　Course library','Start with your notes.','Choose a folder of slides and readings. Groundly indexes them on your computer so you can find the right page again.'],
+ ['02　/　Topic map','See what connects.','Your agent maps the topics in your lectures. Follow the links from parallel loops to scheduling and see what still needs practice.'],
+ ['03　/　Practice & review','Put it to the test.','Answer a question from Lecture 6, then check your reasoning against the exact slide. Your next session starts with what you missed.']
+]
+const stops=[...hero.querySelectorAll('footer button')]
+let scene=-1,flight=0
+function cancelFlight(){cancelAnimationFrame(flight)}
+for(const event of ['pointerdown','wheel','touchstart','keydown'])addEventListener(event,cancelFlight,{passive:true})
+function runway(){return track.offsetHeight-hero.offsetHeight}
+stops.forEach((button,index)=>button.onclick=()=>{
+ cancelFlight()
+ const start=scrollY,end=runway()*index/3,begin=performance.now()
+ if(paused||reduced.matches){scrollTo(0,end);return}
+ const duration=Math.min(5200,2600*Math.max(1,Math.abs(index-3*start/runway())))
+ function move(now){
+   const u=Math.min(1,(now-begin)/duration)
+   scrollTo(0,mix(start,end,u-.55*sin(2*pi*u)/(2*pi)))
+   if(u<1)flight=requestAnimationFrame(move)
+ }
+ flight=requestAnimationFrame(move)
+})
 function syncStage(){
- const view=innerHeight
- const distance=1-$('#practice').getBoundingClientRect().top/view
- const value=smooth(scrollY/view)+smooth(.95-stories[1].getBoundingClientRect().top/view)+smooth(distance)+($('#practice').classList.contains('solved')?smooth(distance):0)
- pos=paused?Math.round(value):value
- return value
+ const value=Math.min(3,Math.max(0,3*scrollY/runway()))
+ const current=Math.round(value)
+ if(current!==scene){
+   scene=current
+   captions.forEach((el,i)=>el.textContent=scenes[current][i])
+   stops.forEach((button,i)=>button.setAttribute('aria-current',i===current))
+ }
+ hero.style.setProperty('--progress',value/3*100+'%')
+ return paused?current:value
 }
-function draw(now){if(!paused)t+=Math.min(.04,(now-last)/1000);last=now;let value=syncStage();let s=Math.min(3,Math.floor(pos)),f=pos-s
+function draw(now){
+ if(!paused)t+=Math.min(.04,(now-last)/1000)
+ last=now
+ const landing=syncStage()
+ const remaining=track.getBoundingClientRect().bottom
+ if(remaining>=innerHeight)paint(landing)
+ if(remaining<innerHeight){
+   const distance=smooth(1-$('#practice').getBoundingClientRect().top/innerHeight)
+   const tour=1+smooth(.95-stories[1].getBoundingClientRect().top/innerHeight)+distance*($('#practice').classList.contains('solved')?2:1)
+   paint(paused?Math.round(tour):tour)
+   for(const mirror of mirrors){
+     mirror.clearRect(0,0,720,720)
+     mirror.drawImage(ctx.canvas,0,0)
+   }
+   if(remaining>0)paint(landing)
+ }
+ if(!paused&&$('#practice').getBoundingClientRect().bottom>0)requestAnimationFrame(loop)
+ else running=false
+}
+function paint(position){
+ pos=position
+ const s=Math.min(3,Math.floor(pos)),f=pos-s
 ctx.setTransform(295,0,0,295,360,360);ctx.clearRect(-2,-2,4,4);ctx.fillStyle='#e7eaee';ctx.strokeStyle=accent
 if(constellation&&Math.abs(pos-2)<.35){
 const fade=smooth(1-(Math.abs(pos-2)-.08)/.27)
@@ -196,13 +247,9 @@ ctx.beginPath();ctx.moveTo(v[0],v[1]);ctx.lineTo(w[0],w[1]);ctx.stroke()
 }}
 let batches=Array.from({length:16},()=>new Path2D());for(let i=0;i<N;i++){let a=target(s,i),b=target(s+1,i),k=i*.035+sin(i*.18)*.25,g=smooth((f-.095-.19*(.5+.5*sin(k+i*.011)))/.62),drift=sin(pi*g),angle=k+3.1*g+.36*sin(t*.46+k),r=drift*(.29+.12*sin(2*k+t*.35)+.06*cos(i*2.4)),x=mix(a[0],b[0],g)+r*cos(angle),y=mix(a[1],b[1],g)+r*sin(angle)+.07*drift*sin(5*k+t*.52),z=mix(a[2],b[2],g)+.23*drift*cos(angle)
 let path=batches[Math.round(15*Math.min(1,mix(a[3],b[3],g)+.16*drift))],radius=.0105*(1+z*.37)*mix(a[4],b[4],g);path.moveTo(x+radius,y);path.arc(x,y,radius,0,2*pi)} batches.forEach((path,j)=>{ctx.globalAlpha=j/15;ctx.fillStyle=j>=12?accent:"#e7eaee";ctx.fill(path)})
-for(const mirror of mirrors){
-  mirror.clearRect(0,0,720,720)
-  mirror.drawImage(ctx.canvas,0,0)
 }
-if(!paused&&$('#practice').getBoundingClientRect().bottom>0)requestAnimationFrame(loop);else running=false}
 let running=false
 function loop(now){running=true;draw(now)}
 function wake(){if(!running){running=true;requestAnimationFrame(loop)}}
-addEventListener('scroll',()=>{syncStage();wake()});addEventListener('resize',wake);$('#pause').addEventListener('click',wake);history.scrollRestoration='manual';if(location.hash==='#explore'||location.hash==='#session')$(location.hash).scrollIntoView();else scrollTo(0,0);tourScroll();wake()
+addEventListener('scroll',wake);addEventListener('resize',wake);$('#pause').addEventListener('click',wake);history.scrollRestoration='manual';if(location.hash==='#explore'||location.hash==='#session')$(location.hash).scrollIntoView();else scrollTo(0,0);tourScroll();wake()
 </script><script src="student.js"></script><script>present(0)</script><script src="showcase.js"></script></html>
