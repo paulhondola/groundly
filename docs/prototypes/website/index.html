@@ -1,4 +1,4 @@
-<!DOCTYPE html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Groundly · Scroll tour</title>
+<!DOCTYPE html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Groundly · Study from your own notes</title>
 <style>
 @font-face{font-family:G;src:url(../../../apps/web/static/fonts/Geist-Variable.woff2)}@font-face{font-family:M;src:url(../../../apps/web/static/fonts/GeistMono-Variable.woff2)}
 *{box-sizing:border-box}body{margin:0;background:#0b0d10;color:#e7eaee;font:16px G,Arial,sans-serif;--muted:#a6aeba;--line:#232830}header,footer,.logo,nav{display:flex;align-items:center;justify-content:space-between}header,footer{width:90%;margin:auto;height:clamp(54px,9svh,86px)}header{border-bottom:1px solid var(--line)}.logo{font-size:21px;font-weight:630;letter-spacing:-.04em;gap:8px}img{width:33px}button{background:none;color:var(--muted);font:500 14px G,Arial;cursor:pointer;border:none;padding:10px}button:hover,button[aria-current=true]{color:white}#track{height:640svh}main{position:sticky;top:0;height:100svh;display:grid;grid-template-rows:auto 1fr auto;text-align:center;overflow:hidden}section{display:flex;align-items:center;flex-direction:column;justify-content:center;min-height:0}canvas{width:min(94vw,51svh,590px);aspect-ratio:1;min-height:0;object-fit:contain}h1{font-size:min(6.1vw,8svh,94px);font-weight:550;line-height:1.04;letter-spacing:-.065em;margin:1.6svh 0}p{font-size:clamp(15px,2.1svh,21px);line-height:1.5;color:var(--muted);width:min(89%,590px);margin:0;text-wrap:balance;min-height:3em}small,code{font:12px M,monospace;color:#9da7b7}small{text-transform:uppercase;letter-spacing:.09em}footer{border-top:1px solid var(--line)}nav{gap:1vw}nav button{display:flex;gap:8px;align-items:center}nav button:before{content:'';border:1px solid #59616f;border-radius:50%;width:6px;height:6px}nav button[aria-current=true]:before{background:white;border-color:white}#progress{height:1px;background:white;position:absolute;left:5%;bottom:clamp(54px,9svh,86px)}article{max-width:660px;width:90%;margin:0 auto;padding:12svh 0 25svh}h2{font-size:clamp(24px,4vw,36px);font-weight:550;letter-spacing:-.04em}article button{display:block;width:100%;text-align:left;background:#12151a;padding:20px;margin:10px 0;border-radius:12px;border:1px solid var(--line);font-size:16px}article button:hover{border-color:#a6aeba}#result{line-height:1.65;margin-top:24px}#result code{background:#1a1e25;padding:4px 8px}#down{color:white}
@@ -14,125 +14,104 @@ html{overflow-anchor:none}#session{width:92%;max-width:1550px}.tour{grid-templat
 @media(max-width:950px){.tour{display:block}.viewer{height:auto;padding:8px 0 0}.viewer :is(#steps,#window,.hint){width:min(100%,54svh)}.viewer .hint{padding:9px 0}#steps{margin:0 0 6px}#steps button{font-size:12px;padding:7px 0}.story{min-height:75svh;padding:9vh 0 5vh;justify-content:flex-start}.story h2{font-size:32px}.rail{padding-bottom:12vh}}
 @media(max-height:540px) and (orientation:landscape){.viewer{position:relative}.story{min-height:0;padding:22px 0;opacity:1}.tour{display:flex;flex-direction:column}.viewer{width:100%;position:sticky}.viewer :is(#steps,#window,.hint){width:min(100%,54svh)}.rail{width:100%}}
 </style><link rel="stylesheet" href="showcase.css">
-<div id=track><main><header><div class=logo><img src=mark.svg alt="">Groundly</div><div class="links homeLinks"><a href="#session">Tour</a><a href="research.html">Research</a><a href="engineering.html">Engineering</a></div><div id=colors></div><div><button id=depth style="color:#e7eaee;border:1px solid #303741;border-radius:8px;font-size:13px">View flat</button><button id=pause>Ⅱ　Pause</button></div></header>
-<section><canvas width=720 height=720 aria-hidden=true></canvas><small id=tag></small><h1></h1><p></p></section>
-<div id=progress></div><footer><nav aria-label="Study stages"></nav><button id=down></button></footer></main></div>
+<link rel="stylesheet" href="student.css"><div id=track><main><header><div class=logo><img src=mark.svg alt="">Groundly</div><div class="links homeLinks"><a href="#session">Tour</a><a href="research.html">Research</a><a href="engineering.html">Engineering</a></div><button id=pause>Pause</button></header>
+<section><canvas width=720 height=720 aria-hidden=true></canvas>
+<small>Your local study workspace</small>
+<h1>Pick up where you left off.</h1>
+<p>Turn your lectures into a topic map and practice questions linked to the exact slide. Study with local models and the AI subscription you already use.</p>
+<div class="actions"><button onclick="jump(2)">Try a question →</button><button onclick="jump(0)">See how it works ↓</button></div></section>
+<footer><button onclick="jump(0)"><b>01</b>Course library</button><button onclick="jump(1)"><b>02</b>Topic map</button><button onclick="jump(2)"><b>03</b>Practice &amp; review</button></footer></main></div>
 <div class="rest" id="session">
 <div class="tour">
-<div class="viewer"><div id="steps"></div><div id="window"></div><div class="hint"><span id="hint"></span><a id="zoom" target="_blank" rel="noopener">Full image ↗</a></div></div>
+<div class="viewer"><div id="steps"><canvas width="720" height="720" aria-hidden="true"></canvas></div><div id="window"></div><div class="hint"><span id="hint"></span><a id="zoom" target="_blank" rel="noopener">Full image ↗</a></div></div>
 <div class="rail"><div id="stories"></div></div></div>
-<div class="block"><small>Behind the question　/　02</small><h2>One workspace. Two roles.</h2><div class="split roles"><div><h3>On your computer</h3><p>Groundly uses local models to find relevant passages in your files. Your questions, citations and study progress stay together on your machine.</p></div><div><h3>With your AI subscription</h3><p>Connect an agent like Claude Code or Codex. It can read selected passages, map topics and draft questions. If your agent uses a cloud model, those passages may leave your computer.</p></div></div></div>
+<div id="practice">
+<div>
+<canvas width="720" height="720" aria-hidden="true"></canvas>
+<small>03　/　Practice · OpenMP</small>
+<h2>Can you explain it?</h2>
+<p>Try a question from Lecture 6, then check your reasoning against the slide.</p>
+<details class="history" hidden><summary>Demo attempts</summary><ol></ol></details>
+<button class="jump" onclick="jump(1)">↑ Back to the topic map</button>
+</div>
+<div class="sheet">
+<div class="formats"><button>Single choice</button><button>Multi-select</button><button>Written</button></div>
+<form><fieldset></fieldset><button type="submit">Check answer</button></form>
+<div id="response" role="status"></div>
+<details id="source" hidden><summary>View source · OpenMP.pdf · p. 35</summary>
+<div class="slide"><small>Example lecture · Slide 35</small><h3>Dynamic scheduling</h3>
+When a thread finishes a chunk, it requests another. With <code>schedule(dynamic, 4)</code>, each chunk contains four iterations, except possibly the last.</div></details>
+</div></div>
+<div class="block"><small>Behind the question　/　02</small><h2>One workspace. Two roles.</h2><div class="split roles"><div><h3>On your computer</h3><p>Groundly uses local models to find relevant passages in your files. Your questions, citations and study progress stay together on your machine.</p></div><div><h3>With your AI subscription</h3><p>Connect an agent like Claude Code or Codex. It can read selected passages, map topics and draft questions. It can also review written answers after you submit. Groundly needs no model API key. If your agent uses a cloud model, those passages may leave your computer.</p></div></div></div>
 <div id="explore" class="extra"><div><small>Research　/　Try a search</small><h2>Why did this slide come up?</h2><p>The same question can lead to different pages. Switch from keywords to combined search and see which passage rises to the top.</p><a href="research.html">Explore the research →</a></div><div class="demo" data-kind="research"></div></div>
 <div class="extra"><div><small>Engineering　/　On your laptop</small><h2>What runs while you study?</h2><p>Try opening your library, indexing a lecture or searching for a passage. Watch when the model worker starts and when it can shut down.</p><a href="engineering.html">Explore the engineering →</a></div><div class="demo" data-kind="engineering"></div></div>
 <div class="block end"><small>Get started　/　03</small><h2>Start with one course.</h2><p>Choose the folder you’re already studying from. Connect your agent and ask it to map the topics before your next study session.</p><a href="https://github.com/paulhondola/groundly" target="_blank" rel="noopener">Explore Groundly on GitHub ↗</a></div></div>
 <script>
-const stages=[
-['Connect','A local study workspace','Less organizing. More learning.','Bring your notes, local models and existing AI subscriptions together in one place to study.'],
-['Read','01　 /　 Reading · OpenMP.pdf','Start with your own notes.','Groundly indexes your lecture slides on your computer so your agent can find the passages that matter.'],
-['Map','02　 /　 Mapping · Parallel algorithms','See how it fits together.','Your agent groups related ideas into a topic map. See where scheduling fits before diving into the details.'],
-['Write','03　 /　 Writing · Scheduling','Turn a page into practice.','Your agent drafts a question from your lecture. Groundly checks its citation against the original material.'],
-['Practice','04　 /　 Question ready','Your turn to study.','Follow one course from yesterday’s study session to your next practice question.']]
 const $=s=>document.querySelector(s),ctx=$('canvas').getContext('2d',{willReadFrequently:true}),pi=Math.PI,{sin,cos,sqrt,exp}=Math,N=1056
-let paused=matchMedia('(prefers-reduced-motion: reduce)').matches,t=0,last=0,stage=-1,pos=0
-$('nav').innerHTML=stages.map(([s],i)=>'<button onclick="go('+i+')">'+s+'</button>').join('')
-function lengthPx(){return $('#track').offsetHeight-$('main').offsetHeight}
-let flight=0
-function cancelFlight(){cancelAnimationFrame(flight)}
-for(const event of ['wheel','touchstart','keydown','pointerdown'])addEventListener(event,cancelFlight,{passive:true})
-function go(i){
-cancelFlight()
-const start=scrollY,end=i===5?$('#track').offsetHeight:lengthPx()*i/4,begin=performance.now(),duration=i===5?850:Math.min(7000,3600*Math.max(1,Math.abs(i-pos)))
-if(paused){scrollTo(0,end);return}
-function move(now){let u=Math.min(1,(now-begin)/duration);scrollTo(0,mix(start,end,u-.55*sin(2*pi*u)/(2*pi)));if(u<1)flight=requestAnimationFrame(move)}
-flight=requestAnimationFrame(move)}
-$('#down').onclick=()=>go(stage+1)
+let paused=matchMedia('(prefers-reduced-motion: reduce)').matches,t=0,last=0,pos=0
 function label(){$('#pause').textContent=paused?'▷　Play':'Ⅱ　Pause'}
 $('#pause').onclick=()=>{cancelFlight();paused=!paused;label()};label()
 const chapters=[
-['Library','Where did I leave off?','I used to watch classmates reopen a dozen tabs just to find where they’d stopped. Here, one course card tells you how far you got and when you last practised.','Open parallel algorithms','library','Choose the outlined course.','Subjects library with progress rings and recent tests'],
-['Topic map','What should I study next?','The course has 41 subtopics. OpenMP has six, and none are mastered yet. Your agent is writing questions from Lecture 6. The panel shows which pages it used.','Try an OpenMP question','map','Choose Start test in the topic panel.','OpenMP topic with a question bank and citations to lecture slides'],
-['Practice','Can I explain it?','Your agent has done the prep. You still have to decide how four loop iterations get assigned. Pick an answer, then check it against the slide.','Replay tour','quiz','Choose A, B, C or D.','With schedule(dynamic, 4) on a parallel for, how are loop iterations given to threads?']]
-const options=['Equal contiguous blocks before the loop starts','Chunks of four to whichever thread is free next','Chunks of four in a fixed rotation','Chosen at runtime by OMP_SCHEDULE']
+['Library','Where did I leave off?','You have ten minutes before class. Your slides are in one folder and yesterday’s explanation is buried in a chat. Open your course to see where you stopped.','Open parallel algorithms','library','Choose the outlined course.','Subjects library with progress rings and recent tests'],
+['Topic map','What needs practice?','Your agent grouped the lectures into topics. OpenMP still has six subtopics to practise. Start with scheduling and see which slide backs up the answer.','Try an OpenMP question','map','Choose Start test in the topic panel.','OpenMP topic with a question bank and citations to lecture slides']]
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
 const stories=[],frames=[],tabs=[]
 for(const [n,[label,title,copy,action,file,hint,alt]] of chapters.entries()){
 const step=document.createElement('button');step.textContent='0'+(n+1)+'　'+label;step.onclick=()=>jump(n);$('#steps').append(step);tabs.push(step)
 const story=document.createElement('div');story.className='story'
-story.innerHTML='<small>0'+(n+1)+'　/　'+ label+'</small><h2>'+title+'</h2><p>'+copy+'</p>'+(n===2?'<div id="response" aria-live="polite"></div><details hidden id="source"><summary>OpenMP.pdf　 ·　 p. 35</summary><div class="slide"><small>Illustrative slide　 /　 35</small><h3>Dynamic scheduling</h3>Each thread requests a new chunk when it finishes its current one. The chunk size here is four iterations.</div></details>':'')+'<button class="jump">'+action+'　'+(n===2?'↑':'↓')+'</button>'
-story.querySelector('.jump').onclick=()=>jump((n+1)%3);$('#stories').append(story);stories.push(story)
+story.innerHTML='<small>0'+(n+1)+'　/　'+ label+'</small><h2>'+title+'</h2><p>'+copy+'</p>'+'<button class="jump">'+action+' ↓</button>'
+story.querySelector('.jump').onclick=()=>jump(n+1);$('#stories').append(story);stories.push(story)
 const frame=document.createElement('div');frame.className='frame'
 const image=new Image();image.src=''+file+'.png';image.alt=alt;frame.append(image);$('#window').append(frame);frames.push(frame)
 function hotspot(x,y,w,h,name,fn){let b=document.createElement('button');b.className='spot';b.setAttribute('aria-label',name);b.style.cssText='left:'+x+'%;top:'+y+'%;width:'+w+'%;height:'+h+'%';b.onclick=()=>fn(b);frame.append(b)}
 if(n===0)hotspot(5.56,24.5,21.4,16.2,'Open Algoritmi Paraleli si Distribuiti',()=>jump(1))
 if(n===1)hotspot(79.4,38.2,13.4,4.2,'Start test',()=>jump(2))
-if(n===2)options.forEach((name,i)=>hotspot(25.28,29.9+i*6.6,49.44,5.55,name,b=>grade(b,i)))
 }
+const quizTab=document.createElement('button')
+quizTab.textContent='03　Practice'
+quizTab.onclick=()=>jump(2)
+$('#steps').append(quizTab)
+const progressNote=document.createElement('div')
+progressNote.className='progressNote'
+progressNote.hidden=true
+stories[1].querySelector('.jump').before(progressNote)
 const viewer=$('.viewer')
 function mobile(){return innerWidth<=950}
 function jump(n){
+if(n===2){
+  $('#practice').scrollIntoView({behavior:'instant'})
+  $('#practice .formats [aria-pressed=true]').focus({preventScroll:true})
+  return
+}
 const rect=stories[n].getBoundingClientRect()
 const offset=mobile()?viewer.offsetHeight+(innerHeight-viewer.offsetHeight)*.43-Math.min(rect.height,innerHeight*.75)*.36:innerHeight*.5-rect.height*.5
+tabs[n].focus({preventScroll:true})
 scrollTo({top:scrollY+rect.top-offset,behavior:paused||reduced.matches?'instant':'smooth'})}
 let active=-1
 function tourScroll(){
 const pivot=mobile()?viewer.offsetHeight+(innerHeight-viewer.offsetHeight)*.43:innerHeight*.5
 const rects=stories.map(el=>el.getBoundingClientRect())
-const ratios=rects.map((r,i)=>(pivot-r.top)/(mobile()&&i===2?innerHeight*.75:r.height))
-const selected=ratios[2]>=0?2:ratios[1]>=0?1:0
+const ratios=rects.map((r,i)=>(pivot-r.top)/r.height)
+const selected=ratios[1]>=0?1:0
 const still=paused||reduced.matches
-for(let i=0;i<3;i++){
+for(let i=0;i<chapters.length;i++){
 const r=ratios[i],focus=selected===i,frame=frames[i]
 const amount=still?1:smooth((r-(i===0 ? (mobile() ? .29 : .46) : .08))/(i===0 ? .27 : (mobile() ? .28 : .42)))
-const scale=1+amount*[1.78,1.22,.84][i]
-const x=[.094,1.16,.42][i],y=[.398,.302,.195][i]
+const scale=1+amount*[1.78,1.22][i]
+const x=[.094,1.16][i],y=[.398,.302][i]
 frame.style.transform='translate('+(-100*x*amount)+'%,'+(-100*y*amount)+'%) scale('+scale+')'
-frame.style.opacity=still?Number(focus):(i?smooth((r+.09)/.18):1)*(i===2?1:1-smooth((r-.91)/.18))
+frame.style.opacity=still?Number(focus):(i?smooth((r+.09)/.18):1)*(i===1?1:1-smooth((r-.91)/.18))
 tabs[i].style.setProperty('--done',Math.max(0,Math.min(100,r*100))+'%')
 if(active!==selected){frame.inert=!focus;frame.classList.toggle('live',focus);stories[i].classList.toggle('active',focus);tabs[i].setAttribute('aria-current',focus)}
 }
 if(active!==selected){active=selected;$('#hint').textContent=chapters[active][5];$('#zoom').href=frames[active].firstChild.src}
 }
 addEventListener('scroll',tourScroll,{passive:true});addEventListener('resize',tourScroll);$('#pause').addEventListener('click',tourScroll);new ResizeObserver(tourScroll).observe($('#stories'))
-function grade(b,i){
-document.querySelectorAll('.spot').forEach(el=>el.classList.remove('picked'))
-let color=i===1?'#3fcf8e':'#f5a88e';b.classList.add('picked');b.style.setProperty('--tone',color)
-$('#response').style.color=color;$('#response').textContent=['Equal blocks are assigned in advance. Here, the next free thread takes four iterations.','Correct. Each free thread takes the next available chunk of four.','A fixed rotation describes static scheduling. Here, the next free thread takes four iterations.','This loop already specifies dynamic scheduling. The next free thread takes four iterations.'][i]
-$('#source').hidden=false;if(mobile())jump(2)}
 tourScroll()
 function smooth(x){x=Math.max(0,Math.min(1,x));return x*x*(3-2*x)}
 const mix=(a,b,f)=>a+(b-a)*f
 function sphere(i,n){let y=1-2*(i+.5)/n,a=i*2.39996323,r=sqrt(1-y*y);return [r*cos(a),y,r*sin(a)]}
 const points=Array.from({length:N},(_,i)=>sphere(i,N))
-function shape(parts){
-const dots=[]
-for(const [d,weight=1,opacity=.94,radius=1] of parts){
-const path=document.createElementNS('http://www.w3.org/2000/svg','path')
-path.setAttribute('d',d)
-dots.push({path,weight,opacity,radius,length:path.getTotalLength()})}
-let total=dots.reduce((a,p)=>a+p.length*p.weight,0)
-return points.map((_,i)=>{
-let dist=(i+.5)*total/N
-for(let p of dots){
-if(dist<p.length*p.weight){let v=p.path.getPointAtLength(dist/p.weight);return [v.x/100,v.y/100,0,p.opacity,p.radius]}
-dist-=p.length*p.weight}
-})}
-function circle(x,y,r){return 'M'+(x-r)+' '+y+'a'+r+' '+r+' 0 1 0 '+(2*r)+' 0a'+r+' '+r+' 0 1 0 '+(-2*r)+' 0'}
-let book=[['M0 -46 Q-41 -76 -91 -58 V56 Q-41 38 0 68 Q41 38 91 56 V-58 Q41 -76 0 -46 Z M0 -46 V68',1.25],['M-91 -48 L-101 -45 V68 Q-50 52 0 77 Q50 52 101 68 V-45 L91 -48',1,.65]]
-for(let side of [-1,1])for(let row=0;row<7;row++){
-let y=-39+row*12
-book.push(['M'+side*15+' '+(y+6)+' Q'+side*41+' '+(y-7)+' '+side*(row===6?53:76)+' '+(y+(row===6?-4:0)),.66,.52,.76])}
-let tree=[['M0 -51 V-32 M-61 -9 V-32 H61 V-9 M-61 25 V42 M61 25 V42 M-90 62 V42 H-32 V62 M32 62 V42 H90 V62',1,.62]]
-for(let [x,y,r] of [[0,-75,24],[-61,8,17],[61,8,17],[-90,74,12],[-32,74,12],[32,74,12],[90,74,12]]){
-tree.push([circle(x,y,r),1.25],[circle(x,y,r*.54),.93,.48,.8],[circle(x,y,r*.21),1,.8,.82])}
-let question=[]
-for(let j=-4;j<=4;j++){
-let r=44+j*2.7
-question.push(['M'+(-r)+' -39 C'+(-r)+' '+(-39-r*1.35)+' '+r+' '+(-39-r*1.35)+' '+r+' -39 C'+r+' 1 '+(j*2.7)+' -5 '+(j*2.7)+' 28 V39',1,.95-Math.abs(j)*.07,.91],[circle(0,73,8+j*1.45),1,.87,.94])}
-let check=[[circle(0,0,88),1,.54],[circle(0,0,84),1,.32]]
-for(let j=-4;j<=4;j++)check.push(['M-44 '+(j*2.2)+' L-12 '+(32+j*2.2)+' L49 '+(-31+j*2.2),1,.97,.94])
-const shapes=[null,shape(book),shape(tree),shape(question),shape(check)]
-let dimensional=true
-$('#depth').onclick=()=>{dimensional=!dimensional;$('#depth').textContent=dimensional?'View flat':'View 3D';wake()}
 const models=[null,[],[],[],[]]
 function sample(arr,n,fn){for(let j=0;j<n;j++)arr.push(fn(j/n,j))}
 function page(side,u,v,level){
@@ -188,7 +167,7 @@ sample(models[4],576,(_,i)=>{let a=2*pi*Math.floor(i/6)/96,b=i*pi/3,r=.87+.055*c
 tube(models[4],'M-45 -3 L-15 28 Q-12 31 -9 28 L45 -31',48,10,.085)
 models[4].slice(576).forEach(p=>p[2]+=.19)
 function target(s,i){
-if(s&&!dimensional)return shapes[s][i]
+
 if(s){
 let [x,y,z,alpha,r]=models[s][i],yaw=s===2&&constellation?t*.083+.27:.38*sin(t*.35+.75),pitch=s===1?.44+.09*cos(t*.31):.16*cos(t*.29),roll=.045*sin(t*.25)
 let xx=x*cos(yaw)+z*sin(yaw),zz=z*cos(yaw)-x*sin(yaw),yy=y*cos(pitch)-zz*sin(pitch),depth=y*sin(pitch)+zz*cos(pitch),scale=1/(1-.24*depth)
@@ -196,21 +175,18 @@ return [(xx*cos(roll)-yy*sin(roll))*scale,(xx*sin(roll)+yy*cos(roll))*scale,dept
 
 let [x,y,z]=points[i],a=t*.071,b=.98+.017*sin(2.5*y+t*.62)+.019*cos(4*x-2*z+t*.4),depth=z*cos(a)-x*sin(a)
 return [(x*cos(a)+z*sin(a))*b,y*b,depth,.54+.44*depth,1]}
-const colors={'Silver':'#E7EAEE','Periwinkle':'#A6B4FF','Ice':'#84D9F5','Amber':'#F2C878'}
-let accent
-function selectColor(name){
-accent=colors[name];document.documentElement.style.setProperty('--accent',accent)
-for(let b of $('#colors').children)b.setAttribute('aria-pressed',b.textContent===name)
-wake()}
-for(let [name,color] of Object.entries(colors)){
-let b=document.createElement('button');b.innerHTML='<i></i>'+name;b.title=color;b.style.setProperty('--swatch',color);b.onclick=()=>selectColor(name);$('#colors').append(b)}
-function syncStage(){let value=Math.min(4,Math.max(0,4*scrollY/lengthPx())),next=Math.round(value)
-if(next!==stage){stage=next;let [name,tag,h,p]=stages[stage];$('#tag').textContent=tag;$('h1').textContent=h;$('p').textContent=p;$('#down').textContent=['Watch the swarm ↓','Next · Map ↓','Next · Write ↓','Next · Practice ↓','Take the tour ↓'][stage];document.querySelectorAll('nav button').forEach((b,i)=>b.setAttribute('aria-current',i===stage))}
-$('#progress').style.width=22.5*value+'%'
-
-pos=paused?next:value;return value}function draw(now){if(!paused)t+=Math.min(.04,(now-last)/1000);last=now;let value=syncStage();let s=Math.min(3,Math.floor(pos)),f=pos-s
+const accent='#e7eaee'
+const mirrors=[...document.querySelectorAll('.rest canvas')].map(c=>c.getContext('2d'))
+function syncStage(){
+ const view=innerHeight
+ const distance=1-$('#practice').getBoundingClientRect().top/view
+ const value=smooth(scrollY/view)+smooth(.95-stories[1].getBoundingClientRect().top/view)+smooth(distance)+($('#practice').classList.contains('solved')?smooth(distance):0)
+ pos=paused?Math.round(value):value
+ return value
+}
+function draw(now){if(!paused)t+=Math.min(.04,(now-last)/1000);last=now;let value=syncStage();let s=Math.min(3,Math.floor(pos)),f=pos-s
 ctx.setTransform(295,0,0,295,360,360);ctx.clearRect(-2,-2,4,4);ctx.fillStyle='#e7eaee';ctx.strokeStyle=accent
-if(dimensional&&constellation&&Math.abs(pos-2)<.35){
+if(constellation&&Math.abs(pos-2)<.35){
 const fade=smooth(1-(Math.abs(pos-2)-.08)/.27)
 for(let j=0;j<links.length;j++){
 const [a,b]=links[j],v=target(2,a),w=target(2,b),z=(v[2]+w[2])/2
@@ -220,9 +196,13 @@ ctx.beginPath();ctx.moveTo(v[0],v[1]);ctx.lineTo(w[0],w[1]);ctx.stroke()
 }}
 let batches=Array.from({length:16},()=>new Path2D());for(let i=0;i<N;i++){let a=target(s,i),b=target(s+1,i),k=i*.035+sin(i*.18)*.25,g=smooth((f-.095-.19*(.5+.5*sin(k+i*.011)))/.62),drift=sin(pi*g),angle=k+3.1*g+.36*sin(t*.46+k),r=drift*(.29+.12*sin(2*k+t*.35)+.06*cos(i*2.4)),x=mix(a[0],b[0],g)+r*cos(angle),y=mix(a[1],b[1],g)+r*sin(angle)+.07*drift*sin(5*k+t*.52),z=mix(a[2],b[2],g)+.23*drift*cos(angle)
 let path=batches[Math.round(15*Math.min(1,mix(a[3],b[3],g)+.16*drift))],radius=.0105*(1+z*.37)*mix(a[4],b[4],g);path.moveTo(x+radius,y);path.arc(x,y,radius,0,2*pi)} batches.forEach((path,j)=>{ctx.globalAlpha=j/15;ctx.fillStyle=j>=12?accent:"#e7eaee";ctx.fill(path)})
-if(!paused&&scrollY<lengthPx()+innerHeight*.65&&(dimensional||value<.905||Math.abs(value-Math.round(value))>.09))requestAnimationFrame(loop);else running=false}
+for(const mirror of mirrors){
+  mirror.clearRect(0,0,720,720)
+  mirror.drawImage(ctx.canvas,0,0)
+}
+if(!paused&&$('#practice').getBoundingClientRect().bottom>0)requestAnimationFrame(loop);else running=false}
 let running=false
 function loop(now){running=true;draw(now)}
 function wake(){if(!running){running=true;requestAnimationFrame(loop)}}
-addEventListener('scroll',()=>{syncStage();wake()});addEventListener('resize',wake);$('#pause').addEventListener('click',wake);history.scrollRestoration='manual';selectColor('Silver');if(location.hash==='#explore'||location.hash==='#session')$(location.hash).scrollIntoView();else scrollTo(0,0);tourScroll();wake()
-</script><script src="showcase.js"></script></html>
+addEventListener('scroll',()=>{syncStage();wake()});addEventListener('resize',wake);$('#pause').addEventListener('click',wake);history.scrollRestoration='manual';if(location.hash==='#explore'||location.hash==='#session')$(location.hash).scrollIntoView();else scrollTo(0,0);tourScroll();wake()
+</script><script src="student.js"></script><script>present(0)</script><script src="showcase.js"></script></html>
