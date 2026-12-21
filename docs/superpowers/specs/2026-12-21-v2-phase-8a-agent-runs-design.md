@@ -362,6 +362,7 @@ Automated tests use a fake agent: a small ACP v2 program whose script the test w
 - **An index job behind a run of its own subject holds the index lane** for at most 20 minutes.
 - **The agent's summary and steps are lost when Groundly stops.** The outcome and the counts are not.
 - **The real Claude is tested only by Paul's two checks.** CI cannot log in.
+- **The page finds a run among the 50 newest jobs.** A run still waiting or working after 50 newer jobs loses its strip, and a second click gets the duplicate refusal with its job id. With 15 runs and one index job at most, that takes unusual use.
 - **A development checkout inside the home** makes Groundly's own source readable to the agent, because the relay runs from it.
 
 ## Left for later, by name
