@@ -119,7 +119,7 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 ~/.groundly/
 ├── config.toml   activity.db   jobs.db   traces.db   remote.db
 ├── models/<model>/<revision>/      # complete models only; fetches are staged beside them
-├── staging/                        # extraction input, and bundles being written or imported (9a)
+├── transfers/                      # bundles being written or imported (9a); swept at start
 └── subjects/<name>/
     ├── manifest.json   sources.toml   subject.db   progress.db
     ├── materials/                      # managed copies only

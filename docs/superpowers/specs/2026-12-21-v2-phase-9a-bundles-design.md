@@ -17,9 +17,9 @@ Phase 9 is split into four separately delivered phases. This is the first.
 
 | In 9a | Not in 9a |
 | --- | --- |
-| `groundly export`, `groundly import`, `groundly index --copy` | Any change under `apps/web` or to the committed page build |
+| `groundly export`, `groundly import`, `groundly index --copy` | Any change to the page's source or its committed build. Only the generated OpenAPI document and types under `apps/web` are regenerated. |
 | The bundle format and its parts | The `progress` part, backup, restore: 9b |
-| Two export routes and one import route | Adding a part to a subject that exists (a merge) |
+| Two export routes and two import routes | Adding a part to a subject that exists (a merge) |
 | Managed copies under `materials/` | Re-embedding a bundle built on another embedding pin |
 | Jobs of kind `import`, and job parameters | Reading a v1 bundle |
 
@@ -101,10 +101,10 @@ A new module, `modules/sharing`, with the usual layers. Its package exports only
 
 - Each owner reads and writes its own rows. `sharing` holds no SQL and never opens `subject.db`, `index.db` or `progress.db`.
 - `grounding` runs the same structural checks its gates run first, by the same code. It runs no retrieval.
-- RAG gains two operations in the worker contract. Both take folders under the home's staging folder and refuse any other path or a link. Core validates what they return.
+- RAG gains two operations in the worker contract, and a passage lookup that reads a staged index. All three take folders under `transfers/` and refuse any other path or a link. Core validates what they return.
 - Nothing in 9a loads a model. RAG starts on demand for an export or import with the `index` part.
 
-Staging lives in a folder of its own under the home's staging folder: one subfolder per import job and per export. Core removes what a stopped server left there at the next start. It is never exported.
+Staging lives in `~/.groundly/transfers/`, a folder of Core's own: one subfolder per import job and per export. It is apart from RAG's `staging/`, which RAG reaps itself. Core removes what a stopped server left there at the next start. It is never exported.
 
 ## Export
 
@@ -124,6 +124,8 @@ Unknown subject: `404`. Busy, stale, or no usable index for a chosen `index` par
 
 ## Import
 
+`POST /api/import/info` with `{path, name?}` reads only the manifest. It returns the bundle's subject, title, parts, counts, time and version, the target name, and whether that subject exists and with how many questions. The CLI prints it and asks its question from it, so the CLI never opens a bundle.
+
 `POST /api/import` with `{path, name?, replace?}`, where `path` is an absolute path on this computer. Nothing is uploaded.
 
 **At the request:**
@@ -142,13 +144,13 @@ Unknown subject: `404`. Busy, stale, or no usable index for a chosen `index` par
 4. **Index.** RAG builds the staged representation from the passage files, one file at a time, through the writer indexing uses. It computes every handle itself.
 5. **Citations.** For every evidence row whose revision is the listed one, Core asks RAG for the passage with that handle in the staged index. It must exist with the same text.
 6. **Manifest and sources.** The subject gets the target name, the bundle's title, a creation time of now, and a note that it was imported, with the bundle's time and version. Every source is recorded as `copied`.
-7. **Placing.** The staged folder is renamed to the subject's folder. With `replace`, the existing subject is first moved aside, and is put back if the rename fails. Then it is deleted.
+7. **Placing.** The staged folder is renamed to the subject's folder. With `replace`, the existing subject is first moved aside, and is put back if the rename fails. Then it is deleted. If the server stops between the two renames, the next start puts it back.
 
 - An imported subject has no `progress.db`. Its new creation time is a new bank marker, so a test drawn from a replaced subject is refused as in Phase 7.
 - Any failed check fails the job with its cause. Nothing is placed and an existing subject is untouched.
-- A cancel is noticed between entries and between files. Nothing is placed.
+- A cancel is noticed between entries during extraction and before each later step. Nothing is placed.
 - A retry is a new job from the same path.
-- The job records one item per file of the file list as its passages are built.
+- The job records one item per file of the file list once the index is built: indexed, with its pages and passages. For a bundle without `index`, each is recorded as skipped.
 - A bundle without `index` places no material rows. Import ends: "run `groundly index apd` to index its 12 files".
 - A bundle without `materials` creates no `materials/` folder. Its sources read as unavailable, exactly like an unplugged folder: search, the map and tests work, a citation has no link, and both gates accept its passages.
 
@@ -156,11 +158,13 @@ Unknown subject: `404`. Busy, stale, or no usable index for a chosen `index` par
 
 ### The checks
 
-**The manifest.** A known format; a bundle from Groundly 1 is refused by name: "made by Groundly 1 — index its files again instead". Known parts, each with the one it rests on. A part this Groundly does not know is refused by name. A valid subject name and valid source names. Every path relative, in POSIX form, with no empty, `.` or `..` segment, no NUL and no backslash, and none twice. With `index`: this install's embedding pin, or "built with bge-m3 at revision X; this Groundly uses revision Y".
+**The manifest.** A known format; a bundle from Groundly 1 is refused by name: "made by Groundly 1 — index its files again instead". Known parts, each with the one it rests on. A part this Groundly does not know is refused by name. A valid subject name and valid source names. Every path relative, in POSIX form, with no empty, `.` or `..` segment, no NUL and no backslash, and none twice.
+
+**The embedding pin**, with `index`, is checked in the job by RAG, which alone knows it: "built with bge-m3 at revision X; this Groundly uses revision Y".
 
 **The zip.** Every entry is named by the manifest and every manifest entry is in the zip. No links, no duplicates, no encrypted entries, nothing outside the part folders. At most 100,000 entries. The declared sizes must fit the free space with 1 GB to spare. Extraction never follows a link and never writes outside staging.
 
-**The data.** Every line is one JSON object of the expected shape; a value of the wrong type refuses the bundle.
+**The data.** Every line is one JSON object of the expected shape; a value of the wrong type refuses the bundle, and so does a line longer than 4 MiB. Two material paths that differ only in case or Unicode form refuse it too, because they would be one file on macOS.
 
 | Rows | Checks |
 | --- | --- |
@@ -175,11 +179,12 @@ An imported map and bank were admitted by another Groundly. This install checks 
 
 ## Managed copies
 
-`groundly index <subject> <folder> --copy [--source NAME]` gives the subject its own copy of the folder's files.
+`groundly index <subject> <folder> --copy [--name NAME]` gives the subject its own copy of the folder's files.
 
 - A source's mode is `linked` or `copied`. A copied source has no path in `sources.toml`: its files are in `materials/<source>/` under the subject.
-- The request records the source and queues an index job that remembers the folder. Before scanning, the job mirrors the folder into staging and swaps it into `materials/<source>/`, reporting each file.
+- The request records the source and queues an index job that remembers the folder. Before scanning, the job mirrors the folder into staging and swaps it into `materials/<source>/`. The scan that follows reports each file, as for a linked folder.
 - Only files the scan would read are copied: hidden files, ignored folders and links are left out, as when a linked folder is scanned.
+- If the folder cannot be reached when the job runs, or holds no file the scan would read while the copy holds some, the job fails naming the cause and the copy stays. An unplugged drive often leaves an empty folder behind.
 - Running the command again for the same source mirrors again, so added, changed and removed files follow. Without a folder, `groundly index <subject>` scans the copy as it is.
 - A source never changes mode. `--copy` naming a linked source, or a plain link naming a copied one, is refused.
 - The original folder is never written to. The job's record of the folder stays in `jobs.db`, which is never exported.
@@ -205,10 +210,11 @@ Phase 8 adds kind `run` and its own lane to the same module. The two changes mee
 | --- | --- |
 | `GET /api/subjects/{subject}/export/info?parts=` | File name, parts, sizes, counts, the sentence |
 | `GET /api/subjects/{subject}/export?parts=` | The bundle, as `application/zip` with its length and file name |
+| `POST /api/import/info` | What the bundle holds and what it would replace |
 | `POST /api/import` | `202` and the job |
 | `POST /api/subjects/{subject}/index` | Gains `copy` beside the folder |
 
-The import route takes a JSON body and refuses a foreign `Origin`, like the CLI's other write routes. The export routes are `GET`s and are refused cross-site by the existing perimeter. 9c decides what the Tailscale socket serves; until it exists there is only loopback.
+The import routes take a JSON body and refuse a foreign `Origin`, like the CLI's other write routes. The export routes are `GET`s and are refused cross-site by the existing perimeter. 9c decides what the Tailscale socket serves; until it exists there is only loopback.
 
 **CLI.** `export`, `import`, and `--copy` on `index`, as above. Text from a bundle, such as a title or a refusal that quotes a name, is printed inert.
 
@@ -246,7 +252,7 @@ The import route takes a JSON body and refuses a foreign `Origin`, like the CLI'
 15. An existing name is refused at the request and again in the job, naming both ways out. `--as` imports beside it. `--replace` replaces it only after a yes, and the replaced subject's `progress.db` is gone.
 16. A cancelled import, a failed one and a server stopped mid-import each place nothing. The job reads cancelled, failed or interrupted, and a retry imports.
 17. While an import is queued or running for a subject, an index request for it is refused, naming the job. An import for a subject with a queued or running job is refused.
-18. A replace whose final rename fails puts the old subject back, tested with a rename made to fail.
+18. A replace whose final rename fails puts the old subject back, tested with a rename made to fail. A server stopped between the two renames starts with the old subject in place.
 19. A test drawn before a subject was replaced by an import is refused at Check and Submit.
 
 **Managed copies**
@@ -254,12 +260,12 @@ The import route takes a JSON body and refuses a foreign `Origin`, like the CLI'
 20. `index --copy` copies the scanned files, indexes them, and citations open the copy. The original folder is byte for byte unchanged, and deleting it afterwards changes nothing.
 21. Running it again after a file is added, changed and removed follows all three. `groundly index <subject>` without a folder scans the copy.
 22. A mode change is refused both ways. `groundly remove` deletes the copies and leaves a linked folder of the same subject untouched.
-23. A job with a folder to mirror that is cancelled or interrupted during the mirror leaves the previous copy in place.
+23. A job with a folder to mirror that is cancelled or interrupted during the mirror, or whose folder is unreachable or empty, leaves the previous copy in place.
 
 **Jobs, interfaces, parity**
 
 24. A `jobs.db` from before this phase is upgraded in place and keeps its history. Index requests still merge, and their folders to mirror merge.
-25. The OpenAPI document, the generated types and the client match. The tool surface test is unchanged. No file under `apps/web` or the committed build changes.
+25. The OpenAPI document, the generated types and the client match. The tool surface test is unchanged. Under `apps/web` only `openapi.json` and `src/lib/api/schema.d.ts` change, and the committed build does not.
 26. No path, file name, title or bundle text reaches a trace.
 27. The parity rows for `groundly export`, `groundly import`, the two export routes and `groundly index` name existing v2 tests, and the v1 tests `test_hostile_import_leaves_existing_subject_untouched`, `test_export_never_reads_progress_db_and_bundle_module_never_names_it` and `test_export_import_roundtrip_preserves_data_and_resets_progress` have v2 counterparts named in the plan.
 
@@ -275,7 +281,7 @@ The import route takes a JSON body and refuses a foreign `Origin`, like the CLI'
 - A handle is 64 bits. Import also compares the text, so a collision cannot attach a citation to other text.
 - A bundle's data files are larger than the databases they came from before compression: 243 MB for 30,000 passages.
 - An index request for a subject being replaced by an import is refused instead of queued.
-- Whichever of 8 and 9a lands second resolves the jobs module by hand, and its landing is held.
+- Whichever of 8 and 9a lands second resolves the jobs module by hand and regenerates the OpenAPI document and its types, and its landing is held.
 - The measurements are from one machine.
 
 ## Decision changes recorded with this spec
@@ -300,7 +306,7 @@ The import route takes a JSON body and refuses a foreign `Origin`, like the CLI'
 ## Left for later, by name
 
 - 9b: the `progress` part, backup to a folder in the unzipped form of this format, restore, a folder as an import source, the Share dialog and an import control on the page.
-- 9c: which of these routes the Tailscale socket serves. The import route takes a local path and must not be one of them.
+- 9c: which of these routes the Tailscale socket serves. The import routes take a local path and must not be among them.
 - 5b: choosing which representation a bundle carries.
 - With the next embedding pin change: re-embedding a bundle from its passage text.
 - Phase 8 or whichever phase next edits the persistence decision: the architecture spec's "imperative mapping for writes" wording, which the Phase 7 review found out of date.
