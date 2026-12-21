@@ -331,13 +331,13 @@ A write path that is a file, not a folder, uses `(literal â€¦)` plus a `(regex â
 
   Behavior: it answers `initialize` with `protocol_version`. Its session offers a `mode` config option that starts at `auto`; `session/set_config_option` changes it only when `mode_takes` is true. On `session/new` it starts the first stdio MCP server it was given and connects to it with `fastmcp.Client`. For a `call` step it sends a `tool_call_update` named `mcp__<server>__<tool>`, then, when its mode is `default`, a `session/request_permission` whose subject is that tool call; as Claude's adapter does, it names the call on that first update and in the permission subject, and leaves `name` out of every later update; it calls the tool only when `allow_once` is selected, writes the tool's JSON result to the file named by `FAKE_AGENT_RESULTS` (one line per call), and sends the final update. `permission` and `tool_update` send those messages for the named tool without calling anything. On `session/cancel` it stops and ends the turn with `cancelled`, unless `ignore_cancel` is true: then it goes on as if nothing came. After the steps it sends the summary as agent message chunks and a `state_update` of `idle` with `stop_reason`. It records the session's `system_prompt` text, `cwd`, MCP server names and every prompt it receives in the file named by `FAKE_AGENT_SEEN`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `tests/relay/test_relay_socket.py`: `test_the_relay_reaches_a_server_on_a_unix_socket` (a FastMCP server with one tool served by uvicorn with `uds=`, the relay started as a subprocess over stdio); `test_without_the_variable_the_relay_reads_start_json`; `test_a_missing_socket_names_the_cause`.
   - `tests/relay/test_fake_agent.py`, driving the fake agent with `v2.connect_to_agent` over its stdio: `test_it_asks_before_a_call_only_in_default_mode`; `test_it_calls_the_relayed_tool_when_allowed_and_records_the_result`; `test_it_ends_the_turn_with_its_stop_reason`; `test_a_cancel_ends_the_turn_cancelled`.
-- [ ] **Step 2: Run** `uv run --locked pytest tests/relay -q`. Expected: the new tests fail, the old pass.
-- [ ] **Step 3: Implement** the relay change and the fake agent.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/relay tests/architecture -q`. Expected: pass.
-- [ ] **Step 5: Commit** `feat(mcp): let the relay connect over a unix socket; add the fake agent`.
+- [x] **Step 2: Run** `uv run --locked pytest tests/relay -q`. Expected: the new tests fail, the old pass.
+- [x] **Step 3: Implement** the relay change and the fake agent.
+- [x] **Step 4: Run** `uv run --locked pytest tests/relay tests/architecture -q`. Expected: pass.
+- [x] **Step 5: Commit** `feat(mcp): let the relay connect over a unix socket; add the fake agent`.
 
 ### Task 4: The bridge service
 

@@ -54,6 +54,19 @@ wheels = [
 ]
 
 [[package]]
+name = "agent-client-protocol"
+version = "1.2.0rc1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "pydantic-core" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e5/b9/570246f21802acfa816a10c8e349ef54902b6f32156ab9bb8c8c214e51d3/agent_client_protocol-1.2.0rc1.tar.gz", hash = "sha256:1e72d90197cb355c1d62e2d3ed084047e5986b7ec5d9d20435bf33fa730d3bf1", size = 218877, upload-time = "2026-11-30T16:11:53.195Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/64/a7/dedbfb4c84d06c64c50d63589b5b723f2076beee4735b90233d77759f29a/agent_client_protocol-1.2.0rc1-py3-none-any.whl", hash = "sha256:1dff44a39d0920498fcb1a6dfab8d70b76b43c815f118275f95da864b829ca82", size = 147167, upload-time = "2026-11-30T16:11:52.177Z" },
+]
+
+[[package]]
 name = "aiofile"
 version = "3.12.3"
 source = { registry = "https://pypi.org/simple" }
@@ -1204,6 +1217,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "agent-client-protocol" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "import-linter" },
@@ -1226,6 +1240,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "agent-client-protocol", specifier = "==1.2.0rc1" },
     { name = "fastapi", specifier = ">=0.120" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "import-linter", specifier = ">=2.15" },

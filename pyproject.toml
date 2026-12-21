@@ -45,6 +45,7 @@ groundly-telemetry = { workspace = true }
 
 [dependency-groups]
 dev = [
+    "agent-client-protocol==1.2.0rc1",
     "fastapi>=0.120",
     "httpx>=0.28",
     "import-linter>=2.15",
