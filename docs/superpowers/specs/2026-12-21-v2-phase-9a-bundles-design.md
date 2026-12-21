@@ -144,7 +144,7 @@ Unknown subject: `404`. Busy, stale, or no usable index for a chosen `index` par
 4. **Map and questions.** `grounding` writes them into a staged `subject.db`. Their numbers must be the manifest's.
 5. **Index.** RAG builds the staged representation from the passage files, one file at a time, through the writer indexing uses. It computes every handle itself. The number of passages must be the manifest's. `subjects` then writes the material rows from the file list, each indexed, with the passages RAG counted.
 6. **Citations.** For every evidence row whose revision is the listed one, Core asks RAG for the passage with that handle in the staged index. It must exist with the same text, in the same file at the same revision.
-7. **Placing.** The staged folder is renamed to the subject's folder. With `replace`, the existing subject is first moved aside, and is put back if the rename fails. Then it is deleted. If the server stops between the two renames, the next start puts it back.
+7. **Placing.** The staged folder is renamed to the subject's folder. With `replace`, the existing subject is first moved aside, and is put back if the rename fails. Then it is deleted; if that deletion fails, the import still succeeded and the next start finishes it. If the server stops between the two renames, the next start puts it back. Once placing has begun it runs to its end, even when the server is stopping.
 
 - An imported subject has no `progress.db`. Its new creation time is a new bank marker, so a test drawn from a replaced subject is refused as in Phase 7.
 - Any failed check fails the job with its cause. Nothing is placed and an existing subject is untouched.
@@ -164,14 +164,14 @@ Unknown subject: `404`. Busy, stale, or no usable index for a chosen `index` par
 
 **The zip.** Every entry is named by the manifest and every manifest entry is in the zip. No links, no duplicates, no encrypted entries, nothing outside the part folders. At most 100,000 entries. The declared sizes must fit the free space with 1 GB to spare. Extraction never follows a link and never writes outside staging.
 
-**The data.** Every line is one JSON object of the expected shape; a value of the wrong type refuses the bundle, and so does a line longer than 4 MiB. Two material paths that differ only in case or Unicode form, their source names included, refuse it too, because they would be one file on macOS.
+**The data.** Every line is one JSON object of the expected shape; a value of the wrong type refuses the bundle, and so does a line longer than 4 MiB. Two material paths that differ only in case or Unicode form, their source names included, refuse it too, because they would be one file on macOS. So do two source names that differ only in case, and a page count below 1 or above 1,000,000.
 
 | Rows | Checks |
 | --- | --- |
 | Passages | A file in the list, at its revision; a page of at least 1 or none; text that isn't empty; 1024 finite vector values; valid sparse weights. At most 200,000 passages and 100,000 characters per text. |
-| Topics | The topic gate's structural checks: at most 150, two levels, title and summary within their limits, at least one and at most 5 pieces of evidence each. |
+| Topics | None is accepted: a subject may be unmapped. Otherwise the topic gate's structural checks: at most 150, two levels, title and summary within their limits, at least one and at most 5 pieces of evidence each. |
 | Questions | The question gate's structural checks: kinds, options, keys, lengths, 1 to 5 pieces of evidence, at most 200 per topic. Its topic exists and has no subtopics. |
-| Evidence | A valid source name and path, a sha256, text that isn't empty, a well-formed handle, each handle once. A confirmation carries a handle. Evidence for a file that isn't in the list is accepted and reads as removed. |
+| Evidence | A valid source name and path, a sha256, text that isn't empty, a well-formed handle, each handle once. A confirmation carries a handle; export leaves out one stored without. Every row is cited by a topic or a question. Evidence for a file that isn't in the list is accepted and reads as removed. Topic and question ids are between 1 and 2^31 − 1. |
 
 ### What import shows and does not show
 
@@ -184,7 +184,7 @@ An imported map and bank were admitted by another Groundly. This install checks 
 - A source's mode is `linked` or `copied`. A copied source has no path in `sources.toml`: its files are in `materials/<source>/` under the subject.
 - The request records the source and queues an index job that remembers the folder. Before scanning, the job mirrors the folder into staging and swaps it into `materials/<source>/`. The scan that follows reports each file, as for a linked folder.
 - Only files the scan would read are copied: hidden files, ignored folders and links are left out, as when a linked folder is scanned.
-- If the folder cannot be reached when the job runs, or holds no file the scan would read while the copy holds some, the job fails naming the cause and the copy stays. An unplugged drive often leaves an empty folder behind.
+- If the folder cannot be reached when the job runs, holds no file the scan would read while the copy holds some, or has a folder that cannot be listed or a file that cannot be read, the job fails naming the cause and the copy stays. An unplugged drive often leaves an empty folder behind.
 - Running the command again for the same source mirrors again, so added, changed and removed files follow. Without a folder, `groundly index <subject>` scans the copy as it is.
 - Two sources whose names differ only in case cannot both be copies: their folders would be one on macOS.
 - A source never changes mode. `--copy` naming a linked source, or a plain link naming a copied one, is refused.
@@ -195,7 +195,7 @@ An imported map and bank were admitted by another Groundly. This install checks 
 ## Jobs
 
 - A job's kind is `index` or `import`.
-- A job carries optional parameters, stored as one JSON column in `jobs.db`: the bundle path and `replace` for an import; the folders to mirror, by source, for an index job. They never appear in a reply.
+- A job carries optional parameters, stored as one JSON column in `jobs.db`: the bundle path and `replace` for an import; the folders to mirror, by source, for an index job. They never appear in a reply. A failed job's cause may name the bundle's path or the folder, as an index job's cause already names a folder.
 - The runner picks the executor by kind. Both kinds share the index lane, so one runs at a time.
 - An import job is never merged with another request. While a subject has a queued or running import job, an index request for it is refused, naming the job.
 - Index requests still merge into the subject's queued index job, and their folders to mirror merge with them.
