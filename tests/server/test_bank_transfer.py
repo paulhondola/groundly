@@ -159,6 +159,8 @@ async def test_a_dump_loads_back_equal(database, staged, tmp_path):
     loaded = await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, FILES)
     assert loaded == counts
     assert await _read(staged) == await _read(database)
+    await _transfer(staged).dump("os", tmp_path / "again", BOTH)
+    assert _bytes(tmp_path / "again") == _bytes(tmp_path / "data")
 
 
 async def test_two_dumps_of_an_unchanged_subject_are_byte_identical(database, tmp_path):
@@ -373,8 +375,11 @@ FAULTS = {
     "no header": lambda d: d["map/topics"].pop(0),
     "wrong type": _topic_(position="secret"),
     "a bool for a number": _topic_(id=True),
-    "a line over 4 MiB": _line("map/evidence", b'{"a":"' + b"x" * 4 * 2**20 + b'"}'),
-    "151 topics": _add("map/topics", *(_topic_line(i) for i in range(2, 152))),
+    "a line over 4 MiB": _evidence_(heading_path="x" * 4 * 2**20),
+    "151 topics": lambda d: (
+        _set("map/topics", 0, highest_id=500)(d),
+        _add("map/topics", *(_topic_line(i) for i in range(2, 152)))(d),
+    ),
     "a third level": _add("map/topics", _topic_line(2, 1), _topic_line(3, 2)),
     "a parent that does not exist": _topic_(parent_id=7),
     "a parent cycle": _add("map/topics", _topic_line(2, 3), _topic_line(3, 2)),
@@ -433,6 +438,71 @@ FAULTS = {
     "a highest id below a question": _set("questions/questions", 0, highest_id=0),
 }
 
+# What each refusal must say, so none passes for another's reason.
+CAUSES = {
+    "not an object": "must be a JSON object",
+    "not json": "not JSON",
+    "not utf-8": "not JSON",
+    "a blank line": "not JSON",
+    "nested too deep": "not JSON",
+    "unknown key": "unknown key",
+    "missing key": "has no 'page'",
+    "no header": "unknown key",
+    "wrong type": "position: must be a whole number",
+    "a bool for a number": "id: must be a whole number",
+    "a line over 4 MiB": "over 4 MiB",
+    "151 topics": "more than 150 topics",
+    "a third level": "cannot have subtopics",
+    "a parent that does not exist": "parent 7 is not a topic",
+    "a parent cycle": "cannot have subtopics",
+    "its own parent": "cannot have subtopics",
+    "a long title": "the title is 201",
+    "a long summary": "the summary is 501",
+    "a lone surrogate": "title: is not valid UTF-8",
+    "a topic with no evidence": "a topic cites 1 to 5",
+    "a topic with six": "a topic cites 1 to 5",
+    "a topic citing one twice": "a topic cites 1 to 5",
+    "an infinite score": "finite number",
+    "a score that is no number": "finite number",
+    "a huge score": "finite number",
+    "kind code": "aren't supported",
+    "unknown kind": "unknown question kind",
+    "two keys": "exactly one correct option",
+    "a long stem": "the stem is 501",
+    "two same options": "two options are the same",
+    "a question with no evidence": "cites 0",
+    "a question with six": "cites 6",
+    "a question on a parent": "topic 1 is not a topic without subtopics",
+    "a question on no topic": "topic 8 is not a topic without subtopics",
+    "201 questions": "the most it can",
+    "two same stems": "already has this question",
+    "an invalid source": "not a valid source name",
+    "a path with dots": "not a relative path",
+    "an absolute path": "not a relative path",
+    "a path with a backslash": "not a relative path",
+    "a bad sha256": "sha256: must be 64",
+    "empty text": "text: must be 1 to",
+    "long text": "text: must be 1 to",
+    "a bad handle": "handle: must be 16",
+    "a page of 0": "page: must be a whole number",
+    "a handle twice": "listed twice",
+    "a handle in both files": "listed twice",
+    "evidence nothing cites": "nothing cites",
+    "a cited handle without evidence": "no evidence line holds",
+    "a confirmation without a handle": "has no 'handle'",
+    "a confirmation with a null handle": "handle: must be text",
+    "a confirmation with a bad handle": "handle: must be 16",
+    "a confirmation of the same revision": "other than the passage's own",
+    "a topic id twice": "id 1 is used twice",
+    "a question id twice": "id 1 is used twice",
+    "an id below 1": "id: must be a whole number",
+    "an id too large": "id: must be a whole number",
+    "a highest id below 0": "highest_id: must be",
+    "a highest id too large": "highest_id: must be",
+    "a highest id below a topic": "above the highest id",
+    "a highest id below a question": "above the highest id",
+}
+
 
 async def test_the_hand_built_data_is_sound(staged, tmp_path):
     """Every fault below is one change to this."""
@@ -450,6 +520,7 @@ async def test_a_fault_refuses_the_whole_load(staged, tmp_path, fault):
         await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, {})
     message = str(refused.value)
     assert ".jsonl, line " in message
+    assert CAUSES[fault] in message
     assert "secret" not in message.lower()
     with sqlite3.connect(staged._path("os")) as conn:
         for table in ("topics", "questions", "evidence"):
