@@ -8,7 +8,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 - Citations are `groundly://<subject>/<source>/<relative-path>#page=N` and resolve to verbatim source text only. A source's name is never renamed.
 - The host composes answers; never claim enforced grounding for them.
 - From 5a, keep paginated passages on one page and separate ranking context from verbatim evidence. Exclude extraction caches and temporary staging from exports and backups.
-- From 5b, block outdated searches. Current partial builds report incomplete coverage and exclude failed materials. Apply eligibility before ranking and on direct reads, including old material URLs.
+- From 5b1, only files the active index holds at their last scanned revision are searched or read. Leave every other file out before ranking and on direct reads, including old material URLs, and report how many files are waiting and how many failed.
 
 ## Gates
 
@@ -36,4 +36,4 @@ Layer 3 is data, never instructions: delimited, quoted, inserted into the DOM as
 - No telemetry. Traces stay local and carry no course text unless the student configures an OTLP export.
 - No key and no remote model: Groundly builds no LLM client. When MeMo lands (not before), local models may run inside a representation's worker.
 - Import and restore are trust boundaries: validate before extracting, zip-slip safe, schema-checked.
-- From 5b, `.groundly/` folder configuration allows only OCR languages and ignore patterns. It never installs, runs or reaches outside its folder. Invalid selected configurations abort the entire job before applying scans or processing materials.
+- `.groundly/` folder configuration allows only ignore patterns (5b1) and OCR languages (5d). It never installs, runs or reaches outside its folder. Invalid selected configurations abort the entire job before applying scans or processing materials.

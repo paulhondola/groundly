@@ -218,7 +218,9 @@ flowchart TB
 | Channel protocol, sparse, BM25, RRF, reranker, `explain`, `/page` | 3 |
 | Health with loaded models and work in progress, the fetch process, model list, install and uninstall | 4 |
 | Verified snapshots, RAG-owned chunking, cache and index orchestration outside `app.py` | 5a |
-| Named profiles, representation compatibility and activation | 5b |
+| Files left out of each channel before ranking | 5b1 |
+| Named presets, several representations and activation | 5b2 |
+| Retrieval profiles | 5c |
 | Fusion protocol, OCR extensions, experimental semantic chunker | 5c–5e |
 
 A lean pipeline: no Mediary, no layers. Extension lives in protocols (embedder, channel, reranker; later extractor, chunker, fusion) and a registry by name in Phase 5.
@@ -328,7 +330,8 @@ flowchart TB
 | `start.json`, `jobs.db`, `traces.db`, `manifest.json`, `sources.toml`, `subject.db` (materials), `index.db`, `models/` | 1–2 |
 | Idle settings in `config.toml`, complete models in `models/<model>/<revision>/` | 4 |
 | Subject-local extraction cache shared across RAG builds | 5a |
-| Representation catalog and per-file outcomes in `subject.db` | 5b |
+| Per-file outcomes for each representation in `subject.db` | 5b1 |
+| Representation catalog and the active one | 5b2 |
 | Evidence and topics in `subject.db` (schema 2, upgraded in place) | 6a |
 | Questions in `subject.db` | 6b |
 | `progress.db` (attempts and answers, owned by `infra/progress_db.py`, used only by `practice`) | 7 |
@@ -359,7 +362,7 @@ erDiagram
     }
 ```
 
-`MATERIALS`, `EVIDENCE`, `QUESTIONS` and `TOPICS` live in `subject.db` (Core); the rest in `index.db` (RAG). The file tree is `(source, relative_path)`; no folder table. Both sides record the revision: Core's is what it scanned, RAG's is what the chunks came from, and a mismatch flags a hit `stale` until 5b. In 5b search requires a current active representation.
+`MATERIALS`, `EVIDENCE`, `QUESTIONS` and `TOPICS` live in `subject.db` (Core); the rest in `index.db` (RAG). The file tree is `(source, relative_path)`; no folder table. Both sides record the revision: Core's is what it scanned, RAG's is what the chunks came from, and a mismatch flags a hit `stale` until 5b1, which leaves the file out of search instead.
 
 `vectors` carries no partition column until filtered search arrives; `index.db` rebuilds cleanly on a schema bump when it does. Open: the contents of a knowledge-only bundle (Phase 9).
 
@@ -391,7 +394,7 @@ flowchart LR
 | Passage handle (digest of source, path, revision, position, page, text) in the index, topic gate, evidence snapshot, historical evidence, revalidation by exact text | 6a |
 | Handle in public results, question gate | 6b |
 
-Both gates refuse passages of changed files not yet indexed again and of deleted files, and accept files on an unplugged source. Phase 5b, built after Phase 8, also excludes old revisions and removed files from search.
+Both gates refuse passages of changed files not yet indexed again and of deleted files, and accept files on an unplugged source. Phase 5b1 also excludes old revisions and removed files from search.
 
 ## 11. Contracts and frontend
 
@@ -478,14 +481,15 @@ Traces serve debugging. Every process writes its own spans to the one file; no c
 
 ## What this changes in the phases
 
-See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-design.md#7-phases) for all phases and delivery status. After 5a the order is 6a, 6b, 7, 8, then 5b–5e, 9 and 10.
+See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-design.md#7-phases) for all phases and delivery status. After 5a the order is 6a, 6b, 7, 8a beside 9a, 5b1, 5b2, the rest of 8, 9b, 5c–5e, the rest of 9, and 10.
 
 | Phase | Added by these decisions |
 | --- | --- |
 | 3 | Increment 1 (`get_page`) also brings the narrow ports, per-module import contracts and worker errors in infra. |
 | 4 | On-demand services, idle settings, `groundly models`, offline use once installed, status tree, linked job spans, trace retention and lifecycle measurements. |
 | [5a](../superpowers/specs/2026-12-14-v2-phase-5a-pipeline-design.md) | Verified snapshots, shared extraction cache, `groundly cache`, structural chunking and fixed-size benchmark windows. |
-| 5b | Select indexes and profiles, validate source settings, block searches on outdated indexes and expose chunker choice. |
+| [5b1](../superpowers/specs/2026-12-22-v2-phase-5b1-current-files-design.md) | Search only files at their last scanned revision, count the files left out, and read ignore rules. |
+| 5b2 | Keep several indexes, choose the chunker by preset, switch the active one and match saved citations by text. |
 | 5c | Select and explain an alternative to RRF on a compatible index. |
 | 5d | Add Granite-Docling and optional MinerU2.5 indexing and model management. |
 | 5e | Compare experimental semantic splitting against structural and fixed-size chunks. |

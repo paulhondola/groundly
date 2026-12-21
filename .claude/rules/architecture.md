@@ -16,7 +16,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 - `domain` imports nothing from the other layers or any framework. Adapters are imported only by the composition root.
 - Hosts (HTTP routes, MCP tools, SSE) dispatch Mediary commands and queries only; they never touch repositories or adapters.
 - Inbound contracts belong to the provider, outbound ports to the consumer. Dishka stays out of domain code; inject repositories and factories, never live connections.
-- A module reaches another only through its package API; what it needs from another module is its own narrow port, implemented by the provider and wired in the composition root. The one exception is grounding's storage adapter, which reads (never writes) the `materials` table so a gate's last check and its commit share a transaction. Shared worker exception types live in `infra/workers.py` (pure exceptions, not adapters) and are reachable by modules and hosts.
+- A module reaches another only through its package API; what it needs from another module is its own narrow port, implemented by the provider and wired in the composition root. The one exception is grounding's storage adapter, which reads (never writes) the `materials` table, and from 5b1 `index_outcomes`, so a gate's last check and its commit share a transaction. Shared worker exception types live in `infra/workers.py` (pure exceptions, not adapters) and are reachable by modules and hosts.
 - Mediary: Groundly's own tracing behavior (no automatic exception capture), failure-isolated notifications, explicit cancellation checks before a commit, no automatic replay of operations after worker failure, including queries. Never automatically retry mutations.
 
 ## Compute and storage
@@ -29,7 +29,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 - SQLite everywhere with WAL and `busy_timeout`. `subject.db` has one schema owner, `infra/subject_db.py`, enforces foreign keys and is upgraded in place, never rebuilt. `progress.db` has its own, `infra/progress_db.py`, used only by the `practice` module. Units of work are explicit and never span extraction, embedding or an agent run.
 - Linked source files are never modified or deleted by Groundly.
 - From Phase 5a, extraction reads a verified private snapshot on a cache miss. RAG owns the disposable subject-local extraction cache and chunks bounded page batches outside the parser. Cache hits still require revision checks.
-- From Phase 5b, ordinary indexing targets standard Docling. Only the active representation serves search. Changing the active selection never changes the default indexing target.
+- From Phase 5b1, a scan records every file's revision before anything is indexed, and outcomes are stored per representation. From 5b2, ordinary indexing updates the active representation, and only that one serves search, the gates and exports.
 - Agents run inside the Sandbox service (no `~/.groundly`, no linked folders, no loopback); without a sandbox for the platform, page runs are unavailable.
 
 ## Packaging
