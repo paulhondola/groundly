@@ -371,3 +371,28 @@ async def test_stopping_a_run_ends_a_detached_child():
         assert (await client.delete(f"/sandboxes/{run.id}")).status_code == 204
     _, alive = psutil.wait_procs([child], timeout=5)
     assert not alive
+
+
+# The same child, with its own stdio and a leader that leaves it behind.
+ORPHANED = """
+import subprocess, sys
+child = subprocess.Popen(
+    [sys.executable, "-c", "import time; time.sleep(60)"],
+    start_new_session=True,
+    stdin=subprocess.DEVNULL,
+    stdout=subprocess.DEVNULL,
+)
+print(child.pid)
+"""
+
+
+async def test_stopping_a_run_ends_a_child_left_behind():
+    # Only the run's folder still ties the child to the run, and the service reads that
+    # from outside.
+    async with sandbox() as client:
+        run = await launch(client, [sys.executable, "-c", ORPHANED], read=PYTHON_READS)
+        child = psutil.Process(int(await finish(client, run)))
+        assert child.is_running()
+        assert (await client.delete(f"/sandboxes/{run.id}")).status_code == 204
+    _, alive = psutil.wait_procs([child], timeout=5)
+    assert not alive
