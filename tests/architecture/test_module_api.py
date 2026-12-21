@@ -10,7 +10,16 @@ from typing import get_origin
 import pytest
 from mediary.cqrs import Command, Query
 
-MODULES = ["subjects", "jobs", "indexing", "retrieval", "system", "grounding", "practice"]
+MODULES = [
+    "subjects",
+    "jobs",
+    "indexing",
+    "retrieval",
+    "system",
+    "grounding",
+    "practice",
+    "sharing",
+]
 
 
 def _allowed(module: str, obj: object) -> bool:
