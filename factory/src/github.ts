@@ -199,7 +199,7 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
         throw new Error("The PR moved to another commit while it was being marked ready, so it is a draft again");
       }
     }
-    save(root, { ...run, done: true, pr: binding, readyPending: false });
+    save(root, { ...run, landing: { reviewed: run.head, laps: 0, fixed: [] }, pr: binding, readyPending: false });
     return {
       number: pr.number,
       url: pr.url,

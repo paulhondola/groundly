@@ -31,6 +31,20 @@ export interface Review {
 
 export type RoundKind = "ci" | "review";
 
+// What happens to a PR after it is marked ready, until it is merged.
+export interface Landing {
+  // The newest head whose agent-written lines have all been reviewed. A clean merge of main keeps it current.
+  reviewed: string;
+  // Merges of main accepted so far.
+  laps: number;
+  // Fixes accepted since the last merge of main.
+  fixed: ("ci" | "review")[];
+  // Why Paul merges this PR. A held run never merges itself.
+  hold?: string;
+  // The conflict a merge-resolver is working on.
+  resolving?: { target: string; conflicts: string[] };
+}
+
 // `head` is the last commit the script accepted. `planBlob` is the approved plan.
 export interface SessionLocator {
   host: "codex" | "claude-code";
@@ -53,6 +67,7 @@ export interface Run {
   review: Review | null;
   done: boolean;
   readyPending?: boolean;
+  landing?: Landing;
 }
 
 export type Next =
@@ -60,7 +75,9 @@ export type Next =
   | { step: "fix-ci"; runId: number; attempt: number }
   | { step: "fix-review"; blockers: Finding[] }
   | { step: "ask"; reason: string }
-  | { step: "check-fix" | "publish" | "ci" | "review" | "ready" | "done" };
+  | { step: "resolve"; target: string; conflicts: string[] }
+  | { step: "held"; reason: string; blockers: Finding[] }
+  | { step: "check-fix" | "publish" | "ci" | "review" | "ready" | "land" | "done" };
 
 export interface Status {
   plan: string;
@@ -71,6 +88,7 @@ export interface Status {
   rounds: Run["rounds"];
   notes: string[];
   pr: PullRequest | null;
+  landing?: Landing;
 }
 
 // Files that control a run. A run must not rewrite its own rules.
@@ -165,7 +183,8 @@ function needsAcceptance(root: string, run: Run): string | null {
     return "The plan changed since it was approved:\n" +
       git(root, "diff", run.planBlob, `HEAD:${run.plan}`);
   }
-  if (git(root, "rev-list", "--merges", `${run.head}..HEAD`)) {
+  // During landing, `land` checks every merge itself.
+  if (!run.landing && git(root, "rev-list", "--merges", `${run.head}..HEAD`)) {
     return "The branch has a merge commit this run hasn't accepted";
   }
   return null;
@@ -359,6 +378,7 @@ function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision
   if (pr?.headRefOid !== revision) return { step: "publish" };
   if (run.ci?.head !== revision) return { step: "ci" };
   if (run.ci.result === "failed") return { step: "fix-ci", runId: run.ci.runId, attempt: run.ci.attempt };
+  if (run.landing) return { step: "land" };
   if (run.review?.head !== revision) return { step: "review" };
   const blockers = openBlockers(run.review);
   return blockers.length ? { step: "fix-review", blockers } : { step: "ready" };
@@ -369,7 +389,7 @@ export function status(root: string): Status | null {
   if (!run) return null;
   const report = (next: Next, pr: PullRequest | null = null): Status => ({
     plan: run.plan, branch: run.branch, head: run.head, dirty: !isClean(root), next,
-    rounds: run.rounds, notes: run.notes, pr,
+    rounds: run.rounds, notes: run.notes, pr, ...(run.landing ? { landing: run.landing } : {}),
   });
   if (run.done) return report({ step: "done" }, run.pr ? findPr(root, run) : null);
   loadActive(root);

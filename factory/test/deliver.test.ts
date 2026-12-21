@@ -720,6 +720,24 @@ async function reviewed(t: TestContext, findings: Finding[] = [advice]) {
 const readyCalls = (gh: Fixture["gh"]) => gh.calls().filter((call) => call.startsWith("pr ready"));
 const noWait = { wait: async () => {} };
 
+// A run marked ready: its record stays open for landing.
+async function readied(t: TestContext, findings: Finding[] = [advice]) {
+  const f = await reviewed(t, findings);
+  f.gh.write("pr ready", { "pr list": [pr(f.head(), { isDraft: false })] });
+  await ready(f.root, noWait);
+  return f;
+}
+
+test("ready opens the landing and leaves the run open", async (t) => {
+  const f = await readied(t);
+  const run = recorded(f.root);
+  assert.equal(run.done, false);
+  assert.deepEqual(run.landing, { reviewed: f.head(), laps: 0, fixed: [] });
+  assert.equal(nextStep(f.root)?.step, "land");
+  assert.deepEqual(status(f.root)?.landing, run.landing);
+  assert.equal(start(f.root, PLAN_PATH).landing?.reviewed, f.head());
+});
+
 test("ready marks the draft", async (t) => {
   const waived = { ...blocker, waived: "Paul: by design" };
   const f = await reviewed(t, [advice, waived]);
@@ -729,17 +747,7 @@ test("ready marks the draft", async (t) => {
   assert.equal(result.url, "https://github.com/o/r/pull/7");
   assert.deepEqual(result.advice, [advice]);
   assert.deepEqual(result.waived, [waived]);
-  assert.equal(recorded(f.root).done, true);
-});
-
-test("a completed delivery can resume its open PR after readiness", async (t) => {
-  const f = await reviewed(t);
-  f.gh.write("pr ready", { "pr list": [pr(f.head(), { isDraft: false })] });
-  await ready(f.root, noWait);
-  assert.equal(start(f.root, PLAN_PATH).done, true);
-  assert.equal(status(f.root)?.pr?.url, pr(f.head()).url);
-  f.gh.reply("pr list", [pr(f.head(), { state: "MERGED", isDraft: false })]);
-  assert.equal(status(f.root)?.pr?.state, "MERGED");
+  assert.equal(recorded(f.root).landing?.reviewed, f.head());
 });
 
 test("ready refuses", async (t) => {
@@ -790,7 +798,7 @@ test("ready waits while GitHub works out conflicts", async (t) => {
   assert.deepEqual(readyCalls(f.gh), []);
   f.gh.write("pr ready", { "pr list": [pr(f.head(), { isDraft: false })] });
   await ready(f.root, { wait: async () => f.gh.reply("pr list", [pr(f.head())]) });
-  assert.equal(recorded(f.root).done, true);
+  assert.equal(recorded(f.root).landing?.reviewed, f.head());
 });
 
 test("ready restores the draft if the PR moved", async (t) => {
@@ -806,5 +814,5 @@ test("ready accepts a PR that is already out of draft", async (t) => {
   f.gh.reply("pr list", [pr(f.head(), { isDraft: false })]);
   await ready(f.root, noWait);
   assert.deepEqual(readyCalls(f.gh), []);
-  assert.equal(recorded(f.root).done, true);
+  assert.equal(recorded(f.root).landing?.reviewed, f.head());
 });

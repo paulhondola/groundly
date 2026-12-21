@@ -149,3 +149,37 @@ test("a delivery whose PR was merged before ready still resolves, takes over the
   assert.equal(archived.mergedBeforeReady, true);
   assert.deepEqual(resolveRetrospective(primary, url), { kind: "archive", archive: archived });
 });
+
+test("a ready run whose PR is merged resolves as finished", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "factory-retro-ready-"));
+  const oldPath = process.env.PATH;
+  t.after(() => { process.env.PATH = oldPath; rmSync(dir, { force: true, recursive: true }); });
+  const primary = join(dir, "primary");
+  mkdirSync(primary);
+  git(primary, "init", "-b", "main");
+  git(primary, "config", "user.email", "test@example.invalid");
+  git(primary, "config", "user.name", "Factory test");
+  git(primary, "config", "commit.gpgsign", "false");
+  writeFileSync(join(primary, "README.md"), "# Groundly\n");
+  git(primary, "add", "README.md");
+  git(primary, "commit", "-m", "Base");
+  git(dir, "init", "--bare", "origin");
+  git(primary, "remote", "add", "origin", join(dir, "origin"));
+  git(primary, "push", "origin", "main");
+  const ws = ensureWorkspace(primary, "7", join(dir, "worktrees"));
+  const url = "https://github.com/example/groundly/pull/69";
+  const revision = git(ws.root, "rev-parse", "HEAD");
+  const run: Run = {
+    plan: "docs/superpowers/plans/7.md", branch: ws.branch, base: revision, start: revision, head: revision,
+    planBlob: revision, rounds: { ci: { heads: [], limit: 3 }, review: { heads: [], limit: 3 } },
+    notes: [], ci: null, review: null, done: false, pr: { number: 69, url },
+    landing: { reviewed: revision, laps: 0, fixed: [] },
+  };
+  save(ws.root, run);
+  const data = JSON.stringify({ number: 69, url, state: "MERGED", isDraft: false, baseRefName: "main", headRefOid: revision });
+  writeFileSync(join(dir, "gh"), `#!${process.execPath}\nconsole.log(${JSON.stringify(data)});\n`, { mode: 0o755 });
+  process.env.PATH = `${dir}:${oldPath}`;
+  const source = resolveRetrospective(ws.root);
+  assert.equal(source.kind, "live");
+  assert.equal(source.kind === "live" && source.mergedBeforeReady, false);
+});
