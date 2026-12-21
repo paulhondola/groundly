@@ -1,15 +1,25 @@
+import asyncio
+import errno
 import os
+import shutil
+import stat
+import threading
+import time
 from pathlib import Path
 
 import pytest
-from groundly_server.modules.indexing.application import digest, walk_source
+from groundly_server.modules.indexing.application import SourceIndexer, digest, walk_source
 from groundly_server.modules.indexing.domain import (
+    CopyFailed,
     DiskFile,
     FileClass,
     Recorded,
     SourcePlan,
     plan_source,
 )
+from groundly_server.modules.subjects.application import link_source
+
+from tests.server.test_handlers import World
 
 P = Path("/nowhere")
 
@@ -154,3 +164,235 @@ def test_a_root_that_resolves_elsewhere_is_not_walked(tmp_path):
     (real / "a.md").write_text("a")
     (tmp_path / "link").symlink_to(real)
     assert walk_source(tmp_path / "link") is None
+
+
+class Copied:
+    """Subject os with the folder `course` as a copied source."""
+
+    def __init__(self, tmp_path: Path, files: dict[str, str] | None = None) -> None:
+        self.world = World(tmp_path)
+        self.folder = (tmp_path / "course").resolve()
+        self.folder.mkdir()
+        self.write(files or {})
+        link_source(self.world.registry, "os", self.folder, None, True)
+        self.copy = self.world.registry.copy_path("os", "course")
+        self.transfers = self.world.registry.home / "transfers"
+
+    def write(self, files: dict[str, str]) -> None:
+        for rel, text in files.items():
+            (self.folder / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.folder / rel).write_text(text)
+
+    async def mirror(self, cancel: asyncio.Event | None = None):
+        indexer = SourceIndexer(self.world.catalog, self.world.rag, self.world.evidence)
+        return await indexer.run(
+            "os", ["course"], None, cancel, mirror={"course": str(self.folder)}
+        )
+
+    def staging(self) -> list[Path]:
+        return list(self.transfers.glob("copy-*"))
+
+
+def _snapshot(root: Path) -> dict[str, tuple[bytes | None, int]]:
+    """Every path below `root` with its bytes and modification time."""
+    return {
+        p.relative_to(root).as_posix(): (
+            p.read_bytes() if p.is_file() else None,
+            p.lstat().st_mtime_ns,
+        )
+        for p in sorted(root.rglob("*"))
+    }
+
+
+def _files(root: Path) -> dict[str, tuple[bytes | None, int]]:
+    return {k: v for k, v in _snapshot(root).items() if v[0] is not None}
+
+
+async def test_the_mirror_copies_exactly_what_the_scan_would_read(tmp_path: Path):
+    c = Copied(tmp_path, {"a.md": "a", "Labs/deep/b.md": "b", ".hidden": "h"})
+    c.write({"node_modules/x.md": "x", ".git/y": "y"})
+    (c.folder / "link.md").symlink_to(c.folder / "a.md")
+    (c.folder / "linkdir").symlink_to(c.folder / "Labs")
+    os.utime(c.folder / "a.md", ns=(1_000_000_000, 1_000_000_000))
+    run = await c.mirror()
+    wanted = _files(c.folder)
+    assert _files(c.copy) == {k: wanted[k] for k in ("Labs/deep/b.md", "a.md")}
+    assert sorted(p.name for p in c.copy.iterdir()) == ["Labs", "a.md"]
+    assert {f.relative_path: f.status for f in run.result.files} == {
+        "Labs/deep/b.md": "indexed",
+        "a.md": "indexed",
+    }
+    assert c.staging() == []
+
+
+async def test_the_original_folder_is_unchanged_by_the_mirror(tmp_path: Path):
+    c = Copied(tmp_path, {"a.md": "a", "Labs/b.md": "b", ".hidden": "h"})
+    before = _snapshot(c.folder)
+    await c.mirror()
+    await c.mirror()
+    assert _snapshot(c.folder) == before
+
+
+async def test_a_second_mirror_follows_added_changed_and_removed_files(tmp_path: Path):
+    c = Copied(tmp_path, {"a.md": "a", "b.md": "b"})
+    await c.mirror()
+    c.write({"a.md": "a changed", "c.md": "c"})
+    (c.folder / "b.md").unlink()
+    run = await c.mirror()
+    assert _files(c.copy) == _files(c.folder)
+    assert {f.relative_path: f.status for f in run.result.files} == {
+        "a.md": "indexed",
+        "b.md": "missing",
+        "c.md": "indexed",
+    }
+    assert not list((c.transfers / "replaced-copies").rglob("*.md"))
+
+
+async def _mirrored_then_changed(tmp_path: Path) -> Copied:
+    c = Copied(tmp_path, {"a.md": "a", "b.md": "b"})
+    await c.mirror()
+    c.write({"a.md": "a changed", "b.md": "b changed"})
+    return c
+
+
+def _on_second_copy(monkeypatch, then):
+    real, calls = shutil.copy2, []
+
+    def copy2(source, target, **kwargs):
+        calls.append(source)
+        if len(calls) == 2:
+            then()
+        return real(source, target, **kwargs)
+
+    monkeypatch.setattr(shutil, "copy2", copy2)
+
+
+async def test_a_cancel_during_the_mirror_keeps_the_previous_copy(tmp_path, monkeypatch):
+    c = await _mirrored_then_changed(tmp_path)
+    before, cancel = _snapshot(c.copy), asyncio.Event()
+    _on_second_copy(monkeypatch, cancel.set)
+    run = await c.mirror(cancel)
+    assert run.stopped_on_cancel and run.result.files == []
+    assert _snapshot(c.copy) == before and c.staging() == []
+
+
+async def test_a_stopped_core_during_the_mirror_keeps_the_previous_copy(tmp_path, monkeypatch):
+    c = await _mirrored_then_changed(tmp_path)
+    before, copying = _snapshot(c.copy), threading.Event()
+
+    def slow():
+        copying.set()
+        time.sleep(0.2)
+
+    _on_second_copy(monkeypatch, slow)
+    task = asyncio.create_task(c.mirror())
+    await asyncio.to_thread(copying.wait)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert _snapshot(c.copy) == before and c.staging() == []
+
+
+async def test_a_task_cancelled_during_the_swap_still_ends_with_one_whole_copy(
+    tmp_path, monkeypatch
+):
+    c = await _mirrored_then_changed(tmp_path)
+    old, new = _files(c.copy), _files(c.folder)
+    real, swapping = os.rename, threading.Event()
+
+    def rename(source, target):
+        real(source, target)
+        if not swapping.is_set():
+            swapping.set()
+            time.sleep(0.2)
+
+    monkeypatch.setattr(os, "rename", rename)
+    task = asyncio.create_task(c.mirror())
+    await asyncio.to_thread(swapping.wait)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    # The task ends only after the swap's thread has.
+    assert _files(c.copy) in (old, new) and c.staging() == []
+
+
+@pytest.mark.parametrize(("locked", "mode"), [("Labs", 0), ("Labs", 0o400), ("Labs/b.md", 0)])
+async def test_a_folder_that_cannot_be_listed_or_a_file_that_cannot_be_read_fails_and_keeps_the_copy(
+    tmp_path, locked, mode
+):
+    c = Copied(tmp_path, {"a.md": "a", "Labs/b.md": "b"})
+    await c.mirror()
+    before = _snapshot(c.copy)
+    was = stat.S_IMODE((c.folder / locked).stat().st_mode)
+    (c.folder / locked).chmod(mode)
+    try:
+        with pytest.raises(CopyFailed, match="Labs"):
+            await c.mirror()
+    finally:
+        (c.folder / locked).chmod(was)
+    assert _snapshot(c.copy) == before and c.staging() == []
+
+
+async def test_an_unreachable_folder_fails_and_keeps_the_copy(tmp_path: Path):
+    c = Copied(tmp_path, {"a.md": "a"})
+    await c.mirror()
+    before = _snapshot(c.copy)
+    c.folder.rename(tmp_path / "unplugged")
+    with pytest.raises(CopyFailed, match=f"cannot reach {c.folder}"):
+        await c.mirror()
+    assert _snapshot(c.copy) == before
+
+
+async def test_an_empty_folder_fails_while_the_copy_holds_files(tmp_path: Path):
+    c = Copied(tmp_path)
+    await c.mirror()  # the first mirror of an empty folder is accepted
+    assert c.copy.is_dir() and list(c.copy.iterdir()) == []
+    c.write({"a.md": "a"})
+    await c.mirror()
+    before = _snapshot(c.copy)
+    (c.folder / "a.md").unlink()
+    with pytest.raises(CopyFailed, match=f"{c.folder} holds no file"):
+        await c.mirror()
+    assert _snapshot(c.copy) == before
+
+
+async def test_a_swap_whose_second_rename_fails_puts_the_copy_back(tmp_path, monkeypatch):
+    c = await _mirrored_then_changed(tmp_path)
+    before = _snapshot(c.copy)
+    real, calls = os.rename, []
+
+    def rename(source, target):
+        calls.append(source)
+        if len(calls) == 2:
+            raise OSError(errno.EIO, "no")
+        real(source, target)
+
+    monkeypatch.setattr(os, "rename", rename)
+    with pytest.raises(CopyFailed):
+        await c.mirror()
+    assert _snapshot(c.copy) == before and c.staging() == []
+
+
+async def test_a_full_disk_fails_and_keeps_the_copy(tmp_path, monkeypatch):
+    c = await _mirrored_then_changed(tmp_path)
+    before = _snapshot(c.copy)
+
+    def copy2(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(shutil, "copy2", copy2)
+    with pytest.raises(CopyFailed, match="the disk is full"):
+        await c.mirror()
+    assert _snapshot(c.copy) == before and c.staging() == []
+
+
+@pytest.mark.skipif(not hasattr(os, "chflags"), reason="file flags are a BSD and macOS feature")
+async def test_a_locked_file_does_not_lock_the_copy(tmp_path: Path):
+    c = Copied(tmp_path, {"a.md": "a"})
+    os.chflags(c.folder / "a.md", stat.UF_IMMUTABLE)
+    try:
+        await c.mirror()
+        await c.mirror()
+        c.world.registry.remove("os")  # raises while anything under it is locked
+    finally:
+        os.chflags(c.folder / "a.md", 0)

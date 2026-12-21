@@ -20,6 +20,7 @@ from groundly_contracts.api import (
 )
 from mediary.cqrs import Command, Query, command, query
 
+from groundly_server.infra.threads import run_to_end
 from groundly_server.modules.subjects.domain import (
     FolderNotAbsolute,
     FolderNotFound,
@@ -186,6 +187,12 @@ class SubjectCatalog:
 
     def link(self, subject: str, folder: Path, name: str | None, copy: bool = False) -> LinkResult:
         return link_source(self._registry, subject, folder, name, copy)
+
+    def transfer(self, prefix: str) -> Path:
+        return self._registry.transfer(prefix)
+
+    async def place_copy(self, subject: str, source: str, staged: Path) -> None:
+        await run_to_end(self._registry.place_copy, subject, source, staged)
 
     async def materials(self, subject: str) -> list[Material]:
         return await self._store.materials(subject)

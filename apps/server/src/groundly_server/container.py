@@ -182,7 +182,7 @@ class DispatchingExecutor:
         sources: list[str] | None,
         on_outcome: OnOutcome | None = None,
         cancel: asyncio.Event | None = None,
-        mirror: Mapping[str, str] | None = None,  # dropped until RunIndexJob carries it
+        mirror: Mapping[str, str] | None = None,
     ) -> IndexRun:
         async with self._container() as scope:
             mediator = await scope.get(Mediator)
@@ -192,6 +192,7 @@ class DispatchingExecutor:
                     None if sources is None else tuple(sources),
                     on_outcome,
                     cancel,
+                    mirror,
                 )
             )
 

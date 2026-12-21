@@ -62,6 +62,16 @@ class SubjectRegistry(Protocol):
         """Where a copied source's files live, under the subject. Creates nothing."""
         ...
 
+    def transfer(self, prefix: str) -> Path:
+        """A new empty private folder under the home's `transfers/`."""
+        ...
+
+    def place_copy(self, subject: str, source: str, staged: Path) -> None:
+        """Replace the source's copy with `staged`, which is gone on return. The present copy
+        waits in `transfers/replaced-copies/<subject>/<source>` until the new one is in place,
+        and comes back when that fails."""
+        ...
+
     def leftover(self, subject: str) -> Path | None:
         """The subject's folder when it exists but holds no manifest."""
         ...

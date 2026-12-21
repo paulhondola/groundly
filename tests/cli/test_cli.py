@@ -105,8 +105,8 @@ class FakeClient:
     def __init__(self, base_url: str | None = None) -> None:
         self.base_url = base_url
 
-    def index(self, subject, path=None, name=None):
-        self.calls.append(("index", subject, path, name))
+    def index(self, subject, path=None, name=None, copy=False):
+        self.calls.append(("index", subject, path, name, *(["copy"] if copy else [])))
         return _job(linked="corpus" if path is not None else None)
 
     def job(self, job_id):
@@ -170,6 +170,15 @@ def test_index_prints_each_item_once_then_the_summary_and_the_state(tmp_path, fa
     r = CliRunner().invoke(app, ["index", "os", "-v"])
     assert r.exit_code == 0 and fake.calls[-2] == ("index", "os", None, None)
     assert "unchanged corpus/a.md" in r.output.splitlines()
+
+
+def test_index_copy_says_what_it_copies(tmp_path, fake):
+    fake.script += [_job(state="succeeded", items=[A])]
+    r = CliRunner().invoke(app, ["index", "os", str(tmp_path), "--copy"])
+    assert r.exit_code == 0, r.output
+    assert fake.calls[0] == ("index", "os", tmp_path, None, "copy")
+    assert r.output.splitlines()[:2] == ["job 7 queued", f"copying {tmp_path.resolve()} into os"]
+    assert "linked" not in r.output
 
 
 def test_a_job_that_did_not_succeed_exits_non_zero_with_its_cause(fake):
@@ -465,9 +474,11 @@ def test_title_and_remove_ask_before_deleting(monkeypatch):
     FakeSubjects.calls.clear()
     r = CliRunner().invoke(app, ["remove", "os"], input="n\n")
     prompt = (
-        "Remove os? Its index, topic map, questions and test history are deleted; "
+        "Remove os? Its index, topic map, questions, test history and copied files are deleted; "
         "linked folders are not touched. [y/N]"
     )
+    help_text = " ".join(CliRunner().invoke(app, ["remove", "--help"]).output.split())
+    assert "copied files" in help_text and "Linked folders are not touched" in help_text
     assert prompt in r.output and r.exit_code == 1 and FakeSubjects.calls == []
     r = CliRunner().invoke(app, ["remove", "os"], input="y\n")
     assert r.exit_code == 0 and FakeSubjects.calls == [("remove", "os")]
@@ -1081,7 +1092,7 @@ def test_index_prints_job_cache_warnings(fake, monkeypatch):
     monkeypatch.setattr(
         fake,
         "index",
-        lambda self, subject, path=None, name=None: JobInfo(
+        lambda self, subject, path=None, name=None, copy=False: JobInfo(
             id=1,
             kind="index",
             subject=subject,

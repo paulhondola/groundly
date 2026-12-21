@@ -7,6 +7,7 @@ import tempfile
 import tomllib
 from dataclasses import asdict
 from pathlib import Path
+from uuid import uuid4
 
 from groundly_server.modules.subjects.domain import (
     InvalidSourceName,
@@ -137,6 +138,32 @@ class FileRegistry:
     def copy_path(self, subject: str, source: str) -> Path:
         # Resolved up to the subject's folder only: confined reads refuse a link from here on.
         return self._folder(subject).resolve() / "materials" / SourceName.parse(source)
+
+    def transfer(self, prefix: str) -> Path:
+        folder = self.home / "transfers" / f"{prefix}-{uuid4().hex}"
+        folder.mkdir(parents=True, mode=0o700)
+        return folder
+
+    def place_copy(self, subject: str, source: str, staged: Path) -> None:
+        target = self.copy_path(subject, source)
+        replaced = self.home / "transfers" / "replaced-copies" / SourceName.parse(subject)
+        old = replaced / target.name
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            replaced.mkdir(parents=True, exist_ok=True)
+            if target.exists():
+                if old.exists():  # stale: the copy it stood in for is there
+                    shutil.rmtree(old)
+                os.rename(target, old)
+            try:
+                os.rename(staged, target)
+            except OSError:
+                if old.exists() and not target.exists():
+                    os.rename(old, target)
+                raise
+        finally:
+            shutil.rmtree(staged, ignore_errors=True)
+        shutil.rmtree(old, ignore_errors=True)
 
     def leftover(self, subject: str) -> Path | None:
         folder = self._folder(subject)

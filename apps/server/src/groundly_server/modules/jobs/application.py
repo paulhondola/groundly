@@ -16,7 +16,7 @@ from mediary.cqrs import Command, Query, command, query
 from opentelemetry import trace
 
 from groundly_server.infra.workers import RagFailed, RagUnavailable
-from groundly_server.modules.indexing import UnknownSource
+from groundly_server.modules.indexing import CopyFailed, UnknownSource
 from groundly_server.modules.jobs.domain import (
     CORE_EXITED,
     SERVER_STOPPED,
@@ -56,6 +56,7 @@ _NAMED_FAILURES = (
     StoreTooNew,
     SubjectNotFound,
     UnknownSource,
+    CopyFailed,
     RagFailed,
     RagUnavailable,
     JobFailed,
@@ -406,12 +407,14 @@ class Enqueued:
 class EnqueueIndex(Command[Enqueued]):
     """Queue indexing of the named sources of a subject, or all of them when `sources` is None;
     joins the subject's queued job when it has one. With `folder`, link it first (creating the
-    subject when it is new) and index that source only."""
+    subject when it is new) and index that source only; with `copy`, the folder is copied into
+    the subject by the job instead of linked."""
 
     subject: str
     sources: tuple[str, ...] | None = None
     folder: str | None = None
     name: str | None = None
+    copy: bool = False
 
 
 @command
@@ -456,10 +459,14 @@ class EnqueueIndexHandler:
             # subject being imported for the first time does not exist yet.
             await self._runner.refuse_busy(subject, "index")
             if cmd.folder is not None:
+                folder = Path(cmd.folder)
                 link = await asyncio.to_thread(
-                    self._subjects.link, subject, Path(cmd.folder), cmd.name
+                    self._subjects.link, subject, folder, cmd.name, cmd.copy
                 )
-                job = await self._runner.enqueue_index(subject, [link.source])
+                mirror = None
+                if cmd.copy:
+                    mirror = {link.source: str(await asyncio.to_thread(folder.resolve))}
+                job = await self._runner.enqueue_index(subject, [link.source], mirror=mirror)
                 return Enqueued(job, link.source if link.created else None)
             if not await asyncio.to_thread(self._subjects.exists, subject):
                 raise SubjectNotFound(subject)

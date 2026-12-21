@@ -278,7 +278,8 @@ export interface paths {
     /**
      * Index
      * @description Queue indexing; the work runs in the job, never in the request. With a path: link the
-     *     folder if it is new, then index that source only. Without: re-index every source.
+     *     folder if it is new, then index that source only. Without: re-index every source. With
+     *     `copy`, the job copies the folder into the subject instead of linking it.
      */
     post: operations["index_api_subjects__subject__index_post"];
     delete?: never;
@@ -722,8 +723,11 @@ export interface components {
     /**
      * IndexBody
      * @description With a path, link that folder (if new) and index it; without, re-index every source.
+     *     With `copy`, the folder is copied into the subject instead of linked.
      */
     IndexBody: {
+      /** Copy */
+      copy?: boolean;
       /** Name */
       name?: string | null;
       /** Path */

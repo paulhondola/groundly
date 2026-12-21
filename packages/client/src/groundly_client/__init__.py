@@ -88,10 +88,17 @@ class Client:
             raise GroundlyError(str(detail))
         return model.model_validate_json(r.content)
 
-    def index(self, subject: str, path: Path | None = None, name: str | None = None) -> JobInfo:
-        """Queue indexing of `path` (linked first if new), or of every source when it is None."""
+    def index(
+        self,
+        subject: str,
+        path: Path | None = None,
+        name: str | None = None,
+        copy: bool = False,
+    ) -> JobInfo:
+        """Queue indexing of `path` (linked first if new, or copied into the subject with
+        `copy`), or of every source when it is None."""
         folder = str(path.resolve()) if path is not None else None
-        body = IndexBody(path=folder, name=name).model_dump()
+        body = IndexBody(path=folder, name=name, as_copy=copy).model_dump(by_alias=True)
         return self._call(JobInfo, "POST", f"/api/subjects/{subject}/index", json=body)
 
     def jobs(self) -> JobList:

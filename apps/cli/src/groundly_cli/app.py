@@ -204,15 +204,20 @@ def index(
     folder: Annotated[Path | None, typer.Argument()] = None,
     name: Annotated[str | None, typer.Option("--name", help="Source name for a new folder")] = None,
     verbose: Annotated[bool, typer.Option("-v", "--verbose", help="Also list unchanged")] = False,
+    copy: Annotated[
+        bool, typer.Option("--copy", help="Copy FOLDER into SUBJECT instead of linking it")
+    ] = False,
 ) -> None:
     """Link FOLDER to SUBJECT (if new) and index it; without FOLDER, re-index every source."""
     client = Client()
     try:
-        job = client.index(subject, folder, name)
+        job = client.index(subject, folder, name, copy)
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
     typer.echo(f"job {job.id} queued")
-    if job.linked is not None and folder is not None:
+    if copy and folder is not None:
+        typer.echo(f"copying {folder.resolve()} into {subject}")
+    elif job.linked is not None and folder is not None:
         typer.echo(f"linked {job.linked} → {folder.resolve()}")
     _follow(client, job.id, verbose)
 
@@ -332,11 +337,14 @@ def remove(
     subject: str,
     yes: Annotated[bool, typer.Option("-y", "--yes", help="Do not ask first")] = False,
 ) -> None:
-    """Remove SUBJECT: its index, topic map, questions and test history. Linked folders are not touched."""
+    """Remove SUBJECT: its index, topic map, questions, test history and copied files.
+
+    Linked folders are not touched.
+    """
     if not yes:
         typer.confirm(
-            f"Remove {subject}? Its index, topic map, questions and test history are deleted; "
-            "linked folders are not touched.",
+            f"Remove {subject}? Its index, topic map, questions, test history and copied files "
+            "are deleted; linked folders are not touched.",
             abort=True,
         )
     try:

@@ -18,10 +18,16 @@ class _Strict(BaseModel):
 
 
 class IndexBody(_Strict):
-    """With a path, link that folder (if new) and index it; without, re-index every source."""
+    """With a path, link that folder (if new) and index it; without, re-index every source.
+    With `copy`, the folder is copied into the subject instead of linked."""
+
+    # A field named `copy` would shadow BaseModel.copy, so it travels under that alias only.
+    model_config = ConfigDict(extra="forbid", validate_by_name=True)
 
     path: str | None = None
     name: str | None = None
+    # A factory puts no default in the schema, so the generated types keep `copy` optional.
+    as_copy: bool = Field(default_factory=bool, alias="copy")
 
 
 CacheWarning = Literal[

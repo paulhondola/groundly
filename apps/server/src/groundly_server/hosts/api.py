@@ -199,10 +199,15 @@ def _job_info(job: Job, linked: str | None = None) -> JobInfo:
 @router.post("/subjects/{subject}/index", status_code=202)
 async def index(subject: str, body: IndexBody, mediator: FromDishka[Mediator]) -> JobInfo:
     """Queue indexing; the work runs in the job, never in the request. With a path: link the
-    folder if it is new, then index that source only. Without: re-index every source."""
+    folder if it is new, then index that source only. Without: re-index every source. With
+    `copy`, the job copies the folder into the subject instead of linking it."""
     if body.path is None and body.name is not None:
         raise HTTPException(422, "a source name needs its folder — pass the folder to link")
-    queued = await mediator.send(EnqueueIndex(subject, folder=body.path, name=body.name))
+    if body.path is None and body.as_copy:
+        raise HTTPException(422, "a copy needs its folder — pass the folder to copy")
+    queued = await mediator.send(
+        EnqueueIndex(subject, folder=body.path, name=body.name, copy=body.as_copy)
+    )
     return _job_info(queued.job, queued.linked)
 
 
