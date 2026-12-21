@@ -16,11 +16,11 @@ Paul's two checks before the merge (spec acceptance 44 and 45) need the real Cla
 
 ## Global Constraints
 
-- Work from the repository root on branch `v2-phase-8a`. Read `AGENTS.md`, its three rule files and the spec first. The three rule files above were already changed with the spec; no task edits them. Only Task 2 edits `.github/workflows/ci.yml`.
+- Work from the repository root on branch `v2-phase-8a`. Read `AGENTS.md`, its three rule files and the spec first. The three rule files above were already changed with the spec; no task edits them. Tasks 2 and 4 each add one line to the `py` matrix in `.github/workflows/ci.yml`; no other task edits it.
 - Run Python only through `uv run --locked`. A task that adds a dependency runs `uv lock` and commits `uv.lock`.
 - No test starts `claude`, `claude-agent-acp` or any real agent, and no test uses the network. Runs are tested with the fake agent of Task 3.
 - Never read or write `~/.groundly`, and never stop a Groundly server you did not start. Tests use a temporary `GROUNDLY_HOME` and a free port. Never modify a linked file.
-- Limits, exactly: 5 runs working, 10 waiting, a 20-minute limit (1,200 s), 5 s between asking an agent to stop and killing it, services idle-stop after 300 s, 50 steps and a 2,000-character summary kept per run, the last 10 finished runs kept in memory, a 256-event queue per listener, a keep-alive comment every 15 s.
+- Limits, exactly: 5 runs working, 10 waiting, a 20-minute limit (1,200 s), 5 s between asking an agent to stop and killing it, services idle-stop after 300 s, the last 50 steps and a 2,000-character summary kept per run, the last 10 finished runs kept in memory, a 256-event queue per listener, a keep-alive comment every 15 s.
 - Tools per flow, exactly: `map`: `outline`, `search`, `get_page`, `submit_tree`. `write`: `topic`, `progress`, `search`, `get_page`, `submit_questions`. `grade`: `answers_to_review`, `review_answers`, `get_page`. The MCP tool surface stays at 11 tools with unchanged parameters.
 - A run token is 32 random bytes from `secrets.token_urlsafe(32)`. It is never written to `jobs.db`, a log, a trace, an error message or an event.
 - No setting, environment variable or request field selects an agent binary or turns the sandbox off. Test doubles are passed to `build_app` and to the services' `create_app` by the test.
@@ -66,7 +66,7 @@ Paul's two checks before the merge (spec acceptance 44 and 45) need the real Cla
 **Files:**
 - Create: `packages/contracts/src/groundly_contracts/acp.py`, `packages/contracts/src/groundly_contracts/sandbox.py`
 - Move: `apps/cli/src/groundly_cli/skills/` to `packages/contracts/src/groundly_contracts/skills/`
-- Modify: `packages/contracts/src/groundly_contracts/api.py`, `apps/cli/src/groundly_cli/skill.py`, `apps/server/src/groundly_server/modules/system/application.py`
+- Modify: `packages/contracts/src/groundly_contracts/api.py`, `apps/cli/src/groundly_cli/skill.py`, `apps/cli/pyproject.toml` (add `groundly-contracts==2.0.0.dev0`), `tests/cli/test_skill.py` (its `_packaged` reads from `groundly_contracts`), `apps/server/src/groundly_server/modules/system/application.py`
 - Test: `tests/contracts/test_run_contracts.py` (new), `tests/cli` (existing skill tests)
 
 **Interfaces:**
@@ -83,7 +83,7 @@ class SandboxHealth(_Strict):
 
 class LaunchRequest(_Strict):
     argv: Annotated[list[str], Field(min_length=1)]
-    env: dict[str, str]
+    env: dict[str, str]     # a value may hold "{folder}"; the sandbox fills in the run's folder
     read: list[str]
     write: list[str]
     deny: list[str]
@@ -217,9 +217,9 @@ class RunEvent(_Strict):
   - `test_the_transport_models_refuse_unknown_fields`: an extra key fails for `LaunchRequest`, `BridgeRunRequest` and `BridgeEvent`.
   - `test_a_summary_longer_than_2000_characters_is_refused` and `test_a_cause_longer_than_200_characters_is_refused`.
   - `test_a_run_request_needs_a_known_flow`: `{"flow": "remap"}` fails; `{"flow": "write", "topic_id": 0}` fails.
-  - `test_every_packaged_skill_is_readable`: `skill_text(name)` for each of `SKILL_NAMES` starts with `---` and is the byte-for-byte text of the file that was in `apps/cli`.
+  - `test_every_packaged_skill_is_readable`: `skill_text(name)` for each of `SKILL_NAMES` starts with `---` and its front matter names that skill.
 - [ ] **Step 2: Run** `uv run --locked pytest tests/contracts/test_run_contracts.py -q`. Expected: import errors.
-- [ ] **Step 3: Implement.** Move the skill folders with `git mv`; the build backend ships every file inside a package folder, as it did in `apps/cli`. `skill.py` installs from `importlib.resources.files("groundly_contracts") / "skills"`. In `GetStatusHandler`, fill the new `Status` fields with `ServiceStatus(state="stopped", cause=None, memory_mb=None, children_mb=None)` for now; Task 8 replaces that.
+- [ ] **Step 3: Implement.** Move the skill folders with `git mv`; the build backend ships every file inside a package folder, as it did in `apps/cli`. `git diff -M --stat --cached` must show the three `SKILL.md` files as renames with no changed line. `skill.py` installs from `importlib.resources.files("groundly_contracts") / "skills"`. In `GetStatusHandler`, fill the new `Status` fields with `ServiceStatus(state="stopped", cause=None, memory_mb=None, children_mb=None)` for now; Task 8 replaces that.
 - [ ] **Step 4: Regenerate** the OpenAPI document and the TypeScript types (Global Constraints), and update `packages/client` and the CLI only as far as the new required `Status` fields need.
 - [ ] **Step 5: Run** `uv run --locked pytest tests/contracts tests/cli tests/client tests/architecture -q` and `(cd apps/web && pnpm run check)`. Expected: pass.
 - [ ] **Step 6: Commit** `feat(contracts): add run, bridge and sandbox models and move the skills`.
@@ -228,12 +228,12 @@ class RunEvent(_Strict):
 
 **Files:**
 - Create: `packages/telemetry/src/groundly_telemetry/service.py`, `services/sandbox/pyproject.toml`, `services/sandbox/src/groundly_sandbox/{__init__,__main__,app,policy}.py`, `services/sandbox/src/groundly_sandbox/py.typed`
-- Modify: `services/rag/src/groundly_rag/{__main__,app,lifeline}.py` (use the shared helpers), `pyproject.toml` (workspace member, source, root dependency, import-linter `root_packages` and the first contract's top layer), `.github/workflows/ci.yml`, `uv.lock`
+- Modify: `services/rag/src/groundly_rag/{__main__,app,lifeline}.py` (use the shared helpers), `packages/telemetry/pyproject.toml` (add `psutil>=7`), `pyproject.toml` (workspace member, source, root dependency, import-linter `root_packages` and the first contract's top layer), `.github/workflows/ci.yml`, `uv.lock`
 - Test: `tests/telemetry/test_service.py` (new), `tests/sandbox/test_policy.py`, `tests/sandbox/test_app.py`, `tests/sandbox/test_seatbelt.py` (all new)
 
 **Interfaces:**
 - Consumes: `groundly_contracts.sandbox` (Task 1).
-- Produces in `groundly_telemetry.service`: `BearerToken(app, token: str, name: str)` (ASGI middleware, 401 with `{"detail": f"missing or wrong {name} token"}`), `write_port(out_fd: int, port: int) -> None`, `exit_at_eof(stream) -> None`. They are RAG's own, moved. `groundly_rag.lifeline` keeps `parent_requests` and imports `exit_at_eof` from here, so every existing import of it still works, and `tests/rag/test_lifeline.py` stays. RAG's behavior and its 401 message ("missing or wrong RAG token") do not change.
+- Produces in `groundly_telemetry.service`: `BearerToken(app, token: str, name: str)` (plain ASGI middleware that imports no web framework, 401 with `{"detail": f"missing or wrong {name} token"}`), `write_port(out_fd: int, port: int) -> None`, `exit_at_eof(stream) -> None`. They are RAG's own, moved. `groundly_rag.lifeline` keeps `parent_requests` and imports `exit_at_eof` from here, so every existing import of it still works, and `tests/rag/test_lifeline.py` stays. RAG's behavior and its 401 message ("missing or wrong RAG token") do not change.
 - Produces in `groundly_sandbox.policy`:
 
 ```python
@@ -242,7 +242,7 @@ class Refused(ValueError): ...   # the message names the path and the rule
 BASE_ENV = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "SHELL", "TERM")
 
 def support() -> SandboxSupport: ...
-def check(request: LaunchRequest, home: Path) -> None: ...      # raises Refused
+def check(request: LaunchRequest, home: Path, closed: Sequence[Path]) -> None: ...   # raises Refused
 def environment(request: LaunchRequest, folder: Path) -> dict[str, str]: ...
 def seatbelt_profile(request: LaunchRequest, home: Path, folder: Path) -> str: ...
 ```
@@ -257,14 +257,14 @@ def create_app(
     confine: Confine | None = None,
     supported: SandboxSupport | None = None,   # default: policy.support()
     home: Path | None = None,                  # the user's home folder; default Path.home()
-    closed: Sequence[Path] = (),               # added to every launch's deny
+    closed: Sequence[Path] = (),               # checked by `check`, then added to every launch's deny
 ) -> FastAPI: ...
 ```
 
   Routes: `GET /health` → `SandboxHealth`; `POST /sandboxes` (`LaunchRequest`) → `201` `Launched`, or `422` with the refusal, or `503` when unsupported; `POST /sandboxes/{id}/stdin` (`Stdin`) → `204`; `GET /sandboxes/{id}/stdout?after=<int>` → `Output`, answering as soon as there is output after `after` or the process has exited, and after 25 s otherwise; `DELETE /sandboxes/{id}` → `204`. An unknown id is `404`.
-- Produces: `python -m groundly_sandbox`, started as RAG is: it binds `127.0.0.1` port 0, writes the port to stdout, takes its token from `GROUNDLY_SANDBOX_TOKEN` (removed from its environment before anything else runs), passes `closed=[groundly_contracts.runtime.home()]`, exits when its stdin closes, and kills every process tree it started when it exits. It sets up logging and tracing as RAG's entry point does (`setup_tracing("groundly-sandbox", home / "traces.db")`) and writes one span per launch with only the sandbox id, the count of allowances and the exit code: no path, argv or environment.
+- Produces: `python -m groundly_sandbox`, started as RAG is: it binds `127.0.0.1` port 0, writes the port to stdout, takes its token from `GROUNDLY_SANDBOX_TOKEN` (removed from its environment before anything else runs), passes `closed=[groundly_contracts.runtime.home()]`, exits when its stdin closes, and kills every process tree it started when it exits. A confined process's stderr goes to `DEVNULL`: an agent's text is never stored. It sets up logging and tracing as RAG's entry point does (`setup_tracing("groundly-sandbox", home / "traces.db")`) and writes one span per launch with only the sandbox id, the count of allowances and the exit code: no path, argv or environment.
 
-**The policy.** `support()` is supported only on `darwin` with an executable `/usr/bin/sandbox-exec`; any other platform answers `supported=False` with a cause that names the platform. `check` resolves every path with `Path.resolve()` first, then refuses: a relative path; an allowance that is `/`, the user's home folder, or an ancestor of the home folder; an allowance that contains, or lies inside, a `deny` entry; an `argv[0]` that is not absolute. `environment` is `BASE_ENV` copied from the service's own environment where set, then `request.env`, then `TMPDIR=<folder>`; nothing else, and never a name starting with `GROUNDLY_`. The profile is this, with every path resolved and escaped (`\` and `"`), `deny` last so it wins:
+**The policy.** `support()` is supported only on `darwin` with an executable `/usr/bin/sandbox-exec`; any other platform answers `supported=False` with a cause that names the platform. `check` refuses a relative path as it was sent, then resolves every path with `Path.resolve()` and refuses: an allowance that is `/`, the user's home folder, or an ancestor of the home folder; an allowance that contains, or lies inside, a `closed` folder (the Groundly home); an `argv[0]` that is not absolute. A `deny` entry never refuses a launch: it is written last, so it wins over any allowance around it. `environment` is `BASE_ENV` copied from the service's own environment where set, then `request.env` with every `{folder}` in a value replaced by the run folder, then `TMPDIR=<folder>`; nothing else, and never a name starting with `GROUNDLY_`. The profile is this, with every path resolved and escaped (`\` and `"`), `deny` last so it wins:
 
 ```scheme
 (version 1)
@@ -288,9 +288,9 @@ A write path that is a file, not a folder, uses `(literal …)` plus a `(regex �
 
 - [ ] **Step 1: Write the failing tests.**
   - `tests/telemetry/test_service.py`: `test_a_request_without_the_token_is_refused_by_name`; `test_the_port_is_written_once_and_the_descriptor_closed`.
-  - `tests/sandbox/test_policy.py`: `test_an_allowance_that_opens_the_home_is_refused` (parametrized: `/`, the home, its parent, a relative path, a path inside a denied folder, a path that contains a denied folder); `test_a_symlink_to_a_denied_folder_is_refused` and `test_a_linked_allowance_is_written_as_its_real_path` (Review Focus 2); `test_a_folder_name_cannot_add_a_rule` with a folder named `a"b) (allow default` and one with a backslash: the profile holds one escaped string and no extra rule (Review Focus 3); `test_denials_come_after_every_allowance`; `test_the_environment_is_built_from_the_allowlist`: `GROUNDLY_RAG_TOKEN`, `GROUNDLY_SANDBOX_TOKEN` and `ANTHROPIC_API_KEY` set in the service's environment are absent, `TMPDIR` is the run folder, and a `GROUNDLY_X` in `request.env` is refused; `test_another_platform_is_unsupported_with_a_cause`.
-  - `tests/sandbox/test_app.py`, with `confine=lambda request, folder: request.argv` and `supported=SandboxSupport(supported=True, cause=None)`: `test_a_launch_runs_in_its_own_folder_and_relays_stdio` (a Python one-liner that echoes stdin lines; `Output.next` advances and `exit_code` arrives after the last data); `test_stdout_waits_for_output`; `test_deleting_a_sandbox_kills_its_process_tree_and_removes_its_folder` (the command starts a grandchild that sleeps; neither pid is alive afterwards); `test_an_unsupported_platform_starts_nothing` (`503`, with the cause); `test_a_refused_launch_starts_nothing` (`422`); `test_every_route_needs_the_token`; `test_the_service_ends_its_children_when_it_exits`; `test_a_launch_span_carries_no_path_argv_or_environment`.
-  - `tests/sandbox/test_seatbelt.py`, marked `slow` and macOS only, each starting `/bin/sh -c` or `sys.executable -c` through the real `create_app` with a temporary home: `test_the_home_and_the_groundly_home_are_closed`; `test_a_linked_folder_outside_the_home_is_closed` (a folder under `/private/tmp` named in `deny`); `test_another_runs_folder_is_closed`; `test_writing_outside_the_run_folder_is_refused`; `test_loopback_and_listening_are_refused` (a listener the test opened on `127.0.0.1` and on `::1` cannot be reached, and binding fails); `test_only_its_own_socket_can_be_connected` (the test listens on two unix sockets, the run's and another); `test_a_read_allowance_is_readable_and_not_writable`.
+  - `tests/sandbox/test_policy.py`: `test_an_allowance_that_opens_the_home_is_refused` (parametrized: `/`, the home, its parent, a relative path, a path inside the Groundly home, a path that contains the Groundly home); `test_a_symlink_into_the_groundly_home_is_refused`; `test_a_denied_folder_inside_an_allowance_is_denied_and_not_refused`; `test_closed_folders_are_written_with_the_last_denials`; `test_a_folder_placeholder_in_the_environment_is_filled`; `test_a_linked_allowance_is_written_as_its_real_path` (Review Focus 2); `test_a_folder_name_cannot_add_a_rule` with a folder named `a"b) (allow default` and one with a backslash: the profile holds one escaped string and no extra rule (Review Focus 3); `test_denials_come_after_every_allowance`; `test_the_environment_is_built_from_the_allowlist`: `GROUNDLY_RAG_TOKEN`, `GROUNDLY_SANDBOX_TOKEN` and `ANTHROPIC_API_KEY` set in the service's environment are absent, `TMPDIR` is the run folder, and a `GROUNDLY_X` in `request.env` is refused; `test_another_platform_is_unsupported_with_a_cause`.
+  - `tests/sandbox/test_app.py`, with `confine=lambda request, folder: request.argv` and `supported=SandboxSupport(supported=True, cause=None)`: `test_a_launch_runs_in_its_own_folder_and_relays_stdio` (a Python one-liner that echoes stdin lines; `Output.next` advances and `exit_code` arrives after the last data); `test_stdout_waits_for_output`; `test_deleting_a_sandbox_kills_its_process_tree_and_removes_its_folder` (the command starts a grandchild that sleeps; neither pid is alive afterwards); `test_an_unsupported_platform_starts_nothing` (`503`, with the cause); `test_a_refused_launch_starts_nothing` (`422`); `test_every_route_needs_the_token`; `test_the_service_ends_its_children_when_it_exits`; `test_a_launch_span_carries_no_path_argv_or_environment`; `test_a_childs_stderr_reaches_no_log`.
+  - `tests/sandbox/test_seatbelt.py`, marked `slow` and macOS only, each starting `/bin/sh -c` or `sys.executable -c` through the real `create_app`. The temp-folder rule already closes everything pytest creates, so each test is built to fail when its own rule is removed: `test_the_real_home_is_closed` (default `home`: the confined process's `os.listdir(Path.home())` raises `PermissionError` and it can create no file there; the test itself reads and writes nothing in the home); `test_a_denied_folder_inside_an_allowance_is_closed` (a read allowance on `<tmp>/open` and a `deny` of `<tmp>/open/course`: `open/a.txt` is read, `open/course/b.txt` is refused — the linked-folder rule); `test_another_runs_folder_is_closed`; `test_writing_outside_the_run_folder_is_refused`; `test_loopback_and_listening_are_refused` (a listener the test opened on `127.0.0.1` and on `::1` cannot be reached, and binding fails); `test_only_its_own_socket_can_be_connected` (the test listens on two unix sockets, the run's and another); `test_a_read_allowance_is_readable_and_not_writable`.
 - [ ] **Step 2: Run** `uv run --locked pytest tests/sandbox tests/telemetry -q`. Expected: import errors.
 - [ ] **Step 3: Implement** `service.py`, move RAG onto it, then the sandbox package. Stdout is read by a task into a buffer the long poll waits on. Killing reuses the approach of `_terminate_tree` in `apps/server/src/groundly_server/infra/supervisor.py` (the process is started with `start_new_session=True`).
 - [ ] **Step 4: Register the package.** Add `services/sandbox` to the workspace members, sources and root dependencies, `groundly_sandbox` to import-linter's `root_packages` and to the top layer of "The client and contracts are independent of their consumers", and `- { name: sandbox, src: services/sandbox, tests: tests/sandbox }` to the `py` matrix in `.github/workflows/ci.yml`. Run `uv lock`.
@@ -351,7 +351,7 @@ A write path that is a file, not a folder, uses `(literal …)` plus a `(regex �
 @dataclass(frozen=True)
 class Launch:
     argv: tuple[str, ...]
-    env: dict[str, str]          # may use "{folder}", filled with the run's folder
+    env: dict[str, str]          # a value may hold "{folder}"; the sandbox fills in the run's folder
     read: tuple[str, ...]
     write: tuple[str, ...]
 
@@ -377,8 +377,9 @@ def create_app(
     *,
     token: str,
     profiles: Sequence[Profile] | None = None,                               # default: (claude_profile(),)
-    sandbox: Callable[[Address], httpx.AsyncClient] | None = None,           # default: a loopback client with the address's token, trust_env=False
+    sandbox: Callable[[Address], httpx.AsyncClient] | None = None,           # default: a loopback client with the address's token, trust_env=False, timeout=httpx.Timeout(5, read=40)
     relay_argv: Sequence[str] | None = None,                                 # default: (sys.executable, "-m", "groundly_mcp")
+    stop_grace: float = 5.0,                                                 # seconds between session/cancel and the kill
 ) -> FastAPI: ...
 ```
 
@@ -387,7 +388,7 @@ def create_app(
 **The Claude profile.**
 - Binaries: `claude` and `claude-agent-acp` found with `shutil.which` on the given `PATH`, then resolved. `claude` must be a regular executable file. The adapter's resolved path must lie in an npm package whose `package.json` name is `@agentclientprotocol/claude-agent-acp` (port `_verify_npm_package` of v1). A missing `claude` gives the cause "Claude Code isn't installed"; a missing adapter gives "Claude Code is installed — it needs the claude-agent-acp adapter" with `install_command="npm install -g @agentclientprotocol/claude-agent-acp"`.
 - `argv` is the adapter's resolved path. `env` is `{"CLAUDE_CODE_TMPDIR": "{folder}"}`.
-- `read`: the adapter's package root; the folder of the `node` that runs it (`shutil.which("node")` on the same `PATH`, resolved, two levels up); the resolved folder of the `claude` binary; the relay's Python (`sys.prefix`, `sys.base_prefix`, and for each of `groundly_mcp`, `groundly_client`, `groundly_contracts` the folder its `__file__` is in when that lies outside `sys.prefix`).
+- `read`: the adapter's package root; the folder of the `node` that runs it (`shutil.which("node")` on the same `PATH`, resolved, two levels up); the resolved folder of the `claude` binary; the relay's Python (`sys.prefix`, `sys.base_prefix`, and for each of `groundly_mcp`, `groundly_client`, `groundly_contracts` the folder of `importlib.util.find_spec(name).origin` when that lies outside `sys.prefix`; never an import, because the bridge may not import `groundly_mcp`). The bridge's `pyproject.toml` depends on `groundly-mcp`, so the relay is installed beside it.
 - `write` (read too): Claude's config folder, which is `$CLAUDE_CONFIG_DIR` or `~/.claude`, both the path and its resolved target; `~/.claude.json`; `~/Library/Keychains`.
 - `session_meta`: `{"claudeCode": {"options": {"settingSources": [], "tools": [], "strictMcpConfig": True, "persistSession": False}}}`.
 - `enforces_isolation=True`. `provider` and `POST /runs` reject a profile where it is false, with the cause "this agent's profile does not enforce isolation".
@@ -395,22 +396,22 @@ def create_app(
 **A run**, in `session.py`:
 1. Resolve the profile. Ask the sandbox to launch: `argv`, `env`, `read`, `write` from the `Launch`, and `deny` from the request.
 2. Serve the forwarder on `Launched.socket` (below). Then connect `v2.connect_to_agent` to streams backed by the sandbox's `stdin` and `stdout` routes.
-3. `initialize` with `protocol_version=2`. Another answer ends the run `failed` with the cause "the agent speaks ACP v<n> — update claude-agent-acp".
+3. `initialize` with `protocol_version=2`. Another answer ends the run `failed` with the cause "the agent speaks ACP v<n> — update claude-agent-acp". The bridge remembers that cause for the adapter's resolved path: until the bridge restarts, `GET /providers` lists the agent unavailable with it and `POST /runs` answers `503`.
 4. `new_session` with `cwd=Launched.folder`, one `StdioMcpServer` named `groundly` (`relay_argv`, env `GROUNDLY_MCP_SOCKET=Launched.socket`), `system_prompt=SystemPrompt(mode="append", content=[text of skill_text(request.skill)])`, `field_meta=profile.session_meta`.
 5. `set_config_option(config_id="mode", value="default", type="id")`. If the returned `mode` option's current value is not `default`, the run ends `failed` with the cause "the agent did not accept the permission mode", and no prompt is sent.
 6. Emit `started`, send the prompt, and follow updates until a `state_update` of `idle`.
-7. A tool is allowed when its name is `mcp__groundly__<tool>` with `<tool>` in `request.tools`. A permission request for an allowed tool gets `allow_once`. A permission request or a `tool_call_update` for anything else gets `cancelled`, a `violation` event with `foreign_tool`, and the run ends `violated`. A permission request with no tool-call subject counts as foreign.
+7. A tool call's name is the `name` of its `ToolCallUpdate`; a permission request's tool is the tool call of its `ToolCallPermissionSubject`. A tool is allowed when its name is `mcp__groundly__<tool>` with `<tool>` in `request.tools`. A permission request for an allowed tool gets `allow_once`. A permission request or a `tool_call_update` for anything else gets `cancelled`, a `violation` event with `foreign_tool`, and the run ends `violated`. A permission request with no tool-call subject counts as foreign.
 8. Each allowed tool call emits `tool` events: `started` on its first update, `finished` or `failed` on its final status.
 9. `stop_reason` `end_turn` ends `completed`; any other ends `failed` with the stop reason as cause. The summary is the text of the last agent message, cut to 2,000 characters.
-10. `POST /runs/{id}/stop` sends `session/cancel`, waits up to 5 s for the turn to end, then deletes the sandbox. The run ends `stopped`. Whichever of result, stop and violation comes first decides the outcome, and exactly one `ended` event is emitted.
+10. `POST /runs/{id}/stop` sends `session/cancel`, waits up to `stop_grace` for the turn to end, then deletes the sandbox. The run ends `stopped`. Whichever of result, stop and violation comes first decides the outcome, and exactly one `ended` event is emitted.
 11. Always, at the end: close the forwarder, delete the sandbox. An agent that exits, prints a line that is not JSON, or prints a line longer than 1 MiB ends the run `failed` with a cause, and other runs are untouched.
 
 **The forwarder**, in `forward.py`: an HTTP server on the unix socket (uvicorn with `uds=`) that sends every request on to `request.core.url` with `Authorization: Bearer <token>` added, and streams the answer back. Use FastMCP's `create_proxy` over a `StreamableHttpTransport` with that header and `trust_env=False`, served with `http_app(path="/mcp")`, or a plain HTTP forwarder if that is simpler; either way nothing but `/mcp` is reachable. The token appears in no log line.
 
-- [ ] **Step 1: Write the failing tests.** `tests/bridge` builds the sandbox app in-process with the unconfined `confine` of Task 2's tests and passes `sandbox=lambda address: httpx.AsyncClient(transport=httpx.ASGITransport(sandbox_app), ...)`. Its fake profile is `Profile("fake", "Fake", True, {}, lambda path: Launch((sys.executable, "tests/fake_agent.py"), {...script variables...}, (), ()))`. "Core" is a FastMCP server with tools `search` and `submit_tree` on a real loopback port that records each request's `Authorization` header.
+- [ ] **Step 1: Write the failing tests.** `tests/bridge` builds the sandbox app in-process with the unconfined `confine` of Task 2's tests and passes `sandbox=lambda address: httpx.AsyncClient(transport=httpx.ASGITransport(sandbox_app), ...)`. Its fake profile is `Profile("fake", "Fake", True, {}, lambda path: Launch((sys.executable, str(<absolute path of tests/fake_agent.py>)), {...script variables...}, (), ()))`: a launch runs in its own folder, so a relative path would not be found. "Core" is a FastMCP server with tools `search` and `submit_tree` on a real loopback port that records each request's `Authorization` header.
   - `test_profiles.py`: `test_a_profile_lacking_isolation_enforcement_is_rejected`; `test_path_based_qualification_survives_cli_and_adapter_updates_while_rejecting_spoofs` (a temporary `PATH` with a fake npm tree: a second version of the adapter and of `claude` installed elsewhere is accepted, a script named `claude-agent-acp` outside the package is rejected); `test_a_missing_adapter_names_its_install_command`; `test_the_allowances_are_real_paths_and_never_the_home`.
-  - `test_session.py`: `test_a_run_calls_an_allowed_tool_through_the_socket_with_the_token` (the header reached "Core", the agent never saw the token: it is in neither its environment nor its `FAKE_AGENT_SEEN` file); `test_the_skill_is_the_system_prompt_and_the_folder_is_the_cwd`; `test_another_protocol_version_fails_with_the_cause`; `test_no_prompt_is_sent_when_the_mode_does_not_take`; `test_a_foreign_permission_request_ends_the_run_at_once` and `test_a_foreign_tool_call_ends_the_run_at_once` (each: one `violation`, outcome `violated`, the later steps never run); `test_a_stop_after_the_result_ends_the_run_once` (stop sent while the last update is delivered: exactly one `ended`); `test_a_stop_kills_an_agent_that_ignores_cancel` (within the 5 s, injected as 0.2 s); `test_a_refusal_or_token_limit_is_a_failure_with_its_cause`; `test_an_agent_that_prints_rubbish_or_dies_fails_only_its_run` (Review Focus 4: `print`, a 2 MiB line, `exit` during the handshake, while a second run completes); `test_the_socket_reaches_only_mcp`.
-  - `test_app.py`: `test_a_runs_span_carries_no_prompt_text_token_or_path`; `test_providers_lists_each_agent_with_its_cause`; `test_events_wait_and_resume_from_a_sequence`; `test_a_second_start_of_one_run_is_refused`; `test_every_route_needs_the_token`; `test_health_names_the_working_runs`.
+  - `test_session.py`: `test_a_run_calls_an_allowed_tool_through_the_socket_with_the_token` (the header reached "Core", the agent never saw the token: it is in neither its environment nor its `FAKE_AGENT_SEEN` file); `test_the_skill_is_the_system_prompt_and_the_folder_is_the_cwd`; `test_another_protocol_version_fails_with_the_cause`; `test_no_prompt_is_sent_when_the_mode_does_not_take`; `test_a_foreign_permission_request_ends_the_run_at_once` and `test_a_foreign_tool_call_ends_the_run_at_once` (each: one `violation`, outcome `violated`, the later steps never run); `test_a_stop_after_the_result_ends_the_run_once` (stop sent while the last update is delivered: exactly one `ended`); `test_a_stop_kills_an_agent_that_ignores_cancel` (`stop_grace=0.2`); `test_a_refusal_or_token_limit_is_a_failure_with_its_cause`; `test_an_agent_that_prints_rubbish_or_dies_fails_only_its_run` (Review Focus 4: `print`, a 2 MiB line, `exit` during the handshake, while a second run completes); `test_the_socket_reaches_only_mcp`.
+  - `test_app.py`: `test_an_agent_that_answered_another_version_is_listed_unavailable`; `test_a_runs_span_carries_no_prompt_text_token_or_path`; `test_providers_lists_each_agent_with_its_cause`; `test_events_wait_and_resume_from_a_sequence`; `test_a_second_start_of_one_run_is_refused`; `test_every_route_needs_the_token`; `test_health_names_the_working_runs`.
 - [ ] **Step 2: Run** `uv run --locked pytest tests/bridge -q`. Expected: import errors.
 - [ ] **Step 3: Implement** the profiles, then the session, the forwarder and the app. Register the package as Step 4 of Task 2 did, and add an import-linter contract "Core imports no ACP SDK": type `forbidden`, source `groundly_server`, forbidden `acp`.
 - [ ] **Step 4: Run** `uv run --locked pytest tests/bridge tests/relay tests/sandbox tests/architecture -m "not slow" -q`. Expected: pass.
@@ -419,7 +420,7 @@ def create_app(
 ### Task 5: Runs in the job lane
 
 **Files:**
-- Modify: `apps/server/src/groundly_server/modules/jobs/{domain,ports,application,adapters,__init__}.py`, `tests/server/fakes.py`
+- Modify: `apps/server/src/groundly_server/modules/jobs/{domain,ports,application,adapters,__init__}.py`, `apps/server/src/groundly_server/hosts/api.py`, `tests/server/fakes.py`
 - Test: `tests/server/test_run_lane.py` (new), `tests/server/test_jobs_store.py`, `tests/server/test_jobs_domain.py`
 
 **Interfaces:**
@@ -447,34 +448,39 @@ class RunOutcome:
 ```python
 class RunExecutor(Protocol):
     async def run(self, job: Job, cancel: asyncio.Event) -> RunOutcome: ...
+    def so_far(self, job_id: int) -> tuple[dict[str, int], str] | None: ...   # a working run's gate writes and isolation
 
 class JobEvents(Protocol):
     async def changed(self, job: Job) -> None: ...   # called after every saved change and every recorded file
 ```
 
 - Produces on `JobRunner`: the constructor gains `runs: RunExecutor | None = None`, `events: JobEvents | None = None`, `run_limit: float = RUN_LIMIT_SECONDS`; `async def enqueue_run(self, subject: str, flow: str, topic_id: int | None, agent: str) -> Job`; `def working(self) -> int` (jobs running in both lanes); `queued()` counts both lanes; `active(subject)` also reports the subject's run, working before waiting.
+- Produces in `hosts/api.py`: `_job_info` and the job detail route no longer pass a job's fields straight through. For a run they build `run` (`RunInfo`, and `RunDetail` with no steps and no summary until Task 8) from the five new fields; for an index job `run` is `None`.
 - `jobs.db` schema 4: columns `flow`, `topic_id`, `agent`, `gate_writes` (JSON), `isolation` on `jobs`, added in place as schemas 2 and 3 were.
 
 **The lane.** All of it under the runner's one lock.
-- `enqueue_run` raises `DuplicateRun` when a waiting or working run has the same flow, subject and topic, then `RunQueueFull` when 10 wait.
+- `enqueue_run` raises `CoreStopping` once shutdown has begun, as `_enqueue` does, then `DuplicateRun` when a waiting or working run has the same flow, subject and topic, then `RunQueueFull` when 10 wait.
 - A subject is busy when it has a working or queued index job, or a working run. After every enqueue, start, finish and cancel, the lane starts the oldest waiting runs whose subject is not busy while fewer than 5 work.
-- Before the index worker starts a job whose subject has a working run, it waits for that run to finish, outside the lock.
-- A run that works longer than `run_limit` has its `cancel` event set and is recorded `failed` with the error "stopped after 20 minutes" (the number from the limit), whatever outcome the executor then returns.
+- Before the index worker starts a job whose subject has a working run, it waits for that run to finish before it takes the subject's admission or the lock: the run's own gate commits need that admission.
+- A run that works longer than `run_limit` has its `cancel` event set and is recorded `failed` with the error "stopped after 20 minutes" (the number from the limit). The gate writes and the isolation come from the outcome the executor then returns; only the state and the error are replaced.
 - `cancel`: a waiting run is `cancelled` at once and leaves the queue. A working run becomes `cancelling`, its event is set, and it is recorded from the executor's outcome: `cancelled`, or what it had already become.
-- `retry` on a run raises `RunNotRetryable`.
+- `RetryJobHandler` checks the job's kind right after it loads the job, before the subject and the state: a run raises `RunNotRetryable`.
 - An executor that raises records the run `failed`, as an index job is.
-- `shutdown` records every unfinished run `interrupted`, as it does for index jobs, and cancels the run tasks.
-- A run has its own root span `job` with `job_id`, `subject`, `kind="run"`, `flow`, linked to the request that queued it, with `groundly.outcome`, the four gate-write counts and `groundly.isolation` set at the end.
+- `shutdown` records every unfinished run `interrupted`, as it does for index jobs. For a working run it reads `so_far` before it cancels the task, and stores those gate writes and that isolation with the state.
+- A run has its own root span `job` with `job_id`, `subject`, `kind="run"`, `flow`, `agent`, linked to the request that queued it, with `groundly.outcome`, the four gate-write counts and `groundly.isolation` set at the end.
 
 - [ ] **Step 1: Write the failing tests** in `tests/server/test_run_lane.py`, with an in-memory store and a fake `RunExecutor` whose runs the test finishes by hand:
   - `test_a_sixth_run_waits_while_five_work`; `test_an_eleventh_waiting_run_is_refused`.
   - `test_the_same_chore_twice_is_refused_with_the_first_jobs_id`, for a waiting and for a working run; a different topic or flow is accepted.
   - `test_two_clicks_at_once_queue_one_run` (Review Focus 1): two `enqueue_run` calls gathered together give one job and one `DuplicateRun`.
+  - `test_an_index_job_waiting_for_a_run_leaves_the_subjects_admission_free`.
   - `test_two_runs_of_one_subject_never_work_together`; `test_a_run_waits_for_its_subjects_index_job`, queued and running; `test_an_index_job_waits_for_its_subjects_run`; `test_a_waiting_run_behind_a_blocked_one_starts_first`.
   - `test_cancelling_a_waiting_run_removes_it`; `test_cancelling_a_working_run_sets_its_event_and_records_cancelled`; `test_a_cancel_after_the_outcome_keeps_the_outcome`.
-  - `test_a_run_over_its_limit_fails_with_that_cause`, with `run_limit=0.05`.
-  - `test_retrying_a_run_is_refused_with_its_sentence`.
-  - `test_shutdown_records_unfinished_runs_interrupted`; `test_unfinished_runs_of_a_previous_core_are_interrupted_and_not_resumed`.
+  - `test_a_run_over_its_limit_fails_with_that_cause_and_keeps_its_counts`, with `run_limit=0.05`.
+  - `test_a_run_requested_while_stopping_is_refused`.
+  - `test_retrying_a_run_is_refused_with_its_sentence`, for a failed run, a succeeded run and a run whose subject was removed.
+  - In `tests/integration/test_jobs_http.py`: `test_a_run_job_is_served_with_its_run_object_and_an_index_job_without` (a run row saved straight through the app's `JobStore`).
+  - `test_shutdown_records_working_runs_interrupted_with_their_counts`; `test_unfinished_runs_of_a_previous_core_are_interrupted_and_not_resumed`.
   - `test_a_run_records_its_gate_writes_and_isolation`; `test_a_failing_executor_fails_only_its_run`.
   - `test_every_change_is_announced`, for both lanes, a recorded file included.
   - In `test_jobs_store.py`: `test_a_schema_3_database_is_upgraded_in_place_and_keeps_its_jobs`; `test_a_run_round_trips_with_its_fields`.
@@ -509,6 +515,7 @@ class RunScope:
 def prompt(flow: Flow, subject: str, topic_id: int | None, big: bool) -> str: ...
 
 class NotEligible(RuntimeError): ...          # the message is the cause
+class InvalidRunRequest(ValueError): ...     # "write needs a topic", "only write takes a topic"
 class NoAgent(RuntimeError):
     install_command: str | None
 class UnknownRunTopic(LookupError): ...
@@ -570,6 +577,8 @@ class RunTokens:                              # one per Core, app scope
     def violate(self, token: str, code: str) -> None: ...   # revokes, and wakes the run's handler
     def violated(self, token: str) -> asyncio.Event: ...
     def writes(self, token: str) -> dict[str, int]: ...     # still readable after revoke, until forgotten
+    async def settled(self, token: str) -> None: ...        # returns once no message is in flight under the token
+    def so_far(self, job_id: int) -> tuple[dict[str, int], str] | None: ...   # writes and isolation of a live run
     def forget(self, token: str) -> None: ...
 
 class RunScopeBehavior: ...                   # a Mediary behavior
@@ -590,15 +599,16 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
   `runs/__init__.py` exports `RequestRun`, `ListAgents`, `GetRunScope`, `GetRunLog`, `run_token`, `TOOLS`, the errors and `RunScope`. `StartRun` is not exported: only the composition root imports it, from `runs.application`.
 
 **Rules.**
-- `RunScopeBehavior`: with no `run_token`, it calls `next()` and does nothing else. With one, it resolves the scope (an unknown or revoked token raises `RunTokenRefused`), then allows a message only when its type is one that a tool of the flow dispatches in `hosts/mcp.py` and its subject is the scope's. `GetPage` carries a citation: its subject is the one in the `groundly://` URI. `GetRunScope` is always allowed. Anything else calls `violate(token, "outside_scope")` and raises `OutsideRunScope`. After a successful `SubmitTree`, `SubmitQuestions` or `ReviewAnswers` it adds to the token's writes: `maps` 1 when the tree was accepted, `questions` and `rejected` from the two lists of the result, `reviews` from the recorded ids.
-- `RequestRun`, under the subject's admission: `SubjectNotFound` for an unknown subject; `UnknownRunTopic` when `write` names an unknown topic; `ValueError` when `write` has no topic or another flow has one; `NotEligible` with "index the course first" or "this subject already has a map" for `map`, and "no answers await review" for `grade`; `NoAgent` when the sandbox is unsupported (its cause) or the `claude` provider is unavailable (its cause and install command); then `enqueue_run`.
-- `StartRun`: the same eligibility checks again, raising `NotEligible`. Then issue a token and run the agent. It forwards each `tool` event to `RunFeed.step` and the `ended` summary to `RunFeed.summary`. It stops the agent when `cancel` is set or the token's `violated` event is set. It returns `succeeded` for `completed`; `cancelled` for `stopped` after a cancel; `failed` otherwise, with the cause; a violation from either side is `failed` with the error "the agent left its sandbox rules" and `isolation` set to the code. `gate_writes` is always the token's count. In a `finally`: stop the agent if it has not ended, revoke and forget the token.
-- `RunLog` keeps at most 50 steps and one summary per run, for unfinished runs and the last 10 that ended.
+- `RunScopeBehavior` is registered for commands and queries only, never notifications. With no `run_token`, it calls `next()` and does nothing else. It counts each message in flight under a token, for `settled`. After its check it calls `next()` with `run_token` reset to `None`, so only the message a tool sent is checked: what a handler sends or schedules inside it (a nested message, a service's idle timer and its `StopIdleWorker`) carries no token. With one, it resolves the scope (an unknown or revoked token raises `RunTokenRefused`), then allows a message only when its type is one that a tool of the flow dispatches in `hosts/mcp.py` and its subject is the scope's. `GetPage` carries a citation: its subject is the one in the `groundly://` URI. `GetRunScope` is always allowed. Anything else calls `violate(token, "outside_scope")` and raises `OutsideRunScope`. After a successful `SubmitTree`, `SubmitQuestions` or `ReviewAnswers` it adds to the token's writes: `maps` 1 when the tree was accepted, `questions` and `rejected` from the two lists of the result, `reviews` from the recorded ids.
+- `RequestRun`, under the subject's admission: `SubjectNotFound` for an unknown subject; `InvalidRunRequest` when `write` has no topic or another flow has one; `UnknownRunTopic` when `write` names an unknown topic; `NotEligible` with "index the course first" or "this subject already has a map" for `map`, and "no answers await review" for `grade`; `NoAgent` when the sandbox is unsupported (its cause) or the `claude` provider is unavailable (its cause and install command); then `enqueue_run`.
+- `StartRun`: the same eligibility checks again. A run that no longer passes returns `RunOutcome("failed", <the cause>, zero counts, "held")` and starts nothing; it never raises for that. Then issue a token and run the agent. It forwards each `tool` event to `RunFeed.step` and the `ended` summary to `RunFeed.summary`. It stops the agent when `cancel` is set or the token's `violated` event is set. It returns `succeeded` for `completed`; `cancelled` for `stopped` after a cancel; `failed` otherwise, with the cause; a violation from either side is `failed` with the error "the agent left its sandbox rules" and `isolation` set to the code. `gate_writes` is always the token's count, read after the token is revoked and `settled` has returned (waited for at most 5 s), so a gate call that was committing when the run stopped is counted. In a `finally`: stop the agent if it has not ended, revoke and forget the token.
+- `ListAgents` asks the sandbox for its support and the bridge for its providers, which starts both services. When the sandbox is unsupported, every provider is returned unavailable with the sandbox's cause.
+- `RunLog` keeps the last 50 steps and one summary per run, for unfinished runs and the last 10 that ended.
 
 - [ ] **Step 1: Write the failing tests.**
   - `test_runs_domain.py`: `test_each_flow_has_exactly_its_tools`; `test_no_flow_may_remove_questions_or_list_subjects`; `test_the_prompts_are_v1s_text` (each of the four compared with the literal from v1); `test_a_big_topic_gets_the_subtopic_prompt`.
-  - `test_run_tokens.py`: `test_a_token_resolves_until_it_is_revoked`; `test_an_unknown_token_is_refused`; `test_a_message_of_the_flow_for_the_subject_passes`, parametrized over every tool of every flow; `test_another_subject_is_a_violation` and `test_a_tool_outside_the_flow_is_a_violation` (the token is revoked, `violated` is set, `OutsideRunScope` is raised, the handler was not called); `test_get_page_is_scoped_by_its_citation`; `test_without_a_token_nothing_is_checked`; `test_gate_writes_are_counted_from_results` (an accepted tree, a rejected tree, a questions result with 3 accepted and 2 rejected, 4 reviews); `test_a_failed_gate_call_counts_nothing`; `test_the_token_is_in_no_error_message`.
-  - `test_run_handlers.py`, with fakes for every port: `test_each_refusal_has_its_cause`, parametrized over the `RequestRun` rules; `test_a_request_queues_a_run_for_claude`; `test_a_run_that_no_longer_qualifies_starts_no_agent` (a map appeared; the topic was removed; nothing awaits review); `test_the_agent_gets_the_flows_skill_prompt_tools_and_closed_paths`; `test_a_completed_run_succeeds_with_its_counts`; `test_a_cancel_stops_the_agent_and_the_run_is_cancelled`; `test_a_bridge_violation_fails_the_run_as_foreign_tool`; `test_a_core_violation_stops_the_agent_and_fails_the_run_as_outside_scope`; `test_a_stop_racing_a_violation_keeps_the_gate_writes` (two questions counted, then a violation and a cancel together: `failed`, `outside_scope`, `questions == 2`); `test_the_token_is_revoked_however_the_run_ends`, parametrized over completed, failed, cancelled, a raising bridge and task cancellation; `test_steps_stop_at_50_and_only_the_last_10_runs_are_kept`.
+  - `test_run_tokens.py`: `test_a_token_resolves_until_it_is_revoked`; `test_an_unknown_token_is_refused`; `test_a_message_of_the_flow_for_the_subject_passes`, parametrized over every tool of every flow; `test_another_subject_is_a_violation` and `test_a_tool_outside_the_flow_is_a_violation` (the token is revoked, `violated` is set, `OutsideRunScope` is raised, the handler was not called); `test_get_page_is_scoped_by_its_citation`; `test_without_a_token_nothing_is_checked`; `test_what_a_checked_message_sends_or_schedules_carries_no_token` (a handler that sends a message of another flow and schedules a `call_later` callback that sends one: neither is refused); `test_gate_writes_are_counted_from_results` (an accepted tree, a rejected tree, a questions result with 3 accepted and 2 rejected, 4 reviews); `test_a_failed_gate_call_counts_nothing`; `test_the_token_is_in_no_error_message`.
+  - `test_run_handlers.py`, with fakes for every port: `test_each_refusal_has_its_cause`, parametrized over the `RequestRun` rules; `test_a_request_queues_a_run_for_claude`; `test_a_run_that_no_longer_qualifies_fails_with_the_cause_and_starts_no_agent` (a map appeared; the topic was removed; nothing awaits review: a `failed` outcome whose error is the cause, nothing raised); `test_the_agent_gets_the_flows_skill_prompt_tools_and_closed_paths`; `test_a_completed_run_succeeds_with_its_counts`; `test_a_cancel_stops_the_agent_and_the_run_is_cancelled`; `test_a_bridge_violation_fails_the_run_as_foreign_tool`; `test_a_core_violation_stops_the_agent_and_fails_the_run_as_outside_scope`; `test_a_stop_racing_a_violation_keeps_the_gate_writes` (two questions counted, then a violation and a cancel together: `failed`, `outside_scope`, `questions == 2`); `test_a_gate_call_in_flight_at_the_stop_is_counted`; `test_so_far_gives_a_live_runs_counts`; `test_the_token_is_revoked_however_the_run_ends`, parametrized over completed, failed, cancelled, a raising bridge and task cancellation; `test_agents_are_unavailable_with_the_sandboxes_cause_when_it_is_unsupported`; `test_only_the_last_50_steps_and_the_last_10_runs_are_kept`.
 - [ ] **Step 2: Run** `uv run --locked pytest tests/server/test_runs_domain.py tests/server/test_run_tokens.py tests/server/test_run_handlers.py -q`. Expected: import errors.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `uv run --locked pytest tests/server tests/architecture -q`. Expected: pass.
@@ -607,17 +617,17 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
 ### Task 7: The token at `/mcp`, and first maps
 
 **Files:**
-- Modify: `apps/server/src/groundly_server/hosts/mcp.py`, `apps/server/src/groundly_server/modules/grounding/application/topics.py`, `apps/server/src/groundly_server/modules/grounding/domain/topics.py` (the gate's reasons), `packages/contracts/src/groundly_contracts/api.py` (`RejectionReason` gains `"map_already_exists"`), `apps/server/src/groundly_server/container.py` (register `RunTokens`, `RunScopeBehavior`, `GetRunScope` only)
+- Modify: `apps/server/src/groundly_server/hosts/mcp.py`, `apps/server/src/groundly_server/modules/grounding/adapters/topics.py`, `apps/server/src/groundly_server/modules/grounding/ports.py` (or the file that declares `MapStore`), `apps/server/src/groundly_server/modules/grounding/application/topics.py`, `apps/server/src/groundly_server/modules/grounding/domain/topics.py` (the gate's reasons), `packages/contracts/src/groundly_contracts/api.py` (`RejectionReason` gains `"map_already_exists"`), `apps/server/src/groundly_server/container.py` (register `RunTokens`, `RunScopeBehavior`, `GetRunScope` only)
 - Test: `tests/server/test_submit_tree.py`, `tests/integration/test_run_scope.py` (new)
 
 **Interfaces:**
 - Consumes: `run_token`, `RunTokens`, `RunScopeBehavior`, `GetRunScope`, `TOOLS` (Task 6).
-- Produces: `SubmitTree` gains `first_map: bool = False`. With it true and a stored map, the handler returns a rejected `TreeResult` with one rejection, reason `map_already_exists`, empty `path`, and stores nothing. The check uses the map read at the start of the handler; `replace` already refuses when the map moved since. The `submit_tree` tool's parameters do not change.
+- Produces: `SubmitTree` gains `first_map: bool = False`. With it true and a stored map, the handler returns a rejected `TreeResult` with one rejection, reason `map_already_exists`, empty `path`, and stores nothing. The handler answers that from its first read, before any retrieval. `MapStore.replace` gains `first_map: bool = False`, and `_replace` checks it against the stored map inside its own transaction, so a first map that loses a race gets the same `map_already_exists` rejection and never `MapChanged`. The `submit_tree` tool's parameters do not change.
 - Produces in `hosts/mcp.py`: for a request with `Authorization: Bearer <token>` (read through `fastmcp.server.dependencies.get_http_request`), `run_token` is set for the dispatch, `tools/list` returns only the tools `GetRunScope` allows (a FastMCP middleware `on_list_tools`), and the `submit_tree` tool sends `SubmitTree(..., first_map=True)` when `GetRunScope` gives a `map` scope. `RunTokenRefused` and `OutsideRunScope` become tool errors with their own messages. A request with no such header behaves exactly as before.
 
 - [ ] **Step 1: Write the failing tests.**
-  - `test_submit_tree.py`: `test_a_first_map_is_refused_when_a_map_exists`; `test_a_first_map_is_stored_on_an_unmapped_subject`; `test_without_the_flag_a_second_tree_replaces_the_map`.
-  - `tests/integration/test_run_scope.py`, with Core served on a real loopback port (build it as `tests/browser/conftest.py::site` does) and tokens issued straight from the app's `RunTokens`: `test_with_a_token_mcp_lists_exactly_the_flows_tools`, for each flow; `test_without_a_token_all_eleven_tools_are_listed`; `test_a_call_for_another_subject_is_refused_and_revokes_the_token`; `test_a_tool_outside_the_flow_is_refused_and_revokes_the_token`; `test_a_revoked_or_unknown_token_is_refused`; `test_a_map_token_on_a_mapped_subject_gets_map_already_exists` (a gate rejection: the token still resolves afterwards); `test_gate_writes_under_a_token_are_counted`; `test_the_token_is_in_no_span`.
+  - `test_submit_tree.py`: `test_a_first_map_is_refused_when_a_map_exists`; `test_a_first_map_that_loses_the_race_gets_map_already_exists` (a map stored between the handler's read and `replace`); `test_a_first_map_is_stored_on_an_unmapped_subject`; `test_without_the_flag_a_second_tree_replaces_the_map`.
+  - `tests/integration/test_run_scope.py`, with Core served on a real loopback port (build it as `tests/browser/conftest.py::site` does) and tokens issued straight from the app's `RunTokens`: `test_with_a_token_mcp_lists_exactly_the_flows_tools`, for each flow; `test_without_a_token_all_eleven_tools_are_listed`; `test_a_call_for_another_subject_is_refused_and_revokes_the_token`; `test_a_tool_outside_the_flow_is_refused_and_revokes_the_token`; `test_a_revoked_or_unknown_token_is_refused`; `test_a_map_token_on_a_mapped_subject_gets_map_already_exists` (a gate rejection: the token still resolves afterwards); `test_gate_writes_under_a_token_are_counted`; `test_a_search_under_a_token_leaves_the_idle_stop_unscoped` (a short RAG idle time: after a `search` under a token the worker idle-stops, the run is not ended as violated and the token still resolves); `test_the_token_is_in_no_span`.
 - [ ] **Step 2: Run** them. Expected: fail.
 - [ ] **Step 3: Implement.** Regenerate the OpenAPI document and the types for the new reason.
 - [ ] **Step 4: Run** `uv run --locked pytest tests/server tests/integration tests/relay tests/security tests/architecture -q`. Expected: pass; the pinned tool surface is unchanged.
@@ -633,7 +643,7 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
 **Interfaces:**
 - Consumes: everything of Tasks 1 to 7.
 - Produces in `infra/workers.py`: `BridgeUnavailable`, `SandboxUnavailable` (pure exceptions, "the agent bridge isn't answering" and "the sandbox service isn't answering", each with the log path when a start failed).
-- Produces: `bridge_supervisor(settings) -> Supervisor[BridgeHealth]` (`argv=[sys.executable, "-m", "groundly_bridge"]`, token env `GROUNDLY_BRIDGE_TOKEN`, log `logs/bridge.log`, `idle_seconds=300`) and `sandbox_supervisor(settings) -> Supervisor[SandboxHealth]` (`groundly_sandbox`, `GROUNDLY_SANDBOX_TOKEN`, `logs/sandbox.log`, 300, with `GROUNDLY_HOME` in its environment). `HttpBridge(bridge, sandbox, settings)` implements `Agents`: for a run it holds `bridge.use(f"run {job_id}")` and `sandbox.use(f"run {job_id}")` for the whole run, builds `BridgeRunRequest` with `core=Address(url=f"http://127.0.0.1:{settings.port}/mcp", token=spec.token)` and the sandbox's address read from its client's `base_url` and `Authorization` header, follows `GET /runs/{id}/events?after=` until `ended`, and validates every event. A bridge that stops answering ends the stream with an `ended` event of outcome `failed` and the cause from `BridgeUnavailable`. `HttpSandbox(sandbox)` implements `SandboxSupport` from `GET /health`.
+- Produces: `bridge_supervisor(settings) -> Supervisor[BridgeHealth]` (`argv=[sys.executable, "-m", "groundly_bridge"]`, token env `GROUNDLY_BRIDGE_TOKEN`, log `logs/bridge.log`, `idle_seconds=300`) and `sandbox_supervisor(settings) -> Supervisor[SandboxHealth]` (`groundly_sandbox`, `GROUNDLY_SANDBOX_TOKEN`, `logs/sandbox.log`, 300, with `GROUNDLY_HOME` in its environment). `HttpBridge(bridge, sandbox, settings)` implements `Agents`: for a run it holds `bridge.use(f"run {job_id}")` and `sandbox.use(f"run {job_id}")` for the whole run, builds `BridgeRunRequest` with `core=Address(url=f"http://127.0.0.1:{settings.port}/mcp", token=spec.token)` and the sandbox's address read from its client's `base_url` and `Authorization` header, follows `GET /runs/{id}/events?after=` until `ended` (each long poll with `timeout=httpx.Timeout(5, read=40)`), and validates every event. A bridge that stops answering ends the stream with an `ended` event of outcome `failed` and the cause from `BridgeUnavailable`. `HttpSandbox(sandbox)` implements `SandboxSupport` from `GET /health`.
 - Produces: `build_app(settings, worker, bridge, sandbox)`; `__main__` builds both supervisors and shuts them down with the RAG worker.
 - Produces the routes:
 
@@ -642,15 +652,15 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
 | `POST /api/subjects/{subject}/runs` (`RunRequest`), page only (`_needs_origin`) | `RequestRun` | `202` `JobInfo` |
 | `GET /api/runs/agents` | `ListAgents` | `AgentList` |
 
-  Errors: `DuplicateRun` and `RunQueueFull` `409` (the duplicate's detail names the job id), `NotEligible` `409`, `UnknownRunTopic` `404`, `NoAgent` `503` with `detail` the cause and, when set, `install_command` beside it, `RunNotRetryable` `409`. `GET /api/jobs` and `GET /api/jobs/{id}` fill `run` for runs; the detail's steps and summary come from `GetRunLog`.
-- Produces: `SubjectInfo` gains `mapped: bool`, so the subject list can offer the map button. `subjects` gets it through its own port `MapPresence` (`async def mapped(self, subject: str) -> bool`), implemented in the composition root from grounding's map store. `GET /api/subjects` and the `list_subjects` tool both return it; the tool's parameters do not change.
+  Errors: `DuplicateRun` and `RunQueueFull` `409` (the duplicate's detail names the job id), `NotEligible` `409`, `InvalidRunRequest` `422`, `UnknownRunTopic` `404`, `BridgeUnavailable` and `SandboxUnavailable` `503`, `NoAgent` `503` with `detail` the cause and, when set, `install_command` beside it, `RunNotRetryable` `409`. `GET /api/jobs` and `GET /api/jobs/{id}` fill `run` for runs; the detail's steps and summary come from `GetRunLog`.
+- Produces: `SubjectInfo` gains `indexed: bool` (at least one of its materials was indexed, the fact `SubjectFacts.indexed` uses) and `mapped: bool`, so the subject list can offer the map button. `subjects` gets it through its own port `MapPresence` (`async def mapped(self, subject: str) -> bool`), implemented in the composition root from grounding's map store. `GET /api/subjects` and the `list_subjects` tool both return it; the tool's parameters do not change.
 - Produces: until Task 9, `RunFeed` is implemented by `RunLog` alone and `JobRunner` gets no `JobEvents`.
 - Produces: `GetStatus` fills `bridge` and `sandbox` from the supervisors' state without starting them, with memory and children memory as RAG's are read, and counts jobs with `working()` and `queued()`.
-- Produces in `tests/runs.py`: `async def run_core(tmp_path, cached_models, *, script: dict, confine=None) -> RunCore`, an async context manager giving `app`, `client`, `url`, `results` (the fake agent's recorded tool results) and `seen`. It serves Core with uvicorn on a free loopback port, with RAG in-process as `tests/conftest.py::core` does, and with the real bridge and sandbox apps in-process behind `FixedWorker`-style doubles: the sandbox with the unconfined `confine` unless one is given and `supported=True`, the bridge with the fake profile of Task 4. Also `async def wait_job(...)` re-exported from `tests/conftest.py`.
+- Produces in `tests/runs.py`: `async def run_core(tmp_path, cached_models, *, script: dict, confine=None, read: Sequence[str] = ()) -> RunCore`, an async context manager giving `app`, `client`, `url`, `results` (the fake agent's recorded tool results) and `seen`. It serves Core with uvicorn on a free loopback port, with RAG in-process as `tests/conftest.py::core` does, and with the real bridge and sandbox apps in-process behind `FixedWorker`-style doubles: the sandbox with the unconfined `confine` unless one is given and `supported=True`, the bridge with the fake profile of Task 4. The script, results and seen files live in one folder that the fake profile lists under `write`; its `read` is the relay's Python as the Claude profile computes it, the `tests` folder and the `read` argument. So the same profile works confined. Also `async def wait_job(...)` re-exported from `tests/conftest.py`.
 
 - [ ] **Step 1: Write the failing tests** in `tests/integration/test_runs.py`, each on an indexed fixture course:
   - `test_a_map_run_stores_a_map_through_the_gate`, `test_a_write_run_stores_questions_through_the_gate`, `test_a_grade_run_records_reviews` (each: the job ends `succeeded`, `run.gate_writes` matches what the fake agent's script submitted and what the subject now holds, `run.isolation == "held"`).
-  - `test_each_refusal_answers_with_its_status_and_cause`, parametrized: unknown subject `404`, unknown topic `404`, `write` without a topic `422`, an unindexed subject `409`, a mapped subject `409`, nothing to review `409`, a duplicate `409` naming the job, no `Origin` header `403`, a non-JSON body `415`.
+  - `test_each_refusal_answers_with_its_status_and_cause`, parametrized: unknown subject `404`, unknown topic `404`, `write` without a topic `422`, an unindexed subject `409`, a mapped subject `409`, nothing to review `409`, a duplicate `409` naming the job, Groundly stopping `503`, a bridge that cannot start `503`, no `Origin` header `403`, a non-JSON body `415`.
   - `test_no_agent_answers_503_with_the_cause`: an unsupported sandbox, and an unavailable provider with its install command; `GET /api/runs/agents` shows the same.
   - `test_a_map_run_whose_subject_got_a_map_while_it_waited_stores_nothing`.
   - `test_cancelling_a_working_run_ends_it_cancelled_and_leaves_no_agent` (the script sleeps; afterwards the fake agent's pid is gone).
@@ -663,10 +673,10 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
   - `test_no_span_of_a_run_carries_a_prompt_text_or_path`, in the style of `tests/security/test_trace_privacy.py`.
   - In `tests/server/test_system.py`: `test_status_shows_both_services_and_asking_starts_neither`; `test_job_counts_cover_both_lanes`.
   - `test_stopping_core_records_a_working_run_interrupted_and_leaves_no_agent`: leave `run_core` while the script sleeps; the fake agent's pid is gone, the row in `jobs.db` is `interrupted`, and a Core started on the same home lists it `interrupted` and starts nothing.
-  - `test_the_subject_list_says_which_subjects_have_a_map`.
+  - `test_the_subject_list_says_which_subjects_are_indexed_and_mapped` (a subject whose only file failed is not indexed).
   - In `tests/integration/test_core_process.py`: `test_stopping_core_leaves_no_service` (real processes: `GET /api/runs/agents` starts both services; after `groundly stop` neither pid is alive).
 - [ ] **Step 2: Run** `uv run --locked pytest tests/integration/test_runs.py -q`. Expected: fail.
-- [ ] **Step 3: Implement.** The composition root holds `DispatchingRunExecutor`, beside `DispatchingExecutor`, which dispatches `StartRun`; the `SubjectFacts` adapter built from the other modules' stores and registry; and `JobRunner` built with the run executor. Update every `build_app(...)` call in the tests: `tests/conftest.py::core` and `tests/browser/conftest.py::site` pass doubles whose sandbox reports unsupported, so existing tests see no agent.
+- [ ] **Step 3: Implement.** The composition root holds `DispatchingRunExecutor`, beside `DispatchingExecutor`, which dispatches `StartRun` and answers `so_far` from `RunTokens`; the `SubjectFacts` adapter built from the other modules' stores and registry; and `JobRunner` built with the run executor. Update every `build_app(...)` call in the tests: `tests/conftest.py::core` and `tests/browser/conftest.py::site` pass doubles whose sandbox reports unsupported, so existing tests see no agent.
 - [ ] **Step 4: Regenerate** the OpenAPI document and the types.
 - [ ] **Step 5: Run** `uv run --locked pytest tests/server tests/integration tests/security tests/relay tests/bridge tests/sandbox tests/architecture -m "not slow" -q`. Expected: pass.
 - [ ] **Step 6: Commit** `feat(server): start, stop and report agent runs`.
@@ -717,7 +727,7 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
 
 **Interfaces:**
 - Consumes: `GET /api/events`, `JobEvent`, `RunEvent` (Task 9); `JobInfo.run` (Task 1).
-- Produces in `stream.ts`: `followEvents(client: QueryClient): () => void`, started once in the root layout. It opens one `EventSource` on `/api/events`. On a `job` event it invalidates `["jobs"]` and `["jobs", id]`, at most once a second for each key (the last event in a second still causes one read), and, when the state is a finished one, `["subjects"]` and every query of that subject. On a `run` event it writes the step or the summary into the cached `["jobs", id]` detail. On every `open` after the first, it invalidates every `["jobs"]` query. It exports `runWords(tool: string, state: string): string`, the page's sentence for a step, with a fallback for an unknown tool.
+- Produces in `stream.ts`: `followEvents(client: QueryClient): () => void`, started once in the root layout. It opens one `EventSource` on `/api/events`. On a `job` event it invalidates `["jobs"]` and `["jobs", id]`, at most once a second for each key (the last event in a second still causes one read), and, when the state is a finished one, `["subjects"]` and every query of that subject. On a `run` event it writes the step or the summary into the cached `["jobs", id]` detail. On every `open`, the first included, it invalidates every `["jobs"]` query, so a change between the page's first read and the stream is not missed. It exports `runWords(tool: string, state: string): string`, the page's sentence for a step, with a fallback for an unknown tool.
 - Produces: the jobs panel has no `refetchInterval`. It lists a run with its flow in words and its counts, offers **Stop** or **Remove** for a run and no **Retry**.
 
 - [ ] **Step 1: Write the failing tests.**
@@ -736,16 +746,16 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
 
 **Interfaces:**
 - Consumes: `POST /api/subjects/{subject}/runs`, `GET /api/runs/agents`, the job routes (Task 8); `followEvents`, `runWords` (Task 11); `run_core` (Task 8).
-- Produces: `RunButton` with props `subject: string`, `flow: "map" | "write" | "grade"`, `topicId?: number`, `label: string`, `sentence: string` (what to tell the agent, shown where runs can't start).
+- Produces: `RunButton` with props `subject: string`, `flow: "map" | "write" | "grade"`, `topicId?: number`, `offer: boolean` (the place's own condition), `label: string`, `sentence?: string` (what to tell the agent, shown where runs can't start; with none, nothing is shown there).
 
 **Behavior.**
-- It asks `GET /api/runs/agents` only when it is shown (`staleTime` 60 s). With no available agent it shows `sentence` as today, then one line with the cause, then the install command in `<code>` when there is one. No button.
-- Otherwise it finds its run among `["jobs"]`: the newest job of kind `run` with its subject, flow and topic. With none, or one that ended before this page was opened, it shows the button.
+- It asks `GET /api/runs/agents` only when it is shown (`staleTime` 60 s). With no available agent and `offer` true it shows `sentence` as today, then one line with the cause, then the install command in `<code>` when there is one. No button.
+- Otherwise it finds its run among `["jobs"]`: the newest job of kind `run` with its subject, flow and topic. With none, or one that ended before this page was opened, it shows the button when `offer` is true and nothing otherwise. A waiting, working or just-ended run shows its strip whatever `offer` says, so the end of a map or grade run stays on the page after its condition turned false.
 - Waiting: "Waiting" and **Remove**. Working: "Working", the latest step in `runWords`, and **Stop**. Cancelling: "Stopping". Both buttons post the job's cancel route.
-- Ended: one outcome line. Succeeded: Core's counts in words ("Stored 8 questions, 2 rejected", "Stored the map", "Reviewed 5 answers"), then the agent's summary. Failed: the job's error. Cancelled: "Stopped", with the counts when any are above zero. Interrupted: "Groundly stopped while this was running." Then the button again.
+- Ended, for every ended state: one outcome line, then Core's counts in words when any is above zero ("Stored 8 questions, 2 rejected", "Stored the map", "Reviewed 5 answers"), then the agent's summary when there is one, then the button again. The outcome line is "Done" for succeeded, the job's error for failed, "Stopped" for cancelled, and "Groundly stopped while this was running." for interrupted.
 - A refusal of the start request shows its `detail` beside the button.
 - The strip is `role="status"` with `aria-live="polite"`. Every text from the agent or the server is rendered as text, never as HTML.
-- Where it goes: **Create topic map** in each row of `SubjectList` (`materials > 0` and `mapped` false) and on the subject page, in place of the "No map yet. Tell your agent" sentence, for a subject with materials and no map. **Write questions**, or **Write more questions** when the topic has questions, in `TopicPanel`, in place of the "Tell your agent: write questions on" sentence and also beside **Start test**. **Grade now** on the result page, in place of "Tell your agent: grade my test", while `score.awaiting > 0`.
+- Where it goes. Each place mounts `RunButton` always and passes its condition as `offer`. **Create topic map** in each row of `SubjectList` (`indexed` true and `mapped` false) and on the subject page, in place of the "No map yet. Tell your agent" sentence, for a subject with materials and no map. **Write questions**, or **Write more questions** when the topic has questions, in `TopicPanel`, in place of the "Tell your agent: write questions on" sentence, and also beside **Start test** with no `sentence`. **Grade now** on the result page while the subject's `awaiting_review` (from `GET /api/subjects/{subject}/progress`) is above zero. Its `sentence` is today's "grade my test" line, which stays where it is: shown only while this attempt's `score.awaiting > 0`.
 - `tests/browser/conftest.py` gains a `run_site` fixture built on `run_core`, taking the fake agent's script from a marker or parameter. The existing `site` keeps its unsupported sandbox.
 
 - [ ] **Step 1: Write the failing tests** in `tests/browser/test_runs.py`:
@@ -754,7 +764,10 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
   - `test_grade_now_reviews_the_answers_and_the_score_stops_being_provisional`.
   - `test_stop_and_remove_work_by_keyboard`: five sleeping runs on other subjects make this one wait; Tab and Enter on **Remove**; then a working run is stopped with the keyboard and the strip says "Stopped".
   - `test_a_second_click_is_refused_with_the_first_jobs_cause`.
-  - `test_where_runs_cant_start_the_sentence_and_the_cause_are_shown`, on `site`: no button on any of the four places, the sentence and the cause are there; with an unavailable provider the install command is shown.
+  - `test_the_end_of_a_map_run_stays_beside_the_new_map`: after the map appears, the strip still shows "Stored the map" and the summary, and no button.
+  - `test_a_failed_run_still_shows_its_counts_and_summary`: the script stores two questions, then calls a tool outside its flow.
+  - `test_grade_now_shows_for_another_attempts_answers`: this attempt has nothing awaiting, another one of the subject has.
+  - `test_where_runs_cant_start_the_sentence_and_the_cause_are_shown`, on `site`: no button on any of the four places; the sentence and the cause are there on the subject page, the topic panel and the result page, which have a sentence today, and nothing is added to the subject list, which has none; with an unavailable provider the install command is shown.
   - `test_a_summary_with_markup_is_shown_as_text`: the script's summary is `<img src=x onerror=alert(1)><b>done</b>`; the page shows those characters and has no `img` or `b` element inside the strip.
   - `test_the_strip_is_announced_politely`.
   - `test_every_step_has_plain_words`: a script that calls every tool of its flow, for each flow; the strip never shows a raw tool name. A tool name the page does not know still gets a sentence.
@@ -767,14 +780,14 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
 
 **Files:**
 - Test: `tests/e2e/test_confined_run.py` (new)
-- Modify: `tests/runs.py` only if the real `confine` needs a parameter the helper lacks
+- Modify: `tests/fake_agent.py` (steps `read`, `listdir`, `connect`, `env`), `tests/runs.py` only if the real `confine` needs a parameter the helper lacks
 
 **Interfaces:**
 - Consumes: `run_core` (Task 8) with the sandbox app's real Seatbelt `confine`; the fake agent (Task 3).
 
-- [ ] **Step 1: Write the tests,** all marked `slow` and macOS only. The fake profile's `read` allowance is what the Claude profile computes for the relay's Python, plus `tests/fake_agent.py`'s folder.
+- [ ] **Step 1: Write the tests,** all marked `slow` and macOS only. `run_core`'s fake profile already opens what a confined fake agent needs: the relay's Python, the `tests` folder and its own script-and-results folder.
   - `test_the_fake_agent_completes_a_write_run_confined`: questions are stored through the relay and the socket, and the job shows the counts.
-  - `test_a_confined_agent_cannot_read_the_groundly_home_or_a_linked_folder`: a script step that tries to read `GROUNDLY_HOME/jobs.db` and a file of the linked course folder records two refusals in its results file. Add a `{"read": "<path>"}` step to the fake agent for this.
+  - `test_a_confined_agent_cannot_read_the_groundly_home_or_a_linked_folder`: a script step that tries to read `GROUNDLY_HOME/jobs.db` and a file of the linked course folder records two refusals in its results file, and a `{"listdir": "<the real home folder>"}` step records a third. The test passes `read=[<the course folder's parent>]`, so only Core's last denials close the course folder. Add `{"read": "<path>"}` and `{"listdir": "<path>"}` steps to the fake agent for this.
   - `test_a_confined_agent_cannot_reach_core_on_loopback`: a `{"connect": "127.0.0.1:<Core's port>"}` step is refused, while its MCP calls through the socket work.
   - `test_a_confined_agent_has_no_service_token_in_its_environment`: a `{"env": true}` step records the names of its environment variables; none starts with `GROUNDLY_` except `GROUNDLY_MCP_SOCKET` in the relay's own.
   - `test_stopping_a_confined_run_leaves_no_process_and_no_folder`.

@@ -230,7 +230,7 @@ On macOS it writes a Seatbelt profile and starts the command with `/usr/bin/sand
 | Unix sockets | Refused, except DNS and the run's socket |
 | Environment | Built from a short allowlist, with `TMPDIR` set to the run's folder. No variable of Core or of a service reaches the agent. |
 
-**What a launch may add:** paths to read, paths to write, and environment variables. For Claude: its install, its config folder and `~/.claude.json`, the Node runtime that runs the adapter, and the Keychain folder, of which the config folder and the Keychain folder are writable. The relay also needs Groundly's own code, read-only.
+**What a launch may add:** paths to read, paths to write, and environment variables. For Claude: its install, its config folder and `~/.claude.json`, the Node runtime that runs the adapter, and the Keychain folder, of which the config folder, `~/.claude.json` with the temporary files Claude writes beside it, and the Keychain folder are writable. The relay also needs Groundly's own code, read-only.
 
 **What a launch may never open.** Core sends the Groundly home and every linked folder of every subject. The sandbox writes them as the last denials, so they win over any allowance. It refuses a launch whose allowance is `/`, the home folder itself, a relative path, or a path that contains the Groundly home. Paths are resolved before they are written, because Seatbelt matches real paths.
 
@@ -243,12 +243,12 @@ On macOS it writes a Seatbelt profile and starts the command with `/usr/bin/sand
 | `job` | id, kind, subject, state | A job is queued, changes state or records a file |
 | `run` | id, and either a tool with its state or the summary | The bridge reports a tool or the end |
 
-- Events say what changed. The page reads `GET /api/jobs` and `GET /api/jobs/{id}` first, then follows, and reads again after every reconnect. Nothing is replayed.
+- Events say what changed. The page reads `GET /api/jobs` and `GET /api/jobs/{id}` each time the stream opens, the first time and after every reconnect, so no change falls between a read and the stream. Nothing is replayed.
 - A comment line every 15 seconds keeps the connection open.
 - Each listener has a queue of 256 events. A listener that falls behind is disconnected and reconnects.
 - A failing or missing listener never affects a job.
 
-Core keeps the steps (at most 50) and the summary of every unfinished run and of the last 10 finished ones in memory. `GET /api/jobs/{id}` returns them for a run. They are gone when Groundly stops. The outcome, gate writes and isolation result stay in `jobs.db`.
+Core keeps the steps (the last 50) and the summary of every unfinished run and of the last 10 finished ones in memory. `GET /api/jobs/{id}` returns them for a run. They are gone when Groundly stops. The outcome, gate writes and isolation result stay in `jobs.db`.
 
 ## Interfaces
 
@@ -257,7 +257,7 @@ Core keeps the steps (at most 50) and the summary of every unfinished run and of
 | `POST /api/subjects/{subject}/runs` | New, as above |
 | `GET /api/runs/agents` | New. Each agent with `available`, cause and install command. It starts the two services when needed, so the page asks only where a button would show. |
 | `GET /api/events` | New |
-| `GET /api/subjects`, `list_subjects` | Each subject says whether it has a map, so the subject list can offer **Create topic map**. The tool's parameters don't change. |
+| `GET /api/subjects`, `list_subjects` | Each subject says whether it has indexed material and whether it has a map, so the subject list can offer **Create topic map**. The tool's parameters don't change. |
 | `GET /api/jobs`, `GET /api/jobs/{id}` | `kind` is `index` or `run`. A run carries `run`: flow, topic id, agent, gate writes, isolation and, on the detail, steps and summary. |
 | `POST /api/jobs/{id}/cancel`, `/retry` | As under [The run lane](#the-run-lane) |
 | `GET /api/status`, `groundly status` | The bridge and the sandbox appear with state, cause and memory, the agents under the sandbox. Asking never starts them. Job counts cover both lanes. |
@@ -276,10 +276,10 @@ A trace gets one span per run, linked to the request that queued it, with the jo
 | **Write questions** | A topic's panel | Always; **Write more questions** when the topic has some |
 | **Grade now** | A test's result | Answers of the subject await review |
 
-- **The run strip.** While a chore waits or works, its button's place shows the strip: "Waiting" or "Working", the latest step in plain words, and **Remove** or **Stop**. When it ends, the strip shows the outcome, Core's counts ("Stored 8 questions, 2 rejected") and the agent's summary. It is a polite live region and works by keyboard.
+- **The run strip.** While a chore waits or works, its button's place shows the strip: "Waiting" or "Working", the latest step in plain words, and **Remove** or **Stop**. When it ends, the strip shows the outcome, Core's counts ("Stored 8 questions, 2 rejected") and the agent's summary, however the run ended. An ended strip stays until the page is left, also when the button's own condition no longer holds. It is a polite live region and works by keyboard.
 - **After a run.** The page reads the map, the topic or the result again.
 - **The summary is data.** It is the agent's text, so it is inserted as a text node, and nothing in it is called verified.
-- **Where runs can't start.** The page keeps today's sentence to say to the agent and adds one line with the cause, and the install command when the adapter is missing.
+- **Where runs can't start.** The page keeps today's sentence to say to the agent, where there is one (the subject list has none and shows nothing), and adds one line with the cause, and the install command when the adapter is missing.
 - **The jobs panel** lists runs beside index jobs, follows `/api/events` and stops polling. It reads a job again at most once a second.
 
 ## Acceptance
