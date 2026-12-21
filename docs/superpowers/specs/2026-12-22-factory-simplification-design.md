@@ -1,6 +1,6 @@
 # Factory simplification
 
-**Status:** draft, waiting for Paul's approval.
+**Status:** approved by Paul on 22 December 2026.
 
 Two changes to the development tooling: review rounds after a fix read only the fix, and Codex goes. Nothing here ships with Groundly.
 
