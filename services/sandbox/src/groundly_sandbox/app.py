@@ -42,6 +42,16 @@ def _signal_group(pid: int, sig: int) -> None:
         os.killpg(pid, sig)
 
 
+def _kill_inside(folder: Path) -> None:
+    """Kill what works in the run's folder. It is private to the run, and this finds a child
+    that left the group after the leader, its only link to the tree, had gone."""
+    # ponytail: one that also leaves the folder escapes, still confined by its profile.
+    for process in psutil.process_iter():
+        with contextlib.suppress(psutil.Error, OSError):
+            if Path(process.cwd()).is_relative_to(folder):
+                process.kill()
+
+
 class _Sandbox:
     def __init__(self, process: asyncio.subprocess.Process, folder: Path) -> None:
         self.process = process
@@ -97,6 +107,7 @@ class _Sandbox:
         await asyncio.shield(self.task)
         if self.process.stdin is not None:
             self.process.stdin.close()
+        await asyncio.to_thread(_kill_inside, self.folder)
         await asyncio.to_thread(shutil.rmtree, self.folder, ignore_errors=True)
 
 

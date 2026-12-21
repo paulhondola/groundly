@@ -29,6 +29,15 @@ TREE = (
 )
 
 
+# A child in a session of its own, outside the leader's group and its descendants once it exits.
+DETACHED = (
+    "import subprocess, sys\n"
+    "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],\n"
+    "    start_new_session=True, stdout=subprocess.DEVNULL)\n"
+    "print(child.pid, flush=True)\n"
+)
+
+
 def body(code: str, **kwargs) -> dict:
     launch = {"argv": [sys.executable, "-c", code], "env": {}, "read": [], "write": [], "deny": []}
     return launch | kwargs
@@ -161,6 +170,19 @@ async def test_deleting_a_sandbox_kills_its_process_tree_and_removes_its_folder(
         assert (await client.get(f"/sandboxes/{run.id}/stdout")).status_code == 404
         r = await client.post(f"/sandboxes/{run.id}/stdin", json={"data": ""})
         assert r.status_code == 404
+
+
+async def test_deleting_a_sandbox_kills_a_detached_child_whose_leader_has_gone():
+    async with sandbox() as client:
+        run = await start(client, DETACHED)
+        child = int(await first_line(client, run))
+        try:
+            await finished(client, run)
+            assert (await client.delete(f"/sandboxes/{run.id}")).status_code == 204
+            gone(child)
+        finally:
+            if psutil.pid_exists(child):
+                psutil.Process(child).kill()
 
 
 async def test_an_unsupported_platform_starts_nothing(tmp_path):
