@@ -92,25 +92,35 @@ class FileRegistry:
             label = f"source {entry.get('name', f'#{index}')}"
             if unknown := sorted(set(entry) - _KEYS):
                 raise SourcesFileInvalid(path, label, f"unknown key {unknown[0]!r}")
-            if missing := sorted(_KEYS - set(entry)):
+            # A copied source's folder is derived, never stored.
+            required = {"name", "mode"} if entry.get("mode") == "copied" else _KEYS
+            if missing := sorted(required - set(entry)):
                 raise SourcesFileInvalid(path, label, f"missing key {missing[0]!r}")
-            if bad := next((k for k in sorted(_KEYS) if not isinstance(entry[k], str)), None):
+            if bad := next((k for k in sorted(entry) if not isinstance(entry[k], str)), None):
                 raise SourcesFileInvalid(path, label, f"{bad} must be a string")
             try:
                 name = SourceName.parse(entry["name"])
             except InvalidSourceName as error:
                 raise SourcesFileInvalid(path, label, str(error)) from error
-            if entry["mode"] != "linked":
-                raise SourcesFileInvalid(path, label, f"mode {entry['mode']!r} is not 'linked'")
-            folder = Path(entry["path"])
-            if not folder.is_absolute():
-                raise SourcesFileInvalid(path, label, f"path {entry['path']!r} is not absolute")
+            mode = entry["mode"]
+            if mode not in ("linked", "copied"):
+                raise SourcesFileInvalid(path, label, f"mode {mode!r} is not 'linked' or 'copied'")
+            if mode == "copied":
+                if "path" in entry:
+                    raise SourcesFileInvalid(path, label, "a copied source has no path")
+                folder = self.copy_path(subject, name)
+            else:
+                folder = Path(entry["path"])
+                if not folder.is_absolute():
+                    raise SourcesFileInvalid(path, label, f"path {entry['path']!r} is not absolute")
             if any(s.name == name for s in sources):
                 raise SourcesFileInvalid(path, label, "name appears twice")
             for other in sources:
-                if folder.is_relative_to(other.path) or other.path.is_relative_to(folder):
+                if mode == other.mode == "linked" and (
+                    folder.is_relative_to(other.path) or other.path.is_relative_to(folder)
+                ):
                     raise SourcesFileInvalid(path, label, f"nests with source {other.name}")
-            sources.append(Source(name, folder))
+            sources.append(Source(name, folder, mode))
         return sources
 
     def write_sources(self, subject: str, sources: list[Source]) -> None:
@@ -118,10 +128,15 @@ class FileRegistry:
         folder.mkdir(parents=True, exist_ok=True)
         text = "".join(
             f"[[sources]]\nname = {_quote(s.name)}\nmode = {_quote(s.mode)}\n"
-            f"path = {_quote(str(s.path))}\n\n"
+            + (f"path = {_quote(str(s.path))}\n" if s.mode == "linked" else "")
+            + "\n"
             for s in sources
         )
         _atomic_write(folder / "sources.toml", text)
+
+    def copy_path(self, subject: str, source: str) -> Path:
+        # Resolved up to the subject's folder only: confined reads refuse a link from here on.
+        return self._folder(subject).resolve() / "materials" / SourceName.parse(source)
 
     def leftover(self, subject: str) -> Path | None:
         folder = self._folder(subject)

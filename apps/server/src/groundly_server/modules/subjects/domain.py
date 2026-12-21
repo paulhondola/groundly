@@ -79,6 +79,19 @@ class SourceNested(ValueError):
         super().__init__(f"{folder} {relation} source {other.name} ({other.path})")
 
 
+class SourceIsCopied(ValueError):
+    def __init__(self, name: str) -> None:
+        super().__init__(
+            f"{name} is a copied source — run "
+            "`groundly index <subject> <folder> --copy` to refresh it"
+        )
+
+
+class SourceIsLinked(ValueError):
+    def __init__(self, name: str) -> None:
+        super().__init__(f"{name} is a linked folder — it cannot become a copy")
+
+
 class FolderNotAbsolute(ValueError):
     def __init__(self, path: Path) -> None:
         super().__init__(f"{path} is not an absolute path — pass the folder's full path")
@@ -134,7 +147,7 @@ class SourceName:
 class Source:
     name: str
     path: Path
-    mode: Literal["linked"] = "linked"
+    mode: Literal["linked", "copied"] = "linked"
 
 
 @dataclass

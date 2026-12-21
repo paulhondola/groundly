@@ -58,6 +58,10 @@ class SubjectRegistry(Protocol):
 
     def write_sources(self, subject: str, sources: list[Source]) -> None: ...
 
+    def copy_path(self, subject: str, source: str) -> Path:
+        """Where a copied source's files live, under the subject. Creates nothing."""
+        ...
+
     def leftover(self, subject: str) -> Path | None:
         """The subject's folder when it exists but holds no manifest."""
         ...

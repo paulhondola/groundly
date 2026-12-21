@@ -67,7 +67,10 @@ def test_a_malformed_sources_file_names_the_entry(tmp_path):
     ("body", "match"),
     [
         ('name = "a"\nmode = "linked"\npath = "rel/x"', r"source a: path 'rel/x' is not absolute"),
-        ('name = "a"\nmode = "copy"\npath = "/x"', r"source a: mode 'copy'"),
+        (
+            'name = "a"\nmode = "copy"\npath = "/x"',
+            r"source a: mode 'copy' is not 'linked' or 'copied'",
+        ),
         ('name = "-a"\nmode = "linked"\npath = "/x"', r"source -a: invalid source name"),
     ],
 )
@@ -155,3 +158,46 @@ def test_remove_reports_a_failed_delete(tmp_path):
             reg.remove("os")
     finally:
         folder.chmod(0o700)
+
+
+def test_a_copied_source_is_stored_without_a_path(tmp_path):
+    reg = FileRegistry(tmp_path)
+    src = Source("notes", reg.copy_path("os", "notes"), "copied")
+    assert src.path == tmp_path.resolve() / "subjects/os/materials/notes"
+    reg.write_sources("os", [src])
+    assert "path" not in (tmp_path / "subjects/os/sources.toml").read_text()
+    assert reg.sources("os") == [src]
+
+
+@pytest.mark.parametrize(
+    ("body", "match"),
+    [
+        ('name = "a"\nmode = "copied"\npath = "/x"', r"source a: a copied source has no path"),
+        ('name = "a"\nmode = "linked"', r"source a: missing key 'path'"),
+    ],
+)
+def test_a_copied_entry_with_a_path_and_a_linked_one_without_are_invalid(tmp_path, body, match):
+    reg = _bad(tmp_path, f"[[sources]]\n{body}\n")
+    with pytest.raises(SourcesFileInvalid, match=match):
+        reg.sources("os")
+
+
+def test_an_unknown_mode_is_invalid(tmp_path):
+    reg = _bad(tmp_path, '[[sources]]\nname = "a"\nmode = "moved"\npath = "/x"\n')
+    with pytest.raises(SourcesFileInvalid, match="mode 'moved' is not 'linked' or 'copied'"):
+        reg.sources("os")
+
+
+def test_linked_and_copied_sources_live_side_by_side(tmp_path):
+    reg = FileRegistry(tmp_path)
+    home = tmp_path.resolve()
+    # A linked folder around the copy's own path never counts as nesting.
+    sources = [
+        Source("all", home),
+        Source("notes", reg.copy_path("os", "notes"), "copied"),
+        Source("labs", reg.copy_path("os", "labs"), "copied"),
+    ]
+    reg.write_sources("os", sources)
+    assert reg.sources("os") == sources
+    reg.write_sources("os", sources[::-1])
+    assert reg.sources("os") == sources[::-1]

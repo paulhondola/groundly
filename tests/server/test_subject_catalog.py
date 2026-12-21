@@ -1,14 +1,23 @@
 from pathlib import Path
 
 import httpx
+import pytest
 from dishka import make_async_container
 from groundly_server.container import providers
 from groundly_server.modules.indexing.ports import SourceCatalog
 from groundly_server.modules.jobs.ports import SubjectGate
 from groundly_server.modules.retrieval.ports import MaterialCatalog
-from groundly_server.modules.subjects import Material, Source
+from groundly_server.modules.subjects import (
+    FolderOverlapsHome,
+    Material,
+    Source,
+    SourceIsCopied,
+    SourceIsLinked,
+    SourceNameTaken,
+    SourceNested,
+)
 from groundly_server.modules.subjects.adapters import FileRegistry
-from groundly_server.modules.subjects.application import SubjectCatalog
+from groundly_server.modules.subjects.application import LinkResult, SubjectCatalog
 from groundly_server.settings import Settings
 
 from tests.server.fakes import InMemorySubjectStore
@@ -90,3 +99,106 @@ async def test_container_provides_same_app_scoped_catalog_for_all_three_ports(
         assert material_catalog is source_catalog is subject_gate
     finally:
         await container.close()
+
+
+def _catalog(tmp_path: Path) -> SubjectCatalog:
+    return SubjectCatalog(FileRegistry(tmp_path / "home"), InMemorySubjectStore())
+
+
+def _folder(tmp_path: Path, relative: str) -> Path:
+    folder = tmp_path / relative
+    folder.mkdir(parents=True)
+    return folder
+
+
+def test_copying_a_new_folder_records_a_copied_source(tmp_path: Path) -> None:
+    catalog = _catalog(tmp_path)
+
+    link = catalog.link("demo", _folder(tmp_path, "course"), None, copy=True)
+
+    assert link == LinkResult("course", created=True)
+    subject = tmp_path.resolve() / "home/subjects/demo"
+    assert catalog.sources("demo") == [Source("course", subject / "materials/course", "copied")]
+    assert not (subject / "materials").exists()
+
+
+def test_copying_again_returns_the_same_source(tmp_path: Path) -> None:
+    catalog = _catalog(tmp_path)
+    course = _folder(tmp_path, "course")
+    catalog.link("demo", course, None, copy=True)
+
+    again = catalog.link("demo", course, None, copy=True)
+    moved = catalog.link("demo", _folder(tmp_path, "elsewhere"), "course", copy=True)
+
+    assert again == moved == LinkResult("course", created=False)
+    assert [s.name for s in catalog.sources("demo")] == ["course"]
+
+
+def test_a_mode_change_is_refused_both_ways(tmp_path: Path) -> None:
+    catalog = _catalog(tmp_path)
+    linked = _folder(tmp_path, "lectures")
+    copied = _folder(tmp_path, "a/notes")
+    catalog.link("demo", linked, None)
+    catalog.link("demo", copied, None, copy=True)
+    record = tmp_path / "home/subjects/demo/sources.toml"
+    before = record.read_bytes()
+
+    with pytest.raises(SourceIsLinked, match="lectures is a linked folder"):
+        catalog.link("demo", linked, None, copy=True)
+    with pytest.raises(SourceIsLinked):
+        catalog.link("demo", _folder(tmp_path, "other"), "lectures", copy=True)
+    for folder, name in [
+        (_folder(tmp_path, "b/notes"), None),  # derived
+        (_folder(tmp_path, "c"), "notes"),  # given
+        (linked, "notes"),  # given, for a folder already linked
+    ]:
+        with pytest.raises(SourceIsCopied, match="notes is a copied source"):
+            catalog.link("demo", folder, name)
+
+    assert record.read_bytes() == before
+
+
+def test_relinking_a_folder_whose_derived_name_is_a_copy_returns_it(tmp_path: Path) -> None:
+    catalog = _catalog(tmp_path)
+    linked = _folder(tmp_path, "a/notes")
+    catalog.link("demo", linked, "lectures")
+    catalog.link("demo", _folder(tmp_path, "b/notes"), None, copy=True)
+
+    assert catalog.link("demo", linked, None) == LinkResult("lectures", created=False)
+
+
+def test_a_copy_that_nests_with_a_linked_folder_is_refused(tmp_path: Path) -> None:
+    catalog = _catalog(tmp_path)
+    catalog.link("demo", _folder(tmp_path, "course"), None)
+
+    with pytest.raises(SourceNested):
+        catalog.link("demo", _folder(tmp_path, "course/labs"), None, copy=True)
+
+
+def test_a_copy_from_inside_the_home_is_refused(tmp_path: Path) -> None:
+    catalog = _catalog(tmp_path)
+
+    with pytest.raises(FolderOverlapsHome):
+        catalog.link("demo", _folder(tmp_path, "home/inside"), None, copy=True)
+
+    assert not catalog.exists("demo")
+
+
+def test_two_copies_whose_names_differ_only_in_case_are_refused(tmp_path: Path) -> None:
+    catalog = _catalog(tmp_path)
+    catalog.link("demo", _folder(tmp_path, "a"), "Notes", copy=True)
+
+    with pytest.raises(SourceNameTaken):
+        catalog.link("demo", _folder(tmp_path, "b"), "notes", copy=True)
+
+    assert catalog.link("demo", _folder(tmp_path, "c"), "notes").created is True
+
+
+async def test_a_copied_source_without_its_folder_is_unavailable(tmp_path: Path) -> None:
+    catalog = _catalog(tmp_path)
+    catalog.link("demo", _folder(tmp_path, "course"), None, copy=True)
+    assert await catalog.source_availability("demo") == {"course": False}
+
+    (tmp_path / "home/subjects/demo/materials/course").mkdir(parents=True)
+
+    assert await catalog.source_availability("demo") == {"course": True}

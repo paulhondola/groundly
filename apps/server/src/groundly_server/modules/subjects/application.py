@@ -31,7 +31,10 @@ from groundly_server.modules.subjects.domain import (
     Material,
     NotAFolder,
     Source,
+    SourceIsCopied,
+    SourceIsLinked,
     SourceName,
+    SourceNameTaken,
     SourcesFileInvalid,
     StoreTooNew,
     SubjectBusy,
@@ -93,11 +96,13 @@ class LinkResult:
 
 
 def link_source(
-    registry: SubjectRegistry, subject: str, folder: Path, name: str | None
+    registry: SubjectRegistry, subject: str, folder: Path, name: str | None, copy: bool = False
 ) -> LinkResult:
-    """Link `folder` to the subject, creating the subject when it is new; a folder already
-    linked returns its source. Every refusal comes before anything is written, so a refused
-    link creates nothing. Blocking: call it off the event loop, under the subject's admission."""
+    """Record `folder` as a source of the subject, linked or copied, creating the subject when
+    it is new. A folder already linked returns its source; a copy is found by its name, so it
+    can be refreshed from another folder. A source never changes mode. Every refusal comes
+    before anything is written, so a refused link creates nothing; no file is copied here.
+    Blocking: call it off the event loop, under the subject's admission."""
     subject = SubjectName.parse(subject)
     if not folder.is_absolute():
         raise FolderNotAbsolute(folder)
@@ -114,15 +119,34 @@ def link_source(
         if manifest is None and (leftover := registry.leftover(subject)) is not None:
             raise LeftoverSubjectData(leftover)
         existing = registry.sources(subject) if manifest is not None else []
-        for source in existing:
-            if _same_folder(source.path, target):
-                return LinkResult(source.name, created=False)
         source_name = SourceName.parse(name) if name is not None else SourceName.derive(target)
+        copies = [s.name for s in existing if s.mode == "copied"]
+        if copy:
+            if (found := next((s for s in existing if s.name == source_name), None)) is not None:
+                if found.mode == "linked":
+                    raise SourceIsLinked(source_name)
+                return LinkResult(source_name, created=False)
+            # Two copies differing only in case would share one folder on macOS.
+            if source_name.casefold() in (c.casefold() for c in copies):
+                raise SourceNameTaken(subject, source_name)
+        else:
+            if name in copies:
+                raise SourceIsCopied(source_name)
+            for source in existing:
+                if _same_folder(source.path, target):
+                    return LinkResult(source.name, created=False)
+            if source_name in copies:
+                raise SourceIsCopied(source_name)
         check_link(existing, target, source_name, subject=subject)
         if manifest is None:
             now = datetime.now(UTC).isoformat()
             registry.write_manifest(Manifest(subject, None, now))
-        registry.write_sources(subject, [*existing, Source(source_name, target)])
+        added = (
+            Source(source_name, registry.copy_path(subject, source_name), "copied")
+            if copy
+            else Source(source_name, target)
+        )
+        registry.write_sources(subject, [*existing, added])
     return LinkResult(source_name, created=True)
 
 
@@ -160,8 +184,8 @@ class SubjectCatalog:
     def sources(self, subject: str) -> list[Source]:
         return self._registry.sources(subject)
 
-    def link(self, subject: str, folder: Path, name: str | None) -> LinkResult:
-        return link_source(self._registry, subject, folder, name)
+    def link(self, subject: str, folder: Path, name: str | None, copy: bool = False) -> LinkResult:
+        return link_source(self._registry, subject, folder, name, copy)
 
     async def materials(self, subject: str) -> list[Material]:
         return await self._store.materials(subject)
