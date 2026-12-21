@@ -50,7 +50,7 @@ flowchart TB
 | Mediary, handlers, domain, business storage | 1–2 |
 | RAG service, extraction child | 1; started on demand from 4 |
 | Supervisor (on-demand start, idle stop, restart on next use after a crash, unload) | 4 |
-| Remote device over Tailscale | 9 |
+| Remote device over Tailscale | 9c |
 | ACP bridge, Sandbox service, agent runs | 8 |
 | MeMo service, AST service | future |
 
@@ -332,7 +332,10 @@ flowchart TB
 | Evidence and topics in `subject.db` (schema 2, upgraded in place) | 6a |
 | Questions in `subject.db` | 6b |
 | `progress.db` (attempts and answers, owned by `infra/progress_db.py`, used only by `practice`) | 7 |
-| General configuration commands, `remote.db`, `activity.db`, managed copies | 9 |
+| Managed copies | 9a |
+| General configuration commands | 9b |
+| `remote.db` | 9c |
+| `activity.db` | 9d |
 
 The index stays in the home, never in a linked folder: an unplugged source stays searchable, SQLite never runs on a synced or network filesystem, and Groundly never writes into the student's folders. Linked files are indexed in place, never copied. v2 assumes a v2-only home (no users of v1 data).
 
@@ -361,7 +364,7 @@ erDiagram
 
 `MATERIALS`, `EVIDENCE`, `QUESTIONS` and `TOPICS` live in `subject.db` (Core); the rest in `index.db` (RAG). The file tree is `(source, relative_path)`; no folder table. Both sides record the revision: Core's is what it scanned, RAG's is what the chunks came from, and a mismatch flags a hit `stale` until 5b. In 5b search requires a current active representation.
 
-`vectors` carries no partition column until filtered search arrives; `index.db` rebuilds cleanly on a schema bump when it does. Open: the contents of a knowledge-only bundle (Phase 9).
+`vectors` carries no partition column until filtered search arrives; `index.db` rebuilds cleanly on a schema bump when it does. A knowledge-only bundle holds the `index` part without `materials` ([9a](../superpowers/specs/2026-12-21-v2-phase-9a-bundles-design.md#parts)).
 
 ## 10. Source to evidence
 
@@ -446,7 +449,9 @@ flowchart LR
 | --- | --- |
 | Perimeter (Host allowlist, foreign Origin refused, JSON on API writes), service tokens, `trust_env=False`, symlink refusal, course text as data | 1–2 |
 | Run token, permission seam, sandbox | 8 |
-| Tailscale socket, import and restore trust boundary | 9 |
+| Import trust boundary | 9a |
+| Restore trust boundary | 9b |
+| Tailscale socket | 9c |
 
 Local processes running as the student are trusted. The sandbox is what keeps an agent out of that zone; the run token scopes it and attributes its writes.
 
