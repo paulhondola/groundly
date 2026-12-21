@@ -900,3 +900,160 @@ test("land refuses before the PR is ready", async (t) => {
   const f = await reviewed(t);
   assert.throws(() => land(f.root), /Mark the PR ready first/);
 });
+
+// A ready run whose branch added a file that main then adds too.
+async function conflicting(t: TestContext) {
+  const f = started(t);
+  f.commit("First", { [PLAN_PATH]: marked("xx "), "shared file.txt": "branch\n" });
+  task(f.root, 1);
+  f.commit("Second", { [PLAN_PATH]: marked("xxx") });
+  task(f.root, 2);
+  f.gh.reply("pr list", [pr(f.head())]);
+  f.gh.reply("run list", ciRow("completed", "success"));
+  await ci(f.root);
+  review(f.root, reviewReport(f));
+  f.gh.write("pr ready", { "pr list": [pr(f.head(), { isDraft: false })] });
+  await ready(f.root, noWait);
+  f.pushMain({ "shared file.txt": "main\n" });
+  return f;
+}
+// What a merge-resolver leaves: a merge of `ref` with the conflict settled.
+function resolve(f: Fixture, ref = "origin/main") {
+  spawnSync("git", ["merge", ref], { cwd: f.root });
+  return f.commit("Merge main", { "shared file.txt": "both\n" });
+}
+const HOLD_ROLES = ["correctness-reviewer", "requirements-reviewer", "testing-reviewer"];
+const holdReport = (f: Fixture, findings: Finding[] = []) => reviewReport(f, {
+  findings,
+  coverage: HOLD_ROLES.map((role) => ({ role, head: f.head(), status: "reviewed", evidence: "Read the resolution" })),
+});
+
+test("a conflict goes to a resolver and the run is held", async (t) => {
+  const f = await conflicting(t);
+  const before = f.head();
+  const target = f.git("rev-parse", "origin/main");
+  assert.deepEqual(land(f.root).next, { step: "resolve", target, conflicts: ["shared file.txt"] });
+  assert.equal(f.head(), before);
+  assert.equal(f.git("status", "--porcelain"), "");
+  resolve(f);
+  assert.equal(nextStep(f.root)?.step, "land");
+  assert.equal(land(f.root).next.step, "publish");
+  const { landing } = recorded(f.root);
+  assert.equal(landing?.hold, "conflict resolved by an agent");
+  assert.equal(landing?.reviewed, before);
+  assert.equal(landing?.resolving, undefined);
+  pushed(f);
+  await ci(f.root);
+  assert.equal(nextStep(f.root)?.step, "review");
+  review(f.root, holdReport(f));
+  assert.deepEqual(nextStep(f.root), { step: "held", reason: "conflict resolved by an agent", blockers: [] });
+  assert.equal(land(f.root).next.step, "held");
+  assert.deepEqual(mergeCalls(f.gh), []);
+});
+
+test("a resolver's commit must merge the recorded target onto the run's head", async (t) => {
+  const f = await conflicting(t);
+  land(f.root);
+  f.pushMain({ "later.txt": "x\n" });
+  resolve(f);
+  assert.throws(() => land(f.root), /isn't the expected merge of main/);
+});
+
+test("main moving while a resolver works costs one more lap", async (t) => {
+  const f = await conflicting(t);
+  const target = f.git("rev-parse", "origin/main");
+  land(f.root);
+  f.pushMain({ "later.txt": "x\n" });
+  resolve(f, target);
+  assert.equal(land(f.root).next.step, "publish");
+  assert.equal(land(f.root).next.step, "publish");
+  assert.equal(recorded(f.root).landing?.laps, 2);
+  assert.equal(recorded(f.root).landing?.hold, "conflict resolved by an agent");
+});
+
+test("the hold review needs its three reviewers", async (t) => {
+  const f = await conflicting(t);
+  land(f.root);
+  resolve(f);
+  land(f.root);
+  pushed(f);
+  await ci(f.root);
+  const report = holdReport(f);
+  assert.throws(() => review(f.root, { ...report, coverage: report.coverage.slice(1) }), /correctness-reviewer/);
+});
+
+test("a blocker in the hold review is fixed once, then shown to Paul", async (t) => {
+  const f = await conflicting(t);
+  land(f.root);
+  resolve(f);
+  land(f.root);
+  pushed(f);
+  await ci(f.root);
+  review(f.root, holdReport(f, [blocker]));
+  assert.equal(nextStep(f.root)?.step, "fix-review");
+  f.commit("Repair");
+  fix(f.root);
+  assert.deepEqual(recorded(f.root).landing?.fixed, ["review"]);
+  pushed(f);
+  await ci(f.root);
+  assert.equal(nextStep(f.root)?.step, "review");
+  review(f.root, holdReport(f, [blocker]));
+  assert.deepEqual(nextStep(f.root), { step: "held", reason: "conflict resolved by an agent", blockers: [blocker] });
+});
+
+test("a fix after taking main in holds the run, and a second CI failure asks Paul", async (t) => {
+  const f = await readied(t);
+  f.pushMain({ "other.txt": "from main\n" });
+  land(f.root);
+  pushed(f);
+  f.gh.reply("run list", ciRow("completed", "failure"));
+  await ci(f.root);
+  assert.equal(nextStep(f.root)?.step, "fix-ci");
+  f.commit("Repair");
+  fix(f.root);
+  assert.equal(recorded(f.root).landing?.hold, "fixed after merging main");
+  assert.deepEqual(recorded(f.root).landing?.fixed, ["ci"]);
+  pushed(f);
+  await ci(f.root);
+  assert.equal(nextStep(f.root)?.step, "ask");
+});
+
+test("a waived blocker holds the run before any update", async (t) => {
+  const f = await readied(t, [{ ...blocker, waived: "Paul: by design" }]);
+  f.pushMain({ "other.txt": "from main\n" });
+  const before = f.head();
+  assert.deepEqual(land(f.root).next, { step: "held", reason: "a blocker was waived", blockers: [] });
+  assert.equal(f.head(), before);
+});
+
+test("a held run takes main in again and stays held", async (t) => {
+  const f = await readied(t, [{ ...blocker, waived: "Paul: by design" }]);
+  land(f.root);
+  f.pushMain({ "other.txt": "from main\n" });
+  assert.equal(land(f.root).next.step, "publish");
+  pushed(f);
+  await ci(f.root);
+  assert.equal(nextStep(f.root)?.step, "held");
+  assert.equal(land(f.root).next.step, "held");
+  assert.deepEqual(mergeCalls(f.gh), []);
+});
+
+test("land closes a held run that Paul merged", async (t) => {
+  const f = await readied(t, [{ ...blocker, waived: "Paul: by design" }]);
+  land(f.root);
+  f.gh.reply("pr list", [pr(f.head(), { isDraft: false, state: "MERGED" })]);
+  assert.equal(nextStep(f.root)?.step, "land");
+  assert.equal(land(f.root).next.step, "done");
+  assert.deepEqual(mergeCalls(f.gh), []);
+});
+
+test("a commit made after the review is never merged unread", async (t) => {
+  const f = await readied(t);
+  f.commit("Repair");
+  fix(f.root);
+  pushed(f);
+  await ci(f.root);
+  assert.equal(land(f.root).next.step, "review");
+  assert.deepEqual(mergeCalls(f.gh), []);
+  assert.equal(recorded(f.root).done, false);
+});

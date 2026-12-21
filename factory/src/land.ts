@@ -22,20 +22,23 @@ function ownMerge(root: string, ours: string, theirs: string): string | null {
   }
 }
 
-// Moves the run to the merge of `target` at HEAD. Unless a resolver made it, the merge must be
+// Moves the run to the merge of main at HEAD. A resolver's merge holds the run. Any other must be
 // exactly Git's own, so it adds nothing a reviewer hasn't read.
-function acceptMerge(root: string, run: LandingRun, target: string): Run {
+function acceptMerge(root: string, run: LandingRun, fetched: string): Run {
+  const { resolving, ...landing } = run.landing;
+  const target = resolving?.target ?? fetched;
   const parents = git(root, "rev-list", "--parents", "-1", "HEAD").split(" ").slice(1);
   requireCondition(parents.length === 2 && parents[0] === run.head && parents[1] === target,
     "The commit isn't the expected merge of main onto this run's head");
-  requireCondition(ownMerge(root, run.head, target) === git(root, "rev-parse", "HEAD^{tree}"),
+  requireCondition(resolving || ownMerge(root, run.head, target) === git(root, "rev-parse", "HEAD^{tree}"),
     "The merge differs from Git's own merge of main");
   checkFiles(root, target, approvedPlan(root, run).body);
-  const { landing } = run;
   const merged = head(root);
+  const hold = resolving ? landing.hold ?? "conflict resolved by an agent" : landing.hold;
+  const reviewed = !resolving && landing.reviewed === run.head ? merged : landing.reviewed;
   return save(root, {
     ...run, head: merged, base: target,
-    landing: { ...landing, laps: landing.laps + 1, fixed: [], reviewed: landing.reviewed === run.head ? merged : landing.reviewed },
+    landing: { ...landing, laps: landing.laps + 1, fixed: [], reviewed, ...(hold ? { hold } : {}) },
   });
 }
 
@@ -67,11 +70,19 @@ export function land(root: string): Status {
   }
   if (!isAncestor(root, target, "HEAD")) {
     requireCondition(landing.laps < LAPS, `No landing laps left (${LAPS} used)`);
-    git(root, "merge", "--no-edit", "origin/main");
+    try {
+      git(root, "merge", "--no-edit", "origin/main");
+    } catch (error) {
+      const conflicts = git(root, "diff", "--name-only", "--diff-filter=U", "-z").split("\0").filter(Boolean);
+      if (!conflicts.length) throw error;
+      git(root, "merge", "--abort");
+      save(root, { ...run, landing: { ...landing, resolving: { target, conflicts } } });
+      return report();
+    }
     acceptMerge(root, landingRun, target);
     return report();
   }
-  const mergeable = !landing.hold && run.ci?.head === run.head && run.ci.result === "passed"
+  const mergeable = !landing.hold && landing.reviewed === run.head && run.ci?.head === run.head && run.ci.result === "passed"
     && pr?.state === "OPEN" && pr.headRefOid === run.head && pr.baseRefName === "main";
   if (!mergeable) return report();
   gh(root, "pr", "merge", String(pr.number), "--merge", "--match-head-commit", run.head);

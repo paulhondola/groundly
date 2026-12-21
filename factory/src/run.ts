@@ -344,7 +344,15 @@ export function fix(root: string): Run {
   const run = loadActive(root);
   const next = pendingTask(root, run);
   requireCondition(!next, `Task ${next?.number} is next`);
-  return acceptCommits(root, run, null);
+  const accepted = acceptCommits(root, run, null);
+  const { landing } = run;
+  if (!landing) return accepted;
+  // No reviewer has read a fix made after the review, so Paul merges.
+  const kind = run.ci?.head === run.head && run.ci.result === "failed" ? "ci" : "review";
+  return save(root, {
+    ...accepted,
+    landing: { ...landing, hold: landing.hold ?? "fixed after merging main", fixed: [...landing.fixed, kind] },
+  });
 }
 
 export function note(root: string, text: string): Run {
@@ -377,10 +385,24 @@ function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision
   if (pr && !run.pr && !isAncestor(root, run.start, pr.headRefOid)) {
     return { step: "ask", reason: `The open PR does not contain this delivery's starting commit: ${pr.url}` };
   }
+  const { landing } = run;
+  if (landing?.resolving) return { step: "resolve", ...landing.resolving };
   if (pr?.headRefOid !== revision) return { step: "publish" };
   if (run.ci?.head !== revision) return { step: "ci" };
-  if (run.ci.result === "failed") return { step: "fix-ci", runId: run.ci.runId, attempt: run.ci.attempt };
-  if (run.landing) return { step: "land" };
+  if (run.ci.result === "failed") {
+    if (landing?.fixed.includes("ci")) return { step: "ask", reason: "CI failed again after a fix made while landing" };
+    return { step: "fix-ci", runId: run.ci.runId, attempt: run.ci.attempt };
+  }
+  if (landing) {
+    if (!landing.hold) {
+      return landing.reviewed === revision ? { step: "land" }
+        : { step: "ask", reason: "The branch has changes no reviewer has read" };
+    }
+    if (landing.reviewed !== revision) return { step: "review" };
+    const blockers = run.review ? openBlockers(run.review) : [];
+    if (blockers.length && !landing.fixed.includes("review")) return { step: "fix-review", blockers };
+    return { step: "held", reason: landing.hold, blockers };
+  }
   if (run.review?.head !== revision) return { step: "review" };
   const blockers = openBlockers(run.review);
   return blockers.length ? { step: "fix-review", blockers } : { step: "ready" };
