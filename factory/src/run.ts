@@ -370,6 +370,8 @@ export const openBlockers = (review: Review) =>
 
 function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision: string): Next {
   if (!pr && run.pr) return { step: "ask", reason: `The delivery's PR could not be found: ${run.pr.url}` };
+  // `land` closes the record of a PR that was merged after it was ready.
+  if (pr?.state === "MERGED" && run.landing) return { step: "land" };
   if (pr && pr.state !== "OPEN") return { step: "ask", reason: `PR ${pr.url} was ${pr.state.toLowerCase()} during the run` };
   if (pr && pr.baseRefName !== "main") return { step: "ask", reason: `PR ${pr.url} doesn't target main` };
   if (pr && !run.pr && !isAncestor(root, run.start, pr.headRefOid)) {
@@ -397,7 +399,12 @@ export function status(root: string): Status | null {
   if (reason) return report({ step: "ask", reason });
   const pending = pendingTask(root, run);
   const revision = head(root);
-  if (revision !== run.head) return report(pending ? { step: "check-task", task: pending.number, title: pending.title } : { step: "check-fix" });
+  if (revision !== run.head) {
+    // A merge during landing is `land`'s to accept or refuse.
+    const merge = git(root, "rev-list", "--parents", "-1", "HEAD").split(" ").length === 3;
+    if (run.landing && merge) return report({ step: "land" });
+    return report(pending ? { step: "check-task", task: pending.number, title: pending.title } : { step: "check-fix" });
+  }
   if (pending) return report({ step: "task", task: pending.number, title: pending.title });
   const pr = findPr(root, run);
   return report(nextAfterTasks(root, run, pr, revision), pr);

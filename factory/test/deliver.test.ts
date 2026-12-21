@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { ci, ready, review, type PullRequest } from "../src/github.ts";
+import { land } from "../src/land.ts";
 import { parsePlan } from "../src/plan.ts";
 import { draftPlan, fix, load, note, pendingTask, remember, round, save, start, status, task, type Finding, type Review, type Run } from "../src/run.ts";
 
@@ -815,4 +816,87 @@ test("ready accepts a PR that is already out of draft", async (t) => {
   await ready(f.root, noWait);
   assert.deepEqual(readyCalls(f.gh), []);
   assert.equal(recorded(f.root).landing?.reviewed, f.head());
+});
+
+const mergeCalls = (gh: Fixture["gh"]) => gh.calls().filter((call) => call.startsWith("pr merge"));
+// What GitHub shows after the orchestrator pushes.
+const pushed = (f: Fixture) => f.gh.reply("pr list", [pr(f.head(), { isDraft: false })]);
+const merges = (f: Fixture) =>
+  f.gh.write("pr merge", { "pr list": [pr(f.head(), { isDraft: false, state: "MERGED" })] });
+
+test("land merges a ready PR that contains main", async (t) => {
+  const f = await readied(t);
+  merges(f);
+  assert.equal(land(f.root).next.step, "done");
+  assert.deepEqual(mergeCalls(f.gh), [`pr merge 7 --merge --match-head-commit ${f.head()}`]);
+  assert.equal(recorded(f.root).done, true);
+});
+
+test("land takes main in, waits for CI and then merges", async (t) => {
+  const f = await readied(t);
+  const before = f.head();
+  f.pushMain({ "other.txt": "from main\n" });
+  assert.equal(land(f.root).next.step, "publish");
+  const run = recorded(f.root);
+  assert.equal(run.head, f.head());
+  assert.equal(run.base, f.git("rev-parse", "origin/main"));
+  assert.deepEqual(f.git("rev-list", "--parents", "-1", "HEAD").split(" ").slice(1), [before, run.base]);
+  assert.deepEqual(run.landing, { reviewed: f.head(), laps: 1, fixed: [] });
+  assert.deepEqual(mergeCalls(f.gh), []);
+  pushed(f);
+  assert.equal(nextStep(f.root)?.step, "ci");
+  await ci(f.root);
+  assert.equal(nextStep(f.root)?.step, "land");
+  merges(f);
+  assert.equal(land(f.root).next.step, "done");
+});
+
+test("land runs another lap when main moves, and refuses a sixth", async (t) => {
+  const f = await readied(t);
+  for (let lap = 1; lap <= 5; lap++) {
+    f.pushMain({ [`main-${lap}.txt`]: "x\n" });
+    assert.equal(land(f.root).next.step, "publish");
+    assert.equal(recorded(f.root).landing?.laps, lap);
+  }
+  f.pushMain({ "main-6.txt": "x\n" });
+  assert.throws(() => land(f.root), /No landing laps left \(5 used\)/);
+  assert.deepEqual(mergeCalls(f.gh), []);
+});
+
+test("land refuses a merge that differs from Git's own", async (t) => {
+  const f = await readied(t);
+  f.pushMain({ "other.txt": "from main\n" });
+  f.git("merge", "--no-commit", "origin/main");
+  f.commit("Merge with an extra change", { "extra.txt": "from neither side\n" });
+  assert.equal(nextStep(f.root)?.step, "land");
+  assert.throws(() => land(f.root), /differs from Git's own merge/);
+  assert.equal(recorded(f.root).landing?.laps, 0);
+});
+
+test("land accepts its own merge after an interrupted call", async (t) => {
+  const f = await readied(t);
+  f.pushMain({ "other.txt": "from main\n" });
+  f.git("merge", "--no-edit", "origin/main");
+  assert.equal(nextStep(f.root)?.step, "land");
+  assert.equal(land(f.root).next.step, "publish");
+  assert.equal(recorded(f.root).landing?.hold, undefined);
+});
+
+test("delivery files that arrive from main pass the file guard", async (t) => {
+  const f = await readied(t);
+  f.pushMain({ "factory/tool.ts": "changed on main\n", ".claude/agents/a.md": "changed on main\n" });
+  assert.equal(land(f.root).next.step, "publish");
+  assert.doesNotThrow(() => start(f.root, PLAN_PATH));
+});
+
+test("land reports GitHub's refusal and leaves the run open", async (t) => {
+  const f = await readied(t);
+  f.gh.fail("pr merge", "Pull request is not mergeable");
+  assert.throws(() => land(f.root), /not mergeable/);
+  assert.equal(recorded(f.root).done, false);
+});
+
+test("land refuses before the PR is ready", async (t) => {
+  const f = await reviewed(t);
+  assert.throws(() => land(f.root), /Mark the PR ready first/);
 });
