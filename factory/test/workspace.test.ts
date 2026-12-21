@@ -83,7 +83,7 @@ test("phases share Git objects while keeping drafts and run directories separate
   assert.throws(() => validateWorkspacePlan(root, plan), /Open this plan in its phase workspace/);
 });
 
-test("reopening a phase accepts its branch renamed between the codex/ and the current form until delivery starts", (t) => {
+test("a renamed phase follows its branch to the new name until delivery starts", (t) => {
   const root = mkdtempSync(join(tmpdir(), "factory renamed "));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   git(root, "init", "-b", "main");
@@ -91,26 +91,26 @@ test("reopening a phase accepts its branch renamed between the codex/ and the cu
   git(root, "init", "--bare", "origin");
   git(root, "remote", "add", "origin", join(root, "origin"));
   git(root, "push", "origin", "main");
-  git(root, "branch", "codex/v2-phase-7");
+  git(root, "branch", "v2-phase-7"); // A phase opens on its branch when it already exists.
   const home = join(root, "home");
   const opened = ensureWorkspace(root, "7", home);
-  assert.equal(opened.branch, "codex/v2-phase-7");
   const plan = "docs/superpowers/plans/test.md";
   bindWorkspacePlan(opened.root, plan);
-
-  git(opened.root, "branch", "-m", "v2-phase-7");
-  assert.deepEqual(ensureWorkspace(root, "7", home), { ...opened, branch: "v2-phase-7", plan });
-  assert.equal(phaseWorkspace(opened.root)?.branch, "v2-phase-7");
-
-  // A retrospective's branch is not the phase's branch.
-  git(opened.root, "switch", "-c", "retro-phase-7");
-  assert.equal(ensureWorkspace(root, "7", home).branch, "v2-phase-7");
+  renameWorkspace(opened.root, "7a");
+  assert.equal(ensureWorkspace(root, "7a", home).branch, "v2-phase-7");
 
   // A delivery belongs to the branch it started on.
-  git(opened.root, "switch", "v2-phase-7");
-  writeFileSync(join(stateDirectory(opened.root), "run.json"), "{}");
-  git(opened.root, "branch", "-m", "codex/v2-phase-7");
-  assert.equal(ensureWorkspace(root, "7", home).branch, "v2-phase-7");
+  const record = join(stateDirectory(opened.root), "run.json");
+  writeFileSync(record, "{}");
+  git(opened.root, "branch", "-m", "v2-phase-7a");
+  assert.equal(ensureWorkspace(root, "7a", home).branch, "v2-phase-7");
+  rmSync(record);
+  assert.deepEqual(ensureWorkspace(root, "7a", home), { ...opened, phase: "7a", branch: "v2-phase-7a", plan });
+  assert.equal(phaseWorkspace(opened.root)?.branch, "v2-phase-7a");
+
+  // A retrospective's branch is not the phase's branch.
+  git(opened.root, "switch", "-c", "retro-phase-7a");
+  assert.equal(ensureWorkspace(root, "7a", home).branch, "v2-phase-7a");
 });
 
 test("opening a phase installs lefthook hooks when lefthook.yml is present", (t) => {

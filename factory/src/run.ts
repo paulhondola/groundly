@@ -47,7 +47,6 @@ export interface Landing {
 
 // `head` is the last commit the script accepted. `planBlob` is the approved plan.
 export interface SessionLocator {
-  host: "codex" | "claude-code";
   session: string;
   root: string;
 }
@@ -94,7 +93,7 @@ export interface Status {
 }
 
 // Files that control a run. A run must not rewrite its own rules.
-const DELIVERY_FILES = [".claude", ":(exclude).claude/rules", ".mcp.json", ".agents", ".codex", "factory"];
+const DELIVERY_FILES = [".claude", ":(exclude).claude/rules", ".mcp.json", "factory"];
 const RULE_FILES = ["AGENTS.md", "CLAUDE.md", ".claude/rules", ".github"];
 
 const recordPath = (root: string) =>
@@ -238,11 +237,11 @@ export function registerPhasePlan(root: string, path: string, checked: string): 
   bindWorkspacePlan(root, path);
 }
 
-export function recordSession(root: string, run: Run, host: string, session: string): void {
-  requireCondition((host === "codex" || host === "claude-code") && session.trim(), "A valid delivery host and session are required");
+export function recordSession(root: string, run: Run, session: string): void {
+  requireCondition(session.trim(), "A delivery session is required");
   const sessions = run.sessions ?? [];
-  if (!sessions.some((entry) => entry.host === host && entry.session === session && entry.root === root)) {
-    save(root, { ...run, sessions: [...sessions, { host, session, root }] });
+  if (!sessions.some((entry) => entry.session === session && entry.root === root)) {
+    save(root, { ...run, sessions: [...sessions, { session, root }] });
   }
 }
 

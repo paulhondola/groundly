@@ -11,7 +11,7 @@ import { test, type TestContext } from "node:test";
 import { ci, ready, review, type PullRequest } from "../src/github.ts";
 import { land } from "../src/land.ts";
 import { parsePlan } from "../src/plan.ts";
-import { draftPlan, fix, load, note, pendingTask, remember, round, save, start, status, task, type Finding, type Review, type Run } from "../src/run.ts";
+import { draftPlan, fix, load, note, pendingTask, recordSession, remember, round, save, start, status, task, type Finding, type Review, type Run } from "../src/run.ts";
 
 const PLAN_PATH = "docs/superpowers/plans/feature.md";
 const PLAN = `# Plan
@@ -215,7 +215,7 @@ test("rule files may change only when the plan declares them", async (t) => {
 });
 
 test("start refuses changes to anything that controls a run", async (t) => {
-  for (const path of [".claude/settings.local.json", ".claude/commands/a.md", ".mcp.json", ".agents/skills/a/SKILL.md"]) {
+  for (const path of [".claude/settings.local.json", ".claude/commands/a.md", ".mcp.json"]) {
     await t.test(path, (t) => {
       const f = fixture(t);
       f.commit("Control", { [path]: "x\n" });
@@ -385,6 +385,14 @@ test("rounds are charged once per commit and stop at the limit", (t) => {
   next();
   assert.throws(() => round(root, "review"), /no review rounds left/i);
   assert.throws(() => round(root, "other" as "ci"), /ci or review/i);
+});
+
+test("a session is recorded once", (t) => {
+  const { root } = started(t);
+  recordSession(root, recorded(root), "abc");
+  recordSession(root, recorded(root), "abc");
+  assert.deepEqual(recorded(root).sessions, [{ session: "abc", root }]);
+  assert.throws(() => recordSession(root, recorded(root), " "), /session/i);
 });
 
 test("notes are kept in order", (t) => {
