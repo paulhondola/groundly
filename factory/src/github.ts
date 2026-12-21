@@ -151,8 +151,12 @@ export function review(root: string, report: Review) {
     requireCondition(["blocker", "advice"].includes(finding?.severity), "A finding's severity is blocker or advice");
     requireCondition(finding.waived === undefined || isText(finding.waived), "A waived blocker needs Paul's reason");
   }
-  save(root, { ...run, review: report, ...(run.landing && held ? { landing: { ...run.landing, reviewed: run.head } } : {}) });
-  return { blockers: openBlockers(report), advice: adviceIn(report) };
+  // A later review reads only the fix, so earlier advice and waivers it doesn't mention still count.
+  const kept = (run.review?.findings ?? []).filter((old) => (old.severity === "advice" || old.waived)
+    && !report.findings.some((found) => found.role === old.role && found.where === old.where && found.problem === old.problem));
+  const combined = { ...report, findings: [...report.findings, ...kept] };
+  save(root, { ...run, review: combined, ...(run.landing && held ? { landing: { ...run.landing, reviewed: run.head } } : {}) });
+  return { blockers: openBlockers(combined), advice: adviceIn(combined) };
 }
 
 const adviceIn = (report: Review) => report.findings.filter((finding) => finding.severity === "advice");

@@ -77,7 +77,9 @@ export type Next =
   | { step: "ask"; reason: string }
   | { step: "resolve"; target: string; conflicts: string[] }
   | { step: "held"; reason: string; blockers: Finding[] }
-  | { step: "check-fix" | "publish" | "ci" | "review" | "ready" | "land" | "done" };
+  // `since` is the commit the last review covered.
+  | { step: "review"; since?: string }
+  | { step: "check-fix" | "publish" | "ci" | "ready" | "land" | "done" };
 
 export interface Status {
   plan: string;
@@ -275,7 +277,9 @@ export function start(root: string, planPath: string, { accept = false } = {}): 
   if (current && !current.done) {
     const base = git(root, "merge-base", "origin/main", "HEAD");
     checkFiles(root, base, plan.body);
-    return save(root, { ...current, base, planBlob, head: head(root) });
+    // What Paul accepted changes more than a fix does, so the next review reads the whole PR.
+    const review = current.landing ? current.review : null;
+    return save(root, { ...current, base, planBlob, head: head(root), review });
   }
 
   requireCondition(plan.tasks.some((task) => task.marks.includes(false)), "The plan has nothing left to do");
@@ -403,7 +407,7 @@ function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision
     if (blockers.length && !landing.fixed.includes("review")) return { step: "fix-review", blockers };
     return { step: "held", reason: landing.hold, blockers };
   }
-  if (run.review?.head !== revision) return { step: "review" };
+  if (run.review?.head !== revision) return { step: "review", ...(run.review ? { since: run.review.head } : {}) };
   const blockers = openBlockers(run.review);
   return blockers.length ? { step: "fix-review", blockers } : { step: "ready" };
 }
