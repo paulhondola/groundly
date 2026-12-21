@@ -57,7 +57,57 @@ const internals=[
  [['Isolated process','The agent would run outside the student’s home and course folders.'],['Scoped tool channel',12],['Code runner · future','Student submissions would require separate execution limits and a dedicated runner.']],
  [['Granite-Docling','Proposed alternative reader for comparison.'],['MinerU','Proposed optional research adapter.'],['Extraction boundary',9]]
 ]
-const coords=[[156,112],[430,112],[704,112],[156,350],[430,350],[704,350],[156,594],[430,594],[704,594],[156,830],[430,830],[704,830],[1000,195],[1000,435],[156,1070]]
+// World coordinates leave room for each local neighborhood to unfold.
+const coords=[
+ [295,175],[870,16],[1390,220],[147,704],[798,590],[1416,930],
+ [394,1190],[944,1370],[1580,1490],[468,1835],[1096,2035],[1770,2020],
+ [1970,494],[2425,950],[-150,1670]
+]
+const v1='https://github.com/paulhondola/groundly/blob/d4cc0fb/docs/superpowers/specs/'
+nodes[12][1]='V1 experiment · V2 planned'
+nodes[12][2]='The v1 experiment used one ACP driver for Claude, Codex and agy. A separate bridge and sandbox are planned for v2.'
+internals[12]=[
+ ['AgentDriver','V1 · A shared interface lets the runner start a session, receive events and stop the process without parsing provider-specific messages.'],
+ ['ACP session','V1 · AcpDriver starts the selected adapter, initializes a session and sends the task.'],
+ ['RunEvent','V1 · The driver translates provider updates into events for readiness, text, tool calls and completion.'],
+ ['Scoped MCP','V1 · Groundly restricts the available tools to the chosen flow and subject. Tool outcomes determine whether a write succeeded.'],
+ ['Audit','V1 · The experiment surfaced unapproved tool activity. Auditing alone did not isolate the process.'],
+ ['V2 sandbox',13]]
+internals[7]=[
+ ['Extract',9],['Chunk','Indexing · Split the extracted text into page-local passages so the question can point back to its source.'],
+ ['Embed',10],['Index',8],['Search',11],['Rerank','Search · An optional cross-encoder reorders the fused results before RAG returns passages and their source locations.']]
+const shortNames=[
+ ['Parse','HTTP client'],['Library','Topic map','Submit'],['HTTP','Relay','Tools'],['Queue','Run','Finish'],
+ ['Entry points','Mediary','Jobs','RAG'],['Subjects','Sources'],['Startup','Worker','Idle timeout'],[],
+ ['Revision','SQLite','Candidates'],['Snapshot','Cache','RapidOCR','Adapters'],['Chunks','BGE-M3','Vectors'],
+ ['Query','Channels','Fusion','Rerank'],[],['Isolation','Tools','Code runner'],['Granite','MinerU','Extraction']
+]
+const layouts={
+ 2:[[-119,-60],[104,55]],
+ 3:[[-114,-69],[106,-64],[14,106]],
+ 4:[[-110,-80],[93,-95],[127,65],[-93,91]],
+ 6:[[-121,-58],[-16,-123],[113,-84],[133,51],[18,102],[-120,68]]
+}
+const branches={2:[[0,1]],3:[[0,1],[1,2]],4:[[0,1],[1,2],[1,3]],6:[[0,1],[1,2],[2,3],[3,4],[4,5]]}
+function layout(i){
+ if(i===12)return [[-132,35],[-88,-88],[34,-119],[132,-37],[112,74],[-69,98]]
+ const count=internals[i].length
+ const angle=count===6?0:Math.sin(i*7)*.23
+ return layouts[count].map(([x,y])=>[x*Math.cos(angle)-y*Math.sin(angle),x*Math.sin(angle)+y*Math.cos(angle)])
+}
+function focusScale(){return Math.max(.69,Math.min(2,board.clientWidth/380,(board.clientHeight-89)/308))}
+function overviewScale(all){return Math.min((board.clientWidth-24)/(all?3090:2250),(board.clientHeight-96)/2490)}
+function unfold(){
+ const v=Math.max(0,Math.min(1,(zoom-.51)/.43))
+ const f=reduced.matches?Number(v>.5):v*v*(3-2*v)
+ world.style.setProperty('--spread',f)
+ world.style.setProperty('--childAlpha',Math.max(0,2*f-1))
+ world.style.setProperty('--orbScale',Math.min(2.22,Math.max(.63,.51/zoom)))
+ world.style.setProperty('--title',Math.min(65,Math.max(11,13/zoom))+'px')
+ world.style.setProperty('--light',1-f*.82)
+ world.classList.toggle('deep',f>.68)
+ for(const group of document.querySelectorAll('.inside'))group.inert=f<=.68
+}
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
 let selected=7,task='Search',step=0,timer=null,inspect=true,detail=null
 const board=$('#board'),world=$('#world')
@@ -65,7 +115,7 @@ let cx=430,cy=460,zoom=1,animation=0
 function paint(){
  const left=board.clientWidth/2-cx*zoom,top=board.clientHeight/2-cy*zoom
  world.style.transform='translate('+left+'px,'+top+'px) scale('+zoom+')'
- world.classList.toggle('deep',zoom>=1.04)
+ unfold()
  const pitch=28*2**(Math.log2(zoom)%1)
  board.style.backgroundSize=pitch+'px '+pitch+'px'
  board.style.backgroundPosition=left+'px '+top+'px'
@@ -75,24 +125,24 @@ function fly(x,y,k){
  cancelAnimationFrame(animation)
  const sx=cx,sy=cy,sz=zoom,start=performance.now()
  function frame(time){
- const f=reduced.matches?1:Math.min(1,(time-start)/480),a=f*f*(3-2*f)
+ const f=reduced.matches?1:Math.min(1,(time-start)/760),a=f*f*(3-2*f)
  cx=sx+(x-sx)*a;cy=sy+(y-sy)*a;zoom=sz+(k-sz)*a;paint()
  if(f<1)animation=requestAnimationFrame(frame)
  }
  animation=requestAnimationFrame(frame)
 }
 function fit(all=true){
- fly(all?570:430,all?590:473,Math.min(board.clientWidth/(all?1170:876),(board.clientHeight-94)/(all?1180:950)))
+ fly(all?1135:930,1020,overviewScale(all))
 }
 function stop(){clearInterval(timer);timer=null}
 function choose(i,part=null){
  stop();inspect=true;selected=i;detail=part;render()
- fly(...coords[i],Math.max(1.09,Math.min(1.65,board.clientWidth/282)))
+ fly(...coords[i],part?Math.max(zoom,focusScale()):focusScale())
 }
 function trace(i){
  step=i;inspect=false;detail=null;selected=paths[task][step][1];render()
  const [a,b]=paths[task][step], [x,y]=coords[a],[u,v]=coords[b]
- fly((x+u)/2,(y+v)/2,Math.min(.96,board.clientWidth/(Math.abs(x-u)+244),(board.clientHeight-100)/(Math.abs(y-v)+168)))
+ fly((x+u)/2,(y+v)/2,Math.min(.62,board.clientWidth/(Math.abs(x-u)+405),(board.clientHeight-110)/(Math.abs(y-v)+320)))
 }
 function next(){trace((step+1)%paths[task].length)}
 function btn(parent,title,action){
@@ -118,29 +168,46 @@ const icons=nodes.map(([name],i)=>{
  b.setAttribute('aria-label','Inspect '+name)
  b.innerHTML='<svg viewBox="-50 -50 100 100" aria-hidden="true"><circle class="edge" r="48" stroke="#525d6d" fill="#0b0d10"/><g class="dots" fill="#e7eaee">'+dots+'</g></svg><span>'+name+'</span>'
  const inside=document.createElement('div');inside.className='inside';unit.append(inside)
- for(const [text,info] of internals[i]){
-   const link=document.createElement('button');link.textContent=text
+ const pos=layout(i)
+ const edges=i===12?[[0,1],[1,2],[1,3],[2,4],[3,4]]:branches[pos.length]
+ const links=edges.map(([a,c])=>[pos[a],pos[c]])
+ links.push([[0,0],pos[0]])
+ if(i===12)links.push([[0,0],pos[5]])
+ else if(pos.length>2)links.push([[0,0],pos[pos.length-2]])
+ const net=document.createElementNS('http://www.w3.org/2000/svg','svg')
+ net.setAttribute('viewBox','-200 -200 400 400');net.setAttribute('class','net')
+ net.innerHTML=links.map(([p,q],j)=>{
+   const path='M'+p.join(' ')+' L'+q.join(' ')
+   const pulse=reduced.matches?'':'<circle r="1.7" fill="white"><animateMotion path="'+path+'" dur="3.8s" begin="-'+(j*.74)+'s" repeatCount="indefinite"/></circle>'
+   return '<path d="'+path+'" stroke="#8291a3" stroke-width=".8" fill="none"/>'+pulse
+ }).join('')
+ unit.prepend(net)
+ internals[i].forEach(([text,info],j)=>{
+   const [dx,dy]=pos[j],link=document.createElement('button')
    const target=typeof info==='number'
-   if(target)link.className='target'
+   link.style.setProperty('--dx',dx+'px');link.style.setProperty('--dy',dy+'px')
+   link.setAttribute('aria-label',text)
+   const ball=b.firstElementChild.cloneNode(true)
+   for(const dot of ball.querySelectorAll('.dots circle'))dot.setAttribute('r',Number(dot.getAttribute('r'))*1.36)
+   ball.querySelector('.dots').setAttribute('transform','rotate('+(j*41)+')')
+   const caption=document.createElement('span')
+   caption.textContent=(shortNames[i][j]||text)+(target?' ↗':'')
+   link.append(ball,caption)
    link.onclick=()=>target?choose(info):choose(i,info)
    inside.append(link)
- }
+ })
  return b
 })
 function wires(){
  const [from,to]=paths[task][step]
  let svg=''
- for(const [x,y,w,h,title,future] of [[15,-12,830,226,'01   CLIENTS & TOOLS'],[15,224,830,230,'02   CORE'],[876,55,248,492,'PLANNED · ACP',true],[15,944,282,234,'FUTURE · OCR',true]]){
-   svg+='<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="18" stroke="#424c5c" fill="#121921" fill-opacity=".4" stroke-dasharray="'+(future?'8 7':'0')+'"/><text x="'+(x+16)+'" y="'+(y+28)+'" fill="#a8b1c0">'+title+'</text>'
- }
- svg+='<path d="M25 454V695H284V454" stroke="#475365" fill="#10151c"/><path d="M300 468H845V933H15V705H300Z" fill="#10151c" fill-opacity=".55" stroke="#525d6d"/><text x="321" y="494" fill="#a6aeba">03   RAG SERVICE</text>'
  for(let [a,b] of edges){
   const lit=inspect?a===selected||b===selected:(from===a&&to===b)||(from===b&&to===a)
   if(!inspect&&b===from&&lit)[a,b]=[b,a]
-  const [x,y]=coords[a],[u,v]=coords[b],path=a===4&&b===12?'M430 336 V218 H870 L1000 181':'M'+x+' '+(y-14)+' L'+u+' '+(v-14)
-  svg+='<path fill="none" d="'+path+'" stroke="'+(lit?'#b8c2cd':'#3b434f')+'" stroke-width="'+(lit?1.9:1.2)+'" stroke-dasharray="'+(([a,b].includes(6)||Math.max(a,b)>=12)?'5 6':'0')+'"/>'
-  if(lit&&!inspect)svg+='<path d="M-7 -7 L2 0 L-7 7" transform="translate('+((x+u)/2)+' '+((y+v)/2-14)+') rotate('+(Math.atan2(v-y,u-x)*180/Math.PI)+')" fill="none" stroke="white" stroke-width="2.5"/>'
-  if(lit&&!reduced.matches)for(let k=0;k<4;k++)svg+='<circle r="'+(4-k*.68)+'" fill="white"><animateMotion dur="3s" begin="'+(-1.5+k*.07)+'s" repeatCount="indefinite" path="'+path+'" '+(inspect?'keyPoints="0;1;0" keyTimes="0;.5;1" calcMode="linear"':'')+'/></circle>'
+  const [x,y]=coords[a],[u,v]=coords[b],path='M'+x+' '+y+' L'+u+' '+v
+  svg+='<path fill="none" d="'+path+'" stroke="'+(lit?'#b8c2cd':'#3b434f')+'" stroke-width="'+(lit?3.5:2)+'" stroke-dasharray="'+(([a,b].includes(6)||Math.max(a,b)>=12)?'13 12':'0')+'"/>'
+  if(lit&&!inspect)svg+='<path d="M-7 -7 L2 0 L-7 7" transform="translate('+((x+u)/2)+' '+((y+v)/2)+') rotate('+(Math.atan2(v-y,u-x)*180/Math.PI)+')" fill="none" stroke="white" stroke-width="2.5"/>'
+  if(lit&&!reduced.matches)for(let k=0;k<4;k++)svg+='<circle r="'+(6-k*.85)+'" fill="white"><animateMotion dur="3s" begin="'+(-1.5+k*.07)+'s" repeatCount="indefinite" path="'+path+'" '+(inspect?'keyPoints="0;1;0" keyTimes="0;.5;1" calcMode="linear"':'')+'/></circle>'
  }
  $('#wires').innerHTML=svg
 }
@@ -157,7 +224,13 @@ function render(){
  })
  wires()
  $('#reading').innerHTML='<small>'+(inspect?kind:task+'　/　'+(step+1)+' of '+list.length)+'</small><h2>'+(inspect?name:label)+'</h2><p>'+(inspect?desc:nodes[from][0]+' → '+nodes[to][0]+'<br>'+messages[task][step])+'</p>'
- if(detail)$('#reading').innerHTML+='<p class="detail">'+detail+'</p>'
+ if(selected===12)$('#reading').innerHTML+='<a href="'+v1+'2026-12-05-acp-agent-driver-design.md" target="_blank" rel="noopener">V1 driver specification ↗</a>'
+ if(detail){
+   const note=document.createElement('p')
+   note.className='detail'
+   note.textContent=internals[selected].find(([,info])=>info===detail)[0]+' · '+detail
+   $('#reading h2').after(note)
+ }
  $('#inspector').scrollTop=0
  const panel=$('#connections')
  panel.innerHTML='<small>'+(inspect?'Connections':'Request steps')+'</small>'
@@ -200,7 +273,7 @@ $('#expand').onclick=()=>{
 addEventListener('keydown',e=>{if(e.key==='Escape'&&$('.atlas').classList.contains('expanded'))$('#expand').click()})
 function scaleAt(k,px=board.clientWidth/2,py=board.clientHeight/2){
  cancelAnimationFrame(animation)
- const z=Math.max(.19,Math.min(3,k))
+ const z=Math.max(.07,Math.min(3,k))
  cx+=(px-board.clientWidth/2)*(1/zoom-1/z)
  cy+=(py-board.clientHeight/2)*(1/zoom-1/z)
  zoom=z;paint()
@@ -263,7 +336,7 @@ board.addEventListener('focusin',e=>{
  }
 })
 new ResizeObserver(paint).observe(board)
-zoom=Math.max(.2,Math.min(board.clientWidth/876,(board.clientHeight-94)/950))
+cx=944;cy=1370;zoom=focusScale()
 paint()
 
 render()
