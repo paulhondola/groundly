@@ -738,17 +738,20 @@ def test_models_install_prints_progress_handles_noop_ctrl_c_and_errors(fake, mon
 
 
 def test_status_formats_every_rag_state_and_job_counts(fake, monkeypatch):
-    from groundly_contracts.api import CoreStatus, JobCounts, RagStatus, Status
+    from groundly_contracts.api import CoreStatus, JobCounts, RagStatus, ServiceStatus, Status
     from groundly_contracts.runtime import StartInfo
 
     monkeypatch.setattr(cli, "read_start", lambda: StartInfo(1, 8765, "2.0.0"))
     monkeypatch.setattr(fake, "status", lambda self: self.script.pop(0), raising=False)
+    idle = ServiceStatus(state="stopped", cause=None, memory_mb=None, children_mb=None)
     fake.script += [
         Status(
             version="2.0.0",
             core=CoreStatus(memory_mb=124),
             rag=RagStatus(state="stopped", cause=None, memory_mb=None, children_mb=None, models=[]),
             jobs=JobCounts(running=0, queued=0),
+            bridge=idle,
+            sandbox=idle,
         ),
         Status(
             version="2.0.0",
@@ -761,6 +764,8 @@ def test_status_formats_every_rag_state_and_job_counts(fake, monkeypatch):
                 models=[],
             ),
             jobs=JobCounts(running=0, queued=0),
+            bridge=idle,
+            sandbox=idle,
         ),
         Status(
             version="2.0.0",
@@ -773,6 +778,8 @@ def test_status_formats_every_rag_state_and_job_counts(fake, monkeypatch):
                 models=["bge-m3"],
             ),
             jobs=JobCounts(running=1, queued=2),
+            bridge=idle,
+            sandbox=idle,
         ),
         Status(
             version="2.0.0",
@@ -785,6 +792,8 @@ def test_status_formats_every_rag_state_and_job_counts(fake, monkeypatch):
                 models=[],
             ),
             jobs=JobCounts(running=0, queued=0),
+            bridge=idle,
+            sandbox=idle,
         ),
         Status(
             version="2.0.0",
@@ -797,6 +806,8 @@ def test_status_formats_every_rag_state_and_job_counts(fake, monkeypatch):
                 models=[],
             ),
             jobs=JobCounts(running=0, queued=1),
+            bridge=idle,
+            sandbox=idle,
         ),
     ]
 
@@ -868,6 +879,8 @@ def test_status_reads_start_once_and_passes_url_to_client(monkeypatch):
             "models": [],
         },
         "jobs": {"running": 0, "queued": 0},
+        "bridge": {"state": "stopped", "cause": None, "memory_mb": None, "children_mb": None},
+        "sandbox": {"state": "stopped", "cause": None, "memory_mb": None, "children_mb": None},
     }
     transport = httpx.MockTransport(lambda _req: httpx.Response(200, json=payload))
     monkeypatch.setattr(cli, "read_start", _cli_read_start)

@@ -12,6 +12,7 @@ from groundly_contracts.api import (
     JobCounts,
     ModelList,
     RagStatus,
+    ServiceStatus,
     Status,
 )
 from groundly_contracts.runtime import VERSION
@@ -113,6 +114,7 @@ class GetStatusHandler:
                         models=[],
                     )
 
+        stopped = ServiceStatus(state="stopped", cause=None, memory_mb=None, children_mb=None)
         return Status(
             version=VERSION,
             core=CoreStatus(memory_mb=core_mb),
@@ -121,6 +123,8 @@ class GetStatusHandler:
                 running=1 if self._jobs.running() is not None else 0,
                 queued=self._jobs.queued(),
             ),
+            bridge=stopped,
+            sandbox=stopped,
         )
 
 

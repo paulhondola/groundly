@@ -214,17 +214,17 @@ class RunEvent(_Strict):
   `JobInfo.kind` becomes `Literal["index", "run"]` and gains `run: RunInfo | None = None`. `JobDetail` gains `run: RunDetail | None = None`. `Status` gains `bridge: ServiceStatus` and `sandbox: ServiceStatus`.
 - Produces: `groundly_contracts.skills.skill_text(name: str) -> str`, which reads `skills/<name>/SKILL.md` through `importlib.resources`, and `SKILL_NAMES = ("groundly-map", "groundly-questions", "groundly-grade")`.
 
-- [ ] **Step 1: Write the failing tests** in `tests/contracts/test_run_contracts.py`:
+- [x] **Step 1: Write the failing tests** in `tests/contracts/test_run_contracts.py`:
   - `test_the_transport_models_refuse_unknown_fields`: an extra key fails for `LaunchRequest`, `BridgeRunRequest` and `BridgeEvent`.
   - `test_a_summary_longer_than_2000_characters_is_refused` and `test_a_cause_longer_than_200_characters_is_refused`.
   - `test_another_platform_has_no_sandbox_and_names_the_cause` (with `sys.platform` patched).
   - `test_a_run_request_needs_a_known_flow`: `{"flow": "remap"}` fails; `{"flow": "write", "topic_id": 0}` fails.
   - `test_every_packaged_skill_is_readable`: `skill_text(name)` for each of `SKILL_NAMES` starts with `---` and its front matter names that skill.
-- [ ] **Step 2: Run** `uv run --locked pytest tests/contracts/test_run_contracts.py -q`. Expected: import errors.
-- [ ] **Step 3: Implement.** Move the skill folders with `git mv`; the build backend ships every file inside a package folder, as it did in `apps/cli`. `git diff -M --stat --cached` must show the three `SKILL.md` files as renames with no changed line. `skill.py` installs from `importlib.resources.files("groundly_contracts") / "skills"`. In `GetStatusHandler`, fill the new `Status` fields with `ServiceStatus(state="stopped", cause=None, memory_mb=None, children_mb=None)` for now; Task 8 replaces that.
-- [ ] **Step 4: Regenerate** the OpenAPI document and the TypeScript types (Global Constraints), and update `packages/client` and the CLI only as far as the new required `Status` fields need.
-- [ ] **Step 5: Run** `uv run --locked pytest tests/contracts tests/cli tests/client tests/server tests/architecture -q` and `(cd apps/web && pnpm run check)`. Expected: pass.
-- [ ] **Step 6: Commit** `feat(contracts): add run, bridge and sandbox models and move the skills`.
+- [x] **Step 2: Run** `uv run --locked pytest tests/contracts/test_run_contracts.py -q`. Expected: import errors.
+- [x] **Step 3: Implement.** Move the skill folders with `git mv`; the build backend ships every file inside a package folder, as it did in `apps/cli`. `git diff -M --stat --cached` must show the three `SKILL.md` files as renames with no changed line. `skill.py` installs from `importlib.resources.files("groundly_contracts") / "skills"`. In `GetStatusHandler`, fill the new `Status` fields with `ServiceStatus(state="stopped", cause=None, memory_mb=None, children_mb=None)` for now; Task 8 replaces that.
+- [x] **Step 4: Regenerate** the OpenAPI document and the TypeScript types (Global Constraints), and update `packages/client` and the CLI only as far as the new required `Status` fields need.
+- [x] **Step 5: Run** `uv run --locked pytest tests/contracts tests/cli tests/client tests/server tests/architecture -q` and `(cd apps/web && pnpm run check)`. Expected: pass.
+- [x] **Step 6: Commit** `feat(contracts): add run, bridge and sandbox models and move the skills`.
 
 ### Task 2: The Sandbox service
 

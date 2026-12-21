@@ -225,7 +225,7 @@ async def test_status_handles_mid_probe_crash_and_caps_long_cause(
 
 
 async def test_status_fits_every_clients_probe() -> None:
-    from groundly_contracts.api import CoreStatus, JobCounts, RagStatus, Status
+    from groundly_contracts.api import CoreStatus, JobCounts, RagStatus, ServiceStatus, Status
     from pydantic import ValidationError
 
     worst = Status(
@@ -239,6 +239,12 @@ async def test_status_fits_every_clients_probe() -> None:
             models=["bge-m3", "bge-reranker-v2-m3"],
         ),
         jobs=JobCounts(running=999_999, queued=999_999),
+        bridge=(
+            service := ServiceStatus(
+                state="not_answering", cause="x" * 200, memory_mb=999_999, children_mb=999_999
+            )
+        ),
+        sandbox=service,
     )
     assert len(worst.model_dump_json().encode("utf-8")) < 4096
 

@@ -252,6 +252,8 @@ def test_status_parses_full_shape():
             "models": ["bge-m3"],
         },
         "jobs": {"running": 1, "queued": 2},
+        "bridge": {"state": "stopped", "cause": None, "memory_mb": None, "children_mb": None},
+        "sandbox": {"state": "stopped", "cause": None, "memory_mb": None, "children_mb": None},
     }
     client = Client(
         "http://127.0.0.1:1",

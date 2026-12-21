@@ -698,6 +698,29 @@ export interface components {
        */
       status: "indexed" | "failed" | "skipped" | "unchanged" | "missing" | "returned";
     };
+    /** GateWrites */
+    GateWrites: {
+      /**
+       * Maps
+       * @default 0
+       */
+      maps: number;
+      /**
+       * Questions
+       * @default 0
+       */
+      questions: number;
+      /**
+       * Rejected
+       * @default 0
+       */
+      rejected: number;
+      /**
+       * Reviews
+       * @default 0
+       */
+      reviews: number;
+    };
     /** HTTPValidationError */
     HTTPValidationError: {
       /** Detail */
@@ -762,15 +785,16 @@ export interface components {
       items: components["schemas"]["FileOutcome"][];
       /**
        * Kind
-       * @constant
+       * @enum {string}
        */
-      kind: "index";
+      kind: "index" | "run";
       /** Linked */
       linked?: string | null;
       /** Reason */
       reason: string | null;
       /** Retry Of */
       retry_of: number | null;
+      run?: components["schemas"]["RunDetail"] | null;
       /** Sources */
       sources: string[] | null;
       /** Started At */
@@ -811,15 +835,16 @@ export interface components {
       id: number;
       /**
        * Kind
-       * @constant
+       * @enum {string}
        */
-      kind: "index";
+      kind: "index" | "run";
       /** Linked */
       linked?: string | null;
       /** Reason */
       reason: string | null;
       /** Retry Of */
       retry_of: number | null;
+      run?: components["schemas"]["RunInfo"] | null;
       /** Sources */
       sources: string[] | null;
       /** Started At */
@@ -955,6 +980,54 @@ export interface components {
       /** Text */
       text: string;
     };
+    /** RunDetail */
+    RunDetail: {
+      /** Agent */
+      agent: string;
+      /**
+       * Flow
+       * @enum {string}
+       */
+      flow: "map" | "write" | "grade";
+      gate_writes: components["schemas"]["GateWrites"] | null;
+      /** Isolation */
+      isolation: ("held" | "foreign_tool" | "outside_scope") | null;
+      /** Steps */
+      steps: components["schemas"]["RunStep"][];
+      /** Summary */
+      summary: string | null;
+      /** Topic Id */
+      topic_id: number | null;
+    };
+    /**
+     * RunInfo
+     * @description `gate_writes` and `isolation` are None until the run ends, and for a run a crashed Core
+     *     left.
+     */
+    RunInfo: {
+      /** Agent */
+      agent: string;
+      /**
+       * Flow
+       * @enum {string}
+       */
+      flow: "map" | "write" | "grade";
+      gate_writes: components["schemas"]["GateWrites"] | null;
+      /** Isolation */
+      isolation: ("held" | "foreign_tool" | "outside_scope") | null;
+      /** Topic Id */
+      topic_id: number | null;
+    };
+    /** RunStep */
+    RunStep: {
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "started" | "finished" | "failed";
+      /** Tool */
+      tool: string;
+    };
     /** Score */
     Score: {
       /** Awaiting */
@@ -1004,6 +1077,20 @@ export interface components {
       /** Subject */
       subject: string;
     };
+    /** ServiceStatus */
+    ServiceStatus: {
+      /** Cause */
+      cause: string | null;
+      /** Children Mb */
+      children_mb: number | null;
+      /** Memory Mb */
+      memory_mb: number | null;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "stopped" | "starting" | "running" | "not_answering";
+    };
     /** SourceInfo */
     SourceInfo: {
       /** Available */
@@ -1013,9 +1100,11 @@ export interface components {
     };
     /** Status */
     Status: {
+      bridge: components["schemas"]["ServiceStatus"];
       core: components["schemas"]["CoreStatus"];
       jobs: components["schemas"]["JobCounts"];
       rag: components["schemas"]["RagStatus"];
+      sandbox: components["schemas"]["ServiceStatus"];
       /** Version */
       version: string;
     };

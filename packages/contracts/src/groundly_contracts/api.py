@@ -64,12 +64,61 @@ JobState = Literal[
 ]
 
 
+RunFlow = Literal["map", "write", "grade"]
+Isolation = Literal["held", "foreign_tool", "outside_scope"]
+
+
+class RunRequest(_Strict):
+    flow: RunFlow
+    topic_id: Annotated[int, Field(ge=1)] | None = None
+
+
+class GateWrites(_Strict):
+    maps: int = 0
+    questions: int = 0
+    rejected: int = 0
+    reviews: int = 0
+
+
+class RunStep(_Strict):
+    tool: str
+    state: Literal["started", "finished", "failed"]
+
+
+class RunInfo(_Strict):
+    """`gate_writes` and `isolation` are None until the run ends, and for a run a crashed Core
+    left."""
+
+    flow: RunFlow
+    topic_id: int | None
+    agent: str
+    gate_writes: GateWrites | None
+    isolation: Isolation | None
+
+
+class RunDetail(RunInfo):
+    steps: list[RunStep]
+    summary: str | None
+
+
+class AgentInfo(_Strict):
+    id: str
+    label: str
+    available: bool
+    cause: str | None
+    install_command: str | None
+
+
+class AgentList(_Strict):
+    agents: list[AgentInfo]
+
+
 class JobInfo(_Strict):
     """`sources` None means every source of the subject. `linked` names the source the index
     request created, on that request's answer only."""
 
     id: int
-    kind: Literal["index"]
+    kind: Literal["index", "run"]
     subject: str
     sources: list[str] | None
     state: JobState
@@ -85,6 +134,7 @@ class JobInfo(_Strict):
         "None until the job finishes.",
     )
     linked: str | None = None
+    run: RunInfo | None = None
 
 
 class JobDetail(JobInfo):
@@ -93,12 +143,27 @@ class JobDetail(JobInfo):
     items: list[FileOutcome]
     cache: CacheStats = Field(default_factory=CacheStats)
     cache_warnings: list[CacheWarning] = Field(default_factory=list)
+    run: RunDetail | None = None  # pyrefly: ignore [bad-override-mutable-attribute]
 
 
 class JobList(_Strict):
     """Newest first."""
 
     jobs: list[JobInfo]
+
+
+class JobEvent(_Strict):
+    id: int
+    kind: Literal["index", "run"]
+    subject: str
+    state: JobState
+
+
+class RunEvent(_Strict):
+    id: int
+    tool: str | None = None
+    state: Literal["started", "finished", "failed"] | None = None
+    summary: str | None = None
 
 
 class SearchHit(_Strict):
@@ -160,6 +225,13 @@ class RagStatus(_Strict):
     models: list[str]
 
 
+class ServiceStatus(_Strict):
+    state: Literal["stopped", "starting", "running", "not_answering"]
+    cause: Annotated[str, Field(max_length=200)] | None
+    memory_mb: int | None
+    children_mb: int | None
+
+
 class JobCounts(_Strict):
     running: int
     queued: int
@@ -170,6 +242,8 @@ class Status(_Strict):
     core: CoreStatus
     rag: RagStatus
     jobs: JobCounts
+    bridge: ServiceStatus
+    sandbox: ServiceStatus
 
 
 class Unloaded(_Strict):

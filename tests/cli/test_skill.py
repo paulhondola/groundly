@@ -18,7 +18,7 @@ GRADE = "groundly-grade"
 
 
 def _packaged(name: str) -> bytes:
-    return files("groundly_cli").joinpath("skills", name, "SKILL.md").read_bytes()
+    return files("groundly_contracts").joinpath("skills", name, "SKILL.md").read_bytes()
 
 
 def _text(name: str) -> str:
