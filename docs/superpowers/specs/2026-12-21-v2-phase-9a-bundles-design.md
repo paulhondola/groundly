@@ -83,7 +83,7 @@ questions/evidence.jsonl
 
 - `--parts` takes a comma-separated list and defaults to `materials,index,map,questions`. A part named without the one it rests on is refused, naming it.
 - Ids travel, and so does the highest id ever given, because ids are never reused and 9b's `progress` part refers to them.
-- Failed and skipped materials are in no part, and neither is a file the last scan no longer found. Evidence that cites such a file travels, and reads after the import as it did before the export: removed.
+- Failed and skipped materials are in no part, and neither is a file the last scan no longer found. Evidence that cites such a file travels, and reads as removed after the import.
 - A bundle never holds `progress.db`, `remote.db`, `activity.db`, `jobs.db`, `traces.db`, an extraction cache, staging, an absolute path or a source's folder.
 
 ## Structure
@@ -147,8 +147,9 @@ Unknown subject: `404`. Busy, stale, or no usable index for a chosen `index` par
 7. **Placing.** The staged folder is renamed to the subject's folder. With `replace`, the existing subject is first moved aside, and is put back if the rename fails. Then it is deleted; if that deletion fails, the import still succeeded and the next start finishes it. If the server stops between the two renames, the next start puts it back. Once placing has begun it runs to its end, even when the server is stopping.
 
 - An imported subject has no `progress.db`. Its new creation time is a new bank marker, so a test drawn from a replaced subject is refused as in Phase 7.
-- Any failed check fails the job with its cause. Nothing is placed and an existing subject is untouched.
+- Any failed check fails the job with its cause. Nothing is placed and an existing subject is untouched. A failure of the file system is reported by its kind, never with a name from the bundle.
 - A cancel is noticed between entries during extraction and before each later step. Nothing is placed.
+- A server stopped before placing begins places nothing. One stopped during placing finishes it; the job still reads interrupted, and a retry is then refused because the subject exists.
 - A retry is a new job from the same path.
 - The job records one item per file of the file list once the index is built: indexed, with its pages and passages. For a bundle without `index`, each is recorded as skipped.
 - A bundle without `index` places no material rows. Import ends: "run `groundly index apd` to index its 12 files".
@@ -158,7 +159,7 @@ Unknown subject: `404`. Busy, stale, or no usable index for a chosen `index` par
 
 ### The checks
 
-**The manifest.** A known format; a bundle from Groundly 1 is refused by name: "made by Groundly 1 — index its files again instead". Known parts, each with the one it rests on. A part this Groundly does not know is refused by name. A valid subject name and valid source names. Every path relative, in POSIX form, with no empty, `.` or `..` segment, no NUL and no backslash, and none twice. No hidden segment, and no path that is both a file and a folder of another. A title of 1 to 200 characters, or none. With `index`, the representation `default` of kind `classic-rag`, the only one this Groundly serves; 5b widens this. `bundle.json` is read up to 64 MiB.
+**The manifest.** A known format; a bundle from Groundly 1 is refused by name: "made by Groundly 1 — index its files again instead". Known parts, each with the one it rests on. A part this Groundly does not know is refused by name. A valid subject name and valid source names. Every path relative, in POSIX form, with no empty, `.` or `..` segment, no NUL and no backslash, and none twice. No hidden segment, no folder the scan ignores, no segment longer than 255 bytes, and no path that is both a file and a folder of another. A title of 1 to 200 characters, or none. With `index`, the representation `default` of kind `classic-rag`, the only one this Groundly serves; 5b widens this. `bundle.json` is read up to 64 MiB.
 
 **The embedding pin**, with `index`, is checked in the job by RAG, which alone knows it: "built with bge-m3 at revision X; this Groundly uses revision Y".
 
@@ -171,7 +172,7 @@ Unknown subject: `404`. Busy, stale, or no usable index for a chosen `index` par
 | Passages | A file in the list, at its revision; a page of at least 1 or none; text that isn't empty; 1024 finite vector values; valid sparse weights. At most 200,000 passages and 100,000 characters per text. |
 | Topics | None is accepted: a subject may be unmapped. Otherwise the topic gate's structural checks: at most 150, two levels, title and summary within their limits, at least one and at most 5 pieces of evidence each. |
 | Questions | The question gate's structural checks: kinds, options, keys, lengths, 1 to 5 pieces of evidence, at most 200 per topic. Its topic exists and has no subtopics. |
-| Evidence | A valid source name and path, a sha256, text that isn't empty, a well-formed handle, each handle once. A confirmation carries a handle; export leaves out one stored without. Every row is cited by a topic or a question. Evidence for a file that isn't in the list is accepted and reads as removed. Topic and question ids are between 1 and 2^31 − 1. |
+| Evidence | A valid source name and path, a sha256, text that isn't empty, a well-formed handle, each handle once. A confirmation carries a handle; export leaves out one stored without. Every row is cited by a topic or a question. Evidence for a file that isn't in the list is accepted and reads as removed. Topic and question ids are between 1 and 2^31 − 1; the highest id ever given is 0 when none was. |
 
 ### What import shows and does not show
 
@@ -251,7 +252,7 @@ The import routes take a JSON body and refuse a foreign `Origin`, like the CLI's
 **Import as a job**
 
 15. An existing name is refused at the request and again in the job, naming both ways out. `--as` imports beside it. `--replace` replaces it only after a yes, and the replaced subject's `progress.db` is gone.
-16. A cancelled import, a failed one and a server stopped mid-import each place nothing. The job reads cancelled, failed or interrupted, and a retry imports.
+16. A cancelled import, a failed one and a server stopped before placing begins each place nothing. The job reads cancelled, failed or interrupted, and a retry imports.
 17. While an import is queued or running for a subject, an index request for it is refused, naming the job. An import for a subject with a queued or running job is refused.
 18. A replace whose final rename fails puts the old subject back, tested with a rename made to fail. A server stopped between the two renames starts with the old subject in place.
 19. A test drawn before a subject was replaced by an import is refused at Check and Submit.
