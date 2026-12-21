@@ -161,6 +161,8 @@ const adviceIn = (report: Review) => report.findings.filter((finding) => finding
 export async function ready(root: string, { wait = sleep, write = unguarded }: { wait?: Wait; write?: WriteGuard } = {}) {
   requireCondition(isClean(root), "The checkout has uncommitted changes");
   let { run, pr } = publishedRun(root);
+  // A second `ready` would start the landing over and drop its hold.
+  requireCondition(!run.landing, "The PR is already landing");
   requireCondition(pr.baseRefName === "main", "The PR doesn't target main");
   const report = run.review;
   requireCondition(report?.head === run.head, "This commit has no review");
@@ -177,6 +179,7 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
   }
   return write(() => {
     ({ run, pr } = publishedRun(root));
+    requireCondition(!run.landing, "The PR is already landing");
     requireCondition(run.start === checked.start && run.head === checked.head && pr.url === checkedPr && isClean(root), "The delivery changed while waiting for GitHub");
     requireCondition(pr.baseRefName === "main" && run.review?.head === run.head
       && run.review.mergeBase === mergeBase(root) && !openBlockers(run.review).length,

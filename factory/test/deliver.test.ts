@@ -1057,3 +1057,17 @@ test("a commit made after the review is never merged unread", async (t) => {
   assert.deepEqual(mergeCalls(f.gh), []);
   assert.equal(recorded(f.root).done, false);
 });
+
+test("ready can't restart a landing and clear its hold", async (t) => {
+  const f = await conflicting(t);
+  land(f.root);
+  resolve(f);
+  land(f.root);
+  pushed(f);
+  await ci(f.root);
+  review(f.root, holdReport(f));
+  await assert.rejects(ready(f.root, noWait), /already landing/);
+  assert.equal(recorded(f.root).landing?.hold, "conflict resolved by an agent");
+  assert.equal(land(f.root).next.step, "held");
+  assert.deepEqual(mergeCalls(f.gh), []);
+});
