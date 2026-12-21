@@ -257,6 +257,7 @@ Core keeps the steps (at most 50) and the summary of every unfinished run and of
 | `POST /api/subjects/{subject}/runs` | New, as above |
 | `GET /api/runs/agents` | New. Each agent with `available`, cause and install command. It starts the two services when needed, so the page asks only where a button would show. |
 | `GET /api/events` | New |
+| `GET /api/subjects`, `list_subjects` | Each subject says whether it has a map, so the subject list can offer **Create topic map**. The tool's parameters don't change. |
 | `GET /api/jobs`, `GET /api/jobs/{id}` | `kind` is `index` or `run`. A run carries `run`: flow, topic id, agent, gate writes, isolation and, on the detail, steps and summary. |
 | `POST /api/jobs/{id}/cancel`, `/retry` | As under [The run lane](#the-run-lane) |
 | `GET /api/status`, `groundly status` | The bridge and the sandbox appear with state, cause and memory, the agents under the sandbox. Asking never starts them. Job counts cover both lanes. |
