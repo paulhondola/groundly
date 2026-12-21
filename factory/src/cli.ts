@@ -1,14 +1,13 @@
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 
 import { acquireClaim, currentClaim, releaseClaim, withClaim, type Activity } from "./claim.ts";
 import { git } from "./git.ts";
 import { ci, ready, review } from "./github.ts";
+import { land } from "./land.ts";
 import { archiveRetrospective, removePhaseWorkspace, resolveRetrospective } from "./retrospective.ts";
 import { draftPlan, fix, note, recordSession, registerPhasePlan, remember, round, start, status, task, validateWorkspacePlan, type RoundKind } from "./run.ts";
-import { ensureWorkspace, phaseWorkspace, renameWorkspace } from "./workspace.ts";
+import { defaultWorkspaceHome, ensureWorkspace, phaseWorkspace, renameWorkspace } from "./workspace.ts";
 
 const factoryCli = fileURLToPath(import.meta.url);
 
@@ -45,7 +44,7 @@ async function main(args: string[]): Promise<unknown> {
     }
     if (value === "rename" && flag && args.length === 3) return write(() => renameWorkspace(root, flag));
     if (value && (args.length === 2 || (args.length === 4 && flag === "--home" && home))) {
-      return { ...ensureWorkspace(root, value, home ?? process.env.GROUNDLY_WORKSPACE_HOME ?? join(homedir(), "Developer", "groundly-worktrees")), factoryCli };
+      return { ...ensureWorkspace(root, value, home ?? process.env.GROUNDLY_WORKSPACE_HOME ?? defaultWorkspaceHome(root)), factoryCli };
     }
     throw new Error("Usage: workspace <phase> [--home <absolute-path>] | workspace current | workspace plan <path> <checked-commit> | workspace rename <phase> | workspace remove <phase>");
   }
@@ -89,6 +88,7 @@ async function main(args: string[]): Promise<unknown> {
       if (value && args.length === 2 && name === "task") result = task(root, Number(value));
       else if (value && args.length === 2 && name === "note") result = note(root, value);
       else if (args.length === 1 && name === "fix") result = fix(root);
+      else if (args.length === 1 && name === "land") result = land(root);
       else if (value && (args.length === 2 || (args.length === 3 && flag === "--extra")) && name === "round") {
         result = round(root, value as RoundKind, { extra: flag === "--extra" });
       } else if (value && (args.length === 2 || (args.length === 3 && flag === "--accept")) && name === "start") {
@@ -101,7 +101,7 @@ async function main(args: string[]): Promise<unknown> {
       } else if (value && args.length === 2 && name === "review") {
         result = review(root, JSON.parse(readFileSync(value, "utf8")));
       } else {
-        throw new Error("Usage: plan | workspace | claim | retro | locate | start | status | task | fix | note | round | ci | review | ready");
+        throw new Error("Usage: plan | workspace | claim | retro | locate | start | status | task | fix | note | round | ci | review | ready | land");
       }
       remember(root, args, {});
       return result;

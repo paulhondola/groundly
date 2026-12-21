@@ -1,6 +1,6 @@
 ---
 name: deliver
-description: Take an approved, committed Groundly plan through implementation, draft PR, CI and review until the PR is ready for Paul to merge. Without a plan, show where the current run stands.
+description: Take an approved, committed Groundly plan through implementation, draft PR, CI, review and landing, until the PR is merged or held for Paul. Without a plan, show where the current run stands.
 argument-hint: "[plan]"
 disable-model-invocation: true
 model: opus
@@ -16,11 +16,11 @@ This role belongs on Opus. The setting above covers only the turn that typed the
 
 **No plan given:** run `deliver status`, tell Paul where the run stands, and stop. Change nothing.
 
-**Plan given:** Paul typing this approves that plan as committed. It authorizes commits, ordinary pushes to this branch, one draft PR to `main`, marking it ready, and turning on Auto-fix for it. Verify the session's Git root and branch against the phase handoff and run read-only `deliver locate <plan>` before claiming the workspace. If this is the wrong checkout, report the correct path and open a fresh session there. Acquire `deliver claim acquire deliver <session-label>` in the phase worktree. Retain the returned token locally for guarded commands as `GROUNDLY_FACTORY_CLAIM`. Set `GROUNDLY_FACTORY_HOST` to `codex` or `claude-code` and `GROUNDLY_FACTORY_SESSION` to the host session ID when available, otherwise use a unique session label. Pass an existing recovered token to the same acquire command to reuse the claim. A competing claim requires the explicit recovery procedure in the [factory README](../../../factory/README.md). Run `deliver start <plan>`. Then repeat until `done`: do what `next.step` says, run `deliver status`, continue. Don't stop between steps to report progress or ask whether to go on.
+**Plan given:** Paul typing this approves that plan as committed. It authorizes commits, ordinary pushes to this branch, one draft PR to `main`, marking it ready, merging it when `deliver land` allows, and turning on Auto-fix for it. Verify the session's Git root and branch against the phase handoff and run read-only `deliver locate <plan>` before claiming the workspace. If this is the wrong checkout, report the correct path and open a fresh session there. Acquire `deliver claim acquire deliver <session-label>` in the phase worktree. Retain the returned token locally for guarded commands as `GROUNDLY_FACTORY_CLAIM`. Set `GROUNDLY_FACTORY_HOST` to `codex` or `claude-code` and `GROUNDLY_FACTORY_SESSION` to the host session ID when available, otherwise use a unique session label. Pass an existing recovered token to the same acquire command to reuse the claim. A competing claim requires the explicit recovery procedure in the [factory README](../../../factory/README.md). Run `deliver start <plan>`. Then repeat until `done`: do what `next.step` says, run `deliver status`, continue. Don't stop between steps to report progress or ask whether to go on.
 
 ## Steps
 
-For each agent assignment give the absolute phase root and expected branch. Writing agents must verify both before editing. Review agents follow the pinned PR scope from trusted instructions. If the host cannot scope agents to the worktree, open a fresh host session rooted there before dispatching. Keep the writing claim through post-ready Auto-fix. After merge and after any agents or monitor writes have stopped, release it with `claim release`. If this session ends first, `/retro` takes the claim over once the PR is merged.
+For each agent assignment give the absolute phase root and expected branch. Writing agents must verify both before editing. Review agents follow the pinned PR scope from trusted instructions. If the host cannot scope agents to the worktree, open a fresh host session rooted there before dispatching. Keep the writing claim through landing and, for a held PR, through Auto-fix. After merge and after any agents or monitor writes have stopped, release it with `claim release`. If this session ends first, `/retro` takes the claim over once the PR is merged.
 
 
 | Step | What to do |
@@ -30,30 +30,35 @@ For each agent assignment give the absolute phase root and expected branch. Writ
 | `task` | Start a new `implementer`. Give it the plan path, the task number, every saved note, and whether the checkout has uncommitted changes. Save the note it returns with `deliver note`. If an automatic check (a commit hook or a security scan) reported a finding during the task, start a `review-fixer` with it now: ask it to check the finding, then to fix it with a test if it is confirmed. Then run `deliver task <n>`, which accepts the fix with the task. If it refuses, send the reason to the same agent once. If that fails, start one new `implementer` with the reason. Then ask Paul. |
 | `publish` | Run `git push origin HEAD`. If `pr` is null, create it with `gh pr create --draft --base main`: what changed, links to the plan and its spec, the checks the agents ran, and the usual attribution line. |
 | `ci` | Run `deliver ci` in the background and wait for it to finish. It can take 45 minutes. On `missing`, `conflicted` or `pending`, ask Paul. |
-| `fix-ci` | Start a `ci-fixer` with the run ID and ask only for the cause. If the change caused it, run `deliver round ci`, then tell the same agent to fix it. If not and `attempt` is 1, run `gh run rerun <id> --failed`, then `deliver ci` until it reports attempt 2. If not and `attempt` is 2 or more, ask Paul. |
-| `review` | Follow `.claude/skills/review/SKILL.md` for this PR, one reviewer at a time. Write the report described below to a file in your scratchpad and run `deliver review <file>`. If a role is still incomplete after one retry, ask Paul. |
-| `fix-review` | Start a `review-fixer` with the blockers and ask it to check them first. Take any it disputes to Paul, with the evidence from both sides. If Paul waives one, add the reason given as `waived` and record the report again. If confirmed blockers remain, run `deliver round review`, then tell the same agent to fix them. |
+| `fix-ci` | Start a `ci-fixer` with the run ID and ask only for the cause. If the change caused it, run `deliver round ci` (skip this while `status` shows a `landing`: the script allows one CI fix per lap), then tell the same agent to fix it. If not and `attempt` is 1, run `gh run rerun <id> --failed`, then `deliver ci` until it reports attempt 2. If not and `attempt` is 2 or more, ask Paul. |
+| `review` | Follow `.claude/skills/review/SKILL.md` for this PR, one reviewer at a time. While `status` shows a `landing.hold`, start only `correctness-reviewer`, `requirements-reviewer` and `testing-reviewer`, and give them the commits after `landing.reviewed` as scope: `git show --remerge-diff <merge>` for a merge commit, the plain diff for a fix. Write the report described below to a file in your scratchpad and run `deliver review <file>`. If a role is still incomplete after one retry, ask Paul. |
+| `fix-review` | Start a `review-fixer` with the blockers and ask it to check them first. Take any it disputes to Paul, with the evidence from both sides. If Paul waives one, add the reason given as `waived` and record the report again. If confirmed blockers remain, run `deliver round review` (skip this while `status` shows a `landing`: the script allows one review fix per lap), then tell the same agent to fix them. |
 | `ready` | Run `deliver ready`. If it refuses, run `deliver status`. If that still says `ready`, ask Paul. |
+| `land` | Run `deliver land` and do what its `next.step` says. It takes `main` in when the PR is behind, and merges the PR when that update was clean, CI is green and nothing was waived. If it refuses, show Paul the reason. |
+| `resolve` | Start a `merge-resolver` with the phase root, the branch, `target` and `conflicts`. Then run `deliver land`. If it refuses, send the reason to the same agent once. If it refuses again, or the agent returns `blocked`, ask Paul. |
+| `held` | Run `deliver land`, which takes `main` in again if the PR is behind. If `next.step` is still `held`, tell Paul the reason and show the changes since `landing.reviewed` (`git show --remerge-diff <merge>` for a merge), the hold reviewers' findings and any `blockers`. Turn on Auto-fix as described below unless Paul has turned it off. Then wait: Paul merges. |
 | `ask` | Ask Paul, giving `reason`. |
-| `done` | For an open PR, turn on Auto-fix as described below unless Paul has turned it off. If the bound PR is merged or closed, release the claim and report its state. If the PR cannot be resolved, report that and ask Paul. Report the PR link, monitor state, advice, waivers, decisions, and rounds used. Paul merges. |
+| `done` | The PR is merged. Release the claim. Report the PR link, who merged it (the script or Paul), the laps, advice, waivers, decisions, and rounds used. |
 
 ## Auto-fix
 
-During the run, the `fix-ci` step already sends every CI failure to the Sonnet `ci-fixer`. Auto-fix covers the time between `done` and the merge. Turn it on only at `done`, so two fixers never work on the same failure.
+During the run, the `fix-ci` step already sends every CI failure to the Sonnet `ci-fixer`. Auto-fix covers the time a held PR waits for Paul. Turn it on only at `held`, so two fixers never work on the same failure.
 
 Use the Claude desktop app's PR monitor tool, `set_monitor`, with `auto_fix` and `address_comments` on and the PR's URL. If this session doesn't have that tool, or it refuses, say that Auto-fix is off and why. Leave auto-merge alone.
 
-When the app then reports an event on the PR:
+When the app then reports an event on the PR, the run is still open, so the script stays in charge:
 
-- **CI failure:** start a `ci-fixer` with the run ID and ask for the cause. If the change caused it, tell the same agent to fix it, check that the checkout is clean, and run `git push origin HEAD`. If not, run `gh run rerun <id> --failed` once. After two fixes, or a second failure the change didn't cause, ask Paul.
-- **Merge conflict or review comment:** tell Paul what it is and what you suggest, then wait for an answer. Give an agreed code change to a `review-fixer`.
+- **CI failure:** run `deliver ci`, then `deliver status`, and follow it.
+- **Merge conflict:** run `deliver land`, which takes `main` in, and follow its `next.step`.
+- **Review comment:** tell Paul what it is and what you suggest, then wait for an answer. Give an agreed code change to a `review-fixer`, then run `deliver status` and follow it.
 
-After each fix, tell Paul which commits the ten reviewers haven't seen. The run record is closed by then, so the `deliver` commands no longer apply.
+A fix made while the PR is held is accepted with `deliver fix` and read by the three hold reviewers before the PR is `held` again.
 
 ## Rules
 
 - One agent at a time. Start the next only after the last one has returned.
-- Never edit code, read full diffs, merge, release, force-push, reset, stash, rebase or discard files. Never edit the run record, and never work around a refusal.
+- Never edit code, read full diffs, release, force-push, reset, stash, rebase or discard files. Never edit the run record, and never work around a refusal.
+- Merge only through `deliver land`. Never run `git merge` or `gh pr merge` yourself, and never use `--admin`.
 - Ask Paul with the question tool, and only when a step says so or an agent returns `blocked`. Save the answer with `deliver note`. Pass it to the same agent if it can continue, otherwise to a new one. When manual acceptance criteria are pending and Paul reports testing them, ask explicitly for confirmation of each pending criterion by number before recording the note and starting the next review round.
 - When `deliver round` refuses, show Paul what still fails. Use `--extra` only after Paul says yes. Each yes is one round.
 - When `deliver start` refuses because the plan changed or a merge was added, show Paul the reason. An agent may have made that change. Use `--accept` only after Paul says yes.

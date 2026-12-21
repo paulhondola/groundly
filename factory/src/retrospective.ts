@@ -74,7 +74,7 @@ function resolve(root: string, selector: string | undefined, includeArchive: boo
   const result = results.values().next().value;
   if (result?.kind === "live") {
     const { run, pr } = result;
-    const finished = run.done || (run.readyPending && run.pr?.url === pr.url && pr.headRefOid === run.head);
+    const finished = run.done || Boolean(run.landing) || (run.readyPending && run.pr?.url === pr.url && pr.headRefOid === run.head);
     requireCondition(pr.state === "MERGED" && pr.baseRefName === "main", `Delivery for PR ${pr.number} must be finished and merged`);
     result.mergedBeforeReady = !finished;
   }

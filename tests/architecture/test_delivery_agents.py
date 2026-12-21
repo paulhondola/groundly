@@ -1,7 +1,7 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-AGENTS = ("implementer", "ci-fixer", "review-fixer")
+AGENTS = ("implementer", "ci-fixer", "review-fixer", "merge-resolver")
 STEPS = (
     "check-task",
     "check-fix",
@@ -12,6 +12,9 @@ STEPS = (
     "review",
     "fix-review",
     "ready",
+    "land",
+    "resolve",
+    "held",
     "ask",
     "done",
 )
@@ -32,8 +35,12 @@ def test_deliver_is_started_by_a_person_and_handles_every_step():
     assert "model: opus" in meta.splitlines()
     assert "isn't Opus" in body
     assert all(f"| `{step}` |" in body for step in STEPS)
-    done = next(line for line in body.splitlines() if line.startswith("| `done` |"))
-    assert "Auto-fix" in done
+    # Only `deliver land` merges, and a held PR waits for Paul.
+    assert "only through `deliver land`" in body
+    assert "--admin" in body
+    held = next(line for line in body.splitlines() if line.startswith("| `held` |"))
+    assert "Auto-fix" in held
+    assert "Paul merges" in held
 
 
 def test_phase_is_started_by_a_person_and_ends_where_deliver_begins():
