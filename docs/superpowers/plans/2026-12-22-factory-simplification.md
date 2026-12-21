@@ -41,7 +41,7 @@
 - Produces: `status().next` is `{ step: "review"; since?: string }`. `since` is the full SHA the last review covered, and is absent on a run's first review and while landing.
 - Produces: `review(root, report)` returns and records the report's findings followed by the earlier ones it kept.
 
-- [ ] **Step 1: Check the branch**
+- [x] **Step 1: Check the branch**
 
 The branch contains the current `origin/main` (`git fetch origin main`, then `git merge origin/main` if it is behind). Don't write in another worktree. Before the merge, not now, this command has to show every delivery finished:
 
@@ -51,7 +51,7 @@ git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r w; do f
 
 Expected before the merge: every line ends in `done=true`, and the PRs of phases 8a and 9a are merged.
 
-- [ ] **Step 2: Write the failing tests**
+- [x] **Step 2: Write the failing tests**
 
 Add to `factory/test/deliver.test.ts`, before the comment `// A published run with passing CI and a clean review.`:
 
@@ -122,24 +122,24 @@ test("accepting a merge clears the review, except while landing", async (t) => {
 });
 ```
 
-- [ ] **Step 3: Watch them fail**
+- [x] **Step 3: Watch them fail**
 
 Run in `factory`: `node --test --test-name-pattern='later review|earlier review still|clears the review' test/deliver.test.ts`
 Expected: 5 failures. The waiver test fails on an unexpected `gh pr merge` call: today the script would merge that PR.
 
-- [ ] **Step 4: Implement**
+- [x] **Step 4: Implement**
 
 - `run.ts`, `Next`: give `review` its own member, `{ step: "review"; since?: string }`, with a comment that `since` is the commit the last review covered.
 - `run.ts`, `nextAfterTasks`: the `review` step outside landing returns `since: run.review.head` when the run has a review, and no `since` key otherwise. The landing branch keeps returning `{ step: "review" }`.
 - `run.ts`, `start`: where an accepted change saves the current run, set `review` to `null` unless `current.landing` exists.
 - `github.ts`, `review`: before saving, append the previous review's findings that are advice or waived, unless the new report has one with the same `role`, `where` and `problem`. Save and return that combined report.
 
-- [ ] **Step 5: Run the named tests, then everything**
+- [x] **Step 5: Run the named tests, then everything**
 
 Run in `factory`: the command from Step 3, then `pnpm install --frozen-lockfile`, `pnpm check` and `pnpm test`.
 Expected: all pass.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add factory && git commit -m "feat(factory): carry waivers and advice into later reviews"
@@ -155,7 +155,7 @@ git add factory && git commit -m "feat(factory): carry waivers and advice into l
 **Interfaces:**
 - Consumes: `next.since` from Task 1.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Add to `tests/architecture/test_delivery_agents.py`:
 
@@ -170,12 +170,12 @@ def test_a_later_review_reads_only_the_fix_with_all_ten_reviewers():
     assert "including waived ones" in section
 ```
 
-- [ ] **Step 2: Watch it fail**
+- [x] **Step 2: Watch it fail**
 
 Run: `uv run --locked pytest -q tests/architecture/test_delivery_agents.py`
 Expected: 1 failed, on `next.since`.
 
-- [ ] **Step 3: Add the section to the review skill**
+- [x] **Step 3: Add the section to the review skill**
 
 In `.claude/skills/review/SKILL.md`, between "Independent assignments" and "Freshness":
 
@@ -191,18 +191,18 @@ Still run all ten. Give each the last round's blockers, including waived ones, a
 requirements-reviewer rechecks only the criteria the change touches and those left unmet or uncertain. A reviewer whose area is untouched returns `no applicable change`.
 ```
 
-- [ ] **Step 4: Update the protocol and the deliver skill**
+- [x] **Step 4: Update the protocol and the deliver skill**
 
 - `protocol.md`, "Scope", after its first sentence: "In a later round of a delivery the coordinator's scope is what changed since the last review, and `reviewed` means that scope is covered."
 - `deliver/SKILL.md`, the `review` row, after "one reviewer at a time.": "If `next.since` is set, follow that skill's section Later rounds of a delivery with it. Take the last round's findings and requirements evidence from `review` in the run record, `groundly-delivery/run.json` under `git rev-parse --absolute-git-dir`, which you only read."
 - `deliver/SKILL.md`, "Review report", after "Copy each role's own status and evidence.": "For `requirements-reviewer`, name every criterion still unmet or uncertain in its evidence, because the next round starts from it. In a later round, list only what this round reported: the script keeps earlier advice and waived blockers."
 
-- [ ] **Step 5: Update the two documents**
+- [x] **Step 5: Update the two documents**
 
 - `factory/README.md`, "Deliver", after the sentence that lists what the session does: "After a fix, the ten reviewers read only what changed since the last review."
 - The deliver orchestrator design, end of the "**Review.**" paragraph: "Since the [factory simplification](2026-12-22-factory-simplification-design.md), later rounds read only the fix."
 
-- [ ] **Step 6: Run the tests and commit**
+- [x] **Step 6: Run the tests and commit**
 
 Run: `uv run --locked pytest -q tests/architecture`
 Expected: all pass.
@@ -220,7 +220,7 @@ git add .claude factory docs tests && git commit -m "feat(factory): review only 
 **Interfaces:**
 - Produces: `SessionLocator` is `{ session: string; root: string }`, and `recordSession(root: string, run: Run, session: string): void`. `GROUNDLY_FACTORY_HOST` is no longer read. Only `GROUNDLY_FACTORY_SESSION` decides whether a session is recorded.
 
-- [ ] **Step 1: Change the tests**
+- [x] **Step 1: Change the tests**
 
 In `deliver.test.ts`, remove `".agents/skills/a/SKILL.md"` from "start refuses changes to anything that controls a run", import `recordSession`, and add before "notes are kept in order":
 
@@ -274,23 +274,23 @@ test("a renamed phase follows its branch to the new name until delivery starts",
 });
 ```
 
-- [ ] **Step 2: Run the new tests**
+- [x] **Step 2: Run the new tests**
 
 Run in `factory`: `node --test --test-name-pattern='session is recorded|renamed phase' test/deliver.test.ts test/workspace.test.ts`
 Expected: the session test fails. The workspace test passes already: it guards behavior the next step must keep.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 - `run.ts`: drop `host` from `SessionLocator` and `recordSession`, and `.agents` and `.codex` from `DELIVERY_FILES`. A blank session is refused with "A delivery session is required".
 - `cli.ts`: call `recordSession(root, run, session)` when `GROUNDLY_FACTORY_SESSION` is set.
 - `workspace.ts`: replace `phaseBranches` with `phaseBranch(phase: string): string`, returning `v2-phase-<phase>`, and use it wherever the name is built or compared. In `ensureWorkspace`, add the worktree from the local branch if it exists, else create it from `origin/main`. Remove the `legacy` handling and its refusal. Keep the `renamed` logic and reword its comment: "Until a delivery starts, a renamed phase follows its branch to the new name."
 
-- [ ] **Step 4: Run everything**
+- [x] **Step 4: Run everything**
 
 Run in `factory`: `pnpm check` and `pnpm test`, then `grep -rniE 'codex|\.agents' src test`
 Expected: all pass, and the only match is the old record in `retrospective.test.ts`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add factory && git commit -m "refactor(factory): drop Codex hosts and branches"
@@ -303,7 +303,7 @@ git add factory && git commit -m "refactor(factory): drop Codex hosts and branch
 - Modify: `AGENTS.md`, `.claude/agents/{implementer,ci-fixer,review-fixer,merge-resolver}.md`, `.claude/skills/{phase,deliver,retro}/SKILL.md`, `.claude/skills/review/smoke.md`, `factory/README.md`, `factory/workspace-verification.md`
 - Test: `tests/architecture/test_review_suite.py`
 
-- [ ] **Step 1: Change the test**
+- [x] **Step 1: Change the test**
 
 In `test_review_suite.py`, delete `test_codex_skills_are_links_to_claude_skills`, the `import tomllib` line and the `.codex` assertion in `test_retired_reviewer_names`. Replace `test_review_registrations` with:
 
@@ -317,7 +317,7 @@ def test_review_registrations():
         assert ".claude/skills/review/protocol.md" in body
 ```
 
-- [ ] **Step 2: Delete the folders**
+- [x] **Step 2: Delete the folders**
 
 ```bash
 git rm -r -q .codex .agents
@@ -325,7 +325,7 @@ git rm -r -q .codex .agents
 
 Everything in them is tracked. If a file stays behind, look at it and ask Paul before removing it.
 
-- [ ] **Step 3: Edit the instructions**
+- [x] **Step 3: Edit the instructions**
 
 | File | Change |
 | --- | --- |
@@ -341,7 +341,7 @@ Everything in them is tracked. If a file stays behind, look at it and ask Paul b
 | `factory/README.md`, "After a run" | "`/retro` or `$retro`" becomes "`/retro`" |
 | `workspace-verification.md` | "once with Codex and once with the Claude Code surface" becomes "with the Claude Code surface". Step 1 keeps only its Claude Code instructions, and "In each host, test" becomes "Test". Delete the "Codex CLI 0.178.0" result |
 
-- [ ] **Step 4: Check that nothing is left**
+- [x] **Step 4: Check that nothing is left**
 
 ```bash
 git grep -niE 'codex|\.agents/|\$(phase|deliver|review|retro)\b' -- AGENTS.md CLAUDE.md .claude factory tests/architecture ':!factory/retros'
@@ -352,7 +352,7 @@ Expected: only the old record in `factory/test/retrospective.test.ts`.
 Run: `uv run --locked pytest -q tests/architecture tests/cli/test_skill.py`
 Expected: all pass. `test_skill.py` shows Groundly's own Codex support is untouched.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add AGENTS.md .claude factory tests && git commit -m "chore: remove Codex from the development tooling"
