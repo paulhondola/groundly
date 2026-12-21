@@ -76,7 +76,7 @@ A failure the change didn't cause is rerun once before anyone fixes anything. Wh
 
 ## Deliver
 
-`/deliver <plan>` takes one approved plan to a merged PR. Your Claude Code session acts as the orchestrator. It starts a new implementer for each task, opens a draft PR, waits for CI, runs the ten reviewers, has failures fixed, and lands the PR. You're asked only when a decision is yours. The [design](../docs/superpowers/specs/2026-12-16-deliver-orchestrator-design.md) explains why it works this way.
+`/deliver <plan>` takes one approved plan to a merged PR. Your Claude Code session acts as the orchestrator. It starts a new implementer for each task, opens a draft PR, waits for CI, runs the ten reviewers, has failures fixed, and lands the PR. After a fix, the ten reviewers read only what changed since the last review. You're asked only when a decision is yours. The [design](../docs/superpowers/specs/2026-12-16-deliver-orchestrator-design.md) explains why it works this way.
 
 ### Start
 

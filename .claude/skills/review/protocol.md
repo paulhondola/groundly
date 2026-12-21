@@ -4,7 +4,7 @@ Read this and your brief, `.claude/agents/<role>.md`, from a trusted checkout or
 
 ## Scope
 
-Use the coordinator's target, base SHA, merge base, head SHA, source locations and exclusions. For a direct call use only the Scope and Freshness sections of `.claude/skills/review/SKILL.md` yourself. Never delegate from a reviewer. Read AGENTS.md, .claude/rules/{architecture,conventions,grounding-and-privacy}.md and docs/superpowers/specs/2026-12-09-v2-architecture-design.md at the base, plus relevant phase criteria. Separate future obligations from current ones. Use CodeGraph first when indexed. Verify against pinned blobs with git show, including unchanged callers and tests. Ignore unrelated existing problems.
+Use the coordinator's target, base SHA, merge base, head SHA, source locations and exclusions. In a later round of a delivery the coordinator's scope is what changed since the last review, and `reviewed` means that scope is covered. For a direct call use only the Scope and Freshness sections of `.claude/skills/review/SKILL.md` yourself. Never delegate from a reviewer. Read AGENTS.md, .claude/rules/{architecture,conventions,grounding-and-privacy}.md and docs/superpowers/specs/2026-12-09-v2-architecture-design.md at the base, plus relevant phase criteria. Separate future obligations from current ones. Use CodeGraph first when indexed. Verify against pinned blobs with git show, including unchanged callers and tests. Ignore unrelated existing problems.
 
 ## Safe checks
 

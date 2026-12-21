@@ -67,7 +67,7 @@ Typing `/deliver <plan>` approves that plan as committed. It authorizes commits,
 
 **CI.** The script finds the `ci` workflow run for the exact commit and waits for it. Runs take 5 to 14 minutes, so it waits in the background. The run's own result decides, so there is no list of job names to maintain. If no run appears, it checks for a conflict with `main`, because GitHub doesn't run PR checks on a conflicted branch. A conflict or a missing run goes to Paul. If the CI fixer finds the failure has nothing to do with the change, such as a network error, the orchestrator reruns the failed jobs once for that commit without using a round.
 
-**Review.** The orchestrator follows `.claude/skills/review/SKILL.md`: all ten reviewers, one at a time, each in a fresh context. Advice is reported and not fixed. Blockers go to the review fixer, which checks each one against the code before changing anything. A blocker it disputes goes to Paul. Any new commit makes the old review stale, so all ten run again.
+**Review.** The orchestrator follows `.claude/skills/review/SKILL.md`: all ten reviewers, one at a time, each in a fresh context. Advice is reported and not fixed. Blockers go to the review fixer, which checks each one against the code before changing anything. A blocker it disputes goes to Paul. Any new commit makes the old review stale, so all ten run again. Since the [factory simplification](2026-12-22-factory-simplification-design.md), later rounds read only the fix.
 
 **Ready.** The script marks the PR ready only if every check below passes at that moment. Paul merges. Superseded for clean updates by the [landing design](2026-12-21-factory-landing-design.md).
 
