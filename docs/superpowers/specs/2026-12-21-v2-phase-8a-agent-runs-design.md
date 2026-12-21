@@ -35,6 +35,7 @@ All on an Apple M1 Pro, macOS 27.3, with `claude` 2.1.353 and `claude-agent-acp`
 | Which ACP version do the agents speak? | Asked for v2, `claude-agent-acp` 0.115.1 and `codex-acp` 2.13.0 answer v2. `agy` 1.5.31 answers v1. | The bridge speaks v2 only. Antigravity waits. |
 | Does a whole v2 turn work with the Python SDK? | Yes, with `agent-client-protocol` 1.2.0rc1 (`acp.experimental.v2`). The system prompt field, a stdio MCP server, a config option and the turn's end as a state update all worked. | The bridge uses the SDK, pinned exactly. |
 | Does the agent ask before it calls a tool? | Only in permission mode `default`. A session starts in `auto`, where the tool ran unasked. After `session/set_config_option` set `mode` to `default`, every tool call raised a permission request. | The bridge sets the mode and checks the reply before it sends the prompt. |
+| Does an allowed tool run, and how is a call named? | Yes. In `default` mode, answering `allow_once` let the relayed tool complete. The adapter names a call on its first update and in the permission subject, and leaves the name out of later updates. Checked on 22 December. | The bridge keeps each call's name by its id. |
 | How much memory does a run take? | 539 MB at peak for adapter, Claude and relay together on a tiny prompt. | Five runs need about 2.7 GB. Stated as a risk. |
 | Could Apple's `container` replace Seatbelt? | Not for this. It runs Linux containers in a VM, so the student's Keychain login and installed Claude are not there. It needs an admin install on Apple silicon. Read from its documentation only. | Seatbelt for 8a. Containers are looked at again for 8c. |
 
@@ -164,7 +165,7 @@ The bridge sends it as `Authorization: Bearer` on every request to `/mcp`. The a
 No run gets `remove_questions` or `list_subjects`. The tool surface stays at 11.
 
 - **Listing.** With a token, `/mcp` lists only the flow's tools.
-- **Checking.** The MCP host passes the token on. One Mediary behavior resolves it and refuses a message that is not one of the flow's, or that names another subject. For `get_page` the subject is the one in the citation. An unknown or revoked token is refused.
+- **Checking.** The MCP host passes the token on. One Mediary behavior resolves it and refuses a message that is not one of the flow's, or that names another subject. For `get_page` the subject is the one in the citation; a citation that does not parse is an ordinary error, not a violation. An unknown or revoked token is refused.
 - **A refusal ends the run.** It is an isolation violation: Core revokes the token, stops the run and records `violated`.
 - **Counting.** The same behavior counts the run's gate writes from each result.
 - **First map only.** Under a `map` token the host marks `SubmitTree` as a first map. The topic gate refuses it inside its own transaction when the subject has a map, with reason `map_already_exists`. This is a gate rejection, not a violation.
@@ -260,7 +261,7 @@ Core keeps the steps (the last 50) and the summary of every unfinished run and o
 | `GET /api/subjects`, `list_subjects` | Each subject says whether it has indexed material and whether it has a map, so the subject list can offer **Create topic map**. The tool's parameters don't change. |
 | `GET /api/jobs`, `GET /api/jobs/{id}` | `kind` is `index` or `run`. A run carries `run`: flow, topic id, agent, gate writes, isolation and, on the detail, steps and summary. |
 | `POST /api/jobs/{id}/cancel`, `/retry` | As under [The run lane](#the-run-lane) |
-| `GET /api/status`, `groundly status` | The bridge and the sandbox appear with state, cause and memory, the agents under the sandbox. Asking never starts them. Job counts cover both lanes. |
+| `GET /api/status`, `groundly status` | The bridge and the sandbox appear with state, cause and memory; the agents' memory is counted under the sandbox. On a platform with no sandbox, the sandbox's cause says so. Asking never starts them. Job counts cover both lanes. |
 | `groundly jobs` | Lists runs with their flow. `cancel` works on them. `retry` prints the refusal. |
 | `groundly stop` | Ends the services and every agent |
 | `/mcp` | Unchanged without a token |
