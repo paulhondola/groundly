@@ -1,0 +1,167 @@
+"""What a launch may ask for, and the Seatbelt profile that enforces it. Seatbelt applies the
+last rule that matches, so the order of the profile is the policy."""
+
+import os
+import re
+import sys
+from collections.abc import Iterable, Iterator, Sequence
+from pathlib import Path
+
+from groundly_contracts.sandbox import LaunchRequest
+
+BASE_ENV = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "SHELL", "TERM")
+
+# The only places writable without an allowance. A terminal's own device under /dev stays
+# closed: a write there types into the student's shell.
+_DEVICES = (
+    '(literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") '
+    '(literal "/dev/dtracehelper") (subpath "/dev/fd")'
+)
+_TEMP = ("/private/tmp", "/private/var/tmp", "/private/var/folders")
+
+
+class Refused(ValueError):
+    """The launch asks for something no run may have; the message names the path and the rule."""
+
+
+def _real(path: str | Path) -> str:
+    """The path as Seatbelt will match it: links resolved and, on macOS, each name spelled as
+    it is on disk, so that another spelling of a closed folder cannot pass the check."""
+    resolved = os.path.realpath(path)
+    if sys.platform == "darwin":
+        import fcntl
+
+        try:
+            fd = os.open(resolved, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError:
+            return resolved
+        try:
+            found = fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024))
+        finally:
+            os.close(fd)
+        return os.fsdecode(found.split(b"\0", 1)[0])
+    return resolved
+
+
+def _within(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(folder.rstrip("/") + "/")
+
+
+def check(request: LaunchRequest, home: Path, closed: Sequence[Path]) -> None:
+    if not os.path.isabs(request.argv[0]):
+        raise Refused(f"{request.argv[0]}: a program is named by its absolute path")
+    for name in request.env:
+        if name.startswith("GROUNDLY_"):
+            raise Refused(f"{name}: a run gets no Groundly variable")
+    for path in (*request.read, *request.write, *request.deny):
+        if not os.path.isabs(path):
+            raise Refused(f"{path}: a path must be absolute")
+    user_home = _real(home)
+    kept = [_real(folder) for folder in closed]
+    for path in (*request.read, *request.write):
+        real = _real(path)
+        if _within(user_home, real):
+            raise Refused(f"{path}: an allowance may not open the home folder or one holding it")
+        if any(_within(real, folder) or _within(folder, real) for folder in kept):
+            raise Refused(f"{path}: an allowance may not open Groundly's own folder")
+
+
+def closing(request: LaunchRequest, closed: Sequence[Path]) -> LaunchRequest:
+    return request.model_copy(update={"deny": [*request.deny, *map(str, closed)]})
+
+
+def environment(request: LaunchRequest, folder: Path) -> dict[str, str]:
+    env = {name: os.environ[name] for name in BASE_ENV if name in os.environ}
+    env.update({k: v.replace("{folder}", str(folder)) for k, v in request.env.items()})
+    env["TMPDIR"] = str(folder)
+    return env
+
+
+def _quoted(text: str) -> str:
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _subpaths(paths: Iterable[str]) -> str:
+    return " ".join(f"(subpath {_quoted(path)})" for path in paths)
+
+
+def _allowed(paths: Iterable[str], written: Sequence[str]) -> str:
+    """A written path that is not a folder also takes any suffix, because a program replaces
+    such a file through temporary siblings."""
+    filters = []
+    for path in paths:
+        if path in written and not os.path.isdir(path):
+            pattern = "^" + re.sub(r"([.^$*+?()\[\]{}|\\])", r"\\\1", path)
+            filters.append(f"(literal {_quoted(path)}) (regex {_quoted(pattern)})")
+        else:
+            filters.append(f"(subpath {_quoted(path)})")
+    return " ".join(filters)
+
+
+def _links(path: str) -> Iterator[str]:
+    """Every symlink that following `path` passes through, each named by its real parent."""
+    at, rest, followed = "/", list(Path(path).parts[1:]), 0
+    while rest and followed < 32:
+        part = rest.pop(0)
+        if part == "..":
+            at = os.path.dirname(at)
+            continue
+        step = os.path.join(at, part)
+        if not os.path.islink(step):
+            at = step
+            continue
+        yield step
+        followed += 1
+        target = Path(os.readlink(step))
+        if target.is_absolute():
+            at, rest = "/", [*target.parts[1:], *rest]
+        else:
+            rest = [*target.parts, *rest]
+
+
+def seatbelt_profile(request: LaunchRequest, home: Path, folder: Path) -> str:
+    read = [_real(path) for path in request.read]
+    write = [_real(path) for path in request.write]
+    deny = [_real(path) for path in request.deny]
+    run = _real(folder)
+    # A link in a closed folder must itself be readable, or nothing can be followed through it.
+    links = sorted(
+        {link for path in (request.argv[0], *request.read, *request.write) for link in _links(path)}
+    )
+    ancestors = sorted(
+        {str(p) for path in (*read, *write, *links, run) for p in Path(path).parents}
+    )
+
+    lines = [
+        "(version 1)",
+        "(allow default)",
+        "(deny file-write*)",
+        f"(allow file-write* {_DEVICES})",
+        f"(deny file-read* file-write* {_subpaths([_real(home), '/Volumes', '/Users/Shared'])})",
+        f"(deny file-read* file-write* {_subpaths(_TEMP)})",
+        "(allow file-read-metadata "
+        + " ".join(f"(literal {_quoted(path)})" for path in ancestors)
+        + ")",
+    ]
+    # A rule with no filter covers every path, so an empty list writes none.
+    if links:
+        literals = " ".join(f"(literal {_quoted(link)})" for link in links)
+        lines.append(f"(allow file-read* {literals})")
+    if read or write:
+        lines.append(f"(allow file-read* {_allowed([*read, *write], write)})")
+    if write:
+        lines.append(f"(allow file-write* {_allowed(write, write)})")
+    lines.append(f"(allow file-read* file-write* {_subpaths([run])})")
+    if deny:
+        lines.append(f"(deny file-read* file-write* {_subpaths(deny)})")
+    socket = os.path.join(run, "mcp.sock")
+    lines += [
+        '(deny network-outbound (remote ip "localhost:*"))',
+        '(deny network-bind network-inbound (local ip "*:*"))',
+        "(deny network-outbound (remote unix-socket))",
+        "(allow network-outbound",
+        '  (remote unix-socket (path-literal "/private/var/run/mDNSResponder"))',
+        f"  (remote unix-socket (path-literal {_quoted(socket)})))",
+    ]
+    return "\n".join(lines) + "\n"

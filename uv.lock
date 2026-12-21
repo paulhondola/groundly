@@ -28,6 +28,7 @@ members = [
     "groundly-contracts",
     "groundly-mcp",
     "groundly-rag",
+    "groundly-sandbox",
     "groundly-server",
     "groundly-telemetry",
 ]
@@ -1196,6 +1197,7 @@ dependencies = [
     { name = "groundly-cli" },
     { name = "groundly-mcp" },
     { name = "groundly-rag" },
+    { name = "groundly-sandbox" },
     { name = "groundly-server" },
     { name = "groundly-telemetry" },
 ]
@@ -1217,6 +1219,7 @@ requires-dist = [
     { name = "groundly-cli", editable = "apps/cli" },
     { name = "groundly-mcp", editable = "apps/mcp" },
     { name = "groundly-rag", editable = "services/rag" },
+    { name = "groundly-sandbox", editable = "services/sandbox" },
     { name = "groundly-server", editable = "apps/server" },
     { name = "groundly-telemetry", editable = "packages/telemetry" },
 ]
@@ -1340,6 +1343,27 @@ requires-dist = [
 ]
 
 [[package]]
+name = "groundly-sandbox"
+version = "2.0.0.dev0"
+source = { editable = "services/sandbox" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "groundly-contracts" },
+    { name = "groundly-telemetry" },
+    { name = "psutil" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.165" },
+    { name = "groundly-contracts", editable = "packages/contracts" },
+    { name = "groundly-telemetry", editable = "packages/telemetry" },
+    { name = "psutil", specifier = ">=7" },
+    { name = "uvicorn", specifier = ">=0.54" },
+]
+
+[[package]]
 name = "groundly-server"
 version = "2.0.0.dev0"
 source = { editable = "apps/server" }
@@ -1378,6 +1402,7 @@ dependencies = [
     { name = "groundly-contracts" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-sdk" },
+    { name = "psutil" },
 ]
 
 [package.metadata]
@@ -1385,6 +1410,7 @@ requires-dist = [
     { name = "groundly-contracts", editable = "packages/contracts" },
     { name = "opentelemetry-api", specifier = ">=1.45,<2" },
     { name = "opentelemetry-sdk", specifier = ">=1.45,<2" },
+    { name = "psutil", specifier = ">=7" },
 ]
 
 [[package]]

@@ -3,7 +3,6 @@ Reached only by Core, over loopback, with the bearer token Core generated at spa
 
 import asyncio
 import contextvars
-import hmac
 import re
 import shutil
 import stat
@@ -15,7 +14,7 @@ from typing import TypeVar
 
 from fastapi import FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 from groundly_contracts.api import ModelList
 from groundly_contracts.rag import (
     RagBatchSearchRequest,
@@ -46,6 +45,7 @@ from groundly_contracts.rag import (
     WorkerHealth,
 )
 from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
+from groundly_telemetry.service import BearerToken
 
 from groundly_rag import retrieval
 from groundly_rag.chunking import Chunker
@@ -72,23 +72,6 @@ from groundly_rag.reranker import BgeReranker, Reranker
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _Encoded = TypeVar("_Encoded")
-
-
-class _BearerToken:
-    """Every request, unknown paths included, carries Core's token or gets a 401."""
-
-    def __init__(self, app, token: str) -> None:
-        self.app = app
-        self._expected = f"Bearer {token}".encode()
-
-    async def __call__(self, scope, receive, send) -> None:
-        if scope["type"] == "http":
-            given = dict(scope["headers"]).get(b"authorization", b"")
-            if not hmac.compare_digest(given, self._expected):
-                response = JSONResponse({"detail": "missing or wrong RAG token"}, status_code=401)
-                await response(scope, receive, send)
-                return
-        await self.app(scope, receive, send)
 
 
 class _EventStream(StreamingResponse):
@@ -594,6 +577,6 @@ def create_app(
     async def uninstall_models() -> RagUninstallResponse:
         return await run_in_threadpool(_uninstall)
 
-    app.add_middleware(_BearerToken, token=token)
+    app.add_middleware(BearerToken, token=token, name="RAG")
     app.add_middleware(TracingMiddleware)
     return app
