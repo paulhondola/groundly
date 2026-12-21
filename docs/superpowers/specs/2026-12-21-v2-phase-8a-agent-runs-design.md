@@ -272,14 +272,14 @@ A trace gets one span per run, linked to the request that queued it, with the jo
 
 | Button | Where | Shown when |
 | --- | --- | --- |
-| **Create topic map** | The subject list and the subject page | The subject is indexed and has no map |
+| **Create topic map** | The subject list and the subject page | The subject is indexed and has no map. A subject with no map and nothing indexed keeps today's sentence on its page. |
 | **Write questions** | A topic's panel | Always; **Write more questions** when the topic has some |
 | **Grade now** | A test's result | Answers of the subject await review |
 
 - **The run strip.** While a chore waits or works, its button's place shows the strip: "Waiting" or "Working", the latest step in plain words, and **Remove** or **Stop**. When it ends, the strip shows the outcome, Core's counts ("Stored 8 questions, 2 rejected") and the agent's summary, however the run ended. An ended strip stays until the page is left, also when the button's own condition no longer holds. It is a polite live region and works by keyboard.
 - **After a run.** The page reads the map, the topic or the result again.
 - **The summary is data.** It is the agent's text, so it is inserted as a text node, and nothing in it is called verified.
-- **Where runs can't start.** The page keeps today's sentence to say to the agent, where there is one (the subject list has none and shows nothing), and adds one line with the cause, and the install command when the adapter is missing.
+- **Where runs can't start.** The page keeps today's sentence to say to the agent, where there is one (the subject list has none and shows nothing), and adds one line with the cause, and the install command when the adapter is missing. A failed availability request counts as a cause, with its own message. While the page is still asking, the place stays empty.
 - **The jobs panel** lists runs beside index jobs, follows `/api/events` and stops polling. It reads a job again at most once a second.
 
 ## Acceptance
