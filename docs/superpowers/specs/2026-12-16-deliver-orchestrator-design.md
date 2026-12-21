@@ -69,7 +69,7 @@ Typing `/deliver <plan>` approves that plan as committed. It authorizes commits,
 
 **Review.** The orchestrator follows `.claude/skills/review/SKILL.md`: all ten reviewers, one at a time, each in a fresh context. Advice is reported and not fixed. Blockers go to the review fixer, which checks each one against the code before changing anything. A blocker it disputes goes to Paul. Any new commit makes the old review stale, so all ten run again.
 
-**Ready.** The script marks the PR ready only if every check below passes at that moment. Paul merges.
+**Ready.** The script marks the PR ready only if every check below passes at that moment. Paul merges. Superseded for clean updates by the [landing design](2026-12-21-factory-landing-design.md).
 
 ## The agents
 
