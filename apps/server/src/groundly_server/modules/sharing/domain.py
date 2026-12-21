@@ -129,14 +129,14 @@ def sentence(subject: str, parts: Sequence[str]) -> str:
     """What the student is told a bundle of these parts holds."""
     if "index" not in parts:
         return f"this bundle contains only the files indexed in {subject}"
-    if "materials" in parts:
-        text = f"this bundle contains everything indexed in {subject}"
-    else:
-        text = f"this bundle contains the search index of {subject}, without its files"
+    what = "everything" if "materials" in parts else "the text"
+    text = f"this bundle contains {what} indexed in {subject}"
     if "map" in parts:
         text += ", including its topic map"
     if "questions" in parts:
         text += " and its questions with their answers"
+    if "materials" not in parts:
+        text += ", but not the files themselves"
     return text
 
 
@@ -316,7 +316,9 @@ def read_manifest(raw: bytes) -> BundleManifest:
     # Format and parts come first: a later Groundly's bundle is refused by what is new in it,
     # not by a key this one does not know.
     version = d.get("format")
-    if type(version) is not int or version != FORMAT:
+    if type(version) is not int:  # never quoted: it may nest deeper than repr can walk
+        raise InvalidBundle("format must be a whole number")
+    if version != FORMAT:
         raise InvalidBundle(f"unknown bundle format {version!r} — this Groundly reads {FORMAT}")
     named = [_str(p, "a part") for p in _list(d.get("parts"), "parts")]
     try:

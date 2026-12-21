@@ -273,6 +273,13 @@ def test_bytes_that_are_no_manifest_are_refused(raw, cause):
         sharing.read_manifest(raw)
 
 
+@pytest.mark.parametrize("depth", [500, 900, 5_000, 20_000, 100_000])
+def test_a_deeply_nested_format_is_refused(depth):
+    raw = b'{"format": ' + b"[" * depth + b"]" * depth + b"}"
+    with pytest.raises(sharing.InvalidBundle):
+        sharing.read_manifest(raw)
+
+
 def test_a_manifest_over_the_limit_is_refused_before_it_is_parsed(monkeypatch):
     raw = sharing.manifest_bytes(manifest())
     monkeypatch.setattr(domain, "MAX_MANIFEST_BYTES", len(raw) - 1)
@@ -327,7 +334,13 @@ def test_the_sentence_names_only_the_parts_chosen():
     assert "map" not in plain and "question" not in plain
     mapped = sharing.sentence("apd", ("materials", "index", "map"))
     assert "topic map" in mapped and "question" not in mapped
-    assert "without its files" in sharing.sentence("apd", ("index",))
+    lead = "this bundle contains the text indexed in apd"
+    tail = ", but not the files themselves"
+    assert sharing.sentence("apd", ("index",)) == lead + tail
+    assert sharing.sentence("apd", ("index", "map")) == f"{lead}, including its topic map{tail}"
+    assert sharing.sentence("apd", ("index", "map", "questions")) == (
+        f"{lead}, including its topic map and its questions with their answers{tail}"
+    )
     assert sharing.sentence("apd", ("materials",)) == (
         "this bundle contains only the files indexed in apd"
     )
