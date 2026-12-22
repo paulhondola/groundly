@@ -194,6 +194,33 @@ class SubjectCatalog:
     async def place_copy(self, subject: str, source: str, staged: Path) -> None:
         await run_to_end(self._registry.place_copy, subject, source, staged)
 
+    def manifest(self, subject: str) -> Manifest | None:
+        return self._registry.manifest(subject)
+
+    def leftover(self, subject: str) -> Path | None:
+        return self._registry.leftover(subject)
+
+    def stage(self, staged_home: Path, manifest: Manifest, sources: Sequence[str]) -> Path:
+        """Write a staged subject's manifest and its sources, every one copied; returns its
+        folder."""
+        staged = self._registry.at(staged_home)
+        staged.write_manifest(manifest)
+        staged.write_sources(
+            manifest.name,
+            [Source(n, staged.copy_path(manifest.name, n), "copied") for n in sources],
+        )
+        return staged_home / "subjects" / manifest.name
+
+    async def stage_materials(
+        self, staged_home: Path, subject: str, materials: Sequence[Material]
+    ) -> None:
+        if materials:  # saving nothing would still create subject.db
+            await self._store.at(staged_home).save(subject, list(materials))
+
+    async def place(self, staged_home: Path, subject: str, replace: bool) -> None:
+        """Once begun it runs to its end. The caller holds the subject's admission."""
+        await run_to_end(self._registry.place, staged_home, subject, replace)
+
     async def materials(self, subject: str) -> list[Material]:
         return await self._store.materials(subject)
 

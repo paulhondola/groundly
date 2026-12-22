@@ -35,6 +35,10 @@ class SubjectStore(Protocol):
         """Flip availability of (source, relative_path) rows; outcomes stay untouched."""
         ...
 
+    def at(self, home: Path) -> "SubjectStore":
+        """The same store over another home, such as a staged one."""
+        ...
+
 
 class SubjectRegistry(Protocol):
     """Which subjects exist and which folders they link; files under the Groundly home."""
@@ -77,6 +81,22 @@ class SubjectRegistry(Protocol):
         ...
 
     def remove(self, subject: str) -> None: ...
+
+    def at(self, home: Path) -> "SubjectRegistry":
+        """The same registry over another home, such as a staged one."""
+        ...
+
+    def place(self, staged_home: Path, subject: str, replace: bool) -> None:
+        """Rename the staged home's subject into place. Raises SubjectExists without
+        `replace`, LeftoverSubjectData for a folder there without a manifest. With `replace`
+        the present subject waits in `transfers/replaced/<subject>` until the new one is in
+        place, and comes back when that fails."""
+        ...
+
+    def recover(self) -> None:
+        """At start: put back what a stopped server left set aside and clear the rest of
+        `transfers/`. Never raises and never follows a link."""
+        ...
 
 
 class RagAdmin(Protocol):

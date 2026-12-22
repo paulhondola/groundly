@@ -13,6 +13,8 @@ import psutil
 import pytest
 from groundly_client import Client, GroundlyError
 from groundly_contracts import runtime
+from groundly_server.modules.subjects import Manifest
+from groundly_server.modules.subjects.adapters import FileRegistry
 
 pytestmark = pytest.mark.slow
 
@@ -339,3 +341,36 @@ def test_status_still_answers_while_rag_is_frozen(slow_core):
     finally:
         with contextlib.suppress(psutil.NoSuchProcess):
             rag.send_signal(signal.SIGCONT)
+
+
+def test_a_start_clears_transfers_and_restores_a_subject_and_a_copy_moved_aside(
+    tmp_path, monkeypatch
+):
+    port = _free_port()
+    env = {
+        **os.environ,
+        "GROUNDLY_HOME": str(tmp_path),
+        "GROUNDLY_PORT": str(port),
+        "GROUNDLY_RAG_EMBEDDER": "hash",
+    }
+    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path))
+    registry = FileRegistry(tmp_path)
+    registry.write_manifest(Manifest("apd", "Algorithms", "t"))
+    registry.write_manifest(Manifest("os", None, "t"))
+    transfers = tmp_path / "transfers"
+    (transfers / "replaced").mkdir(parents=True)
+    os.rename(tmp_path / "subjects" / "apd", transfers / "replaced" / "apd")
+    copy = transfers / "replaced-copies" / "os" / "lab"
+    copy.mkdir(parents=True)
+    (copy / "a.pdf").write_text("a")
+    (transfers / "import-1").mkdir()
+    core = subprocess.Popen([sys.executable, "-m", "groundly_server"], env=env)
+    try:
+        _until(runtime.read_start, "Core to start")
+        assert registry.manifest("apd").title == "Algorithms"
+        assert (tmp_path / "subjects/os/materials/lab/a.pdf").read_text() == "a"
+        assert sorted(p.name for p in transfers.iterdir()) == ["replaced", "replaced-copies"]
+        assert not list((transfers / "replaced").iterdir())
+    finally:
+        core.send_signal(signal.SIGTERM)
+        core.wait(20)

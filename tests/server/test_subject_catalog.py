@@ -1,14 +1,18 @@
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
 import pytest
 from dishka import make_async_container
 from groundly_server.container import providers
+from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.indexing.ports import SourceCatalog
 from groundly_server.modules.jobs.ports import SubjectGate
 from groundly_server.modules.retrieval.ports import MaterialCatalog
 from groundly_server.modules.subjects import (
     FolderOverlapsHome,
+    Imported,
+    Manifest,
     Material,
     Source,
     SourceIsCopied,
@@ -16,7 +20,7 @@ from groundly_server.modules.subjects import (
     SourceNameTaken,
     SourceNested,
 )
-from groundly_server.modules.subjects.adapters import FileRegistry
+from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.modules.subjects.application import LinkResult, SubjectCatalog
 from groundly_server.settings import Settings
 
@@ -202,3 +206,36 @@ async def test_a_copied_source_without_its_folder_is_unavailable(tmp_path: Path)
     (tmp_path / "home/subjects/demo/materials/course").mkdir(parents=True)
 
     assert await catalog.source_availability("demo") == {"course": True}
+
+
+async def test_a_staged_subject_reads_back_through_the_ordinary_catalog_once_placed(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "home"
+    registry = FileRegistry(home)
+    catalog = SubjectCatalog(registry, SqlSubjectStore(SubjectDatabase(home)))
+    note = Imported("2026-12-01T10:00:00+00:00", "2.0.0")
+    manifest = Manifest("demo", "OS", "2026-12-22T00:00:00+00:00", imported=note)
+    staged = catalog.transfer("import")
+
+    folder = catalog.stage(staged, manifest, ["lab", "curs"])
+    await catalog.stage_materials(staged, "demo", [_material("curs", "a.pdf")])
+    assert folder == staged / "subjects" / "demo" and not catalog.exists("demo")
+    await catalog.place(staged, "demo", False)
+
+    assert catalog.manifest("demo") == manifest and catalog.leftover("demo") is None
+    assert [(s.name, s.mode, s.path) for s in catalog.sources("demo")] == [
+        ("lab", "copied", registry.copy_path("demo", "lab")),
+        ("curs", "copied", registry.copy_path("demo", "curs")),
+    ]
+    rows = await catalog.materials("demo")
+    assert [replace(m, id=None) for m in rows] == [_material("curs", "a.pdf")]
+
+
+async def test_a_staged_subject_without_rows_has_no_subject_db(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    catalog = SubjectCatalog(FileRegistry(home), SqlSubjectStore(SubjectDatabase(home)))
+    staged = catalog.transfer("import")
+    folder = catalog.stage(staged, Manifest("demo", None, "t"), [])
+    await catalog.stage_materials(staged, "demo", [])
+    assert not (folder / "subject.db").exists()

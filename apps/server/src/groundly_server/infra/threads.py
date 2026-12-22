@@ -1,6 +1,7 @@
 """Blocking work whose thread must not outlive the caller's cleanup."""
 
 import asyncio
+import contextlib
 from collections.abc import Callable
 from typing import TypeVar
 
@@ -15,6 +16,8 @@ async def run_to_end(fn: Callable[..., _T], *args: object) -> _T:
     try:
         return await asyncio.shield(future)
     except asyncio.CancelledError:
-        await asyncio.wait([future])
+        while not future.done():  # a second cancel must not let the cleanup start either
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait([future])
         future.exception()  # retrieved: the cancellation is what is reported
         raise

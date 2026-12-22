@@ -158,12 +158,21 @@ class Source:
     mode: Literal["linked", "copied"] = "linked"
 
 
+@dataclass(frozen=True)
+class Imported:
+    """The bundle a subject was imported from: when and by which version it was written."""
+
+    written_at: str
+    groundly_version: str
+
+
 @dataclass
 class Manifest:
     name: str
     title: str | None
     created_at: str
     format: int = 1
+    imported: Imported | None = None
 
 
 def _identity(folder: Path) -> tuple[int, int] | None:

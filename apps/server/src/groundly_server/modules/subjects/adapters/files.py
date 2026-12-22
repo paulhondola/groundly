@@ -1,6 +1,7 @@
 """Subject registry on plain files: manifest.json and sources.toml per subject folder."""
 
 import json
+import logging
 import os
 import shutil
 import tempfile
@@ -9,15 +10,62 @@ from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
 
+from groundly_server.modules.subjects.application import REGISTRY_WRITE
 from groundly_server.modules.subjects.domain import (
+    Imported,
     InvalidSourceName,
+    LeftoverSubjectData,
     Manifest,
     Source,
     SourceName,
     SourcesFileInvalid,
+    SubjectExists,
 )
 
+logger = logging.getLogger(__name__)
 _KEYS = {"name", "mode", "path"}
+
+
+def _delete(path: Path) -> None:
+    """Delete a folder or a file; a link is dropped, never followed. Nothing there is fine."""
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.exists():
+        shutil.rmtree(path)
+
+
+def _log(what: str, error: Exception) -> None:
+    # The type only: the text of a file system error names paths.
+    logger.warning("%s failed: %s", what, type(error).__name__)
+
+
+def _discard(old: Path) -> None:
+    """Delete what a replace set aside. It is first renamed to a name marked done, which no
+    subject or source can have, so a half-deleted folder is never restored. A failure is
+    logged and left to recover()."""
+    try:
+        done = old.with_name(f"{old.name}.done-{uuid4().hex}")
+        os.rename(old, done)
+        _delete(done)
+    except OSError as error:
+        _log("deleting a replaced folder", error)
+
+
+def _clear_unclaimed(folder: Path) -> None:
+    """Remove a folder without a manifest, such as a reader makes between two renames."""
+    if not (folder / "manifest.json").is_file():
+        _delete(folder)
+
+
+def _entries(folder: Path) -> list[Path]:
+    """The folder's entries. A link in its place is removed, not followed."""
+    try:
+        if folder.is_symlink():
+            folder.unlink()
+        return sorted(folder.iterdir()) if folder.is_dir() else []
+    except OSError as error:
+        _log("reading transfers", error)
+        return []
 
 
 def _atomic_write(path: Path, text: str) -> None:
@@ -52,14 +100,18 @@ class FileRegistry:
         if not path.is_file():
             return None
         try:
-            return Manifest(**json.loads(path.read_text(encoding="utf-8")))
+            manifest = Manifest(**json.loads(path.read_text(encoding="utf-8")))
+            if manifest.imported is not None:
+                manifest.imported = Imported(**manifest.imported)  # pyrefly: ignore
+            return manifest
         except (ValueError, TypeError) as error:  # bad JSON or UTF-8, a non-object, wrong keys
             raise SourcesFileInvalid(path, "manifest", str(error)) from error
 
     def write_manifest(self, manifest: Manifest) -> None:
         folder = self._folder(manifest.name)
         folder.mkdir(parents=True, exist_ok=True)
-        _atomic_write(folder / "manifest.json", json.dumps(asdict(manifest), ensure_ascii=False))
+        data = {k: v for k, v in asdict(manifest).items() if k != "imported" or v is not None}
+        _atomic_write(folder / "manifest.json", json.dumps(data, ensure_ascii=False))
 
     def manifests(self) -> list[Manifest | SourcesFileInvalid]:
         found: list[Manifest | SourcesFileInvalid] = []
@@ -163,7 +215,8 @@ class FileRegistry:
                 raise
         finally:
             shutil.rmtree(staged, ignore_errors=True)
-        shutil.rmtree(old, ignore_errors=True)
+        if old.exists():
+            _discard(old)
 
     def leftover(self, subject: str) -> Path | None:
         folder = self._folder(subject)
@@ -175,3 +228,102 @@ class FileRegistry:
             folder.unlink()  # drop the link itself, never what it points to
         elif folder.exists():
             shutil.rmtree(folder)
+
+    def at(self, home: Path) -> "FileRegistry":
+        return FileRegistry(home)
+
+    def place(self, staged_home: Path, subject: str, replace: bool) -> None:
+        target = self._folder(subject)
+        staged = self.at(staged_home)._folder(subject)
+        replaced = self.home / "transfers" / "replaced"
+        old = replaced / target.name
+        with REGISTRY_WRITE:
+            if (leftover := self.leftover(subject)) is not None:
+                raise LeftoverSubjectData(leftover)
+            exists = (target / "manifest.json").is_file()
+            if exists and not replace:
+                raise SubjectExists(subject)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            replaced.mkdir(parents=True, exist_ok=True)
+            # A subject an earlier failure left here is the student's only copy of it: it is
+            # kept under a name recover() leaves alone.
+            kept = replaced / f"{target.name}.kept-{uuid4().hex}" if old.exists() else None
+            if kept is not None:
+                os.rename(old, kept)
+            try:
+                if exists:
+                    os.rename(target, old)
+                try:
+                    if exists:
+                        _clear_unclaimed(target)
+                    os.rename(staged, target)
+                except OSError:
+                    if exists:
+                        try:
+                            _clear_unclaimed(target)
+                            os.rename(old, target)
+                        except OSError as error:
+                            _log("putting a replaced subject back", error)
+                    raise
+            except OSError:
+                if kept is not None and not old.exists():
+                    os.rename(kept, old)
+                raise
+        if exists:
+            _discard(old)
+        try:  # copies the old subject had set aside belong to it
+            _delete(self.home / "transfers" / "replaced-copies" / target.name)
+        except OSError as error:
+            _log("deleting a replaced copy", error)
+
+    def recover(self) -> None:
+        transfers = self.home / "transfers"
+        replaced, copies = transfers / "replaced", transfers / "replaced-copies"
+        entries = _entries(transfers)
+        # Subjects first: a copy belongs to a subject that may be about to come back.
+        for old in _entries(replaced):
+            try:
+                self._recover_subject(old)
+            except Exception as error:  # noqa: BLE001 - one entry never stops the start
+                _log("restoring a replaced subject", error)
+        for folder in _entries(copies):
+            if not folder.is_dir():
+                entries.append(folder)
+                continue
+            for old in _entries(folder):
+                try:
+                    self._recover_copy(folder.name, old)
+                except Exception as error:  # noqa: BLE001
+                    _log("restoring a replaced copy", error)
+        for entry in entries:
+            if entry not in (replaced, copies):
+                try:
+                    _delete(entry)
+                except OSError as error:
+                    _log("clearing transfers", error)
+
+    def _recover_subject(self, old: Path) -> None:
+        if ".done-" in old.name or old.is_symlink():
+            _delete(old)
+            return
+        if ".kept-" in old.name:
+            return
+        target = self._folder(old.name)
+        if not (target / "manifest.json").is_file():
+            _delete(target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(old, target)
+        # Only an import's subject proves the replace finished: one made by indexing does not.
+        elif (manifest := self.manifest(old.name)) is not None and manifest.imported is not None:
+            _discard(old)
+
+    def _recover_copy(self, subject: str, old: Path) -> None:
+        if ".done-" in old.name or old.is_symlink():
+            _delete(old)
+            return
+        target = self.copy_path(subject, old.name)
+        if (self._folder(subject) / "manifest.json").is_file() and not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(old, target)
+        else:
+            _discard(old)
