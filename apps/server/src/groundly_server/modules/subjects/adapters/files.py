@@ -246,7 +246,7 @@ class FileRegistry:
             target.parent.mkdir(parents=True, exist_ok=True)
             replaced.mkdir(parents=True, exist_ok=True)
             # A subject an earlier failure left here is the student's only copy of it: it is
-            # kept under a name recover() leaves alone.
+            # kept under a name recover() never deletes.
             kept = replaced / f"{target.name}.kept-{uuid4().hex}" if old.exists() else None
             if kept is not None:
                 os.rename(old, kept)
@@ -306,16 +306,18 @@ class FileRegistry:
         if ".done-" in old.name or old.is_symlink():
             _delete(old)
             return
-        if ".kept-" in old.name:
-            return
-        target = self._folder(old.name)
+        name, kept, _ = old.name.partition(".kept-")
+        target = self._folder(name)
         if not (target / "manifest.json").is_file():
             _delete(target)
             target.parent.mkdir(parents=True, exist_ok=True)
             os.rename(old, target)
         # Only an import's subject proves the replace finished: one made by indexing does not.
-        elif (manifest := self.manifest(old.name)) is not None and manifest.imported is not None:
-            _discard(old)
+        # A kept subject is older than that replace and is never deleted.
+        elif not kept:
+            manifest = self.manifest(name)
+            if manifest is not None and manifest.imported is not None:
+                _discard(old)
 
     def _recover_copy(self, subject: str, old: Path) -> None:
         if ".done-" in old.name or old.is_symlink():

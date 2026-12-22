@@ -482,6 +482,15 @@ def test_a_failed_placing_leaves_a_subject_set_aside_earlier_where_recover_finds
     assert _set_aside(tmp_path) == ["os"]
 
 
+def test_recover_puts_back_a_kept_subject_when_its_name_is_free(tmp_path):
+    """A server stopped during a placing that had just moved an earlier subject out of the way."""
+    kept = tmp_path / "transfers" / "replaced" / f"os.kept-{'0' * 32}"
+    _write(kept / "manifest.json", '{"name": "os", "title": "old", "created_at": "t"}')
+    FileRegistry(tmp_path).recover()
+    assert FileRegistry(tmp_path).manifest("os").title == "old"
+    assert _set_aside(tmp_path) == []
+
+
 def test_recover_refuses_to_follow_a_link(tmp_path):
     outside = tmp_path / "outside"
     _write(outside / "os/manifest.json", "{}")
