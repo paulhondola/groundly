@@ -145,7 +145,7 @@ The first match wins. A job belongs to the course with exactly its name, or else
 - **Since last opened.** The browser keeps, for each course, the largest `finished_at` Core has reported for it while `/s/<subject>` was on screen, on any tab. Its test and result pages don't count, so a run that fails during a test still shows its line afterwards. The failure lines (files that couldn't be read, a reading or import that ended badly, and a failed run) and "new questions" need a job that finished after that. Without a stored value the failure lines show and "new questions" doesn't. Core's times are compared only with each other.
 - **Nothing read yet.** Until the job list and the standings have each been read once, a row without a match shows no line. After a failed read the last values stay.
 - **A model download** is read every three seconds, and only under the condition in the table. The percentage covers every model seen downloading during that job, so a model that finishes first doesn't move it back.
-- **An import into a course that doesn't exist yet** gets a row of its own from the job list, while it waits or works, and after it failed. The row opens Activity, which keeps that job's finish time as if the course had been open and so clears a failure. Opening Activity changes nothing for a course that exists. An interrupted import whose course exists shows no failure, because 9a finishes placing it. One whose course doesn't exist reads "Import failed".
+- **An import into a course that doesn't exist yet** gets a row of its own from the job list, while it waits or works, and after it failed. Several such jobs for one name share one row. The row opens Activity, which keeps that job's finish time as if the course had been open and so clears a failure. Opening Activity changes nothing for a course that exists. An interrupted import whose course exists shows no failure, because 9a finishes placing it. One whose course doesn't exist reads "Import failed".
 - **"New questions" is a hint.** Questions removed since aren't subtracted, and a run left by a crashed Core counts as nothing.
 
 ### When the sidebar reads again
@@ -187,7 +187,7 @@ A button named Groundly between the courses and Settings opens the group in plac
 - **With no topic to suggest** the card isn't shown.
 - The topics, the filter, the mastery label, the question count, "source changed" and the topic panel stay as they are. So do the test length, the links to PDF pages and Write questions.
 - The panel stands beside the map when the content, not the window, is at least 760 px wide. Otherwise it is a sheet from the bottom.
-- **Create topic map** is on this tab only. With no file read yet, the tab says what comes first.
+- **Create topic map** is on this tab only. With no file read yet and no topic, the tab says what comes first.
 - **An ended run** shows its strip if it finished after the time kept before this opening, or on this visit. A change of tab keeps it. A run for a topic that isn't selected shows its strip above the topics, so a failure named in the sidebar can always be found.
 
 ### Practice
