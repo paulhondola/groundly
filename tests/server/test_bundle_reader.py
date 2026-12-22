@@ -106,24 +106,51 @@ def _encrypted(tmp_path: Path) -> Path:
     return path
 
 
+def _sound_passages(tmp_path: Path) -> bytes:
+    """The entry's own bytes, so only the fault under test can refuse the bundle."""
+    return _content(sound_bundle(tmp_path))[PASSAGES]
+
+
+def _linked(tmp_path: Path) -> Path:
+    body = _sound_passages(tmp_path)
+    return _rebuild(tmp_path, drop=[PASSAGES], add=[(_symlink(PASSAGES), body)])
+
+
+def _twice(tmp_path: Path) -> Path:
+    return _rebuild(tmp_path, add=[(PASSAGES, _sound_passages(tmp_path))])
+
+
+def _unlisted(name: str, body: bytes = b"x"):
+    return lambda t: _rebuild(t, add=[(name, body)]), "is not in bundle.json"
+
+
+# Each fault with the cause that names it: another guard's refusal is not this one's.
 FAULTS = {
-    "escaping": lambda t: _rebuild(t, add=[("../x", b"x")]),
-    "absolute": lambda t: _rebuild(t, add=[("/tmp/x", b"x")]),
-    "backslash": lambda t: _rebuild(t, add=[("index\\x", b"x")]),
-    "symlink": lambda t: _rebuild(t, drop=[PASSAGES], add=[(_symlink(PASSAGES), b"/etc/passwd")]),
-    "twice": lambda t: _rebuild(t, add=[(PASSAGES, b"x")]),
-    "unlisted": lambda t: _rebuild(t, add=[("map/extra.jsonl", b"x")]),
-    "absent": lambda t: _rebuild(t, drop=[PASSAGES]),
-    "encrypted": _encrypted,
-    "outside": lambda t: _rebuild(t, add=[("notes.txt", b"x")]),
-    "beside materials": lambda t: _rebuild(t, add=[("materials.txt", b"x")]),
-    "a folder entry": lambda t: _rebuild(t, add=[("materials/", b"")]),
+    "escaping": _unlisted("../x"),
+    "absolute": _unlisted("/tmp/x"),
+    "backslash": _unlisted("index\\x"),
+    "symlink": (_linked, "is a link or a special file"),
+    "twice": (_twice, "appears twice"),
+    "unlisted": _unlisted("map/extra.jsonl"),
+    "absent": (lambda t: _rebuild(t, drop=[PASSAGES]), "is missing from the zip"),
+    "larger than declared": (
+        lambda t: _rebuild(t, drop=[PASSAGES], add=[(PASSAGES, b"x" * 100_000)]),
+        "is not the size bundle.json declares",
+    ),
+    "encrypted": (_encrypted, "is encrypted"),
+    "outside": _unlisted("notes.txt"),
+    "beside materials": _unlisted("materials.txt"),
+    "a folder entry": (
+        lambda t: _rebuild(t, add=[("materials/", b"")]),
+        "is a link or a special file",
+    ),
 }
 
 
 @pytest.mark.parametrize("fault", list(FAULTS))
 def test_a_zip_fault_is_refused_before_anything_is_written(tmp_path, fault):
-    _refused(FAULTS[fault](tmp_path), tmp_path)
+    spoil, cause = FAULTS[fault]
+    _refused(spoil(tmp_path), tmp_path, cause)
 
 
 def test_too_many_entries_are_refused(tmp_path):
@@ -221,11 +248,6 @@ def test_an_oversized_end_record_is_refused_before_the_directory_is_loaded(
     monkeypatch.setattr(zipfile, "ZipFile", never)
     with pytest.raises(InvalidBundle, match="too large"):
         ZipBundles().manifest(path)
-
-
-def test_an_entry_larger_than_declared_stops_at_its_declared_size(tmp_path):
-    # the directory says more than the manifest
-    _refused(_rebuild(tmp_path, drop=[PASSAGES], add=[(PASSAGES, b"x" * 100_000)]), tmp_path)
 
 
 def test_an_entry_the_directory_understates_is_refused(tmp_path):
