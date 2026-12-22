@@ -804,16 +804,16 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
 **Interfaces:**
 - Consumes: `run_core(..., confined=True)` (Task 8); the fake agent (Task 3).
 
-- [ ] **Step 1: Write the tests,** all marked `slow` and macOS only. `run_core`'s fake profile already opens what a confined fake agent needs: the relay's Python, the `tests` folder and its own script-and-results folder.
+- [x] **Step 1: Write the tests,** all marked `slow` and macOS only. `run_core`'s fake profile already opens what a confined fake agent needs: the relay's Python, the `tests` folder and its own script-and-results folder.
   - `test_the_fake_agent_completes_a_write_run_confined`: questions are stored through the relay and the socket, and the job shows the counts.
   - `test_a_confined_agent_cannot_read_the_groundly_home_or_a_linked_folder`: a script step that tries to read `GROUNDLY_HOME/jobs.db` and a file of the linked course folder records two refusals in its results file, and a `{"listdir": "<the real home folder>"}` step records a third. The test passes `read=[<the course folder's parent>]`, so only Core's last denials close the course folder. Add `{"read": "<path>"}` and `{"listdir": "<path>"}` steps to the fake agent for this.
   - `test_a_confined_agent_cannot_reach_core_on_loopback`: a `{"connect": "127.0.0.1:<Core's port>"}` step is refused, while its MCP calls through the socket work.
   - `test_a_confined_agent_has_no_service_token_in_its_environment`: a `{"env": true}` step records the names of its environment variables; none starts with `GROUNDLY_` except `GROUNDLY_MCP_SOCKET` in the relay's own.
   - `test_stopping_a_confined_run_leaves_no_process_and_no_folder`.
-- [ ] **Step 2: Run** on macOS `uv run --locked pytest tests/e2e/test_confined_run.py -m slow -q`. Expected: pass, or a failure that shows a gap in the profile or the allowances. Fix the gap in `groundly_sandbox.policy` or `groundly_bridge.profiles` with a test beside it in `tests/sandbox` or `tests/bridge`.
-- [ ] **Step 3: Gate.** If this task runs on another platform than macOS, stop and report that it needs a macOS host: these tests are the phase's proof of confinement and cannot be skipped.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/sandbox tests/bridge tests/e2e -q` and `uv run --locked pytest -m slow tests/sandbox tests/e2e/test_confined_run.py -q`. Expected: pass.
-- [ ] **Step 5: Commit** `test(e2e): prove a confined run on macOS`.
+- [x] **Step 2: Run** on macOS `uv run --locked pytest tests/e2e/test_confined_run.py -m slow -q`. Expected: pass, or a failure that shows a gap in the profile or the allowances. Fix the gap in `groundly_sandbox.policy` or `groundly_bridge.profiles` with a test beside it in `tests/sandbox` or `tests/bridge`.
+- [x] **Step 3: Gate.** If this task runs on another platform than macOS, stop and report that it needs a macOS host: these tests are the phase's proof of confinement and cannot be skipped.
+- [x] **Step 4: Run** `uv run --locked pytest tests/sandbox tests/bridge tests/e2e -q` and `uv run --locked pytest -m slow tests/sandbox tests/e2e/test_confined_run.py -q`. Expected: pass.
+- [x] **Step 5: Commit** `test(e2e): prove a confined run on macOS`.
 
 ### Task 14: Parity, the documents and the whole suite
 

@@ -5,18 +5,24 @@ FAKE_AGENT_SCRIPT names a JSON file that says what it does:
     {"protocol_version": 2, "mode_takes": true, "ignore_cancel": false,
      "steps": [{"call": "search", "arguments": {...}}, {"permission": "Bash"},
                {"tool_update": "Bash"}, {"set_mode": "auto"}, {"sleep": 30},
-               {"say": "Working on it."}, {"print": "not json"}, {"exit": 3}],
+               {"say": "Working on it."}, {"print": "not json"}, {"exit": 3},
+               {"read": "/a/file"}, {"listdir": "/a/folder"}, {"connect": "127.0.0.1:80"},
+               {"env": true}],
      "stop_reason": "end_turn", "summary": "Stored 2 questions."}
 
 `{"permission": null}` asks about a call it gives no name, and `{"tool_update": null}` reports
 one. Either takes an "id" to speak of one call again. `set_mode` reports the config options with
 that mode, or with none when null. "announce_mode" reports the starting mode before the mode is
-set. FAKE_AGENT_RESULTS, when set, receives
-one JSON line per tool call, and FAKE_AGENT_SEEN what the session and its prompts held."""
+set.
+
+`read`, `listdir` and `connect` try that action and record "ok" or the name of the OSError;
+`env` records the names of the agent's environment variables. FAKE_AGENT_RESULTS, when set,
+receives one JSON line per tool call and per such step, and FAKE_AGENT_SEEN what the session and its prompts held."""
 
 import asyncio
 import json
 import os
+import socket
 import traceback
 from pathlib import Path
 from typing import Any
@@ -45,6 +51,21 @@ def record_result(answer: object) -> None:
     if path := os.environ.get("FAKE_AGENT_RESULTS"):
         with open(path, "a") as results:
             results.write(json.dumps(answer) + "\n")
+
+
+def probe(step: dict) -> str:
+    """Try what a confined agent must not manage; never what was found, only whether."""
+    try:
+        if "read" in step:
+            Path(step["read"]).read_bytes()
+        elif "listdir" in step:
+            os.listdir(step["listdir"])
+        else:
+            host, port = step["connect"].rsplit(":", 1)
+            socket.create_connection((host, int(port)), timeout=5).close()
+    except OSError as exc:
+        return type(exc).__name__
+    return "ok"
 
 
 class FakeAgent:
@@ -158,6 +179,10 @@ class FakeAgent:
             await self._say("said", step["say"])
         elif "sleep" in step:
             await asyncio.sleep(step["sleep"])
+        elif step.keys() & {"read", "listdir", "connect"}:
+            record_result(step | {"outcome": probe(step)})
+        elif "env" in step:
+            record_result({"names": sorted(os.environ)})
         elif "print" in step:
             self.out.write((step["print"] + "\n").encode())
             await self.out.drain()
