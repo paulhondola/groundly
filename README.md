@@ -45,7 +45,7 @@ UV_PROJECT_ENVIRONMENT=.venv-bridge uv sync --locked --no-dev --package groundly
 UV_PROJECT_ENVIRONMENT=.venv-sandbox uv sync --locked --no-dev --package groundly-sandbox
 ```
 
-Use `uv add --package <member> <dependency>` for runtime dependencies. The CLI and MCP adapter use the Python client. The client, server and the three services depend on the contracts package. The web app will use its own JavaScript toolchain.
+Use `uv add --package <member> <dependency>` for runtime dependencies. The CLI and MCP adapter use the Python client. The CLI, client, server and the three services depend on the contracts package. The web app will use its own JavaScript toolchain.
 
 ## Planning and migration
 

@@ -423,7 +423,7 @@ flowchart LR
 | --- | --- |
 | Contracts, OpenAPI drift check, generated types, handwritten client, pinned MCP surface, RAG contract; the page polls jobs | 1–2 |
 | `acp` and `sandbox` contracts | 8a |
-| One multiplexed `GET /api/events` SSE stream, fed by Mediary notifications; clients read state first, then follow | 8 |
+| One multiplexed `GET /api/events` SSE stream, fed by Mediary notifications; clients open the stream, then read the state each time it opens | 8 |
 
 One stream on HTTP/1.1, not a stream per job: a browser opens at most 6 connections per origin, and HTTP/2 would need TLS on loopback.
 
