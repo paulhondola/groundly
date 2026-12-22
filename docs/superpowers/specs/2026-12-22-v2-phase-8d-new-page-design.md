@@ -18,7 +18,7 @@ A student opens Groundly and sees every course with what is happening in it, wit
 | Study next, on the page and in the `progress` tool | A phone reaching the page, and its Settings row: 9c |
 | Settings: connect your agent, appearance, activity | The research lab: 5f |
 | Dark, light and the computer's setting | Which index answers searches, and files left out: 5b |
-| Five small additions to Core | Code in a test question: after the thesis |
+| The draft's five additions to Core, and three more listed under [Filled in](#filled-in-while-writing-this-spec) | Code in a test question: after the thesis |
 
 ## What was checked first
 
@@ -113,7 +113,7 @@ It is a `<nav>` named "Courses". From top to bottom: Groundly's mark and name wi
 - **Stop or Cancel** for the job the line names appears when the row is pointed at or holds keyboard focus, and always on a touch screen. The names say what stops: "Stop reading files in Databases", "Stop your agent in Databases", "Cancel reading files in Databases".
 - **Folded**, it is a 72 px strip of marks with initials. Each mark's name is the title and the line. It folds below 1100 px and during a test, and the student can fold or open it. Opened below 1100 px, it lies over the page. Folding never remounts the page, because a test keeps a check in progress in memory.
 - **During a test** the marks don't move and carry no badge.
-- **Below 768 px** there is no strip. `/` lists the courses with the Groundly group and Settings under them, and a course has a Courses link at the top. A test has none.
+- **Below 768 px** there is no strip. `/` lists the courses with the Groundly group and Settings under them, and a course and Settings have a Courses link at the top. A test and a result keep their link back to the course.
 - **The plus** opens "Add a course": the command `groundly index <name> <folder>` to copy, and one line on what it does.
 
 No part of the sidebar has the role `status` or `alert`. A line that changes on its own isn't announced.
@@ -133,7 +133,7 @@ The first match wins. Jobs are matched to courses without regard to case.
 | Waiting to read files / to make the map / to write questions / to grade answers / to import | Its job is queued and none is working. |
 | 2 files couldn't be read | Its newest finished job is an index job with failed files. |
 | Reading stopped early / Import failed / Making the map failed / Writing questions failed / Grading answers failed | Its newest finished job is that one, and it failed or was interrupted. |
-| Unfinished test, 3 of 10 | This browser tab holds a started test of the course: answered of asked. With several, the one saved last. |
+| Unfinished test, 3 of 10 | This browser tab holds a started test of the course: answered of asked. With several, the one saved last, which is also the one on Map. |
 | 3 answers not graded yet | `awaiting_review` in its standing. |
 | 8 new questions | Write runs that finished since the course was last opened stored this many. |
 | Folder not connected | A linked source is unavailable. A copied source never causes this line. |
@@ -159,9 +159,9 @@ A button named Groundly between the courses and Settings opens the group in plac
 
 | Row | Shows |
 | --- | --- |
-| Groundly | The version, and Running, 1 problem or Not running |
+| Groundly | The version, and Running, the problem ("Agent bridge stopped", or "2 problems") or Not running |
 | Core | Memory |
-| Reading and search, Agent bridge, Agent sandbox | Memory with that of its children while it runs, Starting, Asleep, Not answering, or Stopped with the cause |
+| Reading and search, Agent bridge, Agent sandbox | Memory with that of its children while it runs, Starting, Asleep, Stopped with the cause, or Not answering with what to do: run `groundly stop`, then `groundly start` |
 | Jobs | "2 running, 1 waiting", or None |
 
 - A service that never started also reads Asleep. While one is asleep, a line says "Asleep parts start when needed."
@@ -181,7 +181,7 @@ A button named Groundly between the courses and Settings opens the group in plac
 
 - **Study next** is a card above the topics: the topic, when it was last practised or how many questions wait, and Start a test, which draws from that topic with the usual length.
 - **An unfinished test** takes its place: how many are answered, and Continue, which opens the stored test with its own length and topic.
-- **No topic to suggest:** with no questions, or only questions whose source changed, the card says so and points to Write questions. With every topic mastered, it says that and offers a test of the whole course.
+- **With no topic to suggest** the card isn't shown.
 - The topics, the filter, the mastery label, the question count, "source changed" and the topic panel stay as they are. So do the test length, the links to PDF pages and Write questions.
 - The panel stands beside the map when the content, not the window, is at least 760 px wide. Otherwise it is a sheet from the bottom.
 - **Create topic map** is on this tab only. With no file read yet, the tab says what comes first.
@@ -189,21 +189,22 @@ A button named Groundly between the courses and Settings opens the group in plac
 
 ### Practice
 
-- Written answers waiting for a grade: their number, the tests they belong to, and Grade now.
+- Written answers waiting for a grade: their number, the tests they belong to, and Grade now. Where no agent can start, the cause and "Tell your agent: grade my test" stand there, as on the result page.
 - Past tests, newest first, as today.
 - Before the first test, one sentence on what will appear.
 
 ### Material
 
+- **A reading that ended badly.** If the course's newest finished index or import job failed or was interrupted, its cause stands at the top as plain text, for a reading job with "Read the folder again". It stays until a newer such job ends well, also after the sidebar's line has gone.
 - **Search in this course**: today's search with the course fixed. The query isn't kept.
 - **Files that couldn't be read**, each with its cause as plain text, and "Read the folder again", which also tries them again. The list joins the outline's `failed` with the failed items of the course's last index job, once for each source and path. The second holds unreadable files, folders that couldn't be listed and files outside the folder, which leave no material.
-- **Files**: today's tree, always open. The drawer and its remembered choice go. An unavailable copied source reads "Files not included".
-- "Read the folder again" is the Re-index button from the home page, for the whole course.
+- **Files**: today's tree, always open, under a heading with the number of materials. The drawer and its remembered choice go. An unavailable copied source reads "Files not included".
+- "Read the folder again" is the Re-index button from the home page, for the whole course. While an index job of the course waits, works or stops, its line from the table above stands beside the button, with Stop or Cancel. A refused request shows Core's cause there.
 
 ### Header and failures
 
 - The header shows the course's title, its short name and Test the whole course.
-- A failure stays on the tab it belongs to, with a way to try again. Practice shows the number of answers waiting, and Material the number of files that couldn't be read.
+- A failure stays on the tab it belongs to, with a way to try again. Practice shows the number of answers waiting, and Material the number of files that couldn't be read, or a mark for a reading that ended badly.
 - If the course can't be opened, the page shows the cause from the course list in place of the tabs.
 
 ### Settings
@@ -247,7 +248,7 @@ Activity also offers Retry for a failed import, which Core already accepts, and 
 | `groundly:seen:<subject>` | local | The largest finish time seen while it was open |
 | `groundly:sidebar` | local | Folded or open |
 | `groundly:theme` | local | Appearance |
-| `groundly:test:<subject>:<topic or all>` | session | A started test, as in Phase 7 |
+| `groundly:test:<subject>:<topic or all>` | session | A started test, as in Phase 7, and when it was last saved |
 
 The page works without any of them when the browser refuses storage.
 
@@ -273,7 +274,7 @@ The page works without any of them when the browser refuses storage.
 13. A working run's count rises on its row without a reload. Stop on the row stops it.
 14. A failed first import has a row, and opening Activity clears it.
 15. A failure line and "new questions" go when the course is opened, and don't come back after a reload.
-16. The files named by "couldn't be read" are all listed in Material with a cause.
+16. The files named by "couldn't be read" are all listed in Material with a cause. A reading job that failed as a whole shows its cause there, also after the course was opened.
 17. Submitting a test updates the course's line at once.
 18. The sidebar folds at 1099 px and during a test. Folding during a check loses nothing.
 19. At 375 px, `/` lists the courses, a course leads back to it, and a whole test works without sideways scrolling.
@@ -289,19 +290,20 @@ The page works without any of them when the browser refuses storage.
 
 24. Study next and the `progress` tool name the same topic.
 25. Continue opens the stored test with its answers, also for a length other than ten.
-26. Search, re-index, retry, cancel, broken courses and the job list work from their new places, each with a browser test.
+26. Search, re-index with its progress and Cancel (also at 375 px), retry, cancel, broken courses, the number of materials and the job list work from their new places, each with a browser test.
 27. An ended run's strip survives a change of tab and goes when the course is left and opened again.
-28. `/s/<subject>` opens Map with Test the whole course and Start test, as the skills say.
+28. `/s/<subject>` opens Map with Test the whole course and Start test, as the skills say. Where no agent can start, Map and Practice each show the cause and the sentence for the agent.
 
 **Appearance**
 
 29. A stored choice applies before the first paint and beats the computer's setting in both directions.
 30. Every text and background pair of the tokens reaches 4.5:1, checked by a test.
 31. With less motion asked for, no mark moves.
+32. Each mark, the open course, each status row, each file state and each error differs by shape or words, not only by colour.
 
 **Paul, before the merge**
 
-32. Use the page for one real study session with a run in another course, in dark and in light.
+33. Use the page for one real study session with a run in another course, in dark and in light.
 
 ## Risks accepted
 
@@ -319,6 +321,14 @@ The draft left these open. Each can be changed before the build starts.
 | Choice | Chosen | Why |
 | --- | --- | --- |
 | The open tab | In the address | Back, reload and links work. |
+| Study next and topics without questions | Skipped | They can't be practised, so the first one would stay for ever. |
+| Whether a source is linked or copied | A new field in the course list | An imported course would say "Folder not connected" for ever. |
+| The job list | Also every unfinished job, and each course's newest finished job of each kind | With 50 newer jobs, a course's failure or live run would vanish from its row. Activity gets a few more rows. |
+| Asking the three services for their state | At the same time | Three silent ones could make the terminal say Groundly isn't running. |
+| An import into a new course | A temporary row. Opening Activity clears its failure | The course list doesn't hold the course yet. |
+| Retry for a failed import | In Activity already, before 9b's other import controls | 9a's jobs panel has it. |
+| Lines for the map, grading and waiting imports | Worded like the approved ones | The draft named only reading and writing. |
+| v1's filter for the course list | Left for later | The sketches have none. |
 | "Reading stopped early" | For failed and interrupted jobs, not for stopped ones | The student knows they pressed Stop. |
 | A course whose `progress.db` can't be read | A line of its own | The course still opens, so "Can't be opened" would be wrong. |
 | A copied source without files | No line in the sidebar | It is normal for a course imported without its files, and would never go away. |
