@@ -102,8 +102,8 @@ def link_source(
     """Record `folder` as a source of the subject, linked or copied, creating the subject when
     it is new. A folder already linked returns its source; a copy is found by its name,
     whatever folder is given, and the caller decides whether that folder may refresh it. A
-    source never changes mode. Every refusal comes
-    before anything is written, so a refused link creates nothing; no file is copied here.
+    source never changes mode. Every refusal comes before anything is written, so a refused
+    link creates nothing; no file is copied here.
     Blocking: call it off the event loop, under the subject's admission."""
     subject = SubjectName.parse(subject)
     if not folder.is_absolute():
