@@ -6,10 +6,9 @@ safe to build folders from, or raises InvalidBundle with the cause. Its strings 
 import json
 import re
 import unicodedata
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -243,25 +242,57 @@ def _fold(text: str) -> str:
     return unicodedata.normalize("NFC", text).casefold()
 
 
-def _check_files_stay_apart(files: Sequence[BundleFile]) -> None:
-    """No two listed files may land on one another on a disk that ignores case and Unicode form."""
+def _clashes(files: Sequence[BundleFile]) -> Iterator[tuple[str, tuple[str, ...]]]:
+    """Every case of two listed files that would land on one another on a disk that ignores case
+    and Unicode form: the cause, and the files it is about."""
     paths = [f"{f.source}/{f.relative_path}" for f in files]
-    # Sorted by segments, a file sits right before whatever lies under a folder of its name.
+    # Sorted by segments, a file comes before whatever lies under a folder of its name.
     keyed = sorted((tuple(_fold(p).split("/")), p) for p in paths)
-    for (key, path), (next_key, next_path) in pairwise(keyed):
-        if path == next_path:
-            raise InvalidBundle(f"{path!r} is listed twice")
-        if key == next_key:
-            raise InvalidBundle(f"{path!r} and {next_path!r} would be the same file on this disk")
-        if next_key[: len(key)] == key:
-            raise InvalidBundle(f"{path!r} is both a file and a folder of {next_path!r}")
+    held: dict[tuple[str, ...], str] = {}
+    for key, path in keyed:
+        for length in range(1, len(key)):
+            if (other := held.get(key[:length])) is not None:
+                yield f"{other!r} is both a file and a folder of {path!r}", (other, path)
+        if (other := held.get(key)) is None:
+            held[key] = path
+        elif other == path:
+            yield f"{path!r} is listed twice", (path,)
+        else:
+            yield f"{other!r} and {path!r} would be the same file on this disk", (other, path)
     sources: dict[str, str] = {}
     for source in sorted({f.source for f in files}):
         other = sources.setdefault(source.casefold(), source)
         if other != source:
-            raise InvalidBundle(
-                f"sources {other!r} and {source!r} would be one folder on this disk"
+            cause = f"sources {other!r} and {source!r} would be one folder on this disk"
+            both = tuple(
+                f"{f.source}/{f.relative_path}" for f in files if f.source in (other, source)
             )
+            yield cause, both
+
+
+def _check_files_stay_apart(files: Sequence[BundleFile]) -> None:
+    if clash := next(_clashes(files), None):
+        raise InvalidBundle(clash[0])
+
+
+def refuse_unimportable(subject: str, files: Sequence[BundleFile]) -> None:
+    """Raise NotExportable over every file name `read_manifest` would refuse, not only the
+    first, which is all an import needs."""
+    offenders: dict[str, str] = {}  # file -> the first cause naming it
+    for f in files:
+        try:
+            _relative_path(f.relative_path)
+        except InvalidBundle as e:
+            offenders.setdefault(f"{f.source}/{f.relative_path}", str(e))
+    for cause, paths in _clashes(files):
+        for path in paths:
+            offenders.setdefault(path, cause)
+    if offenders:
+        named = sorted(offenders)
+        count = "1 file has a name" if len(named) == 1 else f"{len(named)} files have names"
+        cause = offenders[named[0]]
+        listed = _named([repr(path) for path in named])
+        raise NotExportable(subject, f"{count} import would refuse ({cause}): {listed}")
 
 
 def _entries(value: Any, parts: tuple[str, ...]) -> tuple[Entry, ...]:

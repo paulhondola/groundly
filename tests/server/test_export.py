@@ -198,6 +198,49 @@ async def test_a_subject_whose_file_names_import_would_refuse_is_not_exported(
     assert course.staging() == []
 
 
+@pytest.mark.parametrize(
+    ("rows", "named"),
+    [
+        pytest.param(
+            [("course", n) for n in ("X.pdf", "x.pdf", "Y.pdf", "y.pdf")],
+            ["course/X.pdf", "course/x.pdf", "course/Y.pdf", "course/y.pdf"],
+            id="two clashing pairs",
+        ),
+        pytest.param(
+            [("course", "a\\b.pdf"), ("course", ".c.pdf"), ("course", "dist/d.pdf")],
+            ["a\\\\b.pdf", "course/.c.pdf", "course/dist/d.pdf"],
+            id="several bad names",
+        ),
+        pytest.param(
+            [("course", "unit"), ("Course", "unit/a.pdf"), ("Course", "unit/b.pdf")],
+            ["course/unit'", "Course/unit/a.pdf", "Course/unit/b.pdf"],
+            id="a file that is a folder of two",
+        ),
+        pytest.param(
+            [("Notes", "a.pdf"), ("notes", "b.pdf"), ("Lab", "c.pdf"), ("lab", "d.pdf")],
+            ["Notes/a.pdf", "notes/b.pdf", "Lab/c.pdf", "lab/d.pdf"],
+            id="sources differing in case",
+        ),
+    ],
+)
+async def test_an_export_refused_for_names_names_every_offender(tmp_path, rows, named):
+    course = _Course(tmp_path, "x.pdf")
+    course.rows = [_material(name, b"x", source=source) for source, name in rows]
+    with pytest.raises(NotExportable) as refused:
+        await _export(course)
+    assert all(name in str(refused.value) for name in named), refused.value
+
+
+async def test_an_export_refused_for_names_names_up_to_ten(tmp_path):
+    course = _Course(tmp_path, "x.pdf")
+    course.rows = [_material(f"{n:02}\\x.pdf", b"x") for n in range(12)]
+    with pytest.raises(NotExportable) as refused:
+        await _export(course)
+    cause = str(refused.value)
+    assert "12 files" in cause and cause.count("course/") == 10
+    assert course.staging() == []
+
+
 async def test_evidence_import_would_refuse_is_not_exported(tmp_path):
     course = _Course(tmp_path)
     course.unexportable = ["course/a\\b.pdf"]

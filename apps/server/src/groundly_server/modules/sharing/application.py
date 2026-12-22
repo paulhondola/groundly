@@ -50,6 +50,7 @@ from groundly_server.modules.sharing.domain import (
     manifest_bytes,
     parse_parts,
     read_manifest,
+    refuse_unimportable,
     sentence,
 )
 from groundly_server.modules.sharing.ports import (
@@ -168,8 +169,9 @@ class _Export:
                     written_at=datetime.now(UTC).isoformat(),
                     groundly_version=VERSION,
                 )
+                # A file name import refuses can still be indexed on this computer.
+                refuse_unimportable(subject, files)
                 try:
-                    # A file name import refuses can still be indexed on this computer.
                     read_manifest(manifest_bytes(bundle))
                 except InvalidBundle as e:
                     raise NotExportable(subject, str(e)) from None
