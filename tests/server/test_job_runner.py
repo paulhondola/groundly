@@ -24,10 +24,12 @@ from groundly_server.modules.jobs import (
     NotRetryable,
     RetryJob,
     RetryRefused,
+    StaleCopyRetry,
 )
 from groundly_server.modules.jobs.application import JobRunner
 from groundly_server.modules.subjects import (
     CopyFromElsewhere,
+    LinkResult,
     Manifest,
     SubjectBusy,
     SubjectExists,
@@ -1044,4 +1046,94 @@ async def test_a_record_older_than_the_subject_is_not_the_copys_origin(tmp_path)
     await copies.run(copies.a)  # recorded at "t"
     copies.registry.write_manifest(Manifest("os", None, "u"))
     await copies.refused(copies.a)
+    await runner.shutdown()
+
+
+class CaseTellingGate:
+    """Two subjects whose names differ only in case, as a disk that tells case apart holds them."""
+
+    def __init__(self, *names: str) -> None:
+        self.manifests = {name: Manifest(name, None, "") for name in names}
+
+    def manifest(self, subject: str) -> Manifest | None:
+        return self.manifests.get(subject)
+
+    def exists(self, subject: str) -> bool:
+        return subject in self.manifests
+
+    def link(self, subject, folder, name, copy=False) -> LinkResult:
+        return LinkResult("lectures", created=False)
+
+
+async def test_a_copy_origin_counts_no_job_of_a_subject_spelled_in_another_case(tmp_path):
+    from groundly_server.modules.jobs.application import EnqueueIndexHandler
+
+    mine, other = tmp_path / "mine", tmp_path / "other"
+    mine.mkdir()
+    other.mkdir()
+    runner, store, _ = await make(done(), done(), done())
+    for subject, folder in (("apd", mine), ("APD", other)):
+        job = await runner.enqueue_index(
+            subject, ["lectures"], mirror={"lectures": str(folder.resolve())}
+        )
+        await finished(store, job.id)
+    enqueue = EnqueueIndexHandler(runner, CaseTellingGate("apd", "APD"))
+    with pytest.raises(CopyFromElsewhere):
+        await enqueue.handle(EnqueueIndex("apd", folder=str(other), copy=True))
+    refreshed = await enqueue.handle(EnqueueIndex("apd", folder=str(mine), copy=True))
+    await finished(store, refreshed.job.id)
+    await runner.shutdown()
+
+
+def _copy_case(registry: FileRegistry, created_at: str = "") -> None:
+    registry.write_manifest(Manifest("os", None, created_at))
+
+
+async def _retry_rig(tmp_path, *steps):
+    from groundly_server.modules.jobs.application import RetryJobHandler
+
+    registry = FileRegistry(tmp_path / "home")
+    _copy_case(registry)
+    runner, store, _ = await make(*steps)
+    handler = RetryJobHandler(runner, store, SubjectCatalog(registry, InMemorySubjectStore()))
+
+    async def copied(folder: str, source: str = "lectures") -> Job:
+        job = await runner.enqueue_index("os", [source], mirror={source: str(tmp_path / folder)})
+        return await finished(store, job.id)
+
+    return registry, runner, store, handler, copied
+
+
+async def test_a_retry_never_puts_an_older_folder_over_a_copy(tmp_path):
+    failed = raising(RagUnavailable())
+    registry, runner, store, handler, copied = await _retry_rig(tmp_path, failed, done())
+    old = await copied("a")
+    await copied("b")
+    with pytest.raises(StaleCopyRetry) as refused:
+        await handler.handle(RetryJob(old.id))
+    assert "`groundly index os <folder> --copy --name lectures`" in str(refused.value)
+    assert str(tmp_path) not in str(refused.value)
+    assert len(store.jobs) == 2
+
+    # An import that replaced the subject is newer than every job made before it.
+    _copy_case(registry, "9999")
+    with pytest.raises(StaleCopyRetry):
+        await handler.handle(RetryJob(old.id))
+    await runner.shutdown()
+
+
+async def test_an_honest_retry_of_a_copy_job_still_runs(tmp_path):
+    failed = raising(RagUnavailable())
+    steps = (failed, done(), done(), failed, done(), failed, done())
+    _, runner, store, handler, copied = await _retry_rig(tmp_path, *steps)
+
+    async def retried(job: Job) -> None:
+        again = await handler.handle(RetryJob(job.id))
+        assert (again.retry_of, again.params) == (job.id, job.params)
+        await finished(store, again.id)
+
+    await retried(await copied("a"))  # the first copy failed
+    await copied("a")
+    await retried(await copied("a"))  # a failure after a success from the same folder
+    await retried(await copied("b"))  # the copy's --name with another folder
     await runner.shutdown()

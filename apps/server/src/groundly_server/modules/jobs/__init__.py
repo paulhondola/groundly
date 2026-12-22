@@ -18,6 +18,7 @@ from groundly_server.modules.jobs.domain import (
     JobState,
     NotRetryable,
     RetryRefused,
+    StaleCopyRetry,
     merge_sources,
 )
 
@@ -39,5 +40,6 @@ __all__ = [
     "NotRetryable",
     "RetryJob",
     "RetryRefused",
+    "StaleCopyRetry",
     "merge_sources",
 ]

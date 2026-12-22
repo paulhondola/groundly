@@ -58,6 +58,7 @@ from groundly_server.modules.jobs import (
     NotRetryable,
     RetryJob,
     RetryRefused,
+    StaleCopyRetry,
 )
 from groundly_server.modules.practice import (
     BankReplaced,
@@ -399,6 +400,7 @@ _STATUS: dict[type[Exception], int] = {
     IndexNotBuilt: 409,
     NotRetryable: 409,
     RetryRefused: 409,
+    StaleCopyRetry: 409,
     MapChanged: 409,
     MaterialChanged: 409,
     SourcesFileInvalid: 409,

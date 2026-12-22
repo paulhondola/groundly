@@ -482,6 +482,7 @@ async def test_index_copy_refuses_a_copy_it_has_no_origin_for(core, tmp_path):
     await refused("apd")
     made = await indexed(client, "os", path=str(folder), copy=True)
     assert made["state"] == "succeeded"
+    await refused("apd")  # another subject's mirror of the same source proves nothing
     replaced = await _imported(client, sound_bundle(tmp_path), name="os", replace=True)
     assert replaced["state"] == "succeeded"
     await refused("os")

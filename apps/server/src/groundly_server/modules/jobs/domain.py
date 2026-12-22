@@ -44,6 +44,14 @@ class RetryRefused(RuntimeError):
         )
 
 
+class StaleCopyRetry(RuntimeError):
+    def __init__(self, job_id: int, subject: str, source: str) -> None:
+        super().__init__(
+            f"job {job_id} is out of date for the copy {source} of {subject} — run "
+            f"`groundly index {subject} <folder> --copy --name {source}` with the folder you want"
+        )
+
+
 @dataclass
 class Job:
     kind: Literal["index", "import"]

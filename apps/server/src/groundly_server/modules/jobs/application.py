@@ -27,6 +27,7 @@ from groundly_server.modules.jobs.domain import (
     JobNotFound,
     NotRetryable,
     RetryRefused,
+    StaleCopyRetry,
     merge_sources,
 )
 from groundly_server.modules.jobs.ports import (
@@ -39,6 +40,7 @@ from groundly_server.modules.subjects import (
     CopyFromElsewhere,
     InvalidSourceName,
     InvalidSubjectName,
+    Manifest,
     SourceName,
     SourcesFileInvalid,
     StoreTooNew,
@@ -227,19 +229,9 @@ class JobRunner:
                 raise RetryRefused(job_id, queued[1], job.subject)
             return await self._enqueue(job.kind, job.subject, job.sources, job.params, job_id)
 
-    async def mirrored_from(self, subject: str, source: str, since: str) -> list[str]:
-        """The folders jobs were to mirror into this copy, newest first, down to and including
-        the last job that succeeded: the copy may hold any of them, since a job that failed or
-        was stopped may have swapped its folder in first. Empty when there is no record."""
-        folders: list[str] = []
-        for job in await self._store.since(since):
-            folder = (job.params or {}).get("mirror", {}).get(source)
-            if folder is None or job.subject.casefold() != subject.casefold():
-                continue
-            folders.append(folder)
-            if job.state == "succeeded":
-                break
-        return folders
+    async def jobs_since(self, since: str) -> list[Job]:
+        """The jobs created since then, newest first."""
+        return await self._store.since(since)
 
     def active(self, subject: str) -> tuple[str, int, str] | None:
         """The subject's running (or cancelling) job, else its queued one, as the job names the
@@ -505,9 +497,38 @@ class EnqueueIndexHandler:
         was removed or replaced."""
         manifest = await asyncio.to_thread(self._subjects.manifest, subject)
         assert manifest is not None  # its source was just found
-        seen = await self._runner.mirrored_from(subject, source, manifest.created_at)
+        jobs = await self._runner.jobs_since(manifest.created_at)
+        jobs = await asyncio.to_thread(_jobs_of, self._subjects, manifest, jobs)
+        seen = _mirrored_from(jobs, source)
         if not seen or not await asyncio.to_thread(_all_same_folder, folder, seen):
             raise CopyFromElsewhere(subject, source)
+
+
+def _mirror(job: Job) -> dict[str, str]:
+    """The folders the job was to mirror, by source."""
+    return (job.params or {}).get("mirror", {})
+
+
+def _jobs_of(subjects: SubjectGate, manifest: Manifest, jobs: list[Job]) -> list[Job]:
+    """The jobs of this subject, under any spelling that finds its folder: a disk that ignores
+    case finds the same one, another holds a different subject there. Blocking."""
+    spellings = {j.subject for j in jobs if j.subject.casefold() == manifest.name.casefold()}
+    own = {s for s in spellings if (m := subjects.manifest(s)) and m.name == manifest.name}
+    return [j for j in jobs if j.subject in own]
+
+
+def _mirrored_from(jobs: list[Job], source: str) -> list[str]:
+    """The folders jobs were to mirror into this copy, newest first, down to and including
+    the last job that succeeded: the copy may hold any of them, since a job that failed or
+    was stopped may have swapped its folder in first. Empty when there is no record."""
+    folders: list[str] = []
+    for job in jobs:
+        if (folder := _mirror(job).get(source)) is None:
+            continue
+        folders.append(folder)
+        if job.state == "succeeded":
+            break
+    return folders
 
 
 def _all_same_folder(folder: Path, others: list[str]) -> bool:
@@ -531,9 +552,28 @@ class RetryJobHandler:
         self._store = store
         self._subjects = subjects
 
+    async def _refuse_stale_copy(self, job: Job) -> None:
+        """Refuse a mirror the copy has moved past: the subject was made or replaced after the
+        job, or a later job asked for another folder, which it may have swapped in."""
+        manifest = await asyncio.to_thread(self._subjects.manifest, job.subject)
+        assert manifest is not None and job.id is not None  # it exists and was stored
+        if job.created_at < manifest.created_at:
+            raise StaleCopyRetry(job.id, job.subject, next(iter(_mirror(job))))
+        jobs = await self._runner.jobs_since(job.created_at)
+        jobs = await asyncio.to_thread(_jobs_of, self._subjects, manifest, jobs)
+        for source, folder in _mirror(job).items():
+            asked = [
+                other
+                for j in jobs
+                if j.id > job.id and (other := _mirror(j).get(source)) not in (None, folder)
+            ]
+            if asked and not await asyncio.to_thread(_all_same_folder, Path(folder), asked):
+                raise StaleCopyRetry(job.id, job.subject, source)
+
     async def handle(self, cmd: RetryJob) -> Job:
-        """An index job is refused for a subject removed since, an import that keeps an existing
-        subject for one that appeared since; admitted like any new job."""
+        """An index job is refused for a subject removed since or a copy that moved past it, an
+        import that keeps an existing subject for one that appeared since; admitted like any
+        new job."""
         job = await self._store.get(cmd.job_id)
         if job is None:
             raise JobNotFound(cmd.job_id)
@@ -542,6 +582,8 @@ class RetryJobHandler:
             exists = await asyncio.to_thread(self._subjects.exists, job.subject)
             if job.kind == "index" and not exists:
                 raise SubjectNotFound(job.subject)
+            if job.kind == "index" and _mirror(job):
+                await self._refuse_stale_copy(job)
             if job.kind == "import" and exists and not (job.params or {}).get("replace"):
                 manifest = await asyncio.to_thread(self._subjects.manifest, job.subject)
                 assert manifest is not None  # it exists
