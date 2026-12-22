@@ -476,6 +476,18 @@ async def test_a_cancel_before_each_step_places_nothing(tmp_path, step):
     assert not _placed(rig) and rig.staging() == []
 
 
+async def test_a_cancel_after_the_last_step_leaves_the_replaced_subject(tmp_path):
+    """Without a map no citation check follows the rows: only the check before placing is left."""
+    rig = _Rig(tmp_path)
+    rig.make_subject()
+    cancel = asyncio.Event()
+    rig.hooks["rows"] = cancel.set
+    path = sound_bundle(tmp_path, parts=("materials", "index"))
+    assert await _run(rig, path, replace=True, cancel=cancel) is True
+    assert "rows" in rig.log and "place" not in rig.log
+    assert rig.registry.manifest("apd").title == "Mine" and rig.staging() == []
+
+
 @pytest.mark.parametrize("step", ["stage", "load", "rows", "citations"])
 async def test_a_failure_at_any_step_removes_the_staging_folder(tmp_path, step):
     rig = _Rig(tmp_path)

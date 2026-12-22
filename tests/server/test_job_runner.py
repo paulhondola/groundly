@@ -1156,6 +1156,17 @@ async def test_a_retry_never_puts_an_older_folder_over_a_copy(tmp_path):
     await runner.shutdown()
 
 
+async def test_a_retry_of_a_copy_job_older_than_the_subject_is_refused(tmp_path):
+    """No later job asks another folder: the subject's creation time alone refuses it."""
+    registry, runner, store, handler, copied = await _retry_rig(tmp_path, raising(RagUnavailable()))
+    old = await copied("a")
+    _copy_case(registry, "u")  # an import replaced the subject after the job, made at "t"
+    with pytest.raises(StaleCopyRetry):
+        await handler.handle(RetryJob(old.id))
+    assert len(store.jobs) == 1
+    await runner.shutdown()
+
+
 async def test_an_honest_retry_of_a_copy_job_still_runs(tmp_path):
     failed = raising(RagUnavailable())
     steps = (failed, done(), done(), failed, done(), failed, done())
