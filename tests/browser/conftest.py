@@ -18,6 +18,7 @@ from groundly_server.settings import Settings
 from playwright.async_api import Error, async_playwright
 from uvicorn import Config, Server
 
+from tests.runs import run_core
 from tests.worker import FixedWorker, no_agents
 
 NO_BROWSER = "no browser — run: uv run playwright install --only-shell chromium"
@@ -84,6 +85,14 @@ async def site(tmp_path, cached_models):
         await found.start()
         yield found
         await found.stop()
+
+
+@pytest.fixture
+async def run_site(request, tmp_path, cached_models):
+    """A Core that can run the fake agent; an indirect parameter is its script."""
+    script = getattr(request, "param", None)
+    async with run_core(tmp_path, cached_models, script=script) as core:
+        yield core
 
 
 @pytest.fixture

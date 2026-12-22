@@ -97,7 +97,9 @@ def no_agents() -> tuple[FixedService, FixedService]:
 
     def answer(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/providers":
-            return httpx.Response(200, json={"providers": []})
+            claude = {"id": "claude", "label": "Claude", "available": True}
+            claude |= {"cause": None, "install_command": None}
+            return httpx.Response(200, json={"providers": [claude]})
         return httpx.Response(200, json={"working": [], "support": support})
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(answer), base_url="http://none")

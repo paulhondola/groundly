@@ -2,17 +2,12 @@
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, UNREACHABLE } from "#lib/api/client.js";
   import { Button } from "#lib/components/ui/button/index.js";
+  import RunButton from "#lib/runs/RunButton.svelte";
+  import { subjectsQuery } from "#lib/subjects/queries.js";
 
   let { onpick }: { onpick: (name: string) => void } = $props();
 
-  const subjects = createQuery(() => ({
-    queryKey: ["subjects"],
-    queryFn: async () => {
-      const { data, error } = await api.GET("/api/subjects");
-      if (error) throw new Error(String((error as { detail?: unknown }).detail ?? "could not list subjects"));
-      return data;
-    },
-  }));
+  const subjects = createQuery(() => subjectsQuery());
 
   const client = useQueryClient();
   let indexError = $state<string | null>(null);
@@ -39,8 +34,9 @@
 {:else if subjects.data}
   <ul class="flex flex-col gap-2">
     {#each subjects.data.subjects as s (s.name)}
-      <li class="flex items-center gap-2">
-        <div class="min-w-0 flex-1 rounded-md border p-3">
+      <!-- On a narrow screen the card takes the row, so a run's button and strip fit in it. -->
+      <li class="flex flex-wrap items-center gap-2">
+        <div class="min-w-0 flex-1 basis-full rounded-md border p-3 sm:basis-0">
           <a
             href={`/s/${encodeURIComponent(s.name)}`}
             class="font-medium underline underline-offset-4 hover:opacity-75"
@@ -50,6 +46,7 @@
           {#each s.sources.filter((x) => !x.available) as src (src.name)}
             <span class="block text-xs text-destructive">source unavailable: {src.name}</span>
           {/each}
+          <RunButton subject={s.name} flow="map" offer={s.indexed && !s.mapped} label="Create topic map" />
         </div>
         <Button variant="outline" onclick={() => onpick(s.name)} aria-label={`Select ${s.name}`}>
           Select

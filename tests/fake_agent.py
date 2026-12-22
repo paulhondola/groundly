@@ -5,7 +5,7 @@ FAKE_AGENT_SCRIPT names a JSON file that says what it does:
     {"protocol_version": 2, "mode_takes": true, "ignore_cancel": false,
      "steps": [{"call": "search", "arguments": {...}}, {"permission": "Bash"},
                {"tool_update": "Bash"}, {"set_mode": "auto"}, {"sleep": 30},
-               {"print": "not json"}, {"exit": 3}],
+               {"say": "Working on it."}, {"print": "not json"}, {"exit": 3}],
      "stop_reason": "end_turn", "summary": "Stored 2 questions."}
 
 `{"permission": null}` asks about a call it gives no name, and `{"tool_update": null}` reports
@@ -133,14 +133,15 @@ class FakeAgent:
         half = len(summary) // 2
         for chunk in (summary[:half], summary[half:]):
             if chunk:
-                await self._send(
-                    schema.AgentMessageChunk(
-                        session_update="agent_message_chunk",
-                        message_id="summary",
-                        content=text(chunk),
-                    )
-                )
+                await self._say("summary", chunk)
         await self._idle(self.script.get("stop_reason", "end_turn"))
+
+    async def _say(self, message_id: str, words: str) -> None:
+        await self._send(
+            schema.AgentMessageChunk(
+                session_update="agent_message_chunk", message_id=message_id, content=text(words)
+            )
+        )
 
     async def _step(self, step: dict) -> None:
         if "call" in step:
@@ -153,6 +154,8 @@ class FakeAgent:
         elif "set_mode" in step:
             self.mode = step["set_mode"] or self.mode
             await self._options([self._mode_option()] if step["set_mode"] else [])
+        elif "say" in step:
+            await self._say("said", step["say"])
         elif "sleep" in step:
             await asyncio.sleep(step["sleep"])
         elif "print" in step:
