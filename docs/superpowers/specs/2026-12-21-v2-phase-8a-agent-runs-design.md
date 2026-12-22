@@ -231,9 +231,13 @@ On macOS it writes a Seatbelt profile and starts the command with `/usr/bin/sand
 | Unix sockets | Refused, except DNS and the run's socket |
 | Environment | Built from a short allowlist, with `TMPDIR` set to the run's folder. No variable of Core or of a service reaches the agent. |
 
-**What a launch may add:** paths to read, paths to write, and environment variables. For Claude: its install, its config folder and `~/.claude.json`, the Node runtime that runs the adapter, and the Keychain folder, of which the config folder, `~/.claude.json` with the temporary files Claude writes beside it, and the Keychain folder are writable. The relay also needs Groundly's own code, read-only.
+**What a launch may add:** paths to read, paths to write, and environment variables. For Claude: its install, the Node runtime that runs the adapter and, read-only, Groundly's own code for the relay. Writable, of the student's own files, is only what staying signed in takes: the Keychain folder, and in the config folder (`~/.claude`, or the student's `CLAUDE_CONFIG_DIR`) `.oauth_refresh.lock`, `.oauth_refresh.lock.owner`, `.storage-write` and `.credentials.json`, each with the siblings named after it with a dot. The rest of the config folder and `~/.claude.json` stay closed.
 
-**What a launch may never open.** Core sends the Groundly home and every linked folder of every subject. The sandbox writes them as the last denials, so they win over any allowance. It refuses a launch whose allowance is `/`, the home folder itself, a relative path, or a path that contains the Groundly home. Paths are resolved before they are written, because Seatbelt matches real paths.
+**Claude's config folder is the run's own.** The launch sets `CLAUDE_CONFIG_DIR` to `config` inside the run's folder, which goes with the run, and `CLAUDE_SECURESTORAGE_CONFIG_DIR` to the student's `CLAUDE_CONFIG_DIR`, or empty when they set none, so the sign-in and its locks stay where the student's own Claude has them. *Why:* a run that can write the student's config can plant a hook, a setting, an MCP server, a skill or an instruction file that their next unconfined session runs. The agent has no file tool, so this takes code running in the sandbox: a compromised adapter, dependency, Claude or Node. *Cost:* the second variable is not documented and can change with a Claude release.
+
+*Fallback, only if the real Claude cannot sign in or finish a turn this way:* open the config folder and `~/.claude.json` again, deny writes to `settings.json`, `settings.local.json`, `CLAUDE.md`, `hooks`, `plugins`, `skills`, `agents` and `commands` there, and deny `file-write-unlink` on the config folder itself, without which it can be renamed, edited and renamed back. It is weaker: `~/.claude.json` and every name not listed stay writable.
+
+**What a launch may never open.** Core sends the Groundly home and every linked folder of every subject. The sandbox writes them as the last denials, so they win over any allowance. It refuses a launch whose allowance is `/`, the home folder itself, a relative path, or a path that contains the Groundly home. Paths are resolved before they are written, because Seatbelt matches real paths. The last name of a written path is not followed: a run can leave a link wherever it may write, and the next launch would open its target.
 
 ## Events
 
@@ -362,7 +366,8 @@ Automated tests use a fake agent: a small ACP v2 program whose script the test w
 - **Memory.** Five runs take about 2.7 GB before long contexts, and nothing checks free memory.
 - **An index job behind a run of its own subject holds the index lane** for at most 20 minutes.
 - **The agent's summary and steps are lost when Groundly stops.** The outcome and the counts are not. After a crash, the counts of a run that was working are unknown, and the page shows none for it.
-- **The real Claude is tested only by Paul's two checks.** CI cannot log in.
+- **The real Claude is tested only by Paul's two checks.** CI cannot log in, so sign-in, token refresh and a turn with a fresh config folder are unproven until then.
+- **A run can still write the Keychain folder**, and can read Claude's own sign-in with the internet open.
 - **The page finds a run among the 50 newest jobs.** Once 50 newer jobs exist, finished ones included, a run's strip is gone, whether the run still waits, works or has ended. A second click on a live one gets the duplicate refusal with its job id.
 - **A development checkout inside the home** makes Groundly's own source readable to the agent, because the relay runs from it.
 

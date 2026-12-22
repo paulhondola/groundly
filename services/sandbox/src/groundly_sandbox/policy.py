@@ -73,6 +73,13 @@ def _within(path: str, folder: str) -> bool:
     return path == folder or path.startswith(folder.rstrip("/") + "/")
 
 
+def _written(path: str) -> str:
+    """A written path with its folder resolved and its last name as it stands. A run can leave
+    a link wherever it may write, and following it at the next launch would open the target."""
+    folder, name = os.path.split(path.rstrip("/"))
+    return os.path.join(_real(folder), name)
+
+
 def check(request: LaunchRequest, home: Path, closed: Sequence[Path]) -> None:
     if not os.path.isabs(request.argv[0]):
         raise Refused(f"{request.argv[0]}: a program is named by its absolute path")
@@ -113,12 +120,12 @@ def _subpaths(paths: Iterable[str]) -> str:
 
 
 def _allowed(paths: Iterable[str], written: Sequence[str]) -> str:
-    """A written path that is not a folder also takes any suffix, because a program replaces
-    such a file through temporary siblings."""
+    """A written path that is not a folder also takes the siblings named after it with a dot,
+    because a program replaces or locks such a file through them."""
     filters = []
     for path in paths:
         if path in written and not os.path.isdir(path):
-            pattern = "^" + re.sub(r"([.^$*+?()\[\]{}|\\])", r"\\\1", path)
+            pattern = "^" + re.sub(r"([.^$*+?()\[\]{}|\\])", r"\\\1", path) + r"(\.[^/]*)?$"
             filters.append(f"(literal {_quoted(path)}) (regex {_quoted(pattern)})")
         else:
             filters.append(f"(subpath {_quoted(path)})")
@@ -148,7 +155,7 @@ def _links(path: str) -> Iterator[str]:
 
 def seatbelt_profile(request: LaunchRequest, home: Path, folder: Path) -> str:
     read = [_real(path) for path in request.read]
-    write = [_real(path) for path in request.write]
+    write = [_written(path) for path in request.write]
     deny = [_real(path) for path in request.deny]
     run = _real(folder)
     # A link in a closed folder must itself be readable, or nothing can be followed through it.

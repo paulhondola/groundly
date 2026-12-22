@@ -19,6 +19,15 @@ _INSTALL = f"npm install -g {_PACKAGE}"
 _MAX_METADATA = 1_048_576
 # What the relay imports from this install. Named, never imported: the bridge may not import it.
 _RELAY = ("groundly_mcp", "groundly_client", "groundly_contracts")
+# All that Claude writes in the student's config folder to stay signed in: the locks around a
+# token refresh and around a save, and the credentials file it falls back to. Nothing a later
+# session loads or runs may join them.
+_SIGN_IN = (
+    ".oauth_refresh.lock",
+    ".oauth_refresh.lock.owner",
+    ".storage-write",
+    ".credentials.json",
+)
 
 
 @dataclass(frozen=True)
@@ -133,24 +142,24 @@ def _claude(path_env: str) -> Launch:
     if node is None:
         raise Unavailable(f"{_ADAPTER} needs Node.js, which isn't on your PATH")
 
-    # The adapter's `#!/usr/bin/env node` must find the node that is opened for it.
-    env = {"CLAUDE_CODE_TMPDIR": "{folder}", "PATH": f"{node.parent}{os.pathsep}{path_env}"}
     home = Path.home()
-    if config_dir := os.environ.get("CLAUDE_CONFIG_DIR"):
-        env["CLAUDE_CONFIG_DIR"] = config_dir
-    config = config_dir or str(home / ".claude")
-    write = dict.fromkeys(
-        (
-            config,
-            os.path.realpath(config),
-            str(home / ".claude.json"),
-            str(home / "Library" / "Keychains"),
-        )
-    )
+    own = os.environ.get("CLAUDE_CONFIG_DIR", "")
+    env = {
+        "CLAUDE_CODE_TMPDIR": "{folder}",
+        # The adapter's `#!/usr/bin/env node` must find the node that is opened for it.
+        "PATH": f"{node.parent}{os.pathsep}{path_env}",
+        # The run's own config folder, so that it can plant nothing in the student's.
+        "CLAUDE_CONFIG_DIR": "{folder}/config",
+        # Where the sign-in stays. Claude names its Keychain item after this text, and after
+        # nothing when it is empty, so it is passed on as the student spells it.
+        "CLAUDE_SECURESTORAGE_CONFIG_DIR": own,
+    }
+    config = Path(own or home / ".claude")
+    write = (*(str(config / name) for name in _SIGN_IN), str(home / "Library" / "Keychains"))
     read = dict.fromkeys(
         (str(package), str(node.parent.parent), str(claude.parent), *_relay_reads())
     )
-    return Launch((str(adapter),), env, tuple(read), tuple(write))
+    return Launch((str(adapter),), env, tuple(read), write)
 
 
 def claude_profile() -> Profile:

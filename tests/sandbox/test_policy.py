@@ -95,14 +95,38 @@ def test_a_folder_placeholder_in_the_environment_is_filled(tmp_path):
     assert env["CLAUDE_CODE_TMPDIR"] == f"{tmp_path}/x"
 
 
+def test_a_written_name_takes_no_other_suffix(home, tmp_path):
+    state = home / "state"
+    text = policy.seatbelt_profile(launch(write=[str(state)]), home, tmp_path)
+    line = next(
+        x for x in text.splitlines() if x.startswith("(allow file-write*") and str(state) in x
+    )
+    pattern = re.search(r'\(regex "(.*)"\)', line).group(1).replace("\\\\", "\\")
+    for sibling in (".lock", ".tmp.12.34"):
+        assert re.match(pattern, f"{state}{sibling}")
+    for other in ("x", "-x", "/x", ".d/x"):
+        assert not re.match(pattern, f"{state}{other}")
+
+
+def test_a_written_link_is_not_followed(home, tmp_path):
+    """A run can leave a link where it may write; the next launch must not open its target."""
+    real = tmp_path.resolve() / "real"
+    real.mkdir()
+    link = home / "state"
+    link.symlink_to(real)
+    text = policy.seatbelt_profile(launch(write=[str(link)]), home, tmp_path)
+    assert str(real) not in text
+
+
 def test_a_linked_allowance_is_written_as_its_real_path(home, tmp_path):
     real = tmp_path.resolve() / "real-config"
     real.mkdir()
     link = home / ".claude"
     link.symlink_to(real)
-    text = policy.seatbelt_profile(launch(write=[str(link)]), home, tmp_path)
-    assert f'(allow file-write* (subpath "{real}"))' in text
-    assert f'(subpath "{link}")' not in text
+    (real / "state").mkdir()
+    text = policy.seatbelt_profile(launch(write=[str(link / "state")]), home, tmp_path)
+    assert f'(allow file-write* (subpath "{real}/state"))' in text
+    assert f'(subpath "{link}' not in text
     # The link itself can be followed, and nothing more.
     assert f'(allow file-read* (literal "{link}"))' in text
 
@@ -128,6 +152,7 @@ def test_a_written_file_takes_its_temporary_siblings(home, tmp_path):
     text = policy.seatbelt_profile(launch(write=[str(present), str(absent)]), home, tmp_path)
     for path in (present, absent):
         pattern = "^" + re.sub(r"([.^$*+?()\[\]{}|\\])", r"\\\1", str(path))
+        pattern += r"(\.[^/]*)?$"
         quoted = pattern.replace("\\", "\\\\").replace('"', '\\"')
         for operation in ("file-read*", "file-write*"):
             line = next(

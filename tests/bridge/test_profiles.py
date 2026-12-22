@@ -43,6 +43,19 @@ def home(tmp_path, monkeypatch) -> Path:
     return home
 
 
+SIGN_IN = (
+    ".oauth_refresh.lock",
+    ".oauth_refresh.lock.owner",
+    ".storage-write",
+    ".credentials.json",
+)
+
+
+def written(home: Path, config: Path) -> set[str]:
+    """All a Claude run may write of the student's: what a sign-in needs, and no setting."""
+    return {str(config / name) for name in SIGN_IN} | {str(home / "Library/Keychains")}
+
+
 def test_a_profile_lacking_isolation_enforcement_is_rejected():
     profile = Profile("x", "X", False, {}, lambda path: Launch(("/bin/echo",), {}, (), ()))
     listed = provider(profile, os.defpath)
@@ -104,15 +117,14 @@ def test_the_allowances_are_real_paths_and_never_the_home(home):
         assert str(folder) in launch.read
         assert str(folder) == os.path.realpath(folder)
     assert not any(path.startswith(str(links)) for path in (*launch.read, *launch.argv))
-    assert set(launch.write) == {
-        str(home / ".claude"),
-        str(home / ".claude.json"),
-        str(home / "Library/Keychains"),
-    }
+    assert set(launch.write) == written(home, home / ".claude")
     for path in (*launch.read, *launch.write):
         assert not home.is_relative_to(path), path
     assert launch.env == {
         "CLAUDE_CODE_TMPDIR": "{folder}",
+        "CLAUDE_CONFIG_DIR": "{folder}/config",
+        # Empty, so that the Keychain item keeps the name the student signed in under.
+        "CLAUDE_SECURESTORAGE_CONFIG_DIR": "",
         "PATH": f"{home / 'p/bin'}{os.pathsep}{links}",
     }
 
@@ -132,15 +144,14 @@ def test_the_node_is_the_one_of_the_adapters_own_prefix_and_not_a_shim(home):
     assert str(shim.parents[1]) in launch.read
 
 
-def test_a_set_config_dir_is_opened_and_passed_on(home, monkeypatch):
-    target = home / "dotfiles" / "claude"
-    target.mkdir(parents=True)
-    (home / "config").symlink_to(target)
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / "config"))
+def test_a_set_config_dir_holds_the_sign_in_and_is_not_the_runs_config(home, monkeypatch):
+    # As the student spells it: the Keychain item is named after this text.
+    config = f"{home / 'config'}/"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", config)
     launch = claude_profile().resolve(install(home / "p"))
-    assert {str(home / "config"), str(target)} <= set(launch.write)
-    assert str(home / ".claude") not in launch.write
-    assert launch.env["CLAUDE_CONFIG_DIR"] == str(home / "config")
+    assert set(launch.write) == written(home, home / "config")
+    assert launch.env["CLAUDE_SECURESTORAGE_CONFIG_DIR"] == config
+    assert launch.env["CLAUDE_CONFIG_DIR"] == "{folder}/config"
 
 
 def test_the_claude_session_is_hardened():

@@ -209,9 +209,15 @@ async def test_a_linked_allowance_in_a_closed_folder_is_followed(tmp_path):
     (tmp_path / "closed").mkdir()
     link = tmp_path / "closed" / "config"
     link.symlink_to(real)
-    written = status(f"touch '{link}/x'")
+    (real / "state").mkdir()
+    written = status(f"touch '{link}/state/x'")
     async with sandbox() as client:
-        out = await sh(client, f"cat '{link}/a.txt'; echo; {written}", write=[str(link)])
+        out = await sh(
+            client,
+            f"cat '{link}/a.txt'; echo; {written}",
+            read=[str(link)],
+            write=[str(link / "state")],
+        )
     assert out == ["A", "0"]
 
 
