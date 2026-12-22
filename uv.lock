@@ -23,6 +23,7 @@ resolution-markers = [
 [manifest]
 members = [
     "groundly",
+    "groundly-bridge",
     "groundly-cli",
     "groundly-client",
     "groundly-contracts",
@@ -1207,6 +1208,7 @@ name = "groundly"
 version = "2.0.0.dev0"
 source = { editable = "." }
 dependencies = [
+    { name = "groundly-bridge" },
     { name = "groundly-cli" },
     { name = "groundly-mcp" },
     { name = "groundly-rag" },
@@ -1217,7 +1219,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "agent-client-protocol" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "import-linter" },
@@ -1230,6 +1231,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "groundly-bridge", editable = "services/bridge" },
     { name = "groundly-cli", editable = "apps/cli" },
     { name = "groundly-mcp", editable = "apps/mcp" },
     { name = "groundly-rag", editable = "services/rag" },
@@ -1240,7 +1242,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "agent-client-protocol", specifier = "==1.2.0rc1" },
     { name = "fastapi", specifier = ">=0.120" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "import-linter", specifier = ">=2.15" },
@@ -1249,6 +1250,31 @@ dev = [
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.23" },
     { name = "ruff", specifier = ">=0.5" },
+]
+
+[[package]]
+name = "groundly-bridge"
+version = "2.0.0.dev0"
+source = { editable = "services/bridge" }
+dependencies = [
+    { name = "agent-client-protocol" },
+    { name = "fastapi" },
+    { name = "groundly-contracts" },
+    { name = "groundly-mcp" },
+    { name = "groundly-telemetry" },
+    { name = "httpx" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "agent-client-protocol", specifier = "==1.2.0rc1" },
+    { name = "fastapi", specifier = ">=0.165" },
+    { name = "groundly-contracts", editable = "packages/contracts" },
+    { name = "groundly-mcp", editable = "apps/mcp" },
+    { name = "groundly-telemetry", editable = "packages/telemetry" },
+    { name = "httpx", specifier = ">=0.28" },
+    { name = "uvicorn", specifier = ">=0.54" },
 ]
 
 [[package]]

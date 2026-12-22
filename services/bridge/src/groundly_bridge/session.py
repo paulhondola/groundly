@@ -1,0 +1,425 @@
+"""One run: launch the agent confined, speak ACP v2 to it, answer its permission requests and
+turn what it does into neutral events.
+
+What the agent writes is data. It reaches an event only as a tool name from the run's list, a
+stop reason or the capped summary, and no log or trace at all."""
+
+import asyncio
+import contextlib
+import json
+import logging
+from collections.abc import Callable, Sequence
+from typing import Any, Literal
+
+import httpx
+from acp.exceptions import RequestError
+from acp.experimental import v2
+from acp.experimental.v2 import schema
+from groundly_contracts.acp import BridgeEvent, BridgeRunRequest
+from groundly_contracts.sandbox import Launched, LaunchRequest, Output
+from groundly_contracts.skills import skill_text
+from groundly_telemetry import inject_headers, traced
+
+from groundly_bridge.forward import SocketFailed, forwarding
+from groundly_bridge.profiles import Launch, Profile
+
+_log = logging.getLogger(__name__)
+# The SDK logs a failed handler with its input, which is the agent's text.
+logging.getLogger("acp").setLevel(logging.CRITICAL + 1)
+
+_MAX_LINE = 1 << 20
+_PREFIX = "mcp__groundly__"
+_SUMMARY = 2000
+_CAUSE = 200
+_STOPPED = "the agent stopped unexpectedly"
+_NOT_ACP = "the agent sent something that is not ACP"
+_NO_MODE = "the agent did not accept the permission mode"
+_FINAL = {"completed": "finished", "failed": "failed", "cancelled": "failed"}
+
+
+class _Fault(Exception):
+    """A run's end with a cause of the bridge's own wording."""
+
+
+def _cancelled() -> schema.RequestPermissionResponse:
+    return schema.RequestPermissionResponse(
+        outcome=schema.CancelledPermissionOutcome(outcome="cancelled")
+    )
+
+
+class AgentTransport:
+    """ACP's message transport over a sandbox's stdio routes. Unlike the SDK's, it does not skip
+    a line it cannot read: that ends the run."""
+
+    def __init__(self, sandbox: httpx.AsyncClient, sandbox_id: str) -> None:
+        self._sandbox = sandbox
+        self._url = f"/sandboxes/{sandbox_id}"
+        self._buffer = ""
+        self._lines: list[dict] = []
+        self._next = 0
+        self._over = False
+        self._sending = asyncio.Lock()
+        self.gone = asyncio.Event()  # nothing more will come
+        self.fault: str | None = None
+        self.version: int | None = None  # the protocol version the agent answered
+
+    async def send(self, message: dict) -> None:
+        line = json.dumps(message, separators=(",", ":")) + "\n"
+        async with self._sending:
+            try:
+                r = await self._sandbox.post(
+                    f"{self._url}/stdin", json={"data": line}, headers=inject_headers({})
+                )
+            except httpx.HTTPError as exc:
+                raise ConnectionError("the sandbox did not answer") from exc
+        if r.status_code != 204:
+            raise ConnectionError("the agent has gone")
+
+    async def receive(self) -> dict | None:
+        while not self._lines and not self._over:
+            await self._pull()
+        if self._lines:
+            return self._lines.pop(0)
+        # What was already dispatched runs first, so a turn's end wins over the agent's exit.
+        await asyncio.sleep(0)
+        self.gone.set()
+        return None
+
+    async def close(self) -> None:
+        pass
+
+    async def _pull(self) -> None:
+        try:
+            r = await self._sandbox.get(
+                f"{self._url}/stdout", params={"after": self._next}, headers=inject_headers({})
+            )
+            r.raise_for_status()
+        except httpx.HTTPError:
+            self._over = True
+            return
+        output = Output.model_validate_json(r.content)
+        self._next = output.next
+        # Only "\n" ends a line: JSON may hold other line separators inside a string.
+        *lines, self._buffer = (self._buffer + output.data).split("\n")
+        for line in lines:
+            if not line.strip():
+                continue
+            if not self._accept(line):
+                return
+        if len(self._buffer) > _MAX_LINE:
+            self.fault, self._over = _NOT_ACP, True
+        elif output.exit_code is not None:
+            self._over = True
+
+    def _accept(self, line: str) -> bool:
+        message = None
+        if len(line.encode()) <= _MAX_LINE:
+            with contextlib.suppress(ValueError, RecursionError):
+                message = json.loads(line)
+        if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
+            self.fault, self._over = _NOT_ACP, True
+            return False
+        result = message.get("result")
+        if self.version is None and isinstance(result, dict):
+            version = result.get("protocolVersion")
+            if isinstance(version, int) and 0 <= version <= 0xFFFF:
+                self.version = version
+        self._lines.append(message)
+        return True
+
+
+class Run:
+    """A run and the ACP client its agent talks to. The first of the result, a stop and a
+    violation decides the outcome. The handlers must not await: the SDK runs each in a task of
+    its own, and only so do they act in the order the agent wrote."""
+
+    def __init__(
+        self,
+        request: BridgeRunRequest,
+        profile: Profile,
+        launch: Launch,
+        sandbox: httpx.AsyncClient,
+        relay_argv: Sequence[str],
+        stop_grace: float,
+        refuse: Callable[[str], None],
+    ) -> None:
+        self.request = request
+        self.profile = profile
+        self.launch = launch
+        self.sandbox = sandbox
+        self.relay_argv = relay_argv
+        self.stop_grace = stop_grace
+        self.refuse = refuse  # makes the agent unavailable, with a cause
+        self.events: list[BridgeEvent] = []
+        self.changed = asyncio.Event()
+        self.ended = False
+        self._decided = asyncio.Event()
+        self._outcome = ""
+        self._cause: str | None = None
+        self._violated = False
+        self._session: str | None = None
+        self._prompted = False
+        self._idle = asyncio.Event()
+        self._names: dict[str, str] = {}
+        self._statuses: dict[str, str | None] = {}
+        self._reported: dict[str, str] = {}  # a call's last reported state
+        self._message: str | None = None
+        self._summary = ""
+
+    def _emit(self, type: Literal["started", "tool", "violation", "ended"], **fields: Any) -> None:
+        self.events.append(BridgeEvent(seq=len(self.events) + 1, type=type, **fields))
+        self.changed.set()
+        self.changed = asyncio.Event()
+
+    def _decide(self, outcome: str, cause: str | None = None) -> None:
+        if not self._decided.is_set():
+            self._outcome, self._cause = outcome, cause[:_CAUSE] if cause else None
+            self._decided.set()
+
+    def stop(self) -> None:
+        self._decide("stopped")
+
+    def kill(self) -> None:
+        """Stop without waiting for the agent: the service is going."""
+        self.stop_grace = 0
+        self.stop()
+
+    async def drive(self) -> None:
+        with traced("run", run_id=self.request.run_id, agent=self.request.agent) as span:
+            try:
+                await self._run()
+            except _Fault as exc:
+                self._decide("failed", str(exc))
+            except Exception as exc:  # noqa: BLE001 - every run ends with an event
+                _log.error("run %s failed: %s", self.request.run_id, type(exc).__name__)
+                self._decide("failed", "the bridge could not run the agent")
+            finally:
+                self._decide("stopped")
+                span.set_attribute("groundly.outcome", self._outcome)
+                span.set_attribute(
+                    "groundly.isolation", "foreign_tool" if self._violated else "held"
+                )
+                self._emit(
+                    "ended",
+                    outcome=self._outcome,
+                    cause=self._cause,
+                    summary=self._summary or None,
+                )
+                self.ended = True
+
+    async def _run(self) -> None:
+        async with self.sandbox:
+            # Not cut short by a stop: a launch that is under way has to be deleted.
+            launched = await self._launch()
+            try:
+                if self._decided.is_set():
+                    return
+                try:
+                    async with forwarding(launched.socket, self.request.core):
+                        try:
+                            await self._converse(launched)
+                        finally:
+                            await self._delete(launched)
+                except SocketFailed as exc:
+                    raise _Fault("the bridge could not open the run's socket") from exc
+            finally:
+                await self._delete(launched)
+
+    async def _launch(self) -> Launched:
+        body = LaunchRequest(
+            argv=list(self.launch.argv),
+            env=self.launch.env,
+            read=list(self.launch.read),
+            write=list(self.launch.write),
+            deny=self.request.deny,
+        )
+        try:
+            r = await self.sandbox.post(
+                "/sandboxes", json=body.model_dump(), headers=inject_headers({})
+            )
+        except httpx.HTTPError as exc:
+            raise _Fault("the sandbox did not answer") from exc
+        if r.status_code != 201:
+            detail = None
+            with contextlib.suppress(ValueError, AttributeError):
+                detail = r.json().get("detail")
+            raise _Fault(detail if isinstance(detail, str) else "the sandbox refused the launch")
+        return Launched.model_validate_json(r.content)
+
+    async def _delete(self, launched: Launched) -> None:
+        """Idempotent: a sandbox already gone answers 404."""
+        with contextlib.suppress(httpx.HTTPError):
+            await self.sandbox.delete(f"/sandboxes/{launched.id}", headers=inject_headers({}))
+
+    async def _converse(self, launched: Launched) -> None:
+        transport = AgentTransport(self.sandbox, launched.id)
+        connection = v2.connect_to_agent(self, transport)
+        talk = asyncio.create_task(self._talk(connection, transport, launched))
+        try:
+            await self._decided.wait()
+            if self._outcome == "stopped" and self._prompted and self._session:
+                await self._cancel(connection, self._session, talk)
+        finally:
+            talk.cancel()
+            await asyncio.gather(talk, return_exceptions=True)
+            await connection.close()
+
+    async def _cancel(self, connection, session: str, talk: asyncio.Task) -> None:
+        """Ask the agent to stop, and give it the grace to end its turn."""
+        idle = asyncio.create_task(self._idle.wait())
+        with contextlib.suppress(Exception):
+            async with asyncio.timeout(self.stop_grace):
+                await connection.cancel_session(session_id=session)
+                await asyncio.wait([idle, talk], return_when=asyncio.FIRST_COMPLETED)
+        idle.cancel()
+
+    async def _talk(self, connection, transport: AgentTransport, launched: Launched) -> None:
+        try:
+            await connection.initialize(
+                protocol_version=2,
+                info=schema.Implementation(name="groundly-bridge", version="2.0.0"),
+            )
+            session = await connection.new_session(
+                cwd=launched.folder,
+                mcp_servers=[
+                    schema.StdioMcpServer(
+                        type="stdio",
+                        name="groundly",
+                        command=self.relay_argv[0],
+                        args=list(self.relay_argv[1:]),
+                        env=[schema.EnvVariable(name="GROUNDLY_MCP_SOCKET", value=launched.socket)],
+                    )
+                ],
+                system_prompt=schema.SystemPrompt(
+                    mode="append",
+                    content=[
+                        schema.TextContentBlock(type="text", text=skill_text(self.request.skill))
+                    ],
+                ),
+                field_meta=self.profile.session_meta,
+            )
+            self._session = session.session_id
+            await self._ask_first(connection, session.session_id)
+            self._emit("started")
+            # Set first: updates may arrive before the reply to the prompt.
+            self._prompted = True
+            await connection.prompt(
+                session_id=session.session_id,
+                prompt=[schema.TextContentBlock(type="text", text=self.request.prompt)],
+            )
+            await transport.gone.wait()
+            self._decide("failed", transport.fault or _STOPPED)
+        except _Fault as exc:
+            self._decide("failed", str(exc))
+        except Exception as exc:  # noqa: BLE001 - the SDK's errors have no common base
+            self._decide("failed", self._why(transport, exc))
+
+    def _why(self, transport: AgentTransport, exc: Exception) -> str:
+        if transport.version not in (None, 2):
+            cause = f"the agent speaks ACP v{transport.version} — update claude-agent-acp"
+            self.refuse(cause)
+            return cause
+        if transport.fault:
+            return transport.fault
+        # Never the error's message: the agent wrote it.
+        return "the agent refused a request" if isinstance(exc, RequestError) else _STOPPED
+
+    async def _ask_first(self, connection, session: str) -> None:
+        """The agent has to ask before each call; no prompt is sent unless it says it will."""
+        try:
+            answer = await connection.set_config_option(
+                config_id="mode", session_id=session, value="default", type="id"
+            )
+        except RequestError as exc:
+            raise _Fault(_NO_MODE) from exc
+        mode = next((o for o in answer.config_options if o.config_id == "mode"), None)
+        if getattr(mode, "current_value", None) != "default":
+            raise _Fault(_NO_MODE)
+
+    # The ACP client.
+
+    async def session_update(self, session_id: str, update, **kwargs) -> None:
+        kind = getattr(update, "session_update", None)
+        if kind == "tool_call_update":
+            self._name(update)
+            status = update.status if "status" in update.model_fields_set else None
+            call = update.tool_call_id
+            self._statuses[call] = status or self._statuses.get(call)
+            self._judge(call)
+        elif kind in ("agent_message_chunk", "agent_message"):
+            self._said(kind, update)
+        elif kind == "state_update" and getattr(update, "state", None) == "idle" and self._prompted:
+            self._idle.set()
+            reason = update.stop_reason
+            if reason == "end_turn":
+                self._decide("completed")
+            else:
+                self._decide("failed", reason or "the agent ended its turn without saying why")
+
+    async def request_permission(
+        self, session_id: str, title: str, options, subject=None, **kwargs
+    ) -> schema.RequestPermissionResponse:
+        if not isinstance(subject, schema.ToolCallPermissionSubjectVariant):
+            self._violate()
+            return _cancelled()
+        call = subject.tool_call.tool_call_id
+        self._name(subject.tool_call)
+        if not self._allowed(self._names.get(call)):
+            self._violate()
+            return _cancelled()
+        if call in self._statuses:
+            self._judge(call)
+        once = next((o for o in options if o.kind == "allow_once"), None)
+        if once is None or self._decided.is_set():
+            return _cancelled()
+        return schema.RequestPermissionResponse(
+            outcome=schema.SelectedPermissionOutcomeVariant(
+                outcome="selected", option_id=once.option_id
+            )
+        )
+
+    def _name(self, call) -> None:
+        if "name" in call.model_fields_set and call.name is not None:
+            self._names[call.tool_call_id] = call.name
+
+    def _allowed(self, name: str | None) -> bool:
+        return (
+            name is not None
+            and name.startswith(_PREFIX)
+            and name.removeprefix(_PREFIX) in self.request.tools
+        )
+
+    def _judge(self, call: str) -> None:
+        if (name := self._names.get(call)) is None:
+            return
+        if not self._allowed(name):
+            self._violate()
+            return
+        if self._decided.is_set():
+            return
+        tool = name.removeprefix(_PREFIX)
+        if call not in self._reported:
+            self._reported[call] = "started"
+            self._emit("tool", tool=tool, state="started")
+        state = _FINAL.get(self._statuses.get(call) or "")
+        if state and self._reported[call] == "started":
+            self._reported[call] = state
+            self._emit("tool", tool=tool, state=state)
+
+    def _violate(self) -> None:
+        if not self._violated and not self.ended:
+            self._violated = True
+            self._emit("violation", code="foreign_tool")
+        self._decide("violated", "the agent reached for a tool this run does not allow")
+
+    def _said(self, kind: str, update) -> None:
+        """Keep the last message the agent wrote, up to the summary's length."""
+        if kind == "agent_message" and "content" not in update.model_fields_set:
+            return
+        content = update.content
+        blocks = content if isinstance(content, list) else [content]
+        text = "".join(b.text for b in blocks if isinstance(b, schema.TextContentBlock))
+        if kind == "agent_message_chunk" and update.message_id == self._message:
+            text = self._summary + text
+        self._message = update.message_id
+        self._summary = text[:_SUMMARY]

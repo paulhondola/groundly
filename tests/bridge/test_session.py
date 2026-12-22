@@ -1,0 +1,215 @@
+import asyncio
+import json
+import signal
+import sys
+
+import httpx
+import pytest
+from groundly_contracts.skills import skill_text
+
+from tests.bridge.harness import FAKE_AGENT, SEARCH, TOKEN, Fake, bridge, end, of
+
+
+async def test_a_run_calls_an_allowed_tool_through_the_socket_with_the_token(tmp_path):
+    dump = (
+        "import json,os,sys\n"
+        "json.dump(dict(os.environ), open(sys.argv[2], 'w'))\n"
+        "os.execv(sys.executable, [sys.executable, sys.argv[1]])\n"
+    )
+    argv = (sys.executable, "-c", dump, str(FAKE_AGENT), str(tmp_path / "env.json"))
+    fake = Fake(tmp_path, argv=argv, steps=[SEARCH])
+    async with bridge(fake) as b:
+        events = await b.run()
+        assert await b.sandboxes() == []
+    assert end(events).outcome == "completed"
+    assert end(events).summary == "Stored 2 questions."
+    assert end(events).cause is None
+    assert [e.seq for e in events] == list(range(1, len(events) + 1))
+    assert [(e.type, e.tool, e.state) for e in events[:-1]] == [
+        ("started", None, None),
+        ("tool", "search", "started"),
+        ("tool", "search", "finished"),
+    ]
+    assert b.core.calls == ["search"]
+    assert set(b.core.headers) == {f"Bearer {TOKEN}"}
+    assert TOKEN not in (tmp_path / "env.json").read_text() + fake.seen_file.read_text()
+
+
+async def test_the_skill_is_the_system_prompt_and_the_folder_is_the_cwd(tmp_path):
+    fake = Fake(tmp_path, steps=[])
+    async with bridge(fake) as b:
+        await b.run()
+    seen = fake.seen()
+    assert seen["system_prompt"] == skill_text("groundly-questions")
+    assert seen["mcp_servers"] == ["groundly"]
+    assert seen["prompts"] == ["do it"]
+    assert "/groundly-run-" in seen["cwd"]
+
+
+async def test_another_protocol_version_fails_with_the_cause(tmp_path):
+    async with bridge(Fake(tmp_path, protocol_version=1)) as b:
+        events = await b.run()
+    assert [e.type for e in events] == ["ended"]
+    assert end(events).outcome == "failed"
+    assert end(events).cause == "the agent speaks ACP v1 — update claude-agent-acp"
+
+
+async def test_no_prompt_is_sent_when_the_mode_does_not_take(tmp_path):
+    fake = Fake(tmp_path, mode_takes=False, steps=[SEARCH])
+    async with bridge(fake) as b:
+        events = await b.run()
+    assert end(events).outcome == "failed"
+    assert end(events).cause == "the agent did not accept the permission mode"
+    assert of(events, "started") == []
+    assert fake.seen()["prompts"] == []
+    assert b.core.calls == []
+
+
+async def test_a_call_keeps_its_name_when_later_updates_leave_it_out(tmp_path):
+    """The fake agent names a call once, as Claude's adapter does."""
+    async with bridge(Fake(tmp_path, steps=[SEARCH, SEARCH])) as b:
+        events = await b.run()
+    assert end(events).outcome == "completed"
+    assert [e.state for e in of(events, "tool")] == ["started", "finished"] * 2
+    assert {e.tool for e in of(events, "tool")} == {"search"}
+
+
+async def violated_at_once(tmp_path, step: dict) -> None:
+    fake = Fake(tmp_path, steps=[step, SEARCH])
+    async with bridge(fake) as b:
+        events = await b.run()
+        assert await b.sandboxes() == []
+    (violation,) = of(events, "violation")
+    assert (end(events).outcome, violation.code) == ("violated", "foreign_tool")
+    assert of(events, "tool") == []
+    assert b.core.calls == []
+    assert not fake.results_file.exists()
+
+
+async def test_a_permission_request_for_a_call_with_no_name_is_foreign(tmp_path):
+    await violated_at_once(tmp_path, {"permission": None})
+
+
+async def test_a_foreign_permission_request_ends_the_run_at_once(tmp_path):
+    await violated_at_once(tmp_path, {"permission": "Bash"})
+
+
+async def test_a_foreign_tool_call_ends_the_run_at_once(tmp_path):
+    await violated_at_once(tmp_path, {"tool_update": "Bash"})
+
+
+async def test_a_tool_the_run_was_not_given_is_foreign(tmp_path):
+    async with bridge(Fake(tmp_path, steps=[SEARCH])) as b:
+        events = await b.run(tools=["submit_tree"])
+    assert end(events).outcome == "violated"
+    assert b.core.calls == []
+
+
+async def test_a_stop_after_the_result_ends_the_run_once(tmp_path):
+    async with bridge(Fake(tmp_path, steps=[SEARCH])) as b:
+        assert (await b.start()).status_code == 202
+        await b.until(lambda e: e.state == "finished")
+        assert (await b.client.post("/runs/1/stop")).status_code == 204
+        events = await b.ended()
+        assert (await b.client.post("/runs/1/stop")).status_code == 204
+        assert await b.events(after=len(events)) == []
+    assert end(events).outcome in ("completed", "stopped")
+
+
+async def stopped_run(tmp_path, ignore_cancel: bool, grace: float) -> None:
+    fake = Fake(tmp_path, ignore_cancel=ignore_cancel, steps=[{"sleep": 30}])
+    async with bridge(fake, stop_grace=grace) as b:
+        assert (await b.start()).status_code == 202
+        await b.until(lambda e: e.type == "started")
+        assert (await b.client.post("/runs/1/stop")).status_code == 204
+        async with asyncio.timeout(10):
+            events = await b.ended()
+        assert await b.sandboxes() == []
+    assert (end(events).outcome, end(events).cause) == ("stopped", None)
+
+
+async def test_a_stop_cancels_the_agents_turn(tmp_path):
+    """Well inside the grace, which only an agent that ignores the cancel uses up."""
+    await stopped_run(tmp_path, ignore_cancel=False, grace=20)
+
+
+async def test_a_stop_kills_an_agent_that_ignores_cancel(tmp_path):
+    await stopped_run(tmp_path, ignore_cancel=True, grace=0.2)
+
+
+@pytest.mark.parametrize("reason", ["refusal", "max_tokens", "max_turn_requests"])
+async def test_a_refusal_or_token_limit_is_a_failure_with_its_cause(tmp_path, reason):
+    async with bridge(Fake(tmp_path, stop_reason=reason)) as b:
+        events = await b.run()
+    assert (end(events).outcome, end(events).cause) == ("failed", reason)
+
+
+async def test_a_long_summary_and_a_long_stop_reason_are_cut(tmp_path):
+    async with bridge(Fake(tmp_path, stop_reason="r" * 900, summary="s" * 5000)) as b:
+        events = await b.run()
+    assert end(events).summary == "s" * 2000
+    assert end(events).cause == "r" * 200
+
+
+LONG = json.dumps({"jsonrpc": "2.0", "method": "_note", "params": {"a": "x" * (2 << 20)}})
+STOPPED = "the agent stopped unexpectedly"
+NOT_ACP = "the agent sent something that is not ACP"
+
+
+@pytest.mark.parametrize(
+    "bad, cause",
+    [
+        ({"steps": [{"print": "not json SECRET"}, {"sleep": 30}]}, NOT_ACP),
+        ({"steps": [{"print": LONG}, {"sleep": 30}]}, NOT_ACP),
+        ({"steps": [{"exit": 3}]}, STOPPED),
+        ({"argv": (sys.executable, "-c", "raise SystemExit(3)")}, STOPPED),
+    ],
+    ids=["rubbish", "two-megabytes", "exit-in-the-turn", "exit-in-the-handshake"],
+)
+async def test_an_agent_that_prints_rubbish_or_dies_fails_only_its_run(tmp_path, bad, cause):
+    good = Fake(tmp_path / "good", id="good", steps=[{"sleep": 1}, SEARCH])
+    async with bridge(Fake(tmp_path / "bad", id="bad", **bad), good) as b:
+        assert (await b.start(2, "good")).status_code == 202
+        events = await b.run(1, "bad")
+        assert (end(events).outcome, end(events).cause) == ("failed", cause)
+        assert end(await b.ended(2)).outcome == "completed"
+
+
+async def test_a_malformed_update_reaches_no_log(tmp_path, caplog):
+    line = {"jsonrpc": "2.0", "method": "session/update", "params": {"update": "SECRET-TEXT"}}
+    async with bridge(Fake(tmp_path, steps=[{"print": json.dumps(line)}])) as b:
+        events = await b.run()
+    assert end(events).outcome == "completed"
+    assert "SECRET-TEXT" not in caplog.text
+
+
+async def test_the_socket_reaches_only_mcp(tmp_path):
+    update = {"tool_update": "mcp__groundly__search"}  # sent once the agent is in its turn
+    fake = Fake(tmp_path, steps=[update, {"sleep": 30}])
+    async with bridge(fake) as b:
+        await b.start()
+        await b.until(lambda e: e.type == "tool")
+        transport = httpx.AsyncHTTPTransport(uds=fake.seen()["cwd"] + "/mcp.sock")
+        async with httpx.AsyncClient(transport=transport, base_url="http://run") as socket:
+            before = len(b.core.headers)
+            for path in ("/", "/api/status", "/mcp/x", "/health"):
+                assert (await socket.get(path)).status_code == 404
+            assert len(b.core.headers) == before
+            r = await socket.post("/mcp", json={}, headers={"Authorization": "Bearer forged"})
+        assert r.status_code != 404
+        assert set(b.core.headers) == {f"Bearer {TOKEN}"}
+        await b.client.post("/runs/1/stop")
+        await b.ended()
+
+
+async def test_runs_that_overlap_leave_the_signal_handler_alone(tmp_path):
+    """The socket's server must not take the process's signals: the bridge ends on them."""
+    first = Fake(tmp_path / "a", id="a", steps=[{"sleep": 0.5}])
+    second = Fake(tmp_path / "b", id="b", steps=[{"sleep": 1.5}])
+    async with bridge(first, second) as b:
+        before = signal.getsignal(signal.SIGTERM)  # the stand-in Core's by now
+        await b.start(1, "a")
+        await b.start(2, "b")
+        await b.ended(1)
+        await b.ended(2)
+        assert signal.getsignal(signal.SIGTERM) is before

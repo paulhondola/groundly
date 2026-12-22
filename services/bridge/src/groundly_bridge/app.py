@@ -1,0 +1,126 @@
+"""The bridge service's HTTP app: list the agents, start a run, follow and stop it. Reached only
+over loopback, with the bearer token Core generated at spawn."""
+
+import asyncio
+import contextlib
+import os
+import sys
+from collections.abc import Callable, Sequence
+
+import httpx
+from fastapi import FastAPI, HTTPException, Query
+from groundly_contracts.acp import (
+    Address,
+    BridgeEvents,
+    BridgeHealth,
+    BridgeRunRequest,
+    Provider,
+    Providers,
+)
+from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
+from groundly_telemetry.service import BearerToken
+
+from groundly_bridge.profiles import Profile, claude_profile, provider
+from groundly_bridge.session import Run
+
+_WAIT = 25.0  # how long one events request waits for something new
+_KEEP = 60.0  # how long an ended run's events stay readable
+
+
+def _sandbox_client(address: Address) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        base_url=address.url,
+        headers={"Authorization": f"Bearer {address.token}"},
+        trust_env=False,
+        timeout=httpx.Timeout(5, read=40),
+    )
+
+
+def create_app(
+    *,
+    token: str,
+    profiles: Sequence[Profile] | None = None,
+    sandbox: Callable[[Address], httpx.AsyncClient] | None = None,
+    relay_argv: Sequence[str] | None = None,
+    stop_grace: float = 5.0,
+) -> FastAPI:
+    known = {p.id: p for p in (profiles if profiles is not None else (claude_profile(),))}
+    connect = sandbox or _sandbox_client
+    relay = relay_argv or (sys.executable, "-m", "groundly_mcp")
+    runs: dict[int, Run] = {}
+    tasks: set[asyncio.Task[None]] = set()
+    refused: dict[str, str] = {}  # an adapter's path to why it is not offered
+
+    def path_env() -> str:
+        return os.environ.get("PATH", os.defpath)
+
+    def offered(profile: Profile) -> Provider:
+        listed = provider(profile, path_env())
+        if listed.available and (cause := refused.get(profile.resolve(path_env()).argv[0])):
+            listed = listed.model_copy(update={"available": False, "cause": cause})
+        return listed
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app: FastAPI):
+        try:
+            yield
+        finally:
+            for run in runs.values():
+                run.kill()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    app = FastAPI(lifespan=lifespan, telemetry=FASTAPI_TELEMETRY_OFF)
+
+    def found(run_id: int) -> Run:
+        if (run := runs.get(run_id)) is None:
+            raise HTTPException(404, f"no run {run_id}")
+        return run
+
+    def finished(run_id: int, task: asyncio.Task[None]) -> None:
+        tasks.discard(task)
+        asyncio.get_running_loop().call_later(_KEEP, runs.pop, run_id, None)
+
+    @app.get("/health")
+    async def health() -> BridgeHealth:
+        return BridgeHealth(working=[str(key) for key, run in runs.items() if not run.ended])
+
+    @app.get("/providers")
+    async def providers() -> Providers:
+        return Providers(providers=[offered(profile) for profile in known.values()])
+
+    @app.post("/runs", status_code=202)
+    async def start(request: BridgeRunRequest) -> None:
+        if request.run_id in runs:
+            raise HTTPException(409, f"run {request.run_id} is already here")
+        if (profile := known.get(request.agent)) is None:
+            raise HTTPException(503, f"there is no agent named {request.agent}")
+        listed = offered(profile)
+        if not listed.available:
+            raise HTTPException(503, listed.cause)
+        launch = profile.resolve(path_env())
+
+        def refuse(cause: str) -> None:
+            refused[launch.argv[0]] = cause
+
+        run = Run(request, profile, launch, connect(request.sandbox), relay, stop_grace, refuse)
+        runs[request.run_id] = run
+        task = asyncio.create_task(run.drive())
+        tasks.add(task)
+        task.add_done_callback(lambda done: finished(request.run_id, done))
+
+    @app.get("/runs/{run_id}/events")
+    async def events(run_id: int, after: int = Query(0, ge=0)) -> BridgeEvents:
+        run = found(run_id)
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(_WAIT):
+                while not run.ended and len(run.events) <= after:
+                    await run.changed.wait()
+        return BridgeEvents(events=run.events[after:])
+
+    @app.post("/runs/{run_id}/stop", status_code=204)
+    async def stop(run_id: int) -> None:
+        found(run_id).stop()
+
+    app.add_middleware(BearerToken, token=token, name="Bridge")
+    app.add_middleware(TracingMiddleware)
+    return app
