@@ -40,18 +40,6 @@ def _log(what: str, error: Exception) -> None:
     logger.warning("%s failed: %s", what, type(error).__name__)
 
 
-def _discard(old: Path) -> None:
-    """Delete what a replace set aside. It is first renamed to a name marked done, which no
-    subject or source can have, so a half-deleted folder is never restored. A failure is
-    logged and left to recover()."""
-    try:
-        done = old.with_name(f"{old.name}.done-{uuid4().hex}")
-        os.rename(old, done)
-        _delete(done)
-    except OSError as error:
-        _log("deleting a replaced folder", error)
-
-
 def _replace_finished(manifest: Manifest | None) -> bool:
     """Whether the subject now at a name proves that what was set aside under it was replaced.
     Only an import's subject does: one made by indexing does not."""
@@ -101,6 +89,24 @@ class FileRegistry:
 
     def _folder(self, subject: str) -> Path:
         return self._root / SourceName.parse(subject)
+
+    def _retire(self, path: Path) -> None:
+        """Delete what may never be restored. It is first moved to a name in transfers/ that
+        recover() only deletes, and whose length depends on no subject or source name. A failed
+        move raises. A failed delete is logged and left to the next start."""
+        done = self.home / "transfers" / f"done-{uuid4().hex}"
+        os.rename(path, done)
+        try:
+            _delete(done)
+        except OSError as error:
+            _log("deleting a set-aside folder", error)
+
+    def _discard(self, old: Path) -> None:
+        """`_retire` where a failed move is only logged and left to recover()."""
+        try:
+            self._retire(old)
+        except OSError as error:
+            _log("setting aside a replaced folder", error)
 
     def manifest(self, subject: str) -> Manifest | None:
         path = self._folder(subject) / "manifest.json"
@@ -231,7 +237,7 @@ class FileRegistry:
         finally:
             shutil.rmtree(staged, ignore_errors=True)
         if old.exists():
-            _discard(old)
+            self._discard(old)
 
     def leftover(self, subject: str) -> Path | None:
         folder = self._folder(subject)
@@ -249,8 +255,8 @@ class FileRegistry:
     def _clear_set_aside(self, subject: str) -> None:
         """Delete what a finished replace of this subject set aside. An unfinished one's subject
         is the only copy: it stays, with the source copies set aside for it, and so does a
-        `.kept-` folder. A manifest that cannot be read proves nothing, so nothing goes. Each
-        folder is marked done first, so one that cannot be deleted whole is never restored."""
+        `.kept-` folder. A manifest that cannot be read proves nothing, so nothing goes. What
+        cannot be deleted whole is never restored."""
         try:
             manifest = self.manifest(subject)
         except SourcesFileInvalid:
@@ -259,17 +265,15 @@ class FileRegistry:
         transfers = self.home / "transfers"
         unfinished = False
         for old in _entries(transfers / "replaced"):
-            if old.name.startswith(f"{name}.done-"):
-                _delete(old)
-            elif old.name == name:
-                if not _replace_finished(manifest):
-                    unfinished = True
-                    continue
-                done = old.with_name(f"{name}.done-{uuid4().hex}")
-                os.rename(old, done)
-                _delete(done)
-        if not unfinished:
-            _delete(transfers / "replaced-copies" / name)
+            if old.name != name:
+                continue
+            if _replace_finished(manifest):
+                self._retire(old)
+            else:
+                unfinished = True
+        copies = transfers / "replaced-copies" / name
+        if not unfinished and os.path.lexists(copies):
+            self._retire(copies)
 
     def at(self, home: Path) -> "FileRegistry":
         return FileRegistry(home)
@@ -316,11 +320,11 @@ class FileRegistry:
                     os.rename(kept, old)
                 raise
         if exists:
-            _discard(old)
-        try:  # copies the old subject had set aside belong to it
-            _delete(self.home / "transfers" / "replaced-copies" / target.name)
-        except OSError as error:
-            _log("deleting a replaced copy", error)
+            self._discard(old)
+        # Copies the old subject had set aside belong to it.
+        copies = self.home / "transfers" / "replaced-copies" / target.name
+        if os.path.lexists(copies):
+            self._discard(copies)
 
     def recover(self) -> None:
         transfers = self.home / "transfers"
@@ -349,7 +353,7 @@ class FileRegistry:
                     _log("clearing transfers", error)
 
     def _recover_subject(self, old: Path) -> None:
-        if ".done-" in old.name or old.is_symlink():
+        if old.is_symlink():
             _delete(old)
             return
         name, kept, _ = old.name.partition(".kept-")
@@ -360,10 +364,10 @@ class FileRegistry:
             os.rename(old, target)
         # A kept subject is older than the replace that finished and is never deleted.
         elif not kept and _replace_finished(self.manifest(name)):
-            _discard(old)
+            self._discard(old)
 
     def _recover_copy(self, subject: str, old: Path) -> None:
-        if ".done-" in old.name or old.is_symlink():
+        if old.is_symlink():
             _delete(old)
             return
         target = self.copy_path(subject, old.name)
@@ -371,4 +375,4 @@ class FileRegistry:
             target.parent.mkdir(parents=True, exist_ok=True)
             os.rename(old, target)
         else:
-            _discard(old)
+            self._discard(old)

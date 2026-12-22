@@ -268,6 +268,11 @@ def _renames(monkeypatch, fail: tuple[int, ...] = (), after: dict | None = None)
     monkeypatch.setattr(os, "rename", rename)
 
 
+def _done(home: Path) -> list[Path]:
+    """The half-deleted folders, which the next start clears."""
+    return list((home / "transfers").glob("done-*"))
+
+
 def _set_aside(home: Path) -> list[str]:
     replaced = home / "transfers" / "replaced"
     return sorted(p.name for p in replaced.iterdir()) if replaced.is_dir() else []
@@ -376,10 +381,9 @@ def test_a_failed_delete_of_the_old_subject_still_counts_as_placed(tmp_path, mon
         FileRegistry(tmp_path).place(staged, "os", replace=True)
     assert _tree(folder) == new
     assert "OSError" in caplog.text and str(tmp_path) not in caplog.text
-    [left] = _set_aside(tmp_path)
-    assert left.startswith("os.done-")
+    assert _set_aside(tmp_path) == [] and _done(tmp_path)
     FileRegistry(tmp_path).recover()
-    assert _set_aside(tmp_path) == []
+    assert _done(tmp_path) == []
 
 
 @pytest.mark.parametrize("cancels", [1, 2])
@@ -451,8 +455,8 @@ def test_recover_puts_back_a_subject_moved_aside_and_clears_the_rest(tmp_path):
 
 def test_recover_never_restores_what_a_finished_replace_set_aside(tmp_path):
     transfers = tmp_path / "transfers"
-    _write(transfers / f"replaced/os.done-{'0' * 32}/manifest.json", "{}")
-    _write(transfers / f"replaced-copies/os/lab.done-{'0' * 32}/a.pdf", "a")
+    _write(transfers / f"done-{'0' * 32}/manifest.json", "{}")
+    _write(transfers / f"done-{'1' * 32}/a.pdf", "a")
     _write(transfers / "replaced-copies/removed/lab/a.pdf", "a")
     FileRegistry(tmp_path).write_manifest(Manifest("os", None, "t"))
     FileRegistry(tmp_path).recover()
@@ -563,7 +567,7 @@ def test_remove_takes_what_a_replace_set_aside_but_not_a_kept_subject(tmp_path):
     _imported(tmp_path)
     replaced = tmp_path / "transfers/replaced"
     copies = tmp_path / "transfers/replaced-copies/os"
-    gone = [replaced / "os", replaced / "os.done-1", copies]
+    gone = [replaced / "os", copies]
     kept = [replaced / "os.kept-1", replaced / "other"]
     for aside in (*gone, *kept):
         shutil.copytree(folder, aside)
@@ -589,18 +593,61 @@ def test_remove_under_another_spelling_takes_what_was_set_aside(tmp_path):
     assert not aside.exists() and not folder.exists()
 
 
-def test_a_set_aside_that_cannot_be_deleted_is_never_restored_in_part(tmp_path, monkeypatch):
+def test_an_undeletable_set_aside_does_not_stop_a_removal_and_never_comes_back(
+    tmp_path, monkeypatch
+):
     folder = _old(tmp_path)
     _imported(tmp_path)
     shutil.copytree(folder, tmp_path / "transfers/replaced/os")
+    _write(tmp_path / "transfers/replaced-copies/os/lab/old.pdf", "old")
 
-    def locked(path):
-        raise OSError(13, "locked")
+    def locked(path, *args, **kwargs):
+        raise OSError(13, "locked", str(path))
 
-    monkeypatch.setattr(files, "_delete", locked)
+    registry = FileRegistry(tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(files, "_delete", locked)
+        registry.remove("os")
+        registry.recover()  # still locked
+    assert not folder.exists() and _set_aside(tmp_path) == [] and len(_done(tmp_path)) == 2
+    registry.recover()
+    assert not folder.exists() and _done(tmp_path) == []
+
+
+def test_a_removal_that_cannot_move_a_set_aside_folder_fails_and_keeps_the_subject(
+    tmp_path, monkeypatch
+):
+    folder = _old(tmp_path)
+    _imported(tmp_path)
+    shutil.copytree(folder, tmp_path / "transfers/replaced/os")
+    _renames(monkeypatch, fail=(1,))
     with pytest.raises(OSError):
         FileRegistry(tmp_path).remove("os")
-    assert folder.is_dir() and not (tmp_path / "transfers/replaced/os").exists()
+    assert folder.is_dir()
+
+
+@pytest.mark.parametrize("length", [218, 255])
+def test_a_long_subject_name_is_replaced_and_removed_whole(tmp_path, length):
+    name = "a" * length
+    folder, staged = _old(tmp_path, name), _stage(tmp_path, name)
+    registry = FileRegistry(tmp_path)
+    registry.place(staged, name, replace=True)
+    assert _set_aside(tmp_path) == [] and _done(tmp_path) == []
+    shutil.copytree(folder, tmp_path / "transfers/replaced" / name)
+    registry.remove(name)
+    assert not folder.exists() and _set_aside(tmp_path) == []
+
+
+async def test_a_copy_with_a_long_source_name_leaves_nothing_set_aside(tmp_path):
+    _old(tmp_path)
+    registry, source = FileRegistry(tmp_path), "s" * 255
+    for text in ("first", "second"):
+        staged = registry.transfer("copy")
+        _write(staged / "a.pdf", text)
+        registry.place_copy("os", source, staged)
+    assert (registry.copy_path("os", source) / "a.pdf").read_text() == "second"
+    assert not list((tmp_path / "transfers/replaced-copies/os").iterdir())
+    assert _done(tmp_path) == []
 
 
 @pytest.mark.parametrize("damaged", ["../../subjects/other", "{home}/subjects/other", "", 7])
@@ -645,10 +692,7 @@ def test_remove_takes_the_copy_a_subject_that_replaced_nothing_set_aside(tmp_pat
 
 def test_remove_deletes_no_set_aside_folder_when_the_manifest_cannot_be_read(tmp_path):
     folder = _old(tmp_path)
-    asides = [
-        tmp_path / "transfers" / name
-        for name in ("replaced/os", "replaced/os.done-1", "replaced-copies/os")
-    ]
+    asides = [tmp_path / "transfers" / name for name in ("replaced/os", "replaced-copies/os")]
     for aside in asides:
         shutil.copytree(folder, aside)
     (folder / "manifest.json").write_text("{", encoding="utf-8")
