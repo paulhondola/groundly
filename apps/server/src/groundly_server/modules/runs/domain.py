@@ -1,0 +1,98 @@
+"""The page's chores: what each may use, the prompt it starts from, and why one is refused.
+
+A prompt is a fixed template filled with a validated subject name and a topic id; course text
+reaches the agent only through tools."""
+
+from dataclasses import dataclass
+
+from groundly_contracts.acp import Flow
+
+TOOLS: dict[Flow, tuple[str, ...]] = {
+    "map": ("outline", "search", "get_page", "submit_tree"),
+    "write": ("topic", "progress", "search", "get_page", "submit_questions"),
+    "grade": ("answers_to_review", "review_answers", "get_page"),
+}
+SKILLS: dict[Flow, str] = {
+    "map": "groundly-map",
+    "write": "groundly-questions",
+    "grade": "groundly-grade",
+}
+TARGET_QUESTIONS = 10
+AGENT = "claude"
+
+_PAGE_RUN = "This is a page run. "
+_ENDING = (
+    " Finish with at most three plain sentences for the student: what was stored or graded,"
+    " and what was rejected. Do not tell them to run any command, and do not call any"
+    " question, answer key or verdict verified."
+)
+_WRITE_LEAF = (
+    'Follow the groundly-questions skill for subject "{subject}", topic id {topic_id}:'
+    " bring that topic to {target} questions."
+)
+_WRITE_BIG = (
+    'Follow the groundly-questions skill for subject "{subject}": for each subtopic of topic id'
+    " {topic_id} that has fewer than {target} questions (see `progress`), bring it to"
+    " {target} questions."
+)
+_GRADE = (
+    'Follow the groundly-grade skill for subject "{subject}": review every written answer awaiting'
+    " review, calling `review_answers` until `remaining` is 0."
+)
+_MAP = (
+    'Create the first topic map for subject "{subject}" using the packaged groundly-map skill. '
+    'Start directly with outline for "{subject}". Skip the interactive connection and '
+    "subject checks, indexing, subagents, and remapping. Use only the supplied tools. "
+    "If outline shows a map or submit_tree returns map_already_exists, stop."
+)
+
+
+@dataclass(frozen=True)
+class RunScope:
+    """What one run token may reach."""
+
+    job_id: int
+    subject: str
+    flow: Flow
+
+
+def prompt(flow: Flow, subject: str, topic_id: int | None, big: bool) -> str:
+    """The flow's fixed prompt. `subject` is a validated subject name; `big` is a topic with
+    subtopics."""
+    if flow == "map":
+        template = _MAP
+    elif flow == "grade":
+        template = _GRADE
+    else:
+        template = _WRITE_BIG if big else _WRITE_LEAF
+    body = template.format(subject=subject, topic_id=topic_id, target=TARGET_QUESTIONS)
+    return _PAGE_RUN + body + _ENDING
+
+
+class NotEligible(RuntimeError):
+    """The subject isn't in a state for this chore; the message is the cause."""
+
+
+class InvalidRunRequest(ValueError):
+    pass
+
+
+class NoAgent(RuntimeError):
+    def __init__(self, cause: str, install_command: str | None = None) -> None:
+        super().__init__(cause)
+        self.install_command = install_command
+
+
+class UnknownRunTopic(LookupError):
+    def __init__(self, subject: str, topic_id: int) -> None:
+        super().__init__(f"topic {topic_id} is not in {subject}'s map")
+
+
+class RunTokenRefused(PermissionError):
+    def __init__(self) -> None:
+        super().__init__("this run has ended")
+
+
+class OutsideRunScope(PermissionError):
+    def __init__(self) -> None:
+        super().__init__("this run may not do that")

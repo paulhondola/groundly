@@ -610,14 +610,14 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
 - `ListAgents` asks the sandbox for its support and the bridge for its providers, which starts both services. When the sandbox is unsupported, every provider is returned unavailable with the sandbox's cause and no install command.
 - `RunLog` keeps the last 50 steps and one summary per run, for unfinished runs and the last 10 that ended.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_runs_domain.py`: `test_each_flow_has_exactly_its_tools`; `test_no_flow_may_remove_questions_or_list_subjects`; `test_the_prompts_are_v1s_text` (each of the four compared with the literal from v1); `test_a_big_topic_gets_the_subtopic_prompt`.
   - `test_run_tokens.py`: `test_a_token_resolves_until_it_is_revoked`; `test_an_unknown_token_is_refused`; `test_a_message_of_the_flow_for_the_subject_passes`, parametrized over every tool of every flow; `test_another_subject_is_a_violation` and `test_a_tool_outside_the_flow_is_a_violation` (the token is revoked, `violated` is set, `OutsideRunScope` is raised, the handler was not called); `test_get_page_is_scoped_by_its_citation`; `test_a_malformed_citation_is_an_error_and_not_a_violation`; `test_get_run_scope_gives_the_tokens_scope_through_the_behavior`; `test_without_a_token_nothing_is_checked`; `test_what_a_checked_message_sends_or_schedules_carries_no_token` (a handler that sends a message of another flow and schedules a `call_later` callback that sends one: neither is refused); `test_gate_writes_are_counted_from_results` (an accepted tree, a rejected tree, a questions result with 3 accepted and 2 rejected, 4 reviews); `test_a_failed_gate_call_counts_nothing`; `test_the_token_is_in_no_error_message`.
   - `test_run_handlers.py`, with fakes for every port: `test_each_refusal_has_its_cause`, parametrized over the `RequestRun` rules; `test_a_request_queues_a_run_for_claude`; `test_a_run_that_no_longer_qualifies_fails_with_the_cause_and_starts_no_agent` (a map appeared; the topic was removed; nothing awaits review: a `failed` outcome whose error is the cause, nothing raised); `test_the_agent_gets_the_flows_skill_prompt_tools_and_closed_paths`; `test_a_completed_run_succeeds_with_its_counts`; `test_a_cancel_stops_the_agent_and_the_run_is_cancelled`; `test_a_bridge_violation_fails_the_run_as_foreign_tool`; `test_a_core_violation_stops_the_agent_and_fails_the_run_as_outside_scope`; `test_a_stop_racing_a_violation_keeps_the_gate_writes` (two questions counted, then a violation and a cancel together: `failed`, `outside_scope`, `questions == 2`); `test_a_gate_call_in_flight_at_the_stop_is_counted`; `test_so_far_gives_a_live_runs_counts`; `test_the_token_is_revoked_however_the_run_ends`, parametrized over completed, failed, cancelled, a raising bridge and task cancellation; `test_a_bridge_that_raises_after_gate_writes_fails_the_run_with_its_counts`; `test_agents_are_unavailable_with_the_sandboxes_cause_when_it_is_unsupported`; `test_only_the_last_50_steps_and_the_last_10_runs_are_kept`.
-- [ ] **Step 2: Run** `uv run --locked pytest tests/server/test_runs_domain.py tests/server/test_run_tokens.py tests/server/test_run_handlers.py -q`. Expected: import errors.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `uv run --locked pytest tests/server tests/architecture -q`. Expected: pass.
-- [ ] **Step 5: Commit** `feat(runs): add the chores, run tokens and the scope check`.
+- [x] **Step 2: Run** `uv run --locked pytest tests/server/test_runs_domain.py tests/server/test_run_tokens.py tests/server/test_run_handlers.py -q`. Expected: import errors.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** `uv run --locked pytest tests/server tests/architecture -q`. Expected: pass.
+- [x] **Step 5: Commit** `feat(runs): add the chores, run tokens and the scope check`.
 
 ### Task 7: The token at `/mcp`, and first maps
 
