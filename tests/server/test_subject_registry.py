@@ -18,7 +18,7 @@ from groundly_server.modules.subjects import (
     SubjectExists,
     check_link,
 )
-from groundly_server.modules.subjects.adapters import FileRegistry
+from groundly_server.modules.subjects.adapters import FileRegistry, files
 from groundly_server.modules.subjects.application import SubjectCatalog
 from groundly_server.modules.subjects.domain import (
     InvalidSourceName,
@@ -551,3 +551,45 @@ def test_placing_beside_another_case_of_a_subject_is_refused_where_case_tells_ap
     with pytest.raises(SubjectExists, match="^os already exists, and OS differs"):
         CaseTellingRegistry(tmp_path).place(staged, "OS", replace=replace)
     assert _tree(folder) == before and _tree(staged) == waiting
+
+
+def test_remove_takes_what_a_replace_set_aside_but_not_a_kept_subject(tmp_path):
+    folder = _old(tmp_path)
+    replaced = tmp_path / "transfers/replaced"
+    copies = tmp_path / "transfers/replaced-copies/os"
+    gone = [replaced / "os", replaced / "os.done-1", copies]
+    kept = [replaced / "os.kept-1", replaced / "other"]
+    for aside in (*gone, *kept):
+        shutil.copytree(folder, aside)
+
+    registry = FileRegistry(tmp_path)
+    registry.remove("os")
+    assert [p for p in gone if p.exists()] == [] and all(p.exists() for p in kept)
+    (replaced / "other").rename(tmp_path / "other")
+    registry.recover()
+    assert registry.manifest("os") is not None  # the kept subject was never replaced
+
+
+def test_remove_under_another_spelling_takes_what_was_set_aside(tmp_path):
+    folder = _old(tmp_path)
+    aside = tmp_path / "transfers/replaced/os"
+    shutil.copytree(folder, aside)
+    typed = tmp_path / "subjects/OS"
+    typed.mkdir(exist_ok=True)  # on a disk that ignores case this is the folder itself
+    if not typed.samefile(folder):
+        pytest.skip("this disk tells case apart: OS is another subject")
+    FileRegistry(tmp_path).remove("OS")
+    assert not aside.exists() and not folder.exists()
+
+
+def test_a_set_aside_that_cannot_be_deleted_is_never_restored_in_part(tmp_path, monkeypatch):
+    folder = _old(tmp_path)
+    shutil.copytree(folder, tmp_path / "transfers/replaced/os")
+
+    def locked(path):
+        raise OSError(13, "locked")
+
+    monkeypatch.setattr(files, "_delete", locked)
+    with pytest.raises(OSError):
+        FileRegistry(tmp_path).remove("os")
+    assert folder.is_dir() and not (tmp_path / "transfers/replaced/os").exists()

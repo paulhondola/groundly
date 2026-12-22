@@ -232,10 +232,31 @@ class FileRegistry:
 
     def remove(self, subject: str) -> None:
         folder = self._folder(subject)
+        # Set-asides first, or the next start would bring the removed subject back.
+        self._clear_set_aside(subject)
         if folder.is_symlink():
             folder.unlink()  # drop the link itself, never what it points to
         elif folder.exists():
             shutil.rmtree(folder)
+
+    def _clear_set_aside(self, subject: str) -> None:
+        """Delete what a replace of this subject set aside. A `.kept-` folder stays: that
+        subject was never replaced. Each is marked done first, so one that cannot be deleted
+        whole is never restored."""
+        try:
+            manifest = self.manifest(subject)
+        except SourcesFileInvalid:
+            manifest = None
+        name = manifest.name if manifest is not None else subject
+        transfers = self.home / "transfers"
+        for old in _entries(transfers / "replaced"):
+            if old.name == name:
+                done = old.with_name(f"{name}.done-{uuid4().hex}")
+                os.rename(old, done)
+                _delete(done)
+            elif old.name.startswith(f"{name}.done-"):
+                _delete(old)
+        _delete(transfers / "replaced-copies" / name)
 
     def at(self, home: Path) -> "FileRegistry":
         return FileRegistry(home)

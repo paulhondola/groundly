@@ -192,7 +192,7 @@ An imported map and bank were admitted by another Groundly. This install checks 
 - Two sources whose names differ only in case cannot both be copies: their folders would be one on macOS.
 - A source never changes mode. `--copy` naming a linked source, or a plain link naming a copied one, is refused.
 - The original folder is never written to. The job's record of the folder stays in `jobs.db`, which is never exported.
-- `groundly remove` deletes the copies with the subject and says so. Linked files stay untouched, as before.
+- `groundly remove` deletes the copies with the subject and says so. Linked files stay untouched, as before. It also deletes what a replace of that subject set aside under `transfers/`, so the next start cannot bring it back; a `.kept-` folder is left, because that subject was never successfully replaced and may be the only copy, so the next start can still bring it back.
 - The material route, the outline and the gates treat a copied source like a linked one whose folder is `materials/<source>/`.
 
 ## Jobs
