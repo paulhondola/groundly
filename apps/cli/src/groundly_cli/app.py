@@ -21,6 +21,8 @@ from groundly_contracts.api import (
     ModelInfo,
     ModelList,
     RagStatus,
+    RunInfo,
+    ServiceStatus,
 )
 from groundly_contracts.runtime import home, read_start, start_path
 from typer.core import TyperGroup
@@ -71,31 +73,26 @@ def start() -> None:
     raise _fail(f"Groundly did not start within 60 s — see {log_path}")
 
 
-def _format_rag_status(rag: RagStatus) -> str:
-    if rag.state == "stopped":
-        return f"RAG    stopped   {rag.cause}" if rag.cause else "RAG    stopped"
-    if rag.state == "not_answering":
-        return "RAG    not answering — run `groundly stop`, then `groundly start`"
-    if rag.state == "starting":
-        return (
-            f"RAG    starting  {rag.memory_mb} MB"
-            if rag.memory_mb is not None
-            else "RAG    starting"
-        )
-    parts: list[str] = []
-    if rag.memory_mb is not None:
-        parts.append(f"{rag.memory_mb} MB")
-    if rag.children_mb is not None:
-        parts.append(f"worker processes {rag.children_mb} MB")
-    if rag.models:
-        parts.append(f"{', '.join(rag.models)} loaded")
-    detail = ", ".join(parts)
-    return f"RAG    running   {detail}" if detail else "RAG    running"
+def _format_service(
+    label: str, service: RagStatus | ServiceStatus, children: str, *extra: str
+) -> str:
+    """One service's line. A cause is shown in every state: a sandbox can run and still have
+    none for this platform."""
+    head = f"{label:<8}"
+    if service.state == "not_answering":
+        cause = f" ({service.cause})" if service.cause else ""
+        return f"{head}not answering — run `groundly stop`, then `groundly start`{cause}"
+    parts = [service.cause] if service.cause else []
+    if service.memory_mb is not None:
+        parts.append(f"{service.memory_mb} MB")
+    if service.children_mb is not None:
+        parts.append(f"{children} {service.children_mb} MB")
+    return f"{head}{service.state:<10}{', '.join([*parts, *extra])}".rstrip()
 
 
 @app.command()
 def status() -> None:
-    """Show whether Groundly and its RAG service are running."""
+    """Show whether Groundly and its services are running."""
     info = read_start()
     if info is None:
         raise _fail(str(NotRunning()))
@@ -105,14 +102,17 @@ def status() -> None:
         raise _fail(str(exc)) from exc
     typer.echo(f"Groundly {s.version} at {info.url}")
     core_mem = f"   {s.core.memory_mb} MB" if s.core.memory_mb is not None else ""
-    typer.echo(f"Core   running{core_mem}")
-    typer.echo(_format_rag_status(s.rag))
-    typer.echo(f"Jobs   {s.jobs.running} running, {s.jobs.queued} queued")
+    typer.echo(f"Core    running{core_mem}")
+    loaded = [f"{', '.join(s.rag.models)} loaded"] if s.rag.models else []
+    typer.echo(_format_service("RAG", s.rag, "worker processes", *loaded))
+    typer.echo(_format_service("Bridge", s.bridge, "worker processes"))
+    typer.echo(_format_service("Sandbox", s.sandbox, "agents"))
+    typer.echo(f"Jobs    {s.jobs.running} running, {s.jobs.queued} queued")
 
 
 @app.command()
 def stop() -> None:
-    """Stop Groundly and its RAG service."""
+    """Stop Groundly, its services and every agent."""
     info = read_start()
     if info is None:
         raise _fail(str(NotRunning()))
@@ -158,6 +158,35 @@ def _cause(job: JobInfo) -> list[str]:
     """Why a job failed or was interrupted, ready to append after a dash."""
     cause = job.error or job.reason
     return [f"— {cause}"] if cause else []
+
+
+_LEFT_RULES = {
+    "foreign_tool": "it used a tool outside the run's list",
+    "outside_scope": "it reached outside the run's subject or tools",
+}
+
+
+def _count(n: int, noun: str) -> str:
+    return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
+
+
+def _run_line(job: JobInfo, run: RunInfo) -> list[str]:
+    """A run's `jobs` line, after its id, subject and state."""
+    parts = [f"{run.flow} run"]
+    if run.topic_id is not None:
+        parts.append(f"topic {run.topic_id}")
+    # None until the run ends, and for one that a crashed Core left.
+    if (writes := run.gate_writes) is not None:
+        if run.flow == "map":
+            parts.append(_count(writes.maps, "map"))
+        elif run.flow == "write":
+            parts.append(f"{_count(writes.questions, 'question')}, {writes.rejected} rejected")
+        else:
+            parts.append(_count(writes.reviews, "review"))
+    cause = _cause(job)
+    if cause and (broke := _LEFT_RULES.get(run.isolation or "")):
+        cause = [f"{cause[0]}: {broke}"]
+    return [*parts, *cause]
 
 
 def _print_unavailable(job: JobInfo) -> None:
@@ -217,7 +246,7 @@ def index(
     _follow(client, job.id, verbose)
 
 
-jobs_app = typer.Typer(help="List, cancel and retry indexing jobs.")
+jobs_app = typer.Typer(help="List, cancel and retry jobs: indexing and agent runs.")
 app.add_typer(jobs_app, name="jobs")
 
 
@@ -228,18 +257,21 @@ def jobs(ctx: typer.Context) -> None:
         return
     client = Client()
     try:
-        # ponytail: one request per listed job for its counts; add counts to JobInfo if slow.
+        # ponytail: one request per index job for its counts; add counts to JobInfo if slow.
         for job in client.jobs().jobs[:20]:
-            items = client.job(job.id).items
-            parts = [str(job.id), job.subject, job.state, _summary(items), *_cause(job)]
-            typer.echo("  ".join(parts))
+            if job.run is not None:
+                rest = _run_line(job, job.run)
+            else:
+                rest = [_summary(client.job(job.id).items), *_cause(job)]
+            typer.echo("  ".join([str(job.id), job.subject, job.state, *rest]))
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
 
 
 @jobs_app.command("cancel")
 def cancel_job(job_id: int) -> None:
-    """Cancel job JOB_ID: a queued job at once, a running one after its current file."""
+    """Cancel job JOB_ID: a queued job at once, indexing after its current file, a run by
+    stopping its agent."""
     try:
         job = Client().cancel_job(job_id)
     except GroundlyError as exc:
@@ -252,7 +284,8 @@ def retry_job(
     job_id: int,
     verbose: Annotated[bool, typer.Option("-v", "--verbose", help="Also list unchanged")] = False,
 ) -> None:
-    """Retry a failed, interrupted or cancelled job, and follow the new one."""
+    """Retry a failed, interrupted or cancelled indexing job, and follow the new one. A run is
+    started again from the page."""
     client = Client()
     try:
         job = client.retry_job(job_id)

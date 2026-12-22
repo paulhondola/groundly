@@ -719,11 +719,11 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
 - Consumes: `JobInfo.run`, `Status.bridge`, `Status.sandbox` (Task 1); the `409` of a retried run (Task 8).
 - Produces: `groundly jobs` prints a run as `<id>  <subject>  <state>  <flow> run`, followed by "topic N" for a write run, its counts when it ended ("8 questions, 2 rejected", "1 map", "5 reviews"), and its cause when it failed. It makes no per-job request for a run. `groundly jobs cancel` prints `job N cancelled` or `job N cancelling`. `groundly jobs retry N` on a run prints the server's sentence and exits 1. `groundly status` prints one line each for the bridge and the sandbox in the format of the RAG line, the sandbox line with its children's memory.
 
-- [ ] **Step 1: Write the failing tests:** `test_jobs_lists_a_run_with_its_flow_and_counts`; `test_retrying_a_run_prints_the_refusal_and_exits_1`; `test_cancelling_a_working_run_says_cancelling`; `test_status_shows_the_bridge_and_the_sandbox`; in `tests/client`, `test_a_run_job_round_trips`.
-- [ ] **Step 2: Run** `uv run --locked pytest tests/cli tests/client -q`. Expected: the new tests fail.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** it again, with `tests/architecture`. Expected: pass.
-- [ ] **Step 5: Commit** `feat(cli): show agent runs in jobs and status`.
+- [x] **Step 1: Write the failing tests:** `test_jobs_lists_a_run_with_its_flow_and_counts`; `test_retrying_a_run_prints_the_refusal_and_exits_1`; `test_cancelling_a_working_run_says_cancelling`; `test_status_shows_the_bridge_and_the_sandbox`; in `tests/client`, `test_a_run_job_round_trips`.
+- [x] **Step 2: Run** `uv run --locked pytest tests/cli tests/client -q`. Expected: the new tests fail.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** it again, with `tests/architecture`. Expected: pass.
+- [x] **Step 5: Commit** `feat(cli): show agent runs in jobs and status`.
 
 ### Task 11: The page follows events
 

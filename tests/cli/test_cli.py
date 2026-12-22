@@ -24,16 +24,19 @@ from groundly_contracts.api import (
     SubjectList,
     Unloaded,
 )
-from groundly_contracts.runtime import NOT_RUNNING, start_path
+from groundly_contracts.runtime import NOT_RUNNING, StartInfo, start_path
+from groundly_contracts.sandbox import SandboxSupport
 from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
+from groundly_server.modules.system import application as system_application
 from groundly_server.settings import Settings
 from typer.testing import CliRunner
 
 from tests.cli.conftest import free_port
 from tests.conftest import running
+from tests.runs import run_core
 from tests.worker import FixedWorker, no_agents
 
 
@@ -823,45 +826,55 @@ def test_status_formats_every_rag_state_and_job_counts(fake, monkeypatch):
     assert r1.exit_code == 0, r1.output
     assert r1.output.splitlines() == [
         "Groundly 2.0.0 at http://127.0.0.1:8765",
-        "Core   running   124 MB",
-        "RAG    stopped",
-        "Jobs   0 running, 0 queued",
+        "Core    running   124 MB",
+        "RAG     stopped",
+        "Bridge  stopped",
+        "Sandbox stopped",
+        "Jobs    0 running, 0 queued",
     ]
 
     r2 = CliRunner().invoke(app, ["status"])
     assert r2.exit_code == 0, r2.output
     assert r2.output.splitlines() == [
         "Groundly 2.0.0 at http://127.0.0.1:8765",
-        "Core   running   124 MB",
-        "RAG    stopped   idle for 15 minutes",
-        "Jobs   0 running, 0 queued",
+        "Core    running   124 MB",
+        "RAG     stopped   idle for 15 minutes",
+        "Bridge  stopped",
+        "Sandbox stopped",
+        "Jobs    0 running, 0 queued",
     ]
 
     r3 = CliRunner().invoke(app, ["status"])
     assert r3.exit_code == 0, r3.output
     assert r3.output.splitlines() == [
         "Groundly 2.0.0 at http://127.0.0.1:8765",
-        "Core   running   124 MB",
-        "RAG    running   1180 MB, worker processes 812 MB, bge-m3 loaded",
-        "Jobs   1 running, 2 queued",
+        "Core    running   124 MB",
+        "RAG     running   1180 MB, worker processes 812 MB, bge-m3 loaded",
+        "Bridge  stopped",
+        "Sandbox stopped",
+        "Jobs    1 running, 2 queued",
     ]
 
     r4 = CliRunner().invoke(app, ["status"])
     assert r4.exit_code == 0, r4.output
     assert r4.output.splitlines() == [
         "Groundly 2.0.0 at http://127.0.0.1:8765",
-        "Core   running   124 MB",
-        "RAG    not answering — run `groundly stop`, then `groundly start`",
-        "Jobs   0 running, 0 queued",
+        "Core    running   124 MB",
+        "RAG     not answering — run `groundly stop`, then `groundly start`",
+        "Bridge  stopped",
+        "Sandbox stopped",
+        "Jobs    0 running, 0 queued",
     ]
 
     r5 = CliRunner().invoke(app, ["status"])
     assert r5.exit_code == 0, r5.output
     assert r5.output.splitlines() == [
         "Groundly 2.0.0 at http://127.0.0.1:8765",
-        "Core   running",
-        "RAG    starting",
-        "Jobs   0 running, 1 queued",
+        "Core    running",
+        "RAG     starting",
+        "Bridge  stopped",
+        "Sandbox stopped",
+        "Jobs    0 running, 1 queued",
     ]
 
 
@@ -1147,3 +1160,170 @@ def test_index_prints_job_cache_warnings(fake, monkeypatch):
     r = CliRunner().invoke(app, ["index", "apd"])
     assert r.exit_code == 0, r.output
     assert "cache_corrupt" in r.output
+
+
+def _run(job_id, state, flow, writes=None, isolation=None, topic_id=None, **fields):
+    run = {"flow": flow, "topic_id": topic_id, "agent": "claude"}
+    run |= {"gate_writes": writes, "isolation": isolation}
+    return _job(job_id, state, kind="run", run=run, **fields)
+
+
+def _writes(**counts):
+    return {"maps": 0, "questions": 0, "rejected": 0, "reviews": 0} | counts
+
+
+def test_jobs_lists_a_run_with_its_flow_and_counts(fake, monkeypatch):
+    listed = [
+        _run(9, "queued", "map"),
+        _run(8, "running", "write", topic_id=3),
+        _run(7, "succeeded", "write", _writes(questions=8, rejected=2), "held", topic_id=3),
+        _run(6, "succeeded", "map", _writes(maps=1), "held"),
+        _run(5, "succeeded", "grade", _writes(reviews=5), "held"),
+        _run(4, "cancelled", "grade", _writes(reviews=1), "held"),
+        _run(
+            3,
+            "failed",
+            "write",
+            _writes(questions=1),
+            "outside_scope",
+            topic_id=3,
+            error="the agent left its sandbox rules",
+        ),
+        _run(
+            2, "failed", "map", _writes(), "foreign_tool", error="the agent left its sandbox rules"
+        ),
+        _run(1, "interrupted", "map", reason="Core exited unexpectedly"),
+    ]
+    monkeypatch.setattr(fake, "jobs", lambda self: JobList(jobs=listed))
+    r = CliRunner().invoke(app, ["jobs"])
+    assert r.exit_code == 0, r.output
+    assert r.output.splitlines() == [
+        "9  os  queued  map run",
+        "8  os  running  write run  topic 3",
+        "7  os  succeeded  write run  topic 3  8 questions, 2 rejected",
+        "6  os  succeeded  map run  1 map",
+        "5  os  succeeded  grade run  5 reviews",
+        "4  os  cancelled  grade run  1 review",
+        (
+            "3  os  failed  write run  topic 3  1 question, 0 rejected  — the agent left its sandbox"
+            " rules: it reached outside the run's subject or tools"
+        ),
+        (
+            "2  os  failed  map run  0 maps  — the agent left its sandbox rules: it used a tool"
+            " outside the run's list"
+        ),
+        "1  os  interrupted  map run  — Core exited unexpectedly",
+    ]
+    assert fake.calls == [], "a run needs no request of its own"
+
+
+def test_retrying_a_run_prints_the_refusal_and_exits_1(fake, monkeypatch):
+    refusal = "job 7 is an agent run — start it again from the page"
+
+    def refuse(self, job_id):
+        raise cli.GroundlyError(refusal)
+
+    monkeypatch.setattr(fake, "retry_job", refuse)
+    r = CliRunner().invoke(app, ["jobs", "retry", "7"])
+    assert r.exit_code == 1 and r.output.splitlines() == [refusal]
+
+
+def test_cancelling_a_working_run_says_cancelling(fake, monkeypatch):
+    monkeypatch.setattr(fake, "cancel_job", lambda self, i: _run(i, "cancelling", "map"))
+    r = CliRunner().invoke(app, ["jobs", "cancel", "7"])
+    assert r.exit_code == 0 and r.output.splitlines() == ["job 7 cancelling"]
+
+
+def test_status_shows_the_bridge_and_the_sandbox(fake, monkeypatch):
+    from groundly_contracts.api import CoreStatus, JobCounts, RagStatus, ServiceStatus, Status
+
+    def service(state, cause=None, memory_mb=None, children_mb=None):
+        return ServiceStatus(state=state, cause=cause, memory_mb=memory_mb, children_mb=children_mb)
+
+    def status(bridge, sandbox):
+        return Status(
+            version="2.0.0",
+            core=CoreStatus(memory_mb=124),
+            rag=RagStatus(state="stopped", cause=None, memory_mb=None, children_mb=None, models=[]),
+            jobs=JobCounts(running=0, queued=0),
+            bridge=bridge,
+            sandbox=sandbox,
+        )
+
+    none = "agent runs need macOS; there is no sandbox for this platform yet"
+    monkeypatch.setattr(cli, "read_start", lambda: StartInfo(1, 8765, "2.0.0"))
+    monkeypatch.setattr(fake, "status", lambda self: self.script.pop(0), raising=False)
+    fake.script += [
+        status(service("running", memory_mb=80), service("running", None, 40, 539)),
+        status(service("stopped", "idle for 5 minutes"), service("stopped", none)),
+        status(service("starting"), service("running", none, 40)),
+        status(service("not_answering", memory_mb=80), service("not_answering", none)),
+    ]
+    restart = "not answering — run `groundly stop`, then `groundly start`"
+    for bridge, sandbox in (
+        ("running   80 MB", "running   40 MB, agents 539 MB"),
+        ("stopped   idle for 5 minutes", f"stopped   {none}"),
+        ("starting", f"running   {none}, 40 MB"),
+        (restart, f"{restart} ({none})"),
+    ):
+        r = CliRunner().invoke(app, ["status"])
+        assert r.exit_code == 0, r.output
+        assert r.output.splitlines()[3:5] == [f"Bridge  {bridge}", f"Sandbox {sandbox}"]
+
+
+async def test_a_real_core_names_how_each_run_ended(tmp_path, monkeypatch, cached_models):
+    """What the commands print for what a served Core really answers."""
+    none = "there is no sandbox here"
+    monkeypatch.setattr(
+        system_application,
+        "platform_support",
+        lambda: SandboxSupport(supported=False, cause=none),
+    )
+    async with run_core(tmp_path, cached_models) as rc:
+        monkeypatch.setattr(cli, "Client", lambda base_url=None: Client(rc.url))
+        monkeypatch.setattr(cli, "read_start", lambda: StartInfo(1, 1, "2.0.0"))
+
+        async def run(*argv):
+            # The CLI blocks, and Core serves on this loop.
+            return await asyncio.to_thread(CliRunner().invoke, app, list(argv))
+
+        async def ended(*steps):
+            rc.script(*steps)
+            job_id = await rc.start("map")
+            await rc.finished(job_id)
+            return job_id
+
+        r = await run("status")
+        assert r.output.splitlines()[3:5] == ["Bridge  stopped", f"Sandbox stopped   {none}"]
+
+        await rc.course()
+        foreign = await ended({"tool_update": "Bash"}, {"sleep": 60})
+        outside = await ended({"call": "search", "arguments": {"subject": "x", "query": "q"}})
+        crashed = await ended({"exit": 3})
+        rc.script({"sleep": 60})
+        (rc.agent / "seen.json").unlink()  # an earlier run's
+        working = await rc.start("map")
+        async with asyncio.timeout(60):
+            while not rc.seen.get("prompts"):
+                await asyncio.sleep(0.05)
+
+        r = await run("remove", "demo", "-y")
+        assert r.exit_code == 1 and f"demo has job {working} running" in r.output, r.output
+        r = await run("jobs", "cancel", str(working))
+        assert r.output.splitlines() == [f"job {working} cancelling"]
+        await rc.finished(working)
+        done = await ended()
+        r = await run("jobs", "retry", str(done))
+        assert r.exit_code == 1
+        assert r.output.splitlines() == [
+            f"job {done} is an agent run — start it again from the page"
+        ]
+
+        r = await run("jobs")
+        lines = {int(line.split()[0]): line for line in r.output.splitlines()}
+        left = "demo  failed  map run  0 maps  — the agent left its sandbox rules: "
+        assert lines[foreign] == f"{foreign}  {left}it used a tool outside the run's list"
+        assert lines[outside] == f"{outside}  {left}it reached outside the run's subject or tools"
+        assert lines[crashed].startswith(f"{crashed}  demo  failed  map run  0 maps  — the agent")
+        assert lines[working] == f"{working}  demo  cancelled  map run  0 maps"
+        assert lines[done] == f"{done}  demo  succeeded  map run  0 maps"
