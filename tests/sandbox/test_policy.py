@@ -140,7 +140,9 @@ def test_a_linked_allowance_is_written_as_its_real_path(home, tmp_path):
     link = home / ".claude"
     link.symlink_to(real)
     (real / "state").mkdir()
-    text = policy.seatbelt_profile(launch(write=[str(link / "state")]), home, tmp_path)
+    # A program reached through no link: /bin/sh is one on some hosts, and joins the same rule.
+    request = launch(argv=[str(real / "tool")], write=[str(link / "state")])
+    text = policy.seatbelt_profile(request, home, tmp_path)
     assert f'(allow file-write* (subpath "{real}/state"))' in text
     assert f'(subpath "{link}' not in text
     # The link itself can be followed, and nothing more.
