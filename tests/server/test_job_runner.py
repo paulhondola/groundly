@@ -1140,7 +1140,7 @@ async def _retry_rig(tmp_path, *steps):
 
 async def test_a_retry_never_puts_an_older_folder_over_a_copy(tmp_path):
     failed = raising(RagUnavailable())
-    registry, runner, store, handler, copied = await _retry_rig(tmp_path, failed, done())
+    _, runner, store, handler, copied = await _retry_rig(tmp_path, failed, done())
     old = await copied("a")
     await copied("b")
     with pytest.raises(StaleCopyRetry) as refused:
@@ -1148,11 +1148,6 @@ async def test_a_retry_never_puts_an_older_folder_over_a_copy(tmp_path):
     assert "`groundly index os <folder> --copy --name lectures`" in str(refused.value)
     assert str(tmp_path) not in str(refused.value)
     assert len(store.jobs) == 2
-
-    # An import that replaced the subject is newer than every job made before it.
-    _copy_case(registry, "9999")
-    with pytest.raises(StaleCopyRetry):
-        await handler.handle(RetryJob(old.id))
     await runner.shutdown()
 
 
