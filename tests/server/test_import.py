@@ -82,7 +82,9 @@ class _Rig:
             )
             for n, text in enumerate(TEXTS)
         }
-        self.cited = [Citation(_handle(n), SOURCE, PATH, SHA, t) for n, t in enumerate(TEXTS)]
+        self.cited = [
+            Citation(_handle(n), SOURCE, PATH, SHA, t, n + 1) for n, t in enumerate(TEXTS)
+        ]
         self.chunks = len(TEXTS)
         self.builds: list = []
         self.cancelled_operations: list[str] = []
@@ -370,7 +372,7 @@ async def test_counts_that_differ_from_the_manifest_refuse_the_import(tmp_path, 
     assert not _placed(rig) and rig.staging() == []
 
 
-@pytest.mark.parametrize("fault", ["missing", "text", "file", "revision"])
+@pytest.mark.parametrize("fault", ["missing", "text", "file", "revision", "page"])
 async def test_a_current_citation_whose_passage_is_missing_or_differs_refuses_the_import(
     tmp_path, fault
 ):
@@ -383,6 +385,7 @@ async def test_a_current_citation_whose_passage_is_missing_or_differs_refuses_th
             "text": {"text": "other words"},
             "file": {"relative_path": "unit2/other.pdf"},
             "revision": {"sha256": "0" * 64},
+            "page": {"page": 3},
         }[fault]
         rig.passages[_handle(1)] = held.model_copy(update=change)
     with pytest.raises(InvalidBundle, match="cit"):

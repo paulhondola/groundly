@@ -590,7 +590,7 @@ class RunImportJobHandler:
     async def _check_citations(
         self, cmd: RunImportJob, home: Path, files: dict[tuple[str, str], str]
     ) -> None:
-        """Every current citation names a passage of the built index, with its text."""
+        """Every current citation names a passage of the built index, with its text and page."""
         async for batch in self._map.citations(home, cmd.subject, files):
             _check(cmd.cancel)
             reply = await self._passages.staged_passages(
@@ -601,10 +601,13 @@ class RunImportJobHandler:
                     handles=list(dict.fromkeys(c.handle for c in batch)),
                 )
             )
-            held = {p.handle: (p.source, p.relative_path, p.sha256, p.text) for p in reply.passages}
+            held = {
+                p.handle: (p.source, p.relative_path, p.sha256, p.text, p.page)
+                for p in reply.passages
+            }
             for c in batch:
-                if held.get(c.handle) != (c.source, c.relative_path, c.sha256, c.text):
+                if held.get(c.handle) != (c.source, c.relative_path, c.sha256, c.text, c.page):
                     raise InvalidBundle(
                         f"a citation of {c.source}/{c.relative_path} names a passage the "
-                        "bundle's index does not hold with that text"
+                        "bundle's index does not hold with that text on that page"
                     )

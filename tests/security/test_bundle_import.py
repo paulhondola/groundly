@@ -118,6 +118,29 @@ def _citation_differs(path):
     _rewrite(path, edit)
 
 
+def _page_differs(path):
+    def edit(data):
+        _lines(data, "questions/evidence.jsonl", lambda rows: rows[0].update(page=1))
+
+    _rewrite(path, edit)
+
+
+def _moved(path, page: int) -> None:
+    """The question's passage as taken from an older revision and confirmed in the listed one,
+    which holds it on page 3."""
+    old = "a" * 16
+
+    def edit(data):
+        def confirm(rows):
+            listed = {"sha256": rows[0]["sha256"], "handle": rows[0]["handle"], "page": page}
+            rows[0].update(handle=old, sha256="1" * 64, page=2, confirmation=listed)
+
+        _lines(data, "questions/evidence.jsonl", confirm)
+        _lines(data, "questions/questions.jsonl", lambda rows: rows[1].update(evidence=[old]))
+
+    _rewrite(path, edit)
+
+
 def _other_revision(path):
     pin = _manifest(path).pin
     assert pin is not None
@@ -133,6 +156,8 @@ FAULTS = {
     "question on a parent": (_question_on_a_parent, "topic 1 is not a topic without subtopics"),
     "structural check": (_two_correct, "a single question needs exactly one correct option"),
     "citation differs": (_citation_differs, "index does not hold with that text"),
+    "citation on another page": (_page_differs, "with that text on that page"),
+    "confirmed on another page": (lambda path: _moved(path, 2), "with that text on that page"),
     "embedding revision": (_other_revision, f"at revision {'0' * 40}"),
 }
 
@@ -192,6 +217,14 @@ async def test_a_hostile_import_leaves_the_existing_subject_untouched(core, tmp_
     assert sorted(p.name for p in (tmp_path / "home/subjects").iterdir()) == ["apd"]
     assert sorted(transfers.rglob("*")) == left
     assert not any(p.name == "x" for p in tmp_path.rglob("*"))
+
+
+async def test_a_passage_confirmed_on_the_page_it_moved_to_imports(core, tmp_path):
+    _app, client = core
+    path = sound_bundle(tmp_path)
+    _moved(path, 3)
+    job = await _imported(client, path)
+    assert job["state"] == "succeeded", job
 
 
 async def test_another_pin_a_groundly_1_bundle_and_an_unknown_part_are_refused_by_name(

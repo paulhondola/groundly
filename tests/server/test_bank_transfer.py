@@ -598,8 +598,8 @@ async def test_citations_are_the_current_rows_only(staged, tmp_path):
     citations = _transfer(staged).citations(tmp_path / "staged", "os", FILES)
     assert [batch async for batch in citations] == [
         [
-            Citation(_handle(1), "course", "a.pdf", SHA, "text 1"),
-            Citation(_handle(30), "course", "a.pdf", SHA, "text 3"),
+            Citation(_handle(1), "course", "a.pdf", SHA, "text 1", 1),
+            Citation(_handle(30), "course", "a.pdf", SHA, "text 3", 2),
         ]
     ]
 

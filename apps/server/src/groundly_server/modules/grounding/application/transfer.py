@@ -72,6 +72,7 @@ class Citation:
     relative_path: str
     sha256: str
     text: str
+    page: int | None
 
 
 def _write(folder: Path, name: str, rows: Iterable[Row], highest: int = 0) -> int:
@@ -442,12 +443,14 @@ def _citation(row: Row, files: Mapping[tuple[str, str], str]) -> Citation | None
     if listed is None:
         return None
     if listed == row["sha256"]:
-        handle = row["handle"]
+        stored = row
     elif confirmation is not None and listed == confirmation["sha256"]:
-        handle = confirmation["handle"]
+        stored = confirmation
     else:
         return None
-    return Citation(handle, row["source"], row["relative_path"], listed, row["text"])
+    return Citation(
+        stored["handle"], row["source"], row["relative_path"], listed, row["text"], stored["page"]
+    )
 
 
 class BankTransfer:
