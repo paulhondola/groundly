@@ -21,6 +21,7 @@ The website draws the agent as `terminal`. The connect and sandbox objects can a
 ```js
 const swarm = new Swarm(canvas, {object: 'orb'})
 swarm.show('connect-plug', 'terminal')
+swarm.scrub('book', 'connect-plug', .4, 'terminal') // hold a morph 40% of the way, for scrolling
 ```
 
 To add an object, add an entry to `OBJECTS` in `swarm.js` whose `build` returns the points, then a row here.

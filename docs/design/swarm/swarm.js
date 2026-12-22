@@ -1,5 +1,5 @@
 /* Groundly dot swarm: every object the dots can become, and the renderer that morphs between them.
-   Usage: const s = new Swarm(canvas, {object: 'orb'}); s.show('connect-bridge', 'terminal') */
+   Usage: const s = new Swarm(canvas, {object: 'orb'}); s.show('connect-plug', 'terminal') */
 (() => {
 const {sin, cos, abs, sqrt, floor, min, max, sign, PI} = Math, TAU = 2 * PI
 let seed = 1
@@ -55,41 +55,41 @@ const tube = (at, r) => () => { const u = rnd(), a = rnd() * TAU, [x, y] = at(u)
 
 const OBJECTS = {
   orb: {name: 'Orb', action: 'Start', says: 'groundly start', spin: 1, pitch: .15, build: fill([[1, ball([0, 0, 0], 1)]])},
-  book: {name: 'Book', action: 'Index', says: 'groundly index apd ~/Courses/parallel-algorithms', pitch: .82, build: fill([
+  book: {span: 1.38, name: 'Book', action: 'Index', says: 'groundly index apd ~/Courses/parallel-algorithms', pitch: .82, build: fill([
     [.62, i => { const s = i % 2 ? 1 : -1, l = floor(rnd() * 13); let u = .12 + rnd() * (l ? l % 5 === 4 ? .44 : .76 : .42); if (s < 0) u = .98 - u; return [...leaf(s, u, .1 + l * .066 + spread(l ? .012 : .024)), l ? .78 : 1] }],
     [.14, i => [...leaf(i % 2 ? 1 : -1, rnd(), rnd()), .16]],
     [.24, i => { const s = i % 2 ? 1 : -1, l = floor(rnd() * 5), e = rnd(); return [...(e < .45 ? leaf(s, rnd(), 1, l) : e < .62 ? leaf(s, rnd(), 0, l) : leaf(s, 1, rnd(), l)), .8 - .1 * l] }]])},
-  rows: {name: 'Ranked rows', action: 'Search', says: '“Who gets the next chunk of work?”', pitch: .1, build: fill([[1, () => { const w = [2.1, 1.62, 1.28, .92, .6], k = pick([0, 0, 0, 0, 1, 1, 1, 2, 2, 3, 3, 4]), a = rnd() * TAU, r = .105, N = [0, cos(a), sin(a)]; return [-1.05 + rnd() * w[k], .78 - k * .39 + r * N[1], r * N[2], lit(N) * (k ? .62 : 1.15)] }]])},
-  'connect-bridge': {name: 'Bridge', action: 'Connect an agent', says: 'claude mcp add --scope user groundly -- groundly mcp', pitch: .12, agent: 1, build: (n, who) => { const L = [-1.12, 0, 0], A = [1.2, 0, 0], r = who === 'orb' ? .44 : .5, a = [-.5, .1, 0], b = [.7, .1, 0]; return fill([[.38, ball(L, .66)], ...agent(who, A, r, .34), [.15, sheets(arc(a, b, .24), 9, .11)], [.09, beads(arc([.7, -.1, 0], [-.5, -.1, 0], -.24), 8, .11)], [.02, ring([-.45, 0, 0], .2, 'x', .9)], [.02, ring([.68, 0, 0], .2, 'x', .9)]])(n) }},
-  'connect-plug': {name: 'Plug', action: 'Connect an agent', says: 'claude mcp add --scope user groundly -- groundly mcp', pitch: .16, agent: 1, build: (n, who) => {
+  rows: {span: 1.1, name: 'Ranked rows', action: 'Search', says: '“Who gets the next chunk of work?”', pitch: .1, build: fill([[1, () => { const w = [2.1, 1.62, 1.28, .92, .6], k = pick([0, 0, 0, 0, 1, 1, 1, 2, 2, 3, 3, 4]), a = rnd() * TAU, r = .105, N = [0, cos(a), sin(a)]; return [-1.05 + rnd() * w[k], .78 - k * .39 + r * N[1], r * N[2], lit(N) * (k ? .62 : 1.15)] }]])},
+  'connect-bridge': {span: 1.85, name: 'Bridge', action: 'Connect an agent', says: 'claude mcp add --scope user groundly -- groundly mcp', pitch: .12, agent: 1, build: (n, who) => { const L = [-1.12, 0, 0], A = [1.2, 0, 0], r = who === 'orb' ? .44 : .5, a = [-.5, .1, 0], b = [.7, .1, 0]; return fill([[.38, ball(L, .66)], ...agent(who, A, r, .34), [.15, sheets(arc(a, b, .24), 9, .11)], [.09, beads(arc([.7, -.1, 0], [-.5, -.1, 0], -.24), 8, .11)], [.02, ring([-.45, 0, 0], .2, 'x', .9)], [.02, ring([.68, 0, 0], .2, 'x', .9)]])(n) }},
+  'connect-plug': {span: 1.85, name: 'Plug', action: 'Connect an agent', says: 'claude mcp add --scope user groundly -- groundly mcp', pitch: .16, agent: 1, build: (n, who) => {
     // One cycle: the plug draws back, slides home, then passages run out along the cable and questions run back.
     const slide = u => -.24 * (u < .1 ? 1 - soft(u / .1) : u < .26 ? 0 : soft((u - .26) / .1)), moving = f => (i, m) => { const p = f(i, m); return {path: u => [slide(u), 0, 0], u: 0, speed: .07, off: p.slice(0, 3), b: p[3], size: 1} }
     const cable = (v, u) => { const x = .12 + slide(u); return [x + ((who === 'orb' ? .84 : .71) - x) * v, -.34 * sin(PI * v), 0] }, wire = () => { const v = rnd(), a = rnd() * TAU; return {path: u => cable(v, u), u: 0, speed: .07, off: [0, .024 * cos(a), .024 * sin(a)], b: .5 + .35 * cos(a), size: 1} }
     const signal = (dots, start, back) => i => { const k = i % 4, d = dots(floor(i / 4)); return {path: u => { const v = max(0, min(1, (u - start - k * .035) / .2)); return cable(back ? 1 - v : v, u) }, u: 0, speed: .07, off: d, b: 1, size: 1.15} }
     return fill([[.37, ball([-1.16, 0, 0], .66)], ...agent(who, [1.24, 0, 0], who === 'orb' ? .42 : .48, .34), [.03, ring([-.52, 0, 0], .24, 'x', 1)], [.05, moving(i => { const s = i % 2 ? .085 : -.085; return [-.42 + rnd() * .22, s + spread(.034), spread(.034), 1] })], [.14, moving(barrel([-.2, 0, 0]))], [.05, wire], [.03, signal(sheet, .4)], [.03, signal(bead, .7, 1)]])(n) }},
-  map: {name: 'Topic map', action: 'Map', says: '“Map the topics in apd”', spin: 1, pitch: .12, build: fill([[1, i => { const h = hubs[i % 9], k = rnd(), d = dir(floor(rnd() * 5), 5), l = h.map((v, j) => v + d[j] * .34); if (k < .34) return ball(h, .12)(floor(rnd() * 110), 110); if (k < .66) return ball(l, .048)(floor(rnd() * 30), 30); const own = k < .86; return [...mix(h, own ? l : hubs[(i + pick([1, 2])) % 9], rnd()), own ? .5 : .28] }]])},
+  map: {span: 1.4, name: 'Topic map', action: 'Map', says: '“Map the topics in apd”', spin: 1, pitch: .12, build: fill([[1, i => { const h = hubs[i % 9], k = rnd(), d = dir(floor(rnd() * 5), 5), l = h.map((v, j) => v + d[j] * .34); if (k < .34) return ball(h, .12)(floor(rnd() * 110), 110); if (k < .66) return ball(l, .048)(floor(rnd() * 30), 30); const own = k < .86; return [...mix(h, own ? l : hubs[(i + pick([1, 2])) % 9], rnd()), own ? .5 : .28] }]])},
   question: {name: 'Question mark', action: 'Test', says: '“Write questions on the schedule clause”', pitch: .05, build: fill([[.84, tube(hook, .125)], [.16, ball([0, -.82, 0], .16)]])},
   check: {name: 'Check mark', action: 'Master a topic', says: '9 of the last 10 answers correct', pitch: .06, build: fill([[.52, (i, n) => { const a = rnd() * TAU, b = rnd() * TAU, N = [cos(b) * cos(a), cos(b) * sin(a), sin(b)], r = .055; return [.92 * cos(a) + r * N[0], .92 * sin(a) + r * N[1], r * N[2], lit(N) * .75] }], [.48, tube(u => u < .36 ? [-.44 + .3 / .36 * u, -.02 - .32 / .36 * u] : [-.14 + .6 * (u - .36) / .64, -.34 + .72 * (u - .36) / .64], .095)]])},
-  'sandbox-box': {name: 'Box', action: 'Sandbox an agent', says: 'The agent runs sealed off, with one door to Groundly', pitch: .24, turn: -.42, agent: 1, build: (n, who) => { const C = [.72, 0, 0], h = .74, X = C[0] - h, V = (x, y, z) => [C[0] + x * h, y * h, z * h], S = [-1, 1], edges = []; S.forEach(a => S.forEach(b => edges.push([V(-1, a, b), V(1, a, b)], [V(a, -1, b), V(a, 1, b)], [V(a, b, -1), V(a, b, 1)])))
+  'sandbox-box': {span: 2.05, name: 'Box', action: 'Sandbox an agent', says: 'The agent runs sealed off, with one door to Groundly', pitch: .24, turn: -.42, agent: 1, build: (n, who) => { const C = [.72, 0, 0], h = .74, X = C[0] - h, V = (x, y, z) => [C[0] + x * h, y * h, z * h], S = [-1, 1], edges = []; S.forEach(a => S.forEach(b => edges.push([V(-1, a, b), V(1, a, b)], [V(a, -1, b), V(a, 1, b)], [V(a, b, -1), V(a, b, 1)])))
     const wall = i => { const g = 9, u = -1 + 2 * floor(rnd() * g) / (g - 1), v = -1 + 2 * floor(rnd() * g) / (g - 1), f = i % 3; return [...(f === 0 ? V(1, u, v) : f === 1 ? V(u, -1, v) : V(u, v, -1)), .2] }
     const door = loop([[X, -.24, -.2], [X, -.24, .2], [X, .24, .2], [X, .24, -.2]], 1, .02, 1.2), stray = i => { const d = dir(i % 14, 14), to = V(...d.map(v => max(-1, min(1, v * 1.5)))); return {path: u => mix(C, to, .45 + .52 * abs(1 - 2 * u)), u: (i % 14) / 14, speed: .16, off: [spread(.03), spread(.03), spread(.03)], b: .5, size: .9} }
     return fill([[.2, ball([-1.5, 0, 0], .46)], ...agent(who, C, .36, .27), [.24, (i, m) => line(...edges[i % 12], .92, .012)(i, m)], [.08, wall], [.05, door], [.09, sheets(arc([-1.06, .07, 0], [.34, .07, 0], .03), 9, .1)], [.05, beads(arc([.34, -.1, 0], [-1.06, -.1, 0], -.03), 8, .1)], [.02, stray]])(n) }},
-  'sandbox-dome': {name: 'Dome', action: 'Sandbox an agent', says: 'The agent runs sealed off, with one door to Groundly', pitch: .22, turn: -.42, agent: 1, build: (n, who) => { const C = [.72, -.14, 0], R = .86, y0 = -.62, X = C[0] - R, H = 1.32
+  'sandbox-dome': {span: 2.05, name: 'Dome', action: 'Sandbox an agent', says: 'The agent runs sealed off, with one door to Groundly', pitch: .22, turn: -.42, agent: 1, build: (n, who) => { const C = [.72, -.14, 0], R = .86, y0 = -.62, X = C[0] - R, H = 1.32
     const shell = i => { const a = rnd() * TAU, v = i % 5 < 2 ? pick([.2, .4, .6, .8]) : rnd(), w = cos(v * PI / 2), d = [w * cos(a), sin(v * PI / 2), w * sin(a)], rib = i % 5 < 2; return [C[0] + R * d[0], y0 + H * d[1], R * d[2], (rib ? .42 : .14) + .75 * max(0, lit(d, 0) - .55)] }
     const door = i => { const u = rnd() * 2.6; const [z, y] = u < .8 ? [-.2, y0 + .4 * u / .8] : u > 1.8 ? [.2, y0 + .4 * (u - 1.8) / .8] : [-.2 * cos((u - .8) * PI), y0 + .4 + .2 * sin((u - .8) * PI)]; return [X + .03 + spread(.02), y + spread(.02), z, 1, 1.2] }
     const cable = arc([-.7, -.2, 0], [.36, -.2, 0], -.2), wire = tube(u => cable(u), .022) // the same plug, its cable running in through the door
     return fill([[.2, ball([-1.5, -.2, 0], .46)], ...agent(who, C, .34, .27), [.24, shell], [.09, ring([C[0], y0, 0], R, 'y', .9)], [.05, ring([C[0], y0 - .06, 0], R + .05, 'y', .5)], [.05, door], [.06, barrel([-1.03, -.2, 0])], [.04, wire], [.03, sheets(cable, 3, .1)], [.02, beads(u => cable(1 - u), 3, .1)]])(n) }},
   // The server box holds Core and its seven modules. The model box holds the reader, the embedder and the reranker.
-  boxes: {name: 'Joined boxes', action: 'Architecture', says: 'One server, one model process, one private link', pitch: .24, turn: .3, build: n => {
+  boxes: {span: 1.95, name: 'Joined boxes', action: 'Architecture', says: 'One server, one model process, one private link', pitch: .24, turn: .3, build: n => {
     const A = [-1.08, 0, 0], B = [1.08, 0, 0], h = .62, S = [-1, 1], frame = C => { const V = (x, y, z) => [C[0] + x * h, y * h, z * h], e = []; S.forEach(a => S.forEach(b => e.push([V(-1, a, b), V(1, a, b)], [V(a, -1, b), V(a, 1, b)], [V(a, b, -1), V(a, b, 1)]))); return (i, m) => line(...e[i % 12], .92, .012)(i, m) }
-    const seven = i => { const a = (i % 7) / 7 * TAU + .3; return ball([A[0] + .42 * cos(a), .42 * sin(a), 0], .072)(floor(i / 7), 34) }, link = arc([A[0] + h, 0, 0], [B[0] - h, 0, 0], 0)
+    const seven = (i, m) => { const a = (i % 7) / 7 * TAU + .3; return ball([A[0] + .42 * cos(a), .42 * sin(a), 0], .075)(floor(i / 7), Math.ceil(m / 7)) }, link = arc([A[0] + h, 0, 0], [B[0] - h, 0, 0], 0)
     return fill([[.2, frame(A)], [.2, frame(B)], [.13, ball(A, .23)], [.13, seven], [.09, ball([B[0], .24, .1], .2)], [.09, ball([B[0] - .26, -.2, 0], .2)], [.09, ball([B[0] + .26, -.2, 0], .2)], [.03, tube(link, .02)], [.015, ring([A[0] + h, 0, 0], .12, 'x', 1)], [.015, ring([B[0] - h, 0, 0], .12, 'x', 1)], [.03, sheets(link, 3, .14)], [.02, beads(u => link(1 - u), 3, .14)]])(n) }}
 }
 
 const DOT = '#e7eaee'
 class Swarm {
-  constructor(canvas, {object = 'orb', agent = 'orb', count = 2600, still = matchMedia('(prefers-reduced-motion: reduce)').matches} = {}) {
-    Object.assign(this, {canvas, ctx: canvas.getContext('2d'), count, still, t: 2, p: 1, last: 0, busy: false, seen: true, paused: still, cache: {}})
+  constructor(canvas, {object = 'orb', agent = 'orb', count = 2600, frame = () => ({x: .5, y: .5, w: .44, h: .37}), still = matchMedia('(prefers-reduced-motion: reduce)').matches} = {}) {
+    Object.assign(this, {canvas, ctx: canvas.getContext('2d'), count, frame, still, t: 2, p: 1, last: 0, busy: false, seen: true, paused: still, cache: {}})
     this.delay = Array.from({length: count}, (_, i) => (i * .6180339) % 1)
     this.order = Array.from({length: count}, (_, i) => i).sort((a, b) => (a * .7548776) % 1 - (b * .7548776) % 1)
     this.dot = document.createElement('canvas'); this.dot.width = this.dot.height = 16
@@ -99,7 +99,9 @@ class Swarm {
     this.sight = new IntersectionObserver(e => { this.seen = e[e.length - 1].isIntersecting; if (this.seen) this.wake() }); this.sight.observe(canvas)
   }
   get(id, who) { const o = OBJECTS[id], key = o.agent ? id + who : id; if (!this.cache[key]) { seed = 7; const pts = o.build(this.count, who); this.cache[key] = {o, pts: this.order.map(i => pts[i])} } return this.cache[key] }
-  show(id, who = 'orb') { this.from = this.p < .5 ? this.from : this.to; this.to = this.get(id, who); this.p = this.still ? 1 : 0; this.wake() }
+  show(id, who = 'orb') { this.held = false; this.from = this.p < .5 ? this.from : this.to; this.to = this.get(id, who); this.p = this.still ? 1 : 0; this.wake() }
+  /* Morph under someone else's control, such as scrolling. */
+  scrub(a, b, p, who = 'orb') { this.from = this.get(a, who); this.to = this.get(b, who); this.p = p; this.held = true; this.wake() }
   pause(on) { this.paused = on; this.wake() }
   place({o, pts}, i) {
     let q = pts[i]
@@ -111,17 +113,17 @@ class Swarm {
     const {canvas, ctx, from, to, p} = this, W = canvas.clientWidth, H = canvas.clientHeight, dpr = min(2, devicePixelRatio || 1); if (!W) return
     if (canvas.width !== floor(W * dpr) || canvas.height !== floor(H * dpr)) { canvas.width = floor(W * dpr); canvas.height = floor(H * dpr) }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H)
-    const k = min(H * .37, W * .225), base = max(1.25, min(2.5, k / 62)) * sqrt(2600 / this.count) ** .5
+    const f = this.frame(), size = ({o}) => min(H * f.h, W * f.w / (o.span || 1)), k = size(from) + (size(to) - size(from)) * p, base = max(1.25, min(2.5, k / 62)) * sqrt(2600 / this.count) ** .5
     for (let i = 0; i < this.count; i++) {
       let g = max(0, min(1, p * 1.4 - this.delay[i] * .4)); g = g * g * (3 - 2 * g)
       let q = g < 1 ? this.place(from, i) : this.place(to, i)
       if (g > 0 && g < 1) { const b = this.place(to, i), w = sin(PI * g) * .24, h = this.delay[i] * TAU + g * 3; q = mix(q, b, g); q[0] += w * cos(h); q[1] += w * sin(h) }
       const s = 1 / (1 - .2 * q[2]), d = base * s * s * q[4]
-      ctx.globalAlpha = max(.02, min(1, q[3])); ctx.drawImage(this.dot, W / 2 + q[0] * k * s - d / 2, H / 2 - q[1] * k * s - d / 2, d, d)
+      ctx.globalAlpha = max(.02, min(1, q[3])); ctx.drawImage(this.dot, W * f.x + q[0] * k * s - d / 2, H * f.y - q[1] * k * s - d / 2, d, d)
     }
     ctx.globalAlpha = 1
   }
-  wake() { if (!this.busy && this.seen) { this.busy = true; requestAnimationFrame(n => { this.busy = false; const dt = min(.05, (n - this.last) / 1000); this.last = n; if (!this.paused) this.t += dt; if (this.p < 1) this.p = min(1, this.p + dt / 1.3); this.draw(); if (!this.paused || this.p < 1) this.wake() }) } }
+  wake() { if (!this.busy && this.seen) { this.busy = true; requestAnimationFrame(n => { this.busy = false; const dt = min(.05, (n - this.last) / 1000); this.last = n; if (!this.paused) this.t += dt; const morph = !this.held && this.p < 1; if (morph) this.p = min(1, this.p + dt / 1.3); this.draw(); if (!this.paused || morph) this.wake() }) } }
 }
 Object.assign(window, {Swarm, SWARM_OBJECTS: OBJECTS, SWARM_AGENTS: {orb: 'Orb', terminal: 'Terminal', helper: 'Helper'}})
 })()
