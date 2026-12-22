@@ -473,7 +473,7 @@ class JobEvents(Protocol):
 - `shutdown` records every unfinished run `interrupted`, as it does for index jobs. For a working run it reads `so_far` before it cancels the task, and stores those gate writes and that isolation with the state. When `so_far` gives nothing, the run is recorded with zero gate writes and `held`: only a crash leaves them `NULL`.
 - A run has its own root span `job` with `job_id`, `subject`, `kind="run"`, `flow`, `agent`, linked to the request that queued it, with `outcome`, the four gate-write counts (`maps`, `questions`, `rejected`, `reviews`) and `isolation` set at the end.
 
-- [ ] **Step 1: Write the failing tests** in `tests/server/test_run_lane.py`, with an in-memory store and a fake `RunExecutor` whose runs the test finishes by hand:
+- [x] **Step 1: Write the failing tests** in `tests/server/test_run_lane.py`, with an in-memory store and a fake `RunExecutor` whose runs the test finishes by hand:
   - `test_a_sixth_run_waits_while_five_work`; `test_an_eleventh_waiting_run_is_refused`.
   - `test_the_same_chore_twice_is_refused_with_the_first_jobs_id`, for a waiting and for a working run; a different topic or flow is accepted.
   - `test_two_clicks_at_once_queue_one_run` (Review Focus 1): two `enqueue_run` calls gathered together give one job and one `DuplicateRun`.
@@ -488,10 +488,10 @@ class JobEvents(Protocol):
   - `test_a_run_records_its_gate_writes_and_isolation`; `test_a_failing_executor_fails_only_its_run`.
   - `test_every_change_is_announced`, for both lanes, a recorded file included.
   - In `test_jobs_store.py`: `test_a_schema_3_database_is_upgraded_in_place_and_keeps_its_jobs`; `test_a_run_round_trips_with_its_fields`.
-- [ ] **Step 2: Run** `uv run --locked pytest tests/server/test_run_lane.py tests/server/test_jobs_store.py -q`. Expected: fail on the missing names.
-- [ ] **Step 3: Implement.** Keep `JobRunner` the only writer of `jobs.db`. Update `InMemoryJobStore` in `tests/server/fakes.py`.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/server tests/integration tests/architecture -q`. Expected: pass. The existing index-lane tests change only where `tests/server/test_jobs_store.py` asserts schema version 3, which becomes 4.
-- [ ] **Step 5: Commit** `feat(jobs): add the run lane and schema 4`.
+- [x] **Step 2: Run** `uv run --locked pytest tests/server/test_run_lane.py tests/server/test_jobs_store.py -q`. Expected: fail on the missing names.
+- [x] **Step 3: Implement.** Keep `JobRunner` the only writer of `jobs.db`. Update `InMemoryJobStore` in `tests/server/fakes.py`.
+- [x] **Step 4: Run** `uv run --locked pytest tests/server tests/integration tests/architecture -q`. Expected: pass. The existing index-lane tests change only where `tests/server/test_jobs_store.py` asserts schema version 3, which becomes 4.
+- [x] **Step 5: Commit** `feat(jobs): add the run lane and schema 4`.
 
 ### Task 6: The `runs` module
 

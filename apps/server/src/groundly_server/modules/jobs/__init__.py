@@ -11,12 +11,16 @@ from groundly_server.modules.jobs.domain import (
     FINISHED,
     SERVER_STOPPED,
     CoreStopping,
+    DuplicateRun,
     InvalidTransition,
     Job,
     JobNotFound,
     JobState,
     NotRetryable,
     RetryRefused,
+    RunNotRetryable,
+    RunOutcome,
+    RunQueueFull,
     merge_sources,
 )
 
@@ -26,6 +30,7 @@ __all__ = [
     "SERVER_STOPPED",
     "CancelJob",
     "CoreStopping",
+    "DuplicateRun",
     "EnqueueIndex",
     "Enqueued",
     "GetJob",
@@ -37,5 +42,8 @@ __all__ = [
     "NotRetryable",
     "RetryJob",
     "RetryRefused",
+    "RunNotRetryable",
+    "RunOutcome",
+    "RunQueueFull",
     "merge_sources",
 ]

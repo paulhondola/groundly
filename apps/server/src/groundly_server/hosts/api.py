@@ -186,8 +186,19 @@ async def attempt(subject: str, attempt_id: int, mediator: FromDishka[Mediator])
     return await mediator.send(GetAttempt(subject, attempt_id))
 
 
+_RUN_FIELDS = ("flow", "topic_id", "agent", "gate_writes", "isolation")
+
+
+def _job_data(job: Job, **detail: object) -> dict[str, object]:
+    """A job's fields as its DTO takes them: a run's own are nested under `run`."""
+    data: dict[str, object] = {**asdict(job)}
+    run = {name: data.pop(name) for name in _RUN_FIELDS}
+    data["run"] = {**run, **detail} if job.kind == "run" else None
+    return data
+
+
 def _job_info(job: Job, linked: str | None = None) -> JobInfo:
-    data = asdict(job)
+    data = _job_data(job)
     data.pop("cache_warnings", None)
     return JobInfo.model_validate({**data, "linked": linked})
 
@@ -218,7 +229,7 @@ async def job(job_id: int, mediator: FromDishka[Mediator]) -> JobDetail:
     )
     return JobDetail.model_validate(
         {
-            **asdict(found),
+            **_job_data(found, steps=[], summary=None),
             "items": items,
             "cache": cache,
             "cache_warnings": found.cache_warnings or [],

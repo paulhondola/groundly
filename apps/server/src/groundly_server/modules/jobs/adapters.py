@@ -24,7 +24,8 @@ from groundly_server.modules.subjects import StoreTooNew
 
 # 2: jobs.unavailable_sources, added in place.
 # 3: jobs.cache_warnings, job_items.cache_stats, job_items.cache_warnings, added in place.
-SCHEMA_VERSION = 3
+# 4: a run's jobs.flow, topic_id, agent, gate_writes and isolation, added in place.
+SCHEMA_VERSION = 4
 
 metadata = MetaData()
 jobs_table = Table(
@@ -43,6 +44,11 @@ jobs_table = Table(
     Column("reason", Text),
     Column("unavailable_sources", JSON(none_as_null=True)),
     Column("cache_warnings", JSON(none_as_null=True)),
+    Column("flow", Text),
+    Column("topic_id", Integer),
+    Column("agent", Text),
+    Column("gate_writes", JSON(none_as_null=True)),
+    Column("isolation", Text),
 )
 items_table = Table(
     "job_items",
@@ -98,6 +104,17 @@ class SqlJobStore:
                             conn.execute(
                                 text("ALTER TABLE job_items ADD COLUMN cache_warnings JSON")
                             )
+                if version < 4:
+                    present = _columns(conn, "jobs")
+                    for column, kind in (
+                        ("flow", "TEXT"),
+                        ("topic_id", "INTEGER"),
+                        ("agent", "TEXT"),
+                        ("gate_writes", "JSON"),
+                        ("isolation", "TEXT"),
+                    ):
+                        if column not in present:
+                            conn.execute(text(f"ALTER TABLE jobs ADD COLUMN {column} {kind}"))
             if version < SCHEMA_VERSION:
                 conn.execute(text(f"PRAGMA user_version = {SCHEMA_VERSION}"))
         self._engine_ = engine

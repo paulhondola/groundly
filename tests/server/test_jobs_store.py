@@ -3,7 +3,7 @@ import sqlite3
 import pytest
 from groundly_contracts.api import FileOutcome
 from groundly_server.modules.jobs.adapters import SqlJobStore
-from groundly_server.modules.jobs.domain import Job
+from groundly_server.modules.jobs.domain import Job, RunOutcome
 from groundly_server.modules.subjects import StoreTooNew
 
 
@@ -71,7 +71,7 @@ async def test_a_schema_1_jobs_db_is_upgraded_in_place(tmp_path):
     old = await store.get(1)
     assert (old.state, old.unavailable_sources) == ("failed", None)
     with sqlite3.connect(tmp_path / "jobs.db") as c:
-        assert c.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert c.execute("PRAGMA user_version").fetchone()[0] == 4
 
 
 async def test_an_upgrade_interrupted_after_its_column_was_added_completes(tmp_path):
@@ -85,7 +85,7 @@ async def test_an_upgrade_interrupted_after_its_column_was_added_completes(tmp_p
         c.execute("PRAGMA user_version = 1")  # the crash came before the version was written
     await SqlJobStore(tmp_path / "jobs.db").get(1)
     with sqlite3.connect(tmp_path / "jobs.db") as c:
-        assert c.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert c.execute("PRAGMA user_version").fetchone()[0] == 4
 
 
 async def test_schema_2_jobs_db_is_upgraded_to_v3_with_nullable_cache_fields(tmp_path):
@@ -118,7 +118,7 @@ async def test_schema_2_jobs_db_is_upgraded_to_v3_with_nullable_cache_fields(tmp
     assert (old_items[0].cache.hits, old_items[0].cache.misses) == (0, 0)
     assert old_items[0].cache_warnings == []
     with sqlite3.connect(tmp_path / "jobs.db") as c:
-        assert c.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert c.execute("PRAGMA user_version").fetchone()[0] == 4
 
 
 async def test_cache_outcomes_and_warnings_persist_atomically_and_reject_malformed(tmp_path):
@@ -160,3 +160,41 @@ async def test_cache_outcomes_and_warnings_persist_atomically_and_reject_malform
         )
     with pytest.raises(ValidationError):
         await store.items(job.id)
+
+
+async def test_a_schema_3_database_is_upgraded_in_place_and_keeps_its_jobs(tmp_path):
+    with sqlite3.connect(tmp_path / "jobs.db") as c:
+        c.execute(
+            "CREATE TABLE jobs (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, subject TEXT NOT NULL,"
+            " sources JSON, state TEXT NOT NULL, created_at TEXT NOT NULL, started_at TEXT,"
+            " finished_at TEXT, retry_of INTEGER, error TEXT, reason TEXT,"
+            " unavailable_sources JSON, cache_warnings JSON)"
+        )
+        c.execute(
+            "INSERT INTO jobs (kind, subject, state, created_at, error)"
+            " VALUES ('index', 'os', 'failed', 't', 'boom')"
+        )
+        c.execute("PRAGMA user_version = 3")
+    store = SqlJobStore(tmp_path / "jobs.db")
+    old = await store.get(1)
+    assert (old.state, old.error) == ("failed", "boom")
+    assert (old.flow, old.topic_id, old.agent, old.gate_writes, old.isolation) == (None,) * 5
+    with sqlite3.connect(tmp_path / "jobs.db") as c:
+        assert c.execute("PRAGMA user_version").fetchone()[0] == 4
+
+
+async def test_a_run_round_trips_with_its_fields(tmp_path):
+    store = SqlJobStore(tmp_path / "jobs.db")
+    writes = {"maps": 0, "questions": 3, "rejected": 1, "reviews": 0}
+    run = await store.add(
+        Job("run", "os", None, created_at="t1", flow="write", topic_id=5, agent="claude")
+    )
+    got = await store.get(run.id)
+    assert (got.kind, got.flow, got.topic_id, got.agent) == ("run", "write", 5, "claude")
+    assert (got.gate_writes, got.isolation) == (None, None)
+    run.start("t2")
+    run.finish_run("t3", RunOutcome("failed", "why", writes, "outside_scope"))
+    await store.save(run)
+    got = await store.get(run.id)
+    assert (got.state, got.error, got.finished_at) == ("failed", "why", "t3")
+    assert (got.gate_writes, got.isolation) == (writes, "outside_scope")

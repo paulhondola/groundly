@@ -8,6 +8,7 @@ from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
+from groundly_server.modules.jobs import Job
 from groundly_server.settings import Settings
 
 from tests.conftest import running, wait_job
@@ -433,3 +434,43 @@ async def test_prune_warning_survives_empty_job_restart(tmp_path, cached_models)
         recovered = JobDetail.model_validate(await wait_job(client, r3.json()["id"]))
         assert recovered.cache_warnings == []
         assert list((home / "subjects/demo/extraction-cache").rglob("*.jsonl.zst")) == []
+
+
+async def test_a_run_job_is_served_with_its_run_object_and_an_index_job_without(tmp_path):
+    from groundly_server.modules.jobs.ports import JobStore
+
+    app = build_app(Settings(home=tmp_path / "home", port=8765), FixedWorker(httpx.AsyncClient()))
+    async with (
+        running(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://127.0.0.1:8765"
+        ) as client,
+    ):
+        store = await app.state.dishka_container.get(JobStore)
+        index = await store.add(Job("index", "os", None, state="succeeded", created_at="t"))
+        run = await store.add(
+            Job(
+                "run",
+                "os",
+                None,
+                state="succeeded",
+                created_at="t",
+                flow="write",
+                topic_id=3,
+                agent="claude",
+                gate_writes={"maps": 0, "questions": 2, "rejected": 1, "reviews": 0},
+                isolation="held",
+            )
+        )
+        served = {
+            "flow": "write",
+            "topic_id": 3,
+            "agent": "claude",
+            "gate_writes": {"maps": 0, "questions": 2, "rejected": 1, "reviews": 0},
+            "isolation": "held",
+        }
+        listed = {j["id"]: j for j in (await client.get("/api/jobs")).json()["jobs"]}
+        assert listed[run.id]["run"] == served and listed[index.id]["run"] is None
+        detail = (await client.get(f"/api/jobs/{run.id}")).json()
+        assert detail["run"] == {**served, "steps": [], "summary": None}
+        assert (await client.get(f"/api/jobs/{index.id}")).json()["run"] is None
