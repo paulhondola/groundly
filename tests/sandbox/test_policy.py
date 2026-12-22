@@ -44,14 +44,30 @@ def test_an_allowance_that_opens_the_home_is_refused(home, tmp_path, kind, allow
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="F_GETPATH is macOS only")
+@pytest.mark.parametrize("kind", ["read", "write"])
 @pytest.mark.parametrize("folder", ["", ".groundly"])
-def test_an_allowance_spelled_in_another_case_is_refused(home, folder):
+def test_an_allowance_spelled_in_another_case_is_refused(home, folder, kind):
     # Seatbelt opens a folder under any spelling, so the check must compare the one on disk.
     other = home.parent / "ME" / folder.upper()
     if not other.exists():
         pytest.skip("this volume is case-sensitive")
     with pytest.raises(policy.Refused):
-        policy.check(launch(read=[str(other)]), home, [home / ".groundly"])
+        policy.check(launch(**{kind: [str(other)]}), home, [home / ".groundly"])
+
+
+@pytest.mark.parametrize("target", ["{home}", "{home}/.groundly", "{home}/.groundly/models"])
+def test_a_link_at_a_written_name_does_not_refuse_the_launch(home, tmp_path, target):
+    """A run can leave one; the profile does not follow it, so it opens nothing."""
+    link = tmp_path / "state"
+    link.symlink_to(target.format(home=home))
+    policy.check(launch(write=[str(link)]), home, [home / ".groundly"])
+
+
+def test_a_written_link_inside_a_closed_folder_is_refused(home, tmp_path):
+    link = home / ".groundly" / "state"
+    link.symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(policy.Refused, match=re.escape(str(link))):
+        policy.check(launch(write=[str(link)]), home, [home / ".groundly"])
 
 
 def test_an_argv_that_is_not_absolute_is_refused(home):

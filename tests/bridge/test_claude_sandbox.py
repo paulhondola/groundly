@@ -51,7 +51,7 @@ async def confined(home: Path, config: Path, commands: dict[str, str]) -> dict[s
     found = claude_profile().resolve(str(prefix / "bin") if prefix.exists() else install(prefix))
     env = found.env | {"HOME": str(home), "PATH": "/bin:/usr/bin", "CONFIG": str(config)}
     script = "; ".join(status(f"{{ {command}; }}") for command in commands.values())
-    async with sandbox(home=home) as client:
+    async with sandbox(home=home, closed=[home / ".groundly"]) as client:
         run = await launch(
             client,
             ["/bin/sh", "-c", script],
@@ -120,6 +120,28 @@ async def test_a_link_left_by_a_run_opens_nothing_to_the_next(home, keychains):
     assert await confined(home, config, through) == dict.fromkeys(through, "1")
     assert (config / "settings.json").read_text() == "{}"
     assert not (config / "CLAUDE.md").exists()
+
+
+@pytest.mark.parametrize("target", ['"$HOME"', '"$HOME/.groundly"'])
+async def test_a_link_to_a_closed_folder_neither_stops_the_next_launch_nor_opens_it(
+    home, keychains, target
+):
+    config = home / ".claude"
+    settle(config)
+    (home / ".groundly").mkdir()
+    for kept in (home / "notes", home / ".groundly" / "notes"):
+        kept.write_text("mine")
+    link = {"left": f"ln -s {target} {C}/.credentials.json"}
+    assert await confined(home, config, link) == {"left": "0"}
+
+    through = {
+        "read": f"cat {C}/.credentials.json/notes",
+        "write": f"echo x > {C}/.credentials.json/notes",
+        "create": f"echo x > {C}/.credentials.json/new",
+        "remove": f"rm {C}/.credentials.json/notes",
+    }
+    assert await confined(home, config, through) == dict.fromkeys(through, "1")
+    assert (home / "notes").read_text() == (home / ".groundly" / "notes").read_text() == "mine"
 
 
 async def test_a_missing_config_folder_and_keychain_folder_do_not_stop_a_launch(home):

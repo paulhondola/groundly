@@ -91,8 +91,12 @@ def check(request: LaunchRequest, home: Path, closed: Sequence[Path]) -> None:
             raise Refused(f"{path}: a path must be absolute")
     user_home = _real(home)
     kept = [_real(folder) for folder in closed]
-    for path in (*request.read, *request.write):
-        real = _real(path)
+    judged = [(path, _real(path)) for path in request.read]
+    for path in request.write:
+        # A written link is judged by its own name, as the profile writes it: a run can plant
+        # one. Anything else by its spelling on disk, so that another case cannot pass.
+        judged.append((path, _written(path) if os.path.islink(path.rstrip("/")) else _real(path)))
+    for path, real in judged:
         if _within(user_home, real):
             raise Refused(f"{path}: an allowance may not open the home folder or one holding it")
         if any(_within(real, folder) or _within(folder, real) for folder in kept):
