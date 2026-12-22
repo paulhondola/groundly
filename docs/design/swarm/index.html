@@ -27,6 +27,21 @@ figcaption{padding:20px clamp(16px,2vw,26px) 24px;border-top:1px solid #272e38}f
  <canvas id="stage" role="img"></canvas>
  <div class="cap"><h3 id="name"></h3><code id="says"></code></div>
  <div class="row" id="pick" role="group" aria-label="Object"></div>
+ <section><div class="row top"><h2>Run the agent from Groundly</h2></div>
+  <div class="two">
+   <figure><canvas data-o="agent-play" role="img" aria-label="A play button in front of a terminal that fills with lines"></canvas><figcaption><h3>Play button</h3><p class="m">The button is pressed, then the agent’s terminal writes line by line. It’s the same terminal the plug connects to, now at work.</p></figcaption></figure>
+   <figure><canvas data-o="agent-talk" role="img" aria-label="Two speech bubbles, one holding the orb and one holding a prompt with typing dots"></canvas><figcaption><h3>Speech bubbles</h3><p class="m">The orb asks and the agent answers. The quickest to recognise, but it suggests a chat window.</p></figcaption></figure>
+  </div></section>
+ <section><div class="row top"><h2>Study from your phone</h2></div>
+  <div class="two">
+   <figure><canvas data-o="phone-link" role="img" aria-label="Ripples from the orb reach a phone showing a question, and answers travel back"></canvas><figcaption><h3>Phone and orb</h3><p class="m">The course stays on your computer and reaches the phone. Each answer travels back to be saved.</p></figcaption></figure>
+   <figure><canvas data-o="phone-screen" role="img" aria-label="A phone with the orb and four answers on its screen"></canvas><figcaption><h3>Phone</h3><p class="m">One large, simple shape that stays clear at small sizes. It doesn’t show where the answers go.</p></figcaption></figure>
+  </div></section>
+ <section><div class="row top"><h2>Share a course</h2></div>
+  <div class="two">
+   <figure><canvas data-o="share-copies" role="img" aria-label="Pages streaming from one large book to three small ones"></canvas><figcaption><h3>One book, many</h3><p class="m">One student indexes the course and classmates import it. The book is the same one from the Index scene.</p></figcaption></figure>
+   <figure><canvas data-o="share-plane" role="img" aria-label="A paper plane folded from a ruled page, with a dotted trail"></canvas><figcaption><h3>Paper plane</h3><p class="m">A page folded and sent. Lively and instantly read as “send”, though it says nothing about what arrives.</p></figcaption></figure>
+  </div></section>
  <section><div class="row top"><h2>Connect: the plug</h2><div class="row agents" role="group" aria-label="Agent drawn as"></div></div>
   <div class="two">
    <figure><canvas data-o="connect-plug" role="img" aria-label="A plug sliding towards a socket on the orb"></canvas><figcaption><h3>Plug</h3><p class="m">The one we’re using. The plug slides into its socket, then passages run out along the cable and questions run back.</p></figcaption></figure>
@@ -45,7 +60,7 @@ let object = 'orb', agent = 'terminal', paused = matchMedia('(prefers-reduced-mo
 const stage = new Swarm($('#stage'), {object, agent})
 const pairs = [...document.querySelectorAll('[data-o]')].map(c => new Swarm(c, {object: c.dataset.o, agent, count: 2000}))
 const button = (box, text, run) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.onclick = run; box.append(b); return b }
-const objects = ids.map(id => button($('#pick'), SWARM_OBJECTS[id].action.split(' ')[0] + ': ' + SWARM_OBJECTS[id].name.toLowerCase(), () => { object = id; stage.show(object, agent); label() }))
+const objects = ids.map(id => button($('#pick'), SWARM_OBJECTS[id].name, () => { object = id; stage.show(object, agent); label() }))
 const agents = [...document.querySelectorAll('.agents')].flatMap(box => Object.entries(SWARM_AGENTS).map(([id, name]) => [id, button(box, name, () => { agent = id; pairs.forEach(s => s.show(s.canvas.dataset.o, agent)); if (SWARM_OBJECTS[object].agent) stage.show(object, agent); label() })]))
 function label() {
   const o = SWARM_OBJECTS[object]

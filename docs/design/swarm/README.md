@@ -12,6 +12,12 @@ Every object the silver dots become on the website. Open [index.html](index.html
 | Question mark | `question` | Test | Agreed |
 | Check mark | `check` | Master a topic | From the first prototype |
 | Dome | `sandbox-dome` | Sandbox an agent | Agreed |
+| Play button | `agent-play` | Run the agent from Groundly | Candidate |
+| Speech bubbles | `agent-talk` | Run the agent from Groundly | Candidate |
+| Phone and orb | `phone-link` | Study from a phone | Candidate |
+| Phone | `phone-screen` | Study from a phone | Candidate |
+| One book, many | `share-copies` | Share a course | Candidate |
+| Paper plane | `share-plane` | Share a course | Candidate |
 | Joined boxes | `boxes` | Architecture, opens Engineering | Proposed |
 | Bridge | `connect-bridge` | Connect an agent | Not used, kept for reference |
 | Box | `sandbox-box` | Sandbox an agent | Not used, kept for reference |

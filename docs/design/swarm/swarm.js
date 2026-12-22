@@ -53,6 +53,22 @@ const hubs = Array.from({length: 9}, (_, i) => dir(i, 9).map((v, k) => v * (k ? 
 const hook = u => { if (u < .7) { const a = (172 - 228 * u / .7) * PI / 180; return [.42 * cos(a), .42 + .42 * sin(a)] } const f = (u - .7) / .3, g = 1 - f; return [g * g * .235 + .04 * g * f, g * g * .07 - .12 * g * f - .4 * f * f] }
 const tube = (at, r) => () => { const u = rnd(), a = rnd() * TAU, [x, y] = at(u), [p, q] = at(min(1, u + .01)), [m, n] = at(max(0, u - .01)), t = Math.atan2(q - n, p - m), N = [-cos(a) * sin(t), cos(a) * cos(t), sin(a)]; return [x + r * N[0], y + r * N[1], r * N[2], lit(N) * (N[2] < -.3 ? .5 : 1)] }
 
+/* A flat panel with round corners: at(t) walks its edge, edge and face fill it with dots. */
+const panel = (c, w, h, r) => {
+  const a = 2 * (w - r), b = 2 * (h - r), q = PI * r / 2, L = 2 * (a + b) + 4 * q
+  const at = t => { let d = (t % 1) * L; for (const [k, x, y] of [[0, w, h], [1, -w, h], [2, -w, -h], [3, w, -h]]) { // each side is one corner, then the straight run after it
+    const run = k % 2 ? b : a, X = x - sign(x) * r, Y = y - sign(y) * r
+    if (d < q) { const g = k * PI / 2 + d / r; return [X + r * cos(g), Y + r * sin(g)] } d -= q
+    if (d < run) { const g = (k + 1) * PI / 2; return [X + r * cos(g) - sin(g) * d, Y + r * sin(g) + cos(g) * d] } d -= run } return [w, h - r] }
+  return {
+    edge: (z, l, s = 1) => () => { const [x, y] = at(rnd()); return [c[0] + x + spread(.014), c[1] + y + spread(.014), c[2] + z + spread(.014), l, s] },
+    face: (z, l) => () => [c[0] + spread(2 * w - r), c[1] + spread(2 * h - r), c[2] + z, l]
+  }
+}
+const smallBook = (c, k) => i => { const s = i % 2 ? 1 : -1, e = i % 5; let p, l; if (e < 3) { const row = floor(rnd() * 8); p = leaf(s, .14 + rnd() * .72, .14 + row * .1); l = .7 } else { const m = rnd(); p = m < .4 ? leaf(s, rnd(), 1) : m < .7 ? leaf(s, rnd(), 0) : leaf(s, 1, rnd()); l = 1 } const t = .72; return [c[0] + k * p[0], c[1] + k * (p[1] * cos(t) - p[2] * sin(t)), c[2] + k * (p[1] * sin(t) + p[2] * cos(t)), l] }
+/* Four answers on a phone screen, the second one chosen. */
+const answers = (c, w, gap) => i => { const k = i % 4, on = k === 1, y = c[1] - k * gap; if (i % 3 === 0) { const a = rnd() * TAU, r = gap * .24 * (on ? sqrt(rnd()) : 1); return [c[0] - w + r * cos(a), y + r * sin(a), c[2], on ? 1 : .8, on ? 1.15 : 1] } return [c[0] - w + gap * .55 + rnd() * (w * 2 - gap * .55) * [.82, 1, .66, .9][k], y + spread(.022), c[2], on ? 1 : .42] }
+
 const OBJECTS = {
   orb: {name: 'Orb', action: 'Start', says: 'groundly start', spin: 1, pitch: .15, build: fill([[1, ball([0, 0, 0], 1)]])},
   book: {span: 1.38, name: 'Book', action: 'Index', says: 'groundly index apd ~/Courses/parallel-algorithms', pitch: .82, build: fill([
@@ -83,7 +99,42 @@ const OBJECTS = {
   boxes: {span: 1.95, name: 'Joined boxes', action: 'Architecture', says: 'One server, one model process, one private link', pitch: .24, turn: .3, build: n => {
     const A = [-1.08, 0, 0], B = [1.08, 0, 0], h = .62, S = [-1, 1], frame = C => { const V = (x, y, z) => [C[0] + x * h, y * h, z * h], e = []; S.forEach(a => S.forEach(b => e.push([V(-1, a, b), V(1, a, b)], [V(a, -1, b), V(a, 1, b)], [V(a, b, -1), V(a, b, 1)]))); return (i, m) => line(...e[i % 12], .92, .012)(i, m) }
     const seven = (i, m) => { const a = (i % 7) / 7 * TAU + .3; return ball([A[0] + .42 * cos(a), .42 * sin(a), 0], .075)(floor(i / 7), Math.ceil(m / 7)) }, link = arc([A[0] + h, 0, 0], [B[0] - h, 0, 0], 0)
-    return fill([[.2, frame(A)], [.2, frame(B)], [.13, ball(A, .23)], [.13, seven], [.09, ball([B[0], .24, .1], .2)], [.09, ball([B[0] - .26, -.2, 0], .2)], [.09, ball([B[0] + .26, -.2, 0], .2)], [.03, tube(link, .02)], [.015, ring([A[0] + h, 0, 0], .12, 'x', 1)], [.015, ring([B[0] - h, 0, 0], .12, 'x', 1)], [.03, sheets(link, 3, .14)], [.02, beads(u => link(1 - u), 3, .14)]])(n) }}
+    return fill([[.2, frame(A)], [.2, frame(B)], [.13, ball(A, .23)], [.13, seven], [.09, ball([B[0], .24, .1], .2)], [.09, ball([B[0] - .26, -.2, 0], .2)], [.09, ball([B[0] + .26, -.2, 0], .2)], [.03, tube(link, .02)], [.015, ring([A[0] + h, 0, 0], .12, 'x', 1)], [.015, ring([B[0] - h, 0, 0], .12, 'x', 1)], [.03, sheets(link, 3, .14)], [.02, beads(u => link(1 - u), 3, .14)]])(n) }},
+  'agent-play': {span: 1.32, name: 'Play button', action: 'Run the agent from Groundly', says: 'One button on the page starts your own agent', pitch: .12, turn: .22, build: n => {
+    // One cycle: the button is pressed, then the terminal writes four lines and clears.
+    const C = [-.12, .1, 0], w = 1.08, h = .78, P = panel(C, w, h, .1), B = [.94, -.62, .3], len = [1.32, .94, 1.5, .62]
+    const press = u => [0, 0, -.12 * (u < .06 ? soft(u / .06) : 1 - soft((u - .06) / .08))], pressed = f => (i, m) => { const p = f(i, m); return {path: press, u: 0, speed: .1, off: p.slice(0, 3), b: p[3], size: p[4] || 1} }
+    const typed = i => { const k = i % 4, own = rnd(), y = C[1] + h * .32 - k * .27; return {path: u => [C[0] - w * .64 + len[k] * min(own, soft((u - .14 - k * .15) / .15) * (1 - soft((u - .92) / .07))), y, .03], u: 0, speed: .1, off: [0, spread(.03), 0], b: .85, size: 1.05} }
+    const prompt = i => { const k = floor(i / 2) % 4, x = C[0] - w * .84, y = C[1] + h * .32 - k * .27; return line([x, y + (i % 2 ? .055 : -.055), .03], [x + .075, y, .03], 1, .012)(i) }
+    const triangle = () => { let a = rnd(), b = rnd(); if (a + b > 1) { a = 1 - a; b = 1 - b } return [B[0] - .115 + .31 * a, B[1] + .18 - .18 * a - .36 * b, B[2] + .04, 1, 1.2] }
+    return fill([[.2, P.edge(.05, .95)], [.09, P.edge(-.08, .35)], [.08, line([C[0] - w, C[1] + h * .7, .05], [C[0] + w, C[1] + h * .7, .05], .55)], [.05, i => ball([C[0] - w * .86 + (i % 3) * .13, C[1] + h * .85, .05], .035)(floor(i / 3) % 40, 40)], [.08, P.face(-.02, .13)], [.2, typed], [.06, prompt], [.1, pressed(triangle)], [.12, pressed(i => ring([B[0], B[1], B[2] + .04 * (i % 2)], .36, 'z', 1, .02)())], [.02, pressed(ring([B[0], B[1], B[2] - .06], .36, 'z', .4))]])(n) }},
+  'agent-talk': {span: 1.32, name: 'Speech bubbles', action: 'Run the agent from Groundly', says: 'One button on the page starts your own agent', pitch: .1, turn: -.16, build: n => {
+    // The orb asks from the back bubble. The agent answers from the front one.
+    const A = [-.3, .5, -.16], B = [.32, -.42, .2], a = panel(A, .92, .4, .2), b = panel(B, .92, .4, .2)
+    const tail = (c, s) => { const y = c[1] - .4, z = c[2] + .04; return (i, m) => i % 2 ? line([c[0] + s * .56, y, z], [c[0] + s * .78, y - .24, z], .95)(i, m) : line([c[0] + s * .78, y - .24, z], [c[0] + s * .34, y, z], .95)(i, m) }
+    const text = i => { const k = i % 2; return [A[0] - .2 + rnd() * (k ? .62 : .92), A[1] + (k ? -.1 : .1) + spread(.026), A[2] + .05, .8] }
+    const x = B[0] - .62, chev = i => line([x, B[1] + (i % 2 ? .13 : -.13), B[2] + .06], [x + .17, B[1], B[2] + .06], 1, .03, 1.15)(i)
+    const dots = i => { const k = i % 3, d = dir(floor(i / 3) % 46, 46); return {path: u => [B[0] - .08 + k * .27, B[1] + .1 * max(0, sin(TAU * (u - k * .13))), B[2] + .06], u: 0, speed: .55, off: d.map(v => v * .075), b: lit(d) + .15, size: 1.05} }
+    return fill([[.19, a.edge(.04, .85)], [.07, a.edge(-.08, .3)], [.06, a.face(-.02, .13)], [.04, tail(A, -1)], [.1, ball([A[0] - .58, A[1], A[2] + .06], .2)], [.08, text], [.22, b.edge(.04, 1)], [.08, b.edge(-.08, .35)], [.05, tail(B, 1)], [.05, chev], [.06, dots]])(n) }},
+  'phone-screen': {span: .92, name: 'Phone', action: 'Study from your phone', says: 'Pair a phone once, over your own private network', pitch: .06, turn: -.42, build: n => {
+    const P = panel([0, 0, 0], .56, 1.08, .15), S = panel([0, 0, 0], .49, 1.01, .1)
+    return fill([[.2, P.edge(.07, 1)], [.13, P.edge(-.07, .5)], [.07, i => { const p = P.edge(0, .35)(); p[2] = spread(.14); return p }], [.06, S.edge(.075, .4)], [.02, line([-.12, .92, .08], [.12, .92, .08], 1, .03, 1.1)], [.07, S.face(.06, .12)], [.27, (i, m) => { const p = ball([0, .4, 0], .33)(i, m); p[2] = .1 + p[2] * .35; return p }], [.18, answers([0, -.2, .09], .36, .2)]])(n) }},
+  'phone-link': {span: 1.75, name: 'Phone and orb', action: 'Study from your phone', says: 'Pair a phone once, over your own private network', pitch: .12, turn: -.2, build: n => {
+    // Ripples leave the orb, and each finished answer travels back to it.
+    const O = [-1.02, 0, 0], F = [1.12, 0, 0], P = panel(F, .44, .84, .12)
+    const wave = i => { const a = ((rnd() * 2 - 1) * 34) * PI / 180; return {path: u => { const r = .86 + .72 * u; return [O[0] + r * cos(a), r * sin(a) + .06, 0] }, u: (i % 3) / 3, speed: .16, off: [spread(.012), spread(.012), spread(.02)], b: .75, size: 1} }
+    return fill([[.36, ball(O, .72)], [.17, P.edge(.05, 1)], [.09, P.edge(-.07, .45)], [.04, P.face(0, .13)], [.09, i => tube(u => { const [x, y] = hook(u); return [F[0] + x * .34, .4 + y * .34] }, .045)()], [.015, ball([F[0], .12, 0], .05)], [.1, answers([F[0], -.12, .06], .28, .16)], [.1, wave], [.035, beads(arc([.66, -.28, .05], [-.42, -.3, .05], -.22), 3, .13)]])(n) }},
+  'share-plane': {span: 1.3, name: 'Paper plane', action: 'Share a course', says: 'groundly export apd', pitch: .5, turn: -.3, build: n => {
+    // Folded from a ruled page: two wings and a keel, with a dotted trail behind.
+    const tip = 26 * PI / 180, V = ([x, y, z]) => [x * cos(tip) - y * sin(tip) + .16, x * sin(tip) + y * cos(tip) + .1, z]
+    const nose = V([1.12, 0, 0]), wing = s => V([-.8, .16, s * .84]), fold = s => V([-.74, .03, s * .15]), keel = V([-.6, -.34, 0])
+    const sheet3 = (a, b, c, l) => () => { const ruled = rnd() < .8, v = ruled ? (floor(rnd() * 11) + .5) / 11 : rnd(), u = 1 - rnd() * .97, p = mix(b, c, v); return [...mix(a, p, u ** .6), l * (ruled ? 1 : .4)] } // rules run from the nose to the back edge
+    const trail = u => { const g = u * 1.25; return [-.66 - .75 * g, -.44 - .28 * g + .16 * sin(g * 4.6), .22 * sin(g * 3)] }
+    const f = [wing(1), wing(-1), fold(1), fold(-1)]
+    return fill([[.21, sheet3(nose, f[0], f[2], .78)], [.21, sheet3(nose, f[1], f[3], .5)], [.09, sheet3(nose, f[2], keel, .34)], [.14, loop([nose, f[0], f[2]], 1, .012)], [.14, loop([nose, f[1], f[3]], .95, .012)], [.08, line(nose, keel, 1)], [.04, line(keel, f[2], .9)], [.09, i => { const k = i % 14; return {path: trail, u: k / 14, speed: -.05, off: dir(floor(i / 14) % 16, 16).map(v => v * .024), b: .7, size: .95} }]])(n) }},
+  'share-copies': {span: 1.7, name: 'One book, many', action: 'Share a course', says: 'groundly export apd', pitch: .12, turn: -.1, build: n => {
+    const A = [-.86, 0, 0], to = [[1.02, .82, -.1], [1.24, 0, .1], [1.02, -.82, -.1]]
+    return fill([[.42, smallBook(A, .78)], ...to.map(c => [.145, smallBook(c, .34)]), [.12, (i, m) => sheets(arc([-.1, to[i % 3][1] * .12, .1], [to[i % 3][0] - .42, to[i % 3][1], 0], .1), 4, .13)(floor(i / 3), m)]])(n) }}
 }
 
 const DOT = '#e7eaee'
