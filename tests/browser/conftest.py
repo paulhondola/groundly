@@ -3,6 +3,7 @@
 import asyncio
 import os
 import socket
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,6 +52,17 @@ class Site:
         """Stop Core; the page then sees a server that is not running."""
         self.server.should_exit = True
         await self.task
+
+
+@pytest.fixture(autouse=True)
+async def index_runs_end():
+    """RAG runs on the test's own loop here, so an index run that outlives its test would report
+    to a closed loop. Set up first, this waits after Core has stopped."""
+    yield
+    for thread in threading.enumerate():
+        if thread.name == "rag-index":
+            await asyncio.to_thread(thread.join, 60)
+            assert not thread.is_alive(), "an index run did not end"
 
 
 @pytest.fixture

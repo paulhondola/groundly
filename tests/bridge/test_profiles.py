@@ -56,6 +56,7 @@ def written(home: Path, config: Path) -> set[str]:
     return {str(config / name) for name in SIGN_IN} | {str(home / "Library/Keychains")}
 
 
+# v1 tests/web/test_acp_driver.py::test_profile_lacking_isolation_enforcement_is_rejected
 def test_a_profile_lacking_isolation_enforcement_is_rejected():
     profile = Profile("x", "X", False, {}, lambda path: Launch(("/bin/echo",), {}, (), ()))
     listed = provider(profile, os.defpath)
@@ -65,6 +66,8 @@ def test_a_profile_lacking_isolation_enforcement_is_rejected():
     )
 
 
+# v1: tests/web/test_acp_driver.py
+#     ::test_path_based_qualification_survives_cli_and_adapter_updates_while_rejecting_spoofs
 def test_path_based_qualification_survives_cli_and_adapter_updates_while_rejecting_spoofs(
     home,
 ):

@@ -328,6 +328,8 @@ async def test_a_core_violation_stops_the_agent_and_fails_the_run_as_outside_sco
     assert outcome.error == "the agent left its sandbox rules"
 
 
+# v1: tests/web/test_driver_runner.py
+#     ::test_runner_stop_and_isolation_abort_race_preserve_confirmed_gate_writes
 async def test_a_stop_racing_a_violation_keeps_the_gate_writes():
     w = World()
     task = await w.working()

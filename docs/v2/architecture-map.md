@@ -2,7 +2,7 @@
 
 The architecture as decided, one diagram per concern, each part marked with the phase that builds it. After a phase merges, update the marks here; the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) stays the source of truth for decisions and their reasons.
 
-**Legend.** Green marks features built through Phase 7. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
+**Legend.** Green marks features built through Phase 8a. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
 
 **Principle.** Core holds the business state and rules and routes every operation through Mediary. Everything that computes, loads a model or runs an untrusted process is an isolated service: a child process of Core on loopback with its own token, started on demand, reached only from a handler Mediary dispatched.
 
@@ -35,12 +35,12 @@ flowchart TB
 
     P --> RAG[RAG service]:::built
     SUP -. supervises .-> RAG
-    P --> ACP[ACP bridge]:::planned
-    P --> SB[Sandbox service]:::planned
+    P --> ACP[ACP bridge]:::built
+    P --> SB[Sandbox service]:::built
     P --> MEM[MeMo service]:::planned
     P --> AST[AST service]:::planned
     ACP --> SB
-    SB --> AGENT[Agent CLI]:::planned
+    SB --> AGENT[Agent CLI]:::built
     RAG --> EXT[Extraction child]:::built
 ```
 
@@ -63,7 +63,7 @@ flowchart TB
     classDef built fill:#dcfce7,stroke:#16a34a
     classDef planned fill:#f3f4f6,stroke:#9ca3af,stroke-dasharray:4 3
 
-    MED[Mediary]:::built --> SUB & RET & IDX & JOB & SYS & GRD & PRA
+    MED[Mediary]:::built --> SUB & RET & IDX & JOB & SYS & GRD & PRA & RUN
     MED --> LATER
 
     subgraph Modules["modules: reached only through their package API"]
@@ -74,7 +74,8 @@ flowchart TB
         SYS[system]:::built
         GRD[grounding]:::built
         PRA[practice]:::built
-        LATER[runs · sharing]:::planned
+        RUN[runs]:::built
+        LATER[sharing]:::planned
     end
 
     RET --> MC[MaterialCatalog]:::built
@@ -171,7 +172,8 @@ flowchart LR
     RAG --> KIDS[extraction · models]:::built
     SYS --> JOBS[jobs]:::built
     SYS --> TEL[telemetry]:::planned
-    SYS --> SVC[bridge · sandbox · MeMo]:::planned
+    SYS --> SVC[bridge · sandbox]:::built
+    SYS --> MEMO[MeMo]:::planned
     SYS --> REM[remote]:::planned
 ```
 
@@ -233,7 +235,8 @@ sequenceDiagram
     participant X as Sandbox service
     participant A as Agent CLI
 
-    P->>C: StartRun (queued job)
+    P->>C: POST /api/subjects/{subject}/runs (queued job)
+    C->>C: the run lane sends StartRun
     C->>B: POST /runs + run token
     B->>X: launch agent, confined
     X->>A: spawn (no ~/.groundly, no loopback)
@@ -241,7 +244,7 @@ sequenceDiagram
     B->>C: /mcp + run token
     B-->>C: events
     C-->>P: /api/events
-    B-->>C: done
+    B-->>C: ended
     C->>C: revoke token
 ```
 
@@ -280,9 +283,9 @@ flowchart LR
     classDef planned fill:#f3f4f6,stroke:#9ca3af,stroke-dasharray:4 3
 
     EI[EnqueueIndex]:::built --> IL[Index lane]:::built
-    SR[StartRun]:::planned --> RL[Run lane]:::planned
+    SR[StartRun]:::built --> RL[Run lane]:::built
     IL --> RAG[RAG]:::built
-    RL --> ACP[ACP bridge]:::planned
+    RL --> ACP[ACP bridge]:::built
     IL & RL --> JDB[(jobs.db)]:::built
 ```
 
@@ -406,14 +409,14 @@ flowchart LR
         API[api]:::built
         MCPC[mcp]:::built
         RAGC[rag]:::built
-        ACPC[acp]:::planned
+        ACPC[acp · sandbox]:::built
     end
     API --> OA[OpenAPI]:::built --> TS[TS types]:::built --> WEB[Page]:::built
     API --> PY[Python client]:::built --> CLI[CLI]:::built
     MCPC --> TOOLS[MCP tools]:::built
     RAGC --> RAG[RAG]:::built
-    ACPC --> BR[Bridge]:::planned
-    EV["/api/events"]:::planned --> WEB & PY
+    ACPC --> BR[Bridge · Sandbox]:::built
+    EV["/api/events"]:::built --> WEB
 ```
 
 | Part | Phase |
@@ -437,7 +440,7 @@ flowchart LR
     DEV[Remote device]:::planned --> TSS[Tailscale socket]:::planned --> CORE
     CORE --> SVC[Services: token, loopback]:::built
     subgraph Sandbox["Sandbox service"]
-        AG[Agent]:::planned
+        AG[Agent]:::built
         CODE[Code run]:::planned
     end
     SVC --> Sandbox
@@ -462,7 +465,7 @@ flowchart LR
     CORE[Core spans]:::built --> TDB[(traces.db)]:::built
     JOB[Job spans]:::built --> TDB
     RAG[RAG spans]:::built --> TDB
-    SVC[Bridge · sandbox spans]:::planned --> TDB
+    SVC[Bridge · sandbox spans]:::built --> TDB
     PRUNE[7-day prune]:::built -.-> TDB
     TDB -.-> VIEW[Trace view]:::planned
     TDB -.-> OTLP[OTLP export]:::planned

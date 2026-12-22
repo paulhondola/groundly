@@ -162,13 +162,16 @@ async def test_a_grade_run_records_reviews(served):
         ("nothing_to_review", 409, "no answers await review"),
         ("duplicate", 409, "job {job} is already doing this"),
         ("stopping", 503, "Groundly is stopping"),
+        ("queue_full", 409, "runs are already waiting"),
         ("no_bridge", 503, "the agent bridge isn't answering"),
         ("no_sandbox_service", 503, "the sandbox service isn't answering"),
         ("no_origin", 403, "this route is for the page"),
         ("not_json", 415, ""),
     ],
 )
-async def test_each_refusal_answers_with_its_status_and_cause(served, case, status, cause):
+async def test_each_refusal_answers_with_its_status_and_cause(
+    served, monkeypatch, case, status, cause
+):
     rc = served
     flow, subject, body = "map", "demo", {}
     if case == "unindexed":
@@ -190,6 +193,8 @@ async def test_each_refusal_answers_with_its_status_and_cause(served, case, stat
     elif case == "duplicate":
         rc.script({"sleep": 60})
         cause = cause.format(job=await rc.start("map"))
+    elif case == "queue_full":
+        monkeypatch.setattr(jobs_application, "MAX_WAITING_RUNS", 0)
     elif case == "stopping":
         runner = await rc.app.state.dishka_container.get(JobRunner)
         await runner.shutdown()

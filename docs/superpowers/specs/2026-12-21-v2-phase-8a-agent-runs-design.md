@@ -167,7 +167,7 @@ No run gets `remove_questions` or `list_subjects`. The tool surface stays at 11.
 - **Listing.** With a token, `/mcp` lists only the flow's tools.
 - **Checking.** The MCP host passes the token on. One Mediary behavior resolves it and refuses a message that is not one of the flow's, or that names another subject. For `get_page` the subject is the one in the citation; a citation that does not parse is an ordinary error, not a violation. An unknown or revoked token is refused.
 - **A refusal ends the run.** It is an isolation violation: Core revokes the token, stops the run and records `violated`.
-- **Counting.** The same behavior counts the run's gate writes from each result.
+- **Counting.** The same behavior counts the run's gate writes from each result. A gate call runs on when its request is given up, so that a committed write is still counted; one that has not committed by then may no longer commit.
 - **First map only.** Under a `map` token the host marks `SubmitTree` as a first map. The topic gate refuses it inside its own transaction when the subject has a map, with reason `map_already_exists`. This is a gate rejection, not a violation.
 
 ## The bridge
@@ -187,10 +187,11 @@ No run gets `remove_questions` or `list_subjects`. The tool surface stays at 11.
 - **Binary checks**, as in v1 (`_resolve_qualified` in `groundly/web/acp_driver.py`). `claude` and `claude-agent-acp` are found on the `PATH` Core was started with and resolved to real paths. The adapter must be the npm package `@agentclientprotocol/claude-agent-acp`. A spoof placed earlier on the `PATH` that is not that package is rejected. A profile that does not enforce isolation is rejected.
 - **Session.** `initialize` asks for version 2. Any other answer makes the agent unavailable, with "update claude-agent-acp". The session has the run's folder as `cwd`, one stdio MCP server (the relay), the skill as system prompt in `append` mode, and Claude's hardening options: no settings sources, no built-in tools, strict MCP configuration, no stored session.
 - **Model and effort** are the agent's defaults.
+- **Which Claude runs.** `claude-agent-acp` starts the Claude Code shipped inside its own package, not the installed `claude`, which the checks require and the sandbox opens read-only (read from the adapter 0.115.1). The run signs in with the student's own account. `CLAUDE_CODE_EXECUTABLE` is not passed on.
 
-**The permission seam.** Before the prompt, the bridge sets `mode` to `default` and checks the reply. If the mode did not take, the run fails and no prompt is sent. It then answers each permission request: `allow_once` for a tool on the run's list, `cancelled` for anything else.
+**The permission seam.** Before the prompt, the bridge sets `mode` to `default` and checks the reply. If the mode did not take, the run fails and no prompt is sent. It then answers each permission request: `allow_once` for a tool on the run's list, `cancelled` for anything else. A mode reported as anything but `default` after the prompt ends the run `failed`, "the agent left the permission mode".
 
-**Violations.** The bridge ends the run as violated on a permission request or a tool call for anything outside the run's list. Core does the same on a refused message.
+**Violations.** The bridge ends the run as violated on a permission request or a tool call for anything outside the run's list, and when a turn ends with a call that was reported and never named. A call the agent never reports is invisible to the bridge, which forwards it: the token's scope at Core is what stops it. Core does the same on a refused message.
 
 | Code | Seen by | Meaning |
 | --- | --- | --- |
@@ -225,11 +226,19 @@ On macOS it writes a Seatbelt profile and starts the command with `/usr/bin/sand
 
 | Area | Rule |
 | --- | --- |
+| Writing | Refused everywhere, except the run's folder, what the launch adds, and `/dev/null`, `/dev/zero`, `/dev/tty`, `/dev/dtracehelper` and `/dev/fd` |
 | Home folder, `/Volumes`, `/Users/Shared` | Closed for reading and writing |
 | Temp folders (`/private/tmp`, `/private/var/tmp`, `/private/var/folders`) | Closed, except the run's own folder, which is its working directory |
 | Network | The internet is open. Loopback is refused. Listening is refused. |
 | Unix sockets | Refused, except DNS and the run's socket |
 | Environment | Built from a short allowlist, with `TMPDIR` set to the run's folder. No variable of Core or of a service reaches the agent. |
+| System services | Only those for the user's name, the Keychain and certificate checks: `com.apple.system.opendirectoryd.libinfo`, `com.apple.SecurityServer`, `com.apple.securityd.xpc`, `com.apple.trustd.agent`, `com.apple.TrustEvaluationAgent`. Registering a service is refused. |
+| Other programs | Opening an application, sending an Apple event and creating a job are refused |
+| Preferences | Neither read nor written |
+| Signals | Only to processes of the same sandbox |
+| Process information | Only about processes of the same sandbox; process arguments and environments can't be read through `sysctl` |
+
+The file and network rules bind only the confined process, so nothing outside the sandbox may act for it: that is what the last five rows are for. A confined process therefore can't check on its parent by signalling it. The five service names are chosen for a sign-in over TLS and are untested with the real Claude; if it fails, the missing service is added by name, and the list is not opened. The system proxy, PAC and VPN are untested too.
 
 **What a launch may add:** paths to read, paths to write, and environment variables. For Claude: its install, the Node runtime that runs the adapter and, read-only, Groundly's own code for the relay. Writable, of the student's own files, is only what staying signed in takes: the Keychain folder, and in the config folder (`~/.claude`, or the student's `CLAUDE_CONFIG_DIR`) `.oauth_refresh.lock`, `.oauth_refresh.lock.owner`, `.storage-write` and `.credentials.json`, each with the siblings named after it with a dot. The rest of the config folder and `~/.claude.json` stay closed.
 
@@ -250,7 +259,9 @@ On macOS it writes a Seatbelt profile and starts the command with `/usr/bin/sand
 
 - Events say what changed. The page reads `GET /api/jobs` and `GET /api/jobs/{id}` each time the stream opens, the first time and after every reconnect, so no change falls between a read and the stream. Nothing is replayed.
 - A comment line every 15 seconds keeps the connection open.
-- Each listener has a queue of 256 events. A listener that falls behind is disconnected and reconnects.
+- Each listener has a queue of 256 events. A listener that falls behind is disconnected and reconnects. So is one that takes nothing for 15 seconds.
+- A hidden tab closes its stream and reads the state again when it is shown. A browser opens at most 6 HTTP/1.1 connections to one host, and each visible page window holds one: five visible windows work, and with six, ordinary requests time out.
+- The route is under Core's `/api` rules: a foreign Origin and a cross-site or same-site fetch are refused. A missing Origin is accepted, because the page's `EventSource` sends none.
 - A failing or missing listener never affects a job.
 
 Core keeps the steps (the last 50) and the summary of every unfinished run and of the last 10 finished ones in memory. `GET /api/jobs/{id}` returns them for a run. They are gone when Groundly stops. The outcome, gate writes and isolation result stay in `jobs.db`.
@@ -283,6 +294,7 @@ A trace gets one span per run, linked to the request that queued it, with the jo
 
 - **The run strip.** While a chore waits or works, its button's place shows the strip: "Waiting" or "Working", the latest step in plain words, and **Remove** or **Stop**. When it ends, the strip shows the outcome, Core's counts ("Stored 8 questions, 2 rejected") and the agent's summary, however the run ended. An ended strip stays until the page is left, also when the button's own condition no longer holds. It is a polite live region and works by keyboard.
 - **After a run.** The page reads the map, the topic or the result again.
+- **What the page adds.** A refused start stays on screen after its button goes. A click made offline says so at once and queues nothing later. A live strip says when Core can't be reached.
 - **The summary is data.** It is the agent's text, so it is inserted as a text node, and nothing in it is called verified.
 - **Where runs can't start.** The page keeps today's sentence to say to the agent, where there is one (the subject list has none and shows nothing), and adds one line with the cause, and the install command when the adapter is missing. A failed availability request counts as a cause, with its own message. While the page is still asking, the place stays empty.
 - **The jobs panel** lists runs beside index jobs, follows `/api/events` and stops polling. It reads a job again at most once a second.
@@ -362,12 +374,14 @@ Automated tests use a fake agent: a small ACP v2 program whose script the test w
 - **ACP v2 is a Preview.** Its schema can still change, and the SDK is a release candidate, pinned exactly. A breaking change is absorbed in the bridge alone.
 - **The adapter moves fast.** `claude-agent-acp` had a release on the day of this design. The binary checks accept updates by design, so a release that changes its options can break runs until the profile follows.
 - **`sandbox-exec` is deprecated by Apple.** It works on macOS 27.3 and other agent tools rely on it. If it goes, the Sandbox service changes and nothing else.
+- **Six visible page windows stall the page**, as under [Events](#events). One stream shared across tabs would lift the limit; it is not built.
+- **A client that stops reading the event stream can delay `groundly stop`** by up to Core's 5-second graceful shutdown.
 - **The internet stays open.** Seatbelt cannot filter by domain. The agent has no built-in tools, so its only use of the network is its own provider.
 - **Memory.** Five runs take about 2.7 GB before long contexts, and nothing checks free memory.
 - **An index job behind a run of its own subject holds the index lane** for at most 20 minutes.
 - **The agent's summary and steps are lost when Groundly stops.** The outcome and the counts are not. After a crash, the counts of a run that was working are unknown, and the page shows none for it.
 - **The real Claude is tested only by Paul's two checks.** CI cannot log in, so sign-in, token refresh and a turn with a fresh config folder are unproven until then.
-- **A run can still write the Keychain folder**, and can read Claude's own sign-in with the internet open.
+- **A run can still write the Keychain folder** and `.credentials.json`, and can read Claude's own sign-in with the internet open.
 - **The page finds a run among the 50 newest jobs.** Once 50 newer jobs exist, finished ones included, a run's strip is gone, whether the run still waits, works or has ended. A second click on a live one gets the duplicate refusal with its job id.
 - **A development checkout inside the home** makes Groundly's own source readable to the agent, because the relay runs from it.
 
@@ -378,6 +392,7 @@ Automated tests use a fake agent: a small ACP v2 program whose script the test w
 - 8c: the Linux sandbox, with containers looked at again.
 - Windows runs.
 - Updating a map from the page.
+- Phase 9: whether the Tailscale socket serves `/api/events`.
 - From the Phase 7 retrospective, untouched here: the lighter history read and the duplicated review check in `practice`.
 
 ## Left to the builder

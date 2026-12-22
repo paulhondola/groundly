@@ -94,6 +94,8 @@ async def test_a_foreign_permission_request_ends_the_run_at_once(tmp_path):
     await violated_at_once(tmp_path, {"permission": "Bash"})
 
 
+# v1: tests/web/test_driver_runner.py
+#     ::test_runner_aborts_immediately_on_audit_violation_and_separates_isolation
 async def test_a_foreign_tool_call_ends_the_run_at_once(tmp_path):
     await violated_at_once(tmp_path, {"tool_update": "Bash"})
 
@@ -171,6 +173,7 @@ async def test_other_config_updates_leave_the_run_alone(tmp_path, script):
     assert end(events).outcome == "completed"
 
 
+# v1 tests/web/test_runs.py::test_stop_race_after_result_emits_single_done_and_sentinel
 async def test_a_stop_after_the_result_ends_the_run_once(tmp_path):
     async with bridge(Fake(tmp_path, steps=[SEARCH])) as b:
         assert (await b.start()).status_code == 202
