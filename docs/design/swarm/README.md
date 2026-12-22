@@ -12,15 +12,15 @@ Every object the silver dots become on the website. Open [index.html](index.html
 | Question mark | `question` | Test | Agreed |
 | Check mark | `check` | Master a topic | From the first prototype |
 | Dome | `sandbox-dome` | Sandbox an agent | Agreed |
-| Play button | `agent-play` | Run the agent from Groundly | Candidate |
-| Speech bubbles | `agent-talk` | Run the agent from Groundly | Candidate |
-| Phone and orb | `phone-link` | Study from a phone | Candidate |
-| Phone | `phone-screen` | Study from a phone | Candidate |
-| One book, many | `share-copies` | Share a course | Candidate |
-| Paper plane | `share-plane` | Share a course | Candidate |
+| Play button | `agent-play` | Run the agent from Groundly | Agreed |
+| Phone and orb | `phone-link` | Study from a phone | Agreed |
+| One book, many | `share-copies` | Share a course | Agreed |
 | Joined boxes | `boxes` | Architecture, opens Engineering | Proposed |
 | Bridge | `connect-bridge` | Connect an agent | Not used, kept for reference |
 | Box | `sandbox-box` | Sandbox an agent | Not used, kept for reference |
+| Speech bubbles | `agent-talk` | Run the agent from Groundly | Not used, kept for reference |
+| Phone | `phone-screen` | Study from a phone | Not used, kept for reference |
+| Paper plane | `share-plane` | Share a course | Not used, kept for reference |
 
 The website draws the agent as `terminal`. The connect and sandbox objects can also draw it as `orb` or `helper`.
 
