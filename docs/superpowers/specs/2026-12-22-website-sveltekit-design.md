@@ -51,7 +51,7 @@ It shares no code with `apps/web`. It has its own dark theme.
 | `src/routes/swarm/` | The object catalogue, for us |
 | `static/` | Mark, grain, the fonts with their licences and, until they are ported, the old pages |
 
-Every route is pre-rendered. The build goes to `website/build` and is not committed, because nobody installs it. A `BASE_PATH` environment variable sets the base path, so that the site also works under a sub-folder such as GitHub Pages uses. All internal links and assets respect it. A `404.html` is built.
+Every route is pre-rendered. The build goes to `website/build` and is not committed, because nobody installs it. A `BASE_PATH` environment variable sets the base path, so that the site also works under a sub-folder such as GitHub Pages uses. All internal links and assets respect it. A `404.html` is built. It says that the page wasn't found and links to Study.
 
 ## Order of the move
 
@@ -83,6 +83,7 @@ One page at a time: Study first, because it sets up everything shared, then Rese
 - **Markup and copy** move over word for word from the branch as it stands when the work starts.
 - **Styling.** Tailwind holds the colours, fonts, spacing and layout. The stage glow and masks, the grain, the icon dot animation and the Dune Rise titles stay as CSS, scoped to their component where they belong to one.
 - **Command block.** The commands are in the built HTML. Copy keeps its fallback, which selects the text when the clipboard is refused.
+- **Scrolling.** Links inside a page still glide, and a reload, or Back from another page, still returns to the same place at once. One thing changes: opening an address that names a section, such as `research.html#results`, lands there at once instead of gliding down the whole page.
 - **Navigation.** The top bar and footer keep all their links and page icons. The current page is marked, as it is today.
 - **Fonts.** Geist, Geist Mono and Dune Rise are served from the site, with their licences published beside them.
 
@@ -95,7 +96,7 @@ One page at a time: Study first, because it sets up everything shared, then Rese
 
 - **Ranking demo.** The searches, their order and the reranker's scores become typed data, and the switches become Svelte state. At least one search always stays on.
 - **OCR scoring demo.** The scoring stays a pure function that counts as Groundly's benchmark does.
-- **Results.** The measured numbers become one typed data file, each with its source link. The charts and the text beside them read from it, so a new measurement is entered once.
+- **Results.** The measured numbers become one typed data file, each with its source link. The charts and the text beside them read from it, so a new measurement is entered once. A sentence that spells a number as a word stands beside its data in that file.
 - **Paper link.** It stays hidden until there is a paper.
 
 ### Engineering
