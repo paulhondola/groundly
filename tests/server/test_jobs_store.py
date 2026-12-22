@@ -214,3 +214,11 @@ async def test_a_version_3_file_is_upgraded_in_place_and_keeps_its_jobs(tmp_path
     with sqlite3.connect(tmp_path / "jobs.db") as c:
         assert c.execute("PRAGMA user_version").fetchone()[0] == 4
         assert c.execute("SELECT * FROM job_items ORDER BY job_id").fetchall() == items
+
+
+async def test_since_gives_the_jobs_from_that_time_on_newest_first(tmp_path):
+    store = SqlJobStore(tmp_path / "jobs.db")
+    early, late, later = ("2026-12-01T10:00:00+00:00", "2026-12-02T10:00:00+00:00", "2026-12-03")
+    for created in (early, late, later):
+        await store.add(Job("index", "os", None, created_at=created))
+    assert [j.created_at for j in await store.since(late)] == [later, late]

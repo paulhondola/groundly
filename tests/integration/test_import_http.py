@@ -463,3 +463,28 @@ async def test_another_spelling_of_a_busy_subject_is_refused(core, tmp_path, mon
         assert (await wait_job(client, running))["state"] == "succeeded"
     listed = (await client.get("/api/subjects")).json()["subjects"]
     assert sorted(s["name"] for s in listed) == ["apd", "other"]
+
+
+async def test_index_copy_refuses_a_copy_it_has_no_origin_for(core, tmp_path):
+    """An imported copy, and a copy a replace brought in over one this computer had made."""
+    _app, client = core
+    folder = tmp_path / "lectures"
+    folder.mkdir()
+    shutil.copy(PDF, folder / PDF.name)
+
+    async def refused(subject: str) -> None:
+        r = await client.post(
+            f"/api/subjects/{subject}/index", json={"path": str(folder), "copy": True}
+        )
+        assert r.status_code == 422 and "`--name lectures`" in r.json()["detail"], r.text
+
+    assert (await _imported(client, sound_bundle(tmp_path)))["state"] == "succeeded"
+    await refused("apd")
+    made = await indexed(client, "os", path=str(folder), copy=True)
+    assert made["state"] == "succeeded"
+    replaced = await _imported(client, sound_bundle(tmp_path), name="os", replace=True)
+    assert replaced["state"] == "succeeded"
+    await refused("os")
+    named = await indexed(client, "os", path=str(folder), name="lectures", copy=True)
+    assert named["state"] == "succeeded"
+    assert (await indexed(client, "os", path=str(folder), copy=True))["state"] == "succeeded"

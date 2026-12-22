@@ -27,6 +27,7 @@ from groundly_server.modules.jobs import (
 )
 from groundly_server.modules.jobs.application import JobRunner
 from groundly_server.modules.subjects import (
+    CopyFromElsewhere,
     Manifest,
     SubjectBusy,
     SubjectExists,
@@ -938,4 +939,109 @@ async def test_clearing_every_cache_takes_one_admission_for_two_spellings():
     handler = ClearCacheHandler(Cache(), Subjects(), runner)
     cleared = await asyncio.wait_for(handler.handle(ClearCache(all_subjects=True)), 2)
     assert cleared == ["APD", "apd"]
+    await runner.shutdown()
+
+
+# `index --copy` without --name refreshes a copy only from the folder it was last made from.
+
+
+class _Copies:
+    """`index --copy` of folders named `notes` into the subject os."""
+
+    def __init__(self, tmp_path, runner, store):
+        self.registry = FileRegistry(tmp_path / "home")
+        self.store, self.runner = store, runner
+        self.a, self.b = tmp_path / "year1/notes", tmp_path / "year2/notes"
+        for folder in (self.a, self.b):
+            folder.mkdir(parents=True)
+
+    async def copy(self, folder, name=None, runner=None):
+        from groundly_server.modules.jobs.application import EnqueueIndexHandler
+
+        subjects = SubjectCatalog(self.registry, InMemorySubjectStore())
+        command = EnqueueIndex("os", folder=str(folder), name=name, copy=True)
+        return (await EnqueueIndexHandler(runner or self.runner, subjects).handle(command)).job
+
+    async def run(self, folder, name=None):
+        return await finished(self.store, (await self.copy(folder, name)).id)
+
+    async def refused(self, folder, runner=None):
+        sources = self.registry.home / "subjects/os/sources.toml"
+        before = sources.read_bytes(), len(self.store.jobs)
+        with pytest.raises(CopyFromElsewhere) as refused:
+            await self.copy(folder, runner=runner)
+        assert "`--name notes`" in str(refused.value)
+        assert "`--name <other>`" in str(refused.value)
+        assert (sources.read_bytes(), len(self.store.jobs)) == before
+
+
+async def _fails(_call):
+    raise RagUnavailable()
+
+
+async def test_a_copy_is_refreshed_from_its_own_folder_only_also_after_a_restart(tmp_path):
+    runner, store, _ = await make(done(), done())
+    copies = _Copies(tmp_path, runner, store)
+    await copies.run(copies.a)
+    await copies.refused(copies.b)
+    await runner.shutdown()
+
+    restarted, _, _ = await make(done(), store=store)
+    copies.runner = restarted
+    await copies.refused(copies.b)
+    assert (await copies.run(copies.a)).state == "succeeded"
+    await restarted.shutdown()
+
+
+async def test_a_queued_copy_is_refreshed_from_its_own_folder_only(tmp_path):
+    gate = asyncio.Event()
+    runner, store, _ = await make(blocked(gate), done())
+    copies = _Copies(tmp_path, runner, store)
+    await runner.enqueue_index("db", None)  # holds the lane
+    queued = await copies.copy(copies.a)
+    await copies.refused(copies.b)
+    assert (await copies.copy(copies.a)).id == queued.id
+    gate.set()
+    await finished(store, queued.id)
+    await runner.shutdown()
+
+
+async def test_a_failed_first_copy_is_run_again_from_its_own_folder_only(tmp_path):
+    runner, store, _ = await make(_fails, done())
+    copies = _Copies(tmp_path, runner, store)
+    assert (await copies.run(copies.a)).state == "failed"
+    await copies.refused(copies.b)
+    assert (await copies.run(copies.a)).state == "succeeded"
+    await runner.shutdown()
+
+
+async def test_a_name_asked_for_replaces_the_copy_and_its_folder_becomes_the_origin(tmp_path):
+    runner, store, _ = await make(done(), done(), done())
+    copies = _Copies(tmp_path, runner, store)
+    await copies.run(copies.a)
+    await copies.run(copies.b, "notes")
+    await copies.refused(copies.a)
+    assert (await copies.run(copies.b)).state == "succeeded"
+    await runner.shutdown()
+
+
+async def test_after_a_failed_copy_from_another_folder_the_copy_may_hold_either(tmp_path):
+    """The mirror runs before the steps that can fail, so neither folder is taken for granted."""
+    runner, store, _ = await make(done(), _fails, done())
+    copies = _Copies(tmp_path, runner, store)
+    await copies.run(copies.a)
+    await copies.run(copies.b, "notes")
+    await copies.refused(copies.a)
+    await copies.refused(copies.b)
+    assert (await copies.run(copies.a, "notes")).state == "succeeded"
+    await runner.shutdown()
+
+
+async def test_a_record_older_than_the_subject_is_not_the_copys_origin(tmp_path):
+    """A subject removed or replaced since starts with no record of where its copies are from."""
+    runner, store, _ = await make(done())
+    copies = _Copies(tmp_path, runner, store)
+    await copies.run(copies.a)  # recorded at "t"
+    copies.registry.write_manifest(Manifest("os", None, "u"))
+    await copies.refused(copies.a)
     await runner.shutdown()

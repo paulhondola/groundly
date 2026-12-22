@@ -95,6 +95,7 @@ from groundly_server.modules.sharing import (
     SubjectStale,
 )
 from groundly_server.modules.subjects import (
+    CopyFromElsewhere,
     FolderNotAbsolute,
     FolderNotFound,
     FolderOverlapsHome,
@@ -384,6 +385,7 @@ _STATUS: dict[type[Exception], int] = {
     InvalidCitation: 422,
     InvalidCacheClearTarget: 422,
     SourceNameTaken: 422,
+    CopyFromElsewhere: 422,
     SourceIsCopied: 422,
     SourceIsLinked: 422,
     SourceNested: 422,

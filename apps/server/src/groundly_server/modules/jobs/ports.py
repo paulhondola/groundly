@@ -7,7 +7,7 @@ from groundly_contracts.api import FileOutcome
 
 from groundly_server.modules.indexing import IndexRun
 from groundly_server.modules.jobs.domain import Job
-from groundly_server.modules.subjects import LinkResult
+from groundly_server.modules.subjects import LinkResult, Manifest
 
 
 class JobStore(Protocol):
@@ -21,6 +21,10 @@ class JobStore(Protocol):
 
     async def recent(self, limit: int = 50) -> list[Job]:
         """Newest first."""
+        ...
+
+    async def since(self, created_at: str) -> list[Job]:
+        """Every job created at or after `created_at`, newest first."""
         ...
 
     async def unfinished(self) -> list[Job]:
@@ -64,6 +68,8 @@ class ImportExecutor(Protocol):
 
 class SubjectGate(Protocol):
     def exists(self, subject: str) -> bool: ...
+
+    def manifest(self, subject: str) -> Manifest | None: ...
 
     def link(
         self, subject: str, folder: Path, name: str | None, copy: bool = False

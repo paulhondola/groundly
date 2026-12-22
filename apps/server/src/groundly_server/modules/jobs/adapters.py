@@ -143,6 +143,13 @@ class SqlJobStore:
     async def recent(self, limit: int = 50) -> list[Job]:
         return await self._select(select(Job).order_by(jobs_table.c.id.desc()).limit(limit))
 
+    async def since(self, created_at: str) -> list[Job]:
+        return await self._select(
+            select(Job)
+            .where(jobs_table.c.created_at >= created_at)
+            .order_by(jobs_table.c.id.desc())
+        )
+
     async def unfinished(self) -> list[Job]:
         return await self._select(
             select(Job).where(jobs_table.c.state.not_in(FINISHED)).order_by(jobs_table.c.id)

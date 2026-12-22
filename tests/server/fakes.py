@@ -66,6 +66,9 @@ class InMemoryJobStore:
     async def recent(self, limit: int = 50) -> list[Job]:
         return [replace(j) for j in sorted(self.jobs.values(), key=lambda j: -(j.id or 0))][:limit]
 
+    async def since(self, created_at: str) -> list[Job]:
+        return [j for j in await self.recent(len(self.jobs)) if j.created_at >= created_at]
+
     async def unfinished(self) -> list[Job]:
         return [replace(j) for j in self.jobs.values() if j.state not in FINISHED]
 

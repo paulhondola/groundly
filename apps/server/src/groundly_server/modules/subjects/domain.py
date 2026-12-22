@@ -93,6 +93,15 @@ class SourceNested(ValueError):
         super().__init__(f"{folder} {relation} source {other.name} ({other.path})")
 
 
+class CopyFromElsewhere(ValueError):
+    def __init__(self, subject: str, name: str) -> None:
+        super().__init__(
+            f"{subject} already has a copy named {name}, and Groundly has no record that it "
+            f"holds only this folder — pass `--name {name}` to replace it, or `--name <other>` "
+            "to keep both"
+        )
+
+
 class SourceIsCopied(ValueError):
     def __init__(self, name: str) -> None:
         super().__init__(

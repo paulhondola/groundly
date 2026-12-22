@@ -7,6 +7,7 @@ from groundly_server.modules.subjects.application import (
     SetTitle,
 )
 from groundly_server.modules.subjects.domain import (
+    CopyFromElsewhere,
     FolderNotAbsolute,
     FolderNotFound,
     FolderOverlapsHome,
@@ -37,6 +38,7 @@ from groundly_server.modules.subjects.domain import (
 from groundly_server.modules.subjects.ports import MaterialUnreadable
 
 __all__ = [
+    "CopyFromElsewhere",
     "FolderNotAbsolute",
     "FolderNotFound",
     "FolderOverlapsHome",

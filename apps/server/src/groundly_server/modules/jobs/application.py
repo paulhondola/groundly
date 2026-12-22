@@ -4,6 +4,7 @@ for its subject. Jobs never restart on their own."""
 
 import asyncio
 import logging
+import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -35,6 +36,7 @@ from groundly_server.modules.jobs.ports import (
     SubjectGate,
 )
 from groundly_server.modules.subjects import (
+    CopyFromElsewhere,
     InvalidSourceName,
     InvalidSubjectName,
     SourceName,
@@ -224,6 +226,20 @@ class JobRunner:
             if queued is not None:
                 raise RetryRefused(job_id, queued[1], job.subject)
             return await self._enqueue(job.kind, job.subject, job.sources, job.params, job_id)
+
+    async def mirrored_from(self, subject: str, source: str, since: str) -> list[str]:
+        """The folders jobs were to mirror into this copy, newest first, down to and including
+        the last job that succeeded: the copy may hold any of them, since a job that failed or
+        was stopped may have swapped its folder in first. Empty when there is no record."""
+        folders: list[str] = []
+        for job in await self._store.since(since):
+            folder = (job.params or {}).get("mirror", {}).get(source)
+            if folder is None or job.subject.casefold() != subject.casefold():
+                continue
+            folders.append(folder)
+            if job.state == "succeeded":
+                break
+        return folders
 
     def active(self, subject: str) -> tuple[str, int, str] | None:
         """The subject's running (or cancelling) job, else its queued one, as the job names the
@@ -472,6 +488,9 @@ class EnqueueIndexHandler:
                 )
                 mirror = None
                 if cmd.copy:
+                    # A copy found by the folder's own name may be of another folder.
+                    if cmd.name is None and not link.created:
+                        await self._refuse_other_origin(subject, link.source, folder)
                     mirror = {link.source: str(await asyncio.to_thread(folder.resolve))}
                 job = await self._runner.enqueue_index(subject, [link.source], mirror=mirror)
                 return Enqueued(job, link.source if link.created else None)
@@ -479,6 +498,23 @@ class EnqueueIndexHandler:
                 raise SubjectNotFound(subject)
             sources = None if cmd.sources is None else list(cmd.sources)
             return Enqueued(await self._runner.enqueue_index(subject, sources), None)
+
+    async def _refuse_other_origin(self, subject: str, source: str, folder: Path) -> None:
+        """Refuse unless every folder the copy may hold is this one. A link of an existing copy
+        writes nothing, so neither does this. Jobs older than the subject belong to one that
+        was removed or replaced."""
+        manifest = await asyncio.to_thread(self._subjects.manifest, subject)
+        assert manifest is not None  # its source was just found
+        seen = await self._runner.mirrored_from(subject, source, manifest.created_at)
+        if not seen or not await asyncio.to_thread(_all_same_folder, folder, seen):
+            raise CopyFromElsewhere(subject, source)
+
+
+def _all_same_folder(folder: Path, others: list[str]) -> bool:
+    try:
+        return all(os.path.samefile(folder, other) for other in others)
+    except OSError:  # a folder that is gone is not this one
+        return False
 
 
 class CancelJobHandler:
@@ -507,7 +543,9 @@ class RetryJobHandler:
             if job.kind == "index" and not exists:
                 raise SubjectNotFound(job.subject)
             if job.kind == "import" and exists and not (job.params or {}).get("replace"):
-                raise SubjectExists(job.subject)
+                manifest = await asyncio.to_thread(self._subjects.manifest, job.subject)
+                assert manifest is not None  # it exists
+                raise SubjectExists(manifest.name, job.subject)
             return await self._runner.retry(cmd.job_id)
 
 
