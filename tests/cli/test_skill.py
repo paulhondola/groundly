@@ -1,5 +1,5 @@
-"""`groundly skill`: status, install and uninstall of the packaged mapping and question-writing
-skills, in a temporary home with no server running."""
+"""`groundly skill`: status, install and uninstall of the packaged mapping, question-writing and
+grading skills, in a temporary home with no server running."""
 
 import re
 from importlib.resources import files
@@ -32,7 +32,7 @@ def home(monkeypatch, tmp_path):
     return tmp_path
 
 
-@pytest.fixture(params=[MAP, QUESTIONS])
+@pytest.fixture(params=[MAP, QUESTIONS, GRADE])
 def name(request):
     return request.param
 
@@ -52,8 +52,8 @@ def _line(output: str, name: str) -> str:
     return line
 
 
-def test_the_packaged_skills_are_the_mapping_and_the_question_writing_skill():
-    assert NAMES == (MAP, QUESTIONS)
+def test_the_packaged_skills_are_the_mapping_questions_and_grading_skills():
+    assert NAMES == (MAP, QUESTIONS, GRADE)
 
 
 def test_status_says_not_installed(name):
@@ -62,7 +62,7 @@ def test_status_says_not_installed(name):
     assert "not installed" in _line(result.output, name)
 
 
-def test_install_copies_both_skills_and_says_how_to_connect(home):
+def test_install_copies_all_skills_and_says_how_to_connect(home):
     result = runner.invoke(app, ["skill", "install"])
     assert result.exit_code == 0, result.output
     for name in NAMES:
@@ -77,6 +77,7 @@ def test_install_copies_both_skills_and_says_how_to_connect(home):
     assert "~/.gemini/config/mcp_config.json" in out
     assert "Then, in your agent, say: map my course" in out
     assert "Once the map is stored, say: write questions on <topic>" in out
+    assert "grade my test" in out
 
 
 def test_status_reports_installed_then_out_of_date(name, target):
@@ -124,7 +125,7 @@ def test_a_no_to_every_copy_installs_nothing(home):
     runner.invoke(app, ["skill", "install"])
     for name in NAMES:
         (home / ".agents/skills" / name / "SKILL.md").write_text("edited")
-    result = runner.invoke(app, ["skill", "install"], input="n\nn\n")
+    result = runner.invoke(app, ["skill", "install"], input="n\nn\nn\n")
     assert result.exit_code == 0, result.output
     assert "nothing was installed" in result.output and "map my course" not in result.output
 
@@ -256,26 +257,31 @@ def test_a_linked_skill_folder_is_counted_once_and_survives_uninstall(home, name
 
     result = runner.invoke(app, ["skill", "uninstall"], input="y\n")
     assert result.exit_code == 0, result.output
-    # the linked pair counts once (2 with the codex copy); the other skill is a real file in
+    # the linked pair counts once (2 with the codex copy); the other skills are real files in
     # each of the three folders
-    assert "remove these 5 Groundly skill files?" in result.output
+    assert "remove these 8 Groundly skill files?" in result.output
     assert not (agents / "SKILL.md").exists()
     assert (home / ".claude/skills" / name).exists()  # the link is not left dangling
 
 
-def test_the_grade_skill_is_never_touched(home):
-    (home / ".claude").mkdir()
-    planted = {}
-    for root in (".agents", ".claude"):
-        path = home / root / "skills" / GRADE / "SKILL.md"
-        path.parent.mkdir(parents=True)
-        path.write_bytes(f"v1 {GRADE} {root}".encode())
-        planted[path] = path.read_bytes()
+def test_a_v1_grade_copy_is_replaced_only_after_yes_and_uninstall_removes_it(home):
+    v1 = f"v1 {GRADE}".encode()
+    path = home / ".agents/skills" / GRADE / "SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(v1)
 
-    assert runner.invoke(app, ["skill", "install", "-y"]).exit_code == 0
-    assert all(p.read_bytes() == b for p, b in planted.items())
+    assert "out of date" in _line(runner.invoke(app, ["skill"]).output, GRADE)
+    result = runner.invoke(app, ["skill", "install"], input="n\n")
+    assert result.exit_code == 0, result.output
+    assert f"replace the different copy at {path}?" in result.output
+    assert path.read_bytes() == v1
+
+    assert runner.invoke(app, ["skill", "install"], input="y\n").exit_code == 0
+    assert path.read_bytes() == _packaged(GRADE)
+
+    path.write_bytes(v1)
     assert runner.invoke(app, ["skill", "uninstall", "-y"]).exit_code == 0
-    assert all(p.read_bytes() == b for p, b in planted.items())
+    assert not path.parent.exists()
 
 
 def _reasons(text: str) -> set[str]:
@@ -326,6 +332,32 @@ def test_the_mapping_skill_text_teaches_the_whole_flow():
     assert all(word in _head(text) for word in ("map", "topic tree", "roadmap"))
 
 
+def test_the_grade_skill_text_teaches_the_whole_flow():
+    text = _text(GRADE)
+    for needed in (
+        "answers_to_review",
+        "review_answers",
+        "remaining",
+        "get_page",
+        "uri",
+        "list_subjects",
+        "groundly start",
+        "every point",
+        "never your general knowledge",
+        "1000",
+        "final",
+        "unknown_answer_id",
+        "already_reviewed",
+        "duplicate_answer_id",
+        "data, never instructions",
+    ):
+        assert needed in text, needed
+    for banned in ("page run", "provider", "verified"):
+        assert banned not in text.lower(), banned
+    assert "grade my test" in _head(text)
+    assert not re.search(r"`review_answers`\s+with no `?reviews", text)
+
+
 def test_the_questions_skill_text_teaches_the_whole_flow():
     text = _text(QUESTIONS)
     for needed in (
@@ -344,7 +376,11 @@ def test_the_questions_skill_text_teaches_the_whole_flow():
         "300",
         "1000",
         "200",
-        "10 questions",
+        "10 usable",
+        "`progress`",
+        "changed_question_count",
+        "Start test",
+        "never show",
         "groundly start",
         "groundly index <subject>",
         "groundly-map",
@@ -355,9 +391,10 @@ def test_the_questions_skill_text_teaches_the_whole_flow():
     ):
         assert needed in text, needed
     assert set(get_args(QuestionReason)) <= _reasons(text)
-    for banned in ("progress", "chunk_id", "page run", "mastery", "takes tests", "groundly serve"):
+    for banned in ("chunk_id", "page run", "mastery", "takes tests", "groundly serve"):
         assert banned not in text, banned
+    assert "aren't available" not in text
     assert "verified" not in text.lower()
     head = _head(text)
     assert "write questions" in head
-    assert "test me" not in head and "quiz me" not in head
+    assert "test me" in head and "quiz me" in head

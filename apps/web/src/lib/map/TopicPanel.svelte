@@ -3,19 +3,34 @@
   import { Dialog } from "bits-ui";
   import { Button } from "#lib/components/ui/button/index.js";
   import type { TopicNode } from "#lib/map/filter.js";
+  import Passages from "#lib/map/Passages.svelte";
   import { questionCount } from "#lib/map/questions.js";
-  import { isPdf, materialHref } from "#lib/subjects/material.js";
+  import { lengths, masteryLabel, type TopicProgress } from "#lib/practice/mastery.js";
 
   interface Props {
     subject: string;
     topic: TopicNode | undefined;
+    /** Absent while the progress loads or when it could not be read. */
+    progress: TopicProgress | undefined;
     /** Beside the map; otherwise a modal sheet over it. */
     wide: boolean;
     onclose: () => void;
     returnFocus: () => void;
   }
 
-  let { subject, topic, wide, onclose, returnFocus }: Props = $props();
+  let { subject, topic, progress, wide, onclose, returnFocus }: Props = $props();
+
+  // Usable questions are the ones a test can draw; those from changed sources are left out.
+  const usable = $derived(topic ? topic.question_count - topic.changed_question_count : 0);
+  const offered = $derived(lengths(usable));
+  let picked = $state<number | null>(null);
+  const length = $derived(
+    picked !== null && offered.includes(picked) ? picked : offered.includes(10) ? 10 : offered[0],
+  );
+  $effect.pre(() => {
+    void topic?.id;
+    picked = null;
+  });
 
   function focusHeading(event: Event) {
     event.preventDefault();
@@ -33,52 +48,44 @@
     </Button>
   </div>
   <p class="text-sm leading-relaxed">{shown.summary}</p>
+  {#if progress}
+    <p class="text-sm font-medium">{masteryLabel(progress) ?? "Not started"}</p>
+  {/if}
   <p class="text-sm text-muted-foreground">
     {#if shown.question_count === 0}
       No questions yet
     {:else}
       {questionCount(shown.question_count)}{shown.changed_question_count > 0
-        ? `, ${shown.changed_question_count} from changed sources`
+        ? `, ${shown.changed_question_count} from changed sources, left out of tests`
         : ""}
     {/if}
   </p>
+  {#if usable > 0}
+    <div class="flex flex-nowrap items-center gap-2">
+      <label for="test-length" class="text-sm whitespace-nowrap">Questions</label>
+      <select
+        id="test-length"
+        value={length}
+        onchange={(event) => (picked = Number(event.currentTarget.value))}
+        class="h-9 min-w-0 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground"
+      >
+        {#each offered as n (n)}
+          <option value={n}>{n >= usable ? `All ${usable}` : n}</option>
+        {/each}
+      </select>
+      <Button href={`/s/${encodeURIComponent(subject)}/test?topic=${shown.id}&n=${length}`}>
+        Start test
+      </Button>
+    </div>
+  {:else}
+    <p class="text-sm">
+      Tell your agent: <code class="font-mono">write questions on {shown.title}</code>
+    </p>
+  {/if}
   {#if shown.source_changed}
     <p class="text-sm text-muted-foreground">Ask your agent to update the map.</p>
   {/if}
-  <ul class="flex flex-col divide-y divide-border border-t border-border" role="list" aria-label="Passages">
-    {#each shown.sources as source, i (i)}
-      {@const where =
-        `${source.source}/${source.relative_path}` +
-        (source.page === null ? "" : ` · page ${source.page}`)}
-      <li class="flex flex-col gap-1 py-3">
-        <p class="text-xs text-muted-foreground">
-          {#if source.state === "current" && source.available && isPdf(source.relative_path)}
-            <a
-              href={materialHref(subject, source.source, source.relative_path, source.page)}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-sveltekit-reload
-              class="text-foreground underline underline-offset-4 hover:opacity-75">{where}</a
-            >
-          {:else}
-            {where}
-          {/if}
-        </p>
-        {#if source.heading_path}
-          <p class="text-xs font-medium">{source.heading_path}</p>
-        {/if}
-        {#if source.state === "changed"}
-          <p class="text-xs text-destructive">from an earlier version of this file</p>
-        {:else if source.state === "removed"}
-          <p class="text-xs text-destructive">this file was removed</p>
-        {/if}
-        {#if !source.available && source.state !== "removed"}
-          <p class="text-xs text-destructive">unavailable</p>
-        {/if}
-        <p class="text-sm leading-relaxed whitespace-pre-wrap">{source.text}</p>
-      </li>
-    {/each}
-  </ul>
+  <Passages {subject} sources={shown.sources} />
 {/snippet}
 
 {#if wide}
@@ -87,7 +94,7 @@
     <aside
       aria-labelledby="topic-panel-title"
       onkeydown={(event) => event.key === "Escape" && onclose()}
-      class="sticky top-4 flex max-h-[calc(100dvh-2rem)] min-w-0 flex-[1_1_20rem] flex-col gap-3 overflow-y-auto rounded-xl border border-border p-4 [overflow-wrap:anywhere]"
+      class="sticky top-4 flex max-h-[calc(100dvh-2rem)] min-w-0 flex-[0_0_20rem] flex-col gap-3 overflow-y-auto rounded-xl border border-border p-4 [overflow-wrap:anywhere]"
     >
       {@render content(topic)}
     </aside>

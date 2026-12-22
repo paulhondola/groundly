@@ -1,12 +1,19 @@
 """What both gates share: keeping stored passages current as their files are indexed again."""
 
 import logging
+from typing import Any
 
 from groundly_contracts.rag import RagPageRequest
 
 from groundly_server.infra.workers import RagFailed
-from groundly_server.modules.grounding.domain import REPRESENTATION, Confirmation, Unconfirmed
+from groundly_server.modules.grounding.domain import (
+    REPRESENTATION,
+    Confirmation,
+    Evidence,
+    Unconfirmed,
+)
 from groundly_server.modules.grounding.ports import CourseFiles, HeldFiles, MapStore, PassagePages
+from groundly_server.modules.retrieval import citation_uri
 from groundly_server.modules.subjects import Material, SubjectName, SubjectNotFound
 
 log = logging.getLogger(__name__)
@@ -64,3 +71,21 @@ async def index_incomplete(subject: str, materials: list[Material], held: HeldFi
         for m in materials
         if m.available and m.status == "indexed"
     )
+
+
+def topic_source(subject: str, present: dict[str, bool], s: Evidence) -> dict[str, Any]:
+    """What the map and the bank both show of a stored passage."""
+    return {
+        # A link only while it resolves to the stored text: current, in a file indexed in full.
+        "uri": citation_uri(subject, s.source, s.relative_path, s.page)
+        if s.state == "current" and s.indexed
+        else None,
+        "source": s.source,
+        "relative_path": s.relative_path,
+        "page": s.page,
+        "heading_path": s.heading_path,
+        "text": s.text,
+        "state": s.state,
+        # "removed" is exactly a file the last scan did not find.
+        "available": s.state != "removed" and present.get(s.source, False),
+    }

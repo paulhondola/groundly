@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdirSync, realpathSync, readFileSync, readdirSync, writeFileSync, renameSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
@@ -9,6 +10,8 @@ export const commonGitDir = (root: string) => git(root, "rev-parse", "--path-for
 export const stateDirectory = (root: string) => join(gitDir(root), "groundly-delivery");
 export const archiveDirectory = (root: string) => join(commonGitDir(root), "groundly-delivery", "archive");
 const metadata = (root: string) => join(stateDirectory(root), "phase.json");
+// New phases open inside the main checkout, wherever the command runs from.
+export const defaultWorkspaceHome = (root: string) => join(dirname(commonGitDir(root)), ".claude", "worktrees");
 
 export function workspaceRoots(root: string): string[] {
   const common = commonGitDir(root);
@@ -92,6 +95,18 @@ function refuseArchivedPhase(root: string, phase: string): void {
   }
 }
 
+function ensureHooks(root: string): void {
+  if (!existsSync(join(root, "lefthook.yml"))) return;
+  const hook = join(commonGitDir(root), "hooks", "pre-commit");
+  if (existsSync(hook) && readFileSync(hook, "utf8").includes("lefthook")) return;
+  try {
+    execFileSync("lefthook", ["install"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  } catch (error) {
+    const { message } = error as Error;
+    throw new Error(`Install lefthook hooks before starting a phase: ${message}`);
+  }
+}
+
 export function ensureWorkspace(root: string, phase: string, workspaceHome: string): PhaseWorkspace {
   requireCondition(isAbsolute(workspaceHome), "Use an absolute workspace home");
   validate(phase);
@@ -100,12 +115,16 @@ export function ensureWorkspace(root: string, phase: string, workspaceHome: stri
     const existing = findWorkspace(root, phase);
     if (!existing) return null;
     const current = phaseWorkspace(existing.root);
-    if (!current) return register(existing);
+    if (!current) {
+      ensureHooks(existing.root);
+      return register(existing);
+    }
     requireCondition(current.phase === phase, `Workspace now belongs to phase ${current.phase}; reopen it by that ID`);
     // Until a delivery starts, the phase follows its branch from one form of the name to the other.
     const actual = branch(existing.root);
     const renamed = actual !== current.branch && phaseBranches(phase).includes(actual)
       && !existsSync(join(stateDirectory(existing.root), "run.json"));
+    ensureHooks(existing.root);
     return renamed ? register({ ...current, branch: actual }) : current;
   };
   const registered = changeInventory(root, phase, reuse);
@@ -124,7 +143,9 @@ export function ensureWorkspace(root: string, phase: string, workspaceHome: stri
     requireCondition(!legacy || !branches.includes(name), `Two local branches match phase ${phase}`);
     if (legacy || branches.includes(name)) git(root, "worktree", "add", target, legacy ?? name);
     else git(root, "worktree", "add", "-b", name, target, "origin/main");
-    return register({ phase, branch: branch(target), root: realpathSync(target), gitDir: gitDir(target) });
+    const resolved = realpathSync(target);
+    ensureHooks(resolved);
+    return register({ phase, branch: branch(target), root: resolved, gitDir: gitDir(target) });
   });
 }
 

@@ -31,6 +31,20 @@ export interface Review {
 
 export type RoundKind = "ci" | "review";
 
+// What happens to a PR after it is marked ready, until it is merged.
+export interface Landing {
+  // The newest head whose agent-written lines have all been reviewed. A clean merge of main keeps it current.
+  reviewed: string;
+  // Merges of main accepted so far.
+  laps: number;
+  // Fixes accepted since the last merge of main.
+  fixed: ("ci" | "review")[];
+  // Why Paul merges this PR. A held run never merges itself.
+  hold?: string;
+  // The conflict a merge-resolver is working on.
+  resolving?: { target: string; conflicts: string[] };
+}
+
 // `head` is the last commit the script accepted. `planBlob` is the approved plan.
 export interface SessionLocator {
   host: "codex" | "claude-code";
@@ -53,6 +67,7 @@ export interface Run {
   review: Review | null;
   done: boolean;
   readyPending?: boolean;
+  landing?: Landing;
 }
 
 export type Next =
@@ -60,7 +75,9 @@ export type Next =
   | { step: "fix-ci"; runId: number; attempt: number }
   | { step: "fix-review"; blockers: Finding[] }
   | { step: "ask"; reason: string }
-  | { step: "check-fix" | "publish" | "ci" | "review" | "ready" | "done" };
+  | { step: "resolve"; target: string; conflicts: string[] }
+  | { step: "held"; reason: string; blockers: Finding[] }
+  | { step: "check-fix" | "publish" | "ci" | "review" | "ready" | "land" | "done" };
 
 export interface Status {
   plan: string;
@@ -71,6 +88,7 @@ export interface Status {
   rounds: Run["rounds"];
   notes: string[];
   pr: PullRequest | null;
+  landing?: Landing;
 }
 
 // Files that control a run. A run must not rewrite its own rules.
@@ -165,7 +183,8 @@ function needsAcceptance(root: string, run: Run): string | null {
     return "The plan changed since it was approved:\n" +
       git(root, "diff", run.planBlob, `HEAD:${run.plan}`);
   }
-  if (git(root, "rev-list", "--merges", `${run.head}..HEAD`)) {
+  // During landing, `land` checks every merge itself.
+  if (!run.landing && git(root, "rev-list", "--merges", `${run.head}..HEAD`)) {
     return "The branch has a merge commit this run hasn't accepted";
   }
   return null;
@@ -325,7 +344,15 @@ export function fix(root: string): Run {
   const run = loadActive(root);
   const next = pendingTask(root, run);
   requireCondition(!next, `Task ${next?.number} is next`);
-  return acceptCommits(root, run, null);
+  const accepted = acceptCommits(root, run, null);
+  const { landing } = run;
+  if (!landing) return accepted;
+  // No reviewer has read a fix made after the review, so Paul merges.
+  const kind = run.ci?.head === run.head && run.ci.result === "failed" ? "ci" : "review";
+  return save(root, {
+    ...accepted,
+    landing: { ...landing, hold: landing.hold ?? "fixed after merging main", fixed: [...landing.fixed, kind] },
+  });
 }
 
 export function note(root: string, text: string): Run {
@@ -351,14 +378,31 @@ export const openBlockers = (review: Review) =>
 
 function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision: string): Next {
   if (!pr && run.pr) return { step: "ask", reason: `The delivery's PR could not be found: ${run.pr.url}` };
+  // `land` closes the record of a PR that was merged after it was ready.
+  if (pr?.state === "MERGED" && run.landing) return { step: "land" };
   if (pr && pr.state !== "OPEN") return { step: "ask", reason: `PR ${pr.url} was ${pr.state.toLowerCase()} during the run` };
   if (pr && pr.baseRefName !== "main") return { step: "ask", reason: `PR ${pr.url} doesn't target main` };
   if (pr && !run.pr && !isAncestor(root, run.start, pr.headRefOid)) {
     return { step: "ask", reason: `The open PR does not contain this delivery's starting commit: ${pr.url}` };
   }
+  const { landing } = run;
+  if (landing?.resolving) return { step: "resolve", ...landing.resolving };
   if (pr?.headRefOid !== revision) return { step: "publish" };
   if (run.ci?.head !== revision) return { step: "ci" };
-  if (run.ci.result === "failed") return { step: "fix-ci", runId: run.ci.runId, attempt: run.ci.attempt };
+  if (run.ci.result === "failed") {
+    if (landing?.fixed.includes("ci")) return { step: "ask", reason: "CI failed again after a fix made while landing" };
+    return { step: "fix-ci", runId: run.ci.runId, attempt: run.ci.attempt };
+  }
+  if (landing) {
+    if (!landing.hold) {
+      return landing.reviewed === revision ? { step: "land" }
+        : { step: "ask", reason: "The branch has changes no reviewer has read" };
+    }
+    if (landing.reviewed !== revision) return { step: "review" };
+    const blockers = run.review ? openBlockers(run.review) : [];
+    if (blockers.length && !landing.fixed.includes("review")) return { step: "fix-review", blockers };
+    return { step: "held", reason: landing.hold, blockers };
+  }
   if (run.review?.head !== revision) return { step: "review" };
   const blockers = openBlockers(run.review);
   return blockers.length ? { step: "fix-review", blockers } : { step: "ready" };
@@ -369,7 +413,7 @@ export function status(root: string): Status | null {
   if (!run) return null;
   const report = (next: Next, pr: PullRequest | null = null): Status => ({
     plan: run.plan, branch: run.branch, head: run.head, dirty: !isClean(root), next,
-    rounds: run.rounds, notes: run.notes, pr,
+    rounds: run.rounds, notes: run.notes, pr, ...(run.landing ? { landing: run.landing } : {}),
   });
   if (run.done) return report({ step: "done" }, run.pr ? findPr(root, run) : null);
   loadActive(root);
@@ -377,7 +421,12 @@ export function status(root: string): Status | null {
   if (reason) return report({ step: "ask", reason });
   const pending = pendingTask(root, run);
   const revision = head(root);
-  if (revision !== run.head) return report(pending ? { step: "check-task", task: pending.number, title: pending.title } : { step: "check-fix" });
+  if (revision !== run.head) {
+    // A merge during landing is `land`'s to accept or refuse.
+    const merge = git(root, "rev-list", "--parents", "-1", "HEAD").split(" ").length === 3;
+    if (run.landing && merge) return report({ step: "land" });
+    return report(pending ? { step: "check-task", task: pending.number, title: pending.title } : { step: "check-fix" });
+  }
   if (pending) return report({ step: "task", task: pending.number, title: pending.title });
   const pr = findPr(root, run);
   return report(nextAfterTasks(root, run, pr, revision), pr);

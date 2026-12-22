@@ -191,3 +191,132 @@ async def test_no_question_text_reaches_a_trace(core, tmp_path):
         rows = c.execute("select * from spans").fetchall()
     assert {"SubmitQuestions", "GetTopic", "RemoveQuestions"} <= {row[3] for row in rows}
     assert "SECRET" not in repr(rows)
+
+
+async def test_no_answer_or_review_reaches_a_trace(core, tmp_path, caplog):
+    app, client = core
+    db = tmp_path / "traces-practice.db"
+    folder = tmp_path / "course"
+    folder.mkdir()
+    (folder / "notes.md").write_text(
+        "# Heading\n\nzebrafish quorum ledger SECRET_title harmonica lantern\n"
+    )
+    origin = {"Origin": "http://127.0.0.1:8765"}
+    base = "/api/subjects/course"
+
+    setup_tracing("groundly-server", db)
+    try:
+        await indexed(client, "course", path=str(folder))
+        async with Client(app.state.mcp) as mcp:
+
+            async def call(tool, **arguments):
+                result = await mcp.call_tool(tool, {"subject": "course", **arguments})
+                return result.structured_content
+
+            tree = [
+                {
+                    "title": "zebrafish quorum ledger SECRET_title",
+                    "summary": "zebrafish quorum ledger harmonica lantern",
+                }
+            ]
+            stored = await call("submit_tree", tree=tree)
+            assert stored["accepted"], stored["rejections"]
+            topic_id = stored["topics"][0]["id"]
+            handle = (await call("topic", topic_id=topic_id))["sources"][0]["handle"]
+            words = "zebrafish quorum ledger SECRET_title harmonica lantern"
+            options = [
+                {"text": "SECRET_right", "correct": True},
+                {"text": "SECRET_wrong", "correct": False},
+            ]
+            questions = [
+                {
+                    "kind": "single",
+                    "stem": f"SECRET_stem {words}",
+                    "code": "SECRET_code = 1",
+                    "options": options,
+                    "handles": [handle],
+                },
+                {
+                    "kind": "open",
+                    "stem": f"SECRET_open {words}",
+                    "reference_answer": "SECRET_reference",
+                    "handles": [handle],
+                },
+            ]
+            added = await call("submit_questions", topic_id=topic_id, questions=questions)
+            single, open_ = (a["id"] for a in added["accepted"])
+
+            drawn = (await client.get(f"{base}/test", params={"topic": topic_id})).json()
+            checked = await client.post(
+                f"{base}/questions/{single}/check",
+                json={"bank": drawn["bank"], "selected": [0]},
+                headers=origin,
+            )
+            assert checked.status_code == 200
+            answers = [
+                {"question_id": single, "selected": [0]},
+                {"question_id": open_, "text": "SECRET_written"},
+            ]
+            made = await client.post(
+                f"{base}/attempts",
+                json={"token": "SECRET_token", "bank": drawn["bank"], "answers": answers},
+                headers=origin,
+            )
+            assert made.status_code == 200
+            refused = await client.post(
+                f"{base}/attempts",
+                json={"token": "SECRET_token2", "bank": "SECRET_bank", "answers": answers},
+                headers=origin,
+            )
+            assert refused.status_code == 409
+            assert (await client.get(f"{base}/attempts/{made.json()['id']}")).status_code == 200
+            assert (await client.get(f"{base}/attempts")).status_code == 200
+
+            await call("progress")
+            (waiting,) = (await call("answers_to_review"))["answers"]
+            review = {"answer_id": waiting["answer_id"], "correct": True, "comment": "SECRET_note"}
+            progress_db = tmp_path / "home/subjects/course/progress.db"
+            for table, action in (("attempts", "INSERT"), ("answers", "INSERT")):
+                with sqlite3.connect(progress_db) as conn:
+                    conn.execute(
+                        f"CREATE TRIGGER broken BEFORE {action} ON {table} "
+                        "BEGIN SELECT RAISE(FAIL, 'storage fault'); END"
+                    )
+                failed = await client.post(
+                    f"{base}/attempts",
+                    json={"token": "SECRET_failed", "bank": drawn["bank"], "answers": answers},
+                    headers=origin,
+                )
+                assert failed.status_code == 409 and "SECRET" not in failed.text
+                with sqlite3.connect(progress_db) as conn:
+                    conn.execute("DROP TRIGGER broken")
+            with sqlite3.connect(progress_db) as conn:
+                conn.execute(
+                    "CREATE TRIGGER broken BEFORE UPDATE ON answers "
+                    "BEGIN SELECT RAISE(FAIL, 'storage fault'); END"
+                )
+            with pytest.raises(ToolError, match="progress.db") as fault:
+                await call("review_answers", reviews=[review])
+            assert "SECRET" not in str(fault.value)
+            with sqlite3.connect(progress_db) as conn:
+                conn.execute("DROP TRIGGER broken")
+            assert "SECRET" not in caplog.text
+            await call("review_answers", reviews=[review])
+            with pytest.raises(ToolError):
+                await call("review_answers", reviews=[review])
+    finally:
+        shutdown_tracing()
+
+    with sqlite3.connect(db) as c:
+        rows = c.execute("select * from spans").fetchall()
+    assert {
+        "DrawTest",
+        "CheckAnswer",
+        "SubmitAttempt",
+        "GetAttempt",
+        "ListAttempts",
+        "GetProgress",
+        "GetAnswersToReview",
+        "ReviewAnswers",
+    } <= {row[3] for row in rows}
+    assert "SECRET" not in repr(rows)

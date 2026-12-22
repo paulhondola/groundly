@@ -1,6 +1,372 @@
 {
   "components": {
     "schemas": {
+      "AnswerInput": {
+        "additionalProperties": false,
+        "properties": {
+          "question_id": {
+            "title": "Question Id",
+            "type": "integer"
+          },
+          "selected": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "question_id"
+        ],
+        "title": "AnswerInput",
+        "type": "object"
+      },
+      "AnswerResult": {
+        "additionalProperties": false,
+        "description": "A removed question keeps its outcome and the student's own answer, and loses its text.",
+        "properties": {
+          "answer_id": {
+            "title": "Answer Id",
+            "type": "integer"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "kind": {
+            "enum": [
+              "single",
+              "multiple",
+              "open"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/ResultOption"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "question_id": {
+            "title": "Question Id",
+            "type": "integer"
+          },
+          "reference_answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Answer"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "boolean"
+          },
+          "selected": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/TopicSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "correct",
+              "wrong",
+              "awaiting",
+              "unreviewable"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "stem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stem"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "topic_id": {
+            "title": "Topic Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "answer_id",
+          "question_id",
+          "topic_id",
+          "kind",
+          "state",
+          "removed",
+          "stem",
+          "code",
+          "options",
+          "selected",
+          "text",
+          "reference_answer",
+          "comment",
+          "sources"
+        ],
+        "title": "AnswerResult",
+        "type": "object"
+      },
+      "AttemptBody": {
+        "additionalProperties": false,
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/AnswerInput"
+            },
+            "title": "Answers",
+            "type": "array"
+          },
+          "bank": {
+            "title": "Bank",
+            "type": "string"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          },
+          "topic_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Id"
+          }
+        },
+        "required": [
+          "token",
+          "bank",
+          "answers"
+        ],
+        "title": "AttemptBody",
+        "type": "object"
+      },
+      "AttemptCreated": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "AttemptCreated",
+        "type": "object"
+      },
+      "AttemptList": {
+        "additionalProperties": false,
+        "properties": {
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/AttemptSummary"
+            },
+            "title": "Attempts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "attempts"
+        ],
+        "title": "AttemptList",
+        "type": "object"
+      },
+      "AttemptResult": {
+        "additionalProperties": false,
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/AnswerResult"
+            },
+            "title": "Answers",
+            "type": "array"
+          },
+          "drawn": {
+            "title": "Drawn",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "scope_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Title"
+          },
+          "scope_topic_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Topic Id"
+          },
+          "score": {
+            "$ref": "#/components/schemas/Score"
+          },
+          "submitted_at": {
+            "title": "Submitted At",
+            "type": "string"
+          },
+          "topics": {
+            "items": {
+              "$ref": "#/components/schemas/TopicProgress"
+            },
+            "title": "Topics",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "submitted_at",
+          "scope_topic_id",
+          "scope_title",
+          "score",
+          "drawn",
+          "answers",
+          "topics"
+        ],
+        "title": "AttemptResult",
+        "type": "object"
+      },
+      "AttemptSummary": {
+        "additionalProperties": false,
+        "description": "`scope_title` is null for the whole course and for a topic that has gone; `scope_topic_id`\ntells them apart. A score is provisional while `score.awaiting` is above 0.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "scope_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Title"
+          },
+          "scope_topic_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Topic Id"
+          },
+          "score": {
+            "$ref": "#/components/schemas/Score"
+          },
+          "submitted_at": {
+            "title": "Submitted At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "submitted_at",
+          "scope_topic_id",
+          "scope_title",
+          "score"
+        ],
+        "title": "AttemptSummary",
+        "type": "object"
+      },
       "BrokenSubject": {
         "additionalProperties": false,
         "description": "A subject whose manifest.json or sources.toml cannot be read; `error` names the fault.",
@@ -144,6 +510,58 @@
         "title": "CacheUsage",
         "type": "object"
       },
+      "CheckBody": {
+        "additionalProperties": false,
+        "properties": {
+          "bank": {
+            "title": "Bank",
+            "type": "string"
+          },
+          "selected": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Selected",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bank",
+          "selected"
+        ],
+        "title": "CheckBody",
+        "type": "object"
+      },
+      "CheckResult": {
+        "additionalProperties": false,
+        "properties": {
+          "correct": {
+            "title": "Correct",
+            "type": "boolean"
+          },
+          "key": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Key",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/TopicSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "correct",
+          "key",
+          "sources"
+        ],
+        "title": "CheckResult",
+        "type": "object"
+      },
       "CoreStatus": {
         "additionalProperties": false,
         "properties": {
@@ -163,6 +581,110 @@
           "memory_mb"
         ],
         "title": "CoreStatus",
+        "type": "object"
+      },
+      "DrawnOption": {
+        "additionalProperties": false,
+        "properties": {
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "position",
+          "text"
+        ],
+        "title": "DrawnOption",
+        "type": "object"
+      },
+      "DrawnQuestion": {
+        "additionalProperties": false,
+        "description": "A question as a test shows it: no key and no reference answer.",
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "single",
+              "multiple",
+              "open"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/DrawnOption"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "stem": {
+            "title": "Stem",
+            "type": "string"
+          },
+          "topic_id": {
+            "title": "Topic Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "topic_id",
+          "kind",
+          "stem",
+          "code",
+          "options"
+        ],
+        "title": "DrawnQuestion",
+        "type": "object"
+      },
+      "DrawnTest": {
+        "additionalProperties": false,
+        "description": "`bank` is the marker to send back with a check or a submit; null while the subject has no\nquestion bank.",
+        "properties": {
+          "bank": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/DrawnQuestion"
+            },
+            "title": "Questions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bank",
+          "questions"
+        ],
+        "title": "DrawnTest",
         "type": "object"
       },
       "Empty": {
@@ -979,6 +1501,54 @@
         "title": "Removed",
         "type": "object"
       },
+      "ResultOption": {
+        "additionalProperties": false,
+        "properties": {
+          "correct": {
+            "title": "Correct",
+            "type": "boolean"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "position",
+          "text",
+          "correct"
+        ],
+        "title": "ResultOption",
+        "type": "object"
+      },
+      "Score": {
+        "additionalProperties": false,
+        "properties": {
+          "awaiting": {
+            "title": "Awaiting",
+            "type": "integer"
+          },
+          "correct": {
+            "title": "Correct",
+            "type": "integer"
+          },
+          "graded": {
+            "title": "Graded",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "correct",
+          "graded",
+          "awaiting"
+        ],
+        "title": "Score",
+        "type": "object"
+      },
       "SearchHit": {
         "additionalProperties": false,
         "properties": {
@@ -1238,6 +1808,33 @@
         "title": "SubjectOutline",
         "type": "object"
       },
+      "SubjectProgress": {
+        "additionalProperties": false,
+        "properties": {
+          "awaiting_review": {
+            "title": "Awaiting Review",
+            "type": "integer"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "topics": {
+            "items": {
+              "$ref": "#/components/schemas/TopicProgress"
+            },
+            "title": "Topics",
+            "type": "array"
+          }
+        },
+        "required": [
+          "subject",
+          "awaiting_review",
+          "topics"
+        ],
+        "title": "SubjectProgress",
+        "type": "object"
+      },
       "SubjectTree": {
         "additionalProperties": false,
         "properties": {
@@ -1330,6 +1927,81 @@
           "subtopics"
         ],
         "title": "TopicNode",
+        "type": "object"
+      },
+      "TopicProgress": {
+        "additionalProperties": false,
+        "description": "`recent` is how many of the last 10 graded answers exist. A big topic reads its\nsubtopics' answers and counts their questions.",
+        "properties": {
+          "changed_question_count": {
+            "title": "Changed Question Count",
+            "type": "integer"
+          },
+          "graded": {
+            "title": "Graded",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "question_count": {
+            "title": "Question Count",
+            "type": "integer"
+          },
+          "recent": {
+            "title": "Recent",
+            "type": "integer"
+          },
+          "recent_correct": {
+            "title": "Recent Correct",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "not_started",
+              "in_progress",
+              "mastered"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "subtopics": {
+            "items": {
+              "$ref": "#/components/schemas/TopicProgress"
+            },
+            "title": "Subtopics",
+            "type": "array"
+          },
+          "subtopics_mastered": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtopics Mastered"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "question_count",
+          "changed_question_count",
+          "graded",
+          "recent",
+          "recent_correct",
+          "state",
+          "subtopics_mastered",
+          "subtopics"
+        ],
+        "title": "TopicProgress",
         "type": "object"
       },
       "TopicSource": {
@@ -1932,6 +2604,140 @@
         "summary": "Subjects"
       }
     },
+    "/api/subjects/{subject}/attempts": {
+      "get": {
+        "operationId": "attempts_api_subjects__subject__attempts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subject",
+            "required": true,
+            "schema": {
+              "title": "Subject",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttemptList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Attempts"
+      },
+      "post": {
+        "operationId": "submit_attempt_api_subjects__subject__attempts_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subject",
+            "required": true,
+            "schema": {
+              "title": "Subject",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttemptBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttemptCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Attempt"
+      }
+    },
+    "/api/subjects/{subject}/attempts/{attempt_id}": {
+      "get": {
+        "operationId": "attempt_api_subjects__subject__attempts__attempt_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subject",
+            "required": true,
+            "schema": {
+              "title": "Subject",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "attempt_id",
+            "required": true,
+            "schema": {
+              "title": "Attempt Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttemptResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Attempt"
+      }
+    },
     "/api/subjects/{subject}/index": {
       "post": {
         "description": "Queue indexing; the work runs in the job, never in the request. With a path: link the\nfolder if it is new, then index that source only. Without: re-index every source.",
@@ -2019,6 +2825,103 @@
           }
         },
         "summary": "Outline"
+      }
+    },
+    "/api/subjects/{subject}/progress": {
+      "get": {
+        "operationId": "progress_api_subjects__subject__progress_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subject",
+            "required": true,
+            "schema": {
+              "title": "Subject",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubjectProgress"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Progress"
+      }
+    },
+    "/api/subjects/{subject}/questions/{question_id}/check": {
+      "post": {
+        "operationId": "check_answer_api_subjects__subject__questions__question_id__check_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subject",
+            "required": true,
+            "schema": {
+              "title": "Subject",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Check Answer"
       }
     },
     "/api/subjects/{subject}/remove": {
@@ -2149,6 +3052,71 @@
           }
         },
         "summary": "Search"
+      }
+    },
+    "/api/subjects/{subject}/test": {
+      "get": {
+        "operationId": "draw_test_api_subjects__subject__test_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subject",
+            "required": true,
+            "schema": {
+              "title": "Subject",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "topic",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Topic"
+            }
+          },
+          {
+            "in": "query",
+            "name": "n",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "title": "N",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DrawnTest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Draw Test"
       }
     },
     "/api/subjects/{subject}/title": {

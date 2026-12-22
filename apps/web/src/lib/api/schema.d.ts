@@ -231,6 +231,41 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/subjects/{subject}/attempts": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Attempts */
+    get: operations["attempts_api_subjects__subject__attempts_get"];
+    put?: never;
+    /** Submit Attempt */
+    post: operations["submit_attempt_api_subjects__subject__attempts_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/subjects/{subject}/attempts/{attempt_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Attempt */
+    get: operations["attempt_api_subjects__subject__attempts__attempt_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/subjects/{subject}/index": {
     parameters: {
       query?: never;
@@ -269,6 +304,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/subjects/{subject}/progress": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Progress */
+    get: operations["progress_api_subjects__subject__progress_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/subjects/{subject}/questions/{question_id}/check": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Check Answer */
+    post: operations["check_answer_api_subjects__subject__questions__question_id__check_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/subjects/{subject}/remove": {
     parameters: {
       query?: never;
@@ -298,6 +367,23 @@ export interface paths {
     };
     /** Search */
     get: operations["search_api_subjects__subject__search_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/subjects/{subject}/test": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Draw Test */
+    get: operations["draw_test_api_subjects__subject__test_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -347,6 +433,110 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** AnswerInput */
+    AnswerInput: {
+      /** Question Id */
+      question_id: number;
+      /** Selected */
+      selected?: number[] | null;
+      /** Text */
+      text?: string | null;
+    };
+    /**
+     * AnswerResult
+     * @description A removed question keeps its outcome and the student's own answer, and loses its text.
+     */
+    AnswerResult: {
+      /** Answer Id */
+      answer_id: number;
+      /** Code */
+      code: string | null;
+      /** Comment */
+      comment: string | null;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "single" | "multiple" | "open";
+      /** Options */
+      options: components["schemas"]["ResultOption"][];
+      /** Question Id */
+      question_id: number;
+      /** Reference Answer */
+      reference_answer: string | null;
+      /** Removed */
+      removed: boolean;
+      /** Selected */
+      selected: number[] | null;
+      /** Sources */
+      sources: components["schemas"]["TopicSource"][];
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "correct" | "wrong" | "awaiting" | "unreviewable";
+      /** Stem */
+      stem: string | null;
+      /** Text */
+      text: string | null;
+      /** Topic Id */
+      topic_id: number;
+    };
+    /** AttemptBody */
+    AttemptBody: {
+      /** Answers */
+      answers: components["schemas"]["AnswerInput"][];
+      /** Bank */
+      bank: string;
+      /** Token */
+      token: string;
+      /** Topic Id */
+      topic_id?: number | null;
+    };
+    /** AttemptCreated */
+    AttemptCreated: {
+      /** Id */
+      id: number;
+    };
+    /** AttemptList */
+    AttemptList: {
+      /** Attempts */
+      attempts: components["schemas"]["AttemptSummary"][];
+    };
+    /** AttemptResult */
+    AttemptResult: {
+      /** Answers */
+      answers: components["schemas"]["AnswerResult"][];
+      /** Drawn */
+      drawn: number;
+      /** Id */
+      id: number;
+      /** Scope Title */
+      scope_title: string | null;
+      /** Scope Topic Id */
+      scope_topic_id: number | null;
+      score: components["schemas"]["Score"];
+      /** Submitted At */
+      submitted_at: string;
+      /** Topics */
+      topics: components["schemas"]["TopicProgress"][];
+    };
+    /**
+     * AttemptSummary
+     * @description `scope_title` is null for the whole course and for a topic that has gone; `scope_topic_id`
+     *     tells them apart. A score is provisional while `score.awaiting` is above 0.
+     */
+    AttemptSummary: {
+      /** Id */
+      id: number;
+      /** Scope Title */
+      scope_title: string | null;
+      /** Scope Topic Id */
+      scope_topic_id: number | null;
+      score: components["schemas"]["Score"];
+      /** Submitted At */
+      submitted_at: string;
+    };
     /**
      * BrokenSubject
      * @description A subject whose manifest.json or sources.toml cannot be read; `error` names the fault.
@@ -416,10 +606,65 @@ export interface components {
       /** Subject */
       subject: string;
     };
+    /** CheckBody */
+    CheckBody: {
+      /** Bank */
+      bank: string;
+      /** Selected */
+      selected: number[];
+    };
+    /** CheckResult */
+    CheckResult: {
+      /** Correct */
+      correct: boolean;
+      /** Key */
+      key: number[];
+      /** Sources */
+      sources: components["schemas"]["TopicSource"][];
+    };
     /** CoreStatus */
     CoreStatus: {
       /** Memory Mb */
       memory_mb: number | null;
+    };
+    /** DrawnOption */
+    DrawnOption: {
+      /** Position */
+      position: number;
+      /** Text */
+      text: string;
+    };
+    /**
+     * DrawnQuestion
+     * @description A question as a test shows it: no key and no reference answer.
+     */
+    DrawnQuestion: {
+      /** Code */
+      code: string | null;
+      /** Id */
+      id: number;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "single" | "multiple" | "open";
+      /** Options */
+      options: components["schemas"]["DrawnOption"][];
+      /** Stem */
+      stem: string;
+      /** Topic Id */
+      topic_id: number;
+    };
+    /**
+     * DrawnTest
+     * @description `bank` is the marker to send back with a check or a submit; null while the subject has no
+     *     question bank.
+     */
+    DrawnTest: {
+      /** Bank */
+      bank: string | null;
+      /** Questions */
+      questions: components["schemas"]["DrawnQuestion"][];
     };
     /**
      * Empty
@@ -701,6 +946,24 @@ export interface components {
       /** Subject */
       subject: string;
     };
+    /** ResultOption */
+    ResultOption: {
+      /** Correct */
+      correct: boolean;
+      /** Position */
+      position: number;
+      /** Text */
+      text: string;
+    };
+    /** Score */
+    Score: {
+      /** Awaiting */
+      awaiting: number;
+      /** Correct */
+      correct: number;
+      /** Graded */
+      graded: number;
+    };
     /** SearchHit */
     SearchHit: {
       /** Available */
@@ -783,6 +1046,15 @@ export interface components {
       /** Title */
       title: string | null;
     };
+    /** SubjectProgress */
+    SubjectProgress: {
+      /** Awaiting Review */
+      awaiting_review: number;
+      /** Subject */
+      subject: string;
+      /** Topics */
+      topics: components["schemas"]["TopicProgress"][];
+    };
     /** SubjectTree */
     SubjectTree: {
       /** Subject */
@@ -814,6 +1086,36 @@ export interface components {
       subtopics: components["schemas"]["TopicNode"][];
       /** Summary */
       summary: string;
+      /** Title */
+      title: string;
+    };
+    /**
+     * TopicProgress
+     * @description `recent` is how many of the last 10 graded answers exist. A big topic reads its
+     *     subtopics' answers and counts their questions.
+     */
+    TopicProgress: {
+      /** Changed Question Count */
+      changed_question_count: number;
+      /** Graded */
+      graded: number;
+      /** Id */
+      id: number;
+      /** Question Count */
+      question_count: number;
+      /** Recent */
+      recent: number;
+      /** Recent Correct */
+      recent_correct: number;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "not_started" | "in_progress" | "mastered";
+      /** Subtopics */
+      subtopics: components["schemas"]["TopicProgress"][];
+      /** Subtopics Mastered */
+      subtopics_mastered: number | null;
       /** Title */
       title: string;
     };
@@ -1251,6 +1553,104 @@ export interface operations {
       };
     };
   };
+  attempts_api_subjects__subject__attempts_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subject: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AttemptList"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  submit_attempt_api_subjects__subject__attempts_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subject: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AttemptBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AttemptCreated"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  attempt_api_subjects__subject__attempts__attempt_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subject: string;
+        attempt_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AttemptResult"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   index_api_subjects__subject__index_post: {
     parameters: {
       query?: never;
@@ -1304,6 +1704,73 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["SubjectOutline"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  progress_api_subjects__subject__progress_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subject: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SubjectProgress"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  check_answer_api_subjects__subject__questions__question_id__check_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subject: string;
+        question_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CheckBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CheckResult"];
         };
       };
       /** @description Validation Error */
@@ -1375,6 +1842,40 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["SearchResult"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  draw_test_api_subjects__subject__test_get: {
+    parameters: {
+      query?: {
+        topic?: number | null;
+        n?: number;
+      };
+      header?: never;
+      path: {
+        subject: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DrawnTest"];
         };
       };
       /** @description Validation Error */

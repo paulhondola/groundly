@@ -21,12 +21,15 @@ from groundly_contracts.api import (
 from groundly_contracts.rag import RagBatchSearchRequest
 from mediary.cqrs import Command, Query, command, query
 
-from groundly_server.modules.grounding.application.evidence import index_incomplete, known_subject
+from groundly_server.modules.grounding.application.evidence import (
+    index_incomplete,
+    known_subject,
+    topic_source,
+)
 from groundly_server.modules.grounding.domain import (
     INDEX_INCOMPLETE,
     POOL,
     REPRESENTATION,
-    Evidence,
     FileState,
     Passage,
     Rejection,
@@ -63,23 +66,6 @@ def _summary(topic: Topic) -> TopicSummary:
     )
 
 
-def _source(subject: str, present: dict[str, bool], s: Evidence) -> dict[str, Any]:
-    return {
-        # A link only while it resolves to the stored text: current, in a file indexed in full.
-        "uri": citation_uri(subject, s.source, s.relative_path, s.page)
-        if s.state == "current" and s.indexed
-        else None,
-        "source": s.source,
-        "relative_path": s.relative_path,
-        "page": s.page,
-        "heading_path": s.heading_path,
-        "text": s.text,
-        "state": s.state,
-        # "removed" is exactly a file the last scan did not find.
-        "available": s.state != "removed" and present.get(s.source, False),
-    }
-
-
 def _node(subject: str, present: dict[str, bool], topic: Topic) -> TopicNode:
     return TopicNode(
         id=topic.id,
@@ -88,7 +74,7 @@ def _node(subject: str, present: dict[str, bool], topic: Topic) -> TopicNode:
         source_changed=topic.source_changed,
         question_count=topic.question_count,
         changed_question_count=topic.changed_question_count,
-        sources=[TopicSource(**_source(subject, present, s)) for s in topic.sources],
+        sources=[TopicSource(**topic_source(subject, present, s)) for s in topic.sources],
         subtopics=[_node(subject, present, t) for t in topic.subtopics],
     )
 
@@ -280,7 +266,8 @@ class GetTopicHandler:
                 for t in topic.subtopics
             ],
             sources=[
-                TopicPassage(**_source(subject, present, s), handle=s.handle) for s in topic.sources
+                TopicPassage(**topic_source(subject, present, s), handle=s.handle)
+                for s in topic.sources
             ],
             questions=[
                 TopicQuestion(

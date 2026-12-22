@@ -13,10 +13,11 @@ export interface Archive {
   run: Run;
   history: string;
   report: { path: string; commit: string };
+  mergedBeforeReady?: boolean;
 }
 
 export type RetroSource =
-  | { kind: "live"; root: string; run: Run; pr: PullRequest; historyPath: string }
+  | { kind: "live"; root: string; run: Run; pr: PullRequest; historyPath: string; mergedBeforeReady: boolean }
   | { kind: "archive"; archive: Archive }
   | { kind: "pr"; pr: PullRequest };
 
@@ -66,15 +67,16 @@ function resolve(root: string, selector: string | undefined, includeArchive: boo
       .filter((pr) => pr.state === "MERGED" && pr.baseRefName === "main" && isAncestor(checkout, run.head, pr.headRefOid));
     for (const pr of prs) {
       if (selectedPr && pr.url !== selectedPr.url) continue;
-      if (!results.has(pr.url)) results.set(pr.url, { kind: "live", root: checkout, run, pr, historyPath: historyPath(checkout, run) });
+      if (!results.has(pr.url)) results.set(pr.url, { kind: "live", root: checkout, run, pr, historyPath: historyPath(checkout, run), mergedBeforeReady: false });
     }
   }
   requireCondition(results.size < 2, `Several deliveries match: ${[...results.keys()].join(", ")}`);
   const result = results.values().next().value;
   if (result?.kind === "live") {
     const { run, pr } = result;
-    const finished = run.done || (run.readyPending && run.pr?.url === pr.url && pr.headRefOid === run.head);
-    requireCondition(finished && pr.state === "MERGED", `Delivery for PR ${pr.number} must be finished and merged`);
+    const finished = run.done || Boolean(run.landing) || (run.readyPending && run.pr?.url === pr.url && pr.headRefOid === run.head);
+    requireCondition(pr.state === "MERGED" && pr.baseRefName === "main", `Delivery for PR ${pr.number} must be finished and merged`);
+    result.mergedBeforeReady = !finished;
   }
   if (result) return result;
   if (selectedPr) {
@@ -104,6 +106,7 @@ export function archiveRetrospective(root: string, reportPath: string, selector?
     run,
     history: readFileSync(source.historyPath, "utf8"),
     report: { path: reportPath, commit: head(root) },
+    ...(source.mergedBeforeReady ? { mergedBeforeReady: true } : {}),
   };
   const dir = archiveDirectory(root);
   mkdirSync(dir, { recursive: true, mode: 0o700 });

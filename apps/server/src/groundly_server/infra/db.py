@@ -2,6 +2,7 @@
 unit of work never commits after the request that started it was cancelled."""
 
 import asyncio
+import sqlite3
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -17,9 +18,21 @@ class Cancelled(Exception):
     """The request that started this unit of work was cancelled before it committed."""
 
 
-def sqlite_engine(path: Path, *, foreign_keys: bool = False) -> Engine:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    engine = create_engine(f"sqlite:///{path}", poolclass=NullPool)
+def sqlite_engine(
+    path: Path, *, foreign_keys: bool = False, existing: bool = False, hide_parameters: bool = False
+) -> Engine:
+    if existing:
+        engine = create_engine(
+            "sqlite://",
+            creator=lambda: sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True),
+            poolclass=NullPool,
+            hide_parameters=hide_parameters,
+        )
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        engine = create_engine(
+            f"sqlite:///{path}", poolclass=NullPool, hide_parameters=hide_parameters
+        )
 
     @event.listens_for(engine, "connect")
     def _pragmas(dbapi_connection, _record) -> None:

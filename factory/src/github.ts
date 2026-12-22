@@ -129,6 +129,7 @@ function mergeBase(root: string): string {
   return git(root, "merge-base", "--all", "origin/main", "HEAD");
 }
 
+const HOLD_ROLES = ["correctness-reviewer", "requirements-reviewer", "testing-reviewer"];
 const isText = (value: unknown) => typeof value === "string" && value.trim() !== "";
 
 // Records the ten-role review of the current commit.
@@ -137,9 +138,11 @@ export function review(root: string, report: Review) {
   requireCondition(Array.isArray(report?.coverage) && Array.isArray(report?.findings), "Not a review report");
   requireCondition(report.head === run.head, "The review is stale: it covers another commit");
   requireCondition(report.mergeBase === mergeBase(root), "The review used another merge base");
+  // A held landing is read by three reviewers, who see only what changed since the full review.
+  const held = Boolean(run.landing?.hold);
   for (const file of readdirSync(join(root, ".claude/agents"))) {
     const role = file.replace(/\.md$/, "");
-    if (!role.endsWith("-reviewer")) continue;
+    if (!role.endsWith("-reviewer") || (held && !HOLD_ROLES.includes(role))) continue;
     requireCondition(report.coverage.some((result) => result?.role === role && result.head === run.head &&
       ["reviewed", "no applicable change"].includes(result.status) && isText(result.evidence)),
     `The review is missing a complete result from ${role}`);
@@ -148,7 +151,7 @@ export function review(root: string, report: Review) {
     requireCondition(["blocker", "advice"].includes(finding?.severity), "A finding's severity is blocker or advice");
     requireCondition(finding.waived === undefined || isText(finding.waived), "A waived blocker needs Paul's reason");
   }
-  save(root, { ...run, review: report });
+  save(root, { ...run, review: report, ...(run.landing && held ? { landing: { ...run.landing, reviewed: run.head } } : {}) });
   return { blockers: openBlockers(report), advice: adviceIn(report) };
 }
 
@@ -158,6 +161,8 @@ const adviceIn = (report: Review) => report.findings.filter((finding) => finding
 export async function ready(root: string, { wait = sleep, write = unguarded }: { wait?: Wait; write?: WriteGuard } = {}) {
   requireCondition(isClean(root), "The checkout has uncommitted changes");
   let { run, pr } = publishedRun(root);
+  // A second `ready` would start the landing over and drop its hold.
+  requireCondition(!run.landing, "The PR is already landing");
   requireCondition(pr.baseRefName === "main", "The PR doesn't target main");
   const report = run.review;
   requireCondition(report?.head === run.head, "This commit has no review");
@@ -174,6 +179,7 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
   }
   return write(() => {
     ({ run, pr } = publishedRun(root));
+    requireCondition(!run.landing, "The PR is already landing");
     requireCondition(run.start === checked.start && run.head === checked.head && pr.url === checkedPr && isClean(root), "The delivery changed while waiting for GitHub");
     requireCondition(pr.baseRefName === "main" && run.review?.head === run.head
       && run.review.mergeBase === mergeBase(root) && !openBlockers(run.review).length,
@@ -199,7 +205,7 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
         throw new Error("The PR moved to another commit while it was being marked ready, so it is a draft again");
       }
     }
-    save(root, { ...run, done: true, pr: binding, readyPending: false });
+    save(root, { ...run, landing: { reviewed: run.head, laps: 0, fixed: [] }, pr: binding, readyPending: false });
     return {
       number: pr.number,
       url: pr.url,
