@@ -45,6 +45,7 @@ class SubjectFacts(Protocol):
 @dataclass(frozen=True)
 class RunSpec:
     scope: RunScope
+    agent: str
     skill: str
     prompt: str
     tools: tuple[str, ...]

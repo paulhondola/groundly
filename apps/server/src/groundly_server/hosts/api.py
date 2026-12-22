@@ -7,6 +7,8 @@ from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from groundly_contracts.api import (
+    AgentInfo,
+    AgentList,
     AttemptBody,
     AttemptCreated,
     AttemptList,
@@ -26,6 +28,7 @@ from groundly_contracts.api import (
     ModelList,
     PageResult,
     Removed,
+    RunRequest,
     SearchResult,
     Status,
     SubjectInfo,
@@ -39,12 +42,20 @@ from groundly_contracts.api import (
 )
 from mediary import Mediator
 
-from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable, WorkerBusy
+from groundly_server.infra.workers import (
+    BridgeUnavailable,
+    IndexNotBuilt,
+    RagFailed,
+    RagUnavailable,
+    SandboxUnavailable,
+    WorkerBusy,
+)
 from groundly_server.modules.grounding import GetTree, MapChanged, MaterialChanged
 from groundly_server.modules.indexing import UnknownSource
 from groundly_server.modules.jobs import (
     CancelJob,
     CoreStopping,
+    DuplicateRun,
     EnqueueIndex,
     GetJob,
     Job,
@@ -53,6 +64,8 @@ from groundly_server.modules.jobs import (
     NotRetryable,
     RetryJob,
     RetryRefused,
+    RunNotRetryable,
+    RunQueueFull,
 )
 from groundly_server.modules.practice import (
     BankReplaced,
@@ -75,6 +88,15 @@ from groundly_server.modules.retrieval import (
     InvalidCitation,
     Search,
     UnknownMaterial,
+)
+from groundly_server.modules.runs import (
+    GetRunLog,
+    InvalidRunRequest,
+    ListAgents,
+    NoAgent,
+    NotEligible,
+    RequestRun,
+    UnknownRunTopic,
 )
 from groundly_server.modules.subjects import (
     FolderNotAbsolute,
@@ -186,6 +208,19 @@ async def attempt(subject: str, attempt_id: int, mediator: FromDishka[Mediator])
     return await mediator.send(GetAttempt(subject, attempt_id))
 
 
+@router.post("/subjects/{subject}/runs", status_code=202, dependencies=[Depends(_needs_origin)])
+async def start_run(subject: str, body: RunRequest, mediator: FromDishka[Mediator]) -> JobInfo:
+    """Queue an agent run; it starts when the subject is free."""
+    return _job_info(await mediator.send(RequestRun(subject, body.flow, body.topic_id)))
+
+
+@router.get("/runs/agents")
+async def agents(mediator: FromDishka[Mediator]) -> AgentList:
+    """Which agents can run now. Starts the bridge and the sandbox when needed."""
+    found = await mediator.send(ListAgents())
+    return AgentList(agents=[AgentInfo(**p.model_dump()) for p in found])
+
+
 _RUN_FIELDS = ("flow", "topic_id", "agent", "gate_writes", "isolation")
 
 
@@ -227,9 +262,13 @@ async def job(job_id: int, mediator: FromDishka[Mediator]) -> JobDetail:
         corrupt=sum(i.cache.corrupt for i in items),
         write_failures=sum(i.cache.write_failures for i in items),
     )
+    steps, summary = [], None
+    if found.kind == "run" and (logged := await mediator.send(GetRunLog(job_id))):
+        steps = [{"tool": tool, "state": state} for tool, state in logged[0]]
+        summary = logged[1]
     return JobDetail.model_validate(
         {
-            **_job_data(found, steps=[], summary=None),
+            **_job_data(found, steps=steps, summary=summary),
             "items": items,
             "cache": cache,
             "cache_warnings": found.cache_warnings or [],
@@ -328,6 +367,15 @@ _STATUS: dict[type[Exception], int] = {
     IndexNotBuilt: 409,
     NotRetryable: 409,
     RetryRefused: 409,
+    RunNotRetryable: 409,
+    DuplicateRun: 409,
+    RunQueueFull: 409,
+    NotEligible: 409,
+    InvalidRunRequest: 422,
+    UnknownRunTopic: 404,
+    NoAgent: 503,
+    BridgeUnavailable: 503,
+    SandboxUnavailable: 503,
     MapChanged: 409,
     MaterialChanged: 409,
     SourcesFileInvalid: 409,
@@ -357,6 +405,8 @@ def add_error_handlers(app: FastAPI) -> None:
         body = {"detail": str(exc)}
         if isinstance(exc, BankReplaced | NothingLeft):
             body["code"] = exc.code
+        if isinstance(exc, NoAgent) and exc.install_command:
+            body["install_command"] = exc.install_command
         return JSONResponse(body, status_code=status)
 
     for exc_type in _STATUS:

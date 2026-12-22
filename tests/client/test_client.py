@@ -106,6 +106,7 @@ def test_job_calls_use_their_routes():
 def test_subject_calls_use_their_routes():
     sent = []
     info = {"name": "os", "title": "OS", "materials": 0, "sources": []}
+    info |= {"indexed": False, "mapped": False}
     replies = {
         "/api/subjects": {"subjects": [info], "broken": []},
         "/api/subjects/os/title": info,

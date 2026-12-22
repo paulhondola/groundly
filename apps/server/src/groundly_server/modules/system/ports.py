@@ -46,8 +46,33 @@ class WorkerControl(Protocol):
     async def unload(self) -> bool: ...
 
 
+class ServiceControl(Protocol):
+    """A private service Core can look at and stop when idle, without ever starting it."""
+
+    @property
+    def state(self) -> WorkerState: ...
+
+    async def health(self) -> object | None: ...
+
+    async def stop_if_idle(self) -> bool: ...
+
+
+class BridgeControl(ServiceControl, Protocol):
+    pass
+
+
+class SandboxControl(ServiceControl, Protocol):
+    pass
+
+
 class JobActivity(Protocol):
-    def running(self) -> tuple[int, str] | None: ...
+    def running(self) -> tuple[int, str] | None:
+        """The running index job."""
+        ...
+
+    def working(self) -> int:
+        """Jobs running in both lanes."""
+        ...
 
     def queued(self) -> int: ...
 

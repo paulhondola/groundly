@@ -14,7 +14,7 @@ from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
 from groundly_server.settings import Settings
 
-from tests.worker import FixedWorker
+from tests.worker import FixedWorker, no_agents
 
 
 @pytest.fixture(scope="session")
@@ -82,7 +82,9 @@ async def core(tmp_path, cached_models):
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    app = build_app(Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client))
+    app = build_app(
+        Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client), *no_agents()
+    )
     async with (
         running(app),
         httpx.AsyncClient(

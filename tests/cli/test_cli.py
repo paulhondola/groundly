@@ -34,7 +34,7 @@ from typer.testing import CliRunner
 
 from tests.cli.conftest import free_port
 from tests.conftest import running
-from tests.worker import FixedWorker
+from tests.worker import FixedWorker, no_agents
 
 
 def test_every_verb_names_the_missing_server(tmp_path, monkeypatch):
@@ -250,7 +250,9 @@ def inprocess(tmp_path, monkeypatch, cached_models):
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    core = build_app(Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client))
+    core = build_app(
+        Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client), *no_agents()
+    )
     lifespan = running(core)
     asyncio.run_coroutine_threadsafe(lifespan.__aenter__(), loop).result()
     transport = LoopTransport(core, loop)
@@ -417,19 +419,25 @@ class FakeSubjects:
                     name="os",
                     title="Operating Systems",
                     materials=4,
+                    indexed=True,
+                    mapped=True,
                     sources=[
                         SourceInfo(name="corpus", available=False),
                         SourceInfo(name="labs", available=True),
                     ],
                 ),
-                SubjectInfo(name="db", title=None, materials=0, sources=[]),
+                SubjectInfo(
+                    name="db", title=None, materials=0, sources=[], indexed=False, mapped=False
+                ),
             ],
             broken=[BrokenSubject(name="ml", error="sources.toml: file: bad")],
         )
 
     def title(self, subject, title):
         self.calls.append(("title", subject, title))
-        return SubjectInfo(name=subject, title=title, materials=0, sources=[])
+        return SubjectInfo(
+            name=subject, title=title, materials=0, sources=[], indexed=False, mapped=False
+        )
 
     def remove(self, subject):
         self.calls.append(("remove", subject))

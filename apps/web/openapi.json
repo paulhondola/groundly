@@ -1,6 +1,71 @@
 {
   "components": {
     "schemas": {
+      "AgentInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "install_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Command"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "available",
+          "cause",
+          "install_command"
+        ],
+        "title": "AgentInfo",
+        "type": "object"
+      },
+      "AgentList": {
+        "additionalProperties": false,
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/AgentInfo"
+            },
+            "title": "Agents",
+            "type": "array"
+          }
+        },
+        "required": [
+          "agents"
+        ],
+        "title": "AgentList",
+        "type": "object"
+      },
       "AnswerInput": {
         "additionalProperties": false,
         "properties": {
@@ -1727,6 +1792,37 @@
         "title": "RunInfo",
         "type": "object"
       },
+      "RunRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "flow": {
+            "enum": [
+              "map",
+              "write",
+              "grade"
+            ],
+            "title": "Flow",
+            "type": "string"
+          },
+          "topic_id": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Id"
+          }
+        },
+        "required": [
+          "flow"
+        ],
+        "title": "RunRequest",
+        "type": "object"
+      },
       "RunStep": {
         "additionalProperties": false,
         "properties": {
@@ -2004,6 +2100,14 @@
       "SubjectInfo": {
         "additionalProperties": false,
         "properties": {
+          "indexed": {
+            "title": "Indexed",
+            "type": "boolean"
+          },
+          "mapped": {
+            "title": "Mapped",
+            "type": "boolean"
+          },
           "materials": {
             "title": "Materials",
             "type": "integer"
@@ -2035,7 +2139,9 @@
           "name",
           "title",
           "materials",
-          "sources"
+          "sources",
+          "indexed",
+          "mapped"
         ],
         "title": "SubjectInfo",
         "type": "object"
@@ -2859,6 +2965,25 @@
         "summary": "Page"
       }
     },
+    "/api/runs/agents": {
+      "get": {
+        "description": "Which agents can run now. Starts the bridge and the sandbox when needed.",
+        "operationId": "agents_api_runs_agents_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Agents"
+      }
+    },
     "/api/status": {
       "get": {
         "operationId": "status_api_status_get",
@@ -3263,6 +3388,56 @@
           }
         },
         "summary": "Remove"
+      }
+    },
+    "/api/subjects/{subject}/runs": {
+      "post": {
+        "description": "Queue an agent run; it starts when the subject is free.",
+        "operationId": "start_run_api_subjects__subject__runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subject",
+            "required": true,
+            "schema": {
+              "title": "Subject",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Run"
       }
     },
     "/api/subjects/{subject}/search": {

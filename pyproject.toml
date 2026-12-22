@@ -224,6 +224,8 @@ source_modules = ["groundly_server.modules", "groundly_server.hosts"]
 forbidden_modules = [
     "groundly_server.modules.*.adapters",
     "groundly_server.infra.rag",
+    "groundly_server.infra.bridge",
+    "groundly_server.infra.sandbox",
     "groundly_server.infra.supervisor",
     "groundly_server.infra.memory",
     "groundly_server.container",

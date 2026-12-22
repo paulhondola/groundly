@@ -15,7 +15,12 @@ from groundly_telemetry import traced
 from mediary.cqrs import Command, Query, command, query
 from opentelemetry import trace
 
-from groundly_server.infra.workers import RagFailed, RagUnavailable
+from groundly_server.infra.workers import (
+    BridgeUnavailable,
+    RagFailed,
+    RagUnavailable,
+    SandboxUnavailable,
+)
 from groundly_server.modules.indexing import UnknownSource
 from groundly_server.modules.jobs.domain import (
     CORE_EXITED,
@@ -64,6 +69,8 @@ _NAMED_FAILURES = (
     UnknownSource,
     RagFailed,
     RagUnavailable,
+    BridgeUnavailable,
+    SandboxUnavailable,
 )
 # shutdown() waits this long for the worker to unwind; a file in flight never delays a stop.
 _UNWIND_SECONDS = 0.5

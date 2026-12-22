@@ -21,6 +21,7 @@ from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
 from groundly_server.infra.rag import RAG_PROTOCOL
 from groundly_server.infra.supervisor import Supervisor
+from groundly_server.modules.grounding.adapters import SqlMapStore
 from groundly_server.modules.runs import TOOLS, RunScope, RunTokenRefused
 from groundly_server.modules.runs.application import RunTokens
 from groundly_server.modules.subjects.adapters import FileRegistry
@@ -31,7 +32,7 @@ from uvicorn import Config, Server
 
 from tests.conftest import indexed
 from tests.integration.test_topic_map import PDF
-from tests.worker import FixedWorker
+from tests.worker import FixedWorker, no_agents
 
 STUB_SERVICE = Path(__file__).parents[1] / "server" / "stub_service.py"
 ALL_TOOLS = {
@@ -58,7 +59,7 @@ async def _serving(home: Path, worker):
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
-    app = build_app(Settings(home=home, port=port), worker)
+    app = build_app(Settings(home=home, port=port), worker, *no_agents())
     server = Server(Config(app, log_level="warning"))
     task = asyncio.create_task(server.serve(sockets=[sock]))
     while not server.started:
@@ -264,6 +265,53 @@ async def test_gate_writes_under_a_token_are_counted(served, tmp_path):
     assert len(result["accepted"]) == 1 and len(result["rejected"]) == 1, result
     writes = tokens.writes(token)
     assert (writes["questions"], writes["rejected"]) == (1, 1)
+
+
+async def _cancel_a_submit(app, client, tmp_path, monkeypatch, target, name, *, after):
+    """Cancel a `submit_tree` call, as a stopped agent does, while the gate is held just before
+    or just after `target.name`; the token's counts and whether a map was stored."""
+    await _index(client, tmp_path)
+    topic = await _topic(client)
+    held, release = asyncio.Event(), asyncio.Event()
+    original = getattr(target, name)
+
+    async def slow(self, *args, **kwargs):
+        result = await original(self, *args, **kwargs) if after else None
+        held.set()
+        await release.wait()
+        return result if after else await original(self, *args, **kwargs)
+
+    tokens, token = await _issue(app)
+    with monkeypatch.context() as patched:
+        patched.setattr(target, name, slow)
+        async with _mcp(client, token) as mcp:
+            call = asyncio.create_task(_call(mcp, "submit_tree", subject="demo", tree=[topic]))
+            async with asyncio.timeout(60):
+                await held.wait()
+            call.cancel()
+            await asyncio.gather(call, return_exceptions=True)
+            await asyncio.sleep(0.5)  # the cancellation reaches Core
+            release.set()
+            async with asyncio.timeout(60):
+                await tokens.settled(token)
+    stored = (await client.get("/api/subjects/demo/tree")).json()["topics"]
+    return tokens.writes(token)["maps"], len(stored)
+
+
+async def test_a_call_cancelled_after_its_commit_is_still_counted(served, tmp_path, monkeypatch):
+    app, client = served
+    found = await _cancel_a_submit(
+        app, client, tmp_path, monkeypatch, SqlMapStore, "replace", after=True
+    )
+    assert found == (1, 1)
+
+
+async def test_a_call_cancelled_before_its_commit_stores_nothing(served, tmp_path, monkeypatch):
+    app, client = served
+    found = await _cancel_a_submit(
+        app, client, tmp_path, monkeypatch, SqlMapStore, "replace", after=False
+    )
+    assert found == (0, 0)
 
 
 async def test_a_search_under_a_token_leaves_the_idle_stop_unscoped(tmp_path):

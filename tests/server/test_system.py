@@ -8,15 +8,19 @@ from pathlib import Path
 
 import httpx
 import pytest
+from groundly_contracts.api import ServiceStatus
 from groundly_contracts.rag import WorkerHealth
 from groundly_contracts.runtime import VERSION
+from groundly_contracts.sandbox import SandboxSupport
 from groundly_server.app import build_app
 from groundly_server.infra.rag import RAG_PROTOCOL
 from groundly_server.infra.supervisor import Supervisor
 from groundly_server.infra.workers import WorkerBusy
 from groundly_server.modules.system import GetStatus, UnloadModels, WorkerState
+from groundly_server.modules.system import application as system_application
 from groundly_server.modules.system.application import (
     GetStatusHandler,
+    StopIdleWorker,
     StopIdleWorkerHandler,
     UnloadModelsHandler,
 )
@@ -24,7 +28,7 @@ from groundly_server.settings import Settings
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
 from tests.conftest import running
-from tests.worker import FixedWorker
+from tests.worker import FixedWorker, no_agents
 
 STUB_PATH = Path(__file__).with_name("stub_service.py")
 
@@ -101,15 +105,28 @@ class _FakeWorker:
 
 
 class _FakeJobs:
-    def __init__(self, running_job: tuple[int, str] | None = None, queued_count: int = 0) -> None:
+    def __init__(
+        self,
+        running_job: tuple[int, str] | None = None,
+        queued_count: int = 0,
+        working: int | None = None,
+    ) -> None:
+        self._working = working
         self._running = running_job
         self._queued = queued_count
 
     def running(self) -> tuple[int, str] | None:
         return self._running
 
+    def working(self) -> int:
+        return self._working if self._working is not None else int(self._running is not None)
+
     def queued(self) -> int:
         return self._queued
+
+
+def _status(worker, jobs, memory, bridge=None, sandbox=None) -> GetStatusHandler:
+    return GetStatusHandler(worker, bridge or _FakeWorker(), sandbox or _FakeWorker(), jobs, memory)
 
 
 class _FakeMemory:
@@ -175,7 +192,7 @@ async def test_status_reports_each_rag_state_without_a_use(
         worker = _FakeWorker(worker_state=WorkerState("running", 222, None), health=None)
         expected_health_calls = 1
 
-    status = await GetStatusHandler(worker, jobs, memory).handle(GetStatus())
+    status = await _status(worker, jobs, memory).handle(GetStatus())
 
     assert worker.use_calls == 0
     assert worker.health_calls == expected_health_calls
@@ -216,7 +233,7 @@ async def test_status_handles_mid_probe_crash_and_caps_long_cause(
             return None
 
     worker = _CrashingMidProbeWorker(worker_state=WorkerState("running", 222, None))
-    status = await GetStatusHandler(worker, _FakeJobs(), memory).handle(GetStatus())
+    status = await _status(worker, _FakeJobs(), memory).handle(GetStatus())
     assert status.rag.state == "stopped"
     assert status.rag.cause is not None and len(status.rag.cause) == 200
     assert status.rag.memory_mb is None
@@ -254,7 +271,7 @@ async def test_status_fits_every_clients_probe() -> None:
 
 async def test_stop_idle_delegates_to_worker_control() -> None:
     worker = _FakeWorker()
-    await StopIdleWorkerHandler(worker).handle(None)  # type: ignore[arg-type]
+    await StopIdleWorkerHandler(worker, _FakeWorker(), _FakeWorker()).handle(StopIdleWorker())
     assert worker.stop_calls == 1
 
 
@@ -270,7 +287,7 @@ async def test_the_idle_timer_stops_rag_through_the_mediator(tmp_path: Path) -> 
         idle_seconds=900,
         call_later=timer.call_later,
     )
-    app = build_app(Settings(home=tmp_path / "home", port=8765), sup)
+    app = build_app(Settings(home=tmp_path / "home", port=8765), sup, *no_agents())
     try:
         async with running(app):
             async with sup.use("a search") as client:
@@ -312,7 +329,7 @@ async def test_unload_route_returns_200_when_idle_and_409_when_busy(tmp_path: Pa
             return True
 
     worker = _BusyOnceWorker()
-    app = build_app(Settings(home=tmp_path / "home", port=8765), worker)
+    app = build_app(Settings(home=tmp_path / "home", port=8765), worker, *no_agents())
     async with (
         running(app),
         httpx.AsyncClient(
@@ -397,6 +414,7 @@ async def test_model_routes_delegate_and_return_409_when_busy(tmp_path: Path) ->
                 base_url="http://rag",
             )
         ),
+        *no_agents(),
     )
     async with (
         running(app),
@@ -412,3 +430,74 @@ async def test_model_routes_delegate_and_return_409_when_busy(tmp_path: Path) ->
 
         busy = await client.post("/api/models/uninstall", json={})
         assert busy.status_code == 409 and "a search" in busy.json()["detail"]
+
+
+@pytest.fixture
+def supported_platform(monkeypatch):
+    def fake(cause: str | None = None) -> None:
+        answer = SandboxSupport(supported=cause is None, cause=cause)
+        monkeypatch.setattr(system_application, "platform_support", lambda: answer)
+
+    fake()
+    return fake
+
+
+async def test_status_shows_both_services_and_asking_starts_neither(supported_platform) -> None:
+    bridge = _FakeWorker(worker_state=WorkerState("stopped", None, "idle for 5 minutes"))
+    sandbox = _FakeWorker(
+        health=WorkerHealth(working=[], loaded=[]),
+        worker_state=WorkerState("running", 222, None),
+    )
+    memory = _FakeMemory({222: 40}, {222: 500})
+    handler = _status(_FakeWorker(), _FakeJobs(), memory, bridge, sandbox)
+
+    status = await handler.handle(GetStatus())
+
+    assert status.bridge == ServiceStatus(
+        state="stopped", cause="idle for 5 minutes", memory_mb=None, children_mb=None
+    )
+    assert status.sandbox.state == "running" and status.sandbox.cause is None
+    assert (status.sandbox.memory_mb, status.sandbox.children_mb) == (40, 500)
+    assert bridge.health_calls == 0 and bridge.use_calls == 0 and sandbox.use_calls == 0
+
+
+async def test_status_names_the_cause_on_a_platform_with_no_sandbox(supported_platform) -> None:
+    supported_platform("Groundly has no sandbox here")
+    sandbox = _FakeWorker()
+    handler = _status(_FakeWorker(), _FakeJobs(), _FakeMemory(), sandbox=sandbox)
+
+    status = await handler.handle(GetStatus())
+
+    assert status.sandbox.state == "stopped"
+    assert status.sandbox.cause == "Groundly has no sandbox here"
+    assert status.bridge.cause is None
+    assert sandbox.use_calls == 0
+
+
+@pytest.mark.parametrize("name", ["bridge", "sandbox"])
+async def test_an_idle_bridge_and_sandbox_are_stopped_by_a_dispatched_command(
+    tmp_path: Path, name: str
+) -> None:
+    services = dict(zip(("bridge", "sandbox"), no_agents(), strict=True))
+    rag = _FakeWorker()
+    app = build_app(Settings(home=tmp_path / "home", port=8765), rag, **services)
+    stopped: list[str] = []
+    for label, service in services.items():
+
+        async def stop(label: str = label) -> bool:
+            stopped.append(label)
+            return True
+
+        service.stop_if_idle = stop  # type: ignore[method-assign]
+    async with running(app):
+        on_idle = services[name].on_idle
+        assert on_idle is not None
+        await on_idle()
+    assert stopped == [name] and rag.stop_calls == 0
+    assert services[name].on_idle is None
+
+
+async def test_job_counts_cover_both_lanes(supported_platform) -> None:
+    jobs = _FakeJobs(running_job=(7, "os"), queued_count=3, working=4)
+    status = await _status(_FakeWorker(), jobs, _FakeMemory()).handle(GetStatus())
+    assert (status.jobs.running, status.jobs.queued) == (4, 3)

@@ -14,6 +14,7 @@ def test_core_serves_index_search_and_page_without_loading_any_model_stack(tmp_p
         from pathlib import Path
         from groundly_server.app import build_app
         from groundly_server.settings import Settings
+        from tests.worker import no_agents
         class _Worker:
             def __init__(self, client):
                 self._client = client
@@ -48,8 +49,7 @@ def test_core_serves_index_search_and_page_without_loading_any_model_stack(tmp_p
         async def main():
             client = httpx.AsyncClient(transport=httpx.MockTransport(rag), base_url="http://rag")
             app = build_app(
-                Settings(home=Path({str(tmp_path / "home")!r}), port=8765), _Worker(client)
-            )
+                Settings(home=Path({str(tmp_path / "home")!r}), port=8765), _Worker(client), *no_agents())
             async with app.router.lifespan_context(app):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app),
                                              base_url="http://127.0.0.1:8765") as c:

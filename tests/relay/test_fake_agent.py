@@ -217,7 +217,9 @@ async def test_it_ends_the_turn_with_its_stop_reason(core):
         idle = await turn(conn, sid, client)
     assert idle.stop_reason == "max_tokens"
     assert client.summary() == "Stored 2 questions."
-    assert json.loads((folder / "seen.json").read_text()) == {
+    seen = json.loads((folder / "seen.json").read_text())
+    assert seen.pop("pid") > 0
+    assert seen == {
         "system_prompt": "the skill",
         "cwd": str(folder),
         "mcp_servers": ["groundly"],

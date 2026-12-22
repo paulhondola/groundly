@@ -278,6 +278,8 @@ class SubjectInfo(_Strict):
     title: str | None
     materials: int
     sources: list[SourceInfo]
+    indexed: bool
+    mapped: bool
 
 
 class BrokenSubject(_Strict):

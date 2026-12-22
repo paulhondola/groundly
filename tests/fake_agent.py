@@ -95,6 +95,7 @@ class FakeAgent:
             else None,
             "cwd": cwd,
             "mcp_servers": [s.name for s in servers],
+            "pid": os.getpid(),
         }
         self._record()
         if stdio := next((s for s in servers if isinstance(s, schema.StdioMcpServer)), None):

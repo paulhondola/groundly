@@ -339,3 +339,33 @@ def test_status_still_answers_while_rag_is_frozen(slow_core):
     finally:
         with contextlib.suppress(psutil.NoSuchProcess):
             rag.send_signal(signal.SIGCONT)
+
+
+def test_stopping_core_leaves_no_service(slow_core):
+    groundly, _ = slow_core
+    info = runtime.read_start()
+    assert info is not None
+    listed = httpx.get(f"{info.url}/api/runs/agents", timeout=90)
+    assert listed.status_code == 200, listed.text
+
+    services = {
+        name: child
+        for child in psutil.Process(info.pid).children()
+        for name in ("groundly_bridge", "groundly_sandbox")
+        if name in child.cmdline()
+    }
+    assert set(services) == {"groundly_bridge", "groundly_sandbox"}
+    status = httpx.get(f"{info.url}/api/status").json()
+    assert status["bridge"]["state"] == status["sandbox"]["state"] == "running", status
+
+    stopped = groundly("stop")
+    assert stopped.returncode == 0, stopped.stdout + stopped.stderr
+    # The stop returns before the services have ended.
+    _until(lambda: not any(_alive(p) for p in services.values()), "the services to end", timeout=10)
+
+
+def _alive(process: psutil.Process) -> bool:
+    try:
+        return process.status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False

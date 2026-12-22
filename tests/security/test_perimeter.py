@@ -1,3 +1,5 @@
+from tests.worker import no_agents
+
 """Ports v1's test_foreign_host_header_is_rejected and
 test_start_app_mcp_refuses_foreign_host_and_origin."""
 
@@ -53,7 +55,7 @@ async def test_a_cross_site_api_get_never_starts_rag(tmp_path):
         env={},
         log_path=tmp_path / "rag.log",
     )
-    app = build_app(Settings(home=tmp_path / "home", port=8765), sup)
+    app = build_app(Settings(home=tmp_path / "home", port=8765), sup, *no_agents())
     try:
         async with (
             running(app),

@@ -7,7 +7,7 @@ import secrets
 import signal
 import subprocess
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Generic, Protocol, TypeVar
@@ -43,6 +43,22 @@ def worker_client(port: int, token: str) -> httpx.AsyncClient:
 
 class Health(Protocol):
     working: list[str]
+
+
+class ManagedService(Protocol):
+    """A private service as Core's composition root wires it: a `Supervisor`, or a test's
+    double."""
+
+    on_idle: Callable[[], Awaitable[None]] | None
+
+    @property
+    def state(self) -> WorkerState: ...
+
+    def use(self, work: str) -> AbstractAsyncContextManager[httpx.AsyncClient]: ...
+
+    async def health(self) -> object | None: ...
+
+    async def stop_if_idle(self) -> bool: ...
 
 
 _Health = TypeVar("_Health", bound=Health)

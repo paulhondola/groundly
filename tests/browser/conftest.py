@@ -17,7 +17,7 @@ from groundly_server.settings import Settings
 from playwright.async_api import Error, async_playwright
 from uvicorn import Config, Server
 
-from tests.worker import FixedWorker
+from tests.worker import FixedWorker, no_agents
 
 NO_BROWSER = "no browser — run: uv run playwright install --only-shell chromium"
 
@@ -54,7 +54,9 @@ async def site(tmp_path, cached_models):
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
-    app = build_app(Settings(home=tmp_path / "home", port=port), FixedWorker(rag_client))
+    app = build_app(
+        Settings(home=tmp_path / "home", port=port), FixedWorker(rag_client), *no_agents()
+    )
     server = Server(Config(app, log_level="warning"))
     task = asyncio.create_task(server.serve(sockets=[sock]))
     while not server.started:

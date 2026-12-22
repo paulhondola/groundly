@@ -197,6 +197,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/runs/agents": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Agents
+     * @description Which agents can run now. Starts the bridge and the sandbox when needed.
+     */
+    get: operations["agents_api_runs_agents_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/status": {
     parameters: {
       query?: never;
@@ -358,6 +378,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/subjects/{subject}/runs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Start Run
+     * @description Queue an agent run; it starts when the subject is free.
+     */
+    post: operations["start_run_api_subjects__subject__runs_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/subjects/{subject}/search": {
     parameters: {
       query?: never;
@@ -433,6 +473,24 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** AgentInfo */
+    AgentInfo: {
+      /** Available */
+      available: boolean;
+      /** Cause */
+      cause: string | null;
+      /** Id */
+      id: string;
+      /** Install Command */
+      install_command: string | null;
+      /** Label */
+      label: string;
+    };
+    /** AgentList */
+    AgentList: {
+      /** Agents */
+      agents: components["schemas"]["AgentInfo"][];
+    };
     /** AnswerInput */
     AnswerInput: {
       /** Question Id */
@@ -1018,6 +1076,16 @@ export interface components {
       /** Topic Id */
       topic_id: number | null;
     };
+    /** RunRequest */
+    RunRequest: {
+      /**
+       * Flow
+       * @enum {string}
+       */
+      flow: "map" | "write" | "grade";
+      /** Topic Id */
+      topic_id?: number | null;
+    };
     /** RunStep */
     RunStep: {
       /**
@@ -1110,6 +1178,10 @@ export interface components {
     };
     /** SubjectInfo */
     SubjectInfo: {
+      /** Indexed */
+      indexed: boolean;
+      /** Mapped */
+      mapped: boolean;
       /** Materials */
       materials: number;
       /** Name */
@@ -1602,6 +1674,26 @@ export interface operations {
       };
     };
   };
+  agents_api_runs_agents_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentList"];
+        };
+      };
+    };
+  };
   status_api_status_get: {
     parameters: {
       query?: never;
@@ -1895,6 +1987,41 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Removed"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  start_run_api_subjects__subject__runs_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subject: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RunRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["JobInfo"];
         };
       };
       /** @description Validation Error */

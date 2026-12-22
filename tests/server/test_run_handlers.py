@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import threading
 
 import pytest
 from groundly_contracts.acp import BridgeEvent, Provider
@@ -12,6 +13,7 @@ from groundly_server.modules.runs import (
     NoAgent,
     NotEligible,
     UnknownRunTopic,
+    application,
 )
 from groundly_server.modules.runs.application import (
     GetRunLog,
@@ -356,6 +358,25 @@ async def test_a_gate_call_in_flight_at_the_stop_is_counted():
     outcome = await asyncio.wait_for(task, 1)
     await call
     assert outcome.gate_writes["questions"] == 1
+
+
+async def test_a_gate_call_that_outlives_the_wait_may_no_longer_commit(monkeypatch):
+    monkeypatch.setattr(application, "_SETTLE_SECONDS", 0.05)
+    w = World()
+    task = await w.working()
+    gate, release = threading.Event(), asyncio.Event()
+
+    async def slow_gate():
+        with w.tokens.flight(w.token, gate):
+            await release.wait()
+
+    call = asyncio.create_task(slow_gate())
+    await asyncio.sleep(0)
+    w.cancel.set()
+    await asyncio.wait_for(task, 1)
+    assert gate.is_set()
+    release.set()
+    await call
 
 
 async def test_so_far_gives_a_live_runs_counts():

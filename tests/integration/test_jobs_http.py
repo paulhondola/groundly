@@ -12,7 +12,7 @@ from groundly_server.modules.jobs import Job
 from groundly_server.settings import Settings
 
 from tests.conftest import running, wait_job
-from tests.worker import FixedWorker
+from tests.worker import FixedWorker, no_agents
 
 PAGE = {"Origin": "http://127.0.0.1:8765"}
 
@@ -53,7 +53,9 @@ async def gated(tmp_path, cached_models):
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    app = build_app(Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client))
+    app = build_app(
+        Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client), *no_agents()
+    )
     async with (
         running(app),
         httpx.AsyncClient(
@@ -189,7 +191,7 @@ async def test_cache_totals_survive_restart(tmp_path, cached_models, monkeypatch
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    app1 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client))
+    app1 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client), *no_agents())
     async with (
         running(app1),
         httpx.AsyncClient(
@@ -235,7 +237,7 @@ async def test_cache_totals_survive_restart(tmp_path, cached_models, monkeypatch
 
     monkeypatch.setattr(ExtractionCache, "publish", fail_write_fail)
 
-    app2 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client))
+    app2 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client), *no_agents())
     async with (
         running(app2),
         httpx.AsyncClient(
@@ -249,7 +251,7 @@ async def test_cache_totals_survive_restart(tmp_path, cached_models, monkeypatch
         assert done["state"] == "succeeded"
 
     # Restart Core and check persisted JobDetail cache totals.
-    app3 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client))
+    app3 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client), *no_agents())
     async with (
         running(app3),
         httpx.AsyncClient(
@@ -291,7 +293,7 @@ async def test_empty_scan_prunes_only_confirmed_obsolete_revisions(tmp_path, cac
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    app = build_app(Settings(home=home, port=8765), FixedWorker(rag_client))
+    app = build_app(Settings(home=home, port=8765), FixedWorker(rag_client), *no_agents())
     async with (
         running(app),
         httpx.AsyncClient(
@@ -398,7 +400,7 @@ async def test_prune_warning_survives_empty_job_restart(tmp_path, cached_models)
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    app1 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client))
+    app1 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client), *no_agents())
     async with (
         running(app1),
         httpx.AsyncClient(
@@ -418,7 +420,7 @@ async def test_prune_warning_survives_empty_job_restart(tmp_path, cached_models)
         job_id = r2.json()["id"]
         assert (await wait_job(client, job_id))["state"] == "succeeded"
 
-    app2 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client))
+    app2 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client), *no_agents())
     async with (
         running(app2),
         httpx.AsyncClient(
@@ -439,7 +441,9 @@ async def test_prune_warning_survives_empty_job_restart(tmp_path, cached_models)
 async def test_a_run_job_is_served_with_its_run_object_and_an_index_job_without(tmp_path):
     from groundly_server.modules.jobs.ports import JobStore
 
-    app = build_app(Settings(home=tmp_path / "home", port=8765), FixedWorker(httpx.AsyncClient()))
+    app = build_app(
+        Settings(home=tmp_path / "home", port=8765), FixedWorker(httpx.AsyncClient()), *no_agents()
+    )
     async with (
         running(app),
         httpx.AsyncClient(

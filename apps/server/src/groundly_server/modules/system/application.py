@@ -4,6 +4,7 @@ import asyncio
 import os
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
+from typing import Literal
 
 from groundly_contracts.api import (
     CacheClearResult,
@@ -15,18 +16,23 @@ from groundly_contracts.api import (
     ServiceStatus,
     Status,
 )
+from groundly_contracts.rag import WorkerHealth
 from groundly_contracts.runtime import VERSION
+from groundly_contracts.sandbox import platform_support
 from mediary.cqrs import Command, Query, command, query
 
 from groundly_server.infra.workers import WorkerBusy
 from groundly_server.modules.subjects import SubjectBusy, SubjectName, SubjectNotFound
 from groundly_server.modules.system.domain import InvalidCacheClearTarget
 from groundly_server.modules.system.ports import (
+    BridgeControl,
     CacheAdmin,
     CacheSubjects,
     JobActivity,
     ModelAdmin,
     ProcessMemory,
+    SandboxControl,
+    ServiceControl,
     SubjectJobs,
     WorkerControl,
 )
@@ -47,84 +53,84 @@ class GetStatus(Query[Status]):
     pass
 
 
+@dataclass(frozen=True)
+class _Seen:
+    """A service as it is found, without starting it."""
+
+    state: Literal["stopped", "starting", "running", "not_answering"]
+    cause: str | None
+    memory_mb: int | None
+    children_mb: int | None
+    health: object | None = None
+
+
 class GetStatusHandler:
-    def __init__(self, worker: WorkerControl, jobs: JobActivity, memory: ProcessMemory) -> None:
+    def __init__(
+        self,
+        worker: WorkerControl,
+        bridge: BridgeControl,
+        sandbox: SandboxControl,
+        jobs: JobActivity,
+        memory: ProcessMemory,
+    ) -> None:
         self._worker = worker
+        self._bridge = bridge
+        self._sandbox = sandbox
         self._jobs = jobs
         self._memory = memory
 
-    def _read_memories(self, rag_pid: int | None) -> tuple[int | None, int | None, int | None]:
-        core_mb = self._memory.memory_mb(os.getpid())
-        if rag_pid is None:
-            return core_mb, None, None
-        return core_mb, self._memory.memory_mb(rag_pid), self._memory.children_mb(rag_pid)
+    def _read_memories(self, pid: int) -> tuple[int | None, int | None]:
+        return self._memory.memory_mb(pid), self._memory.children_mb(pid)
+
+    async def _see(self, service: ServiceControl) -> _Seen:
+        state = service.state
+        if state.state == "stopped":
+            return _Seen("stopped", _cap_cause(state.cause), None, None)
+        memory, children = (
+            (None, None)
+            if state.pid is None
+            else await asyncio.to_thread(self._read_memories, state.pid)
+        )
+        if state.state == "starting":
+            return _Seen("starting", None, memory, children)
+        try:
+            health = await asyncio.wait_for(service.health(), timeout=_HEALTH_DEADLINE)
+        except TimeoutError:
+            health = None
+        if health is not None:
+            return _Seen("running", None, memory, children, health)
+        # Re-read state so a crash during the probe reports its exit cause rather than
+        # "not_answering".
+        after = service.state
+        if after.state == "stopped":
+            return _Seen("stopped", _cap_cause(after.cause), None, None)
+        return _Seen("not_answering", None, memory, children)
+
+    async def _service(self, service: ServiceControl, cause: str | None = None) -> ServiceStatus:
+        seen = await self._see(service)
+        return ServiceStatus(
+            state=seen.state,
+            cause=cause or seen.cause,
+            memory_mb=seen.memory_mb,
+            children_mb=seen.children_mb,
+        )
 
     async def handle(self, _query: GetStatus) -> Status:
-        ws = self._worker.state
-        rag_pid = ws.pid if ws.state in ("starting", "running") else None
-        core_mb, rag_mb, child_mb = await asyncio.to_thread(self._read_memories, rag_pid)
-
-        if ws.state == "stopped":
-            rag = RagStatus(
-                state="stopped",
-                cause=_cap_cause(ws.cause),
-                memory_mb=None,
-                children_mb=None,
-                models=[],
-            )
-        elif ws.state == "starting":
-            rag = RagStatus(
-                state="starting",
-                cause=None,
-                memory_mb=rag_mb,
-                children_mb=child_mb,
-                models=[],
-            )
-        else:
-            try:
-                health = await asyncio.wait_for(self._worker.health(), timeout=_HEALTH_DEADLINE)
-            except TimeoutError:
-                health = None
-            if health is not None:
-                rag = RagStatus(
-                    state="running",
-                    cause=None,
-                    memory_mb=rag_mb,
-                    children_mb=child_mb,
-                    models=list(health.loaded),
-                )
-            else:
-                # Re-read state so a crash during the probe reports its exit cause rather than
-                # "not_answering".
-                after = self._worker.state
-                if after.state == "stopped":
-                    rag = RagStatus(
-                        state="stopped",
-                        cause=_cap_cause(after.cause),
-                        memory_mb=None,
-                        children_mb=None,
-                        models=[],
-                    )
-                else:
-                    rag = RagStatus(
-                        state="not_answering",
-                        cause=None,
-                        memory_mb=rag_mb,
-                        children_mb=child_mb,
-                        models=[],
-                    )
-
-        stopped = ServiceStatus(state="stopped", cause=None, memory_mb=None, children_mb=None)
+        core_mb = await asyncio.to_thread(self._memory.memory_mb, os.getpid())
+        rag = await self._see(self._worker)
         return Status(
             version=VERSION,
             core=CoreStatus(memory_mb=core_mb),
-            rag=rag,
-            jobs=JobCounts(
-                running=1 if self._jobs.running() is not None else 0,
-                queued=self._jobs.queued(),
+            rag=RagStatus(
+                state=rag.state,
+                cause=rag.cause,
+                memory_mb=rag.memory_mb,
+                children_mb=rag.children_mb,
+                models=list(rag.health.loaded) if isinstance(rag.health, WorkerHealth) else [],
             ),
-            bridge=stopped,
-            sandbox=stopped,
+            jobs=JobCounts(running=self._jobs.working(), queued=self._jobs.queued()),
+            bridge=await self._service(self._bridge),
+            sandbox=await self._service(self._sandbox, platform_support().cause),
         )
 
 
@@ -154,15 +160,21 @@ class UnloadModelsHandler:
 @command
 @dataclass(frozen=True)
 class StopIdleWorker(Command[None]):
-    pass
+    service: Literal["rag", "bridge", "sandbox"] = "rag"
 
 
 class StopIdleWorkerHandler:
-    def __init__(self, worker: WorkerControl) -> None:
-        self._worker = worker
+    def __init__(
+        self, worker: WorkerControl, bridge: BridgeControl, sandbox: SandboxControl
+    ) -> None:
+        self._services: dict[str, ServiceControl] = {
+            "rag": worker,
+            "bridge": bridge,
+            "sandbox": sandbox,
+        }
 
-    async def handle(self, _cmd: StopIdleWorker) -> None:
-        await self._worker.stop_if_idle()
+    async def handle(self, cmd: StopIdleWorker) -> None:
+        await self._services[cmd.service].stop_if_idle()
 
 
 @query

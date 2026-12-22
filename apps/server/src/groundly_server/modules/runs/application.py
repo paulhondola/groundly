@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 import secrets
+import threading
 from collections import deque
 from collections.abc import Iterator
 from contextvars import ContextVar
@@ -16,6 +17,7 @@ from groundly_contracts.api import GateWrites, QuestionResult, ReviewsRecorded, 
 from mediary import Next, behavior
 from mediary.cqrs import Command, Query, command, query
 
+from groundly_server.infra.withdrawal import withdrawn
 from groundly_server.modules.grounding import GetTopic, GetTopics, SubmitQuestions, SubmitTree
 from groundly_server.modules.jobs import Job, RunOutcome
 from groundly_server.modules.practice import GetAnswersToReview, GetProgress, ReviewAnswers
@@ -67,6 +69,7 @@ _DISPATCHES: dict[str, tuple[type, ...]] = {
     "answers_to_review": (GetAnswersToReview,),
     "review_answers": (ReviewAnswers,),
 }
+_GATES = (SubmitTree, SubmitQuestions, ReviewAnswers)
 _STEPS_KEPT, _RUNS_KEPT = 50, 10
 _SETTLE_SECONDS = 5.0
 _LEFT_RULES = "the agent left its sandbox rules"
@@ -80,6 +83,8 @@ class _Grant:
     revoked: bool = False
     in_flight: int = 0
     violated: asyncio.Event = field(default_factory=asyncio.Event)
+    # One event per gate call in flight; setting it forbids that call to commit.
+    gates: set[threading.Event] = field(default_factory=set)
     idle: asyncio.Event = field(default_factory=asyncio.Event)
 
     def __post_init__(self) -> None:
@@ -92,6 +97,7 @@ class RunTokens:
 
     def __init__(self) -> None:
         self._grants: dict[str, _Grant] = {}
+        self._calls: set[asyncio.Task[object]] = set()
 
     def issue(self, scope: RunScope) -> str:
         token = secrets.token_urlsafe(32)
@@ -136,17 +142,33 @@ class RunTokens:
             grant.writes[name] += n
 
     @contextlib.contextmanager
-    def flight(self, token: str) -> Iterator[None]:
-        """A message is being handled under the token."""
+    def flight(self, token: str, gate: threading.Event | None = None) -> Iterator[None]:
+        """A message is being handled under the token; `gate` is a gate call's own event."""
         grant = self._grants[token]
         grant.in_flight += 1
         grant.idle.clear()
+        if gate is not None:
+            grant.gates.add(gate)
         try:
             yield
         finally:
+            if gate is not None:
+                grant.gates.discard(gate)
             grant.in_flight -= 1
             if not grant.in_flight:
                 grant.idle.set()
+
+    def keep(self, call: "asyncio.Task[object]") -> None:
+        """Hold a call that may outlive its caller until it ends; its error is its caller's."""
+        self._calls.add(call)
+        call.add_done_callback(self._calls.discard)
+        call.add_done_callback(lambda done: done.cancelled() or done.exception())
+
+    def withdraw(self, token: str) -> None:
+        """Forbid the gate calls still in flight to commit."""
+        if grant := self._grants.get(token):
+            for gate in grant.gates:
+                gate.set()
 
     async def settled(self, token: str) -> None:
         if grant := self._grants.get(token):
@@ -195,11 +217,32 @@ class RunScopeBehavior:
                 raise OutsideRunScope()
             reset = run_token.set(None)
             try:
-                result = await next()
+                if isinstance(message, _GATES):
+                    return await self._gate(token, next)
+                return await next()
             finally:
                 run_token.reset(reset)
-            self._count(token, result)
-            return result
+
+    async def _gate(self, token: str, next: Next[object]) -> object:
+        """A gate call runs in a task of its own, so that a caller who gives up, as a stopped
+        agent does, cannot lose the count of a write already committed. Giving up still stops a
+        commit that has not happened."""
+        given_up = threading.Event()
+
+        async def call() -> object:
+            withdrawn.set(given_up)
+            with self._tokens.flight(token, given_up):
+                result = await next()
+                self._count(token, result)
+                return result
+
+        task = asyncio.create_task(call())
+        self._tokens.keep(task)
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            given_up.set()
+            raise
 
     def _count(self, token: str, result: object) -> None:
         match result:
@@ -378,6 +421,7 @@ class StartRunHandler:
             try:
                 spec = RunSpec(
                     scope,
+                    AGENT,
                     SKILLS[cmd.flow],
                     prompt(cmd.flow, subject, cmd.topic_id, big),
                     TOOLS[cmd.flow],
@@ -401,8 +445,10 @@ class StartRunHandler:
             log.warning("run %s broke off: %s", spec.scope.job_id, type(exc).__name__)
             end.broke = True
         self._tokens.revoke(token)
-        with contextlib.suppress(TimeoutError):
+        try:
             await asyncio.wait_for(self._tokens.settled(token), _SETTLE_SECONDS)
+        except TimeoutError:
+            self._tokens.withdraw(token)  # nothing may be stored once it is counted
         isolation = self._tokens.isolation(token)
         error: str | None = None
         state = "failed"
