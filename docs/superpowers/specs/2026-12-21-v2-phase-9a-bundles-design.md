@@ -280,7 +280,8 @@ The import routes take a JSON body and refuse a foreign `Origin`, like the CLI's
 
 ## Risks accepted
 
-- A crafted bundle can hold questions and a map that no gate admitted. Each still cites text that is in the bundle's own passages.
+- A crafted bundle can hold questions and a map that no gate admitted. A citation of a listed file at its listed revision names one of the bundle's passages with the same text; a citation of a file or revision outside the bundle is unchecked, and reads as current if that exact file is indexed later.
+- Imported passages and their ranking text are taken from the bundle and not checked against its files.
 - Anyone who unzips a bundle can read the answer keys and reference answers.
 - A bundle built with MLX is searched with torch query vectors on another platform, and the reverse. The recorded engine tolerance covers it; it is not measured here.
 - A handle is 64 bits. Import also compares the text, so a collision cannot attach a citation to other text.
