@@ -1,6 +1,6 @@
 # Website on SvelteKit
 
-Status: draft, waiting for Paul's approval.
+Status: approved on 2026-12-22, for all three pages.
 
 Move the public website's three pages, Study, Research and Engineering, from hand-written JavaScript to SvelteKit, TypeScript and Tailwind, with the same look, copy and dot swarm.
 
@@ -49,7 +49,7 @@ It shares no code with `apps/web`. It has its own dark theme.
 | `src/routes/+page.svelte` | The study page |
 | `src/routes/research/`, `src/routes/engineering/` | The other two pages |
 | `src/routes/swarm/` | The object catalogue, for us |
-| `static/` | Mark, the font licences and, until they are ported, the old pages |
+| `static/` | Mark, grain, the fonts with their licences and, until they are ported, the old pages |
 
 Every route is pre-rendered. The build goes to `website/build` and is not committed, because nobody installs it. A `BASE_PATH` environment variable sets the base path, so that the site also works under a sub-folder such as GitHub Pages uses. All internal links and assets respect it. A `404.html` is built.
 
@@ -58,7 +58,7 @@ Every route is pre-rendered. The build goes to `website/build` and is not commit
 One page at a time: Study first, because it sets up everything shared, then Research, then Engineering.
 
 - **An old page stays until its replacement is ready.** When the SvelteKit project is set up, `research.html`, `engineering.html` and the old files they load move unchanged into `static/`. They use relative links, so they keep working there and under a sub-folder. Lint and format skip them.
-- **Addresses stay the same.** The pages remain `index.html`, `research.html` and `engineering.html` in the build, and the links between them keep those names until the last page has moved.
+- **Addresses stay the same.** The pages remain `index.html`, `research.html` and `engineering.html` in the build, and the links between them keep those names for good. Every link loads the whole page, as today, so the site works on any static host. SvelteKit's own routing between pages is not used, because it can show the wrong page after Back when an address ends in `.html`.
 - **Each port deletes its old page in the same commit**, along with any old file that nothing else loads. `site.css`, `swarm.js`, `story.js`, `scenes.js` and `commands.js` therefore go last, with Engineering.
 - **Content has one home at a time.** A change to a page goes into the old file until its port starts, and into the new one from then on.
 
