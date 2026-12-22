@@ -78,7 +78,12 @@ const OBJECTS = {
     const shell = i => { const a = rnd() * TAU, v = i % 5 < 2 ? pick([.2, .4, .6, .8]) : rnd(), w = cos(v * PI / 2), d = [w * cos(a), sin(v * PI / 2), w * sin(a)], rib = i % 5 < 2; return [C[0] + R * d[0], y0 + H * d[1], R * d[2], (rib ? .42 : .14) + .75 * max(0, lit(d, 0) - .55)] }
     const door = i => { const u = rnd() * 2.6; const [z, y] = u < .8 ? [-.2, y0 + .4 * u / .8] : u > 1.8 ? [.2, y0 + .4 * (u - 1.8) / .8] : [-.2 * cos((u - .8) * PI), y0 + .4 + .2 * sin((u - .8) * PI)]; return [X + .03 + spread(.02), y + spread(.02), z, 1, 1.2] }
     const cable = arc([-.7, -.2, 0], [.36, -.2, 0], -.2), wire = tube(u => cable(u), .022) // the same plug, its cable running in through the door
-    return fill([[.2, ball([-1.5, -.2, 0], .46)], ...agent(who, C, .34, .27), [.24, shell], [.09, ring([C[0], y0, 0], R, 'y', .9)], [.05, ring([C[0], y0 - .06, 0], R + .05, 'y', .5)], [.05, door], [.06, barrel([-1.03, -.2, 0])], [.04, wire], [.03, sheets(cable, 3, .1)], [.02, beads(u => cable(1 - u), 3, .1)]])(n) }}
+    return fill([[.2, ball([-1.5, -.2, 0], .46)], ...agent(who, C, .34, .27), [.24, shell], [.09, ring([C[0], y0, 0], R, 'y', .9)], [.05, ring([C[0], y0 - .06, 0], R + .05, 'y', .5)], [.05, door], [.06, barrel([-1.03, -.2, 0])], [.04, wire], [.03, sheets(cable, 3, .1)], [.02, beads(u => cable(1 - u), 3, .1)]])(n) }},
+  // The server box holds Core and its seven modules. The model box holds the reader, the embedder and the reranker.
+  boxes: {name: 'Joined boxes', action: 'Architecture', says: 'One server, one model process, one private link', pitch: .24, turn: .3, build: n => {
+    const A = [-1.08, 0, 0], B = [1.08, 0, 0], h = .62, S = [-1, 1], frame = C => { const V = (x, y, z) => [C[0] + x * h, y * h, z * h], e = []; S.forEach(a => S.forEach(b => e.push([V(-1, a, b), V(1, a, b)], [V(a, -1, b), V(a, 1, b)], [V(a, b, -1), V(a, b, 1)]))); return (i, m) => line(...e[i % 12], .92, .012)(i, m) }
+    const seven = i => { const a = (i % 7) / 7 * TAU + .3; return ball([A[0] + .42 * cos(a), .42 * sin(a), 0], .072)(floor(i / 7), 34) }, link = arc([A[0] + h, 0, 0], [B[0] - h, 0, 0], 0)
+    return fill([[.2, frame(A)], [.2, frame(B)], [.13, ball(A, .23)], [.13, seven], [.09, ball([B[0], .24, .1], .2)], [.09, ball([B[0] - .26, -.2, 0], .2)], [.09, ball([B[0] + .26, -.2, 0], .2)], [.03, tube(link, .02)], [.015, ring([A[0] + h, 0, 0], .12, 'x', 1)], [.015, ring([B[0] - h, 0, 0], .12, 'x', 1)], [.03, sheets(link, 3, .14)], [.02, beads(u => link(1 - u), 3, .14)]])(n) }}
 }
 
 const DOT = '#e7eaee'

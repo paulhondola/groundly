@@ -12,6 +12,7 @@ Every object the silver dots become on the website. Open [index.html](index.html
 | Question mark | `question` | Test | Agreed |
 | Check mark | `check` | Master a topic | From the first prototype |
 | Dome | `sandbox-dome` | Sandbox an agent | Agreed |
+| Joined boxes | `boxes` | Architecture, opens Engineering | Proposed |
 | Bridge | `connect-bridge` | Connect an agent | Not used, kept for reference |
 | Box | `sandbox-box` | Sandbox an agent | Not used, kept for reference |
 
