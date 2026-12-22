@@ -203,11 +203,19 @@ async def test_a_stop_kills_an_agent_that_ignores_cancel(tmp_path):
     await stopped_run(tmp_path, ignore_cancel=True, grace=0.2)
 
 
-@pytest.mark.parametrize("reason", ["refusal", "max_tokens", "max_turn_requests"])
-async def test_a_refusal_or_token_limit_is_a_failure_with_its_cause(tmp_path, reason):
+@pytest.mark.parametrize(
+    "reason, cause",
+    [
+        ("refusal", "the agent refused the task"),
+        ("max_tokens", "the agent ran out of tokens"),
+        ("max_turn_requests", "the agent ran out of turns"),
+        ("cancelled", "the agent cancelled its turn"),
+    ],
+)
+async def test_a_refusal_or_token_limit_is_a_failure_with_its_cause(tmp_path, reason, cause):
     async with bridge(Fake(tmp_path, stop_reason=reason)) as b:
         events = await b.run()
-    assert (end(events).outcome, end(events).cause) == ("failed", reason)
+    assert (end(events).outcome, end(events).cause) == ("failed", cause)
 
 
 async def test_a_long_summary_is_cut_and_an_unknown_stop_reason_is_not_repeated(tmp_path):

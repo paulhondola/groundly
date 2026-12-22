@@ -35,8 +35,14 @@ _STOPPED = "the agent stopped unexpectedly"
 _NOT_ACP = "the agent sent something that is not ACP"
 _NO_MODE = "the agent did not accept the permission mode"
 _LEFT_MODE = "the agent left the permission mode"
-# The protocol's own stop reasons. The field is free text, so any other is the agent's writing.
-_REASONS = frozenset({"cancelled", "max_tokens", "max_turn_requests", "refusal"})
+# The cause for each of the protocol's own stop reasons. The field is free text, so any other is
+# the agent's writing.
+_REASONS = {
+    "cancelled": "the agent cancelled its turn",
+    "max_tokens": "the agent ran out of tokens",
+    "max_turn_requests": "the agent ran out of turns",
+    "refusal": "the agent refused the task",
+}
 _FINAL = {"completed": "finished", "failed": "failed", "cancelled": "failed"}
 
 
@@ -368,7 +374,7 @@ class Run:
             if reason == "end_turn":
                 self._decide("completed")
             elif reason in _REASONS:
-                self._decide("failed", reason)
+                self._decide("failed", _REASONS[reason])
             else:
                 self._decide("failed", "the agent ended its turn without a known reason")
 

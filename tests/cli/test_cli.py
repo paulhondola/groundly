@@ -1340,6 +1340,6 @@ async def test_a_real_core_names_how_each_run_ended(tmp_path, monkeypatch, cache
         assert lines[outside] == f"{outside}  {left}reached outside the run's subject or tools"
         failed = "demo  failed  map run  0 maps  — "
         assert lines[crashed] == f"{crashed}  {failed}the agent stopped unexpectedly"
-        assert lines[refused] == f"{refused}  {failed}refusal"
+        assert lines[refused] == f"{refused}  {failed}the agent refused the task"
         assert lines[working] == f"{working}  demo  cancelled  map run  0 maps"
         assert lines[done] == f"{done}  demo  succeeded  map run  0 maps"
