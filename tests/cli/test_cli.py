@@ -16,6 +16,7 @@ from groundly_contracts.api import (
     ExportPart,
     FileOutcome,
     HitExplain,
+    ImportInfo,
     JobDetail,
     JobInfo,
     JobList,
@@ -1210,3 +1211,136 @@ def test_a_refused_export_writes_nothing_and_says_why(exporter, tmp_path):
     r = CliRunner().invoke(app, ["export", "apd"])
     assert r.exit_code == 1 and "apd has a queued job (3)" in r.output
     assert list(tmp_path.iterdir()) == []
+
+
+class FakeImporter(FakeClient):
+    """What the bundle holds, and a job that follows the script."""
+
+    found: ClassVar[dict] = {}
+    refusal: ClassVar[str | None] = None
+
+    def import_info(self, path, name=None):
+        self.calls.append(("info", path, name))
+        fields = {
+            "subject": "apd",
+            "title": "Algorithms",
+            "target": name or "apd",
+            "parts": ["materials", "index", "map", "questions"],
+            "files": 12,
+            "passages": 30,
+            "topics": 4,
+            "questions": 5,
+            "written_at": "2026-12-01T10:00:00+00:00",
+            "groundly_version": "2.0.0",
+            "exists": False,
+            "existing_questions": 0,
+        }
+        return ImportInfo(**fields | self.found)
+
+    def import_bundle(self, path, name=None, replace=False):
+        self.calls.append(("import", path, name, replace))
+        if self.refusal and not replace:
+            raise GroundlyError(self.refusal)
+        return _job(kind="import")
+
+
+@pytest.fixture
+def importer(monkeypatch, fake, tmp_path):
+    monkeypatch.setattr(cli, "Client", FakeImporter)
+    monkeypatch.chdir(tmp_path)
+    FakeImporter.found, FakeImporter.refusal = {}, None
+    return FakeImporter
+
+
+def test_import_prints_what_the_bundle_holds_and_follows_the_job(importer, tmp_path):
+    importer.script += [_job(state="succeeded", items=[A])]
+    r = CliRunner().invoke(app, ["import", "apd.groundly"])
+    assert r.exit_code == 0, r.output
+    path = tmp_path.resolve() / "apd.groundly"
+    assert importer.calls[:2] == [("info", path, None), ("import", path, None, False)]
+    for text in ("apd", "Algorithms", "12 files", "30 passages", "4 topics", "5 questions"):
+        assert text in r.output
+    assert "job 7 queued" in r.output and r.output.splitlines()[-1] == "job 7 succeeded"
+    assert "groundly index" not in r.output
+
+
+def test_a_materials_only_import_ends_by_naming_the_index_command(importer):
+    importer.found = {"parts": ["materials"]}
+    importer.script += [_job(state="succeeded", items=[A])]
+    r = CliRunner().invoke(app, ["import", "apd.groundly", "--as", "apd2"])
+    assert r.exit_code == 0, r.output
+    assert r.output.splitlines()[-1] == "run `groundly index apd2` to index its 12 files"
+    assert importer.calls[1][2] == "apd2"
+
+
+def test_replace_asks_first_and_minus_y_does_not(importer):
+    importer.found = {"exists": True, "existing_questions": 42}
+    question = "replace apd? Its 42 questions and its test history on this computer are deleted"
+    r = CliRunner().invoke(app, ["import", "apd.groundly", "--replace"], input="n\n")
+    assert r.exit_code == 1 and question in r.output
+    assert [c[0] for c in importer.calls] == ["info"]
+    importer.script += [_job(state="succeeded", items=[A])]
+    r = CliRunner().invoke(app, ["import", "apd.groundly", "--replace", "-y"])
+    assert r.exit_code == 0 and question not in r.output
+    assert importer.calls[-2][3] is True
+
+
+def test_without_replace_an_existing_name_prints_the_refusal(importer):
+    importer.found = {"exists": True}
+    importer.refusal = "apd already exists — import it under another name"
+    r = CliRunner().invoke(app, ["import", "apd.groundly"])
+    assert r.exit_code == 1 and r.output.splitlines()[-1] == importer.refusal
+
+
+HOSTILE = "bad\x1b[31m\rnews\nhere"
+INERT = "bad[31m news here"
+
+
+def test_text_from_the_server_is_printed_without_control_characters(importer, monkeypatch):
+    def clean(result):
+        assert result.output.count(INERT) >= 1, result.output
+        assert "\x1b" not in result.output and "\r" not in result.output
+
+    importer.found = {"title": HOSTILE}
+    importer.script += [_job(state="failed", items=[], error=HOSTILE)]
+    r = CliRunner().invoke(app, ["import", "apd.groundly"])
+    clean(r)
+    assert r.output.splitlines()[-1] == f"job 7 failed — {INERT}"
+
+    monkeypatch.setattr(
+        FakeImporter,
+        "subjects",
+        lambda self: SubjectList(
+            subjects=[SubjectInfo(name="apd", title=HOSTILE, materials=1, sources=[])],
+            broken=[],
+        ),
+    )
+    clean(CliRunner().invoke(app, ["subjects"]))
+
+    hit = SearchHit(
+        uri="groundly://apd/lectures/a.pdf#page=1",
+        source="lectures",
+        relative_path="a.pdf",
+        page=1,
+        heading_path=HOSTILE,
+        text=HOSTILE,
+        score=1.0,
+        available=True,
+        stale=False,
+        handle="0" * 16,
+    )
+    monkeypatch.setattr(
+        FakeImporter,
+        "search",
+        lambda self, *a, **k: SearchResult(subject="apd", query="q", hits=[hit]),
+        raising=False,
+    )
+    r = CliRunner().invoke(app, ["search", "apd", "q"])
+    clean(r)
+    assert r.output.count(INERT) == 2
+
+    monkeypatch.setattr(
+        FakeImporter, "jobs", lambda self: JobList(jobs=[_job(7, "failed", error=HOSTILE)])
+    )
+    importer.script += [_job(7, "failed", items=[])]
+    clean(CliRunner().invoke(app, ["jobs"]))

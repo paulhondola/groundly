@@ -1,6 +1,11 @@
 """Bundles: one file that carries an indexed subject to another Groundly."""
 
-from groundly_server.modules.sharing.application import ExportBundle, GetExportInfo
+from groundly_server.modules.sharing.application import (
+    EnqueueImport,
+    ExportBundle,
+    GetExportInfo,
+    GetImportInfo,
+)
 from groundly_server.modules.sharing.domain import (
     DATA_ENTRIES,
     FORMAT,
@@ -14,10 +19,12 @@ from groundly_server.modules.sharing.domain import (
     SPARE_BYTES,
     BundleFile,
     BundleManifest,
+    BundleNotFound,
     Entry,
     Exported,
     ExportPart,
     ExportSummary,
+    ImportSummary,
     InvalidBundle,
     InvalidParts,
     MaterialsUnavailable,
@@ -45,12 +52,16 @@ __all__ = [
     "SPARE_BYTES",
     "BundleFile",
     "BundleManifest",
+    "BundleNotFound",
+    "EnqueueImport",
     "Entry",
     "ExportBundle",
     "ExportPart",
     "ExportSummary",
     "Exported",
     "GetExportInfo",
+    "GetImportInfo",
+    "ImportSummary",
     "InvalidBundle",
     "InvalidParts",
     "MaterialsUnavailable",

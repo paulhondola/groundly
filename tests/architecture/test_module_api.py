@@ -59,7 +59,8 @@ def test_the_check_refuses_handlers_runners_and_ports():
 
 
 def test_internal_commands_are_not_offered_to_hosts():
-    from groundly_server.modules import indexing, system
+    from groundly_server.modules import indexing, sharing, system
 
     assert not hasattr(indexing, "RunIndexJob")
+    assert not hasattr(sharing, "RunImportJob")
     assert not hasattr(system, "StopIdleWorker")

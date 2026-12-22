@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -398,3 +399,37 @@ def test_export_info_asks_for_the_parts_without_a_timeout():
     assert seen[0].url.path == "/api/subjects/apd/export/info"
     assert seen[0].url.params["parts"] == "materials"
     assert seen[0].extensions["timeout"]["read"] is None
+
+
+def test_the_import_calls_send_the_path_and_the_choices(tmp_path, monkeypatch):
+    sent = []
+    info = {
+        "subject": "apd",
+        "title": None,
+        "target": "apd2",
+        "parts": ["materials"],
+        "files": 1,
+        "passages": 0,
+        "topics": 0,
+        "questions": 0,
+        "written_at": "t",
+        "groundly_version": "2.0.0",
+        "exists": False,
+        "existing_questions": 0,
+    }
+
+    def answer(request):
+        sent.append((request.url.path, json.loads(request.content)))
+        if request.url.path.endswith("info"):
+            return httpx.Response(200, json=info)
+        return httpx.Response(202, json={**JOB, "kind": "import", "linked": None})
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
+    monkeypatch.chdir(tmp_path)
+    assert client.import_info(Path("a.groundly"), "apd2").target == "apd2"
+    assert client.import_bundle(Path("a.groundly"), replace=True).kind == "import"
+    path = str(tmp_path.resolve() / "a.groundly")
+    assert sent == [
+        ("/api/import/info", {"path": path, "name": "apd2"}),
+        ("/api/import", {"path": path, "name": None, "replace": True}),
+    ]

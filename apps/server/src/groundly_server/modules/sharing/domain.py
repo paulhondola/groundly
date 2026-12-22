@@ -43,6 +43,11 @@ class InvalidBundle(ValueError):
     pass
 
 
+class BundleNotFound(LookupError):
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"no bundle at {path}")
+
+
 @dataclass(frozen=True)
 class BundleFile:
     """One line of the file list."""
@@ -415,3 +420,21 @@ class Exported:
     file_name: str
     size: int
     close: Callable[[], None]
+
+
+@dataclass(frozen=True)
+class ImportSummary:
+    """What a bundle holds, read from its manifest, and what importing it as `target` meets."""
+
+    subject: str
+    title: str | None
+    target: str
+    parts: tuple[str, ...]
+    files: int
+    passages: int
+    topics: int
+    questions: int
+    written_at: str
+    groundly_version: str
+    exists: bool
+    existing_questions: int

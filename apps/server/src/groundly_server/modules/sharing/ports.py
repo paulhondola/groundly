@@ -1,7 +1,7 @@
 """What `sharing` needs from other modules and from the zip. Each owner reads and writes its own
 rows."""
 
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Protocol
@@ -81,6 +81,23 @@ class Admissions(Protocol):
 
 
 class Bundles(Protocol):
+    def manifest(self, path: Path) -> BundleManifest:
+        """The checked manifest, reading no other entry. Raises BundleNotFound or
+        InvalidBundle. Blocking."""
+        ...
+
+    def extract(
+        self,
+        path: Path,
+        manifest: BundleManifest,
+        data: Path,
+        materials: Path,
+        stop: Callable[[], bool],
+    ) -> None:
+        """Check the zip against the manifest, then extract its data entries under `data` and
+        its files under `materials`, until `stop` says so. Blocking."""
+        ...
+
     def write(
         self,
         target: Path,

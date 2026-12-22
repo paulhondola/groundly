@@ -251,6 +251,32 @@ class ExportInfo(_Strict):
     sentence: str
 
 
+class ImportInfoBody(_Strict):
+    path: str
+    name: str | None = None
+
+
+class ImportBody(_Strict):
+    path: str
+    name: str | None = None
+    replace: bool = False
+
+
+class ImportInfo(_Strict):
+    subject: str
+    title: str | None
+    target: str
+    parts: list[str]
+    files: int
+    passages: int
+    topics: int
+    questions: int
+    written_at: str
+    groundly_version: str
+    exists: bool
+    existing_questions: int
+
+
 class OutlineNode(_Strict):
     name: str
     kind: Literal["source", "folder", "file"]

@@ -20,6 +20,9 @@ from groundly_contracts.api import (
     DrawnTest,
     Empty,
     ExportInfo,
+    ImportBody,
+    ImportInfo,
+    ImportInfoBody,
     IndexBody,
     JobDetail,
     JobInfo,
@@ -79,9 +82,13 @@ from groundly_server.modules.retrieval import (
     UnknownMaterial,
 )
 from groundly_server.modules.sharing import (
+    BundleNotFound,
+    EnqueueImport,
     ExportBundle,
     Exported,
     GetExportInfo,
+    GetImportInfo,
+    InvalidBundle,
     InvalidParts,
     MaterialsUnavailable,
     NotExportable,
@@ -347,6 +354,19 @@ async def export(
     return _BundleResponse(await mediator.send(ExportBundle(subject, parts)))
 
 
+@router.post("/import/info")
+async def import_info(body: ImportInfoBody, mediator: FromDishka[Mediator]) -> ImportInfo:
+    """What a bundle on this computer holds and what importing it would replace."""
+    found = await mediator.send(GetImportInfo(body.path, body.name))
+    return ImportInfo.model_validate({**asdict(found), "parts": list(found.parts)})
+
+
+@router.post("/import", status_code=202)
+async def import_bundle(body: ImportBody, mediator: FromDishka[Mediator]) -> JobInfo:
+    """Queue the import of a bundle on this computer; nothing is uploaded."""
+    return _job_info(await mediator.send(EnqueueImport(body.path, body.name, body.replace)))
+
+
 @router.api_route(
     "/{rest:path}",
     methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
@@ -401,6 +421,8 @@ _STATUS: dict[type[Exception], int] = {
     SubjectStale: 409,
     MaterialsUnavailable: 409,
     NotExportable: 409,
+    BundleNotFound: 404,
+    InvalidBundle: 422,
 }
 
 

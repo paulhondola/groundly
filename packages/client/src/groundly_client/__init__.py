@@ -13,6 +13,9 @@ from groundly_contracts.api import (
     CacheListing,
     Empty,
     ExportInfo,
+    ImportBody,
+    ImportInfo,
+    ImportInfoBody,
     IndexBody,
     JobDetail,
     JobInfo,
@@ -209,6 +212,16 @@ class Client:
         finally:
             with suppress(OSError):
                 temporary.unlink()
+
+    def import_info(self, path: Path, name: str | None = None) -> ImportInfo:
+        """What the bundle at `path` holds, as Core reads it; nothing is uploaded."""
+        body = ImportInfoBody(path=str(path.resolve()), name=name).model_dump()
+        return self._call(ImportInfo, "POST", "/api/import/info", json=body)
+
+    def import_bundle(self, path: Path, name: str | None = None, replace: bool = False) -> JobInfo:
+        """Queue the import of the bundle at `path` as `name`, or as its own subject."""
+        body = ImportBody(path=str(path.resolve()), name=name, replace=replace).model_dump()
+        return self._call(JobInfo, "POST", "/api/import", json=body)
 
     def outline(self, subject: str) -> SubjectOutline:
         return self._call(SubjectOutline, "GET", f"/api/subjects/{subject}/outline")

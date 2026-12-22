@@ -1,0 +1,611 @@
+"""Import over fake ports and real bundles: what the request refuses, the order of the job's
+steps, what a cancel or a fault leaves behind, and what a placed subject records."""
+
+import asyncio
+import errno
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import pytest
+import sqlalchemy
+from groundly_contracts.rag import (
+    RagBuiltFile,
+    RagPassage,
+    RagPassagesResponse,
+    RagTransferBuild,
+)
+from groundly_server.container import DispatchingImporter
+from groundly_server.infra.subject_db import SubjectDatabase
+from groundly_server.infra.workers import RagFailed
+from groundly_server.modules.grounding import Citation, MapCounts
+from groundly_server.modules.jobs.adapters import SqlJobStore
+from groundly_server.modules.jobs.application import JobRunner
+from groundly_server.modules.sharing import (
+    BundleNotFound,
+    EnqueueImport,
+    GetImportInfo,
+    InvalidBundle,
+)
+from groundly_server.modules.sharing.adapters import ZipBundles
+from groundly_server.modules.sharing.application import (
+    EnqueueImportHandler,
+    GetImportInfoHandler,
+    RunImportJob,
+    RunImportJobHandler,
+)
+from groundly_server.modules.subjects import (
+    Imported,
+    InvalidSubjectName,
+    LeftoverSubjectData,
+    Manifest,
+    Source,
+    SubjectBusy,
+    SubjectExists,
+)
+from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
+from groundly_server.modules.subjects.application import SubjectCatalog
+
+from tests.server.bundles import FILE, PATH, SHA, SOURCE, TEXTS, _handle, sound_bundle
+
+
+class _Rig:
+    """The five ports: real subject files and bundles, a recording map and index."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.home = tmp_path / "home"
+        self.home.mkdir()
+        self.registry = FileRegistry(self.home)
+        self.store = SqlSubjectStore(SubjectDatabase(self.home))
+        self.catalog = SubjectCatalog(self.registry, self.store)
+        self.zip = ZipBundles()
+        self.log: list[str] = []
+        self.hooks: dict[str, object] = {}
+        self.lock = asyncio.Lock()
+        self.job: tuple[int, str] | None = None
+        self.enqueued: list[tuple] = []
+        self.counts = MapCounts(2, 1)
+        self.existing_questions = 0
+        self.passages = {
+            _handle(n): RagPassage(
+                handle=_handle(n),
+                source=SOURCE,
+                relative_path=PATH,
+                sha256=SHA,
+                page=n + 1,
+                heading_path="Unit 1",
+                text=text,
+            )
+            for n, text in enumerate(TEXTS)
+        }
+        self.cited = [Citation(_handle(n), SOURCE, PATH, SHA, t) for n, t in enumerate(TEXTS)]
+        self.chunks = len(TEXTS)
+        self.builds: list = []
+        self.cancelled_operations: list[str] = []
+        self.loaded: tuple | None = None
+
+    def _step(self, name: str) -> None:
+        self.log.append(name)
+        if hook := self.hooks.get(name):
+            hook()
+
+    def staging(self) -> list[Path]:
+        folder = self.home / "transfers"
+        return sorted(p for p in folder.glob("import-*")) if folder.exists() else []
+
+    def make_subject(self, name: str = "apd") -> None:
+        self.registry.write_manifest(Manifest(name, "Mine", "2026-01-01T00:00:00+00:00"))
+
+    # SubjectFiles
+    def manifest(self, subject):
+        return self.catalog.manifest(subject)
+
+    def leftover(self, subject):
+        return self.catalog.leftover(subject)
+
+    def transfer(self, prefix):
+        return self.catalog.transfer(prefix)
+
+    def stage(self, staged_home, manifest, sources):
+        self._step("stage")
+        return self.catalog.stage(staged_home, manifest, sources)
+
+    async def stage_materials(self, staged_home, subject, materials):
+        self._step("rows")
+        await self.catalog.stage_materials(staged_home, subject, materials)
+
+    async def place(self, staged_home, subject, replace):
+        self._step("place")
+        await self.catalog.place(staged_home, subject, replace)
+
+    # MapData
+    async def load(self, staged_home, subject, folder, parts, files):
+        self._step("load")
+        self.loaded = (subject, tuple(parts), dict(files))
+        return self.counts
+
+    async def citations(self, staged_home, subject, files):
+        self._step("citations")
+        yield self.cited
+
+    async def question_count(self, subject):
+        return self.existing_questions
+
+    # Passages
+    async def build_index(self, request):
+        self._step("build")
+        self.builds.append(request)
+        return RagTransferBuild(
+            cancelled=False,
+            files=[
+                RagBuiltFile(source=f.source, relative_path=f.relative_path, chunks=self.chunks)
+                for f in request.files
+            ],
+        )
+
+    async def staged_passages(self, request):
+        return RagPassagesResponse(
+            passages=[self.passages[h] for h in request.handles if h in self.passages]
+        )
+
+    async def cancel(self, operation):
+        self.cancelled_operations.append(operation)
+
+    # Admissions
+    @asynccontextmanager
+    async def admission(self, subject):
+        async with self.lock:
+            self.log.append("lock")
+            try:
+                yield
+            finally:
+                self.log.append("unlock")
+
+    def active(self, subject):
+        return self.job
+
+    async def enqueue_import(self, subject, path, replace):
+        self.enqueued.append((subject, path, replace))
+        return "job"
+
+    # Bundles
+    def extract(self, path, manifest, data, materials, stop):
+        self._step("extract")
+        self.zip.extract(path, manifest, data, materials, stop)
+
+
+class _Bundles:
+    """The bundle port over the rig, whose own `manifest` is the subjects'."""
+
+    def __init__(self, rig: _Rig) -> None:
+        self.manifest = rig.zip.manifest
+        self.extract = rig.extract
+
+
+def _job(rig: _Rig) -> RunImportJobHandler:
+    return RunImportJobHandler(rig, rig, rig, rig, _Bundles(rig))
+
+
+async def _run(rig: _Rig, path: Path, subject="apd", replace=False, cancel=None, outcomes=None):
+    async def record(outcome):
+        outcomes.append(outcome)
+
+    return await _job(rig).handle(
+        RunImportJob(
+            subject,
+            str(path),
+            replace,
+            None if outcomes is None else record,
+            cancel or asyncio.Event(),
+        )
+    )
+
+
+async def _enqueue(rig: _Rig, path, name=None, replace=False):
+    handler = EnqueueImportHandler(rig, rig, _Bundles(rig))
+    return await handler.handle(EnqueueImport(str(path), name, replace))
+
+
+async def _info(rig: _Rig, path, name=None):
+    handler = GetImportInfoHandler(rig, rig, _Bundles(rig))
+    return await handler.handle(GetImportInfo(str(path), name))
+
+
+def _placed(rig: _Rig, subject="apd") -> bool:
+    return rig.registry.manifest(subject) is not None
+
+
+async def test_info_reads_only_the_manifest(tmp_path):
+    rig = _Rig(tmp_path)
+    path = sound_bundle(tmp_path)
+    raw = bytearray(path.read_bytes())
+    at = raw.find(b"index/passages.jsonl") + len("index/passages.jsonl")
+    raw[at : at + 40] = b"\xff" * 40  # the data entry no longer inflates
+    path.write_bytes(bytes(raw))
+
+    info = await _info(rig, path)
+    assert (info.subject, info.target, info.title) == ("apd", "apd", "Parallel algorithms")
+    assert info.parts == ("materials", "index", "map", "questions")
+    assert (info.files, info.passages, info.topics, info.questions) == (1, 3, 2, 1)
+    assert (info.written_at, info.groundly_version) == ("2026-12-01T10:00:00+00:00", "2.0.0")
+    assert (info.exists, info.existing_questions) == (False, 0)
+
+    rig.make_subject("other")
+    rig.existing_questions = 42
+    info = await _info(rig, path, "other")
+    assert (info.subject, info.target, info.exists, info.existing_questions) == (
+        "apd",
+        "other",
+        True,
+        42,
+    )
+    assert rig.log == []
+
+
+async def test_the_request_refuses_what_the_job_would(tmp_path):
+    rig = _Rig(tmp_path)
+    path = sound_bundle(tmp_path)
+    with pytest.raises(BundleNotFound):
+        await _enqueue(rig, tmp_path / "gone.groundly")
+    with pytest.raises(InvalidBundle, match="absolute"):
+        await _enqueue(rig, "apd.groundly")
+    (tmp_path / "faulty").mkdir()
+    with pytest.raises(InvalidBundle, match="written_at"):
+        await _enqueue(rig, sound_bundle(tmp_path / "faulty", written_at="yesterday"))
+    with pytest.raises(InvalidSubjectName):
+        await _enqueue(rig, path, "../x")
+    rig.make_subject()
+    with pytest.raises(SubjectExists):
+        await _enqueue(rig, path)
+    (rig.home / "subjects/left").mkdir(parents=True)
+    with pytest.raises(LeftoverSubjectData):
+        await _enqueue(rig, path, "left", replace=True)
+    rig.job = (7, "queued")
+    with pytest.raises(SubjectBusy, match="7"):
+        await _enqueue(rig, path, replace=True)
+    assert rig.enqueued == []
+
+    rig.job = None
+    assert await _enqueue(rig, path, replace=True) == "job"
+    assert await _enqueue(rig, path, "fresh") == "job"
+    assert rig.enqueued == [("apd", str(path), True), ("fresh", str(path), False)]
+
+
+async def test_the_job_checks_the_name_again(tmp_path):
+    rig = _Rig(tmp_path)
+    path = sound_bundle(tmp_path)
+    await _enqueue(rig, path)
+    rig.make_subject()
+    before = (rig.home / "subjects/apd/manifest.json").read_bytes()
+    with pytest.raises(SubjectExists):
+        await _run(rig, path)
+    assert (rig.home / "subjects/apd/manifest.json").read_bytes() == before
+    assert rig.staging() == [] and "extract" not in rig.log
+
+
+async def test_the_job_does_not_refuse_itself_as_busy(tmp_path):
+    rig = _Rig(tmp_path)
+    rig.job = (1, "running")
+    assert await _run(rig, sound_bundle(tmp_path)) is False
+    assert _placed(rig)
+
+
+async def test_a_materials_only_import_starts_no_rag_and_writes_no_map(tmp_path):
+    rig = _Rig(tmp_path)
+    outcomes: list = []
+    await _run(rig, sound_bundle(tmp_path, parts=("materials",)), outcomes=outcomes)
+    assert [s for s in rig.log if s in ("load", "build", "rows", "citations")] == []
+    assert rig.builds == [] and rig.loaded is None
+    assert _placed(rig) and not (rig.home / "subjects/apd/subject.db").exists()
+    assert [(o.status, o.relative_path, o.chunks) for o in outcomes] == [("skipped", PATH, 0)]
+
+
+@pytest.mark.parametrize("change", ["deleted", "replaced"])
+async def test_the_job_reads_the_bundle_again(tmp_path, change):
+    rig = _Rig(tmp_path)
+    path = sound_bundle(tmp_path)
+    await _enqueue(rig, path)
+    if change == "deleted":
+        path.unlink()
+        with pytest.raises(BundleNotFound, match="apd.groundly"):
+            await _run(rig, path)
+        assert not _placed(rig) and rig.staging() == []
+    else:
+        sound_bundle(tmp_path, title="The newer one")
+        await _run(rig, path)
+        assert rig.registry.manifest("apd").title == "The newer one"
+
+
+async def test_the_steps_run_in_order_and_place_last(tmp_path):
+    rig = _Rig(tmp_path)
+    await _run(rig, sound_bundle(tmp_path))
+    steps = [s for s in rig.log if s not in ("lock", "unlock")]
+    assert steps == ["extract", "stage", "load", "build", "rows", "citations", "place"]
+
+
+async def test_the_admission_is_held_for_the_recheck_and_for_placing_only(tmp_path):
+    rig = _Rig(tmp_path)
+    await _run(rig, sound_bundle(tmp_path))
+    steps = ["extract", "stage", "load", "build", "rows", "citations"]
+    assert rig.log == ["lock", "unlock", *steps, "lock", "place", "unlock"]
+
+
+@pytest.mark.parametrize("count", ["topics", "questions", "passages"])
+async def test_counts_that_differ_from_the_manifest_refuse_the_import(tmp_path, count):
+    rig = _Rig(tmp_path)
+    if count == "topics":
+        rig.counts = MapCounts(1, 1)
+    elif count == "questions":
+        rig.counts = MapCounts(2, 0)
+    else:
+        rig.chunks = 2
+    with pytest.raises(InvalidBundle, match=count):
+        await _run(rig, sound_bundle(tmp_path))
+    assert not _placed(rig) and rig.staging() == []
+
+
+@pytest.mark.parametrize("fault", ["missing", "text", "file", "revision"])
+async def test_a_current_citation_whose_passage_is_missing_or_differs_refuses_the_import(
+    tmp_path, fault
+):
+    rig = _Rig(tmp_path)
+    held = rig.passages[_handle(1)]
+    if fault == "missing":
+        del rig.passages[_handle(1)]
+    else:
+        change = {
+            "text": {"text": "other words"},
+            "file": {"relative_path": "unit2/other.pdf"},
+            "revision": {"sha256": "0" * 64},
+        }[fault]
+        rig.passages[_handle(1)] = held.model_copy(update=change)
+    with pytest.raises(InvalidBundle, match="cit"):
+        await _run(rig, sound_bundle(tmp_path))
+    assert not _placed(rig) and rig.staging() == []
+
+
+async def test_evidence_of_an_older_revision_is_not_looked_up(tmp_path):
+    rig = _Rig(tmp_path)
+    rig.cited = rig.cited[:1]  # grounding gives only the current citations
+    del rig.passages[_handle(1)]
+    await _run(rig, sound_bundle(tmp_path))
+    assert _placed(rig)
+
+
+STEPS = ["extract", "stage", "load", "build", "rows", "citations", "place"]
+
+
+@pytest.mark.parametrize("step", STEPS)
+async def test_a_cancel_before_each_step_places_nothing(tmp_path, step):
+    rig = _Rig(tmp_path)
+    cancel = asyncio.Event()
+    at = STEPS.index(step)
+    if at == 0:
+        cancel.set()
+    else:
+        rig.hooks[STEPS[at - 1]] = cancel.set
+    assert await _run(rig, sound_bundle(tmp_path), cancel=cancel) is True
+    assert step not in rig.log
+    assert not _placed(rig) and rig.staging() == []
+
+
+@pytest.mark.parametrize("step", ["stage", "load", "rows", "citations"])
+async def test_a_failure_at_any_step_removes_the_staging_folder(tmp_path, step):
+    rig = _Rig(tmp_path)
+
+    def fail():
+        raise RagFailed("broke")
+
+    rig.hooks[step] = fail
+    with pytest.raises(RagFailed):
+        await _run(rig, sound_bundle(tmp_path))
+    assert not _placed(rig) and rig.staging() == []
+
+
+class _SlowBuild(_Rig):
+    """A build that ends only once a cancel has reached it, as many times as `deaf` says."""
+
+    def __init__(self, tmp_path: Path, deaf: int = 0) -> None:
+        super().__init__(tmp_path)
+        self.deaf = deaf
+        self.building = asyncio.Event()
+        self.stopped = asyncio.Event()
+        self.staged_at_return: list[Path] = []
+
+    async def build_index(self, request):
+        self.builds.append(request)
+        self.building.set()
+        await self.stopped.wait()
+        self.staged_at_return = self.staging()
+        return RagTransferBuild(cancelled=True, files=[])
+
+    async def cancel(self, operation):
+        await super().cancel(operation)
+        if len(self.cancelled_operations) > self.deaf:
+            self.stopped.set()
+
+
+@pytest.mark.parametrize("deaf", [0, 2], ids=["heard", "not yet registered"])
+async def test_an_in_flight_build_is_cancelled_and_waited_for(tmp_path, deaf):
+    rig = _SlowBuild(tmp_path, deaf)
+    cancel = asyncio.Event()
+    run = asyncio.create_task(_run(rig, sound_bundle(tmp_path), cancel=cancel))
+    await rig.building.wait()
+    cancel.set()
+    assert await asyncio.wait_for(run, 10) is True
+    assert set(rig.cancelled_operations) == {rig.builds[0].operation}
+    assert len(rig.cancelled_operations) == deaf + 1
+    assert rig.staged_at_return and rig.staging() == []
+    assert not _placed(rig)
+
+
+async def test_a_build_whose_reply_hides_the_cancel_still_places_nothing(tmp_path):
+    rig = _Rig(tmp_path)
+    cancel = asyncio.Event()
+    rig.hooks["build"] = cancel.set  # the reply says cancelled=false
+    assert await _run(rig, sound_bundle(tmp_path), cancel=cancel) is True
+    assert not _placed(rig)
+
+
+async def test_a_stopping_core_cancels_the_build_and_leaves_the_staging(tmp_path):
+    rig = _SlowBuild(tmp_path, deaf=10**6)
+    run = asyncio.create_task(_run(rig, sound_bundle(tmp_path)))
+    await rig.building.wait()
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(run, 10)
+    assert rig.cancelled_operations == [rig.builds[0].operation]
+    assert rig.staging(), "a build still unwinding in RAG must not write into a deleted folder"
+    assert not _placed(rig)
+    rig.registry.recover()
+    assert rig.staging() == []
+
+
+async def test_the_items_are_the_file_list(tmp_path):
+    rig = _Rig(tmp_path)
+    outcomes: list = []
+    await _run(rig, sound_bundle(tmp_path), outcomes=outcomes)
+    assert [(o.status, o.source, o.relative_path, o.pages, o.chunks) for o in outcomes] == [
+        ("indexed", SOURCE, PATH, 3, 3)
+    ]
+
+
+@pytest.mark.parametrize("materials", [True, False])
+async def test_the_material_rows_are_the_file_list(tmp_path, materials):
+    rig = _Rig(tmp_path)
+    parts = ("materials", "index") if materials else ("index",)
+    rig.counts = MapCounts(0, 0)
+    await _run(rig, sound_bundle(tmp_path, parts=parts))
+    (row,) = await rig.store.materials("apd")
+    assert (row.source, row.relative_path, row.sha256, row.size) == (SOURCE, PATH, SHA, len(FILE))
+    assert (row.status, row.available, row.pages, row.chunks) == ("indexed", True, 3, 3)
+    assert row.indexed_at > "2026"
+    folder = rig.home / "subjects/apd/materials"
+    if materials:
+        assert row.mtime_ns == (folder / SOURCE / PATH).stat().st_mtime_ns
+    else:
+        assert row.mtime_ns == 0 and not folder.exists()
+
+
+async def test_a_bundle_without_index_places_no_material_rows(tmp_path):
+    rig = _Rig(tmp_path)
+    await _run(rig, sound_bundle(tmp_path, parts=("materials",)))
+    assert await rig.store.materials("apd") == []
+    assert (rig.home / "subjects/apd/materials" / SOURCE / PATH).read_bytes() == FILE
+
+
+async def test_an_imported_subject_is_marked_and_owns_copies(tmp_path):
+    rig = _Rig(tmp_path)
+    await _run(rig, sound_bundle(tmp_path), subject="apd2")
+    manifest = rig.registry.manifest("apd2")
+    assert (manifest.name, manifest.title) == ("apd2", "Parallel algorithms")
+    assert manifest.imported == Imported("2026-12-01T10:00:00+00:00", "2.0.0")
+    assert manifest.created_at > "2026-12-01"
+    assert rig.registry.sources("apd2") == [
+        Source(SOURCE, rig.registry.copy_path("apd2", SOURCE), "copied")
+    ]
+    (build,) = rig.builds
+    assert (build.subject, build.representation, build.kind) == ("apd2", "default", "classic-rag")
+    assert rig.loaded[0] == "apd2" and rig.loaded[2] == {(SOURCE, PATH): SHA}
+
+
+class _Container:
+    """Enough of a container for the executor: the one handler, dispatched."""
+
+    def __init__(self, rig: _Rig) -> None:
+        self.rig = rig
+
+    @asynccontextmanager
+    async def __call__(self):
+        yield self
+
+    async def get(self, _type):
+        return self
+
+    async def send(self, message):
+        return await _job(self.rig).handle(message)
+
+
+async def _as_job(rig: _Rig, path: Path, caplog) -> str:
+    """The error jobs.db keeps for an import of `path` run by the real executor and runner."""
+    store = SqlJobStore(rig.home / "jobs.db")
+    runner = JobRunner(store, None, DispatchingImporter(_Container(rig)))
+    await runner.start()
+    with caplog.at_level(logging.DEBUG):
+        job = await runner.enqueue_import("apd", str(path), False)
+        for _ in range(1000):
+            found = await store.get(job.id)
+            if found.state not in ("queued", "running"):
+                break
+            await asyncio.sleep(0.01)
+        await runner.shutdown()
+    assert found.state == "failed", found
+    return found.error
+
+
+async def test_a_full_disk_fails_the_job_and_places_nothing(tmp_path, caplog):
+    rig = _Rig(tmp_path)
+
+    def full():
+        raise OSError(errno.ENOSPC, "No space left", "/x/MARKER.pdf")
+
+    rig.hooks["extract"] = full
+    assert await _as_job(rig, sound_bundle(tmp_path), caplog) == "the disk is full"
+    assert not _placed(rig) and rig.staging() == []
+    assert "MARKER" not in caplog.text
+
+
+async def test_another_os_error_fails_the_job_without_naming_a_file(tmp_path, caplog):
+    rig = _Rig(tmp_path)
+
+    def denied():
+        raise PermissionError(errno.EACCES, "Permission denied", f"/x/{PATH}")
+
+    rig.hooks["extract"] = denied
+    error = await _as_job(rig, sound_bundle(tmp_path), caplog)
+    assert "EACCES" in error and "processes" not in error
+    assert "processes.pdf" not in caplog.text
+
+
+def _database_error(tmp_path: Path, *, full: bool) -> sqlalchemy.exc.OperationalError:
+    """A real error from an insert whose parameters hold a marker."""
+    engine = sqlalchemy.create_engine(f"sqlite:///{tmp_path / 'probe.db'}")
+    try:
+        with engine.begin() as conn:
+            if full:
+                conn.exec_driver_sql("CREATE TABLE t (x TEXT)")
+                conn.exec_driver_sql("PRAGMA max_page_count = 2")
+            conn.execute(sqlalchemy.text("INSERT INTO t VALUES (:x)"), {"x": "MARKER" * 9000})
+    except sqlalchemy.exc.OperationalError as error:
+        assert "MARKER" in str(error)
+        return error
+    raise AssertionError("the insert did not fail")
+
+
+@pytest.mark.parametrize(
+    ("full", "said"), [(True, "the disk is full"), (False, "the import failed (OperationalError)")]
+)
+async def test_a_database_error_fails_the_job_without_quoting_the_bundle(
+    tmp_path, caplog, full, said
+):
+    rig = _Rig(tmp_path)
+    error = _database_error(tmp_path, full=full)
+
+    def fail():
+        raise error
+
+    rig.hooks["load"] = fail
+    assert await _as_job(rig, sound_bundle(tmp_path), caplog) == said
+    assert "MARKER" not in caplog.text
+    assert not _placed(rig) and rig.staging() == []
+
+
+async def test_a_named_failure_keeps_its_sentence(tmp_path, caplog):
+    rig = _Rig(tmp_path)
+
+    def refuse():
+        raise RagFailed("built with bge-m3 at revision X; this Groundly uses revision Y")
+
+    rig.hooks["build"] = refuse
+    error = await _as_job(rig, sound_bundle(tmp_path), caplog)
+    assert error == "built with bge-m3 at revision X; this Groundly uses revision Y"

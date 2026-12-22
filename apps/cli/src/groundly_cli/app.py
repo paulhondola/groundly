@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 from collections import Counter
 from pathlib import Path
 from typing import Annotated, Any
@@ -31,8 +32,20 @@ app = typer.Typer(no_args_is_help=True, add_completion=False)
 app.add_typer(skill_app, name="skill")
 
 
+def _inert(text: str) -> str:
+    """Text the server sent can quote a bundle or a course file: no control character of it
+    reaches the terminal. Line breaks and tabs become spaces, so words stay apart."""
+    spaced = text.replace("\r\n", " ").translate(str.maketrans("\r\n\t", "   "))
+    return "".join(c for c in spaced if unicodedata.category(c) != "Cc")
+
+
+def _echo(message: str, err: bool = False) -> None:
+    """One line of output; every line goes through here."""
+    typer.echo(_inert(message), err=err)
+
+
 def _fail(message: str) -> typer.Exit:
-    typer.echo(message, err=True)
+    _echo(message, err=True)
     return typer.Exit(1)
 
 
@@ -41,7 +54,7 @@ def start() -> None:
     """Start Groundly in the background."""
     running = read_start()
     if running is not None:
-        typer.echo(f"Groundly is already running at {running.url}")
+        _echo(f"Groundly is already running at {running.url}")
         return
     log_path = home() / "logs" / "server.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -65,7 +78,7 @@ def start() -> None:
             except NotRunning:
                 pass
             else:
-                typer.echo(f"Groundly is running at {info.url}/")
+                _echo(f"Groundly is running at {info.url}/")
                 return
         time.sleep(0.2)
     raise _fail(f"Groundly did not start within 60 s — see {log_path}")
@@ -103,11 +116,11 @@ def status() -> None:
         s = Client(info.url).status()
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
-    typer.echo(f"Groundly {s.version} at {info.url}")
+    _echo(f"Groundly {s.version} at {info.url}")
     core_mem = f"   {s.core.memory_mb} MB" if s.core.memory_mb is not None else ""
-    typer.echo(f"Core   running{core_mem}")
-    typer.echo(_format_rag_status(s.rag))
-    typer.echo(f"Jobs   {s.jobs.running} running, {s.jobs.queued} queued")
+    _echo(f"Core   running{core_mem}")
+    _echo(_format_rag_status(s.rag))
+    _echo(f"Jobs   {s.jobs.running} running, {s.jobs.queued} queued")
 
 
 @app.command()
@@ -128,7 +141,7 @@ def stop() -> None:
     if running():
         raise _fail("Groundly did not stop within 20 s")
     start_path().unlink(missing_ok=True)
-    typer.echo("Groundly stopped")
+    _echo("Groundly stopped")
 
 
 POLL_SECONDS = 0.5
@@ -141,9 +154,9 @@ def _print_outcome(f: FileOutcome, verbose: bool) -> None:
         return
     if f.status == "indexed":
         pages = f"{f.pages} pages, " if f.pages is not None else ""
-        typer.echo(f"indexed  {path}  ({pages}{f.chunks} chunks)")
+        _echo(f"indexed  {path}  ({pages}{f.chunks} chunks)")
     else:
-        typer.echo(f"{f.status:<8} {path}" + (f"  — {f.error}" if f.error else ""))
+        _echo(f"{f.status:<8} {path}" + (f"  — {f.error}" if f.error else ""))
 
 
 def _summary(items: list[FileOutcome]) -> str:
@@ -162,14 +175,14 @@ def _cause(job: JobInfo) -> list[str]:
 
 def _print_unavailable(job: JobInfo) -> None:
     for source in job.unavailable_sources or []:
-        typer.echo(
+        _echo(
             f"source {source} is unavailable — its folder is missing or now leads elsewhere; its files are kept"
         )
 
 
 def _print_cache_warnings(job: JobDetail) -> None:
     for warning in job.cache_warnings:
-        typer.echo(f"cache warning: {warning}", err=True)
+        _echo(f"cache warning: {warning}", err=True)
 
 
 def _follow(client: Client, job_id: int, verbose: bool) -> None:
@@ -186,14 +199,14 @@ def _follow(client: Client, job_id: int, verbose: bool) -> None:
                 break
             time.sleep(POLL_SECONDS)
     except KeyboardInterrupt:
-        typer.echo(f"still running — groundly jobs cancel {job_id}")
+        _echo(f"still running — groundly jobs cancel {job_id}")
         raise typer.Exit(130) from None
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
     _print_unavailable(job)
     _print_cache_warnings(job)
-    typer.echo(_summary(job.items))
-    typer.echo(" ".join(["job", str(job_id), job.state, *_cause(job)]))
+    _echo(_summary(job.items))
+    _echo(" ".join(["job", str(job_id), job.state, *_cause(job)]))
     if job.state != "succeeded" or any(f.status == "failed" for f in job.items):
         raise typer.Exit(1)
 
@@ -214,11 +227,11 @@ def index(
         job = client.index(subject, folder, name, copy)
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
-    typer.echo(f"job {job.id} queued")
+    _echo(f"job {job.id} queued")
     if copy and folder is not None:
-        typer.echo(f"copying {folder.resolve()} into {subject}")
+        _echo(f"copying {folder.resolve()} into {subject}")
     elif job.linked is not None and folder is not None:
-        typer.echo(f"linked {job.linked} → {folder.resolve()}")
+        _echo(f"linked {job.linked} → {folder.resolve()}")
     _follow(client, job.id, verbose)
 
 
@@ -237,7 +250,7 @@ def jobs(ctx: typer.Context) -> None:
         for job in client.jobs().jobs[:20]:
             items = client.job(job.id).items
             parts = [str(job.id), job.kind, job.subject, job.state, _summary(items), *_cause(job)]
-            typer.echo("  ".join(parts))
+            _echo("  ".join(parts))
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
 
@@ -249,7 +262,7 @@ def cancel_job(job_id: int) -> None:
         job = Client().cancel_job(job_id)
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
-    typer.echo(f"job {job.id} {job.state}")
+    _echo(f"job {job.id} {job.state}")
 
 
 @jobs_app.command("retry")
@@ -263,7 +276,7 @@ def retry_job(
         job = client.retry_job(job_id)
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
-    typer.echo(f"job {job.id} queued (retry of {job_id})")
+    _echo(f"job {job.id} queued (retry of {job_id})")
     _follow(client, job.id, verbose)
 
 
@@ -298,12 +311,12 @@ def search(
     explains = result.explain or []
     for n, hit in enumerate(result.hits, 1):
         mark = ("" if hit.available else "  [unavailable]") + ("  [stale]" if hit.stale else "")
-        typer.echo(f"{n}. {hit.uri}  ({hit.score:.3f}){mark}")
+        _echo(f"{n}. {hit.uri}  ({hit.score:.3f}){mark}")
         if explain and n - 1 < len(explains):
-            typer.echo(_format_explain(explains[n - 1]))
+            _echo(_format_explain(explains[n - 1]))
         if hit.heading_path:
-            typer.echo(f"   {hit.heading_path}")
-        typer.echo(f"   {hit.text[:300]}")
+            _echo(f"   {hit.heading_path}")
+        _echo(f"   {hit.text[:300]}")
 
 
 @app.command()
@@ -317,9 +330,9 @@ def subjects() -> None:
         parts = [s.name, *([s.title] if s.title else []), f"{s.materials} materials"]
         if unavailable := [src.name for src in s.sources if not src.available]:
             parts.append(f"unavailable: {', '.join(unavailable)}")
-        typer.echo("  ".join(parts))
+        _echo("  ".join(parts))
     for b in result.broken:
-        typer.echo(f"{b.name}: {b.error}", err=True)
+        _echo(f"{b.name}: {b.error}", err=True)
 
 
 @app.command()
@@ -329,7 +342,7 @@ def title(subject: str, title: str) -> None:
         info = Client().title(subject, title)
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
-    typer.echo(f"{info.name}: {info.title}")
+    _echo(f"{info.name}: {info.title}")
 
 
 @app.command()
@@ -351,7 +364,7 @@ def remove(
         result = Client().remove(subject)
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
-    typer.echo(f"removed {result.subject}")
+    _echo(f"removed {result.subject}")
 
 
 _EXPORT_UNITS = {
@@ -380,16 +393,53 @@ def export(
         target = Path(info.file_name) if to is None else to
         if target.is_dir():
             target = target / info.file_name
-        typer.echo(info.sentence)
+        _echo(info.sentence)
         for part in info.parts:
             unit = _EXPORT_UNITS.get(part.name, "")
-            typer.echo(f"  {part.name:<9}  {_format_bytes(part.size):>9}  {part.count} {unit}")
+            _echo(f"  {part.name:<9}  {_format_bytes(part.size):>9}  {part.count} {unit}")
         if target.exists() and not yes:
-            typer.confirm(f"Replace {target}?", abort=True)
+            typer.confirm(_inert(f"Replace {target}?"), abort=True)
         client.export(subject, target, parts)
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
-    typer.echo(f"wrote {target}")
+    _echo(f"wrote {target}")
+
+
+@app.command("import")
+def import_bundle(
+    file: Path,
+    name: Annotated[str | None, typer.Option("--as", help="Import under this name")] = None,
+    replace: Annotated[
+        bool, typer.Option("--replace", help="Replace the subject that has that name")
+    ] = False,
+    yes: Annotated[bool, typer.Option("-y", "--yes", help="Do not ask first")] = False,
+) -> None:
+    """Import FILE, a bundle another Groundly exported, as a subject."""
+    client = Client()
+    path = file.resolve()
+    try:
+        info = client.import_info(path, name)
+        title = f" — {info.title}" if info.title else ""
+        _echo(f"{info.subject}{title}")
+        _echo(f"written {info.written_at} by Groundly {info.groundly_version}")
+        _echo(f"parts: {', '.join(info.parts)}")
+        _echo(
+            f"{info.files} files, {info.passages} passages, {info.topics} topics, "
+            f"{info.questions} questions"
+        )
+        if replace and info.exists and not yes:
+            question = (
+                f"replace {info.target}? Its {info.existing_questions} questions and its test "
+                "history on this computer are deleted"
+            )
+            typer.confirm(_inert(question), abort=True)
+        job = client.import_bundle(path, name, replace)
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    _echo(f"job {job.id} queued")
+    _follow(client, job.id, verbose=False)
+    if "index" not in info.parts:
+        _echo(f"run `groundly index {info.target}` to index its {info.files} files")
 
 
 @app.command()
@@ -437,7 +487,7 @@ def models(ctx: typer.Context) -> None:
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
     for line in _format_model_lines(listing):
-        typer.echo(line)
+        _echo(line)
 
 
 @models_app.command("install")
@@ -451,7 +501,7 @@ def install_models() -> None:
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
     if all(m.state == "installed" for m in initial.models):
-        typer.echo("all models are installed")
+        _echo("all models are installed")
         return
 
     width = max((len(m.name) for m in initial.models), default=0)
@@ -485,11 +535,11 @@ def install_models() -> None:
                 key = (m.state, pct // 10 if m.state == "downloading" else -1)
                 if last.get(m.name) != key:
                     last[m.name] = key
-                    typer.echo(_format_model_line(m, width))
+                    _echo(_format_model_line(m, width))
             if finished:
                 break
     except KeyboardInterrupt:
-        typer.echo("still downloading — see `groundly models`")
+        _echo("still downloading — see `groundly models`")
         raise typer.Exit(130) from None
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
@@ -506,11 +556,11 @@ def uninstall_models(
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
     if all(m.state == "missing" for m in listing.models) and listing.disk == 0:
-        typer.echo("no models are installed")
+        _echo("no models are installed")
         return
     for line in _format_model_lines(listing):
-        typer.echo(line)
-    typer.echo(f"disk  {_format_bytes(listing.disk)}")
+        _echo(line)
+    _echo(f"disk  {_format_bytes(listing.disk)}")
     if not yes:
         typer.confirm(
             f"Delete {_format_bytes(listing.disk)} under models/? "
@@ -521,7 +571,7 @@ def uninstall_models(
         result = client.uninstall_models()
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
-    typer.echo(
+    _echo(
         f"deleted {_format_bytes(result.freed)} — "
         "the next index or search downloads the models again"
     )
@@ -534,7 +584,7 @@ def unload_models() -> None:
         result = Client().unload_models()
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
-    typer.echo("RAG stopped — its memory is free" if result.stopped else "RAG is not running")
+    _echo("RAG stopped — its memory is free" if result.stopped else "RAG is not running")
 
 
 class _CacheGroup(TyperGroup):
@@ -597,7 +647,7 @@ def cache(
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
     for line in _format_cache_lines(listing.items):
-        typer.echo(line)
+        _echo(line)
 
 
 @cache_app.command("clear")
@@ -626,12 +676,12 @@ def clear_cache(
         raise _fail(str(exc)) from exc
     if result.cleared:
         for line in _format_cache_lines(result.cleared):
-            typer.echo(f"cleared  {line}")
+            _echo(f"cleared  {line}")
     elif not result.failures:
-        typer.echo("no extraction cache entries cleared")
+        _echo("no extraction cache entries cleared")
     if result.failures:
         for subj, reason in sorted(result.failures.items()):
-            typer.echo(f"failed  {subj}: {reason}", err=True)
+            _echo(f"failed  {subj}: {reason}", err=True)
         raise typer.Exit(1)
 
 

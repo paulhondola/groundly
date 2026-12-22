@@ -1,21 +1,36 @@
-"""Export: a subject's rows and files gathered into one bundle in staging."""
+"""Export gathers a subject's rows and files into one bundle in staging. Import builds a subject
+in staging from a bundle and renames it into place last."""
 
+import asyncio
+import contextlib
 import errno
 import hashlib
 import shutil
-from collections.abc import Sequence
+import threading
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from uuid import uuid4
 
-from groundly_contracts.rag import RagIndexedFile, RagTransferExport, RagTransferExportRequest
+from groundly_contracts.api import FileOutcome
+from groundly_contracts.rag import (
+    RagIndexedFile,
+    RagStagedPassagesRequest,
+    RagTransferBuild,
+    RagTransferBuildRequest,
+    RagTransferExport,
+    RagTransferExportRequest,
+)
 from groundly_contracts.runtime import VERSION
-from mediary.cqrs import Query, query
+from mediary.cqrs import Command, Query, command, query
 from opentelemetry import trace
 
 from groundly_server.infra.threads import run_to_end
+from groundly_server.infra.workers import RagFailed, RagUnavailable
 from groundly_server.modules.grounding import UnexportableEvidence
+from groundly_server.modules.jobs import Job, JobFailed
 from groundly_server.modules.sharing.domain import (
     DATA_ENTRIES,
     REPRESENTATION,
@@ -25,11 +40,13 @@ from groundly_server.modules.sharing.domain import (
     Exported,
     ExportPart,
     ExportSummary,
+    ImportSummary,
     InvalidBundle,
     MaterialsUnavailable,
     NotExportable,
     Pin,
     SubjectStale,
+    expected_entries,
     manifest_bytes,
     parse_parts,
     read_manifest,
@@ -42,7 +59,16 @@ from groundly_server.modules.sharing.ports import (
     Passages,
     SubjectFiles,
 )
-from groundly_server.modules.subjects import SubjectBusy, SubjectName, SubjectNotFound
+from groundly_server.modules.subjects import (
+    Imported,
+    LeftoverSubjectData,
+    Manifest,
+    Material,
+    SubjectBusy,
+    SubjectExists,
+    SubjectName,
+    SubjectNotFound,
+)
 
 
 @query
@@ -251,3 +277,334 @@ class ExportBundleHandler(_Export):
             raise _write_failure(subject, e) from None
         _record(bundle, size)
         return Exported(target, target.name, size, partial(_remove, folder))
+
+
+# A cancel RAG gets before it has registered the build is lost, so it is sent again this often.
+_CANCEL_AGAIN_SECONDS = 0.5
+# A stopping Core waits half a second for the job; a cancel to RAG must fit in that.
+_STOPPING_SECONDS = 0.3
+
+
+@query
+@dataclass(frozen=True)
+class GetImportInfo(Query[ImportSummary]):
+    path: str
+    name: str | None = None
+
+
+@command
+@dataclass(frozen=True)
+class EnqueueImport(Command[Job]):
+    path: str
+    name: str | None = None
+    replace: bool = False
+
+
+@command
+@dataclass(frozen=True)
+class RunImportJob(Command[bool]):
+    """Internal: the import job's work. True when it stopped on the cancel."""
+
+    subject: str
+    path: str
+    replace: bool
+    on_outcome: Callable[[FileOutcome], Awaitable[None]] | None
+    cancel: asyncio.Event
+
+
+def _target(manifest: BundleManifest, name: str | None) -> str:
+    return SubjectName.parse(manifest.subject if name is None else name)
+
+
+def _refuse_taken(subjects: SubjectFiles, subject: str, replace: bool) -> None:
+    if (folder := subjects.leftover(subject)) is not None:
+        raise LeftoverSubjectData(folder)
+    if not replace and subjects.manifest(subject) is not None:
+        raise SubjectExists(subject)
+
+
+class GetImportInfoHandler:
+    def __init__(self, subjects: SubjectFiles, map_data: MapData, bundles: Bundles) -> None:
+        self._subjects = subjects
+        self._map = map_data
+        self._bundles = bundles
+
+    async def handle(self, q: GetImportInfo) -> ImportSummary:
+        bundle = await asyncio.to_thread(self._bundles.manifest, Path(q.path))
+        target = _target(bundle, q.name)
+        exists = self._subjects.manifest(target) is not None
+        return ImportSummary(
+            subject=bundle.subject,
+            title=bundle.title,
+            target=target,
+            parts=bundle.parts,
+            files=len(bundle.files),
+            passages=bundle.passages,
+            topics=bundle.topics,
+            questions=bundle.questions,
+            written_at=bundle.written_at,
+            groundly_version=bundle.groundly_version,
+            exists=exists,
+            existing_questions=await self._map.question_count(target) if exists else 0,
+        )
+
+
+class EnqueueImportHandler:
+    def __init__(self, subjects: SubjectFiles, admissions: Admissions, bundles: Bundles) -> None:
+        self._subjects = subjects
+        self._admissions = admissions
+        self._bundles = bundles
+
+    async def handle(self, cmd: EnqueueImport) -> Job:
+        """Refuse what the job would refuse, then queue it. Only the manifest is read."""
+        bundle = await asyncio.to_thread(self._bundles.manifest, Path(cmd.path))
+        target = _target(bundle, cmd.name)
+        async with self._admissions.admission(target):
+            _refuse_taken(self._subjects, target, cmd.replace)
+            if (active := self._admissions.active(target)) is not None:
+                raise SubjectBusy(target, *active)
+            return await self._admissions.enqueue_import(target, cmd.path, cmd.replace)
+
+
+class _Stopped(Exception):
+    """The job was cancelled before a step."""
+
+
+def _check(cancel: asyncio.Event) -> None:
+    if cancel.is_set():
+        raise _Stopped
+
+
+def _same(found: int, declared: int, what: str) -> None:
+    if found != declared:
+        raise InvalidBundle(f"bundle.json says {declared} {what}; the bundle holds {found}")
+
+
+def _materials(
+    manifest: BundleManifest, staged: Path, chunks: dict[tuple[str, str], int]
+) -> list[Material]:
+    now = datetime.now(UTC).isoformat()
+    rows = []
+    for f in manifest.files:
+        file = staged / "materials" / f.source / f.relative_path
+        rows.append(
+            Material(
+                source=f.source,
+                relative_path=f.relative_path,
+                sha256=f.sha256,
+                size=f.size,
+                mtime_ns=file.stat().st_mtime_ns if "materials" in manifest.parts else 0,
+                status="indexed",
+                available=True,
+                pages=f.pages,
+                chunks=chunks[f.source, f.relative_path],
+                error=None,
+                indexed_at=now,
+            )
+        )
+    return rows
+
+
+def _record_import(manifest: BundleManifest, outcome: str) -> None:
+    span = trace.get_current_span()
+    if span.is_recording():
+        span.set_attribute("groundly.count", len(manifest.files))
+        span.set_attribute("groundly.chunks", manifest.passages)
+        size = sum(size for _, size in expected_entries(manifest).values())
+        span.set_attribute("groundly.bytes", size)
+        span.set_attribute("groundly.outcome", outcome)
+
+
+class RunImportJobHandler:
+    def __init__(
+        self,
+        subjects: SubjectFiles,
+        map_data: MapData,
+        passages: Passages,
+        admissions: Admissions,
+        bundles: Bundles,
+    ) -> None:
+        self._subjects = subjects
+        self._map = map_data
+        self._passages = passages
+        self._admissions = admissions
+        self._bundles = bundles
+
+    async def handle(self, cmd: RunImportJob) -> bool:
+        """Everything is built under a staging folder and placed last. A cancel or a failure
+        removes the folder. When the task itself is cancelled, by a stopping Core, the folder
+        stays for the next start: a thread may still be writing into it."""
+        home = self._subjects.transfer("import")
+        placing = stopping = False
+        try:
+            async with self._admissions.admission(cmd.subject):
+                manifest = await run_to_end(self._bundles.manifest, Path(cmd.path))
+                _refuse_taken(self._subjects, cmd.subject, cmd.replace)
+            await self._build(cmd, home, manifest)
+            async with self._admissions.admission(cmd.subject):
+                _check(cmd.cancel)
+                placing = True
+                await self._subjects.place(home, cmd.subject, cmd.replace)
+            _record_import(manifest, "succeeded")
+            return False
+        except _Stopped:
+            return True
+        except asyncio.CancelledError:
+            stopping = True
+            raise
+        finally:
+            # A begun placing has run to its end, so what it left behind can go.
+            if placing or not stopping:
+                shutil.rmtree(home, ignore_errors=True)
+
+    async def _build(self, cmd: RunImportJob, home: Path, manifest: BundleManifest) -> None:
+        subject, data = cmd.subject, home / "bundle"
+        staged = home / "subjects" / subject
+        _check(cmd.cancel)
+        await self._extract(cmd, manifest, data, staged / "materials")
+        _check(cmd.cancel)
+        note = Imported(manifest.written_at, manifest.groundly_version)
+        now = datetime.now(UTC).isoformat()
+        self._subjects.stage(
+            home,
+            Manifest(subject, manifest.title, now, imported=note),
+            sorted({f.source for f in manifest.files}),
+        )
+        files = {(f.source, f.relative_path): f.sha256 for f in manifest.files}
+        topics = questions = 0
+        if "map" in manifest.parts:
+            _check(cmd.cancel)
+            counts = await self._map.load(home, subject, data, manifest.parts, files)
+            topics, questions = counts.topics, counts.questions
+        _same(topics, manifest.topics, "topics")
+        _same(questions, manifest.questions, "questions")
+        if "index" not in manifest.parts:
+            _same(0, manifest.passages, "passages")
+            await self._record(cmd, manifest, None)
+            return
+        _check(cmd.cancel)
+        chunks = await self._index(cmd, home, manifest)
+        _same(sum(chunks.values()), manifest.passages, "passages")
+        await self._record(cmd, manifest, chunks)
+        _check(cmd.cancel)
+        rows = _materials(manifest, staged, chunks)
+        await self._subjects.stage_materials(home, subject, rows)
+        if "map" in manifest.parts:
+            _check(cmd.cancel)
+            await self._check_citations(cmd, home, files)
+
+    async def _extract(
+        self, cmd: RunImportJob, manifest: BundleManifest, data: Path, materials: Path
+    ) -> None:
+        stopping = threading.Event()
+        extraction = asyncio.ensure_future(
+            run_to_end(
+                self._bundles.extract,
+                Path(cmd.path),
+                manifest,
+                data,
+                materials,
+                lambda: stopping.is_set() or cmd.cancel.is_set(),
+            )
+        )
+        try:
+            await asyncio.shield(extraction)
+        except asyncio.CancelledError:
+            stopping.set()  # so the wait for the thread is one entry long, not the bundle
+            extraction.cancel()
+            await asyncio.wait([extraction])
+            raise
+
+    async def _index(
+        self, cmd: RunImportJob, home: Path, manifest: BundleManifest
+    ) -> dict[tuple[str, str], int]:
+        """The passages built for each listed file."""
+        pin = manifest.pin
+        assert pin is not None and manifest.representation_kind is not None  # read_manifest
+        request = RagTransferBuildRequest(
+            operation=uuid4().hex,
+            home=str(home),
+            subject=cmd.subject,
+            representation=REPRESENTATION,
+            folder=str(home / "bundle"),
+            files=[
+                RagIndexedFile(source=f.source, relative_path=f.relative_path, sha256=f.sha256)
+                for f in manifest.files
+            ],
+            model=pin.model,
+            revision=pin.revision,
+            dimensions=pin.dimensions,
+            kind=manifest.representation_kind,
+        )
+        built = await self._cancellable(request, cmd.cancel)
+        _check(cmd.cancel)  # a cancel can reach RAG too late to show in its reply
+        if built.cancelled:
+            raise JobFailed("the index build was stopped before it finished")
+        return {(f.source, f.relative_path): f.chunks for f in built.files}
+
+    async def _stop_build(self, operation: str) -> None:
+        # A cancel that fails is not the job's failure: the build is waited for either way.
+        with contextlib.suppress(RagFailed, RagUnavailable, TimeoutError):
+            async with asyncio.timeout(_STOPPING_SECONDS):
+                await self._passages.cancel(operation)
+
+    async def _cancellable(
+        self, request: RagTransferBuildRequest, cancel: asyncio.Event
+    ) -> RagTransferBuild:
+        build = asyncio.ensure_future(self._passages.build_index(request))
+        cancelled = asyncio.ensure_future(cancel.wait())
+        try:
+            await asyncio.wait([build, cancelled], return_when=asyncio.FIRST_COMPLETED)
+            while not build.done():
+                await self._stop_build(request.operation)
+                await asyncio.wait([build], timeout=_CANCEL_AGAIN_SECONDS)
+            return build.result()
+        except asyncio.CancelledError:
+            await self._stop_build(request.operation)
+            build.cancel()
+            await asyncio.wait([build])
+            raise
+        finally:
+            cancelled.cancel()
+
+    async def _record(
+        self,
+        cmd: RunImportJob,
+        manifest: BundleManifest,
+        chunks: dict[tuple[str, str], int] | None,
+    ) -> None:
+        if cmd.on_outcome is None:
+            return
+        for f in manifest.files:
+            await cmd.on_outcome(
+                FileOutcome(
+                    source=f.source,
+                    relative_path=f.relative_path,
+                    status="skipped" if chunks is None else "indexed",
+                    pages=f.pages,
+                    chunks=0 if chunks is None else chunks[f.source, f.relative_path],
+                    error=None,
+                )
+            )
+
+    async def _check_citations(
+        self, cmd: RunImportJob, home: Path, files: dict[tuple[str, str], str]
+    ) -> None:
+        """Every current citation names a passage of the built index, with its text."""
+        async for batch in self._map.citations(home, cmd.subject, files):
+            _check(cmd.cancel)
+            reply = await self._passages.staged_passages(
+                RagStagedPassagesRequest(
+                    home=str(home),
+                    subject=cmd.subject,
+                    representation=REPRESENTATION,
+                    handles=list(dict.fromkeys(c.handle for c in batch)),
+                )
+            )
+            held = {p.handle: (p.source, p.relative_path, p.sha256, p.text) for p in reply.passages}
+            for c in batch:
+                if held.get(c.handle) != (c.source, c.relative_path, c.sha256, c.text):
+                    raise InvalidBundle(
+                        f"a citation of {c.source}/{c.relative_path} names a passage the "
+                        "bundle's index does not hold with that text"
+                    )

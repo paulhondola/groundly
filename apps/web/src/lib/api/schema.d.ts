@@ -38,6 +38,46 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/import": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Import Bundle
+     * @description Queue the import of a bundle on this computer; nothing is uploaded.
+     */
+    post: operations["import_bundle_api_import_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/import/info": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Import Info
+     * @description What a bundle on this computer holds and what importing it would replace.
+     */
+    post: operations["import_info_api_import_info_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/jobs": {
     parameters: {
       query?: never;
@@ -780,6 +820,52 @@ export interface components {
       /** Rerank Score */
       rerank_score?: number | null;
     };
+    /** ImportBody */
+    ImportBody: {
+      /** Name */
+      name?: string | null;
+      /** Path */
+      path: string;
+      /**
+       * Replace
+       * @default false
+       */
+      replace: boolean;
+    };
+    /** ImportInfo */
+    ImportInfo: {
+      /** Existing Questions */
+      existing_questions: number;
+      /** Exists */
+      exists: boolean;
+      /** Files */
+      files: number;
+      /** Groundly Version */
+      groundly_version: string;
+      /** Parts */
+      parts: string[];
+      /** Passages */
+      passages: number;
+      /** Questions */
+      questions: number;
+      /** Subject */
+      subject: string;
+      /** Target */
+      target: string;
+      /** Title */
+      title: string | null;
+      /** Topics */
+      topics: number;
+      /** Written At */
+      written_at: string;
+    };
+    /** ImportInfoBody */
+    ImportInfoBody: {
+      /** Name */
+      name?: string | null;
+      /** Path */
+      path: string;
+    };
     /**
      * IndexBody
      * @description With a path, link that folder (if new) and index it; without, re-index every source.
@@ -1293,6 +1379,72 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["CacheClearResult"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  import_bundle_api_import_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ImportBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["JobInfo"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  import_info_api_import_info_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ImportInfoBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ImportInfo"];
         };
       };
       /** @description Validation Error */

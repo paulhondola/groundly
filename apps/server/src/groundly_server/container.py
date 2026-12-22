@@ -1,6 +1,9 @@
 """Composition root, part 1: the Dishka providers. Implementations are chosen only here."""
 
 import asyncio
+import errno
+import logging
+import sqlite3
 from collections.abc import Mapping
 
 from dishka import AnyOf, AsyncContainer, Provider, Scope, provide
@@ -12,10 +15,12 @@ from groundly_server.infra.memory import SystemProcessMemory
 from groundly_server.infra.progress_db import ProgressDatabase
 from groundly_server.infra.rag import HttpRag, ManagedWorker
 from groundly_server.infra.subject_db import SubjectDatabase
+from groundly_server.infra.workers import RagFailed, RagUnavailable
 from groundly_server.modules.grounding import (
     GetTopic,
     GetTopics,
     GetTree,
+    InvalidMapData,
     RemoveQuestions,
     SubmitQuestions,
     SubmitTree,
@@ -113,19 +118,33 @@ from groundly_server.modules.retrieval.application import (
     SearchHandler,
 )
 from groundly_server.modules.retrieval.ports import MaterialCatalog, RagSearcher
-from groundly_server.modules.sharing import ExportBundle, GetExportInfo
+from groundly_server.modules.sharing import (
+    BundleNotFound,
+    EnqueueImport,
+    ExportBundle,
+    GetExportInfo,
+    GetImportInfo,
+    InvalidBundle,
+)
 from groundly_server.modules.sharing import ports as sharing
 from groundly_server.modules.sharing.adapters import ZipBundles
 from groundly_server.modules.sharing.application import (
+    EnqueueImportHandler,
     ExportBundleHandler,
     GetExportInfoHandler,
+    GetImportInfoHandler,
+    RunImportJob,
+    RunImportJobHandler,
 )
 from groundly_server.modules.subjects import (
+    LeftoverSubjectData,
     ListSubjects,
     OpenMaterial,
     Outline,
     RemoveSubject,
     SetTitle,
+    SubjectBusy,
+    SubjectExists,
 )
 from groundly_server.modules.subjects.adapters import (
     FileRegistry,
@@ -178,6 +197,8 @@ from groundly_server.modules.system.ports import (
 )
 from groundly_server.settings import Settings
 
+logger = logging.getLogger(__name__)
+
 
 class DispatchingExecutor:
     """Runs indexing jobs inside a request-scoped Mediary dispatch."""
@@ -206,8 +227,37 @@ class DispatchingExecutor:
             )
 
 
-class UnavailableImporter:
-    """Stands in until bundles can be imported."""
+# Failures of an import whose sentence already names the cause.
+_IMPORT_CAUSES = (
+    InvalidBundle,
+    InvalidMapData,
+    BundleNotFound,
+    SubjectExists,
+    LeftoverSubjectData,
+    SubjectBusy,
+    RagFailed,
+    RagUnavailable,
+    JobFailed,
+)
+
+
+def _import_fault(error: Exception) -> str:
+    """By its kind alone: an exception's own text can quote the bundle or name its files, as a
+    database error does with the statement's parameters."""
+    cause = getattr(error, "orig", error)  # what SQLAlchemy wraps
+    full = isinstance(cause, sqlite3.Error) and "database or disk is full" in str(cause)
+    if full or (isinstance(error, OSError) and error.errno == errno.ENOSPC):
+        return "the disk is full"
+    if isinstance(error, OSError) and error.errno in errno.errorcode:
+        return f"the import failed: {errno.errorcode[error.errno]}"
+    return f"the import failed ({type(error).__name__})"
+
+
+class DispatchingImporter:
+    """Runs import jobs inside a request-scoped Mediary dispatch."""
+
+    def __init__(self, container: AsyncContainer) -> None:
+        self._container = container
 
     async def run(
         self,
@@ -217,7 +267,15 @@ class UnavailableImporter:
         on_outcome: OnOutcome | None,
         cancel: asyncio.Event,
     ) -> bool:
-        raise JobFailed("import is not available yet")
+        try:
+            async with self._container() as scope:
+                mediator = await scope.get(Mediator)
+                return await mediator.send(RunImportJob(subject, path, replace, on_outcome, cancel))
+        except _IMPORT_CAUSES as error:
+            raise JobFailed(str(error)) from None
+        except Exception as error:  # noqa: BLE001 - its text must reach no log or job
+            logger.warning("an import failed: %s", type(error).__name__)
+            raise JobFailed(_import_fault(error)) from None
 
 
 class CoreProvider(Provider):
@@ -290,7 +348,7 @@ class CoreProvider(Provider):
     revalidator = provide(Revalidator, provides=EvidenceRevalidator)
     source_indexer = provide(SourceIndexer)
     index_executor = provide(DispatchingExecutor, provides=IndexExecutor)
-    import_executor = provide(UnavailableImporter, provides=ImportExecutor)
+    import_executor = provide(DispatchingImporter, provides=ImportExecutor)
 
     @provide
     def job_store(self) -> JobStore:
@@ -376,6 +434,9 @@ def _register(m: Mediator) -> None:
     m.register(ClearCache, ClearCacheHandler)
     m.register(GetExportInfo, GetExportInfoHandler)
     m.register(ExportBundle, ExportBundleHandler)
+    m.register(GetImportInfo, GetImportInfoHandler)
+    m.register(EnqueueImport, EnqueueImportHandler)
+    m.register(RunImportJob, RunImportJobHandler)
 
 
 def providers(settings: Settings, worker: ManagedWorker) -> list[Provider]:
