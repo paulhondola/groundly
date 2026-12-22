@@ -202,7 +202,7 @@ An imported map and bank were admitted by another Groundly. This install checks 
 - The runner picks the executor by kind. Both kinds share the index lane, so one runs at a time.
 - An import job is never merged with another request. While a subject has a queued or running import job, an index request for it is refused, naming the job.
 - Index requests still merge into the subject's queued index job, and their folders to mirror merge with them.
-- A subject's admission and its active job ignore the case of its name. While a subject has a queued or running job, a request under another spelling is refused, naming the job and the subject as the job names it.
+- A subject's admission and its active job ignore the case of its name. While a subject has a queued or running job, a request under another spelling is refused, naming the job and the subject as the job names it; an import is refused for its name first, as step 3 under "At the request" says.
 - `jobs.db` is upgraded in place. The jobs reply and `groundly jobs` show the kind.
 
 Phase 8 adds kind `run` and its own lane to the same module. The two changes meet in the job's fields and its table. Whichever lands second takes the other in.

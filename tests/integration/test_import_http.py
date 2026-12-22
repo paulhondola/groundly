@@ -441,12 +441,11 @@ async def test_another_spelling_of_a_busy_subject_is_refused(core, tmp_path, mon
         await started.wait()
         queued = (await client.post("/api/subjects/apd/index", json={})).json()["id"]
         replacing = await _post(client, sound_bundle(tmp_path), name="APD", replace=True)
-        if one_folder:  # the name is refused before the job is looked at
-            assert replacing.status_code == 409 and "differs" in replacing.json()["detail"]
+        # the name is refused before the job is looked at
+        assert replacing.status_code == 409 and "differs" in replacing.json()["detail"]
+        if one_folder:
             await refused(await client.get("/api/subjects/APD/export/info"), queued)
             await refused(await client.post("/api/subjects/APD/remove", json={}), queued)
-        else:
-            await refused(replacing, queued)
         release.set()
         await wait_job(client, first["id"])
         assert (await wait_job(client, queued))["state"] == "succeeded"
