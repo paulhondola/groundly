@@ -5,6 +5,7 @@ import asyncio
 import dataclasses
 import errno
 import logging
+import os
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path, PureWindowsPath
@@ -612,13 +613,13 @@ class _Container:
         return await _job(self.rig).handle(message)
 
 
-async def _as_job(rig: _Rig, path: Path, caplog) -> str:
+async def _as_job(rig: _Rig, path: Path, caplog, replace: bool = False) -> str:
     """The error jobs.db keeps for an import of `path` run by the real executor and runner."""
     store = SqlJobStore(rig.home / "jobs.db")
     runner = JobRunner(store, None, DispatchingImporter(_Container(rig)))
     await runner.start()
     with caplog.at_level(logging.DEBUG):
-        job = await runner.enqueue_import("apd", str(path), False)
+        job = await runner.enqueue_import("apd", str(path), replace)
         for _ in range(1000):
             found = await store.get(job.id)
             if found.state not in ("queued", "running"):
@@ -684,6 +685,33 @@ async def test_a_database_error_fails_the_job_without_quoting_the_bundle(
     assert await _as_job(rig, sound_bundle(tmp_path), caplog) == said
     assert "MARKER" not in caplog.text
     assert not _placed(rig) and rig.staging() == []
+
+
+async def test_a_subject_that_could_not_be_put_back_is_said_to_be_set_aside(
+    tmp_path, monkeypatch, caplog
+):
+    rig = _Rig(tmp_path)
+    rig.make_subject()
+    real, calls = os.rename, []
+
+    def rename(source, target):
+        calls.append(source)
+        if len(calls) in (2, 3):  # placing the new subject, then putting the old one back
+            raise OSError(13, "denied", str(source))
+        real(source, target)
+
+    def arm():
+        monkeypatch.setattr(os, "rename", rename)
+
+    rig.hooks["place"] = arm
+    error = await _as_job(rig, sound_bundle(tmp_path), caplog, replace=True)
+    assert error == (
+        "apd is set aside — run `groundly stop`, then `groundly start` to bring it back"
+    )
+    assert not _placed(rig) and str(tmp_path) not in caplog.text
+    monkeypatch.undo()
+    rig.registry.recover()
+    assert rig.registry.manifest("apd").title == "Mine"
 
 
 async def test_a_named_failure_keeps_its_sentence(tmp_path, caplog):

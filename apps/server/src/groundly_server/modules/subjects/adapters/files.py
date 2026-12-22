@@ -16,6 +16,7 @@ from groundly_server.modules.subjects.domain import (
     InvalidSourceName,
     LeftoverSubjectData,
     Manifest,
+    ReplacedSubjectSetAside,
     Source,
     SourceName,
     SourcesFileInvalid,
@@ -316,6 +317,7 @@ class FileRegistry:
                             os.rename(old, target)
                         except OSError as error:
                             _log("putting a replaced subject back", error)
+                            raise ReplacedSubjectSetAside(subject) from error
                     raise
             except OSError:
                 if kept is not None and not old.exists():

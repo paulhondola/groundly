@@ -148,6 +148,15 @@ class NotAFolder(ValueError):
         )
 
 
+class ReplacedSubjectSetAside(OSError):
+    """A replace failed and could not put the old subject back: the next start does."""
+
+    def __init__(self, subject: str) -> None:
+        super().__init__(
+            f"{subject} is set aside — run `groundly stop`, then `groundly start` to bring it back"
+        )
+
+
 class LeftoverSubjectData(RuntimeError):
     def __init__(self, folder: Path) -> None:
         super().__init__(
