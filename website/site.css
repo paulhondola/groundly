@@ -569,3 +569,14 @@ th.n {
     display: none;
   }
 }
+
+/* Titles that open and close a page */
+.dune,
+.step .dune {
+  white-space: nowrap;
+  font:
+    400 clamp(25px, 2.7vw, 39px)/1.26 "Dune Rise",
+    var(--sans);
+  letter-spacing: 0.02em;
+  -webkit-text-stroke: 0.4px;
+}
