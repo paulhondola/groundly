@@ -52,6 +52,12 @@ def _discard(old: Path) -> None:
         _log("deleting a replaced folder", error)
 
 
+def _replace_finished(manifest: Manifest | None) -> bool:
+    """Whether the subject now at a name proves that what was set aside under it was replaced.
+    Only an import's subject does: one made by indexing does not."""
+    return manifest is not None and manifest.imported is not None
+
+
 def _clear_unclaimed(folder: Path) -> None:
     """Remove a folder without a manifest, such as a reader makes between two renames."""
     if not (folder / "manifest.json").is_file():
@@ -241,23 +247,29 @@ class FileRegistry:
             shutil.rmtree(folder)
 
     def _clear_set_aside(self, subject: str) -> None:
-        """Delete what a replace of this subject set aside. A `.kept-` folder stays: that
-        subject was never replaced. Each is marked done first, so one that cannot be deleted
-        whole is never restored."""
+        """Delete what a finished replace of this subject set aside. An unfinished one's subject
+        is the only copy: it stays, with the source copies set aside for it, and so does a
+        `.kept-` folder. A manifest that cannot be read proves nothing, so nothing goes. Each
+        folder is marked done first, so one that cannot be deleted whole is never restored."""
         try:
             manifest = self.manifest(subject)
         except SourcesFileInvalid:
-            manifest = None
+            return
         name = own_spelling(subject, manifest and manifest.name)
         transfers = self.home / "transfers"
+        unfinished = False
         for old in _entries(transfers / "replaced"):
-            if old.name == name:
+            if old.name.startswith(f"{name}.done-"):
+                _delete(old)
+            elif old.name == name:
+                if not _replace_finished(manifest):
+                    unfinished = True
+                    continue
                 done = old.with_name(f"{name}.done-{uuid4().hex}")
                 os.rename(old, done)
                 _delete(done)
-            elif old.name.startswith(f"{name}.done-"):
-                _delete(old)
-        _delete(transfers / "replaced-copies" / name)
+        if not unfinished:
+            _delete(transfers / "replaced-copies" / name)
 
     def at(self, home: Path) -> "FileRegistry":
         return FileRegistry(home)
@@ -346,12 +358,9 @@ class FileRegistry:
             _delete(target)
             target.parent.mkdir(parents=True, exist_ok=True)
             os.rename(old, target)
-        # Only an import's subject proves the replace finished: one made by indexing does not.
-        # A kept subject is older than that replace and is never deleted.
-        elif not kept:
-            manifest = self.manifest(name)
-            if manifest is not None and manifest.imported is not None:
-                _discard(old)
+        # A kept subject is older than the replace that finished and is never deleted.
+        elif not kept and _replace_finished(self.manifest(name)):
+            _discard(old)
 
     def _recover_copy(self, subject: str, old: Path) -> None:
         if ".done-" in old.name or old.is_symlink():

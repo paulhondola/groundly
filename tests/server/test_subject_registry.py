@@ -553,8 +553,14 @@ def test_placing_beside_another_case_of_a_subject_is_refused_where_case_tells_ap
     assert _tree(folder) == before and _tree(staged) == waiting
 
 
+def _imported(home: Path) -> None:
+    """What makes a set-aside folder a finished replace: the subject there came from an import."""
+    FileRegistry(home).write_manifest(Manifest("os", "new", "t2", imported=NOTE))
+
+
 def test_remove_takes_what_a_replace_set_aside_but_not_a_kept_subject(tmp_path):
     folder = _old(tmp_path)
+    _imported(tmp_path)
     replaced = tmp_path / "transfers/replaced"
     copies = tmp_path / "transfers/replaced-copies/os"
     gone = [replaced / "os", replaced / "os.done-1", copies]
@@ -572,6 +578,7 @@ def test_remove_takes_what_a_replace_set_aside_but_not_a_kept_subject(tmp_path):
 
 def test_remove_under_another_spelling_takes_what_was_set_aside(tmp_path):
     folder = _old(tmp_path)
+    _imported(tmp_path)
     aside = tmp_path / "transfers/replaced/os"
     shutil.copytree(folder, aside)
     typed = tmp_path / "subjects/OS"
@@ -584,6 +591,7 @@ def test_remove_under_another_spelling_takes_what_was_set_aside(tmp_path):
 
 def test_a_set_aside_that_cannot_be_deleted_is_never_restored_in_part(tmp_path, monkeypatch):
     folder = _old(tmp_path)
+    _imported(tmp_path)
     shutil.copytree(folder, tmp_path / "transfers/replaced/os")
 
     def locked(path):
@@ -610,3 +618,40 @@ def test_remove_never_takes_a_path_from_a_damaged_manifest_name(tmp_path, damage
 
     FileRegistry(tmp_path).remove("os")
     assert other.is_dir() and beside.is_dir() and not folder.exists()
+
+
+def test_remove_leaves_the_subject_of_an_unfinished_replace_to_come_back(tmp_path):
+    """Its put-back failed and `index` then made a new subject at the name: the only copy."""
+    folder = _old(tmp_path)
+    old, copies = tmp_path / "transfers/replaced/os", tmp_path / "transfers/replaced-copies/os"
+    shutil.copytree(folder, old)
+    _write(copies / "lab/only.pdf", "old")
+    held = _tree(old), _tree(copies)
+
+    registry = FileRegistry(tmp_path)
+    registry.remove("os")
+    assert not folder.exists() and (_tree(old), _tree(copies)) == held
+    registry.recover()
+    assert registry.manifest("os").title == "old"
+
+
+def test_remove_takes_the_copy_a_subject_that_replaced_nothing_set_aside(tmp_path):
+    _old(tmp_path)
+    copies = tmp_path / "transfers/replaced-copies/os"
+    _write(copies / "lab/only.pdf", "old")
+    FileRegistry(tmp_path).remove("os")
+    assert not copies.exists()
+
+
+def test_remove_deletes_no_set_aside_folder_when_the_manifest_cannot_be_read(tmp_path):
+    folder = _old(tmp_path)
+    asides = [
+        tmp_path / "transfers" / name
+        for name in ("replaced/os", "replaced/os.done-1", "replaced-copies/os")
+    ]
+    for aside in asides:
+        shutil.copytree(folder, aside)
+    (folder / "manifest.json").write_text("{", encoding="utf-8")
+
+    FileRegistry(tmp_path).remove("os")
+    assert not folder.exists() and all(aside.is_dir() for aside in asides)
