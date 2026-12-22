@@ -49,6 +49,7 @@ from groundly_server.modules.subjects import (
     SubjectExists,
     SubjectName,
     SubjectNotFound,
+    own_spelling,
 )
 
 log = logging.getLogger(__name__)
@@ -501,7 +502,7 @@ class EnqueueIndexHandler:
         manifest = await asyncio.to_thread(self._subjects.manifest, subject)
         assert manifest is not None  # its source was just found
         jobs = await self._runner.jobs_since(manifest.created_at)
-        jobs = await asyncio.to_thread(_jobs_of, self._subjects, manifest, jobs)
+        jobs = await asyncio.to_thread(_jobs_of, self._subjects, subject, manifest, jobs)
         seen = _mirrored_from(jobs, source)
         if not seen or not await asyncio.to_thread(_all_same_folder, folder, seen):
             raise CopyFromElsewhere(subject, source)
@@ -512,11 +513,12 @@ def _mirror(job: Job) -> dict[str, str]:
     return (job.params or {}).get("mirror", {})
 
 
-def _jobs_of(subjects: SubjectGate, manifest: Manifest, jobs: list[Job]) -> list[Job]:
+def _jobs_of(subjects: SubjectGate, subject: str, manifest: Manifest, jobs: list[Job]) -> list[Job]:
     """The jobs of this subject, under any spelling that finds its folder: a disk that ignores
     case finds the same one, another holds a different subject there. Blocking."""
-    spellings = {j.subject for j in jobs if j.subject.casefold() == manifest.name.casefold()}
-    own = {s for s in spellings if (m := subjects.manifest(s)) and m.name == manifest.name}
+    name = own_spelling(subject, manifest.name)
+    spellings = {j.subject for j in jobs if j.subject.casefold() == name.casefold()}
+    own = {s for s in spellings if (m := subjects.manifest(s)) and own_spelling(s, m.name) == name}
     return [j for j in jobs if j.subject in own]
 
 
@@ -563,7 +565,7 @@ class RetryJobHandler:
         if job.created_at < manifest.created_at:
             raise StaleCopyRetry(job.id, job.subject, next(iter(_mirror(job))))
         jobs = await self._runner.jobs_since(job.created_at)
-        jobs = await asyncio.to_thread(_jobs_of, self._subjects, manifest, jobs)
+        jobs = await asyncio.to_thread(_jobs_of, self._subjects, job.subject, manifest, jobs)
         for source, folder in _mirror(job).items():
             asked = [
                 other

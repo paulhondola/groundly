@@ -1167,3 +1167,22 @@ async def test_a_retry_behind_a_queued_job_without_its_folder_says_to_retry_late
     await finished(store, running.id)
     await finished(store, queued.id)
     await runner.shutdown()
+
+
+@pytest.mark.parametrize("damaged", [7, "os"])
+async def test_a_damaged_manifest_name_neither_breaks_nor_miscounts_a_copys_origin(
+    tmp_path, damaged
+):
+    from groundly_server.modules.jobs.application import EnqueueIndexHandler
+
+    mine = tmp_path / "mine"
+    mine.mkdir()
+    runner, store, _ = await make(done(), done())
+    job = await runner.enqueue_index("apd", ["lectures"], mirror={"lectures": str(mine.resolve())})
+    await finished(store, job.id)
+    gate = CaseTellingGate("apd")
+    gate.manifests["apd"] = Manifest(damaged, None, "")
+    enqueue = EnqueueIndexHandler(runner, gate)
+    refreshed = await enqueue.handle(EnqueueIndex("apd", folder=str(mine), copy=True))
+    await finished(store, refreshed.job.id)
+    await runner.shutdown()
