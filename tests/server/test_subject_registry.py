@@ -26,6 +26,7 @@ from groundly_server.modules.subjects.domain import (
     SourceNested,
 )
 
+from tests.server.bundles import CaseTellingRegistry
 from tests.server.fakes import InMemorySubjectStore
 
 NOTE = Imported("2026-12-01T10:00:00+00:00", "2.0.0")
@@ -538,3 +539,15 @@ def test_recover_never_raises(tmp_path, monkeypatch, caplog):
     FileRegistry(tmp_path).recover()
     assert len(_set_aside(tmp_path)) == 1  # the other one was still put back
     assert "OSError" in caplog.text and str(tmp_path) not in caplog.text
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_placing_beside_another_case_of_a_subject_is_refused_where_case_tells_apart(
+    tmp_path, replace
+):
+    folder, staged = _old(tmp_path), _stage(tmp_path)
+    (staged / "subjects/os").rename(staged / "subjects/OS")
+    before, waiting = _tree(folder), _tree(staged)
+    with pytest.raises(SubjectExists, match="^os already exists, and OS differs"):
+        CaseTellingRegistry(tmp_path).place(staged, "OS", replace=replace)
+    assert _tree(folder) == before and _tree(staged) == waiting

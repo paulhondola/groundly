@@ -132,7 +132,7 @@ Unknown subject: `404`. Busy, stale, or no usable index for a chosen `index` par
 
 1. The file exists, is a zip and holds a `bundle.json` that passes the manifest checks below. Only the manifest is read.
 2. The target name is `name`, or the bundle's own.
-3. If the subject exists and `replace` is false, the request is refused: "apd already exists — import it under another name with `--as`, or replace it with `--replace`". A folder left at that name without a manifest refuses it too, as it refuses a link. A target that differs from an existing subject only in case is refused even with `replace`, at the request, in the job and at placing: on a disk that ignores case it is that subject's folder.
+3. If the subject exists and `replace` is false, the request is refused: "apd already exists — import it under another name with `--as`, or replace it with `--replace`". A folder left at that name without a manifest refuses it too, as it refuses a link. A target that differs from an existing subject only in case, and is not itself a subject, is refused even with `replace`, at the request, in the job and at placing, on every disk.
 4. If the subject has a queued or running job, the request is refused, naming it.
 5. A job of kind `import` is queued for the target name. The reply is `202` with the job.
 

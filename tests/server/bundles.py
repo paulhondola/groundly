@@ -3,6 +3,7 @@
 import dataclasses
 import hashlib
 import json
+import os
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -22,6 +23,8 @@ from groundly_server.modules.sharing import (
     Pin,
     manifest_bytes,
 )
+from groundly_server.modules.subjects import Manifest
+from groundly_server.modules.subjects.adapters import FileRegistry
 
 SOURCE, PATH = "lectures", "unit1/processes.pdf"
 FILE = b"%PDF-1.4 a course file\n"
@@ -163,3 +166,13 @@ def sound_bundle(tmp_path: Path, **changes) -> Path:
     if "materials" in manifest.parts:
         content[f"materials/{SOURCE}/{PATH}"] = FILE
     return write_bundle(tmp_path / f"{manifest.subject}.groundly", manifest, content)
+
+
+class CaseTellingRegistry(FileRegistry):
+    """Finds a subject by its exact name only, as a disk that tells case apart does."""
+
+    def manifest(self, subject: str) -> Manifest | None:
+        root = self.home / "subjects"
+        if not root.is_dir() or subject not in os.listdir(root):
+            return None
+        return super().manifest(subject)

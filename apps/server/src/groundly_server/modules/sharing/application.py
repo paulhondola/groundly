@@ -130,6 +130,7 @@ class _Export:
             manifest = self._subjects.manifest(subject)
             if manifest is None:
                 raise SubjectNotFound(subject)
+            subject = manifest.name  # a disk that ignores case answers to any spelling
             if (active := self._admissions.active(subject)) is not None:
                 raise SubjectBusy(*active)
             materials = sorted(
@@ -267,7 +268,7 @@ class ExportBundleHandler(_Export):
             folder, bundle, roots = await self._gather(subject, parts)
             # The admission is released: copying the files can take long.
             try:
-                target = folder / f"{subject}.groundly"
+                target = folder / f"{bundle.subject}.groundly"
                 failed = await run_to_end(self._bundles.write, target, bundle, folder, roots)
                 if failed:
                     raise MaterialsUnavailable(subject, failed)
@@ -321,6 +322,8 @@ def _target(manifest: BundleManifest, name: str | None) -> str:
 def _refuse_taken(subjects: SubjectFiles, subject: str, replace: bool) -> None:
     if (folder := subjects.leftover(subject)) is not None:
         raise LeftoverSubjectData(folder)
+    if (other := subjects.other_case(subject)) is not None:
+        raise SubjectExists(other, subject)
     manifest = subjects.manifest(subject)
     # A disk that ignores case finds another spelling's folder here: never replaced.
     if manifest is not None and (not replace or manifest.name != subject):

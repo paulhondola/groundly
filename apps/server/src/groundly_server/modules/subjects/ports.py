@@ -76,6 +76,11 @@ class SubjectRegistry(Protocol):
         and comes back when that fails."""
         ...
 
+    def other_case(self, subject: str) -> str | None:
+        """The registered subject that differs from this name only in case, when none has
+        exactly it."""
+        ...
+
     def leftover(self, subject: str) -> Path | None:
         """The subject's folder when it exists but holds no manifest."""
         ...

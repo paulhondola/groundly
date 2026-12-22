@@ -107,6 +107,14 @@ class FileRegistry:
         except (ValueError, TypeError) as error:  # bad JSON or UTF-8, a non-object, wrong keys
             raise SourcesFileInvalid(path, "manifest", str(error)) from error
 
+    def other_case(self, subject: str) -> str | None:
+        """The subject that differs from this name only in case, when none has exactly it: a
+        disk that tells case apart would otherwise hold both."""
+        names = [p.parent.name for p in self._root.glob("*/manifest.json")]
+        if subject in names:
+            return None
+        return next((n for n in names if n.casefold() == subject.casefold()), None)
+
     def write_manifest(self, manifest: Manifest) -> None:
         folder = self._folder(manifest.name)
         folder.mkdir(parents=True, exist_ok=True)
@@ -240,6 +248,8 @@ class FileRegistry:
         with REGISTRY_WRITE:
             if (leftover := self.leftover(subject)) is not None:
                 raise LeftoverSubjectData(leftover)
+            if (other := self.other_case(subject)) is not None:
+                raise SubjectExists(other, subject)
             exists = (target / "manifest.json").is_file()
             if exists:
                 held = self.manifest(subject)

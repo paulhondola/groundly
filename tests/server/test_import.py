@@ -50,7 +50,17 @@ from groundly_server.modules.subjects import (
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.modules.subjects.application import SubjectCatalog
 
-from tests.server.bundles import FILE, PATH, SHA, SOURCE, TEXTS, _handle, sound_bundle, write_bundle
+from tests.server.bundles import (
+    FILE,
+    PATH,
+    SHA,
+    SOURCE,
+    TEXTS,
+    CaseTellingRegistry,
+    _handle,
+    sound_bundle,
+    write_bundle,
+)
 
 
 class _Rig:
@@ -108,6 +118,9 @@ class _Rig:
 
     def leftover(self, subject):
         return self.catalog.leftover(subject)
+
+    def other_case(self, subject):
+        return self.catalog.other_case(subject)
 
     def transfer(self, prefix):
         return self.catalog.transfer(prefix)
@@ -663,3 +676,16 @@ async def test_a_named_failure_keeps_its_sentence(tmp_path, caplog):
     rig.hooks["build"] = refuse
     error = await _as_job(rig, sound_bundle(tmp_path), caplog)
     assert error == "built with bge-m3 at revision X; this Groundly uses revision Y"
+
+
+async def test_another_case_of_a_subject_is_refused_on_a_disk_that_tells_case_apart(tmp_path):
+    rig = _Rig(tmp_path)
+    rig.registry = CaseTellingRegistry(rig.home)
+    rig.catalog = SubjectCatalog(rig.registry, rig.store)
+    path = sound_bundle(tmp_path)
+    rig.make_subject()
+    for attempt in (_enqueue(rig, path, "APD", True), _run(rig, path, "APD", True)):
+        with pytest.raises(SubjectExists, match="^apd already exists, and APD differs"):
+            await attempt
+    assert rig.enqueued == [] and rig.staging() == []
+    assert await _enqueue(rig, path, replace=True) == "job"  # its exact name still replaces

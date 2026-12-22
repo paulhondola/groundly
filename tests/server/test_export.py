@@ -157,6 +157,17 @@ async def _export(course: _Course, parts: str | None = None, subject: str = "apd
     return await handler.handle(ExportBundle(subject, parts))
 
 
+class _IgnoringCase(_Course):
+    def manifest(self, subject: str) -> Manifest | None:
+        return Manifest("apd", "Algorithms", "t") if subject.casefold() == "apd" else None
+
+
+async def test_a_bundle_carries_the_subjects_own_spelling(tmp_path):
+    exported = await _export(_IgnoringCase(tmp_path), subject="APD")
+    assert exported.file_name == "apd.groundly" == exported.path.name
+    assert read_manifest(_entries(exported.path)["bundle.json"]).subject == "apd"
+
+
 async def _info(course: _Course, parts: str | None = None):
     handler = GetExportInfoHandler(course, course, course, course)
     return await handler.handle(GetExportInfo("apd", parts))

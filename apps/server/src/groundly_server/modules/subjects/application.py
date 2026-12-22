@@ -201,6 +201,9 @@ class SubjectCatalog:
     def leftover(self, subject: str) -> Path | None:
         return self._registry.leftover(subject)
 
+    def other_case(self, subject: str) -> str | None:
+        return self._registry.other_case(subject)
+
     def stage(self, staged_home: Path, manifest: Manifest, sources: Sequence[str]) -> Path:
         """Write a staged subject's manifest and its sources, every one copied; returns its
         folder."""
