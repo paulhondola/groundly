@@ -8,7 +8,7 @@ import struct
 import warnings
 import zipfile
 from collections import namedtuple
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pytest
 from groundly_server.modules.sharing import (
@@ -20,6 +20,7 @@ from groundly_server.modules.sharing import (
     SPARE_BYTES,
     BundleNotFound,
     InvalidBundle,
+    adapters,
     expected_entries,
     read_manifest,
 )
@@ -320,3 +321,36 @@ def test_a_cancel_between_entries_stops_the_extraction(tmp_path):
 
     out = _extract(sound_bundle(tmp_path), tmp_path, stop)
     assert len(_files(out)) == 1
+
+
+# A drive is any one character before a colon; names with one are legal everywhere else.
+_DRIVES = [
+    "D:/evil.pdf",
+    "D:evil.pdf",
+    "C:evil.pdf",
+    "unit/D:evil.pdf",
+    "A: notes.pdf",
+    "1: intro.pdf",
+]
+
+
+@pytest.mark.parametrize("name", _DRIVES)
+def test_a_windows_drive_segment_would_not_stay_where_it_belongs(name):
+    assert not adapters._stays(PureWindowsPath("C:/staging/lectures"), name)
+    assert adapters._stays(PurePosixPath("/staging/lectures"), name)
+
+
+@pytest.mark.parametrize("name", ["unit1/processes.pdf", "Week 1: intro.pdf"])
+def test_an_ordinary_name_stays_on_both_kinds_of_path(name):
+    assert adapters._stays(PureWindowsPath("C:/staging"), name)
+    assert adapters._stays(PurePosixPath("/staging"), name)
+
+
+def test_a_name_that_leaves_its_folder_is_refused_before_anything_is_made(tmp_path, monkeypatch):
+    """Extraction as Windows would join the manifest's names."""
+    stays = adapters._stays
+    monkeypatch.setattr(adapters, "_stays", lambda _, name: stays(PureWindowsPath("C:/s"), name))
+    base = tmp_path / "out/materials"
+    with pytest.raises(InvalidBundle, match="outside its folder"):
+        adapters._new_file(base, "lectures/D:evil.pdf")
+    assert not (tmp_path / "out").exists()

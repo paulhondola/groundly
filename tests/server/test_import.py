@@ -2,10 +2,12 @@
 steps, what a cancel or a fault leaves behind, and what a placed subject records."""
 
 import asyncio
+import dataclasses
 import errno
 import logging
+import zipfile
 from contextlib import asynccontextmanager
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 import sqlalchemy
@@ -22,10 +24,12 @@ from groundly_server.modules.grounding import Citation, MapCounts
 from groundly_server.modules.jobs.adapters import SqlJobStore
 from groundly_server.modules.jobs.application import JobRunner
 from groundly_server.modules.sharing import (
+    BundleFile,
     BundleNotFound,
     EnqueueImport,
     GetImportInfo,
     InvalidBundle,
+    adapters,
 )
 from groundly_server.modules.sharing.adapters import ZipBundles
 from groundly_server.modules.sharing.application import (
@@ -46,7 +50,7 @@ from groundly_server.modules.subjects import (
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.modules.subjects.application import SubjectCatalog
 
-from tests.server.bundles import FILE, PATH, SHA, SOURCE, TEXTS, _handle, sound_bundle
+from tests.server.bundles import FILE, PATH, SHA, SOURCE, TEXTS, _handle, sound_bundle, write_bundle
 
 
 class _Rig:
@@ -314,6 +318,28 @@ async def test_the_job_reads_the_bundle_again(tmp_path, change):
         sound_bundle(tmp_path, title="The newer one")
         await _run(rig, path)
         assert rig.registry.manifest("apd").title == "The newer one"
+
+
+async def test_a_name_leaving_its_folder_stops_the_job_before_any_file_is_looked_at(
+    tmp_path, monkeypatch
+):
+    """Joined as Windows would, the listed file is on another drive: no later step may see it."""
+    stays = adapters._stays
+    monkeypatch.setattr(adapters, "_stays", lambda _, name: stays(PureWindowsPath("C:/s"), name))
+    rig = _Rig(tmp_path)
+    sound = ZipBundles().manifest(sound_bundle(tmp_path))
+    with zipfile.ZipFile(tmp_path / "apd.groundly") as bundle:
+        content = {e.path: bundle.read(e.path) for e in sound.entries}
+    listed = (BundleFile(SOURCE, "D:evil.pdf", SHA, len(FILE), 3),)
+    path = write_bundle(
+        tmp_path / "drive.groundly",
+        dataclasses.replace(sound, files=listed),
+        content | {f"materials/{SOURCE}/D:evil.pdf": FILE},
+    )
+    with pytest.raises(InvalidBundle, match="outside its folder"):
+        await _run(rig, path)
+    assert rig.log == ["lock", "unlock", "extract"]
+    assert not _placed(rig) and rig.staging() == []
 
 
 async def test_the_steps_run_in_order_and_place_last(tmp_path):

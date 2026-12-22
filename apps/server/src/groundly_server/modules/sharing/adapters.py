@@ -11,7 +11,7 @@ import struct
 import zipfile
 import zlib
 from collections.abc import Callable, Iterator, Mapping
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import BinaryIO
 
 from groundly_server.modules.sharing.domain import (
@@ -146,8 +146,21 @@ def _directory(
     return found
 
 
+def _stays(folder: PurePath, name: str) -> bool:
+    """Whether every segment of `name` lands directly under the one before. Windows reads a
+    drive in a segment such as "D:x" and joins it somewhere else."""
+    for segment in name.split("/"):
+        child = folder / segment
+        if child.parent != folder or child.name != segment:
+            return False
+        folder = child
+    return True
+
+
 def _new_file(base: Path, name: str) -> tuple[Path, BinaryIO]:
     """A new file at `name` below `base`, reached and made without following a link."""
+    if not _stays(base, name):
+        raise InvalidBundle(f"entry {name!r} would be written outside its folder on this computer")
     path = base
     refused = InvalidBundle(f"staging already holds something where entry {name!r} goes")
     base.parent.mkdir(parents=True, exist_ok=True)
