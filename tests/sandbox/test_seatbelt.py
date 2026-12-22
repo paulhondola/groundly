@@ -161,6 +161,31 @@ async def test_loopback_and_listening_are_refused():
             listener.close()
 
 
+def own_address() -> str | None:
+    """This computer's address on its network. Connecting a UDP socket sends nothing."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))
+        except OSError:
+            return None
+        return s.getsockname()[0]
+
+
+async def test_this_computers_own_address_is_refused_in_both_spellings():
+    if (address := own_address()) is None:
+        pytest.skip("no network address")
+    with socket.socket() as listener:
+        listener.bind((address, 0))
+        listener.listen()
+        port = listener.getsockname()[1]
+        code = CONNECT + (
+            f"tried(lambda: connect(socket.AF_INET, ({address!r}, {port})))\n"
+            f"tried(lambda: connect(socket.AF_INET6, ('::ffff:{address}', {port})))\n"
+        )
+        async with sandbox() as client:
+            assert (await python(client, code)).split() == ["1", "1"]
+
+
 async def test_only_its_own_socket_can_be_connected():
     with tempfile.TemporaryDirectory(prefix="groundly-test-") as other_folder:
         other = os.path.join(os.path.realpath(other_folder), "other.sock")

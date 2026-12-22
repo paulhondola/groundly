@@ -230,7 +230,7 @@ On macOS it writes a Seatbelt profile and starts the command with `/usr/bin/sand
 | Writing | Refused everywhere, except the run's folder, what the launch adds, and `/dev/null`, `/dev/zero`, `/dev/tty`, `/dev/dtracehelper` and `/dev/fd` |
 | Home folder, `/Volumes`, `/Users/Shared` | Closed for reading and writing |
 | Temp folders (`/private/tmp`, `/private/var/tmp`, `/private/var/folders`) | Closed, except the run's own folder, which is its working directory |
-| Network | The internet is open. Loopback is refused. Listening is refused. |
+| Network | The IPv4 internet is open. Loopback and this computer's own addresses are refused under every spelling, and so is all outbound IPv6: Seatbelt does not recognise an IPv4-mapped spelling of a local address. Listening is refused. |
 | Unix sockets | Refused, except DNS and the run's socket |
 | Environment | Built from a short allowlist, with `TMPDIR` set to the run's folder. No variable of Core or of a service reaches the agent. |
 | System services | Only those for the user's name, the Keychain and certificate checks: `com.apple.system.opendirectoryd.libinfo`, `com.apple.SecurityServer`, `com.apple.securityd.xpc`, `com.apple.trustd.agent`, `com.apple.TrustEvaluationAgent`. Registering a service is refused. |
@@ -341,7 +341,7 @@ Automated tests use a fake agent: a small ACP v2 program whose script the test w
 **Sandbox, on macOS**
 
 26. A command in the sandbox cannot read the Groundly home, a linked folder outside the home, a file in the home, or another run's folder, and cannot write outside its own folder.
-27. It cannot connect to `127.0.0.1` or `::1`, cannot listen, and cannot connect to a unix socket other than its own.
+27. It cannot connect to `127.0.0.1`, `::1`, `0.0.0.0`, their IPv4-mapped spellings or this computer's own address, cannot listen, and cannot connect to a unix socket other than its own.
 28. It has none of Core's or a service's environment variables.
 29. A launch whose allowance would open the Groundly home is refused.
 30. The fake agent, confined, completes a run through the relay and the socket.
@@ -377,7 +377,8 @@ Automated tests use a fake agent: a small ACP v2 program whose script the test w
 - **`sandbox-exec` is deprecated by Apple.** It works on macOS 27.3 and other agent tools rely on it. If it goes, the Sandbox service changes and nothing else.
 - **Six visible page windows stall the page**, as under [Events](#events). One stream shared across tabs would lift the limit; it is not built.
 - **A client that stops reading the event stream can delay `groundly stop`** by up to Core's 5-second graceful shutdown.
-- **The internet stays open.** Seatbelt cannot filter by domain. The agent has no built-in tools, so its only use of the network is its own provider.
+- **The IPv4 internet stays open.** Seatbelt cannot filter by domain. The agent has no built-in tools, so its only use of the network is its own provider.
+- **No IPv6 in a run.** On a network that offers only IPv6, a run probably cannot reach Claude. Not measured: the machine this was built on has no IPv6 route.
 - **Memory.** Five runs take about 2.7 GB before long contexts, and nothing checks free memory.
 - **An index job behind a run of its own subject holds the index lane** for at most 20 minutes.
 - **The agent's summary and steps are lost when Groundly stops.** The outcome and the counts are not. After a crash, the counts of a run that was working are unknown, and the page shows none for it.

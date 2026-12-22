@@ -194,7 +194,9 @@ def seatbelt_profile(request: LaunchRequest, home: Path, folder: Path) -> str:
         lines.append(f"(deny file-read* file-write* {_subpaths(deny)})")
     socket = os.path.join(run, "mcp.sock")
     lines += [
-        '(deny network-outbound (remote ip "localhost:*"))',
+        # No outbound IPv6: Seatbelt does not see loopback or this computer's own address in
+        # their IPv4-mapped spellings. "localhost" covers both over IPv4.
+        '(deny network-outbound (remote ip4 "localhost:*") (remote ip6 "*:*"))',
         '(deny network-bind network-inbound (local ip "*:*"))',
         "(deny network-outbound (remote unix-socket))",
         "(allow network-outbound",

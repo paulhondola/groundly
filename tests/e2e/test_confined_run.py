@@ -100,14 +100,20 @@ async def test_a_confined_agent_cannot_read_the_groundly_home_or_a_linked_folder
     assert found == [refused] * 4 + ["ok"], rc.results
 
 
+# Every spelling that reaches a listener on 127.0.0.1, as Core's is.
+LOOPBACK = ("127.0.0.1", "0.0.0.0", "::ffff:127.0.0.1", "::ffff:0.0.0.0")
+
+
 @pytest.mark.parametrize("is_confined", [True, False], ids=["confined", "control"])
 async def test_a_confined_agent_cannot_reach_core_on_loopback(tmp_path, cached_models, is_confined):
     async with confined_core(tmp_path, cached_models, confined=is_confined) as rc:
         await rc.course()
-        rc.script({"connect": rc.url.removeprefix("http://")}, OUTLINE)
+        port = rc.url.rsplit(":", 1)[1]
+        rc.script(*({"connect": f"{host}:{port}"} for host in LOOPBACK), OUTLINE)
         _succeeded(await rc.finished(await rc.start("map")))
-        connected, outline = rc.results
-    assert connected["outcome"] == ("PermissionError" if is_confined else "ok")
+        *connected, outline = rc.results
+    expected = "PermissionError" if is_confined else "ok"
+    assert [c["outcome"] for c in connected] == [expected] * len(LOOPBACK), connected
     assert outline["sources"], "the same Core answered through the socket"
 
 
