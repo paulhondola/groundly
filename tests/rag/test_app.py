@@ -9,14 +9,21 @@ from pathlib import Path
 import groundly_rag.app as rag_app
 import httpx
 import pytest
+from groundly_contracts.rag import RagTransferExportRequest
+from groundly_rag import pins
 from groundly_rag.app import create_app
 from groundly_rag.embedder import BgeM3, HashEmbedder
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
+from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.extraction_cache import ExtractionCache
 from groundly_rag.index_store import IndexStore, IndexTooNew
 from groundly_rag.models.catalog import catalog
 from groundly_rag.models.store import ModelFetchError, ModelMissing, ModelStore
 from groundly_rag.reranker import BgeReranker, OverlapReranker
+from groundly_server.infra.rag import HttpRag
+from groundly_server.infra.workers import IndexNotBuilt
+
+from tests.worker import FixedWorker
 
 CORPUS = Path(__file__).parents[1] / "fixtures" / "corpus"
 STUB = [sys.executable, str(Path(__file__).parent / "stub_worker.py")]
@@ -1715,3 +1722,166 @@ async def test_index_loads_docling_path_and_chunker_off_event_loop(
     assert r.status_code == 200
     assert path_threads and all(t is not loop_thread for t in path_threads)
     assert chunker_threads and all(t is not loop_thread for t in chunker_threads)
+
+
+# -- transfers -----------------------------------------------------------------------------
+
+
+def _transfer_app(home, **kwargs):
+    app = create_app(token="t", home=home, **kwargs)
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    )
+
+
+def _built_index(home):
+    emb = HashEmbedder()
+    store = IndexStore(home / "subjects/apd/representations/default/index.db")
+    chunks = [ChunkData(text="round robin", heading_path="1", page=1, token_count=2)]
+    store.replace_file("lec", "a.pdf", "a" * 64, chunks, emb.encode(["round robin"]))
+    store.close()
+
+
+def _transfer_request(route, root, /, **over):
+    folder, staged = root / "transfers/export-1", root / "transfers/import-1"
+    files = [{"source": "lec", "relative_path": "a.pdf", "sha256": "a" * 64}]
+    bodies = {
+        "export": {"subject": "apd", "representation": "default", "folder": str(folder)}
+        | {"files": files},
+        "build": {
+            "operation": "op-build-1",
+            "home": str(staged),
+            "subject": "apd2",
+            "representation": "default",
+            "folder": str(folder),
+            "files": files,
+            "model": pins.EMBEDDING_MODEL,
+            "revision": pins.HF_REVISION,
+            "dimensions": pins.EMBEDDING_DIM,
+            "kind": "classic-rag",
+        },
+        "passages": {"home": str(staged), "subject": "apd2", "representation": "default"}
+        | {"handles": ["0" * 16]},
+    }
+    return f"/transfer/{route}", bodies[route] | over
+
+
+def _transfer_home(home):
+    _built_index(home)
+    for name in ("transfers/export-1", "transfers/import-1", "staging/op-x"):
+        (home / name).mkdir(parents=True)
+
+
+@pytest.mark.parametrize("where", ["outside", "staging", "dots", "link", "root"])
+@pytest.mark.parametrize(
+    ("route", "field"),
+    [("export", "folder"), ("build", "folder"), ("build", "home"), ("passages", "home")],
+)
+async def test_the_transfer_routes_refuse_a_folder_outside_transfers(tmp_path, route, field, where):
+    home, outside = tmp_path / "home", tmp_path / "outside"
+    outside.mkdir()
+    _transfer_home(home)
+    (home / "transfers/linked").symlink_to(outside, target_is_directory=True)
+    path = {
+        "outside": str(outside),
+        "staging": str(home / "staging/op-x"),
+        "dots": f"{home}/transfers/export-1/../../staging/op-x",
+        "link": str(home / "transfers/linked"),
+        "root": str(home / "transfers"),
+    }[where]
+    before = sorted(tmp_path.rglob("*"))
+    url, body = _transfer_request(route, home, **{field: path})
+    async with _transfer_app(home) as c:
+        reply = await c.post(url, json=body)
+    assert reply.status_code == 409, reply.text
+    assert "transfers" in reply.json()["detail"]
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+async def test_an_export_is_refused_while_the_subject_is_being_indexed(tmp_path):
+    emb = _Blocks()
+    home = tmp_path / "home"
+    (home / "transfers/export-1").mkdir(parents=True)
+    note = tmp_path / "a.txt"
+    note.write_text("notes about scheduling")
+    app = create_app(
+        token="t", home=home, embedder=emb, reranker=OverlapReranker(), extractor_argv=STUB
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    ) as c:
+        files = [{"source": "lec", "path": str(note), "relative_path": "a.txt"}]
+        task = asyncio.create_task(c.post("/index", json=_body("apd", files)))
+        await asyncio.to_thread(emb.entered.wait, 10)
+        url, body = _transfer_request("export", home)
+        reply = await c.post(url, json=body)
+        emb.release.set()
+        await task
+    assert (reply.status_code, reply.json()["detail"]) == (409, "subject apd is being indexed")
+
+
+async def test_a_build_shows_as_work_until_its_thread_ends(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    _transfer_home(home)
+    entered, release = threading.Event(), threading.Event()
+    replace = IndexStore.replace_staged
+
+    def slow(self, file, path):
+        entered.set()
+        assert release.wait(10)
+        replace(self, file, path)
+
+    async with _transfer_app(home) as c:
+        url, body = _transfer_request("export", home)
+        assert (await c.post(url, json=body)).status_code == 200
+        monkeypatch.setattr(IndexStore, "replace_staged", slow)
+        url, body = _transfer_request("build", home)
+        task = asyncio.create_task(c.post(url, json=body))
+        await asyncio.to_thread(entered.wait, 10)
+        working = ["importing for apd2"]
+        assert (await c.get("/health")).json()["working"] == working
+        task.cancel()
+        await asyncio.sleep(0.05)
+        assert (await c.get("/health")).json()["working"] == working
+        cancel = await c.post("/index/op-build-1/cancel")
+        assert cancel.json() == {"found": True}
+        release.set()
+        for _ in range(500):
+            if not (await c.get("/health")).json()["working"]:
+                break
+            await asyncio.sleep(0.01)
+        assert (await c.get("/health")).json()["working"] == []
+        assert (await c.post("/index/op-build-1/cancel")).json() == {"found": False}
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+async def test_an_export_of_a_subject_without_an_index_is_a_404_the_client_reads_as_index_not_built(
+    tmp_path,
+):
+    (tmp_path / "transfers/export-1").mkdir(parents=True)
+    url, body = _transfer_request("export", tmp_path)
+    async with _transfer_app(tmp_path) as c:
+        assert (await c.post(url, json=body)).status_code == 404
+        with pytest.raises(IndexNotBuilt):
+            await HttpRag(FixedWorker(c)).export_passages(RagTransferExportRequest(**body))
+
+
+async def test_no_model_is_loaded_by_a_transfer(tmp_path):
+    class _Fails:
+        loaded = False
+
+        def __getattr__(self, name):
+            raise AssertionError("a transfer loaded a model")
+
+    _transfer_home(tmp_path)
+    async with _transfer_app(tmp_path, embedder=_Fails(), reranker=_Fails()) as c:
+        for route in ("export", "build", "passages"):
+            url, body = _transfer_request(route, tmp_path)
+            reply = await c.post(url, json=body)
+            assert reply.status_code == 200, reply.text
+        assert (await c.get("/health")).json()["loaded"] == []

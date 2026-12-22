@@ -14,6 +14,9 @@ from groundly_contracts.rag import (
     RagPageRequest,
     RagPassagesRequest,
     RagSearchRequest,
+    RagStagedPassagesRequest,
+    RagTransferBuildRequest,
+    RagTransferExportRequest,
 )
 from groundly_rag.app import create_app
 from groundly_rag.embedder import HashEmbedder
@@ -842,3 +845,98 @@ async def test_passages_round_trip_against_the_rag_app(tmp_path, cached_models):
     [passage] = (await rag.passages(asked)).passages
     assert (passage.handle, passage.sha256, passage.text) == (chunk.handle, sha, chunk.text)
     assert "circular wait" in passage.text
+
+
+_LISTED = [{"source": "lec", "relative_path": "a.pdf", "sha256": "a" * 64}]
+_EXPORTED = {
+    "passages": 2,
+    "stale": [],
+    "model": "BAAI/bge-m3",
+    "revision": "r",
+    "dimensions": 1024,
+    "representation": "default",
+    "kind": "classic-rag",
+}
+_BUILT = {"cancelled": False, "files": [{"source": "lec", "relative_path": "a.pdf", "chunks": 2}]}
+_PASSAGE = {
+    "handle": "0" * 16,
+    "source": "lec",
+    "relative_path": "a.pdf",
+    "sha256": "a" * 64,
+    "page": 1,
+    "heading_path": None,
+    "text": "words",
+}
+_EXPORT = RagTransferExportRequest(
+    subject="s", representation="default", folder="/h/transfers/x", files=_LISTED
+)
+_BUILD = RagTransferBuildRequest(
+    operation="op-00001",
+    home="/h/transfers/y",
+    subject="s",
+    representation="default",
+    folder="/h/transfers/y/data",
+    files=_LISTED,
+    model="BAAI/bge-m3",
+    revision="r",
+    dimensions=1024,
+    kind="classic-rag",
+)
+_STAGED = RagStagedPassagesRequest(
+    home="/h/transfers/y", subject="s", representation="default", handles=["0" * 16]
+)
+
+
+def _replying(status, body) -> tuple[HttpRag, list]:
+    seen = []
+
+    def handler(request):
+        seen.append((request.url.path, request.content, request.extensions["timeout"]["read"]))
+        return httpx.Response(status, json=body)
+
+    return _rag(
+        httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag")
+    ), seen
+
+
+@pytest.mark.parametrize(
+    ("call", "request_", "path", "body", "timeout"),
+    [
+        ("export_passages", _EXPORT, "/transfer/export", _EXPORTED, None),
+        ("build_index", _BUILD, "/transfer/build", _BUILT, None),
+        ("staged_passages", _STAGED, "/transfer/passages", {"passages": [_PASSAGE]}, 60),
+    ],
+)
+async def test_a_transfer_sends_its_request_and_validates_the_reply(
+    call, request_, path, body, timeout
+):
+    rag, seen = _replying(200, body)
+    reply = await getattr(rag, call)(request_)
+    assert reply.model_dump() == body
+    [(url, sent, read)] = seen
+    assert (url, type(request_).model_validate_json(sent), read) == (path, request_, timeout)
+
+    bad, _ = _replying(200, {"cancelled": "maybe"})
+    with pytest.raises(RagFailed, match="validation"):
+        await getattr(bad, call)(request_)
+
+    refused, _ = _replying(409, {"detail": "the disk is full"})
+    with pytest.raises(RagFailed, match="^the disk is full$"):
+        await getattr(refused, call)(request_)
+
+
+@pytest.mark.parametrize(
+    ("call", "request_", "body"),
+    [
+        ("export_passages", _EXPORT, _EXPORTED | {"representation": "other"}),
+        ("export_passages", _EXPORT, _EXPORTED | {"stale": [_LISTED[0] | {"sha256": "b" * 64}]}),
+        ("export_passages", _EXPORT, _EXPORTED | {"stale": _LISTED}),
+        ("build_index", _BUILD, _BUILT | {"files": []}),
+        ("staged_passages", _STAGED, {"passages": [_PASSAGE, _PASSAGE]}),
+        ("staged_passages", _STAGED, {"passages": [_PASSAGE | {"handle": "1" * 16}]}),
+    ],
+)
+async def test_a_transfer_reply_that_does_not_answer_its_request_is_refused(call, request_, body):
+    rag, _ = _replying(200, body)
+    with pytest.raises(RagFailed, match="the RAG service"):
+        await getattr(rag, call)(request_)
