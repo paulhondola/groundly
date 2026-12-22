@@ -37,7 +37,7 @@ Run with `/deliver`.
 ## Review Focus
 
 1. **A slow phone: someone picks an answer before the script has loaded.** The answer stays, and "Check answer" works as soon as the page is ready (Task 5).
-2. **Someone reloads, or comes back with the Back button, part-way down a page.** They are back in place at once, even before the scripts have loaded, and the page doesn't start at the top or glide down. Whoever scrolls on meanwhile, also up to the top, is left alone. Only a reload in Safari waits for the scripts, as it does today (Task 5).
+2. **Someone reloads, or comes back with the Back button, part-way down a page.** They are back in place at once, even before the scripts have loaded, and the page doesn't start at the top or glide down. Whoever scrolls on meanwhile, also up to the top, is left alone. Only a reload in Safari waits for the scripts, as it does today, and at an address with a `#` it shows the section for a moment first (Tasks 4 and 5).
 3. **The browser refuses the clipboard, or has none, as on a plain HTTP address.** Copy selects the command and says "Selected" (Task 5).
 4. **A tablet is turned, or a window crosses 900 px, in the middle of a page.** The dots move to the other layout and charts redraw at the new width (Tasks 5 and 7).
 5. **Someone opens a link straight to a section, such as `research.html#results`.** The section is at the top of the window once the charts have drawn (Task 7).
@@ -309,7 +309,7 @@ type Props = {
 - [ ] **Step 4: Run** `pnpm run test`. Expected: pass.
 - [ ] **Step 5: Compare the frame time.** `node recorded/frame-time.mjs` runs the old file (`git show a21feea:website/swarm.js`, in `node:vm`) and `src/lib/swarm/swarm.ts` with the same empty canvas: 3,000 dots, the five morphs between Study's first six objects at 0.5, old and new taking turns for five rounds. It prints both medians and their ratio and exits with 1 above 1.2. Put the numbers in your note.
 - [ ] **Step 6: Write `SwarmCanvas.svelte`.** An attachment creates the swarm and returns `destroy`. It reads its props with `untrack`, because an attachment runs again when state it read changes. Two effects act on later changes: a new `object` or `agent` calls `show`, a new `paused` calls `pause`.
-- [ ] **Step 7: Move the catalogue page** to `/swarm`, with everything `docs/design/swarm/index.html` does now, the site's own Geist instead of Google's, and `<meta name="robots" content="noindex">`. The stage gets `agent` only while its object draws one (`agent={object.agent ? agent : undefined}`), because the old page redraws it only then. Test it first in `test_swarm_page.py`, on `swarm.html`:
+- [ ] **Step 7: Move the catalogue page** to `/swarm`, with everything `docs/design/swarm/index.html` does now, the site's own Geist instead of Google's, and `<meta name="robots" content="noindex">`. The stage gets `agent` only while its object draws one (`agent={object.agent ? agent : undefined}`), because the old page redraws it only then. Pressing the object or agent that is already pressed plays the change again, as now: the click then calls `show` itself. Test it first in `test_swarm_page.py`, on `swarm.html`:
   - `test_every_object_can_be_picked`: 20 buttons in catalogue order; "Orb" is pressed at first; pressing "Book" presses only it and shows "Index: book" and the object's `says`.
   - `test_the_agent_can_be_changed`: "Helper" is pressed in both agent groups after one click, and the canvas of the plug changes.
   - `test_reduced_motion_starts_paused`: the button says "Play motion" and the stage's `toDataURL()` stays the same for 300 ms. After a click it says "Pause motion" and the picture changes.
@@ -393,13 +393,21 @@ test("one more object than steps: the first morph plays while the story scrolls 
 import type { ClientInit } from "@sveltejs/kit/hooks";
 
 /** The browser keeps the visitor's place on the page. SvelteKit would switch that off and scroll there itself, but only once its scripts run, when the visitor may have scrolled on. */
-export const init: ClientInit = () => {
+export const init: ClientInit = async () => {
   Object.defineProperty(history, "scrollRestoration", { get: () => "auto", set() {} });
-  if (history.state) history.replaceState(null, ""); // through this entry, SvelteKit finds the place it saved
+  if (!history.state) return; // through this entry, SvelteKit finds the place it saved
+  if (location.hash && navigator.vendor.startsWith("Apple")) {
+    // Safari reloads such an address at its section, and holds the page there until everything has loaded. Then SvelteKit may return to the visitor's place.
+    if (document.readyState !== "complete")
+      await new Promise((loaded) => addEventListener("load", loaded, { once: true }));
+    await new Promise((next) => setTimeout(next));
+  } else history.replaceState(null, "");
 };
 ```
 
   Do both only here: `init` runs before SvelteKit does either. Handing the setting back at some moments instead, such as `pagehide`, misses entries of the history, and Back then ends at the wrong place. Under `pnpm run dev`, SvelteKit warns about the second call once after a reload (`history_api_conflict`); leave it.
+
+  The part for Safari repairs an ordinary case: follow "Try a question", read on, reload. Without it, Safari ends at the section again. Checking the page's place instead of the browser, or not waiting for `load`, works only some of the time. The tests run in Chromium and can't show this, so keep the part as it is.
 
   At the end of `<body>` in `src/app.html`, after the div with `%sveltekit.body%`:
 
