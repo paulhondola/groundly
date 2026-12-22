@@ -466,16 +466,16 @@ async def place(self, staged_home: Path, subject: str, replace: bool) -> None
 
 **Interfaces:** none new.
 
-- [ ] **Step 1: Write the tests** in `tests/security/test_bundle_import.py`, on the `core` fixture, each importing through `POST /api/import` and waiting for the job:
+- [x] **Step 1: Write the tests** in `tests/security/test_bundle_import.py`, on the `core` fixture, each importing through `POST /api/import` and waiting for the job:
   - `test_a_hostile_import_leaves_the_existing_subject_untouched`, parametrized over one bundle per fault class (an escaping entry, a wrong digest, a non-finite vector, a passage for an unlisted file, a third map level, a question on a topic with subtopics, a question failing a structural check, a current citation whose passage differs, another embedding revision) and over two ways in: onto the existing subject's name with `replace`, and beside it under another name without. A digest of every file under the existing subject's folder is the same before and after, the job reads failed with a cause that names the fault, no subject of the other name exists, and `transfers/` is empty.
   - `test_another_pin_a_groundly_1_bundle_and_an_unknown_part_are_refused_by_name` (the last two at the request, `422`; the first in the job).
   - `test_markup_in_a_bundle_stays_text`: a title, a summary, a stem and a passage holding `<script>alert(1)</script>` and `<img src=x onerror=alert(1)>` come back from `/api/subjects`, the tree, a drawn test and search as the same characters in JSON strings, with `Content-Type: application/json`.
   - `test_text_from_a_bundle_never_becomes_a_path`: a title and a source-looking string holding `../../x` create nothing outside the subject's folder.
   - `test_the_import_routes_refuse_a_foreign_origin_and_a_form_body`, in `tests/security/test_perimeter.py`.
-- [ ] **Step 2: Extend `tests/security/test_trace_privacy.py`** with `test_export_and_import_spans_carry_no_path_name_or_text`: after an export, an import and an `index --copy` of a subject whose folder, file names, title and passages hold unique marker strings, no row of `traces.db` contains a marker or the bundle's path.
-- [ ] **Step 3: Run** `uv run --locked pytest tests/security -q`. Fix in the owning module whatever fails, with the smallest change, and add the missing unit test beside that module's own tests.
-- [ ] **Step 4: Run** `uv run --locked pytest -m "not slow" -q` in the foreground. Expected: pass.
-- [ ] **Step 5: Commit** `test(security): hold the bundle trust boundary end to end`.
+- [x] **Step 2: Extend `tests/security/test_trace_privacy.py`** with `test_export_and_import_spans_carry_no_path_name_or_text`: after an export, an import and an `index --copy` of a subject whose folder, file names, title and passages hold unique marker strings, no row of `traces.db` contains a marker or the bundle's path.
+- [x] **Step 3: Run** `uv run --locked pytest tests/security -q`. Fix in the owning module whatever fails, with the smallest change, and add the missing unit test beside that module's own tests.
+- [x] **Step 4: Run** `uv run --locked pytest -m "not slow" -q` in the foreground. Expected: pass.
+- [x] **Step 5: Commit** `test(security): hold the bundle trust boundary end to end`.
 
 ### Task 11: Parity, the architecture map and the whole suite
 
