@@ -7,19 +7,19 @@ Every object the silver dots become on the website. Open [index.html](index.html
 | Orb | `orb` | Start | Agreed |
 | Book | `book` | Index | Agreed |
 | Ranked rows | `rows` | Search | Proposed |
-| Bridge | `connect-bridge` | Connect an agent | Bridge or plug, to decide |
-| Plug | `connect-plug` | Connect an agent | Bridge or plug, to decide |
+| Plug | `connect-plug` | Connect an agent | Agreed |
 | Topic map | `map` | Map | Agreed |
 | Question mark | `question` | Test | Agreed |
 | Check mark | `check` | Master a topic | From the first prototype |
-| Box | `sandbox-box` | Sandbox an agent | Box or dome, to decide |
-| Dome | `sandbox-dome` | Sandbox an agent | Box or dome, to decide |
+| Dome | `sandbox-dome` | Sandbox an agent | Agreed |
+| Bridge | `connect-bridge` | Connect an agent | Not used, kept for reference |
+| Box | `sandbox-box` | Sandbox an agent | Not used, kept for reference |
 
-The connect and sandbox objects draw the agent as `orb`, `terminal` or `helper`.
+The website draws the agent as `terminal`. The connect and sandbox objects can also draw it as `orb` or `helper`.
 
 ```js
 const swarm = new Swarm(canvas, {object: 'orb'})
-swarm.show('connect-bridge', 'terminal')
+swarm.show('connect-plug', 'terminal')
 ```
 
 To add an object, add an entry to `OBJECTS` in `swarm.js` whose `build` returns the points, then a row here.
