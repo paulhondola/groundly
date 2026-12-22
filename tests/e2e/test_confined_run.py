@@ -210,6 +210,8 @@ class Machine:
         self.scripted = package / "script.json"
         (package / "dist" / "index.js").write_text(
             f"#!/bin/sh\nexport FAKE_AGENT_SCRIPT='{self.scripted}'\n"
+            # The run's own folder, the one place the agent can leave something.
+            'export FAKE_AGENT_RESULTS="$TMPDIR/results.jsonl"\n'
             f"exec '{sys.executable}' '{package}/fake_agent.py'\n"
         )
         with socket.socket() as free:
@@ -327,11 +329,32 @@ def machine(tmp_path):
             found.close()
 
 
+def test_the_sandbox_service_confines_what_it_starts(machine):
+    """The sandbox service as Core starts it, not the app a test built."""
+    machine.start()
+    machine.index("demo")
+    jobs, notes = machine.home / "jobs.db", machine.course / "notes.txt"
+    assert jobs.is_file() and notes.is_file()
+    machine.script(
+        {"read": str(jobs)},
+        {"read": str(notes)},
+        {"connect": machine.url.removeprefix("http://")},
+        {"read": str(machine.scripted)},  # the profile opens it
+        OUTLINE,
+        {"sleep": 60},
+    )
+    machine.called(machine.run())
+    (folder,) = machine.run_folders()
+    results = [json.loads(line) for line in (folder / "results.jsonl").read_text().splitlines()]
+    assert [r["outcome"] for r in results[:4]] == ["PermissionError"] * 3 + ["ok"], results
+    assert results[4]["sources"]
+
+
 def test_a_runs_token_is_in_no_file_that_core_or_a_service_writes(machine):
     machine.start()
     machine.index("demo")
     machine.index("other")
-    machine.script(OUTLINE, {"sleep": 3})
+    machine.script(OUTLINE, {"sleep": 10})
     job_id = machine.run()
     machine.called(job_id)
     processes = machine.processes()
