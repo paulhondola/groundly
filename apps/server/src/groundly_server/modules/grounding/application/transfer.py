@@ -43,6 +43,15 @@ _HANDLE = re.compile(r"[0-9a-f]{16}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
+class UnexportableEvidence(ValueError):
+    """Stored evidence that `load` would refuse; it names up to 10 of its files."""
+
+    def __init__(self, paths: Sequence[str]) -> None:
+        super().__init__(
+            f"stored evidence holds a name or passage import refuses, for {', '.join(paths[:10])}"
+        )
+
+
 class InvalidMapData(ValueError):
     def __init__(self, file: str, line: int, cause: str) -> None:
         super().__init__(f"{file}, line {line}: {cause}")
@@ -84,8 +93,20 @@ def _write(folder: Path, name: str, rows: Iterable[Row], highest: int = 0) -> in
     return count
 
 
+def _importable(rows: Iterable[Row], refused: set[str]) -> Iterator[Row]:
+    """The rows as they are, noting the files of those the reader's own check would refuse. Old
+    evidence can cite a file no bundle lists, so the manifest's check never sees its name."""
+    for row in rows:
+        try:
+            _EVIDENCE(row)
+        except ValueError:
+            refused.add(f"{row['source']}/{row['relative_path']}")
+        yield row
+
+
 def _dump(snapshot: TransferSnapshot | None, folder: Path, parts: Sequence[str]) -> MapCounts:
     counts = {"map": 0, "questions": 0}
+    refused: set[str] = set()
     for part, rows_name, table in (
         ("map", "topics", "topics"),
         ("questions", "questions", "questions"),
@@ -100,7 +121,9 @@ def _dump(snapshot: TransferSnapshot | None, folder: Path, parts: Sequence[str])
             evidence = snapshot.evidence(table)
             highest = snapshot.highest_id(table)
         counts[part] = _write(folder, f"{part}/{rows_name}.jsonl", rows, highest)
-        _write(folder, f"{part}/evidence.jsonl", evidence)
+        _write(folder, f"{part}/evidence.jsonl", _importable(evidence, refused))
+    if refused:
+        raise UnexportableEvidence(sorted(refused))
     return MapCounts(counts["map"], counts["questions"])
 
 

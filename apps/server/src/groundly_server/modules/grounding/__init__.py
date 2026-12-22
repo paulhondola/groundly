@@ -13,6 +13,7 @@ from groundly_server.modules.grounding.application import (
     RemoveQuestions,
     SubmitQuestions,
     SubmitTree,
+    UnexportableEvidence,
 )
 from groundly_server.modules.grounding.domain import (
     MapChanged,
@@ -48,6 +49,7 @@ __all__ = [
     "SubmitTree",
     "TopicChanged",
     "TopicDraft",
+    "UnexportableEvidence",
     "UnknownQuestions",
     "UnknownTopic",
 ]

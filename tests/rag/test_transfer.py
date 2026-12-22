@@ -230,6 +230,23 @@ async def test_an_export_leaves_index_db_unchanged(home):
     assert hashlib.sha256(path.read_bytes()).hexdigest() == before
 
 
+@pytest.mark.parametrize(
+    ("limit", "value", "cause"),
+    [
+        ("MAX_PASSAGES", 5, "more than 5 passages"),
+        ("MAX_TEXT_CHARS", 10, "a passage too long"),
+        ("MAX_LINE_BYTES", 100, "a passage too long"),
+    ],
+)
+async def test_an_export_a_build_would_refuse_is_refused(home, monkeypatch, limit, value, cause):
+    _index(home)
+    monkeypatch.setattr(transfer, limit, value)
+    folder = _transfers(home, "export-1")
+    async with _client(home) as c:
+        reply = await c.post("/transfer/export", json=_export_body(folder))
+    assert reply.status_code == 409 and cause in reply.json()["detail"]
+
+
 async def test_only_the_listed_files_are_exported(home):
     _index(home)
     folder = await _export(home, files=_files(["a.pdf"]))

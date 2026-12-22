@@ -6,10 +6,11 @@ safe to build folders from, or raises InvalidBundle with the cause. Its strings 
 import json
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from itertools import pairwise
+from pathlib import Path
 from typing import Any
 
 PARTS = ("materials", "index", "map", "questions")
@@ -361,3 +362,56 @@ def read_manifest(raw: bytes) -> BundleManifest:
         written_at=written_at,
         groundly_version=_short(d["groundly_version"], "groundly_version"),
     )
+
+
+def _named(paths: Sequence[str]) -> str:
+    return ", ".join(paths[:10])
+
+
+class SubjectStale(RuntimeError):
+    def __init__(self, subject: str, paths: Sequence[str]) -> None:
+        changed = "1 file changed since it was" if len(paths) == 1 else None
+        changed = changed or f"{len(paths)} files changed since they were"
+        super().__init__(f"{changed} indexed — run `groundly index {subject}`: {_named(paths)}")
+
+
+class MaterialsUnavailable(RuntimeError):
+    def __init__(self, subject: str, paths: Sequence[str]) -> None:
+        count = "1 file" if len(paths) == 1 else f"{len(paths)} files"
+        super().__init__(
+            f"{count} cannot be copied (missing, on an unplugged source or changed since "
+            f"indexing) — run `groundly index {subject}`, or leave materials out with "
+            f"`--parts`: {_named(paths)}"
+        )
+
+
+class NotExportable(RuntimeError):
+    def __init__(self, subject: str, cause: str) -> None:
+        super().__init__(f"{subject} cannot be exported: {cause}")
+
+
+@dataclass(frozen=True)
+class ExportPart:
+    """What one part adds to a bundle: its bytes before compression, and how many things."""
+
+    name: str
+    size: int
+    count: int
+
+
+@dataclass(frozen=True)
+class ExportSummary:
+    file_name: str
+    subject: str
+    parts: tuple[ExportPart, ...]
+    sentence: str
+
+
+@dataclass(frozen=True)
+class Exported:
+    """A complete bundle in staging. `close` removes it, once the reply is over."""
+
+    path: Path
+    file_name: str
+    size: int
+    close: Callable[[], None]

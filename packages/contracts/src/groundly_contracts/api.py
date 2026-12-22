@@ -238,6 +238,19 @@ class Removed(_Strict):
     subject: str
 
 
+class ExportPart(_Strict):
+    name: str
+    size: int
+    count: int
+
+
+class ExportInfo(_Strict):
+    file_name: str
+    subject: str
+    parts: list[ExportPart]
+    sentence: str
+
+
 class OutlineNode(_Strict):
     name: str
     kind: Literal["source", "folder", "file"]

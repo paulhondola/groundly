@@ -1,7 +1,10 @@
 """Typed Python client for Core's HTTP API, found through start.json."""
 
+import os
+from contextlib import suppress
 from pathlib import Path
 from typing import TypeVar
+from uuid import uuid4
 
 import httpx
 from groundly_contracts.api import (
@@ -9,6 +12,7 @@ from groundly_contracts.api import (
     CacheClearResult,
     CacheListing,
     Empty,
+    ExportInfo,
     IndexBody,
     JobDetail,
     JobInfo,
@@ -46,6 +50,14 @@ class NotRunning(GroundlyError):
         super().__init__(NOT_RUNNING)
 
 
+def _refusal(r: httpx.Response) -> GroundlyError:
+    try:
+        detail = r.json()["detail"]
+    except (ValueError, KeyError, TypeError):
+        detail = f"Groundly answered HTTP {r.status_code}"
+    return GroundlyError(str(detail))
+
+
 class Client:
     def __init__(
         self, base_url: str | None = None, transport: httpx.BaseTransport | None = None
@@ -81,11 +93,7 @@ class Client:
         except httpx.TransportError as exc:
             raise NotRunning() from exc
         if r.status_code not in (200, 202):
-            try:
-                detail = r.json()["detail"]
-            except (ValueError, KeyError, TypeError):
-                detail = f"Groundly answered HTTP {r.status_code}"
-            raise GroundlyError(str(detail))
+            raise _refusal(r)
         return model.model_validate_json(r.content)
 
     def index(
@@ -169,6 +177,38 @@ class Client:
     def remove(self, subject: str) -> Removed:
         body = Empty().model_dump()
         return self._call(Removed, "POST", f"/api/subjects/{subject}/remove", json=body)
+
+    def export_info(self, subject: str, parts: str | None = None) -> ExportInfo:
+        params = None if parts is None else {"parts": parts}
+        path = f"/api/subjects/{subject}/export/info"
+        return self._call(ExportInfo, "GET", path, params=params, timeout=None)
+
+    def export(self, subject: str, to: Path, parts: str | None = None) -> None:
+        """Write the subject's bundle to `to`, which appears only once it is complete."""
+        if self._http is None:
+            raise NotRunning()
+        params = None if parts is None else {"parts": parts}
+        path = f"/api/subjects/{subject}/export"
+        temporary = to.parent / f".groundly-{uuid4().hex}.part"
+        try:
+            with self._http.stream("GET", path, params=params, timeout=None) as r:
+                if r.status_code != 200:
+                    r.read()
+                    raise _refusal(r)
+                try:
+                    with temporary.open("xb") as out:
+                        for chunk in r.iter_bytes():
+                            out.write(chunk)
+                except httpx.TransportError as exc:
+                    raise GroundlyError("the export was cut off — try again") from exc
+            os.replace(temporary, to)
+        except httpx.TransportError as exc:
+            raise NotRunning() from exc
+        except OSError as exc:
+            raise GroundlyError(f"could not write {to}: {exc.strerror}") from exc
+        finally:
+            with suppress(OSError):
+                temporary.unlink()
 
     def outline(self, subject: str) -> SubjectOutline:
         return self._call(SubjectOutline, "GET", f"/api/subjects/{subject}/outline")

@@ -1,0 +1,94 @@
+"""What `sharing` needs from other modules and from the zip. Each owner reads and writes its own
+rows."""
+
+from collections.abc import AsyncIterator, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
+from pathlib import Path
+from typing import Protocol
+
+from groundly_contracts.rag import (
+    RagPassagesResponse,
+    RagStagedPassagesRequest,
+    RagTransferBuild,
+    RagTransferBuildRequest,
+    RagTransferExport,
+    RagTransferExportRequest,
+)
+
+from groundly_server.modules.grounding import Citation, MapCounts
+from groundly_server.modules.jobs import Job
+from groundly_server.modules.sharing.domain import BundleManifest
+from groundly_server.modules.subjects import Manifest, Material, Source
+
+
+class SubjectFiles(Protocol):
+    def manifest(self, subject: str) -> Manifest | None: ...
+
+    def leftover(self, subject: str) -> Path | None: ...
+
+    def sources(self, subject: str) -> list[Source]: ...
+
+    async def materials(self, subject: str) -> list[Material]: ...
+
+    def transfer(self, prefix: str) -> Path:
+        """A new private staging folder."""
+        ...
+
+    def stage(self, staged_home: Path, manifest: Manifest, sources: Sequence[str]) -> Path: ...
+
+    async def stage_materials(
+        self, staged_home: Path, subject: str, materials: Sequence[Material]
+    ) -> None: ...
+
+    async def place(self, staged_home: Path, subject: str, replace: bool) -> None: ...
+
+
+class MapData(Protocol):
+    async def dump(self, subject: str, folder: Path, parts: Sequence[str]) -> MapCounts: ...
+
+    async def load(
+        self,
+        staged_home: Path,
+        subject: str,
+        folder: Path,
+        parts: Sequence[str],
+        files: Mapping[tuple[str, str], str],
+    ) -> MapCounts: ...
+
+    def citations(
+        self, staged_home: Path, subject: str, files: Mapping[tuple[str, str], str]
+    ) -> AsyncIterator[list[Citation]]: ...
+
+    async def question_count(self, subject: str) -> int: ...
+
+
+class Passages(Protocol):
+    async def export_passages(self, request: RagTransferExportRequest) -> RagTransferExport: ...
+
+    async def build_index(self, request: RagTransferBuildRequest) -> RagTransferBuild: ...
+
+    async def staged_passages(self, request: RagStagedPassagesRequest) -> RagPassagesResponse: ...
+
+    async def cancel(self, operation: str) -> None: ...
+
+
+class Admissions(Protocol):
+    def admission(self, subject: str) -> AbstractAsyncContextManager[object]: ...
+
+    def active(self, subject: str) -> tuple[int, str] | None: ...
+
+    async def enqueue_import(self, subject: str, path: str, replace: bool) -> Job: ...
+
+
+class Bundles(Protocol):
+    def write(
+        self,
+        target: Path,
+        manifest: BundleManifest,
+        staging: Path,
+        roots: Mapping[str, Path],
+    ) -> list[str]:
+        """Write the bundle: the manifest, its data entries from `staging`, then its materials
+        from their sources' folders. Returns the materials that could not be copied as listed;
+        with any, the bundle is unusable. Blocking."""
+        ...

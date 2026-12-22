@@ -266,6 +266,46 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/subjects/{subject}/export": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Export
+     * @description The subject as one bundle, complete on disk before the first byte is sent.
+     */
+    get: operations["export_api_subjects__subject__export_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/subjects/{subject}/export/info": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Export Info
+     * @description What a bundle of these parts would hold, with each part's size and count.
+     */
+    get: operations["export_info_api_subjects__subject__export_info_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/subjects/{subject}/index": {
     parameters: {
       query?: never;
@@ -672,6 +712,26 @@ export interface components {
      * @description The JSON body of a write route that takes no parameters.
      */
     Empty: Record<string, never>;
+    /** ExportInfo */
+    ExportInfo: {
+      /** File Name */
+      file_name: string;
+      /** Parts */
+      parts: components["schemas"]["ExportPart"][];
+      /** Sentence */
+      sentence: string;
+      /** Subject */
+      subject: string;
+    };
+    /** ExportPart */
+    ExportPart: {
+      /** Count */
+      count: number;
+      /** Name */
+      name: string;
+      /** Size */
+      size: number;
+    };
     /** FileOutcome */
     FileOutcome: {
       cache?: components["schemas"]["CacheStats"];
@@ -1642,6 +1702,72 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AttemptResult"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  export_api_subjects__subject__export_get: {
+    parameters: {
+      query?: {
+        parts?: string | null;
+      };
+      header?: never;
+      path: {
+        subject: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/zip": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  export_info_api_subjects__subject__export_info_get: {
+    parameters: {
+      query?: {
+        parts?: string | null;
+      };
+      header?: never;
+      path: {
+        subject: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ExportInfo"];
         };
       };
       /** @description Validation Error */

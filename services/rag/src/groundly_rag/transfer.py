@@ -192,6 +192,12 @@ def _write(conn: sqlite3.Connection, index: Path, files: list[RagIndexedFile]) -
                     "token_count": tokens,
                     "sparse": sparse,
                 }
+                # A build refuses these, so a bundle must not be written with them.
+                if total == MAX_PASSAGES:
+                    raise TransferRefused(
+                        f"the index holds more than {MAX_PASSAGES} passages, the most a bundle "
+                        "carries"
+                    )
                 encoded = json.dumps(
                     line,
                     sort_keys=True,
@@ -199,7 +205,10 @@ def _write(conn: sqlite3.Connection, index: Path, files: list[RagIndexedFile]) -
                     separators=(",", ":"),
                     allow_nan=False,
                 )
-                lines.write(encoded.encode() + b"\n")
+                data = encoded.encode()
+                if len(text) > MAX_TEXT_CHARS or len(data) > MAX_LINE_BYTES:
+                    raise TransferRefused("the index holds a passage too long for a bundle")
+                lines.write(data + b"\n")
                 blobs.write(blob)
                 total += 1
     return total

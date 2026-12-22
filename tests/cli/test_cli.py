@@ -2,15 +2,18 @@ import asyncio
 import re
 import shutil
 import threading
+from pathlib import Path
 from typing import ClassVar
 
 import httpx
 import pytest
 from groundly_cli import app as cli
 from groundly_cli.app import app
-from groundly_client import Client, NotRunning
+from groundly_client import Client, GroundlyError, NotRunning
 from groundly_contracts.api import (
     BrokenSubject,
+    ExportInfo,
+    ExportPart,
     FileOutcome,
     HitExplain,
     JobDetail,
@@ -45,6 +48,7 @@ def test_every_verb_names_the_missing_server(tmp_path, monkeypatch):
         ["search", "demo", "q"],
         ["index", "demo", str(tmp_path)],
         ["subjects"],
+        ["export", "demo"],
         ["title", "demo", "OS"],
         ["remove", "demo", "-y"],
         ["jobs"],
@@ -1139,3 +1143,70 @@ def test_index_prints_job_cache_warnings(fake, monkeypatch):
     r = CliRunner().invoke(app, ["index", "apd"])
     assert r.exit_code == 0, r.output
     assert "cache_corrupt" in r.output
+
+
+class FakeExporter:
+    calls: ClassVar[list] = []
+    refusal: ClassVar[str | None] = None
+
+    def __init__(self, base_url: str | None = None) -> None:
+        pass
+
+    def export_info(self, subject, parts=None):
+        if self.refusal:
+            raise GroundlyError(self.refusal)
+        return ExportInfo(
+            file_name=f"{subject}.groundly",
+            subject=subject,
+            parts=[ExportPart(name="materials", size=2_500_000, count=12)],
+            sentence=f"this bundle contains only the files indexed in {subject}",
+        )
+
+    def export(self, subject, to, parts=None):
+        self.calls.append((subject, to, parts))
+        to.write_bytes(b"new")
+
+
+@pytest.fixture
+def exporter(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "Client", FakeExporter)
+    monkeypatch.chdir(tmp_path)
+    FakeExporter.calls.clear()
+    FakeExporter.refusal = None
+    return FakeExporter
+
+
+def test_export_prints_what_the_bundle_holds_and_writes_it_here(exporter):
+    r = CliRunner().invoke(app, ["export", "apd", "--parts", "materials"])
+    assert r.exit_code == 0, r.output
+    assert "this bundle contains only the files indexed in apd" in r.output
+    assert re.search(r"materials\s+2\.5 MB\s+12 files", r.output)
+    assert exporter.calls == [("apd", Path("apd.groundly"), "materials")]
+
+
+def test_an_existing_file_is_replaced_only_after_a_yes(exporter, tmp_path):
+    target = tmp_path / "apd.groundly"
+    target.write_bytes(b"old")
+    r = CliRunner().invoke(app, ["export", "apd"], input="n\n")
+    assert r.exit_code == 1 and target.read_bytes() == b"old" and exporter.calls == []
+    r = CliRunner().invoke(app, ["export", "apd"], input="y\n")
+    assert r.exit_code == 0 and target.read_bytes() == b"new"
+    target.write_bytes(b"old")
+    r = CliRunner().invoke(app, ["export", "apd", "-y"])
+    assert r.exit_code == 0 and "[y/N]" not in r.output and target.read_bytes() == b"new"
+
+
+def test_to_a_folder_writes_the_bundle_inside_it(exporter, tmp_path):
+    folder = tmp_path / "out"
+    folder.mkdir()
+    r = CliRunner().invoke(app, ["export", "apd", "--to", str(folder)])
+    assert r.exit_code == 0 and exporter.calls == [("apd", folder / "apd.groundly", None)]
+    r = CliRunner().invoke(app, ["export", "apd", "--to", str(folder)], input="n\n")
+    assert r.exit_code == 1 and len(exporter.calls) == 1
+
+
+def test_a_refused_export_writes_nothing_and_says_why(exporter, tmp_path):
+    exporter.refusal = "apd has a queued job (3)"
+    r = CliRunner().invoke(app, ["export", "apd"])
+    assert r.exit_code == 1 and "apd has a queued job (3)" in r.output
+    assert list(tmp_path.iterdir()) == []

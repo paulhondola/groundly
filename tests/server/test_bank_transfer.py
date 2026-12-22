@@ -12,7 +12,12 @@ from groundly_server.infra.subject_db import (
     evidence_table,
     materials_table,
 )
-from groundly_server.modules.grounding import Citation, InvalidMapData, MapCounts
+from groundly_server.modules.grounding import (
+    Citation,
+    InvalidMapData,
+    MapCounts,
+    UnexportableEvidence,
+)
 from groundly_server.modules.grounding.adapters import (
     SqlBankStore,
     SqlMapStore,
@@ -600,3 +605,16 @@ async def test_the_question_count_of_a_subject_without_a_bank_is_zero(tmp_path):
 async def test_the_question_count_counts_every_topic(database):
     await _fill(database)
     assert await _transfer(database).question_count("os") == 3
+
+
+async def test_evidence_a_load_would_refuse_is_not_dumped(database, tmp_path):
+    """Old evidence can cite a file no bundle lists, so only this check sees its name."""
+    await _fill(database)
+    with database.engine("os").begin() as conn:
+        conn.execute(
+            update(evidence_table)
+            .where(evidence_table.c.relative_path == "b.pdf")
+            .values(relative_path="old\\b.pdf")
+        )
+    with pytest.raises(UnexportableEvidence, match=r"course/old\\b\.pdf"):
+        await _transfer(database).dump("os", tmp_path / "data", BOTH)

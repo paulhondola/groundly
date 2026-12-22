@@ -156,3 +156,13 @@ async def test_the_clis_writes_need_no_origin(core):
     _app, client = core
     r = await client.post("/api/subjects/demo/title", json={"title": "x"})
     assert r.status_code == 404 and r.json()["detail"] != "this route is for the page"
+
+
+@pytest.mark.parametrize("route", ["export", "export/info"])
+async def test_the_export_routes_refuse_a_cross_site_get_and_a_foreign_host(core, route):
+    _app, client = core
+    path = f"/api/subjects/demo/{route}"
+    r = await client.get(path, headers={"Sec-Fetch-Site": "cross-site"})
+    assert (r.status_code, r.json()["detail"]) == (403, "cross-site request")
+    r = await client.get(path, headers={"Host": "evil.example:8765"})
+    assert r.status_code == 400

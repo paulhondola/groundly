@@ -354,6 +354,44 @@ def remove(
     typer.echo(f"removed {result.subject}")
 
 
+_EXPORT_UNITS = {
+    "materials": "files",
+    "index": "passages",
+    "map": "topics",
+    "questions": "questions",
+}
+
+
+@app.command()
+def export(
+    subject: str,
+    to: Annotated[
+        Path | None, typer.Option("--to", help="File or folder to write the bundle to")
+    ] = None,
+    parts: Annotated[
+        str | None, typer.Option("--parts", help="Comma-separated: materials,index,map,questions")
+    ] = None,
+    yes: Annotated[bool, typer.Option("-y", "--yes", help="Do not ask first")] = False,
+) -> None:
+    """Write SUBJECT to one file, a bundle another Groundly can import."""
+    client = Client()
+    try:
+        info = client.export_info(subject, parts)
+        target = Path(info.file_name) if to is None else to
+        if target.is_dir():
+            target = target / info.file_name
+        typer.echo(info.sentence)
+        for part in info.parts:
+            unit = _EXPORT_UNITS.get(part.name, "")
+            typer.echo(f"  {part.name:<9}  {_format_bytes(part.size):>9}  {part.count} {unit}")
+        if target.exists() and not yes:
+            typer.confirm(f"Replace {target}?", abort=True)
+        client.export(subject, target, parts)
+    except GroundlyError as exc:
+        raise _fail(str(exc)) from exc
+    typer.echo(f"wrote {target}")
+
+
 @app.command()
 def mcp() -> None:
     """Serve Groundly's MCP tools on stdio, relayed to the running server."""

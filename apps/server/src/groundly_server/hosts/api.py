@@ -5,7 +5,7 @@ from typing import Annotated
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from groundly_contracts.api import (
     AttemptBody,
     AttemptCreated,
@@ -19,6 +19,7 @@ from groundly_contracts.api import (
     CheckResult,
     DrawnTest,
     Empty,
+    ExportInfo,
     IndexBody,
     JobDetail,
     JobInfo,
@@ -38,6 +39,7 @@ from groundly_contracts.api import (
     Unloaded,
 )
 from mediary import Mediator
+from starlette.types import Receive, Scope, Send
 
 from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable, WorkerBusy
 from groundly_server.modules.grounding import GetTree, MapChanged, MaterialChanged
@@ -75,6 +77,15 @@ from groundly_server.modules.retrieval import (
     InvalidCitation,
     Search,
     UnknownMaterial,
+)
+from groundly_server.modules.sharing import (
+    ExportBundle,
+    Exported,
+    GetExportInfo,
+    InvalidParts,
+    MaterialsUnavailable,
+    NotExportable,
+    SubjectStale,
 )
 from groundly_server.modules.subjects import (
     FolderNotAbsolute,
@@ -301,6 +312,41 @@ async def clear_cache(body: CacheClearBody, mediator: FromDishka[Mediator]) -> C
     return await mediator.send(ClearCache(subject=body.subject, all_subjects=body.all_subjects))
 
 
+@router.get("/subjects/{subject}/export/info")
+async def export_info(
+    subject: str, mediator: FromDishka[Mediator], parts: str | None = None
+) -> ExportInfo:
+    """What a bundle of these parts would hold, with each part's size and count."""
+    found = await mediator.send(GetExportInfo(subject, parts))
+    return ExportInfo.model_validate(asdict(found))
+
+
+class _BundleResponse(FileResponse):
+    """Removes the staged bundle once the reply is over, however it ended."""
+
+    def __init__(self, exported: Exported) -> None:
+        super().__init__(exported.path, media_type="application/zip", filename=exported.file_name)
+        self._release = exported.close
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._release()
+
+
+@router.get(
+    "/subjects/{subject}/export",
+    response_class=FileResponse,
+    responses={200: {"content": {"application/zip": {}}}},
+)
+async def export(
+    subject: str, mediator: FromDishka[Mediator], parts: str | None = None
+) -> FileResponse:
+    """The subject as one bundle, complete on disk before the first byte is sent."""
+    return _BundleResponse(await mediator.send(ExportBundle(subject, parts)))
+
+
 @router.api_route(
     "/{rest:path}",
     methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
@@ -351,6 +397,10 @@ _STATUS: dict[type[Exception], int] = {
     NothingLeft: 409,
     ProgressUnreadable: 409,
     InvalidTest: 422,
+    InvalidParts: 422,
+    SubjectStale: 409,
+    MaterialsUnavailable: 409,
+    NotExportable: 409,
 }
 
 

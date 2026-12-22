@@ -28,6 +28,7 @@ from groundly_server.modules.grounding.application.transfer import (
     Citation,
     InvalidMapData,
     MapCounts,
+    UnexportableEvidence,
 )
 
 __all__ = [
@@ -54,4 +55,5 @@ __all__ = [
     "SubmitQuestionsHandler",
     "SubmitTree",
     "SubmitTreeHandler",
+    "UnexportableEvidence",
 ]

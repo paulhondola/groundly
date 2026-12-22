@@ -24,9 +24,11 @@ from groundly_server.modules.grounding.adapters import (
     SqlBankStore,
     SqlMapStore,
     SqlQuestionStore,
+    SqlTransferStore,
 )
 from groundly_server.modules.grounding.application import (
     BankReader,
+    BankTransfer,
     GetTopicHandler,
     GetTopicsHandler,
     GetTreeHandler,
@@ -111,6 +113,13 @@ from groundly_server.modules.retrieval.application import (
     SearchHandler,
 )
 from groundly_server.modules.retrieval.ports import MaterialCatalog, RagSearcher
+from groundly_server.modules.sharing import ExportBundle, GetExportInfo
+from groundly_server.modules.sharing import ports as sharing
+from groundly_server.modules.sharing.adapters import ZipBundles
+from groundly_server.modules.sharing.application import (
+    ExportBundleHandler,
+    GetExportInfoHandler,
+)
 from groundly_server.modules.subjects import (
     ListSubjects,
     OpenMaterial,
@@ -247,6 +256,11 @@ class CoreProvider(Provider):
         return SqlBankStore(database)
 
     question_bank = provide(BankReader, provides=practice.QuestionBank)
+    bundles = provide(ZipBundles, provides=sharing.Bundles)
+
+    @provide
+    def map_data(self, database: SubjectDatabase, bank: BankStore) -> sharing.MapData:
+        return BankTransfer(SqlTransferStore(database), bank)
 
     @provide
     def progress_database(self) -> ProgressDatabase:
@@ -268,6 +282,7 @@ class CoreProvider(Provider):
             CourseFiles,
             BankFiles,
             practice.Subjects,
+            sharing.SubjectFiles,
         ],
     )
 
@@ -283,7 +298,13 @@ class CoreProvider(Provider):
 
     @provide(
         provides=AnyOf[
-            JobRunner, ActiveJobs, JobActivity, SubjectJobs, Admissions, practice.Admissions
+            JobRunner,
+            ActiveJobs,
+            JobActivity,
+            SubjectJobs,
+            Admissions,
+            practice.Admissions,
+            sharing.Admissions,
         ]
     )
     def job_runner(
@@ -307,6 +328,7 @@ class CoreProvider(Provider):
             RagAdmin,
             ModelAdmin,
             CacheAdmin,
+            sharing.Passages,
         ]
     )
     def rag(self) -> HttpRag:
@@ -352,6 +374,8 @@ def _register(m: Mediator) -> None:
     m.register(StopIdleWorker, StopIdleWorkerHandler)
     m.register(ListCache, ListCacheHandler)
     m.register(ClearCache, ClearCacheHandler)
+    m.register(GetExportInfo, GetExportInfoHandler)
+    m.register(ExportBundle, ExportBundleHandler)
 
 
 def providers(settings: Settings, worker: ManagedWorker) -> list[Provider]:

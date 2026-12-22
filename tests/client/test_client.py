@@ -327,3 +327,74 @@ def test_the_tree_is_read_from_the_subject():
     client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(reply))
     assert client.tree("os").topics == []
     assert paths == [("GET", "/api/subjects/os/tree")]
+
+
+def _bundles(status=200, chunks=(b"PK", b"bundle"), seen=None):
+    def handle(request):
+        if seen is not None:
+            seen.append(request)
+        if status != 200:
+            return httpx.Response(status, json={"detail": "apd is busy"})
+        return httpx.Response(200, content=iter(chunks))
+
+    return Client("http://127.0.0.1:1", transport=httpx.MockTransport(handle))
+
+
+def test_export_writes_under_a_temporary_name_then_renames(tmp_path):
+    target = tmp_path / "apd.groundly"
+    during: list[list[str]] = []
+    seen: list[httpx.Request] = []
+
+    def chunks():
+        yield b"PK"
+        during.append([p.name for p in tmp_path.iterdir()])
+        yield b"bundle"
+
+    _bundles(chunks=chunks(), seen=seen).export("apd", target, "index,map")
+    assert target.read_bytes() == b"PKbundle"
+    [[temporary]] = during
+    assert temporary != target.name and [p.name for p in tmp_path.iterdir()] == [target.name]
+    assert seen[0].url.path == "/api/subjects/apd/export"
+    assert seen[0].url.params["parts"] == "index,map"
+    assert seen[0].extensions["timeout"]["read"] is None
+
+
+def test_a_refused_export_leaves_no_file(tmp_path):
+    with pytest.raises(GroundlyError, match="apd is busy"):
+        _bundles(status=409).export("apd", tmp_path / "apd.groundly")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_cut_off_export_leaves_the_old_file_and_is_not_named_a_missing_server(tmp_path):
+    target = tmp_path / "apd.groundly"
+    target.write_bytes(b"old")
+
+    def chunks():
+        yield b"PK"
+        raise httpx.ReadError("cut")
+
+    with pytest.raises(GroundlyError, match="cut off"):
+        _bundles(chunks=chunks()).export("apd", target)
+    assert [p.read_bytes() for p in tmp_path.iterdir()] == [b"old"]
+
+
+def test_an_export_to_a_folder_that_is_not_there_is_named(tmp_path):
+    with pytest.raises(GroundlyError, match="could not write"):
+        _bundles().export("apd", tmp_path / "gone/apd.groundly")
+
+
+def test_export_info_asks_for_the_parts_without_a_timeout():
+    seen: list[httpx.Request] = []
+
+    def handle(request):
+        seen.append(request)
+        return httpx.Response(
+            200,
+            json={"file_name": "apd.groundly", "subject": "apd", "parts": [], "sentence": "s"},
+        )
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(handle))
+    assert client.export_info("apd", "materials").sentence == "s"
+    assert seen[0].url.path == "/api/subjects/apd/export/info"
+    assert seen[0].url.params["parts"] == "materials"
+    assert seen[0].extensions["timeout"]["read"] is None
