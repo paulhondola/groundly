@@ -147,7 +147,7 @@ class _Course:
         return self.job
 
     # Bundles
-    def write(self, target, manifest, staging, roots) -> list[str]:
+    def write(self, target, manifest, staging, roots) -> list[tuple[str, str]]:
         self.locked_while_copying.append(any(lock.locked() for lock in self.locks.values()))
         return ZipBundles().write(target, manifest, staging, roots)
 
@@ -313,16 +313,16 @@ def _same_size(course: _Course) -> None:
 
 
 @pytest.mark.parametrize(
-    ("break_it", "named"),
+    ("break_it", "named", "cause"),
     [
-        (_missing, ["b.pdf"]),
-        (_unplugged, ["a.pdf", "b.pdf", "c.pdf"]),
-        (_changed, ["b.pdf"]),
-        (_same_size, ["b.pdf"]),
+        (_missing, ["b.pdf"], "missing: "),
+        (_unplugged, ["a.pdf", "b.pdf", "c.pdf"], "its source is not available: "),
+        (_changed, ["b.pdf"], "changed since it was indexed: "),
+        (_same_size, ["b.pdf"], "changed since it was indexed: "),
     ],
 )
 async def test_a_missing_file_an_unplugged_source_and_a_changed_file_refuse_materials(
-    tmp_path, break_it, named
+    tmp_path, break_it, named, cause
 ):
     course = _Course(tmp_path)
     break_it(course)
@@ -330,8 +330,18 @@ async def test_a_missing_file_an_unplugged_source_and_a_changed_file_refuse_mate
         await _export(course)
     message = str(refused.value)
     assert "`groundly index apd`" in message and "`--parts`" in message
+    assert f"{cause}course/{named[0]}" in message
     assert [n for n in ("a.pdf", "b.pdf", "c.pdf") if f"course/{n}" in message] == named
     assert course.staging() == []
+
+
+async def test_each_file_that_cannot_be_copied_is_listed_under_its_own_cause(tmp_path):
+    course = _Course(tmp_path)
+    _missing(course)
+    (course.folder / "c.pdf").write_bytes(b"edited")
+    with pytest.raises(MaterialsUnavailable) as refused:
+        await _export(course)
+    assert "missing: course/b.pdf; changed since it was indexed: course/c.pdf" in str(refused.value)
 
 
 @pytest.mark.parametrize("break_it", [_missing, _unplugged, _changed])

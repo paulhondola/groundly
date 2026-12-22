@@ -106,7 +106,7 @@ class Bundles(Protocol):
         manifest: BundleManifest,
         staging: Path,
         roots: Mapping[str, Path],
-    ) -> list[str]:
+    ) -> list[tuple[str, str]]:
         """Write the bundle: the manifest, its data entries from `staging`, then its materials
         from their sources' folders. Returns the materials that could not be copied as listed;
         with any, the bundle is unusable. Blocking."""

@@ -412,12 +412,16 @@ class SubjectStale(RuntimeError):
 
 
 class MaterialsUnavailable(RuntimeError):
-    def __init__(self, subject: str, paths: Sequence[str]) -> None:
-        count = "1 file" if len(paths) == 1 else f"{len(paths)} files"
+    def __init__(self, subject: str, failed: Sequence[tuple[str, str]]) -> None:
+        """`failed` is (file, cause); at most 10 files are named, grouped by cause."""
+        count = "1 file" if len(failed) == 1 else f"{len(failed)} files"
+        causes: dict[str, list[str]] = {}
+        for path, cause in failed[:10]:
+            causes.setdefault(cause, []).append(path)
+        listed = "; ".join(f"{cause}: {_named(paths)}" for cause, paths in causes.items())
         super().__init__(
-            f"{count} cannot be copied (missing, on an unplugged source or changed since "
-            f"indexing) — run `groundly index {subject}`, or leave materials out with "
-            f"`--parts`: {_named(paths)}"
+            f"{count} cannot be copied — run `groundly index {subject}`, or leave materials "
+            f"out with `--parts`. {listed}"
         )
 
 
