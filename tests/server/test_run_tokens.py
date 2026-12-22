@@ -42,6 +42,7 @@ from groundly_server.modules.runs.application import (
     RunTokens,
 )
 from groundly_server.modules.subjects import ListSubjects, Outline
+from mediary import notification
 from mediary.cqrs import Command, command
 
 FLOWS = ("map", "write", "grade")
@@ -77,6 +78,12 @@ class Nested(Command[str]):
     pass
 
 
+@notification
+@dataclass(frozen=True)
+class Happened:
+    pass
+
+
 class Core:
     """A mediator whose handlers record what reached them."""
 
@@ -101,8 +108,14 @@ class Core:
                 m.register(kind, handle)
             m.register(GetRunScope, GetRunScopeHandler(self.tokens).handle)
 
-        self.mediator = build_mediator(register)
-        self.mediator.use(RunScopeBehavior(self.tokens))
+        mediator = build_mediator(register)
+        # Registered as a class, as the composition root does: that is what keeps the
+        # behavior's own `kinds`, which an instance would lose.
+        mediator.use(RunScopeBehavior)
+        self.mediator = mediator.with_resolver(self)
+
+    def resolve(self, cls):
+        return cls(self.tokens)
 
     def issue(self, flow="map", subject="demo", job_id=1):
         return self.tokens.issue(RunScope(job_id, subject, flow))
@@ -298,6 +311,19 @@ async def test_settled_waits_for_a_message_in_flight_and_its_count():
     await settled
     assert core.tokens.writes(token)["reviews"] == 1
     await call
+
+
+async def test_a_notification_is_never_checked():
+    core = Core()
+    token = core.issue()
+
+    async def heard(event: Happened) -> None:
+        core.seen.append(event)
+
+    core.mediator.register(Happened, heard)
+    run_token.set(token)
+    await core.mediator.publish(Happened())
+    assert core.seen == [Happened()] and not core.tokens.violated(token).is_set()
 
 
 async def test_the_token_is_in_no_error_message():
