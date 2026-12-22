@@ -98,6 +98,12 @@ from groundly_server.modules.retrieval.application import (
     SearchHandler,
 )
 from groundly_server.modules.retrieval.ports import MaterialCatalog, RagSearcher
+from groundly_server.modules.runs import GetRunScope
+from groundly_server.modules.runs.application import (
+    GetRunScopeHandler,
+    RunScopeBehavior,
+    RunTokens,
+)
 from groundly_server.modules.subjects import (
     ListSubjects,
     OpenMaterial,
@@ -281,9 +287,12 @@ class CoreProvider(Provider):
         return self._rag
 
     process_memory = provide(SystemProcessMemory, provides=ProcessMemory)
+    run_tokens = provide(RunTokens)
 
 
 def _register(m: Mediator) -> None:
+    m.use(RunScopeBehavior)
+    m.register(GetRunScope, GetRunScopeHandler)
     m.register(ListSubjects, ListSubjectsHandler)
     m.register(SetTitle, SetTitleHandler)
     m.register(RemoveSubject, RemoveSubjectHandler)

@@ -630,13 +630,13 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
 - Produces: `SubmitTree` gains `first_map: bool = False`. With it true and a stored map, the handler returns a rejected `TreeResult` with one rejection, reason `map_already_exists`, empty `path`, and stores nothing. The handler answers that from its first read, before any retrieval. `MapStore.replace` gains `first_map: bool = False`, and `_replace` checks it against the stored map inside its own transaction, so a first map that loses a race gets the same `map_already_exists` rejection and never `MapChanged`. The `submit_tree` tool's parameters do not change.
 - Produces in `hosts/mcp.py`: for a request with `Authorization: Bearer <token>` (read through `fastmcp.server.dependencies.get_http_request`), `run_token` is set for the dispatch, `tools/list` returns only the tools `GetRunScope` allows (a FastMCP middleware `on_list_tools`), and the `submit_tree` tool sends `SubmitTree(..., first_map=True)` when `GetRunScope` gives a `map` scope. `RunTokenRefused` and `OutsideRunScope` become tool errors with their own messages. A request with no such header behaves exactly as before.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_submit_tree.py`: `test_a_first_map_is_refused_when_a_map_exists`; `test_a_first_map_that_loses_the_race_gets_map_already_exists` (a map stored between the handler's read and `replace`); `test_a_first_map_is_stored_on_an_unmapped_subject`; `test_without_the_flag_a_second_tree_replaces_the_map`.
   - `tests/integration/test_run_scope.py`, with Core served on a real loopback port (build it as `tests/browser/conftest.py::site` does) and tokens issued straight from the app's `RunTokens`: `test_with_a_token_mcp_lists_exactly_the_flows_tools`, for each flow; `test_without_a_token_all_eleven_tools_are_listed`; `test_a_call_for_another_subject_is_refused_and_revokes_the_token`; `test_a_tool_outside_the_flow_is_refused_and_revokes_the_token`; `test_a_revoked_or_unknown_token_is_refused`; `test_a_map_token_on_a_mapped_subject_gets_map_already_exists` (a gate rejection: the token still resolves afterwards); `test_gate_writes_under_a_token_are_counted`; `test_a_search_under_a_token_leaves_the_idle_stop_unscoped` (a short RAG idle time: after a `search` under a token the worker idle-stops, the run is not ended as violated and the token still resolves); `test_the_token_is_in_no_span`.
-- [ ] **Step 2: Run** them. Expected: fail.
-- [ ] **Step 3: Implement.** Regenerate the OpenAPI document and the types for the new reason.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/server tests/integration tests/relay tests/security tests/architecture -q`. Expected: pass; the pinned tool surface is unchanged.
-- [ ] **Step 5: Commit** `feat(mcp): scope a run's token to its flow and subject`.
+- [x] **Step 2: Run** them. Expected: fail.
+- [x] **Step 3: Implement.** Regenerate the OpenAPI document and the types for the new reason.
+- [x] **Step 4: Run** `uv run --locked pytest tests/server tests/integration tests/relay tests/security tests/architecture -q`. Expected: pass; the pinned tool surface is unchanged.
+- [x] **Step 5: Commit** `feat(mcp): scope a run's token to its flow and subject`.
 
 ### Task 8: Services, routes and status
 

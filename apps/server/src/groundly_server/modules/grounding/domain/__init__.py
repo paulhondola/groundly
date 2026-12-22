@@ -40,6 +40,7 @@ from groundly_server.modules.grounding.domain.questions import (
 from groundly_server.modules.grounding.domain.topics import (
     CUTOFF,
     INDEX_INCOMPLETE,
+    MAP_ALREADY_EXISTS,
     MAX_SOURCES,
     MAX_SUMMARY,
     MAX_TITLE,
@@ -47,6 +48,7 @@ from groundly_server.modules.grounding.domain.topics import (
     POOL,
     PROFILE,
     MapChanged,
+    MapExists,
     MapShape,
     PlannedTopic,
     Reason,
@@ -64,6 +66,7 @@ from groundly_server.modules.grounding.domain.topics import (
 __all__ = [
     "CUTOFF",
     "INDEX_INCOMPLETE",
+    "MAP_ALREADY_EXISTS",
     "MAX_ANSWER",
     "MAX_BANK",
     "MAX_CODE",
@@ -88,6 +91,7 @@ __all__ = [
     "FileState",
     "Files",
     "MapChanged",
+    "MapExists",
     "MapShape",
     "MaterialChanged",
     "Option",

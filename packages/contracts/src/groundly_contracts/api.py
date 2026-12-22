@@ -407,6 +407,7 @@ RejectionReason = Literal[
     "below_relevance_cutoff",
     "topic_has_questions",
     "index_incomplete",
+    "map_already_exists",
 ]
 
 

@@ -77,10 +77,13 @@ class MapStore(Protocol):
         """The big topics in course order, each with its subtopics."""
         ...
 
-    async def replace(self, subject: str, topics: list[PlannedTopic], expected: MapShape) -> None:
+    async def replace(
+        self, subject: str, topics: list[PlannedTopic], expected: MapShape, first_map: bool = False
+    ) -> None:
         """Store the whole map or nothing. Raises MapChanged unless the stored map has the shape
         `expected` and every topic that has questions is kept as a leaf, and MaterialChanged when
-        a passage's file is no longer the one it was taken from."""
+        a passage's file is no longer the one it was taken from. With `first_map`, raises
+        MapExists when any map is stored, whatever `expected` says."""
         ...
 
     async def unconfirmed(self, subject: str) -> list[Unconfirmed]:
