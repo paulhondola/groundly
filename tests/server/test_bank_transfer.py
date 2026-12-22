@@ -5,6 +5,7 @@ import dataclasses
 import json
 import math
 import sqlite3
+import tracemalloc
 
 import pytest
 from groundly_server.infra.subject_db import (
@@ -553,6 +554,37 @@ async def test_the_refusal_names_the_file_and_line(staged, tmp_path):
     _write(tmp_path / "data", data)
     with pytest.raises(InvalidMapData, match=r"map/topics\.jsonl, line 3: the title is 201"):
         await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, {})
+
+
+async def test_a_load_does_not_keep_the_lines_it_has_read(staged, tmp_path):
+    """Padding costs a bundle nearly nothing zipped; kept, it would cost its full size in memory."""
+    rows = 20
+    padding = b" " * 2**20
+
+    def padded(row):
+        return json.dumps(row).encode()[:-1] + padding + b"}"
+
+    _write(
+        tmp_path / "data",
+        {
+            "map/topics": [{"highest_id": rows}]
+            + [padded(_topic_line(n, n=n)) for n in range(1, rows + 1)],
+            "map/evidence": [_evidence(n) for n in range(1, rows + 1)],
+            "questions/questions": [{"highest_id": rows}]
+            + [padded(_question(n, topic=n, n=rows + n)) for n in range(1, rows + 1)],
+            "questions/evidence": [_evidence(n) for n in range(rows + 1, 2 * rows + 1)],
+        },
+    )
+    tracemalloc.start()
+    try:
+        loaded = await _transfer(staged).load(
+            tmp_path / "staged", "os", tmp_path / "data", BOTH, {}
+        )
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert loaded == MapCounts(rows, rows)
+    assert peak < 10 * 2**20  # the 40 padded lines are 40 MiB
 
 
 async def test_a_child_may_have_a_lower_id_than_its_parent(staged, tmp_path):

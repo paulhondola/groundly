@@ -10,7 +10,7 @@ import json
 import math
 import re
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -284,6 +284,10 @@ class _Line:
     number: int
     raw: bytes
 
+    def place(self) -> "_Line":
+        """This line without its bytes, for a refusal made after the file is read."""
+        return replace(self, raw=b"")
+
     def refuse(self, cause: str) -> InvalidMapData:
         return InvalidMapData(self.file, self.number, cause)
 
@@ -341,7 +345,7 @@ def _read_topics(folder: Path) -> dict[int, tuple[_Line, dict[str, Any]]]:
         cited = [c["handle"] for c in row["evidence"]]
         if not 1 <= len(cited) <= MAX_SOURCES or len(set(cited)) != len(cited):
             raise line.refuse(f"a topic cites 1 to {MAX_SOURCES} different passages")
-        topics[row["id"]] = line, row | {"title": draft.title, "summary": draft.summary}
+        topics[row["id"]] = line.place(), row | {"title": draft.title, "summary": draft.summary}
     # Two levels only, which also leaves no room for a cycle.
     for line, row in topics.values():
         if (parent := row["parent_id"]) is None:
@@ -402,7 +406,7 @@ def _load(writer: TransferWriter, folder: Path, parts: Sequence[str]) -> MapCoun
             )
             links.append((row["id"], draft.handles))
             for handle in draft.handles:
-                cited.setdefault(handle, line)
+                cited.setdefault(handle, line.place())
 
     # Each handle once and only cited ones: the citations above bound the number of rows.
     ids: dict[str, int] = {}
