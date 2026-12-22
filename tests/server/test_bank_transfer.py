@@ -369,12 +369,16 @@ def _confirmation(**changes):
     return _evidence_(confirmation={k: v for k, v in value.items() if v is not ...})
 
 
+# Valid JSON, so the case fails unless the parser really is made to give up on it.
+PARSER_GIVES_UP = b'"the parser gives up here"'
+
 FAULTS = {
     "not an object": _line("map/evidence", b"[1]"),
     "not json": _line("map/evidence", b"{secret"),
     "not utf-8": _line("map/evidence", b'{"a": "\xff"}'),
     "a blank line": _add("map/evidence", b""),
     "nested too deep": _line("map/evidence", b"[" * 100_000 + b"]" * 100_000),
+    "the parser gives up": _line("map/evidence", PARSER_GIVES_UP),
     "unknown key": _evidence_(secret_key=1),
     "missing key": _drop("map/evidence", "page"),
     "no header": lambda d: d["map/topics"].pop(0),
@@ -449,7 +453,9 @@ CAUSES = {
     "not json": "not JSON",
     "not utf-8": "not JSON",
     "a blank line": "not JSON",
-    "nested too deep": "not JSON",
+    # Whether this depth parses depends on the interpreter build and the thread's stack size.
+    "nested too deep": ("not JSON", "must be a JSON object"),
+    "the parser gives up": "not JSON",
     "unknown key": "unknown key",
     "missing key": "has no 'page'",
     "no header": "unknown key",
@@ -517,15 +523,24 @@ async def test_the_hand_built_data_is_sound(staged, tmp_path):
 
 
 @pytest.mark.parametrize("fault", FAULTS)
-async def test_a_fault_refuses_the_whole_load(staged, tmp_path, fault):
+async def test_a_fault_refuses_the_whole_load(staged, tmp_path, monkeypatch, fault):
     data = _good()
     FAULTS[fault](data)
     _write(tmp_path / "data", data)
+    parse = json.loads
+
+    def loads(text, *args, **kwargs):
+        if text.strip() == PARSER_GIVES_UP.decode():
+            raise RecursionError
+        return parse(text, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", loads)
     with pytest.raises(InvalidMapData) as refused:
         await _transfer(staged).load(tmp_path / "staged", "os", tmp_path / "data", BOTH, {})
     message = str(refused.value)
     assert ".jsonl, line " in message
-    assert CAUSES[fault] in message
+    causes = CAUSES[fault]
+    assert any(c in message for c in ([causes] if isinstance(causes, str) else causes))
     assert "secret" not in message.lower()
     with sqlite3.connect(staged._path("os")) as conn:
         for table in ("topics", "questions", "evidence"):
