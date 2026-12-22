@@ -59,8 +59,8 @@ Paul's check before the merge (spec acceptance 34) needs a real study session. I
 | `W/app.css`, `W/app.html`, `apps/web/static/theme.js`, `W/lib/theme.svelte.ts` | Tokens and appearance |
 | `W/lib/storage.ts` | Reading and writing the browser's storage without throwing |
 | `W/lib/components/CopyField.svelte` | A command with a Copy button |
-| `W/lib/courses/` | `standings.ts`, `seen.svelte.ts`, `line.ts`, `Mark.svelte`, `CourseRow.svelte`, `Sidebar.svelte`, `AddCourse.svelte` |
-| `W/lib/status/` | `queries.ts`, `StatusGroup.svelte`, `NotRunning.svelte` |
+| `W/lib/courses/` | `standings.ts`, `seen.svelte.ts`, `download.svelte.ts`, `line.ts`, `Mark.svelte`, `CourseRow.svelte`, `Sidebar.svelte`, `AddCourse.svelte` |
+| `W/lib/status/` | `queries.ts`, `StatusGroup.svelte`, `NotRunning.svelte`, `Problem.svelte` (every error text on the page) |
 | `W/lib/course/` | `MapTab.svelte`, `PracticeTab.svelte`, `MaterialTab.svelte`, `StudyNext.svelte` |
 | `W/lib/runs/RunStrip.svelte` | A run's state, taken out of `RunButton` |
 | `W/routes/settings/+page.svelte` | Settings |
@@ -147,18 +147,18 @@ class SourceInfo(_Strict):
 ```
 
 - Produces in `subjects/domain.py`: `failed_files(sources: Sequence[str], materials: Sequence[Material]) -> list[Material]`: status `failed`, the material's own `available` true, its source listed. In source order, then by path.
-- Produces in `subjects/application.py` and exported by the package: `UNREADABLE = "This course's data can't be read"` and `broken(name: str, error: Exception) -> BrokenSubject | None`, which Task 4 uses too.
+- Produces in `subjects/application.py` and exported by the package: `UNREADABLE = "This course's data can't be read"` and `broken(name: str, error: Exception) -> BrokenSubject | None`, which Task 4 uses too. An error counts as named when its class is in one tuple beside it: `InvalidSubjectName`, `SourcesFileInvalid`, `StoreTooNew`.
 
 **Behavior.**
-- `broken()` returns None for `SubjectNotFound`. `ValueError` and `StoreTooNew` keep their text. Any other `Exception` is logged with its type name only, no message, and gives `UNREADABLE`. `asyncio.CancelledError` isn't an `Exception` and passes through.
-- `ListSubjectsHandler` uses it for each course. A course removed between the listing and its read is left out.
-- `FileRegistry.manifests()` turns an `OSError` on one course's `manifest.json`, `sources.toml` or folder into an entry the handler reports as broken, as it does for `SourcesFileInvalid`.
+- `broken()` returns None for `SubjectNotFound`. The named errors keep their text. Any other `Exception`, every other `ValueError` included, because JSON and Pydantic errors are `ValueError`s, is logged with its type name only, no message, and gives `UNREADABLE`. `asyncio.CancelledError` isn't an `Exception` and passes through.
+- `ListSubjectsHandler` uses it for each course. Reading a removed course raises nothing: its files are missing and the reads return empty. So after each read, failed or not, the handler checks that the course's `manifest.json` is still there, and leaves the course out if it isn't.
+- `FileRegistry.manifests()` turns an `OSError` on one course's `manifest.json`, `sources.toml` or folder into an entry of its own, a frozen `Unreadable(name, error)`. The handler passes its error to `broken()`, so the reply says exactly `UNREADABLE` and holds neither the path nor the system's message. `SubjectCatalog.names()` still returns that course.
 - `OutlineHandler` fills `failed`. The MCP tool `outline` builds its own reply and isn't changed. The test that compares the two drops the new key.
 - `mode` comes from 9a's `Source.mode`.
 
 - [ ] **Step 1: Write the failing tests**
 
-`test_a_damaged_database_costs_only_its_own_course`, parametrized over a `subject.db` with a broken header and one with a broken body, asserting the other course is listed and the reply holds neither "SELECT" nor "sqlite"; `test_a_course_removed_during_the_list_is_left_out`; `test_an_unreadable_sources_file_costs_only_its_own_course` (skipped where permissions don't bind, such as root); `test_the_outline_names_failed_files_with_their_cause`; `test_a_deleted_failed_file_leaves_the_outline_and_one_on_an_unplugged_source_stays`; `test_sources_say_whether_they_are_linked_or_copied`; `test_the_mcp_outline_does_not_list_failures`.
+`test_a_damaged_database_costs_only_its_own_course`, parametrized over a `subject.db` with a broken header and one with a broken body, asserting the other course is listed and the reply holds neither "SELECT" nor "sqlite"; `test_a_course_removed_during_the_list_is_left_out`; `test_an_unreadable_sources_file_costs_only_its_own_course` (make the read raise `PermissionError`, and expect exactly `UNREADABLE`); `test_a_value_error_without_a_name_keeps_its_text_out_of_the_reply`; `test_the_outline_names_failed_files_with_their_cause`; `test_a_deleted_failed_file_leaves_the_outline_and_one_on_an_unplugged_source_stays`; `test_sources_say_whether_they_are_linked_or_copied`; `test_the_mcp_outline_does_not_list_failures`.
 
 - [ ] **Step 2: Run them and watch them fail**
 
@@ -184,7 +184,7 @@ class SourceInfo(_Strict):
 **Behavior.**
 - The supervisor sets the cause and `ended` together through one helper. `asleep`: idle stop, unload, Core's own shutdown. `failed`: an exit noticed by `state`, by the next use, by the idle check or during a request, a failed spawn, and a failed start. None: never started, and once a start succeeded.
 - A start that is cancelled leaves both as they were.
-- `GetStatusHandler` carries `ended` for a stopped service. For the sandbox it sends None whenever `platform_support().cause` is set.
+- `GetStatusHandler` carries `ended` for a stopped service and None in every other state. For the sandbox it sends None whenever `platform_support().cause` is set.
 - It asks the three services with `asyncio.gather`. `Status` keeps its shape otherwise.
 - `groundly status` prints what it prints today.
 
@@ -250,12 +250,12 @@ def study_next(topics: Sequence[Topic], history: Sequence[Answer], known: Mappin
 - `draw` uses `in_turn` for its order and keeps its result for every input.
 - `study_next` is the first leaf of `in_turn` with a usable question whose state isn't `mastered`.
 - `last_practised_at` is the `submitted_at` of the last attempt, in stored order, that holds an answer with that `topic_id`. Never the maximum time, and never `reviewed_at`.
-- `GetStandingsHandler` takes no admission. For each name it reads the bank's overview and the attempts and counts leaves, mastered leaves and awaiting answers by the same functions as `GetProgress`. It uses `broken()` for a failure, with `ProgressUnreadable` keeping its text. It reads one course after another.
+- `GetStandingsHandler` takes no admission. For each name it reads the bank's overview and the attempts and counts leaves, mastered leaves and awaiting answers by the same functions as `GetProgress`. It uses `broken()` for a failure, except that `ProgressUnreadable` keeps its text. It reads one course after another. A removed course's reads return empty and raise nothing, so the handler asks `names()` again at the end and leaves out every course that is gone.
 - The tool's description gains one sentence: the reply names the topic to study next.
 
 - [ ] **Step 1: Write the failing tests**
 
-In `test_practice_rules.py`: `test_study_next_is_the_topic_a_whole_test_starts_with` (over several histories without a mastered topic); `test_study_next_skips_mastered_topics_and_topics_without_a_usable_question`; `test_study_next_is_none_when_nothing_is_left`. In `test_practice_results.py`: `test_last_practised_follows_attempts_not_clocks` (the later attempt has the earlier time); `test_standings_count_leaves_only`; `test_standings_need_no_admission` (hold the admission, and the read still answers). In `test_practice_http.py`: `test_a_broken_progress_file_costs_only_its_own_standing`; `test_a_damaged_subject_costs_only_its_own_standing`. In `test_practice_tools.py`: `test_the_tool_and_the_page_name_the_same_topic`.
+In `test_practice_rules.py`: `test_study_next_is_the_topic_a_whole_test_starts_with` (over several histories without a mastered topic); `test_study_next_skips_mastered_topics_and_topics_without_a_usable_question`; `test_study_next_is_none_when_nothing_is_left`. In `test_practice_results.py`: `test_last_practised_follows_attempts_not_clocks` (the later attempt has the earlier time); `test_standings_count_leaves_only`; `test_standings_need_no_admission` (hold the admission, and the read still answers). In `test_practice_http.py`: `test_a_broken_progress_file_costs_only_its_own_standing`; `test_a_damaged_subject_costs_only_its_own_standing`; `test_a_damaged_answer_keeps_its_error_text_out_of_the_reply`; `test_a_course_removed_during_the_standings_is_left_out`. In `test_practice_tools.py`: `test_the_tool_and_the_page_name_the_same_topic`.
 
 - [ ] **Step 2: Run them and watch them fail**
 
@@ -307,7 +307,7 @@ In `test_practice_rules.py`: `test_study_next_is_the_topic_a_whole_test_starts_w
 ### Task 6: What was seen, and runs that can always be found
 
 **Files:**
-- Create: `W/lib/courses/seen.svelte.ts`, `W/lib/runs/RunStrip.svelte`
+- Create: `W/lib/courses/seen.svelte.ts`, `W/lib/courses/line.ts` (its first part, `jobsOf`), `W/lib/runs/RunStrip.svelte`
 - Modify: `W/lib/runs/RunButton.svelte`, `W/lib/runs/visit.svelte.ts`, `W/routes/+layout.svelte`, `W/routes/s/[subject]/+page.svelte`, `W/lib/events/stream.ts`
 - Test: `tests/browser/test_runs.py`
 
@@ -323,19 +323,33 @@ export function markSeen(subject: string, finishedAt: string): void;
 export function openCourse(subject: string): string | null;
 ```
 
+- Produces in `line.ts`: `jobsOf(name: string, names: string[], jobs: JobInfo[]): JobInfo[]`, where `names` are all courses of the list, the broken ones too. A job belongs to the course with exactly its name, or else to the one that differs only in case.
 - Produces `RunStrip` with the props `subject: string` and `run: JobInfo`. It shows the state, the latest step, counts, summary, and Remove or Stop. `RunButton` uses it.
-- Produces in `W/lib/runs/visit.svelte.ts`: `shows(run: JobInfo): boolean`: true for a live run, and for an ended one that finished after the time `openCourse` returned, or since `enteredAt()`.
+- Produces in `W/lib/runs/visit.svelte.ts`:
+
+```ts
+/** `opened` is what `openCourse` returned; undefined away from the course page. */
+export function shows(run: JobInfo, opened: string | null | undefined): boolean;
+/** The run whose strip stands for one chore and topic, or undefined. */
+export function stripOf(runs: JobInfo[], opened: string | null | undefined): JobInfo | undefined;
+```
+
+- `RunButton` gains the prop `opened?: string | null`, which the course page passes on.
 
 **Behavior.**
 - The root layout calls `enter()` only when the path changes: `beforeNavigate(({ from, to }) => { if (from?.url.pathname !== to?.url.pathname) enter(); })`.
 - The course page calls `openCourse` when it is shown, and `markSeen` with the largest `finished_at` of the course's jobs whenever the job list changes while it is shown. The test page and the result page do neither.
+- `shows` is true for a live run and for one that finished since `enteredAt()`. It is also true for one that finished after `opened`. With `opened` null, because nothing was stored or storage is refused, it is true for a failed or interrupted run. With `opened` undefined, as on the result page, only the visit counts, as today.
+- `stripOf` takes the first that exists: the live run; the run that ended last, cancelled ones left out, if it failed or was interrupted and `shows`; the run that finished last, cancelled ones included, if it `shows`. "Last" compares `finished_at`, then id. So a stopped run never hides an earlier failure.
+- `RunButton` picks its run with `jobsOf` and `stripOf` in place of its own search in id order. `markSeen` and the strips above the topics use `jobsOf` too.
+- `RunStrip` shows no counts for a live run whose counts are all zero.
 - Times are compared as Core sent them, never with the browser's clock, except in the visit rule that exists today.
-- Above the topics the course page shows a `RunStrip` for each write run of the course that `shows()` and whose topic isn't selected.
+- Above the topics the course page shows a `RunStrip` for the `stripOf` of each topic with a write run, except the selected topic, whose strip is in the panel.
 - `stream.ts` also rereads `["jobs"]` on a `run` event, through its existing once-a-second limit.
 
 - [ ] **Step 1: Write the failing tests**
 
-`test_a_run_that_failed_during_a_test_is_found_on_the_map`; `test_a_run_for_another_topic_shows_above_the_map`; `test_an_ended_strip_goes_when_the_course_is_opened_again`; `test_a_change_of_query_string_keeps_an_ended_strip` (navigate with a link to the same path); `test_a_working_runs_counts_reach_the_list` (watch the replies of `/api/jobs` while the fake agent stores a question).
+`test_a_run_that_failed_during_a_test_is_found_on_the_map`; `test_a_run_for_another_topic_shows_above_the_map`; `test_an_ended_strip_goes_when_the_course_is_opened_again`; `test_a_change_of_query_string_keeps_an_ended_strip` (navigate with a link to the same path); `test_a_failure_shows_when_nothing_was_stored`, with refused storage too; `test_a_failed_map_run_is_found_after_a_test` and the same for grading; `test_a_removed_run_never_hides_a_failure`; `test_a_run_under_another_case_shows_and_is_seen`; `test_a_working_run_without_results_shows_no_counts`; `test_a_working_runs_counts_reach_the_list` (watch the replies of `/api/jobs` while the fake agent stores a question).
 
 - [ ] **Step 2: Run them and watch them fail**
 
@@ -352,31 +366,33 @@ export function openCourse(subject: string): string | null;
 ### Task 7: The course's tabs
 
 **Files:**
-- Create: `W/lib/course/MapTab.svelte`, `PracticeTab.svelte`, `MaterialTab.svelte`, `W/lib/courses/line.ts` (its first part, `jobWords`), `tests/browser/test_course_tabs.py`
-- Modify: `W/routes/s/[subject]/+page.svelte`, `W/lib/subjects/queries.ts` (gains `outlineQuery` and `searchQuery`), `W/lib/subjects/SourceTree.svelte`, `W/lib/subjects/SubjectList.svelte` (Re-index and Select go), `W/routes/+page.svelte` (the search form goes), `W/lib/map/TopicPanel.svelte`, `tests/browser/course.py`, `tests/browser/test_subject_page.py`, `tests/browser/test_map_practice.py`, `tests/integration/test_page.py`, `docs/v2/parity.md` where it names a changed test
+- Create: `W/lib/course/MapTab.svelte`, `PracticeTab.svelte`, `MaterialTab.svelte`, `W/lib/courses/download.svelte.ts`, `tests/browser/test_course_tabs.py`
+- Modify: `W/lib/courses/line.ts`, `W/routes/s/[subject]/+page.svelte`, `W/lib/subjects/queries.ts` (gains `outlineQuery` and `searchQuery`), `W/lib/subjects/SourceTree.svelte`, `W/lib/subjects/SubjectList.svelte` (Re-index and Select go), `W/routes/+page.svelte` (the search form goes), `W/lib/map/TopicPanel.svelte`, `tests/browser/course.py`, `tests/browser/test_subject_page.py`, `tests/browser/test_map_practice.py`, `tests/browser/test_runs.py`, `tests/integration/test_page.py`, `docs/v2/parity.md` where it names a changed test
 - Delete: `W/lib/subjects/FilesDrawer.svelte`
 
 **Interfaces:**
-- Consumes `RunStrip`, `shows()` and `openCourse` (Task 6), `SubjectOutline.failed` and `SourceInfo.mode` (Task 2).
-- Produces in `line.ts`: `jobWords(job: JobInfo): string`, the words of the spec's line table for a queued, running or cancelling job. Task 9 adds the rest to this file.
+- Consumes `RunStrip`, `stripOf`, `jobsOf` and `openCourse` (Task 6), `SubjectOutline.failed` and `SourceInfo.mode` (Task 2).
+- Produces in `line.ts`: `jobWords(job: JobInfo, download: number | null): string`, the words of the spec's line table for a queued, running or cancelling job. Task 9 adds the rest to this file.
+- Produces in `download.svelte.ts`: `modelsQuery(enabled: boolean)` with a `refetchInterval` of 3,000 ms, and `download(jobs: () => JobInfo[]): { percent(job: JobInfo): number | null }`. The query runs only while one of these index jobs is `running` with `files.read === 0`. The percentage is the sum of `downloaded` over the sum of `total`, over every model seen `downloading` since that job was first seen running. What was seen is kept in the module by job id, so Material and the sidebar show the same number.
 - Produces in `tests/browser/course.py`: `open_tab(page, name)`, which replaces `files_of`.
 
 **Behavior.**
 - The tabs are links: `/s/<subject>`, `?tab=practice`, `?tab=material`, in a `nav` named "Course", with `aria-current="page"` on the open one. An unknown `tab` shows Map. Only the open tab is mounted. `selectedId` stays in the page, so it survives a change of tab.
-- The page keeps the reads, the refresh on focus and the errors. Each error shows on its own tab with Try again: tree and progress on Map, attempts and progress on Practice, outline on Material.
-- **Map:** the filter, the topics, the panel, Create topic map with its sentence, and the strips. The panel stands beside the map when the content is at least 760 px wide, measured on the content's element and not on the window.
+- The page keeps the reads, the refresh on focus and the errors. Each error shows on its own tab with Try again: tree and progress on Map, attempts and progress on Practice, and on Material the outline, the job list and the job's details that the failed files need.
+- Every job of the course on this page comes from `jobsOf`, never from a comparison of names.
+- **Map:** the filter, the topics, the panel, Create topic map with its sentence, and the strips. While the course's `indexed` is false it says instead that the files must be read first, with a link to Material, and offers neither a run nor a sentence for the agent. The panel stands beside the map when the content is at least 760 px wide, measured on the content's element and not on the window.
 - **Practice:** the number of answers waiting, the tests that hold them from `score.awaiting`, a `RunButton` with `flow="grade"` and the sentence "grade my test", then `PastTests`. Before the first test: "Tests you take show up here."
-- **Material:** the cause of a reading or import that ended badly; search with the course fixed, with today's hits, links and labels; files that couldn't be read; "Read the folder again" with the course's index job beside it; the tree, under a heading with the number of materials.
+- **Material:** the cause of a reading or import that ended badly; search with the course fixed, with today's hits, links and labels; files that couldn't be read; "Read the folder again" with the course's unfinished index job beside it: its `jobWords`, the download included, and Stop or Cancel; the tree, under a heading with the number of materials.
 - "Ended badly" is the course's newest ended index or import job, by `finished_at` and then id, if it failed, or if it is an index job that was interrupted.
 - The failed files join `outline.failed` with the failed items of the newest ended index job from `GET /api/jobs/{id}`, once for each source and path. The items are left out if an import of the course succeeded after that job.
 - "Read the folder again" posts `{}` to `/api/subjects/{subject}/index`. A refusal shows Core's cause beside it.
-- The tab Practice shows the number of answers waiting, and Material the number of failed files. A tab holding a failed run or reading also shows a mark with the words "ended badly" for screen readers.
+- The tab Practice shows the number of answers waiting, and Material the number of failed files. A tab holding a run that failed or was interrupted, by `stripOf`, or a reading or import that ended badly, also shows a mark with the words "ended badly" for screen readers.
 - In the tree, an unavailable copied source reads "Files not included".
 - A course under `broken` shows its cause in place of the tabs. One in neither list shows "There is no course named <name>".
 
 - [ ] **Step 1: Write the failing tests**
 
-`test_the_open_tab_is_in_the_address` (Back and reload); `test_the_selected_topic_survives_a_change_of_tab`; `test_only_the_open_tab_asks_for_agents`; `test_search_stays_in_the_course` (hit, PDF link, no hits, refusal); `test_reading_again_shows_progress_and_cancel`, at 1280 and 375 px; `test_failed_files_are_named_with_their_cause`, with one the search service refused and one Core couldn't read; `test_a_reading_that_failed_shows_its_cause`; `test_practice_names_tests_with_answers_waiting`; `test_grade_now_starts_one_run_for_the_course`; `test_without_an_agent_map_and_practice_say_what_to_tell_it`; `test_a_broken_course_shows_its_cause`; `test_a_course_that_is_gone_says_so`; `test_the_panel_moves_below_when_the_content_is_narrow`. Rewrite the drawer tests and the past-tests tests of the two existing files for the tabs. Replace the `groundly:files:` assertion in `tests/integration/test_page.py` with `?tab=material`.
+`test_the_open_tab_is_in_the_address` (Back and reload); `test_the_selected_topic_survives_a_change_of_tab`; `test_only_the_open_tab_asks_for_agents`; `test_search_stays_in_the_course` (hit, PDF link, no hits, refusal); `test_reading_again_shows_progress_and_cancel`, at 1280 and 375 px; `test_failed_files_are_named_with_their_cause`, with one the search service refused and one Core couldn't read; `test_failed_files_say_so_when_the_job_cannot_be_read`; `test_a_reading_that_failed_shows_its_cause`; `test_a_download_shows_beside_read_again`; `test_a_course_without_files_says_what_comes_first`; `test_a_tab_marks_an_interrupted_run`; `test_practice_names_tests_with_answers_waiting`; `test_grade_now_starts_one_run_for_the_course`; `test_without_an_agent_map_and_practice_say_what_to_tell_it`; `test_a_broken_course_shows_its_cause`; `test_a_course_that_is_gone_says_so`; `test_the_panel_moves_below_when_the_content_is_narrow`. Rewrite the drawer tests and the past-tests tests of the two existing files for the tabs. `test_a_subject_with_nothing_indexed_keeps_its_no_map_box` in `test_runs.py` now expects the new words and no sentence for the agent. Replace the `groundly:files:` assertion in `tests/integration/test_page.py` with `?tab=material`.
 
 - [ ] **Step 2: Run them and watch them fail**
 
@@ -394,15 +410,17 @@ export function openCourse(subject: string): string | null;
 
 **Files:**
 - Create: `W/lib/course/StudyNext.svelte`
-- Modify: `W/lib/course/MapTab.svelte`, `W/lib/practice/session.ts`, `W/routes/s/[subject]/test/+page.svelte`
+- Rename: `W/lib/practice/session.ts` to `session.svelte.ts`, with its imports
+- Modify: `W/lib/course/MapTab.svelte`, `W/routes/s/[subject]/test/+page.svelte`
 - Test: `tests/browser/test_course_tabs.py`, `tests/browser/test_taking_a_test.py`
 
 **Interfaces:**
 - Consumes `SubjectProgress.study_next` (Task 4).
-- Produces in `session.ts`:
+- Produces in `session.svelte.ts`:
 
 ```ts
-export const answered = (test: StoredTest): number;  // open: text that isn't blank; choice: a selection
+/** Open: text that isn't blank. Choice: a selection. */
+export function isAnswered(kind: Drawn["kind"], answer: Answer | undefined): boolean;
 export interface Unfinished { topic: number | null; n: number; answered: number; asked: number }
 /** The course's test with at least one answer that was saved last. */
 export function unfinished(subject: string): Unfinished | null;
@@ -413,7 +431,8 @@ export function unfinished(subject: string): Unfinished | null;
 **Behavior.**
 - `unfinished` lists the keys `groundly:test:<subject>:*`, takes `n` from inside each value and passes it to `load`, so a damaged one counts as none. It returns null when storage is refused.
 - The card shows "Unfinished test", "3 of 10 answered. Closing this tab ends it." and Continue, a link to `/test?n=<n>` with `&topic=<id>` where there is one. Otherwise it shows "Study next", the topic, "Last practised 9 days ago" or its number of questions with "not practised yet", and Start a test, a link to `/test?topic=<id>&n=10`. With neither it isn't shown.
-- The test page uses `answered` in place of its own rule.
+- `unfinished` counts with `isAnswered`, and the test page's `answered(id, kind)` calls it in place of its own rule.
+- A write to `sessionStorage` raises no event in its own tab. So `save` and `clear` raise a counter held in `$state`, which `unfinished()` reads, and whatever shows it follows at once.
 - After a submission the test page invalidates `["subjects"]`, `["progress", subject]` and `["attempts", subject]`. The standings live under `["subjects", "standings"]`, so the first covers them.
 
 - [ ] **Step 1: Write the failing tests**
@@ -440,8 +459,8 @@ export function unfinished(subject: string): Unfinished | null;
 - Delete: `W/lib/subjects/SubjectList.svelte`
 
 **Interfaces:**
-- Consumes `jobWords` (Task 7), `seenAt`, `markSeen` (Task 6), `unfinished` (Task 8), `GET /api/progress` (Task 4).
-- Produces `standingsQuery()` with the key `["subjects", "standings"]`, and `modelsQuery(enabled: boolean)` with a `refetchInterval` of 3,000 ms.
+- Consumes `jobWords` and `download` (Task 7), `jobsOf`, `seenAt`, `markSeen` (Task 6), `unfinished` (Task 8), `GET /api/progress` (Task 4).
+- Produces `standingsQuery()` with the key `["subjects", "standings"]`.
 - Produces in `line.ts`:
 
 ```ts
@@ -464,27 +483,27 @@ export interface Line {
   job?: JobInfo;                        // the job that Stop or Cancel acts on
 }
 export function lineOf(facts: Facts): Line | null;
-export function jobsOf(name: string, names: string[], jobs: JobInfo[]): JobInfo[];
 ```
 
 **Behavior.**
-- `lineOf` returns the first match of the spec's table and reads nothing itself. While `open` is true the failure lines and "new questions" don't match. `jobsOf` gives a job to the course with exactly its name, or else to the one that differs only in case.
+- `lineOf` returns the first match of the spec's table and reads nothing itself. The failure lines are "2 files couldn't be read", "Reading stopped early" or "Import failed", and a failed run. They need a job that finished after `seen`, or any with `seen` null. While `open` is true they and "new questions" don't match.
+- An interrupted import reads "Import failed" only while `course` is undefined and `brokenCourse` is false.
 - A failed or interrupted run counts only if no later run of the same chore and topic has ended. "Later" and "newest" compare `finished_at`, then id.
 - "8 new questions" adds `gate_writes.questions` of the write runs that finished after `seen`, whatever state they ended in. With no `seen` there is no such line.
 - `Sidebar` is `<nav aria-label="Courses">` in the root layout, outside `{#key params.subject}`, so a change of course or a fold never remounts the page. A row's link is named by the title alone, and `aria-describedby` points at its line. Stop and Cancel are buttons beside the link, with the names in the spec, visible on hover, on focus within the row, and always under `@media (hover: none)`. A refusal shows under that row until the job list is read again.
+- In the strip each mark shows the course's initials, and its link is named by the title and the line together. The strip has no Stop or Cancel.
 - The open course has `aria-current="page"`, the border token as its fill and a 3 px bar in the foreground colour on its left edge.
 - Folding: from 1100 px and outside a test it follows `groundly:sidebar`, open at first. Below 1100 px and on a test page it starts folded. Opening it there lays it over the page until the student leaves the page, presses Escape or clicks beside it, and stores nothing. The strip is 72 px wide. It handles no arrow or number keys, which the test page uses.
 - Below 768 px the sidebar isn't rendered. `/` shows the same rows, the status group and Settings. A course and Settings get a "Courses" link at the top.
-- `/` from 768 px reads the course list first, then goes to `groundly:last` if it can be opened, or else to the first course that can, with `replaceState`. With only broken courses it lists them with their causes. With none it shows `AddCourse`, which gives `groundly index <name> <folder>` and `groundly skill install` to copy. The plus opens the same component in a dialog.
+- `/` from 768 px reads the course list first, then goes to `groundly:last` if it can be opened, or else to the first course that can, with `replaceState`. With only broken courses it lists them with their causes. With none it shows `AddCourse`, which gives `groundly index <name> <folder>` to copy and one line on what it does. The plus opens the same component in a dialog.
 - A course is stored as `groundly:last` when its page is shown.
-- An import whose course isn't in the list gets a row that links to `/settings`. Showing Settings calls `markSeen` for such failed imports only.
+- Once the course list has been read, an import whose course is in neither `subjects` nor `broken` gets a row that links to `/settings`, while it is queued, running or cancelling, or when it is the newest ended one, failed or was interrupted, and finished after `seenAt`. A cancelled or succeeded import never gets one. Showing Settings calls `markSeen` for such failed imports only.
 - The sidebar refetches the course list, the standings and the jobs on window focus. `stream.ts` rereads `["subjects"]` once for each unfinished index job whose course the list doesn't hold.
-- `modelsQuery` runs only while an index job is `running` with `files.read === 0`. The percentage is the sum of `downloaded` over the sum of `total`, over every model seen `downloading` since that job was first seen running.
 - Marks: a ring for mastery, moving dots for work, a clock for waiting, a disc with "!" for trouble, a dot for news. They stand still with `prefers-reduced-motion`, and on a test page, where the strip also hides news and trouble.
 
 - [ ] **Step 1: Write the failing tests**
 
-`test_each_line_shows_under_its_condition_and_beats_those_below`, parametrized over the table, with `/api/subjects`, `/api/progress`, `/api/jobs` and `/api/models` stubbed by `page.route`, one case for each line and one for each pair of neighbours that can hold together; `test_a_failure_shows_though_a_later_job_was_asked_for_first`; `test_a_stopped_job_never_hides_a_failure`; `test_a_course_with_the_same_name_in_another_case_keeps_its_own_job`; `test_a_working_runs_count_rises_without_a_reload`; `test_stop_on_a_row_stops_its_run`; `test_a_refused_stop_shows_its_cause`; `test_opening_a_course_clears_its_failure_for_good` (reload included); `test_a_failed_first_import_has_a_row_until_activity_was_opened`; `test_a_course_made_from_the_terminal_appears_while_it_is_read`; `test_submitting_a_test_updates_the_row`; `test_a_finished_download_does_not_move_the_percentage_back`; `test_the_sidebar_folds_below_1100_px_and_during_a_test`; `test_folding_during_a_check_loses_nothing`; `test_opening_it_in_a_narrow_window_is_not_kept`; `test_a_phone_gets_a_list_and_a_way_back`, at 375 px with a whole test and no sideways scrolling; `test_the_root_opens_the_last_course_or_the_first_that_opens`; `test_no_courses_shows_how_to_add_one`; `test_the_plus_gives_the_command`; `test_refused_storage_still_lists_courses`; `test_no_load_or_focus_starts_a_service` (watch requests: no `/api/runs/agents` and no `/api/models` at rest); `test_marks_stand_still_when_asked`; `test_states_differ_by_more_than_colour` (each mark has its own shape name or text, and the open course has its bar).
+`test_each_line_shows_under_its_condition_and_beats_those_below`, parametrized over the table, with `/api/subjects`, `/api/progress`, `/api/jobs` and `/api/models` stubbed by `page.route`, one case for each line and one for each pair of lines that can hold together, neighbours or not; `test_a_failure_shows_though_a_later_job_was_asked_for_first`; `test_a_stopped_job_never_hides_a_failure`; `test_a_course_with_the_same_name_in_another_case_keeps_its_own_job`; `test_a_working_runs_count_rises_without_a_reload`; `test_stop_on_a_row_stops_its_run`; `test_a_refused_stop_shows_its_cause`; `test_opening_a_course_clears_its_failure_for_good` (reload included); `test_a_failed_first_import_has_a_row_until_activity_was_opened`, for an interrupted one too; `test_an_imported_course_that_was_removed_has_no_row`; `test_a_folded_mark_has_initials_and_names_its_line`; `test_a_course_made_from_the_terminal_appears_while_it_is_read`; `test_submitting_a_test_updates_the_row`, where the standings come back unchanged too; `test_a_finished_download_does_not_move_the_percentage_back`; `test_the_sidebar_folds_below_1100_px_and_during_a_test`; `test_folding_during_a_check_loses_nothing`; `test_opening_it_in_a_narrow_window_is_not_kept`; `test_a_phone_gets_a_list_and_a_way_back`, at 375 px with a whole test and no sideways scrolling; `test_the_root_opens_the_last_course_or_the_first_that_opens`; `test_no_courses_shows_how_to_add_one`; `test_the_plus_gives_the_command`; `test_refused_storage_still_lists_courses`; `test_no_load_or_focus_starts_a_service` (watch requests: no `/api/runs/agents` and no `/api/models` at rest); `test_marks_stand_still_when_asked`; `test_states_differ_by_more_than_colour` (each mark has its own shape name or text, and the open course has its bar).
 
 - [ ] **Step 2: Run them and watch them fail**
 
@@ -505,24 +524,26 @@ Create topic map is on the Map tab only.
 ### Task 10: Groundly's status, and a Core that stops
 
 **Files:**
-- Create: `W/lib/status/queries.ts`, `StatusGroup.svelte`, `NotRunning.svelte`, `tests/browser/test_status_group.py`
-- Modify: `W/lib/courses/Sidebar.svelte`, `W/routes/+layout.svelte`, `W/routes/+page.svelte`, `W/lib/events/stream.ts`, `W/lib/api/client.ts`, `W/lib/runs/RunButton.svelte`, `W/lib/jobs/JobsPanel.svelte`, `W/routes/s/[subject]/+page.svelte`, `W/routes/s/[subject]/test/+page.svelte`, `W/routes/s/[subject]/attempts/[id]/+page.svelte`, `tests/worker.py` (`FixedWorker` and `FixedService` get a state that a test can set), `tests/browser/test_subject_page.py`
+- Create: `W/lib/status/queries.ts`, `StatusGroup.svelte`, `NotRunning.svelte`, `Problem.svelte`, `tests/browser/test_status_group.py`
+- Modify: `W/lib/courses/Sidebar.svelte`, `W/routes/+layout.svelte`, `W/routes/+page.svelte`, `W/lib/events/stream.ts`, every component with `role="alert"` or that shows an error's text (`git grep -nE 'role="alert"|text-destructive' apps/web/src`), among them `CourseRow`, `RunButton`, `RunStrip`, `JobsPanel`, `Question`, the three tabs, the test page and the result page, `tests/worker.py` (`FixedWorker` and `FixedService` get a state that a test can set), `tests/browser/test_subject_page.py`
 
 **Interfaces:**
 - Consumes `ended` (Task 3).
 - Produces `statusQuery(open: boolean)` with the key `["status"]` and `refetchInterval: open ? 5000 : false`.
-- Produces in `W/lib/status/queries.ts`: `down(status): boolean`, true when the last status read couldn't reach Core. It checks `isError` before `data`, because a failed refetch keeps the old data.
+- Produces in `W/lib/status/queries.ts`: `down(status): boolean`, true when the last status read couldn't reach Core: `isError` with the message `UNREACHABLE`. An answer with an error status isn't that, so this read uses its own sentence for one. It looks at `isError` before `data`, because a failed refetch keeps the old data.
+- Produces `Problem.svelte` with the props `text: string`, `alert?: boolean` (true by default) and an optional snippet for Try again. Every error on the page is shown through it.
 
 **Behavior.**
-- The rows, words and the folded problem are those of the spec's table. A row's memory is its own and its children's together. "None on this computer" is a stopped or running sandbox with a `cause` and `ended` null.
+- The rows, words and the folded problem are those of the spec's table. A row's memory is its own and its children's together. The sandbox's row reads "None on this computer", with the cause, whenever it has a `cause` and `ended` is null, in any state, and is then never a problem. While a service is asleep or never started, the group also says "Asleep parts start when needed."
 - The group is a button with `aria-expanded` and the rows under it. Folded in the strip it is an icon named "Groundly: Running", or with the problem.
 - `stream.ts` rereads `["status"]` when the stream drops, on each failed attempt to reopen it, and when it opens. The sidebar rereads it on window focus.
-- `NotRunning` stands at the top of the page, below 768 px too. It is the only `role="alert"` while `down` is true: every other message whose text is `UNREACHABLE` is hidden. When Core returns, messages left by an action are dropped, and a test that couldn't be drawn is drawn again.
+- `NotRunning` stands at the top of the page, below 768 px too. It is the only `role="alert"` while `down` is true: `Problem` then renders nothing if its text is `UNREACHABLE`, and any other text without the role.
+- When `down` ends, a `Problem` that held `UNREACHABLE` stays away until its text changes or Core goes down again. Reads that failed are asked again, a search included, and a test that couldn't be drawn is drawn again.
 - Nothing is dimmed or made inert, and a test's text field keeps its focus and its text.
 
 - [ ] **Step 1: Write the failing tests**
 
-`test_the_group_shows_each_state`, parametrized over running, starting, asleep, never started, failed, not answering and no sandbox; `test_a_folded_group_does_not_poll` (no `/api/status` in 6 s); `test_an_open_group_polls_and_starts_nothing`; `test_a_hidden_tab_does_not_poll`; `test_a_stopped_core_shows_one_alert_with_the_command`; `test_the_page_carries_on_when_core_returns`, during a test, with a typed answer still there and no reload; `test_a_failed_action_is_forgotten_when_core_returns`; `test_a_dropped_stream_alone_shows_no_alert` (use `drop_listeners`); `test_all_of_it_works_with_the_browser_offline` (`context.set_offline` would cut loopback too, so dispatch the `offline` event instead). Keep the one-alert test of `test_subject_page.py` and point it at the new words.
+`test_the_group_shows_each_state`, parametrized over running, starting, asleep (with its sentence), never started, failed, not answering, and no sandbox in each of its states; `test_a_folded_group_does_not_poll` (no `/api/status` in 6 s); `test_an_open_group_polls_and_starts_nothing`; `test_a_hidden_tab_does_not_poll`; `test_a_stopped_core_shows_one_alert_with_the_command`; `test_the_page_carries_on_when_core_returns`, during a test, with a typed answer still there and no reload; `test_a_failed_action_is_forgotten_when_core_returns`, for a Stop on a row, reading the folder again and a search; `test_a_status_error_is_not_a_stopped_core`; `test_a_test_that_is_over_adds_no_second_alert`; `test_a_dropped_stream_alone_shows_no_alert` (use `drop_listeners`); `test_all_of_it_works_with_the_browser_offline` (`context.set_offline` would cut loopback too, so dispatch the `offline` event instead). Keep the one-alert test of `test_subject_page.py` and point it at the new words.
 
 - [ ] **Step 2: Run them and watch them fail**
 

@@ -111,7 +111,7 @@ It is a `<nav>` named "Courses". From top to bottom: Groundly's mark and name wi
 - **The mark** is a ring that fills with mastery. Working, waiting and trouble each have their own shape.
 - **The open course** has `aria-current="page"`, a fill and a bar on its left edge.
 - **Stop or Cancel** for the job the line names appears when the row is pointed at or holds keyboard focus, and always on a touch screen. The names say what stops: "Stop reading files in Databases", "Stop your agent in Databases", "Cancel reading files in Databases".
-- **Folded**, it is a 72 px strip of marks with initials. Each mark's name is the title and the line. Below 1100 px and during a test it always starts folded. The student can open it there for the moment, over the page, and that isn't kept. From 1100 px and outside a test it follows the student's last choice, open at first. Folding never remounts the page, because a test keeps a check in progress in memory.
+- **Folded**, it is a 72 px strip of marks with initials. Each mark's name is the title and the line. It has no room for Stop or Cancel, so those need the open sidebar. Below 1100 px and during a test it always starts folded. The student can open it there for the moment, over the page, and that isn't kept. From 1100 px and outside a test it follows the student's last choice, open at first. Folding never remounts the page, because a test keeps a check in progress in memory.
 - **During a test** the marks don't move and carry no badge.
 - **Below 768 px** there is no strip. `/` lists the courses with the Groundly group and Settings under them, and a course and Settings have a Courses link at the top. A test and a result keep their link back to the course.
 - **The plus** opens "Add a course": the command `groundly index <name> <folder>` to copy, and one line on what it does.
@@ -132,7 +132,7 @@ The first match wins. A job belongs to the course with exactly its name, or else
 | Stopping | Its job is cancelling. |
 | Waiting to read files / to make the map / to write questions / to grade answers / to import | Its jobs are queued and none is working. With several, the one that starts first: the reading or import, or else the oldest run. |
 | 2 files couldn't be read | Its newest ended index or import job is an index job that succeeded, with failed files. |
-| Reading stopped early / Import failed | Its newest ended index or import job is that one, and it failed or, for a reading, was interrupted. |
+| Reading stopped early / Import failed | Its newest ended index or import job is that one, and it failed or was interrupted. An interrupted import counts only while its course doesn't exist. |
 | Making the map failed / Writing questions failed / Grading answers failed | A run failed or was interrupted, and no later run of the same chore and topic has ended. |
 | Unfinished test, 3 of 10 | This browser tab holds a test of the course with at least one answer: answered of asked. With several, the one saved last, which is also the one on Map. |
 | 3 answers not graded yet | `awaiting_review` in its standing. |
@@ -142,10 +142,10 @@ The first match wins. A job belongs to the course with exactly its name, or else
 | Progress can't be read | The course is under `broken` in the standings only. |
 | 7 of 16 mastered | None of the above, and the standings hold topics for it. |
 
-- **Since last opened.** The browser keeps, for each course, the largest `finished_at` Core has reported for it while `/s/<subject>` was on screen, on any tab. Its test and result pages don't count, so a run that fails during a test still shows its line afterwards. The failure lines and "new questions" need a job that finished after that. Without a stored value the failure lines show and "new questions" doesn't. Core's times are compared only with each other.
+- **Since last opened.** The browser keeps, for each course, the largest `finished_at` Core has reported for it while `/s/<subject>` was on screen, on any tab. Its test and result pages don't count, so a run that fails during a test still shows its line afterwards. The failure lines (files that couldn't be read, a reading or import that ended badly, and a failed run) and "new questions" need a job that finished after that. Without a stored value the failure lines show and "new questions" doesn't. Core's times are compared only with each other.
 - **Nothing read yet.** Until the job list and the standings have each been read once, a row without a match shows no line. After a failed read the last values stay.
 - **A model download** is read every three seconds, and only under the condition in the table. The percentage covers every model seen downloading during that job, so a model that finishes first doesn't move it back.
-- **An import into a course that doesn't exist yet** gets a row of its own from the job list, while it waits or works, and after it failed. The row opens Activity, which keeps that job's finish time as if the course had been open and so clears a failure. Opening Activity changes nothing for a course that exists. An interrupted import whose course exists shows no failure, because 9a finishes placing it.
+- **An import into a course that doesn't exist yet** gets a row of its own from the job list, while it waits or works, and after it failed. The row opens Activity, which keeps that job's finish time as if the course had been open and so clears a failure. Opening Activity changes nothing for a course that exists. An interrupted import whose course exists shows no failure, because 9a finishes placing it. One whose course doesn't exist reads "Import failed".
 - **"New questions" is a hint.** Questions removed since aren't subtracted, and a run left by a crashed Core counts as nothing.
 
 ### When the sidebar reads again
@@ -316,6 +316,7 @@ The page works without any of them when the browser refuses storage.
 - **A course replaced during a read** can show mixed counts until the next one.
 - **An unplugged network drive can hang a folder check.** The course list already has this, and focus asks for it more often. The standings touch no folder, so mastery still arrives.
 - **A crash while the group is folded** shows only at the next read.
+- **A failed Write questions run can leave the job list** before the student opens the course, if a run for another topic ended after it and 50 newer jobs followed.
 - **Six visible windows still stall the page**, as in 8a.
 - **The page's look changes at once.** There is no switch back to the old one.
 
@@ -332,6 +333,7 @@ The draft left these open. Each can be changed before the build starts.
 | The job list | Also every unfinished job, and each course's newest ended job of each kind | With 50 newer jobs, a course's failure or live run would vanish from its row. Activity gets a few more rows. |
 | Asking the three services for their state | At the same time | Three silent ones could make the terminal say Groundly isn't running. |
 | An import into a new course | A temporary row. Opening Activity clears its failure | The course list doesn't hold the course yet. |
+| An interrupted import whose course was never placed | Reads "Import failed" until Activity is opened | Otherwise the import would vanish from the sidebar without a word. |
 | Retry for a failed import | In Activity already, before 9b's other import controls | 9a's jobs panel has it. |
 | Lines for the map, grading and waiting imports | Worded like the approved ones | The draft named only reading and writing. |
 | v1's filter for the course list | Left for later | The sketches have none. |
