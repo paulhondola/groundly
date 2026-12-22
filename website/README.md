@@ -1,12 +1,30 @@
 # Groundly website
 
-Plain HTML, CSS and JavaScript, with no build step. Any static host can serve this folder.
+A standalone, pre-rendered SvelteKit project that builds to static files any static host can serve. It needs Node and pnpm; the tests also need uv.
+
+In `website/`:
 
 ```bash
-python3 -m http.server 8000 -d website
+pnpm install
+pnpm run dev          # then open http://localhost:5173/index.html
+pnpm run build        # static files in build/; BASE_PATH=/name for a sub-folder
+pnpm run lint && pnpm exec vp fmt --check && pnpm run check
+pnpm run build:test   # build/ for the root and build-sub/ for /groundly/
 ```
 
-Then open <http://localhost:8000>.
+The behavior tests use those two builds. From the repository root:
+
+```bash
+uv run --locked playwright install --only-shell chromium
+uv run --locked pytest tests/website -q
+```
+
+| Folder    | What it holds                                                                                                |
+| --------- | ------------------------------------------------------------------------------------------------------------ |
+| `src/`    | The SvelteKit project: the theme in `app.css`, the routes                                                    |
+| `static/` | Copied into the build as it is: fonts and their licences, `grain.png`, `mark.svg` and the hand-written pages |
+
+The files of the hand-written pages, all in `static/`:
 
 | File                                                    | What it holds                                                                                                                                                 |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |

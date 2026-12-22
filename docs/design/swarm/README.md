@@ -1,6 +1,6 @@
 # Swarm objects
 
-Every object the silver dots become on the website. Open [index.html](index.html) to see them all. The shapes and the renderer are in [website/swarm.js](../../../website/swarm.js).
+Every object the silver dots become on the website. Open [index.html](index.html) to see them all. The shapes and the renderer are in [website/static/swarm.js](../../../website/static/swarm.js).
 
 | Object | Id | Action | Status |
 | --- | --- | --- | --- |
@@ -33,4 +33,4 @@ swarm.show('connect-plug', 'terminal')
 swarm.scrub('book', 'connect-plug', .4, 'terminal') // hold a morph 40% of the way, for scrolling
 ```
 
-To add an object, add an entry to `OBJECTS` in `website/swarm.js` whose `build` returns the points, then a row here.
+To add an object, add an entry to `OBJECTS` in `website/static/swarm.js` whose `build` returns the points, then a row here.

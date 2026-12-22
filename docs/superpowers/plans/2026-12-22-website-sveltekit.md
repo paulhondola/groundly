@@ -75,7 +75,7 @@ One file per object, so that a page loads only the objects it shows: the bundler
 - Produces `serve(folder: Path, prefix: str = "") -> Iterator[str]`, a context manager: a static host on 127.0.0.1 and a free port that yields the folder's address, ending in `/`. It serves files by their exact name only, and `index.html` at the folder's own address, and answers anything else with `404.html` and status 404, as the simplest hosts do.
 - Produces fixtures `site` and `subsite` (addresses of `build/`, and of `build-sub/` under `/groundly/`), `open_page(**context_options) -> Page` (1440×900 unless told otherwise) and `page` (`await open_page()`), in Playwright's async API as in `tests/browser/conftest.py`. Fixture `problems` is the list those pages fill with console errors, thrown errors, requests that fail and answers of 400 or more. A test fails afterwards if the list isn't empty; one that expects a problem clears it. A request that fails with `net::ERR_ABORTED` doesn't count: the browser drops those when a page changes. Nor does one that fails with `csp`: with JavaScript off, Chromium refuses the pages' `modulepreload` links.
 
-- [ ] **Step 1: Write the failing link tests** in `test_links.py`, with `serve.py` and `conftest.py`. Without a build, tests skip with `no website build — run: pnpm run build:test in website/`; when `CI` is set they fail with it. A missing browser is handled as in `tests/browser/conftest.py`.
+- [x] **Step 1: Write the failing link tests** in `test_links.py`, with `serve.py` and `conftest.py`. Without a build, tests skip with `no website build — run: pnpm run build:test in website/`; when `CI` is set they fail with it. A missing browser is handled as in `tests/browser/conftest.py`.
 
 ```python
 PAGES = {"index.html": "Pick up where", "research.html": "Swap a stage", "engineering.html": "Every request"}
@@ -106,9 +106,9 @@ async def test_the_top_bar_and_the_footer_change_pages(page, site, bar):
         await expect(page.locator("h1")).to_contain_text(PAGES[name])
 ```
 
-- [ ] **Step 2: Run** `uv run --locked pytest tests/website -q`. Expected: all skipped with that message. With `CI=1` in front: all fail with it.
-- [ ] **Step 3: Move the old site:** `mkdir website/static && git mv website/*.html website/*.css website/*.js website/fonts website/grain.png website/mark.svg website/static/`. In `docs/design/swarm/index.html` and `README.md`, `website/swarm.js` becomes `website/static/swarm.js`.
-- [ ] **Step 4: Create the project.**
+- [x] **Step 2: Run** `uv run --locked pytest tests/website -q`. Expected: all skipped with that message. With `CI=1` in front: all fail with it.
+- [x] **Step 3: Move the old site:** `mkdir website/static && git mv website/*.html website/*.css website/*.js website/fonts website/grain.png website/mark.svg website/static/`. In `docs/design/swarm/index.html` and `README.md`, `website/swarm.js` becomes `website/static/swarm.js`.
+- [x] **Step 4: Create the project.**
   - `package.json`: name `groundly-website`, private, `type: module`, the same `imports` and `packageManager` as `apps/web`. `tsconfig.json` and `pnpm-workspace.yaml`: copies of `apps/web`'s. `.gitignore`: `node_modules/`, `/build/`, `/build-sub/`, `/looks/`.
   - `src/routes/+layout.ts`: `export const prerender = true;`. `+layout.svelte` imports `app.css` and renders its children. There are no pages yet; the build passes without any.
   - `src/app.html`: `apps/web`'s, with `viewport-fit=cover` added to the viewport, `color-scheme` `dark`, `theme-color` `#0b0d10`, the icon `%sveltekit.assets%/mark.svg` and a preload of `%sveltekit.assets%/fonts/geist-latin.woff2` (`as="font"`, `crossorigin`). No `<title>`, because each page sets its own. No `data-sveltekit-preload-data`.
@@ -163,13 +163,13 @@ export default defineConfig(({ mode }) => ({
 ```
 
   - Then the four `@font-face` rules of the old `site.css` with `url(/fonts/…)`, and the `html` and `body` rules in `@layer base`. The build turns `url(/…)` into relative addresses, so they also work under a sub-folder.
-- [ ] **Step 5: Build and test.** `cd website && pnpm install && pnpm run build:test`, then `cmp website/build/index.html website/static/index.html` and `ls website/build/404.html`. Expected: `cmp` prints nothing, the file exists, and `uv run --locked pytest tests/website -q` passes.
-- [ ] **Step 6: Add the CI job `website`.** As `web`, with `working-directory: website` and its own lockfile: install, `vp lint`, `vp fmt --check`, `check`, `build:test`. Then, from the repository root as in `browser`: setup-uv, `uv sync --locked`, install Chromium, `uv run --locked pytest tests/website -q`. The text `tests/website` may appear only once in the file; `tests/architecture/test_ci_matrix.py` counts it.
-- [ ] **Step 7: Update the documents.** `website/README.md`: how to install, run, build and test, what each folder holds, and its last sentence about invented data. The other three get exactly this:
+- [x] **Step 5: Build and test.** `cd website && pnpm install && pnpm run build:test`, then `cmp website/build/index.html website/static/index.html` and `ls website/build/404.html`. Expected: `cmp` prints nothing, the file exists, and `uv run --locked pytest tests/website -q` passes.
+- [x] **Step 6: Add the CI job `website`.** As `web`, with `working-directory: website` and its own lockfile: install, `vp lint`, `vp fmt --check`, `check`, `build:test`. Then, from the repository root as in `browser`: setup-uv, `uv sync --locked`, install Chromium, `uv run --locked pytest tests/website -q`. The text `tests/website` may appear only once in the file; `tests/architecture/test_ci_matrix.py` counts it.
+- [x] **Step 7: Update the documents.** `website/README.md`: how to install, run, build and test, what each folder holds, and its last sentence about invented data. The other three get exactly this:
   - `AGENTS.md`, after the `apps/web` row: ``| `website` | Public website: a standalone, pre-rendered SvelteKit project, never part of the install |``
   - `conventions.md`, a third bullet under Frontend: ``- `website/` is the public website: a standalone, pre-rendered SvelteKit project on the same toolchain, with its own theme and lockfile. It shares no code with `apps/web`, its build is not committed, and nothing from it ships in a Python package.``
   - Architecture spec, at the end of Group 7's **Frontend** entry: ``The public website (`website/`) is a standalone, pre-rendered SvelteKit project on the same toolchain. It shares no code with the page, and nothing from it reaches the student install.``
-- [ ] **Step 8: Run the checks and commit** `feat(website): put the site inside a SvelteKit project`.
+- [x] **Step 8: Run the checks and commit** `feat(website): put the site inside a SvelteKit project`.
 
 ### Task 2: Record the old site
 
