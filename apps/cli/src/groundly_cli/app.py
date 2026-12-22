@@ -161,8 +161,8 @@ def _cause(job: JobInfo) -> list[str]:
 
 
 _LEFT_RULES = {
-    "foreign_tool": "it used a tool outside the run's list",
-    "outside_scope": "it reached outside the run's subject or tools",
+    "foreign_tool": "the agent used a tool outside the run's list",
+    "outside_scope": "the agent reached outside the run's subject or tools",
 }
 
 
@@ -183,9 +183,10 @@ def _run_line(job: JobInfo, run: RunInfo) -> list[str]:
             parts.append(f"{_count(writes.questions, 'question')}, {writes.rejected} rejected")
         else:
             parts.append(_count(writes.reviews, "review"))
+    # A violation stands beside the cause, which may be another: a stop, or the time limit.
     cause = _cause(job)
     if cause and (broke := _LEFT_RULES.get(run.isolation or "")):
-        cause = [f"{cause[0]}: {broke}"]
+        cause = [f"{cause[0]}; {broke}"]
     return [*parts, *cause]
 
 

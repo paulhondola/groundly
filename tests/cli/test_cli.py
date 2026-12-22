@@ -1193,6 +1193,9 @@ def test_jobs_lists_a_run_with_its_flow_and_counts(fake, monkeypatch):
             2, "failed", "map", _writes(), "foreign_tool", error="the agent left its sandbox rules"
         ),
         _run(1, "interrupted", "map", reason="Core exited unexpectedly"),
+        # Core keeps the violation beside a cause of its own.
+        _run(11, "interrupted", "map", _writes(), "foreign_tool", reason="server stopped"),
+        _run(10, "failed", "map", _writes(), "outside_scope", error="stopped after 20 minutes"),
     ]
     monkeypatch.setattr(fake, "jobs", lambda self: JobList(jobs=listed))
     r = CliRunner().invoke(app, ["jobs"])
@@ -1206,13 +1209,21 @@ def test_jobs_lists_a_run_with_its_flow_and_counts(fake, monkeypatch):
         "4  os  cancelled  grade run  1 review",
         (
             "3  os  failed  write run  topic 3  1 question, 0 rejected  — the agent left its sandbox"
-            " rules: it reached outside the run's subject or tools"
+            " rules; the agent reached outside the run's subject or tools"
         ),
         (
-            "2  os  failed  map run  0 maps  — the agent left its sandbox rules: it used a tool"
-            " outside the run's list"
+            "2  os  failed  map run  0 maps  — the agent left its sandbox rules; the agent used a"
+            " tool outside the run's list"
         ),
         "1  os  interrupted  map run  — Core exited unexpectedly",
+        (
+            "11  os  interrupted  map run  0 maps  — server stopped; the agent used a tool outside the"
+            " run's list"
+        ),
+        (
+            "10  os  failed  map run  0 maps  — stopped after 20 minutes; the agent reached outside the"
+            " run's subject or tools"
+        ),
     ]
     assert fake.calls == [], "a run needs no request of its own"
 
@@ -1300,6 +1311,9 @@ async def test_a_real_core_names_how_each_run_ended(tmp_path, monkeypatch, cache
         foreign = await ended({"tool_update": "Bash"}, {"sleep": 60})
         outside = await ended({"call": "search", "arguments": {"subject": "x", "query": "q"}})
         crashed = await ended({"exit": 3})
+        rc.script(stop_reason="refusal")
+        refused = await rc.start("map")
+        await rc.finished(refused)
         rc.script({"sleep": 60})
         (rc.agent / "seen.json").unlink()  # an earlier run's
         working = await rc.start("map")
@@ -1321,9 +1335,11 @@ async def test_a_real_core_names_how_each_run_ended(tmp_path, monkeypatch, cache
 
         r = await run("jobs")
         lines = {int(line.split()[0]): line for line in r.output.splitlines()}
-        left = "demo  failed  map run  0 maps  — the agent left its sandbox rules: "
-        assert lines[foreign] == f"{foreign}  {left}it used a tool outside the run's list"
-        assert lines[outside] == f"{outside}  {left}it reached outside the run's subject or tools"
-        assert lines[crashed].startswith(f"{crashed}  demo  failed  map run  0 maps  — the agent")
+        left = "demo  failed  map run  0 maps  — the agent left its sandbox rules; the agent "
+        assert lines[foreign] == f"{foreign}  {left}used a tool outside the run's list"
+        assert lines[outside] == f"{outside}  {left}reached outside the run's subject or tools"
+        failed = "demo  failed  map run  0 maps  — "
+        assert lines[crashed] == f"{crashed}  {failed}the agent stopped unexpectedly"
+        assert lines[refused] == f"{refused}  {failed}refusal"
         assert lines[working] == f"{working}  demo  cancelled  map run  0 maps"
         assert lines[done] == f"{done}  demo  succeeded  map run  0 maps"
