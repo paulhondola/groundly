@@ -25,6 +25,8 @@ export function startRun(
   body: Schemas["RunRequest"],
 ): MutationOptions<JobInfo, Error, void> {
   return {
+    // Offline, a click has to say so now, not start a run when the network returns.
+    networkMode: "always",
     mutationFn: async () => {
       const { data, error } = await api.POST("/api/subjects/{subject}/runs", {
         params: { path: { subject } },

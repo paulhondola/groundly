@@ -103,9 +103,9 @@
     tabindex="-1"
     class="flex flex-col items-start rounded-md text-sm [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground"
   >
-    <div class="self-stretch" role="status" aria-live="polite" aria-label={`${NAMES[flow]} run for ${subject}`}>
+    <div class="self-stretch has-[*]:mb-2" role="status" aria-live="polite" aria-label={`${NAMES[flow]} run for ${subject}`}>
       {#if run}
-        <div class="mt-2 flex flex-col gap-1 rounded-md bg-muted px-3 py-2">
+        <div class="flex flex-col gap-1 rounded-md bg-muted px-3 py-2">
           {#if live}
             <p class="font-medium">
               {run.state === "queued" ? "Waiting" : run.state === "running" ? "Working" : "Stopping"}
@@ -130,7 +130,7 @@
         </div>
       {/if}
     </div>
-    <div class="mt-2 flex flex-col items-start gap-2 empty:hidden">
+    <div class="flex flex-col items-start gap-2">
       {#if run && (run.state === "queued" || run.state === "running")}
         {@const word = run.state === "queued" ? "Remove" : "Stop"}
         <Button variant="outline" size="sm" aria-label={`${word} run for ${subject}`} onclick={() => stop(run.id)}>

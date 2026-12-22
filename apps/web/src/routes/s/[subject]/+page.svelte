@@ -32,7 +32,8 @@
   const subjects = createQuery(() => subjectsQuery());
   // Core's word that there is indexed material; false while that is unknown.
   const indexed = $derived(
-    subjects.data?.subjects.find((s) => s.name === params.subject)?.indexed === true,
+    !subjects.isError &&
+      subjects.data?.subjects.find((s) => s.name === params.subject)?.indexed === true,
   );
 
   // The drawer sits beside the map from 768px. The panel needs room of its own beside the map,

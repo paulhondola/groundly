@@ -4,6 +4,7 @@ that run: in Chromium on the committed build, with every part real but the agent
 import asyncio
 
 import pytest
+from groundly_bridge.profiles import Unavailable
 from groundly_contracts.api import RunEvent
 from groundly_server.infra.workers import BridgeUnavailable
 from groundly_server.modules.jobs import application as jobs_application
@@ -29,6 +30,7 @@ from tests.integration.test_runs import (
     _tool,
     _topic,
 )
+from tests.runs import run_core
 
 __all__ = ["gate"]
 
@@ -500,6 +502,62 @@ async def test_the_cause_comes_from_the_agents_answer(site, page, answer, shown)
     for text in shown:
         await expect(page.get_by_text(text)).to_be_visible()
     await expect(create(page)).to_have_count(0)
+
+
+async def test_a_failed_subject_list_takes_the_map_button_back(run_site, page):
+    rc = run_site
+    await rc.course()
+    await page.goto(f"{rc.url}/s/demo")
+    await expect(create(page)).to_be_visible()
+    await page.route("**/api/subjects", lambda route: route.fulfill(status=500, body="boom"))
+    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+    await expect(create(page)).to_have_count(0)
+    await expect(page.get_by_text("No map yet")).to_be_visible()
+
+
+async def test_a_click_while_offline_says_so_and_queues_nothing_later(run_site, page):
+    rc = run_site
+    await rc.course()
+    await page.goto(f"{rc.url}/s/demo")
+    await expect(create(page)).to_be_visible()
+    await page.context.set_offline(True)
+    await create(page).click()
+    await expect(page.get_by_text(UNREACHABLE).first).to_be_visible()
+    await page.context.set_offline(False)
+    await page.wait_for_timeout(1500)
+    assert [j["kind"] for j in (await rc.client.get("/api/jobs")).json()["jobs"]] == ["index"]
+
+
+async def test_a_missing_adapter_is_named_with_its_install_command(tmp_path, cached_models, page):
+    cause, command = "Claude Code needs its adapter", "npm install -g the-adapter"
+    missing = Unavailable(cause, command)
+    async with run_core(tmp_path, cached_models, missing=missing) as rc:
+        await rc.course()
+        await page.goto(f"{rc.url}/s/demo")
+        await expect(page.get_by_text(cause)).to_be_visible(timeout=RAN)
+        await expect(page.get_by_text(command)).to_be_visible()
+        await expect(create(page)).to_have_count(0)
+
+
+async def test_a_run_groundly_left_behind_shows_no_counts(run_site, page):
+    """What a crashed Core leaves: interrupted, and nothing counted."""
+    rc = run_site
+    await rc.course()
+    rc.script()
+
+    async def crashed(route):
+        answer = await route.fetch()
+        listed = await answer.json()
+        for job in listed["jobs"]:
+            if job["run"] and job["state"] == "succeeded":
+                job["state"], job["run"]["gate_writes"] = "interrupted", None
+        await route.fulfill(response=answer, json=listed)
+
+    await page.route("**/api/jobs", crashed)
+    await page.goto(f"{rc.url}/s/demo")
+    await create(page).click()
+    await expect(strip(page)).to_contain_text("Groundly stopped before this finished.", timeout=RAN)
+    await expect(strip(page)).not_to_contain_text("Stored")
 
 
 @pytest.mark.parametrize("run_site", [{"summary": MARKUP}], indirect=True)

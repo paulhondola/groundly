@@ -46,7 +46,9 @@
           {#each s.sources.filter((x) => !x.available) as src (src.name)}
             <span class="block text-xs text-destructive">source unavailable: {src.name}</span>
           {/each}
-          <RunButton subject={s.name} flow="map" offer={s.indexed && !s.mapped} label="Create topic map" />
+          <div class="has-[button,p]:mt-2">
+            <RunButton subject={s.name} flow="map" offer={s.indexed && !s.mapped} label="Create topic map" />
+          </div>
         </div>
         <Button variant="outline" onclick={() => onpick(s.name)} aria-label={`Select ${s.name}`}>
           Select
