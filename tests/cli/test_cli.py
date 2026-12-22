@@ -1275,7 +1275,10 @@ def test_a_materials_only_import_ends_by_naming_the_index_command(importer):
 
 def test_replace_asks_first_and_minus_y_does_not(importer):
     importer.found = {"exists": True, "existing_questions": 42}
-    question = "replace apd? Its 42 questions and its test history on this computer are deleted"
+    question = (
+        "replace apd? Its 42 questions, its test history and any copied files on this computer "
+        "are deleted"
+    )
     r = CliRunner().invoke(app, ["import", "apd.groundly", "--replace"], input="n\n")
     assert r.exit_code == 1 and question in r.output
     assert [c[0] for c in importer.calls] == ["info"]

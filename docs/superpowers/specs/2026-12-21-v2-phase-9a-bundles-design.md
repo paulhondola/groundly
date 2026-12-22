@@ -155,7 +155,7 @@ Unknown subject: `404`. Busy, stale, or no usable index for a chosen `index` par
 - A bundle without `index` places no material rows. Import ends: "run `groundly index apd` to index its 12 files".
 - A bundle without `materials` creates no `materials/` folder. Its sources read as unavailable, exactly like an unplugged folder: search, the map and tests work, a citation has no link, and both gates accept its passages.
 
-`groundly import <file> [--as NAME] [--replace] [-y]` sends the request and follows the job like `groundly index`. `--replace` asks first, naming what is deleted: "replace apd? Its 42 questions and its test history on this computer are deleted". `-y` skips the question.
+`groundly import <file> [--as NAME] [--replace] [-y]` sends the request and follows the job like `groundly index`. `--replace` asks first, naming what is deleted: "replace apd? Its 42 questions, its test history and any copied files on this computer are deleted". `-y` skips the question.
 
 ### The checks
 

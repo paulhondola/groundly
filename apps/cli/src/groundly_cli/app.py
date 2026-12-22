@@ -429,8 +429,8 @@ def import_bundle(
         )
         if replace and info.exists and not yes:
             question = (
-                f"replace {info.target}? Its {info.existing_questions} questions and its test "
-                "history on this computer are deleted"
+                f"replace {info.target}? Its {info.existing_questions} questions, its test "
+                "history and any copied files on this computer are deleted"
             )
             typer.confirm(_inert(question), abort=True)
         job = client.import_bundle(path, name, replace)
