@@ -84,7 +84,7 @@ One page at a time: Study first, because it sets up everything shared, then Rese
 - **Markup and copy** move over word for word from the branch as it stands when the work starts.
 - **Styling.** Tailwind holds the colours, fonts, spacing and layout. The stage glow and masks, the grain, the icon dot animation and the Dune Rise titles stay as CSS, scoped to their component where they belong to one.
 - **Command block.** The commands are in the built HTML. Copy keeps its fallback, which selects the text when the clipboard is refused.
-- **Scrolling.** Links inside a page still glide, and a reload, or Back from another page, still returns to the same place at once. One thing changes: opening an address that names a section, such as `research.html#results`, lands there at once instead of gliding down the whole page.
+- **Scrolling.** Links inside a page still glide, and a reload, or Back from another page, still returns to the same place at once. Safari is the exception: on a reload it waits for the scripts, as today, and at an address that names a section it can show that section for a moment first. One more thing changes: opening an address that names a section, such as `research.html#results`, lands there at once instead of gliding down the whole page.
 - **Navigation.** The top bar and footer keep all their links and page icons. The current page is marked, as it is today.
 - **Fonts.** Geist, Geist Mono and Dune Rise are served from the site, with their licences published beside them.
 

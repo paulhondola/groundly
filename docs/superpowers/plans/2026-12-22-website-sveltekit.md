@@ -37,7 +37,7 @@ Run with `/deliver`.
 ## Review Focus
 
 1. **A slow phone: someone picks an answer before the script has loaded.** The answer stays, and "Check answer" works as soon as the page is ready (Task 5).
-2. **Someone reloads, or comes back with the Back button, part-way down a page.** They are back in place at once, even before the scripts have loaded, and the page doesn't start at the top or glide down. Whoever scrolls on meanwhile, also up to the top, is left alone. Only a reload in Safari waits for the scripts, as it does today, and at an address with a `#` it shows the section for a moment first (Tasks 4 and 5).
+2. **Someone reloads, or comes back with the Back button, part-way down a page.** They are back in place at once, even before the scripts have loaded, and the page doesn't start at the top or glide down. Whoever scrolls on meanwhile, also up to the top, is left alone. Safari is the exception. A reload waits for the scripts there, as it does today. At an address with a `#`, a reload, or a Back that loads the page again, can show the section for a moment and then returns to the saved place, also when the visitor has scrolled on (Tasks 4 and 5).
 3. **The browser refuses the clipboard, or has none, as on a plain HTTP address.** Copy selects the command and says "Selected" (Task 5).
 4. **A tablet is turned, or a window crosses 900 px, in the middle of a page.** The dots move to the other layout and charts redraw at the new width (Tasks 5 and 7).
 5. **Someone opens a link straight to a section, such as `research.html#results`.** The section is at the top of the window once the charts have drawn (Task 7).
