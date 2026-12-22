@@ -1,0 +1,125 @@
+import type { QueryClient, QueryFilters } from "@tanstack/svelte-query";
+import type { components } from "#lib/api/schema.js";
+import { FINISHED } from "#lib/jobs/queries.js";
+
+type Schemas = components["schemas"];
+
+/** A job's list and detail are each read at most this often on the word of events. */
+const READ_EVERY_MS = 1000;
+const REOPEN_MS = 3000;
+/** Steps Core keeps per run. */
+const STEPS = 50;
+
+const STEP_WORDS = new Map([
+  ["outline", "Reading the course outline"],
+  ["search", "Searching the course"],
+  ["get_page", "Reading a page"],
+  ["submit_tree", "Saving the topic map"],
+  ["topic", "Reading the topic"],
+  ["progress", "Checking your progress"],
+  ["submit_questions", "Saving questions"],
+  ["answers_to_review", "Reading your answers"],
+  ["review_answers", "Saving the reviews"],
+]);
+
+/** The page's sentence for a step. A tool's name comes from the agent and is never shown. */
+export function runWords(tool: string, state: string): string {
+  const words = STEP_WORDS.get(tool) ?? "Using a tool";
+  return state === "failed" ? `${words} did not work` : words;
+}
+
+/**
+ * Keeps the queries true to Core over one `/api/events` stream. Events only say what changed, so
+ * the state is read again, and all of it each time the stream opens: nothing is replayed.
+ * A hidden tab holds no stream, because a browser opens only six connections to one host.
+ */
+export function followEvents(client: QueryClient): () => void {
+  let source: EventSource | null = null;
+  let reopen: ReturnType<typeof setTimeout> | undefined;
+  const readAt = new Map<string, number>();
+  const waiting = new Map<string, ReturnType<typeof setTimeout>>();
+
+  // A first read still in flight would be reused, though it may predate the change.
+  async function reread(filters: QueryFilters) {
+    await client.cancelQueries(filters);
+    await client.invalidateQueries(filters);
+  }
+
+  // The first event reads at once; those within the next second share one read at its end.
+  function read(queryKey: (string | number)[]) {
+    const name = queryKey.join("/");
+    if (waiting.has(name)) return;
+    const now = () => {
+      waiting.delete(name);
+      readAt.set(name, Date.now());
+      void reread({ queryKey, exact: true });
+    };
+    const wait = (readAt.get(name) ?? 0) + READ_EVERY_MS - Date.now();
+    if (wait <= 0) now();
+    else waiting.set(name, setTimeout(now, wait));
+  }
+
+  function onJob(event: MessageEvent<string>) {
+    const job: Schemas["JobEvent"] = JSON.parse(event.data);
+    read(["jobs"]);
+    read(["jobs", job.id]);
+    // A finished job changed its subject's files, map, questions or reviews.
+    if (FINISHED.has(job.state)) {
+      void reread({
+        predicate: ({ queryKey }) => queryKey[0] === "subjects" || queryKey[1] === job.subject,
+      });
+    }
+  }
+
+  function onRun(event: MessageEvent<string>) {
+    const { id, tool, state, summary }: Schemas["RunEvent"] = JSON.parse(event.data);
+    client.setQueryData<Schemas["JobDetail"]>(["jobs", id], (job) => {
+      if (!job?.run) return job;
+      const run =
+        tool && state
+          ? { ...job.run, steps: [...job.run.steps, { tool, state }].slice(-STEPS) }
+          : { ...job.run, summary: summary ?? job.run.summary };
+      return { ...job, run };
+    });
+    // Core's own list wins over one a read in flight may have overwritten or doubled.
+    read(["jobs", id]);
+  }
+
+  function open() {
+    let connected = false;
+    source = new EventSource("/api/events");
+    source.addEventListener("job", onJob);
+    source.addEventListener("run", onRun);
+    source.onopen = () => {
+      connected = true;
+      // A search changes only with the index, and its job's end already reads it again.
+      void reread({ predicate: ({ queryKey }) => queryKey[0] !== "search" });
+    };
+    source.onerror = () => {
+      // Once per loss: if Core is gone, the read says so in place of states that may be old.
+      if (connected) read(["jobs"]);
+      connected = false;
+      // The browser retries a dropped stream itself, but never one the server refused.
+      if (source?.readyState === EventSource.CLOSED) reopen = setTimeout(open, REOPEN_MS);
+    };
+  }
+
+  function close() {
+    clearTimeout(reopen);
+    source?.close();
+    source = null;
+  }
+
+  function watch() {
+    if (document.visibilityState === "hidden") close();
+    else if (!source) open();
+  }
+
+  document.addEventListener("visibilitychange", watch);
+  watch();
+  return () => {
+    document.removeEventListener("visibilitychange", watch);
+    waiting.forEach(clearTimeout);
+    close();
+  };
+}

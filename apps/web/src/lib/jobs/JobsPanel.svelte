@@ -1,58 +1,36 @@
 <script lang="ts">
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, UNREACHABLE } from "#lib/api/client.js";
+  import { message } from "#lib/api/errors.js";
   import { Button } from "#lib/components/ui/button/index.js";
+  import { runWords } from "#lib/events/stream.js";
+  import { countWords, FINISHED, jobQuery, jobsQuery } from "#lib/jobs/queries.js";
 
-  // Mirrors the server's finished states; anything else is still moving, so it is polled.
-  const FINISHED = new Set(["succeeded", "failed", "interrupted", "cancelled"]);
   const CANCELLABLE = new Set(["queued", "running"]);
   const RETRYABLE = new Set(["failed", "interrupted", "cancelled"]);
+  const FLOWS = { map: "Topic map", write: "Writing questions", grade: "Grading answers" };
+  // The job's error says the agent left its rules; this says which one.
+  const BROKEN = {
+    held: "",
+    foreign_tool: "the agent used a tool outside the run's list",
+    outside_scope: "the agent reached outside the run's subject or tools",
+  };
 
   const client = useQueryClient();
   // ponytail: one job expanded at a time, so one detail query; per-row queries if several are wanted.
   let expanded = $state<number | null>(null);
   let actionError = $state<string | null>(null);
 
-  function detail(error: unknown, fallback: string): string {
-    return String((error as { detail?: unknown } | undefined)?.detail ?? fallback);
-  }
-
-  const jobs = createQuery(() => ({
-    queryKey: ["jobs"],
-    queryFn: async () => {
-      const before = client.getQueryData<{ jobs: { id: number; state: string }[] }>(["jobs"]);
-      const { data, error } = await api.GET("/api/jobs");
-      if (error) throw new Error(detail(error, "could not list jobs"));
-      // A job that finished since the last poll changed its subject's materials and sources.
-      const known = new Map(before?.jobs.map((j) => [j.id, j.state]));
-      if (before && data.jobs.some((j) => FINISHED.has(j.state) && known.get(j.id) !== j.state)) {
-        void client.invalidateQueries({ queryKey: ["subjects"] });
-      }
-      return data;
-    },
-    // Fast while a job moves; slow when idle, so jobs started from the CLI still appear.
-    refetchInterval: (q) => (q.state.data?.jobs.some((j) => !FINISHED.has(j.state)) ? 1000 : 5000),
-  }));
-
-  const job = createQuery(() => ({
-    queryKey: ["jobs", expanded],
-    enabled: expanded !== null,
-    queryFn: async () => {
-      const { data, error } = await api.GET("/api/jobs/{job_id}", {
-        params: { path: { job_id: expanded! } },
-      });
-      if (error) throw new Error(detail(error, "could not load the job"));
-      return data;
-    },
-    refetchInterval: (q) => (q.state.data && !FINISHED.has(q.state.data.state) ? 1000 : false),
-  }));
+  // No polling: the event stream says when to read again.
+  const jobs = createQuery(() => jobsQuery());
+  const job = createQuery(() => ({ ...jobQuery(expanded ?? 0), enabled: expanded !== null }));
 
   async function act(id: number, action: "cancel" | "retry") {
     actionError = null;
     const path = action === "cancel" ? "/api/jobs/{job_id}/cancel" : "/api/jobs/{job_id}/retry";
     try {
       const { error } = await api.POST(path, { params: { path: { job_id: id } }, body: {} });
-      if (error) actionError = detail(error, `could not ${action} job ${id}`);
+      if (error) actionError = message(error, `could not ${action} job ${id}`);
     } catch {
       actionError = UNREACHABLE;
     }
@@ -78,19 +56,41 @@
             >
               <span class="font-medium">{j.subject}</span>
               <span class="text-muted-foreground"> · #{j.id} · {j.state}</span>
+              {#if j.run}
+                <span class="text-xs text-muted-foreground">
+                  · {FLOWS[j.run.flow]}{j.run.topic_id === null ? "" : ` · topic ${j.run.topic_id}`}
+                </span>
+              {/if}
               {#if j.sources}<span class="text-xs text-muted-foreground"> · {j.sources.join(", ")}</span>{/if}
             </button>
             {#if CANCELLABLE.has(j.state)}
-              <Button size="sm" variant="outline" onclick={() => act(j.id, "cancel")}>Cancel</Button>
-            {:else if RETRYABLE.has(j.state)}
+              <Button size="sm" variant="outline" onclick={() => act(j.id, "cancel")}>
+                {j.kind !== "run" ? "Cancel" : j.state === "queued" ? "Remove" : "Stop"}
+              </Button>
+            {:else if j.kind === "index" && RETRYABLE.has(j.state)}
               <Button size="sm" variant="outline" onclick={() => act(j.id, "retry")}>Retry</Button>
             {/if}
           </div>
           {#if j.reason}<p class="text-xs text-muted-foreground">{j.reason}</p>{/if}
           {#if j.error}<p class="text-xs text-destructive">{j.error}</p>{/if}
+          {#if j.run}
+            {@const counts = countWords(j.run)}
+            {#if counts}<p class="text-xs text-muted-foreground">{counts}</p>{/if}
+            {#if j.run.isolation && BROKEN[j.run.isolation]}
+              <p class="text-xs text-destructive">{BROKEN[j.run.isolation]}</p>
+            {/if}
+          {/if}
           {#if expanded === j.id}
             {#if job.isError}
               <p class="text-xs text-destructive" role="alert">{job.error.message}</p>
+            {:else if job.data?.run}
+              {@const step = FINISHED.has(job.data.state) ? undefined : job.data.run.steps.at(-1)}
+              {#if step}<p class="mt-2 text-xs">{runWords(step.tool, step.state)}</p>{/if}
+              {#if job.data.run.summary}
+                <p class="mt-2 text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{job.data.run.summary}</p>
+              {:else if FINISHED.has(job.data.state)}
+                <p class="mt-2 text-xs text-muted-foreground">No summary is kept for this run.</p>
+              {/if}
             {:else if job.data}
               <ol class="mt-2 flex flex-col gap-1 font-mono text-xs">
                 {#each job.data.items as item, i (i)}

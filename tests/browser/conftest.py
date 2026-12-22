@@ -3,6 +3,7 @@
 import asyncio
 import os
 import socket
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,10 +27,24 @@ NO_BROWSER = "no browser — run: uv run playwright install --only-shell chromiu
 class Site:
     url: str
     client: httpx.AsyncClient
-    app: FastAPI
     folder: Path
-    server: Server
-    task: asyncio.Task[None]
+    port: int
+    build: Callable[[], FastAPI]
+    app: FastAPI = None  # pyrefly: ignore [bad-assignment]
+    server: Server = None  # pyrefly: ignore [bad-assignment]
+    task: asyncio.Task[None] = None  # pyrefly: ignore [bad-assignment]
+
+    async def start(self) -> None:
+        """A new Core on the same port and home, as after a restart."""
+        sock = socket.socket()
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("127.0.0.1", self.port))
+        self.app = self.build()
+        self.server = Server(Config(self.app, log_level="warning"))
+        self.task = asyncio.create_task(self.server.serve(sockets=[sock]))
+        while not self.server.started:
+            assert not self.task.done(), "Core did not start"
+            await asyncio.sleep(0.01)
 
     async def stop(self) -> None:
         """Stop Core; the page then sees a server that is not running."""
@@ -51,25 +66,24 @@ async def site(tmp_path, cached_models):
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
-    app = build_app(
-        Settings(home=tmp_path / "home", port=port), FixedWorker(rag_client), *no_agents()
-    )
-    server = Server(Config(app, log_level="warning"))
-    task = asyncio.create_task(server.serve(sockets=[sock]))
-    while not server.started:
-        assert not task.done(), "Core did not start"
-        await asyncio.sleep(0.01)
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    settings = Settings(home=tmp_path / "home", port=port)
     folder = tmp_path / "corpus"
     folder.mkdir()
     url = f"http://127.0.0.1:{port}"
     async with httpx.AsyncClient(base_url=url) as client:
-        found = Site(url, client, app, folder, server, task)
+        found = Site(
+            url,
+            client,
+            folder,
+            port,
+            lambda: build_app(settings, FixedWorker(rag_client), *no_agents()),
+        )
+        await found.start()
         yield found
         await found.stop()
-    sock.close()
 
 
 @pytest.fixture
