@@ -261,6 +261,11 @@ button:disabled {
   overflow: visible;
   flex: none;
 }
+.top nav .gh svg {
+  width: 22px;
+  height: 22px;
+  display: block;
+}
 .light {
   background: var(--ink);
   color: #14171c;
@@ -318,9 +323,6 @@ th.n {
   .brand span {
     display: none;
   }
-  .top nav a.gh {
-    display: none;
-  }
   .stack {
     font-size: 15px;
   }
@@ -355,7 +357,7 @@ th.n {
   }
 }
 @media (max-width: 480px) {
-  .top nav svg {
+  .top nav a:not(.gh) svg {
     display: none;
   }
 }
