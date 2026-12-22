@@ -1,25 +1,37 @@
 """The chores' fixed tools, skills and prompts."""
 
+import re
+
+import pytest
+from groundly_contracts.skills import skill_text
 from groundly_server.modules.runs.domain import SKILLS, TOOLS, prompt
 
-# v1's text (`git show d4cc0fb:groundly/web/runs.py`), written out so a change to it is deliberate.
+# Written out so that a change to a prompt is deliberate.
 _END = (
     " Finish with at most three plain sentences for the student: what was stored or graded,"
     " and what was rejected. Do not tell them to run any command, and do not call any"
     " question, answer key or verdict verified."
 )
+_SCOPED = (
+    " Skip the skill's connection, subject and map checks. Use only the supplied tools, and use"
+    " `progress` where the skill or a tool says `outline`."
+)
 _LEAF = (
     'This is a page run. Follow the groundly-questions skill for subject "os-101", topic id 7:'
-    " bring that topic to 10 questions." + _END
+    " bring that topic to 10 usable questions. Usable questions are `question_count` minus"
+    " `changed_question_count`." + _SCOPED + _END
 )
 _BIG = (
     'This is a page run. Follow the groundly-questions skill for subject "os-101": for each'
-    " subtopic of topic id 7 that has fewer than 10 questions (see `progress`), bring it to"
-    " 10 questions." + _END
+    " subtopic of topic id 7 that has fewer than 10 usable questions (see `progress`), bring it"
+    " to 10 usable questions. Usable questions are `question_count` minus"
+    " `changed_question_count`." + _SCOPED + _END
 )
 _GRADE = (
     'This is a page run. Follow the groundly-grade skill for subject "os-101": review every'
-    " written answer awaiting review, calling `review_answers` until `remaining` is 0." + _END
+    " written answer awaiting review. Get them with `answers_to_review`, record your verdicts"
+    " with `review_answers`, and repeat until `answers_to_review` returns no answers. Skip the"
+    " skill's connection and subject checks. Use only the supplied tools." + _END
 )
 _MAP = (
     'This is a page run. Create the first topic map for subject "os-101" using the packaged '
@@ -47,11 +59,37 @@ def test_no_flow_may_remove_questions_or_list_subjects():
         assert not {"remove_questions", "list_subjects"} & set(tools)
 
 
-def test_the_prompts_are_v1s_text():
+def test_each_prompt_is_fixed_text():
     assert prompt("write", "os-101", 7, big=False) == _LEAF
     assert prompt("write", "os-101", 7, big=True) == _BIG
     assert prompt("grade", "os-101", None, big=False) == _GRADE
     assert prompt("map", "os-101", None, big=False) == _MAP
+
+
+# What each skill's connection check asks for and its flow does not have.
+_WAIVED = {
+    "map": {"list_subjects"},
+    "write": {"list_subjects", "outline"},
+    "grade": {"list_subjects"},
+}
+
+
+@pytest.mark.parametrize("flow", list(TOOLS))
+def test_every_tool_a_skill_checks_for_is_granted_or_waived(flow):
+    text = skill_text(SKILLS[flow])
+    (check,) = re.findall(r"If the (.*?) tools are not available", text)
+    required = set(re.findall(r"`(\w+)`", check))
+    assert required
+    assert required - set(TOOLS[flow]) == _WAIVED[flow]
+    said = prompt(flow, "os-101", 7 if flow == "write" else None, big=False)
+    assert "connection" in said and "subject checks" in said.replace("subject and map", "subject")
+    assert "Use only the supplied tools" in said
+
+
+@pytest.mark.parametrize("big", [False, True], ids=["leaf", "big"])
+def test_a_write_run_is_told_what_to_use_for_outline(big):
+    said = prompt("write", "os-101", 7, big)
+    assert "use `progress` where the skill or a tool says `outline`" in said
 
 
 def test_a_big_topic_gets_the_subtopic_prompt():

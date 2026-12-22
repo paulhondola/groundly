@@ -26,18 +26,27 @@ _ENDING = (
     " and what was rejected. Do not tell them to run any command, and do not call any"
     " question, answer key or verdict verified."
 )
+# A run has only its flow's tools, so each prompt waives what its skill checks beyond them.
+_SCOPED = (
+    " Skip the skill's connection, subject and map checks. Use only the supplied tools, and use"
+    " `progress` where the skill or a tool says `outline`."
+)
 _WRITE_LEAF = (
     'Follow the groundly-questions skill for subject "{subject}", topic id {topic_id}:'
-    " bring that topic to {target} questions."
+    " bring that topic to {target} usable questions. Usable questions are `question_count`"
+    " minus `changed_question_count`." + _SCOPED
 )
 _WRITE_BIG = (
     'Follow the groundly-questions skill for subject "{subject}": for each subtopic of topic id'
-    " {topic_id} that has fewer than {target} questions (see `progress`), bring it to"
-    " {target} questions."
+    " {topic_id} that has fewer than {target} usable questions (see `progress`), bring it to"
+    " {target} usable questions. Usable questions are `question_count` minus"
+    " `changed_question_count`." + _SCOPED
 )
 _GRADE = (
-    'Follow the groundly-grade skill for subject "{subject}": review every written answer awaiting'
-    " review, calling `review_answers` until `remaining` is 0."
+    'Follow the groundly-grade skill for subject "{subject}": review every written answer'
+    " awaiting review. Get them with `answers_to_review`, record your verdicts with"
+    " `review_answers`, and repeat until `answers_to_review` returns no answers. Skip the"
+    " skill's connection and subject checks. Use only the supplied tools."
 )
 _MAP = (
     'Create the first topic map for subject "{subject}" using the packaged groundly-map skill. '

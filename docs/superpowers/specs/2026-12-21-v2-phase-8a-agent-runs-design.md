@@ -111,11 +111,12 @@ sequenceDiagram
 
 | Flow | `topic_id` | Refused unless | Prompt |
 | --- | --- | --- | --- |
-| `map` | absent | the subject has indexed materials and no map | v1's first-map prompt |
-| `write` | required | the topic exists | v1's leaf prompt, or its big-topic prompt when the topic has subtopics; the target is 10 questions |
-| `grade` | absent | at least one answer awaits review | v1's grading prompt |
+| `map` | absent | the subject has indexed materials and no map | the first-map prompt |
+| `write` | required | the topic exists | the leaf prompt, or the big-topic prompt when the topic has subtopics; the target is 10 usable questions |
+| `grade` | absent | at least one answer awaits review | the grading prompt |
 
-The prompts are the fixed templates of v1 (`git show d4cc0fb:groundly/web/runs.py`), filled only with the validated subject name and the topic id. They live in `runs`' domain. The skill of the flow is the session's system prompt. Course text reaches the agent only through tools.
+The prompts are fixed templates, begun from v1's (`git show d4cc0fb:groundly/web/runs.py`) and filled only with the validated subject name and the topic id. They live in `runs`' domain. A run has only its flow's tools and a skill's first steps ask for more, so each prompt skips the skill's connection and subject checks and allows only the supplied tools. The write prompts also skip the map check, use `progress` where the skill or a tool says `outline`, and count usable questions (`question_count` minus `changed_question_count`).
+ The skill of the flow is the session's system prompt. Course text reaches the agent only through tools.
 
 Every request is also refused, naming the cause, when:
 
