@@ -15,11 +15,11 @@ Run with `/deliver`.
 ## Before the run starts
 
 1. No other session is changing the website: `git log --oneline a21feea.. -- website docs/design/swarm` prints nothing. If it prints commits, the newest of them replaces `a21feea` everywhere below.
-2. `main` is merged into `codex/website-swarm`. No conflicts are expected.
+2. `main` is merged into `groundly-landing-page`. No conflicts are expected.
 
 ## Global Constraints
 
-- Work from the repository root on branch `codex/website-swarm`. Read `AGENTS.md`, its three rule files and the spec first.
+- Work from the repository root on branch `groundly-landing-page`. Read `AGENTS.md`, its three rule files and the spec first.
 - **This is a port.** Text, order, numbers, sizes and colors stay exactly as they are. Nothing is redesigned or reworded. Use the Impeccable skill only for its accessibility checks.
 - **"The old site" is commit `a21feea`.** `git show a21feea:website/<file>` prints any of its files, also after a task has deleted it.
 - **Packages:** only these, at the versions in `apps/web/package.json`: `@sveltejs/adapter-static`, `@sveltejs/kit`, `@sveltejs/vite-plugin-svelte`, `@tailwindcss/vite`, `svelte`, `svelte-check`, `tailwindcss`, `typescript`, `vite` (the `vite-plus-core` alias), `vite-plus`. No code is shared with `apps/web`.
