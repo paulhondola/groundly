@@ -580,3 +580,78 @@ th.n {
   letter-spacing: 0.02em;
   -webkit-text-stroke: 0.4px;
 }
+
+/* Pinned scenes that scrolling plays through */
+.rewind {
+  height: 560vh;
+  position: relative;
+}
+.pin {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100svh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: clamp(12px, 2.4vh, 28px);
+  overflow: hidden;
+  padding: 84px max(5vw, 16px) 28px;
+  background: radial-gradient(circle at 50% 50%, rgb(190 204 224/0.13), transparent 58%);
+}
+.pin .in {
+  width: 100%;
+}
+.pin canvas {
+  display: block;
+  width: 100%;
+  max-width: 1240px;
+  margin-inline: auto;
+  flex: 0 1 520px;
+  min-height: 0;
+}
+.beat {
+  font-size: clamp(20px, 2.1vw, 29px);
+  line-height: 1.35;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  max-width: 36em;
+  min-height: 2.7em;
+}
+.calm .rewind {
+  height: auto;
+}
+.calm .pin {
+  position: static;
+  height: auto;
+}
+.calm .pin canvas {
+  height: 520px;
+  flex: none;
+}
+
+.beats {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.calm .beats {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  padding-left: 1.3em;
+  color: var(--mute);
+  display: grid;
+  gap: 6px;
+}
+.calm .beat:has(+ .beats) {
+  display: none;
+}
+@media (max-width: 900px) {
+  .rewind {
+    height: 480vh;
+  }
+}
