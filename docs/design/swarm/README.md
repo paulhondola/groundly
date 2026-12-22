@@ -6,7 +6,7 @@ Every object the silver dots become on the website. Open [index.html](index.html
 | --- | --- | --- | --- |
 | Orb | `orb` | Start | Agreed |
 | Book | `book` | Index | Agreed |
-| Ranked rows | `rows` | Search | Proposed |
+| Ranked rows | `rows` | Search | On Research |
 | Plug | `connect-plug` | Connect an agent | Agreed |
 | Topic map | `map` | Map | Agreed |
 | Question mark | `question` | Test | Agreed |
@@ -15,6 +15,9 @@ Every object the silver dots become on the website. Open [index.html](index.html
 | Play button | `agent-play` | Run the agent from Groundly | Agreed |
 | Phone and orb | `phone-link` | Study from a phone | Agreed |
 | One book, many | `share-copies` | Share a course | Agreed |
+| Pipeline | `pipeline` | Swap one stage, opens Research | On Research |
+| Scanned page | `scan` | Read a scan | On Research |
+| Memory | `memory` | Learn a course (MeMo) | On Research |
 | Joined boxes | `boxes` | Architecture, opens Engineering | Proposed |
 | Bridge | `connect-bridge` | Connect an agent | Not used, kept for reference |
 | Box | `sandbox-box` | Sandbox an agent | Not used, kept for reference |

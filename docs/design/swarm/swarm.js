@@ -75,7 +75,7 @@ const OBJECTS = {
     [.62, i => { const s = i % 2 ? 1 : -1, l = floor(rnd() * 13); let u = .12 + rnd() * (l ? l % 5 === 4 ? .44 : .76 : .42); if (s < 0) u = .98 - u; return [...leaf(s, u, .1 + l * .066 + spread(l ? .012 : .024)), l ? .78 : 1] }],
     [.14, i => [...leaf(i % 2 ? 1 : -1, rnd(), rnd()), .16]],
     [.24, i => { const s = i % 2 ? 1 : -1, l = floor(rnd() * 5), e = rnd(); return [...(e < .45 ? leaf(s, rnd(), 1, l) : e < .62 ? leaf(s, rnd(), 0, l) : leaf(s, 1, rnd(), l)), .8 - .1 * l] }]])},
-  rows: {span: 1.1, name: 'Ranked rows', action: 'Search', says: '“Who gets the next chunk of work?”', pitch: .1, build: fill([[1, () => { const w = [2.1, 1.62, 1.28, .92, .6], k = pick([0, 0, 0, 0, 1, 1, 1, 2, 2, 3, 3, 4]), a = rnd() * TAU, r = .105, N = [0, cos(a), sin(a)]; return [-1.05 + rnd() * w[k], .78 - k * .39 + r * N[1], r * N[2], lit(N) * (k ? .62 : 1.15)] }]])},
+  rows: {span: 1.1, name: 'Ranked rows', action: 'Search', says: '“Who gets the next chunk of work?”', pitch: .1, build: fill([[1, () => { const w = [2.1, 1.62, 1.28, .92, .6], k = pick([0, 0, 0, 0, 1, 1, 1, 2, 2, 3, 3, 4]), a = rnd() * TAU, r = .105, N = [0, cos(a), sin(a)]; return [-1.05 + rnd() * w[k], .78 - k * .39 + r * N[1], r * N[2], lit(N, .16) * (k ? .95 : 1.3), k ? 1.05 : 1.2] }]])},
   'connect-bridge': {span: 1.85, name: 'Bridge', action: 'Connect an agent', says: 'claude mcp add --scope user groundly -- groundly mcp', pitch: .12, agent: 1, build: (n, who) => { const L = [-1.12, 0, 0], A = [1.2, 0, 0], r = who === 'orb' ? .44 : .5, a = [-.5, .1, 0], b = [.7, .1, 0]; return fill([[.38, ball(L, .66)], ...agent(who, A, r, .34), [.15, sheets(arc(a, b, .24), 9, .11)], [.09, beads(arc([.7, -.1, 0], [-.5, -.1, 0], -.24), 8, .11)], [.02, ring([-.45, 0, 0], .2, 'x', .9)], [.02, ring([.68, 0, 0], .2, 'x', .9)]])(n) }},
   'connect-plug': {span: 1.85, name: 'Plug', action: 'Connect an agent', says: 'claude mcp add --scope user groundly -- groundly mcp', pitch: .16, agent: 1, build: (n, who) => {
     // One cycle: the plug draws back, slides home, then passages run out along the cable and questions run back.
@@ -134,7 +134,31 @@ const OBJECTS = {
     return fill([[.21, sheet3(nose, f[0], f[2], .78)], [.21, sheet3(nose, f[1], f[3], .5)], [.09, sheet3(nose, f[2], keel, .34)], [.14, loop([nose, f[0], f[2]], 1, .012)], [.14, loop([nose, f[1], f[3]], .95, .012)], [.08, line(nose, keel, 1)], [.04, line(keel, f[2], .9)], [.09, i => { const k = i % 14; return {path: trail, u: k / 14, speed: -.05, off: dir(floor(i / 14) % 16, 16).map(v => v * .024), b: .7, size: .95} }]])(n) }},
   'share-copies': {span: 1.7, name: 'One book, many', action: 'Share a course', says: 'groundly export apd', pitch: .12, turn: -.1, build: n => {
     const A = [-.86, 0, 0], to = [[1.02, .82, -.1], [1.24, 0, .1], [1.02, -.82, -.1]]
-    return fill([[.42, smallBook(A, .78)], ...to.map(c => [.145, smallBook(c, .34)]), [.12, (i, m) => sheets(arc([-.1, to[i % 3][1] * .12, .1], [to[i % 3][0] - .42, to[i % 3][1], 0], .1), 4, .13)(floor(i / 3), m)]])(n) }}
+    return fill([[.42, smallBook(A, .78)], ...to.map(c => [.145, smallBook(c, .34)]), [.12, (i, m) => sheets(arc([-.1, to[i % 3][1] * .12, .1], [to[i % 3][0] - .42, to[i % 3][1], 0], .1), 4, .13)(floor(i / 3), m)]])(n) }},
+  pipeline: {span: 2.12, name: 'Pipeline', action: 'Swap one stage', says: 'Read, split, combine, rerank', pitch: .1, turn: .08, build: n => {
+    // Four stages in a row. The first and third slide out so a spare can take their place, then slide back.
+    const X = k => (k - 1.5) * 1.06, h = .36, S = [-1, 1], gap = 1.02, edges = []
+    S.forEach(a => S.forEach(b => edges.push([[-1, a, b], [1, a, b]], [[a, -1, b], [a, 1, b]], [[a, b, -1], [a, b, 1]])))
+    const v3 = i => edges[i % 12].some(v => v[2] < 0) ? .5 : 1, cube = (x, y, l) => (i, m) => line(...edges[i % 12].map(v => [x + v[0] * h, y + v[1] * h, v[2] * .15]), v3(i) * l, .012, 1.1)(i, m)
+    const bars = (x, y, w, l = 1) => i => { const k = i % w.length; return [x - .2 + rnd() * .4 * w[k], y + .19 - k * .38 / (w.length - 1) + spread(.02), spread(.02), l] }
+    const slide = (at, u) => -gap * (soft((u - at) / .09) - soft((u - at - .42) / .09)), column = (at, f) => (i, m) => { const p = f(i, m); return {path: u => [0, slide(at, u), 0], u: 0, speed: .085, off: p.slice(0, 3), b: p[3], size: p[4] || 1} }
+    const merge = (x, y) => i => line([x - .2, y + (i % 3 - 1) * .18, 0], [x + .02, y, 0], .85, .012)(i)
+    const flow = i => { const k = i % 10, j = floor(i / 10) % 12; return {path: u => { const g = min(4, floor(u * 5)), v = u * 5 - g; return [(g ? X(g - 1) + h : X(0) - h - .32) + v * (g && g < 4 ? 1.06 - 2 * h : .32), 0, 0] }, u: k / 10, speed: .07, off: [((j % 3) - 1) * .024, (floor(j / 3) - 1.5) * .034, 0], b: 1, size: 1} }
+    return fill([[.12, column(.06, cube(X(0), 0, .95))], [.12, column(.06, cube(X(0), gap, .95))], [.12, cube(X(1), 0, .8)], [.12, column(.5, cube(X(2), 0, .95))], [.12, column(.5, cube(X(2), gap, .95))], [.12, cube(X(3), 0, .8)],
+      [.035, column(.06, bars(X(0), 0, [1, .8, 1, .6]))], [.045, column(.06, ball([X(0), gap, 0], .18))], [.04, i => { const k = i % 3, p = [X(1) + (k - 1) * .16, (rnd() - .5) * .38, spread(.02), 1]; p[0] += spread(.07); return p }],
+      [.03, column(.5, merge(X(2), 0))], [.02, column(.5, ball([X(2) + .1, 0, 0], .08))], [.04, column(.5, ring([X(2), gap, 0], .17, 'z', 1, .03))], [.035, bars(X(3), 0, [1, .74, .5, .28])], [.06, flow]])(n) }},
+  scan: {span: 1.22, name: 'Scanned page', action: 'Read a scan', says: 'A picture of a page becomes text', pitch: .1, turn: -.3, build: n => {
+    // Each line is scattered until the bright bar has passed it.
+    const w = .74, h = 1.02, P = panel([0, 0, 0], w, h, .06), rows = [.62, .9, .84, .96, .7, 0, .92, .86, .98, .5], Y = k => .72 - k * .165
+    const bar = u => h * (1 - 2 * (soft((u - .04) / .56) - soft((u - .88) / .1))), beam = i => ({path: u => [0, bar(u), .1], u: 0, speed: .09, off: [spread(2 * w + .3), spread(.022), spread(.02)], b: 1, size: 1.15})
+    const text = () => { let k; do k = floor(rnd() * rows.length); while (!rows[k]); const y = Y(k), x = -w * .82 + rnd() * rows[k] * w * 1.64, a = [spread(.13), spread(.19)], t = spread(k ? .026 : .06); return {path: u => { const f = soft((y - bar(u)) / .12); return [x + a[0] * (1 - f), y + t + a[1] * (1 - f), .02] }, u: 0, speed: .09, off: [0, 0, 0], b: k ? .8 : 1, size: 1} }
+    return fill([[.2, P.edge(.03, 1)], [.08, P.edge(-.04, .4)], [.07, P.face(0, .12)], [.54, text], [.11, beam]])(n) }},
+  memory: {span: 1.72, name: 'Memory', action: 'Learn a course', says: 'A model trained on the course, beside search', pitch: .14, turn: -.3, build: n => {
+    // Pages from the book are absorbed by a folded, brain-like shape.
+    const C = [.72, .06, 0], fold = (i, m) => { const d = dir(i, m), s = d[2] < 0 ? -1 : 1, g = sin(9 * d[0] + 2.6 * sin(5 * d[1] + s) + 1.7 * sin(6 * d[2])) * .5 + sin(8 * d[1] + 2.2 * sin(6 * d[0] + 2)) * .5, r = 1 + .05 * g - .16 * Math.exp(-((d[2] / .11) ** 2)) * max(0, d[1] + .3), flat = d[1] < -.35 ? .82 : 1
+      return [C[0] + .88 * r * d[0], C[1] + .66 * r * d[1] * flat, .64 * r * d[2], max(.05, (.12 + .95 * soft(g * 1.5 + .5)) * (.45 + .7 * max(0, lit(d, 0)))) * (d[2] < -.25 ? .4 : 1), g > .2 ? 1.12 : .9] }
+    const stem = i => { const u = rnd(), a = rnd() * TAU, r = .13 - .05 * u; return [C[0] - .16 - .1 * u + r * cos(a), C[1] - .52 - .36 * u, r * sin(a), .3 + .4 * max(0, sin(a))] }
+    return fill([[.2, smallBook([-1.12, -.1, 0], .5)], [.6, fold], [.07, ball([C[0] - .5, C[1] - .5, 0], .22)], [.04, stem], [.09, sheets(arc([-.72, .04, .06], [-.02, .1, .2], .2), 5, .12)]])(n) }}
 }
 
 const DOT = '#e7eaee'
