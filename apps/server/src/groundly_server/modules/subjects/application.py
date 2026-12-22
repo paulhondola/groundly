@@ -169,6 +169,10 @@ class SubjectCatalog:
     def exists(self, subject: str) -> bool:
         return self._registry.manifest(subject) is not None
 
+    def created(self, subject: str) -> str | None:
+        manifest = self._registry.manifest(subject)
+        return None if manifest is None else manifest.created_at
+
     def names(self) -> list[str]:
         """Sorted subject IDs currently registered in Core's catalog."""
         names: list[str] = []
