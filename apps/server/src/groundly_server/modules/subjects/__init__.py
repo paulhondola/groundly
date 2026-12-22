@@ -34,6 +34,7 @@ from groundly_server.modules.subjects.domain import (
     TreeNode,
     build_outline,
     check_link,
+    own_spelling,
 )
 from groundly_server.modules.subjects.ports import MaterialUnreadable
 
@@ -72,4 +73,5 @@ __all__ = [
     "TreeNode",
     "build_outline",
     "check_link",
+    "own_spelling",
 ]

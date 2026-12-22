@@ -168,6 +168,21 @@ async def test_a_bundle_carries_the_subjects_own_spelling(tmp_path):
     assert read_manifest(_entries(exported.path)["bundle.json"]).subject == "apd"
 
 
+@pytest.mark.parametrize("damaged", ["../../other", "other", "", 7])
+async def test_a_damaged_manifest_name_reaches_no_path_of_the_export(tmp_path, damaged):
+    class Damaged(_Course):
+        def manifest(self, subject: str) -> Manifest | None:
+            return Manifest(damaged, "Algorithms", "t")
+
+        async def materials(self, subject: str) -> list[Material]:
+            assert subject == "apd"
+            return list(self.rows)
+
+    exported = await _export(Damaged(tmp_path))
+    assert exported.file_name == "apd.groundly"
+    assert read_manifest(_entries(exported.path)["bundle.json"]).subject == "apd"
+
+
 async def _info(course: _Course, parts: str | None = None):
     handler = GetExportInfoHandler(course, course, course, course)
     return await handler.handle(GetExportInfo("apd", parts))

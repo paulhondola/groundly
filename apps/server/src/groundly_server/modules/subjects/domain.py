@@ -61,6 +61,15 @@ class SubjectName:
         return raw
 
 
+def own_spelling(subject: str, recorded: object) -> str:
+    """The manifest's spelling of a validated subject name, for building a path or a file name.
+    A manifest is a file anyone can edit: a recorded name that is not this name apart from case
+    is ignored."""
+    if isinstance(recorded, str) and recorded.casefold() == subject.casefold():
+        return recorded
+    return subject
+
+
 @dataclass
 class Material:
     source: str

@@ -69,6 +69,7 @@ from groundly_server.modules.subjects import (
     SubjectExists,
     SubjectName,
     SubjectNotFound,
+    own_spelling,
 )
 
 
@@ -130,7 +131,8 @@ class _Export:
             manifest = self._subjects.manifest(subject)
             if manifest is None:
                 raise SubjectNotFound(subject)
-            subject = manifest.name  # a disk that ignores case answers to any spelling
+            # A disk that ignores case answers to any spelling.
+            subject = own_spelling(subject, manifest.name)
             if (active := self._admissions.active(subject)) is not None:
                 raise SubjectBusy(*active)
             materials = sorted(

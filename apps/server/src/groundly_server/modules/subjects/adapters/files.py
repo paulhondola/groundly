@@ -20,6 +20,7 @@ from groundly_server.modules.subjects.domain import (
     SourceName,
     SourcesFileInvalid,
     SubjectExists,
+    own_spelling,
 )
 
 logger = logging.getLogger(__name__)
@@ -247,7 +248,7 @@ class FileRegistry:
             manifest = self.manifest(subject)
         except SourcesFileInvalid:
             manifest = None
-        name = manifest.name if manifest is not None else subject
+        name = own_spelling(subject, manifest and manifest.name)
         transfers = self.home / "transfers"
         for old in _entries(transfers / "replaced"):
             if old.name == name:

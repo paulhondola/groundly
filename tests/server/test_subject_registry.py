@@ -593,3 +593,20 @@ def test_a_set_aside_that_cannot_be_deleted_is_never_restored_in_part(tmp_path, 
     with pytest.raises(OSError):
         FileRegistry(tmp_path).remove("os")
     assert folder.is_dir() and not (tmp_path / "transfers/replaced/os").exists()
+
+
+@pytest.mark.parametrize("damaged", ["../../subjects/other", "{home}/subjects/other", "", 7])
+def test_remove_never_takes_a_path_from_a_damaged_manifest_name(tmp_path, damaged):
+    folder = _old(tmp_path)
+    other = tmp_path / "subjects/other"
+    beside = tmp_path / "transfers/replaced-copies/beside"
+    shutil.copytree(folder, other)
+    shutil.copytree(folder, beside)
+    if isinstance(damaged, str):
+        damaged = damaged.format(home=tmp_path)
+    (folder / "manifest.json").write_text(
+        json.dumps({"name": damaged, "title": None, "created_at": "t"}), encoding="utf-8"
+    )
+
+    FileRegistry(tmp_path).remove("os")
+    assert other.is_dir() and beside.is_dir() and not folder.exists()
