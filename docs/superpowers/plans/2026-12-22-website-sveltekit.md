@@ -37,7 +37,7 @@ Run with `/deliver`.
 ## Review Focus
 
 1. **A slow phone: someone picks an answer before the script has loaded.** The answer stays, and "Check answer" works as soon as the page is ready (Task 5).
-2. **Someone reloads, or comes back with the Back button, part-way down a page.** They are back in place at once, even before the scripts have loaded. The page doesn't start at the top or glide down (Task 5).
+2. **Someone reloads, or comes back with the Back button, part-way down a page.** They are back in place at once, even before the scripts have loaded, and the page doesn't start at the top or glide down. Whoever scrolls on meanwhile, also up to the top, is left alone. Only a reload in Safari waits for the scripts, as it does today (Task 5).
 3. **The browser refuses the clipboard, or has none, as on a plain HTTP address.** Copy selects the command and says "Selected" (Task 5).
 4. **A tablet is turned, or a window crosses 900 px, in the middle of a page.** The dots move to the other layout and charts redraw at the new width (Tasks 5 and 7).
 5. **Someone opens a link straight to a section, such as `research.html#results`.** The section is at the top of the window once the charts have drawn (Task 7).
@@ -55,7 +55,7 @@ Run with `/deliver`.
 | `website/src/lib/research/` | `rewind.ts`, `ocr.ts`, `ranking.ts`, `results.ts`, the two demos and one component per chart |
 | `website/src/lib/engineering/` | `pen.ts`, `board.ts`, `run.ts` |
 | `website/src/routes/` | `/`, `/research`, `/engineering`, and `/swarm` for us |
-| `website/src/hooks.client.ts`, `hooks.ts` | Keeps the place after a reload; opens the pages' `.html` links under `pnpm run dev` |
+| `website/src/hooks.client.ts`, `hooks.ts` | Leaves the place on the page to the browser; opens the pages' `.html` links under `pnpm run dev` |
 | `website/recorded/` | What the old site drew and computed, and `trace.js`, which sums up a scene drawing |
 | `tests/website/` | Behavior tests, their static host and, until Task 9, the recorder and the comparison |
 
@@ -230,9 +230,9 @@ export function traceScene(draw, W, H, t) {
 - [ ] **Step 2: Write `record.py`,** run as `uv run --locked python -m tests.website.record`. It serves `old_site()`, opens the old Research and Engineering pages in Chromium at 1440×900 and records from there:
   - **Shapes:** every object, and each of `orb`, `terminal`, `helper` for objects with `agent`, built through `Swarm.prototype.get` with an identity `order`. `t` is 0, and also 1.7 and 6.3 when the shape has moving dots.
   - **Frames:** a `Swarm` with 700 dots, `still: true` and a context that only keeps `drawImage` calls, after `scrub(from, to, p, "terminal")` and `draw()`. Morphs: `orb`→`book` at 0 and 0.25, `connect-plug`→`agent-play` at 0.5, `map`→`question` at 0.8, `rows`→`memory` at 1. Each at 1440×900 and 375×812 with the matching frame from the old `story.js`.
-  - **Scenes:** an init script replaces `window.pinnedScene` with one that also keeps the scene. Each is traced at 1240×560 and 343×430, at 0, 1, `still` and 0.03 after each beat's start. Also trace `run` at .06, .44, .62, .82 and .86, and `board` at .86: some things are drawn only between the other moments.
+  - **Scenes:** an init script replaces `window.pinnedScene` with one that also keeps the scene. Each is traced at 1240×560 and 343×430, at 0, 1, `still` and 0.03 after each beat's start. Also trace `run` at .06, .44, .62, .74, .82, .86 and .91, and `board` at .2 and .86: some things are drawn only between the other moments.
   - **Demos:** click every mistake button; click the switches through all 14 combinations of at least one search and the reranker.
-- [ ] **Step 3: Record twice.** Expected: 28 shapes, 10 frames, 9 beats in `pipeline` and `board`, 11 in `run`, 5 mistakes and 14 orders, in about 100, 35 and 64 KB. The second run changes no byte.
+- [ ] **Step 3: Record twice.** Expected: 28 shapes, 10 frames, 9 beats in `pipeline` and `board`, 11 in `run`, 5 mistakes and 14 orders, in about 100, 35 and 70 KB. The second run changes no byte.
 - [ ] **Step 4: Write `looks.py`,** run as `uv run --locked python -m tests.website.looks index [research] [engineering]`. It compares the page in `website/build` with the old one and exits with 1 on any difference.
   - **Sizes:** 1440×900, 1280×600 (the old CSS has a rule for low windows), 900×1000 (the exact switch), 768×1024 and 375×812, each with normal and reduced motion. With reduced motion only: 950×900, 667×375 and 540×900, so that one size lies between every two width switches.
   - **Steady pictures:** `clock.install(time=0)`, `clock.pause_at(1000)`, `goto`, wait for `document.fonts.ready` and 250 ms, hide `#badge` (it ignores the pause button; leave it visible with reduced motion), click the first `.pause` from a script, `clock.run_for(100)`. At each place: scroll there with `behavior: "instant"`, wait 60 ms, `clock.run_for(100)`, wait 30 ms, `screenshot(animations="disabled")`.
@@ -309,7 +309,7 @@ type Props = {
 - [ ] **Step 4: Run** `pnpm run test`. Expected: pass.
 - [ ] **Step 5: Compare the frame time.** `node recorded/frame-time.mjs` runs the old file (`git show a21feea:website/swarm.js`, in `node:vm`) and `src/lib/swarm/swarm.ts` with the same empty canvas: 3,000 dots, the five morphs between Study's first six objects at 0.5, old and new taking turns for five rounds. It prints both medians and their ratio and exits with 1 above 1.2. Put the numbers in your note.
 - [ ] **Step 6: Write `SwarmCanvas.svelte`.** An attachment creates the swarm and returns `destroy`. It reads its props with `untrack`, because an attachment runs again when state it read changes. Two effects act on later changes: a new `object` or `agent` calls `show`, a new `paused` calls `pause`.
-- [ ] **Step 7: Move the catalogue page** to `/swarm`, with everything `docs/design/swarm/index.html` does now, the site's own Geist instead of Google's, and `<meta name="robots" content="noindex">`. Test it first in `test_swarm_page.py`, on `swarm.html`:
+- [ ] **Step 7: Move the catalogue page** to `/swarm`, with everything `docs/design/swarm/index.html` does now, the site's own Geist instead of Google's, and `<meta name="robots" content="noindex">`. The stage gets `agent` only while its object draws one (`agent={object.agent ? agent : undefined}`), because the old page redraws it only then. Test it first in `test_swarm_page.py`, on `swarm.html`:
   - `test_every_object_can_be_picked`: 20 buttons in catalogue order; "Orb" is pressed at first; pressing "Book" presses only it and shows "Index: book" and the object's `says`.
   - `test_the_agent_can_be_changed`: "Helper" is pressed in both agent groups after one click, and the canvas of the plug changes.
   - `test_reduced_motion_starts_paused`: the button says "Play motion" and the stage's `toDataURL()` stays the same for 300 ms. After a click it says "Pause motion" and the picture changes.
@@ -385,31 +385,29 @@ test("one more object than steps: the first morph plays while the story scrolls 
   // +layout.svelte. A reload or Back puts the page in place first. Scrolling is smooth only after that.
   onMount(() => document.documentElement.classList.add("settled"));
 </script>
-
-<!-- SvelteKit restores the scroll position itself, which has to wait for its scripts. Leaving hands that back to the browser. -->
-<svelte:window onpagehide={() => (history.scrollRestoration = "auto")} />
 ```
 
-  SvelteKit still scrolls to the place it saved when its scripts start, which would throw back a visitor who has already scrolled on. Two more pieces prevent that. At the end of `<body>` in `src/app.html`, after the div with `%sveltekit.body%`:
+  On a reload or Back, the browser itself keeps the visitor's place, as it does today. SvelteKit would take that over, so `src/hooks.client.ts` keeps it out:
+
+```ts
+import type { ClientInit } from "@sveltejs/kit/hooks";
+
+/** The browser keeps the visitor's place on the page. SvelteKit would switch that off and scroll there itself, but only once its scripts run, when the visitor may have scrolled on. */
+export const init: ClientInit = () => {
+  Object.defineProperty(history, "scrollRestoration", { get: () => "auto", set() {} });
+  if (history.state) history.replaceState(null, ""); // through this entry, SvelteKit finds the place it saved
+};
+```
+
+  Do both only here: `init` runs before SvelteKit does either. Handing the setting back at some moments instead, such as `pagehide`, misses entries of the history, and Back then ends at the wrong place. Under `pnpm run dev`, SvelteKit warns about the second call once after a reload (`history_api_conflict`); leave it.
+
+  At the end of `<body>` in `src/app.html`, after the div with `%sveltekit.body%`:
 
 ```html
 <script>
   scrollY; // Lays the page out, so the browser returns to the saved place before it follows a # in the address.
 </script>
 ```
-
-  And `src/hooks.client.ts`:
-
-```ts
-import type { ClientInit } from "@sveltejs/kit/hooks";
-
-/** SvelteKit scrolls to the place it saved. Once the browser has put the page back, the visitor may have scrolled on, so forget that place. At the top, SvelteKit still has to do it. */
-export const init: ClientInit = () => {
-  if (scrollY) history.replaceState(null, "");
-};
-```
-
-  Clear the entry only here. `init` always runs before SvelteKit reads it. Cleared later, or by a script in the page, Back inside the page can stop working. Under `pnpm run dev`, SvelteKit warns about this call once (`history_api_conflict`); leave it.
 
 - [ ] **Step 4: Write the components** from the old header, footer, closing section, `commands.js` and `story.js`.
   - `ScrollStory` creates its swarm with 3,000 dots above 900 px and 2,200 otherwise, decided once. `frame` reads the width each time: `{x: .73, y: .52, w: .245, h: .36}` above 900 px, else `{x: .5, y: .325, w: .44, h: .172}`. When it mounts, on scroll and on resize it calls `scrub` with `storyAt`'s result and the agent `terminal`. Without the first call, Engineering would open on the orb instead of the boxes.
@@ -457,7 +455,21 @@ export function assign(costs: readonly number[], threads: number): { thread: num
   - `test_crossing_900_px_moves_the_dots`: resizing from 1000 to 800 px wide on the second step moves the middle of the lit pixels from about 73% to about 50% of the canvas's width.
   - `test_the_page_reads_without_javascript`: the first question and its options, the five commands and the data table are visible, and the hidden slide holds its text.
 
-  In `test_links.py`, `test_reload_and_back_keep_the_place`: an init script keeps every `scrollY` the page has, frame by frame. Reload at 3,000 px, then follow the Research link from there and go back. Each time a route handler holds every `.js` request for 600 ms. The page is at 3,000 before they go, no value lies between 0 and 3,000, and the last one is 3,000. Values above 3,000 don't count: a route handler turns the browser's cache off, and Chromium can then show another place until the fonts are there. Follow the link with a script (`link.click()`), because Playwright's own click scrolls the page first. Do both once more and turn the wheel by 500 while the requests are held: the page ends at 3,500. Then do both from `index.html#practice` at 4,000 px, after the page has stopped gliding and without a route handler: the place where it had stopped is never among the values, and the last one is 4,000. Last, open `index.html` afresh, go to 3,000 px, follow "Try a question" with a script, wait until the page has stopped gliding, and go back: it ends at 3,000.
+  In `test_links.py`, `test_reload_and_back_keep_the_place`. An init script keeps every `scrollY` the page has, frame by frame. "Held" means that a route handler holds every `.js` request until 600 ms after the last step.
+
+| On `index.html` | Steps | Expected |
+| --- | --- | --- |
+| at 3,000 px | Reload, held. Then the same with the Research link and Back | At 3,000 before the requests go, and at the end. No value lies between 0 and 3,000 |
+| at 3,000 px | Both again, held, turning the wheel by 500 | Ends at 3,500 |
+| at 3,000 px | Reload, held, turning the wheel up to the top | Ends at 0 |
+| at `#practice`, scrolled to 4,000 px once the page has stopped gliding | Reload, not held. Then Research and Back | Ends at 4,000. The place where it had stopped gliding is never among the values |
+| at 3,000 px, opened afresh | "Try a question", wait until the page has stopped gliding, Back | Ends at 3,000 |
+| at 3,000 px, opened afresh | "Try a question", Research, then Back twice, held | Ends at 3,000 |
+
+  - Follow links with a script (`link.click()`), because Playwright's own click scrolls the page first.
+  - A glide can start late. It is over once the page stands at another place than before and stays there for 200 ms.
+  - After every `go_back`, wait for the exact address it leads to before the next step, with `wait_until="commit"` while requests are held. Once Research is ported, `go_back` can return while Research is still showing.
+  - Values above 3,000 don't count in the first row: a route handler turns the browser's cache off, and Chromium can then show another place until the fonts are there.
 
   Also there, `test_the_main_buttons_answer_the_mouse`: a mouse click on "Try a question", "See the results" and "Follow a request" ends at `index.html#practice`, `research.html#results` and `engineering.html#board`. The canvas of a scroll story must not lie over them.
 
