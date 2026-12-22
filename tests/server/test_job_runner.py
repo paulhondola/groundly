@@ -22,6 +22,7 @@ from groundly_server.modules.jobs import (
     JobNotFound,
     ListJobs,
     NotRetryable,
+    ReplaceRetryRefused,
     RetryJob,
     RetryRefused,
     StaleCopyRetry,
@@ -801,6 +802,15 @@ async def test_an_import_retry_needs_no_existing_subject_and_refuses_an_existing
         "or replace it with `--replace`"
     )
     assert len(store.jobs) == before
+    with pytest.raises(ReplaceRetryRefused) as refused:
+        await handler.handle(RetryJob(replacing.id))
+    assert str(refused.value) == (
+        f"db exists, and retrying job {replacing.id} would replace it and delete its test "
+        "history — run `groundly import <file> --as db --replace`"
+    )
+    assert len(store.jobs) == before
+
+    registry.remove("db")  # with no subject there is nothing to delete
     again = await handler.handle(RetryJob(replacing.id))
     assert again.params == {"path": "/b", "replace": True}
     await finished(store, again.id)
@@ -1136,4 +1146,24 @@ async def test_an_honest_retry_of_a_copy_job_still_runs(tmp_path):
     await copied("a")
     await retried(await copied("a"))  # a failure after a success from the same folder
     await retried(await copied("b"))  # the copy's --name with another folder
+    await runner.shutdown()
+
+
+async def test_a_retry_behind_a_queued_job_without_its_folder_says_to_retry_later():
+    gate = asyncio.Event()
+    runner, store, executor = await make(raising(RagUnavailable()), blocked(gate), done())
+    failed = await runner.enqueue_index("os", ["a"], mirror={"a": "/x"})
+    await finished(store, failed.id)
+    running = await runner.enqueue_index("os", None)
+    for _ in range(2):
+        await executor.next_call()
+    queued = await runner.enqueue_index("os", None)
+    with pytest.raises(RetryRefused) as refused:
+        await runner.retry(failed.id)
+    assert str(refused.value) == (
+        f"job {queued.id} is already queued for os — retry job {failed.id} once it finishes"
+    )
+    gate.set()
+    await finished(store, running.id)
+    await finished(store, queued.id)
     await runner.shutdown()

@@ -38,9 +38,18 @@ class JobFailed(RuntimeError):
 
 
 class RetryRefused(RuntimeError):
-    def __init__(self, job_id: int, queued_id: int, subject: str) -> None:
+    def __init__(self, job_id: int, queued_id: int, subject: str, covered: bool) -> None:
+        after = "it will pick up the same changes"
+        if not covered:  # the queued job would not copy what this one was to
+            after = f"retry job {job_id} once it finishes"
+        super().__init__(f"job {queued_id} is already queued for {subject} — {after}")
+
+
+class ReplaceRetryRefused(RuntimeError):
+    def __init__(self, job_id: int, subject: str) -> None:
         super().__init__(
-            f"job {queued_id} is already queued for {subject} — it will pick up the same changes"
+            f"{subject} exists, and retrying job {job_id} would replace it and delete its test "
+            f"history — run `groundly import <file> --as {subject} --replace`"
         )
 
 

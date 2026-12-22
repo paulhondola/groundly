@@ -149,8 +149,8 @@ Unknown subject: `404`. Busy, stale, or no usable index for a chosen `index` par
 - An imported subject has no `progress.db`. Its new creation time is a new bank marker, so a test drawn from a replaced subject is refused as in Phase 7.
 - Any failed check fails the job with its cause. Nothing is placed and an existing subject is untouched. A failure of the file system or of a database is reported by its kind, never with a name or text from the bundle.
 - A cancel is noticed between entries during extraction and before each later step. Nothing is placed.
-- A server stopped before placing begins places nothing. One stopped during placing finishes it; the job still reads interrupted, and a retry without `replace` is then refused because the subject exists.
-- A retry is a new job from the same path. Without `replace` it is refused when the subject now exists; with `replace` it replaces again, whatever the subject now holds.
+- A server stopped before placing begins places nothing. One stopped during placing finishes it; the job still reads interrupted, and a retry is then refused because the subject exists.
+- A retry is a new job from the same path. It is refused while the subject exists; for a job with `replace` the refusal names `groundly import <file> --replace`, which asks first. With no subject there, it imports.
 - The job records one item per file of the file list once the index is built: indexed, with its pages and passages. For a bundle without `index`, each is recorded as skipped.
 - A bundle without `index` places no material rows. Import ends: "run `groundly index apd` to index its 12 files".
 - A bundle without `materials` creates no `materials/` folder. Its sources read as unavailable, exactly like an unplugged folder: search, the map and tests work, a citation has no link, and both gates accept its passages.

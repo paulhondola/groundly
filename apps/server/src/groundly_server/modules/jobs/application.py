@@ -26,6 +26,7 @@ from groundly_server.modules.jobs.domain import (
     JobFailed,
     JobNotFound,
     NotRetryable,
+    ReplaceRetryRefused,
     RetryRefused,
     StaleCopyRetry,
     merge_sources,
@@ -226,7 +227,9 @@ class JobRunner:
             job = await self.retryable(job_id)
             queued = self._queued.get(job.subject.casefold())
             if queued is not None:
-                raise RetryRefused(job_id, queued[1], job.subject)
+                waiting = await self._get(queued[1])
+                covered = _mirror(job).items() <= _mirror(waiting).items()
+                raise RetryRefused(job_id, queued[1], job.subject, covered)
             return await self._enqueue(job.kind, job.subject, job.sources, job.params, job_id)
 
     async def jobs_since(self, since: str) -> list[Job]:
@@ -571,8 +574,8 @@ class RetryJobHandler:
                 raise StaleCopyRetry(job.id, job.subject, source)
 
     async def handle(self, cmd: RetryJob) -> Job:
-        """An index job is refused for a subject removed since or a copy that moved past it, an
-        import that keeps an existing subject for one that appeared since; admitted like any
+        """An index job is refused for a subject removed since or a copy that moved past it,
+        an import for a subject that exists, as a replace must ask first; admitted like any
         new job."""
         job = await self._store.get(cmd.job_id)
         if job is None:
@@ -584,9 +587,11 @@ class RetryJobHandler:
                 raise SubjectNotFound(job.subject)
             if job.kind == "index" and _mirror(job):
                 await self._refuse_stale_copy(job)
-            if job.kind == "import" and exists and not (job.params or {}).get("replace"):
+            if job.kind == "import" and exists:
                 manifest = await asyncio.to_thread(self._subjects.manifest, job.subject)
                 assert manifest is not None  # it exists
+                if (job.params or {}).get("replace"):
+                    raise ReplaceRetryRefused(cmd.job_id, manifest.name)
                 raise SubjectExists(manifest.name, job.subject)
             return await self._runner.retry(cmd.job_id)
 
