@@ -568,7 +568,7 @@ class RetryJobHandler:
             asked = [
                 other
                 for j in jobs
-                if j.id > job.id and (other := _mirror(j).get(source)) not in (None, folder)
+                if (j.id or 0) > job.id and (other := _mirror(j).get(source, folder)) != folder
             ]
             if asked and not await asyncio.to_thread(_all_same_folder, Path(folder), asked):
                 raise StaleCopyRetry(job.id, job.subject, source)
