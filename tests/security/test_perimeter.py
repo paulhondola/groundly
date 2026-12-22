@@ -166,3 +166,6 @@ async def test_the_export_routes_refuse_a_cross_site_get_and_a_foreign_host(core
     assert (r.status_code, r.json()["detail"]) == (403, "cross-site request")
     r = await client.get(path, headers={"Host": "evil.example:8765"})
     assert r.status_code == 400
+    # Both refusals come before routing, so also show that the route is there to be guarded.
+    r = await client.get(path)
+    assert r.status_code == 404 and r.json()["detail"].startswith("no subject named demo")
