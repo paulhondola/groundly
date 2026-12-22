@@ -771,7 +771,7 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
   - **Grade now** in the result page's score section: `offer` is `(progress.data?.awaiting_review ?? 0) > 0 || data.score.awaiting > 0`, with `progress` from `GET /api/subjects/{subject}/progress`, which the page's `refresh()` also refetches. The "This score is provisional" note stays as it is, for this attempt; its "Tell your agent: grade my test" part moves into `sentence`, passed only while `data.score.awaiting > 0`.
 - `tests/browser/conftest.py` gains a `run_site` fixture built on `run_core`, taking the fake agent's script from a marker or parameter. The existing `site` keeps its unsupported sandbox.
 
-- [ ] **Step 1: Write the failing tests** in `tests/browser/test_runs.py`:
+- [x] **Step 1: Write the failing tests** in `tests/browser/test_runs.py`:
   - `test_create_topic_map_runs_and_the_map_appears_without_a_reload`.
   - `test_write_questions_shows_waiting_working_a_step_and_the_counts`, with a script that sleeps between calls; the question count on the map changes without a reload.
   - `test_grade_now_reviews_the_answers_and_the_score_stops_being_provisional`.
@@ -790,10 +790,10 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
   - `test_a_summary_with_markup_is_shown_as_text`: the script's summary is `<img src=x onerror=alert(1)><b>done</b>`; the page shows those characters and has no `img` or `b` element inside the strip.
   - `test_the_strip_is_announced_politely`.
   - `test_every_step_has_plain_words`: a script that calls every tool of its flow, for each flow; the strip never shows a raw tool name. A tool name the page does not know still gets a sentence.
-- [ ] **Step 2: Run** `uv run --locked pytest tests/browser/test_runs.py -q`. Expected: fail.
-- [ ] **Step 3: Implement,** then lint, check and build.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/browser tests/integration/test_page.py -q`. Expected: pass.
-- [ ] **Step 5: Commit** `feat(web): start agent runs from the page`.
+- [x] **Step 2: Run** `uv run --locked pytest tests/browser/test_runs.py -q`. Expected: fail.
+- [x] **Step 3: Implement,** then lint, check and build.
+- [x] **Step 4: Run** `uv run --locked pytest tests/browser tests/integration/test_page.py -q`. Expected: pass.
+- [x] **Step 5: Commit** `feat(web): start agent runs from the page`.
 
 ### Task 13: A confined run, end to end
 
