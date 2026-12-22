@@ -821,8 +821,8 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
 - Modify: `docs/v2/parity.md`, `docs/v2/architecture-map.md`, `docs/superpowers/specs/2026-12-09-v2-architecture-design.md`, `tests/architecture/test_parity_matrix.py`, `README.md` if it describes the page's buttons or `groundly status`
 - Test: `tests/architecture`
 
-- [ ] **Step 1: Parity.** Mark these rows `redesigned` and list their v2 tests, keeping phase `8` and the decisions already written: `POST /api/subjects/{subject}/runs`, `GET /api/runs`, `POST /api/runs/queue/remove`, `POST /api/runs/stop`, `GET /api/runs/stream`, `Run queue`. Leave `POST /api/runs/refresh` and `Agent switcher` `pending`. Add `test_phase_eight_a_capabilities_name_v2_tests` beside `test_phase_seven_capabilities_name_v2_tests`, for those six rows.
-- [ ] **Step 2: The five high-risk tests.** Check that each exists under the name this plan gave it, and add a comment line above each naming the v1 test it ports:
+- [x] **Step 1: Parity.** Mark these rows `redesigned` and list their v2 tests, keeping phase `8` and the decisions already written: `POST /api/subjects/{subject}/runs`, `GET /api/runs`, `POST /api/runs/queue/remove`, `POST /api/runs/stop`, `GET /api/runs/stream`, `Run queue`. Leave `POST /api/runs/refresh` and `Agent switcher` `pending`. Add `test_phase_eight_a_capabilities_name_v2_tests` beside `test_phase_seven_capabilities_name_v2_tests`, for those six rows.
+- [x] **Step 2: The five high-risk tests.** Check that each exists under the name this plan gave it, and add a comment line above each naming the v1 test it ports:
 
 | v1 test | v2 test |
 | --- | --- |
@@ -832,7 +832,7 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
 | `test_path_based_qualification_survives_cli_and_adapter_updates_while_rejecting_spoofs` | `tests/bridge/test_profiles.py::test_path_based_qualification_survives_cli_and_adapter_updates_while_rejecting_spoofs` |
 | `test_runner_aborts_immediately_on_audit_violation_and_separates_isolation` | `tests/bridge/test_session.py::test_a_foreign_tool_call_ends_the_run_at_once` |
 
-- [ ] **Step 3: The documents.** In the architecture spec, move the 8a row from "Order of the remaining phases" to a "Merged from Phase 8" table in the style of "Merged from Phase 6", with what was delivered. In the architecture map, mark the 8a parts built (`:::built` in the diagrams, the tables unchanged).
-- [ ] **Step 4: Acceptance.** Go through the spec's acceptance list 1 to 43 and write, in the commit message body, the test that proves each number. A number with no test is a gap: write the test in the task's own folder before committing.
-- [ ] **Step 5: Run the whole suite:** `uv sync --locked`, `uv run --locked pytest -m "not slow" -q` (with `tests/integration/test_models.py` in the foreground), on macOS `uv run --locked pytest -m slow tests/sandbox tests/e2e/test_confined_run.py -q`, then the four checks of the Global Constraints over the whole workspace, `uv run --locked ruff format --check .`, and the web checks. Expected: all pass, and `git status` shows no generated file out of date.
-- [ ] **Step 6: Commit** `docs(8a): record agent runs as delivered`.
+- [x] **Step 3: The documents.** In the architecture spec, move the 8a row from "Order of the remaining phases" to a "Merged from Phase 8" table in the style of "Merged from Phase 6", with what was delivered. In the architecture map, mark the 8a parts built (`:::built` in the diagrams, the tables unchanged).
+- [x] **Step 4: Acceptance.** Go through the spec's acceptance list 1 to 43 and write, in the commit message body, the test that proves each number. A number with no test is a gap: write the test in the task's own folder before committing.
+- [x] **Step 5: Run the whole suite:** `uv sync --locked`, `uv run --locked pytest -m "not slow" -q` (with `tests/integration/test_models.py` in the foreground), on macOS `uv run --locked pytest -m slow tests/sandbox tests/e2e/test_confined_run.py -q`, then the four checks of the Global Constraints over the whole workspace, `uv run --locked ruff format --check .`, and the web checks. Expected: all pass, and `git status` shows no generated file out of date.
+- [x] **Step 6: Commit** `docs(8a): record agent runs as delivered`.
