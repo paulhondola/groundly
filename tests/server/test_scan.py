@@ -248,6 +248,42 @@ async def test_a_second_mirror_follows_added_changed_and_removed_files(tmp_path:
     assert not list((c.transfers / "replaced-copies").rglob("*.md"))
 
 
+def _rewrite_in_place(file: Path, text: str) -> None:
+    """Other content of the same size under the same modification time."""
+    before = file.stat()
+    file.write_text(text)
+    os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+
+async def test_a_mirror_reads_a_file_that_kept_its_size_and_time(tmp_path: Path):
+    c = Copied(tmp_path, {"a.md": "aaaa"})
+    await c.mirror()
+    _rewrite_in_place(c.folder / "a.md", "bbbb")
+    assert [f.status for f in (await c.mirror()).result.files] == ["indexed"]
+    assert [f.status for f in (await c.mirror()).result.files] == ["unchanged"]
+    (row,) = await c.world.catalog.materials("os")
+    assert row.mtime_ns == (c.folder / "a.md").stat().st_mtime_ns
+
+
+async def test_a_plain_run_reads_a_copy_swapped_in_before_the_run_stopped(
+    tmp_path: Path, monkeypatch
+):
+    c = Copied(tmp_path, {"a.md": "aaaa"})
+    await c.mirror()
+    _rewrite_in_place(c.folder / "a.md", "bbbb")
+    place = c.world.catalog.place_copy
+
+    async def stopped(*args):
+        await place(*args)
+        raise RuntimeError("stopped after the swap")
+
+    monkeypatch.setattr(c.world.catalog, "place_copy", stopped)
+    with pytest.raises(RuntimeError, match="stopped"):
+        await c.mirror()
+    indexer = SourceIndexer(c.world.catalog, c.world.rag, c.world.evidence)
+    assert [f.status for f in (await indexer.run("os", None)).result.files] == ["indexed"]
+
+
 async def _mirrored_then_changed(tmp_path: Path) -> Copied:
     c = Copied(tmp_path, {"a.md": "a", "b.md": "b"})
     await c.mirror()

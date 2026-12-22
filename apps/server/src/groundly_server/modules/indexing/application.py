@@ -338,6 +338,14 @@ class SourceIndexer:
             folder = (mirror or {}).get(source.name)
             if folder is None or source.mode != "copied":
                 continue
+            # A mirrored file can keep its size and time and hold other content. The times are
+            # forgotten before the swap, so this run's scan or a later one reads every file.
+            stale = [replace(m, mtime_ns=-1) for m in rows.values() if m.source == source.name]
+            await self._catalog.save(subject, stale)
+            for m in stale:
+                rows[m.source, m.relative_path] = m
+                known = recorded[m.source]
+                known[m.relative_path] = replace(known[m.relative_path], mtime_ns=-1)
             if await self._mirror(subject, source, Path(folder), cancel):
                 nothing = IndexResult(
                     subject=subject, linked=None, files=[], unavailable_sources=[]
