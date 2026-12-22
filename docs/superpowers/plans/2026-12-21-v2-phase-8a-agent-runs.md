@@ -738,12 +738,12 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
 - Produces in `lib/jobs/queries.ts`: `jobsQuery()` and `jobQuery(id: number)`, the query options for `["jobs"]` (`GET /api/jobs`) and `["jobs", id]` (`GET /api/jobs/{id}`), with no `refetchInterval`. `JobsPanel` uses them, and so does everything else that reads jobs.
 - Produces: the jobs panel has no `refetchInterval`. It lists a run with its flow in words and its counts, offers **Stop** or **Remove** for a run and no **Retry**.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `tests/browser/test_jobs_panel.py`, on the `site` fixture: `test_the_panel_follows_an_index_job_without_polling` (count the requests to `/api/jobs` during a job that records 30 files: fewer than 10, and none in the 3 s after the panel shows it finished); `test_a_job_started_from_the_cli_appears`; `test_the_panel_recovers_after_core_restarts` (Review Focus 5: stop Core mid-job, start it on the same port and home: the job shows interrupted, not running); `test_a_finished_index_job_refreshes_the_subjects_files`. The page has no unit-test runner and this task adds none.
-- [ ] **Step 2: Run** `uv run --locked pytest tests/browser/test_jobs_panel.py -q`. Expected: fail.
-- [ ] **Step 3: Implement,** then lint, check and build (Global Constraints).
-- [ ] **Step 4: Run** `uv run --locked pytest tests/browser tests/integration/test_page.py -q`. Expected: pass.
-- [ ] **Step 5: Commit** `feat(web): follow /api/events instead of polling jobs`.
+- [x] **Step 2: Run** `uv run --locked pytest tests/browser/test_jobs_panel.py -q`. Expected: fail.
+- [x] **Step 3: Implement,** then lint, check and build (Global Constraints).
+- [x] **Step 4: Run** `uv run --locked pytest tests/browser tests/integration/test_page.py -q`. Expected: pass.
+- [x] **Step 5: Commit** `feat(web): follow /api/events instead of polling jobs`.
 
 ### Task 12: The buttons and the run strip
 
