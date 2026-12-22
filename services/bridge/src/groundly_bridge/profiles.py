@@ -96,6 +96,17 @@ def _package_root(entry: Path) -> Path:
     return entry.parent
 
 
+def _node(package: Path, path_env: str) -> Path | None:
+    """The node of the npm prefix the adapter is installed in, else the one on the PATH. The
+    PATH's may be a version manager's shim, which cannot be followed inside the sandbox."""
+    for folder in package.parents:
+        if folder.name == "node_modules" and folder.parent.name == "lib":
+            node = folder.parent.parent / "bin" / "node"
+            if node.is_file() and os.access(node, os.X_OK):
+                return Path(os.path.realpath(node))
+    return _found("node", path_env)
+
+
 def _relay_reads() -> list[str]:
     # As Python spells them, links and all: the sandbox opens each link it is shown.
     paths = [sys.executable, sys.prefix, sys.base_prefix]
@@ -117,11 +128,13 @@ def _claude(path_env: str) -> Launch:
         raise Unavailable(f"Claude Code is installed — it needs the {_ADAPTER} adapter", _INSTALL)
     if not _is_adapter(adapter):
         raise Unavailable(f"the {_ADAPTER} on your PATH isn't the {_PACKAGE} package", _INSTALL)
-    node = _found("node", path_env)
+    package = _package_root(adapter)
+    node = _node(package, path_env)
     if node is None:
         raise Unavailable(f"{_ADAPTER} needs Node.js, which isn't on your PATH")
 
-    env = {"CLAUDE_CODE_TMPDIR": "{folder}"}
+    # The adapter's `#!/usr/bin/env node` must find the node that is opened for it.
+    env = {"CLAUDE_CODE_TMPDIR": "{folder}", "PATH": f"{node.parent}{os.pathsep}{path_env}"}
     home = Path.home()
     if config_dir := os.environ.get("CLAUDE_CONFIG_DIR"):
         env["CLAUDE_CONFIG_DIR"] = config_dir
@@ -135,7 +148,7 @@ def _claude(path_env: str) -> Launch:
         )
     )
     read = dict.fromkeys(
-        (str(_package_root(adapter)), str(node.parent.parent), str(claude.parent), *_relay_reads())
+        (str(package), str(node.parent.parent), str(claude.parent), *_relay_reads())
     )
     return Launch((str(adapter),), env, tuple(read), tuple(write))
 

@@ -2,7 +2,7 @@
 turn what it does into neutral events.
 
 What the agent writes is data. It reaches an event only as a tool name from the run's list, a
-stop reason or the capped summary, and no log or trace at all."""
+stop reason the protocol names or the capped summary, and no log or trace at all."""
 
 import asyncio
 import contextlib
@@ -34,6 +34,8 @@ _CAUSE = 200
 _STOPPED = "the agent stopped unexpectedly"
 _NOT_ACP = "the agent sent something that is not ACP"
 _NO_MODE = "the agent did not accept the permission mode"
+# The protocol's own stop reasons. The field is free text, so any other is the agent's writing.
+_REASONS = frozenset({"cancelled", "max_tokens", "max_turn_requests", "refusal"})
 _FINAL = {"completed": "finished", "failed": "failed", "cancelled": "failed"}
 
 
@@ -353,8 +355,10 @@ class Run:
             reason = update.stop_reason
             if reason == "end_turn":
                 self._decide("completed")
+            elif reason in _REASONS:
+                self._decide("failed", reason)
             else:
-                self._decide("failed", reason or "the agent ended its turn without saying why")
+                self._decide("failed", "the agent ended its turn without a known reason")
 
     async def request_permission(
         self, session_id: str, title: str, options, subject=None, **kwargs

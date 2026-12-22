@@ -111,7 +111,25 @@ def test_the_allowances_are_real_paths_and_never_the_home(home):
     }
     for path in (*launch.read, *launch.write):
         assert not home.is_relative_to(path), path
-    assert launch.env == {"CLAUDE_CODE_TMPDIR": "{folder}"}
+    assert launch.env == {
+        "CLAUDE_CODE_TMPDIR": "{folder}",
+        "PATH": f"{home / 'p/bin'}{os.pathsep}{links}",
+    }
+
+
+def test_the_node_is_the_one_of_the_adapters_own_prefix_and_not_a_shim(home):
+    path = install(home / "p")
+    shim = program(home / "manager" / "current" / "multiplexer")
+    (home / "shims").mkdir()
+    (home / "shims" / "node").symlink_to(shim)
+    launch = claude_profile().resolve(os.pathsep.join([str(home / "shims"), path]))
+    assert launch.env["PATH"].split(os.pathsep)[0] == str(home / "p/bin")
+    assert str(home / "p") in launch.read
+    assert str(shim.parents[1]) not in launch.read
+    # Without a node in the prefix, the PATH's is what there is.
+    (home / "p/bin/node").unlink()
+    launch = claude_profile().resolve(os.pathsep.join([str(home / "shims"), path]))
+    assert str(shim.parents[1]) in launch.read
 
 
 def test_a_set_config_dir_is_opened_and_passed_on(home, monkeypatch):

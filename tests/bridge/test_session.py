@@ -144,11 +144,12 @@ async def test_a_refusal_or_token_limit_is_a_failure_with_its_cause(tmp_path, re
     assert (end(events).outcome, end(events).cause) == ("failed", reason)
 
 
-async def test_a_long_summary_and_a_long_stop_reason_are_cut(tmp_path):
-    async with bridge(Fake(tmp_path, stop_reason="r" * 900, summary="s" * 5000)) as b:
+async def test_a_long_summary_is_cut_and_an_unknown_stop_reason_is_not_repeated(tmp_path):
+    """The reason is free text, and a cause is stored."""
+    async with bridge(Fake(tmp_path, stop_reason="SECRET", summary="s" * 5000)) as b:
         events = await b.run()
     assert end(events).summary == "s" * 2000
-    assert end(events).cause == "r" * 200
+    assert end(events).cause == "the agent ended its turn without a known reason"
 
 
 LONG = json.dumps({"jsonrpc": "2.0", "method": "_note", "params": {"a": "x" * (2 << 20)}})
