@@ -1418,6 +1418,7 @@ dependencies = [
     { name = "mediary", extra = ["anyio", "dishka"] },
     { name = "psutil" },
     { name = "sqlalchemy" },
+    { name = "sse-starlette" },
     { name = "uvicorn" },
 ]
 
@@ -1432,6 +1433,7 @@ requires-dist = [
     { name = "mediary", extras = ["dishka", "anyio"], specifier = "==0.4.0" },
     { name = "psutil", specifier = ">=7" },
     { name = "sqlalchemy", specifier = ">=2.0.40" },
+    { name = "sse-starlette", specifier = ">=3.7" },
     { name = "uvicorn", specifier = ">=0.54" },
 ]
 

@@ -1157,6 +1157,48 @@
         "title": "JobDetail",
         "type": "object"
       },
+      "JobEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "index",
+              "run"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "interrupted",
+              "cancelling",
+              "cancelled"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "subject",
+          "state"
+        ],
+        "title": "JobEvent",
+        "type": "object"
+      },
       "JobInfo": {
         "additionalProperties": false,
         "description": "`sources` None means every source of the subject. `linked` names the source the index\nrequest created, on that request's answer only.",
@@ -1725,6 +1767,58 @@
           "summary"
         ],
         "title": "RunDetail",
+        "type": "object"
+      },
+      "RunEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "started",
+                  "finished",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "RunEvent",
         "type": "object"
       },
       "RunInfo": {
@@ -2635,6 +2729,34 @@
           }
         },
         "summary": "Clear Cache"
+      }
+    },
+    "/api/events": {
+      "get": {
+        "description": "What changes from now on; read the state each time this opens. Nothing is replayed.",
+        "operationId": "events_api_events_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/JobEvent"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RunEvent"
+                    }
+                  ],
+                  "title": "Response 200 Events Api Events Get",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Events"
       }
     },
     "/api/jobs": {

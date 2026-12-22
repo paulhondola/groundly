@@ -1,5 +1,7 @@
 """Core's HTTP API. Every route dispatches one message through the mediator."""
 
+import logging
+from collections.abc import AsyncIterator
 from dataclasses import asdict
 from typing import Annotated
 
@@ -23,11 +25,13 @@ from groundly_contracts.api import (
     Empty,
     IndexBody,
     JobDetail,
+    JobEvent,
     JobInfo,
     JobList,
     ModelList,
     PageResult,
     Removed,
+    RunEvent,
     RunRequest,
     SearchResult,
     Status,
@@ -41,6 +45,9 @@ from groundly_contracts.api import (
     Unloaded,
 )
 from mediary import Mediator
+from sse_starlette import EventSourceResponse
+from sse_starlette.sse import SendTimeoutError
+from starlette.types import Receive, Scope, Send
 
 from groundly_server.infra.workers import (
     BridgeUnavailable,
@@ -120,6 +127,7 @@ from groundly_server.modules.subjects import (
 )
 from groundly_server.modules.system import (
     ClearCache,
+    FollowEvents,
     GetStatus,
     InstallModels,
     InvalidCacheClearTarget,
@@ -129,7 +137,25 @@ from groundly_server.modules.system import (
     UnloadModels,
 )
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", route_class=DishkaRoute)
+
+# A comment line this often keeps a quiet event stream open.
+PING_SECONDS = 15.0
+# A listener that takes nothing for this long is disconnected.
+SEND_SECONDS = 15.0
+
+
+class _EventStream(EventSourceResponse):
+    media_type = "text/event-stream"  # where OpenAPI files the events' schema
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """A listener given up on is left unfinished, which closes its connection: it is no
+        error of Core's, so it gets no traceback."""
+        try:
+            await super().__call__(scope, receive, send)
+        except SendTimeoutError:
+            log.warning("an event listener stopped reading and was disconnected")
 
 
 @router.get("/subjects")
@@ -219,6 +245,22 @@ async def agents(mediator: FromDishka[Mediator]) -> AgentList:
     """Which agents can run now. Starts the bridge and the sandbox when needed."""
     found = await mediator.send(ListAgents())
     return AgentList(agents=[AgentInfo(**p.model_dump()) for p in found])
+
+
+@router.get("/events", response_class=_EventStream, responses={200: {"model": JobEvent | RunEvent}})
+async def events(mediator: FromDishka[Mediator]) -> _EventStream:
+    """What changes from now on; read the state each time this opens. Nothing is replayed."""
+    followed = mediator.stream(FollowEvents())
+    # Listening before the headers go out, so a read made after them misses nothing.
+    await anext(followed)
+
+    async def body() -> AsyncIterator[dict[str, str]]:
+        async with followed:
+            async for change in followed:
+                if change is not None:
+                    yield {"event": change[0], "data": change[1]}
+
+    return _EventStream(body(), ping=PING_SECONDS, send_timeout=SEND_SECONDS)
 
 
 _RUN_FIELDS = ("flow", "topic_id", "agent", "gate_writes", "isolation")

@@ -9,10 +9,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from groundly_contracts.api import FileOutcome
 from groundly_telemetry import traced
-from mediary.cqrs import Command, Query, command, query
+from mediary.cqrs import Command, Query, command, event, query
 from opentelemetry import trace
 
 from groundly_server.infra.workers import (
@@ -33,6 +34,7 @@ from groundly_server.modules.jobs.domain import (
     DuplicateRun,
     Job,
     JobNotFound,
+    JobState,
     NotRetryable,
     RetryRefused,
     RunNotRetryable,
@@ -605,6 +607,17 @@ class EnqueueIndex(Command[Enqueued]):
     sources: tuple[str, ...] | None = None
     folder: str | None = None
     name: str | None = None
+
+
+@event
+@dataclass(frozen=True)
+class JobChanged:
+    """A job was queued, changed state or recorded a file."""
+
+    job_id: int
+    kind: Literal["index", "run"]
+    subject: str
+    state: JobState
 
 
 @command

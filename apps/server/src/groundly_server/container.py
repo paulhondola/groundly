@@ -1,14 +1,17 @@
 """Composition root, part 1: the Dishka providers. Implementations are chosen only here."""
 
 import asyncio
+import logging
 from typing import cast
 
 from dishka import AnyOf, AsyncContainer, Provider, Scope, provide
-from groundly_contracts.acp import Flow
+from groundly_contracts.acp import Flow, ToolState
+from groundly_contracts.api import JobEvent, RunEvent
 from mediary import Mediator
 from mediary.ext.dishka import MediaryProvider
 
 from groundly_server.infra.bridge import HttpBridge
+from groundly_server.infra.events import EventHub
 from groundly_server.infra.mediation import build_mediator
 from groundly_server.infra.memory import SystemProcessMemory
 from groundly_server.infra.progress_db import ProgressDatabase
@@ -68,6 +71,7 @@ from groundly_server.modules.jobs import (
     EnqueueIndex,
     GetJob,
     Job,
+    JobChanged,
     ListJobs,
     RetryJob,
     RunOutcome,
@@ -83,6 +87,7 @@ from groundly_server.modules.jobs.application import (
 )
 from groundly_server.modules.jobs.ports import (
     IndexExecutor,
+    JobEvents,
     JobStore,
     RunExecutor,
     SubjectGate,
@@ -117,7 +122,14 @@ from groundly_server.modules.retrieval.application import (
     SearchHandler,
 )
 from groundly_server.modules.retrieval.ports import MaterialCatalog, RagSearcher
-from groundly_server.modules.runs import GetRunLog, GetRunScope, ListAgents, RequestRun
+from groundly_server.modules.runs import (
+    GetRunLog,
+    GetRunScope,
+    ListAgents,
+    RequestRun,
+    RunStepped,
+    RunSummarized,
+)
 from groundly_server.modules.runs.application import (
     GetRunLogHandler,
     GetRunScopeHandler,
@@ -166,6 +178,7 @@ from groundly_server.modules.subjects.ports import (
 )
 from groundly_server.modules.system import (
     ClearCache,
+    FollowEvents,
     GetStatus,
     InstallModels,
     ListCache,
@@ -175,6 +188,7 @@ from groundly_server.modules.system import (
 )
 from groundly_server.modules.system.application import (
     ClearCacheHandler,
+    FollowEventsHandler,
     GetStatusHandler,
     InstallModelsHandler,
     ListCacheHandler,
@@ -188,6 +202,7 @@ from groundly_server.modules.system.ports import (
     BridgeControl,
     CacheAdmin,
     CacheSubjects,
+    EventFeed,
     JobActivity,
     ModelAdmin,
     ProcessMemory,
@@ -196,6 +211,8 @@ from groundly_server.modules.system.ports import (
     WorkerControl,
 )
 from groundly_server.settings import Settings
+
+log = logging.getLogger(__name__)
 
 
 class DispatchingExecutor:
@@ -246,6 +263,73 @@ class DispatchingRunExecutor:
 
     def so_far(self, job_id: int) -> tuple[dict[str, int], str] | None:
         return self._tokens.so_far(job_id)
+
+
+class PublishedJobEvents:
+    """Tells whoever listens that a job changed. It waits on no listener."""
+
+    def __init__(self, container: AsyncContainer) -> None:
+        self._container = container
+
+    async def changed(self, job: Job) -> None:
+        assert job.id is not None
+        async with self._container() as scope:
+            mediator = await scope.get(Mediator)
+            await mediator.publish(JobChanged(job.id, job.kind, job.subject, job.state))
+
+
+class PublishedRunFeed:
+    """A run's steps and summary: kept for the job's page first, then announced. A failure to
+    announce never fails the run."""
+
+    def __init__(self, runs: RunLog, container: AsyncContainer) -> None:
+        self._runs = runs
+        self._container = container
+
+    async def step(self, job_id: int, tool: str, state: ToolState) -> None:
+        await self._runs.step(job_id, tool, state)
+        await self._publish(RunStepped(job_id, tool, state))
+
+    async def summary(self, job_id: int, text: str) -> None:
+        await self._runs.summary(job_id, text)
+        await self._publish(RunSummarized(job_id, text))
+
+    async def _publish(self, change: RunStepped | RunSummarized) -> None:
+        try:
+            async with self._container() as scope:
+                mediator = await scope.get(Mediator)
+                await mediator.publish(change)
+        except Exception as exc:  # noqa: BLE001 - the message may quote the agent
+            log.warning("run %s: not announced: %s", change.job_id, type(exc).__name__)
+
+
+class ForwardJob:
+    def __init__(self, hub: EventHub) -> None:
+        self._hub = hub
+
+    async def handle(self, change: JobChanged) -> None:
+        self._hub.publish(
+            "job",
+            JobEvent(
+                id=change.job_id, kind=change.kind, subject=change.subject, state=change.state
+            ),
+        )
+
+
+class ForwardStep:
+    def __init__(self, hub: EventHub) -> None:
+        self._hub = hub
+
+    async def handle(self, change: RunStepped) -> None:
+        self._hub.publish("run", RunEvent(id=change.job_id, tool=change.tool, state=change.state))
+
+
+class ForwardSummary:
+    def __init__(self, hub: EventHub) -> None:
+        self._hub = hub
+
+    async def handle(self, change: RunSummarized) -> None:
+        self._hub.publish("run", RunEvent(id=change.job_id, summary=change.summary))
 
 
 class CoreSubjectFacts:
@@ -381,12 +465,17 @@ class CoreProvider(Provider):
             RunJobs,
         ]
     )
-    def job_runner(self, store: JobStore, executor: IndexExecutor, runs: RunExecutor) -> JobRunner:
-        return JobRunner(store, executor, runs=runs)
+    def job_runner(
+        self, store: JobStore, executor: IndexExecutor, runs: RunExecutor, events: JobEvents
+    ) -> JobRunner:
+        return JobRunner(store, executor, runs=runs, events=events)
 
     run_executor = provide(DispatchingRunExecutor, provides=RunExecutor)
     subject_facts = provide(CoreSubjectFacts, provides=AnyOf[SubjectFacts, MapPresence])
-    run_log = provide(RunLog, provides=AnyOf[RunLog, RunFeed])
+    run_log = provide(RunLog)
+    run_feed = provide(PublishedRunFeed, provides=RunFeed)
+    job_events = provide(PublishedJobEvents, provides=JobEvents)
+    event_hub = provide(EventHub, provides=AnyOf[EventHub, EventFeed])
 
     @provide
     def agents(self, settings: Settings) -> Agents:
@@ -465,6 +554,10 @@ def _register(m: Mediator) -> None:
     m.register(GetAnswersToReview, GetAnswersToReviewHandler)
     m.register(ReviewAnswers, ReviewAnswersHandler)
     m.register(GetStatus, GetStatusHandler)
+    m.register(FollowEvents, FollowEventsHandler)
+    m.register(JobChanged, ForwardJob)
+    m.register(RunStepped, ForwardStep)
+    m.register(RunSummarized, ForwardSummary)
     m.register(ListModels, ListModelsHandler)
     m.register(InstallModels, InstallModelsHandler)
     m.register(UninstallModels, UninstallModelsHandler)

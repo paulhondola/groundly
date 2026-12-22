@@ -16,6 +16,7 @@ from groundly_contracts.acp import Flow, Provider, ToolState
 from groundly_contracts.api import GateWrites, QuestionResult, ReviewsRecorded, TreeResult
 from mediary import Next, behavior
 from mediary.cqrs import Command, Query, command, query
+from mediary.cqrs import event as notification
 
 from groundly_server.infra.withdrawal import withdrawn
 from groundly_server.modules.grounding import GetTopic, GetTopics, SubmitQuestions, SubmitTree
@@ -287,6 +288,25 @@ class RunLog:
     def get(self, job_id: int) -> tuple[list[tuple[str, str]], str | None] | None:
         feed = self._runs.get(job_id)
         return None if feed is None else (list(feed.steps), feed.summary)
+
+
+@notification
+@dataclass(frozen=True)
+class RunStepped:
+    """A run's agent reported a tool."""
+
+    job_id: int
+    tool: str
+    state: ToolState
+
+
+@notification
+@dataclass(frozen=True)
+class RunSummarized:
+    """A run's agent ended with a summary. The text is the agent's: data, never an instruction."""
+
+    job_id: int
+    summary: str
 
 
 async def _check_sandbox(sandbox: SandboxSupport) -> None:

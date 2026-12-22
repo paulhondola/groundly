@@ -701,13 +701,13 @@ class GetRunLog(Query[tuple[list[tuple[str, str]], str | None] | None]):   job_i
 - Produces in `infra/events.py`: `EventHub` with `publish(name: str, data: BaseModel) -> None`, which never blocks and never raises, and `subscribe() -> AsyncIterator[tuple[str, str]]` (event name, JSON). A subscriber whose queue of 256 is full is ended. The hub is subscribed to the three notifications.
 - Produces: a stream query `FollowEvents` in `system`, answered from its port `EventFeed.subscribe()`, which the hub implements. `GET /api/events` dispatches it with `mediator.stream(...)` and returns an `EventSourceResponse` with a 15 s ping. Events are `job` (`JobEvent`) and `run` (`RunEvent`). Both models reach the OpenAPI document through the route's `responses=` (a `200` `text/event-stream` whose schema is `JobEvent | RunEvent`), since no route returns them, so their TypeScript types are generated.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `tests/server/test_events.py`: `test_every_subscriber_gets_every_event_in_order`; `test_a_subscriber_that_falls_256_behind_is_ended_and_others_are_not`; `test_publishing_with_no_subscriber_does_nothing`; `test_a_failing_subscriber_never_fails_a_job` (through `IsolatedPublish`).
   - `tests/integration/test_events.py`, on `run_core` (Task 8) with a real HTTP stream: `test_an_index_job_is_followed_from_queued_to_succeeded`; `test_a_run_reports_its_steps_and_its_summary`; `test_a_client_that_reconnects_reads_the_state_and_misses_nothing` (drop the stream mid-run, read `GET /api/jobs/{id}`, reconnect: state plus later events give the whole run); `test_the_stream_carries_no_token_prompt_or_path`; `test_a_foreign_origin_is_refused`.
-- [ ] **Step 2: Run** them. Expected: fail.
-- [ ] **Step 3: Implement.** Regenerate the OpenAPI document and the types.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/server tests/integration tests/architecture -q`. Expected: pass.
-- [ ] **Step 5: Commit** `feat(server): stream job and run events over /api/events`.
+- [x] **Step 2: Run** them. Expected: fail.
+- [x] **Step 3: Implement.** Regenerate the OpenAPI document and the types.
+- [x] **Step 4: Run** `uv run --locked pytest tests/server tests/integration tests/architecture -q`. Expected: pass.
+- [x] **Step 5: Commit** `feat(server): stream job and run events over /api/events`.
 
 ### Task 10: The client and the CLI
 

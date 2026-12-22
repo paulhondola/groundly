@@ -2,7 +2,8 @@
 
 import asyncio
 import os
-from contextlib import AsyncExitStack
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack, aclosing
 from dataclasses import dataclass
 from typing import Literal
 
@@ -19,7 +20,14 @@ from groundly_contracts.api import (
 from groundly_contracts.rag import WorkerHealth
 from groundly_contracts.runtime import VERSION
 from groundly_contracts.sandbox import platform_support
-from mediary.cqrs import Command, Query, command, query
+from mediary.cqrs import (
+    Command,
+    Query,
+    StreamQuery,
+    command,
+    query,
+    stream_query,
+)
 
 from groundly_server.infra.workers import WorkerBusy
 from groundly_server.modules.subjects import SubjectBusy, SubjectName, SubjectNotFound
@@ -28,6 +36,7 @@ from groundly_server.modules.system.ports import (
     BridgeControl,
     CacheAdmin,
     CacheSubjects,
+    EventFeed,
     JobActivity,
     ModelAdmin,
     ProcessMemory,
@@ -132,6 +141,22 @@ class GetStatusHandler:
             bridge=await self._service(self._bridge),
             sandbox=await self._service(self._sandbox, platform_support().cause),
         )
+
+
+@stream_query
+@dataclass(frozen=True)
+class FollowEvents(StreamQuery[tuple[str, str] | None]):
+    """What changes from now on: None once listening, then (name, JSON) per event."""
+
+
+class FollowEventsHandler:
+    def __init__(self, feed: EventFeed) -> None:
+        self._feed = feed
+
+    async def handle(self, _query: FollowEvents) -> AsyncIterator[tuple[str, str] | None]:
+        async with aclosing(self._feed.subscribe()) as events:
+            async for event in events:
+                yield event
 
 
 @command

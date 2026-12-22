@@ -1,5 +1,6 @@
 """Outbound ports of the system module."""
 
+from collections.abc import AsyncGenerator
 from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 
@@ -13,6 +14,13 @@ class CacheAdmin(Protocol):
     async def list_cache(self, subjects: list[str]) -> CacheListing: ...
 
     async def clear_cache(self, subjects: list[str]) -> CacheClearResult: ...
+
+
+class EventFeed(Protocol):
+    def subscribe(self) -> AsyncGenerator[tuple[str, str] | None, None]:
+        """None once listening, then each event as (name, JSON). It ends for a listener that
+        falls behind."""
+        ...
 
 
 class CacheSubjects(Protocol):

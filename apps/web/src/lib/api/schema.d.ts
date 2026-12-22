@@ -38,6 +38,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/events": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Events
+     * @description What changes from now on; read the state each time this opens. Nothing is replayed.
+     */
+    get: operations["events_api_events_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/jobs": {
     parameters: {
       query?: never;
@@ -877,6 +897,30 @@ export interface components {
        */
       unavailable_sources?: string[] | null;
     };
+    /** JobEvent */
+    JobEvent: {
+      /** Id */
+      id: number;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "index" | "run";
+      /**
+       * State
+       * @enum {string}
+       */
+      state:
+        | "queued"
+        | "running"
+        | "succeeded"
+        | "failed"
+        | "interrupted"
+        | "cancelling"
+        | "cancelled";
+      /** Subject */
+      subject: string;
+    };
     /**
      * JobInfo
      * @description `sources` None means every source of the subject. `linked` names the source the index
@@ -1056,6 +1100,17 @@ export interface components {
       summary: string | null;
       /** Topic Id */
       topic_id: number | null;
+    };
+    /** RunEvent */
+    RunEvent: {
+      /** Id */
+      id: number;
+      /** State */
+      state?: ("started" | "finished" | "failed") | null;
+      /** Summary */
+      summary?: string | null;
+      /** Tool */
+      tool?: string | null;
     };
     /**
      * RunInfo
@@ -1399,6 +1454,29 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  events_api_events_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/event-stream":
+            | string
+            | components["schemas"]["JobEvent"]
+            | components["schemas"]["RunEvent"];
         };
       };
     };

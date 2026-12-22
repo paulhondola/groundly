@@ -369,3 +369,21 @@ def _alive(process: psutil.Process) -> bool:
         return process.status() != psutil.STATUS_ZOMBIE
     except psutil.NoSuchProcess:
         return False
+
+
+def test_stop_is_not_held_up_by_an_open_event_stream(slow_core):
+    groundly, _course = slow_core
+    info = runtime.read_start()
+    assert info is not None
+    with (
+        concurrent.futures.ThreadPoolExecutor(1) as pool,
+        httpx.stream("GET", f"{info.url}/api/events", timeout=60) as response,
+    ):
+        assert response.status_code == 200
+        reading = pool.submit(response.read)  # raises if the body is cut short
+        started = time.monotonic()
+        stopped = groundly("stop")
+        took = time.monotonic() - started
+        assert stopped.returncode == 0, stopped.stdout + stopped.stderr
+        reading.result(timeout=10)
+    assert took < 4, f"the stop waited {took:.1f} s for the open stream"

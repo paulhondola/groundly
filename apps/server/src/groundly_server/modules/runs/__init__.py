@@ -5,6 +5,8 @@ from groundly_server.modules.runs.application import (
     GetRunScope,
     ListAgents,
     RequestRun,
+    RunStepped,
+    RunSummarized,
     run_token,
 )
 from groundly_server.modules.runs.domain import (
@@ -29,6 +31,8 @@ __all__ = [
     "OutsideRunScope",
     "RequestRun",
     "RunScope",
+    "RunStepped",
+    "RunSummarized",
     "RunTokenRefused",
     "UnknownRunTopic",
     "run_token",
