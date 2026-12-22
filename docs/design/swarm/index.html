@@ -1,0 +1,59 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Groundly swarm objects</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400..500&display=swap">
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#0b0d10;color:#e7eaee;font:16px/1.55 Geist,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1320px;margin:auto;padding-block:clamp(24px,4vw,48px);padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px))}
+h1,h2,h3,p{margin:0}h1,h2,h3{font-weight:560;letter-spacing:-.03em;line-height:1.1;text-wrap:balance}
+h1{font-size:clamp(30px,3.6vw,44px)}h2{font-size:clamp(26px,2.8vw,36px)}h3{font-size:20px}
+.m{color:#a6aeba;max-width:64ch}section{padding-top:clamp(48px,6vw,84px)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.top{justify-content:space-between;gap:16px;margin-bottom:20px}
+button{font:500 14px/1.2 Geist,system-ui,sans-serif;color:inherit;background:none;border:1px solid #3a424e;border-radius:9px;min-height:44px;padding:9px 14px;cursor:pointer}
+button:hover{border-color:#e7eaee}button[aria-pressed=true]{background:#e7eaee;border-color:#e7eaee;color:#101318}
+:focus-visible{outline:2px solid #fff;outline-offset:3px}
+canvas{display:block;width:100%}
+#stage{height:clamp(320px,56vh,600px)}
+.cap{display:flex;flex-wrap:wrap;gap:6px 24px;justify-content:space-between;align-items:baseline;border-top:1px solid #272e38;padding:16px 0 20px}
+code{font:14px/1.5 "Geist Mono",ui-monospace,monospace;color:#c3cad3;overflow-wrap:anywhere}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:clamp(16px,2vw,28px)}
+figure{margin:0;border:1px solid #272e38;border-radius:16px;overflow:hidden;background:#0f1216}
+figure canvas{height:clamp(260px,30vw,400px)}
+figcaption{padding:20px clamp(16px,2vw,26px) 24px;border-top:1px solid #272e38}figcaption p{margin-top:8px}
+@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}#stage{height:320px}figure canvas{height:240px}}
+</style>
+<main>
+ <div class="row top"><h1>What the dots can become</h1><button id="pause">Pause motion</button></div>
+ <canvas id="stage" role="img"></canvas>
+ <div class="cap"><h3 id="name"></h3><code id="says"></code></div>
+ <div class="row" id="pick" role="group" aria-label="Object"></div>
+ <section><div class="row top"><h2>Connect: bridge or plug?</h2><div class="row agents" role="group" aria-label="Agent drawn as"></div></div>
+  <div class="two">
+   <figure><canvas data-o="connect-bridge" role="img" aria-label="Two bodies joined by two streams of dots"></canvas><figcaption><h3>Bridge</h3><p class="m">Shows the exchange. Passages leave as small sheets, and questions come back as beads. The streams get hard to tell apart at small sizes.</p></figcaption></figure>
+   <figure><canvas data-o="connect-plug" role="img" aria-label="A plug sliding towards a socket on the orb"></canvas><figcaption><h3>Plug</h3><p class="m">Understood at once, and it can slide into its socket as the visitor scrolls. It says “connected”, but not what passes between the two.</p></figcaption></figure>
+  </div></section>
+ <section><div class="row top"><h2>Sandbox: box or dome?</h2><div class="row agents" role="group" aria-label="Agent drawn as"></div></div>
+  <div class="two">
+   <figure><canvas data-o="sandbox-box" role="img" aria-label="An agent inside a box with one lit door"></canvas><figcaption><h3>Box</h3><p class="m">Reads as containment. The door is the only bright opening, and stray dots bounce back off the walls.</p></figcaption></figure>
+   <figure><canvas data-o="sandbox-dome" role="img" aria-label="An agent under a glass dome with one lit door"></canvas><figcaption><h3>Dome</h3><p class="m">Softer, and closer to the orb’s own shape. It can also read as a display case, where the agent is shown off and not held in.</p></figcaption></figure>
+  </div></section>
+</main>
+<script src="swarm.js"></script>
+<script>{
+const $ = s => document.querySelector(s), ids = Object.keys(SWARM_OBJECTS)
+let object = 'orb', agent = 'terminal', paused = matchMedia('(prefers-reduced-motion: reduce)').matches
+const stage = new Swarm($('#stage'), {object, agent})
+const pairs = [...document.querySelectorAll('[data-o]')].map(c => new Swarm(c, {object: c.dataset.o, agent, count: 2000}))
+const button = (box, text, run) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.onclick = run; box.append(b); return b }
+const objects = ids.map(id => button($('#pick'), SWARM_OBJECTS[id].action.split(' ')[0] + ': ' + SWARM_OBJECTS[id].name.toLowerCase(), () => { object = id; stage.show(object, agent); label() }))
+const agents = [...document.querySelectorAll('.agents')].flatMap(box => Object.entries(SWARM_AGENTS).map(([id, name]) => [id, button(box, name, () => { agent = id; pairs.forEach(s => s.show(s.canvas.dataset.o, agent)); if (SWARM_OBJECTS[object].agent) stage.show(object, agent); label() })]))
+function label() {
+  const o = SWARM_OBJECTS[object]
+  $('#name').textContent = o.action + ': ' + o.name.toLowerCase(); $('#says').textContent = o.says
+  $('#stage').setAttribute('aria-label', 'Dots forming: ' + o.name)
+  objects.forEach((b, i) => b.setAttribute('aria-pressed', ids[i] === object)); agents.forEach(([id, b]) => b.setAttribute('aria-pressed', id === agent))
+}
+function motion() { $('#pause').textContent = paused ? 'Play motion' : 'Pause motion'; [stage, ...pairs].forEach(s => s.pause(paused)) }
+$('#pause').onclick = () => { paused = !paused; motion() }
+label(); motion()
+}</script>
