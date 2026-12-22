@@ -592,9 +592,10 @@ class RetryJobHandler:
             if job.kind == "import" and exists:
                 manifest = await asyncio.to_thread(self._subjects.manifest, job.subject)
                 assert manifest is not None  # it exists
+                name = own_spelling(job.subject, manifest.name)
                 if (job.params or {}).get("replace"):
-                    raise ReplaceRetryRefused(cmd.job_id, manifest.name)
-                raise SubjectExists(manifest.name, job.subject)
+                    raise ReplaceRetryRefused(cmd.job_id, name)
+                raise SubjectExists(name, job.subject)
             return await self._runner.retry(cmd.job_id)
 
 

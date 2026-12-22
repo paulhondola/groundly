@@ -817,6 +817,30 @@ async def test_an_import_retry_needs_no_existing_subject_and_refuses_an_existing
     await runner.shutdown()
 
 
+async def test_an_import_retry_refusal_never_names_a_damaged_manifest_name(tmp_path):
+    from groundly_server.modules.jobs.application import RetryJobHandler
+
+    async def broken(_cancel):
+        raise JobFailed("no")
+
+    registry = FileRegistry(tmp_path / "home")
+    runner, store, _ = await make(importer=ScriptedImporter(broken))
+    handler = RetryJobHandler(runner, store, SubjectCatalog(registry, InMemorySubjectStore()))
+    keeping = await runner.enqueue_import("os", "/b", False)
+    replacing = await runner.enqueue_import("db", "/b", True)
+    await finished(store, replacing.id)
+    for name in ("os", "db"):
+        registry.write_manifest(Manifest(name, None, "t"))
+        manifest = tmp_path / "home/subjects" / name / "manifest.json"
+        manifest.write_text(manifest.read_text().replace(f'"{name}"', '"other"'))
+
+    with pytest.raises(SubjectExists, match="^os already exists — "):
+        await handler.handle(RetryJob(keeping.id))
+    with pytest.raises(ReplaceRetryRefused, match="^db exists.*--as db --replace`$"):
+        await handler.handle(RetryJob(replacing.id))
+    await runner.shutdown()
+
+
 async def test_an_import_retry_for_a_busy_subject_is_refused_as_busy(tmp_path):
     from groundly_server.modules.jobs.application import RetryJobHandler
 

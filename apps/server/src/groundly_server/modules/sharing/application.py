@@ -327,9 +327,11 @@ def _refuse_taken(subjects: SubjectFiles, subject: str, replace: bool) -> None:
     if (other := subjects.other_case(subject)) is not None:
         raise SubjectExists(other, subject)
     manifest = subjects.manifest(subject)
-    # A disk that ignores case finds another spelling's folder here: never replaced.
-    if manifest is not None and (not replace or manifest.name != subject):
-        raise SubjectExists(manifest.name, subject)
+    if manifest is not None:
+        # A disk that ignores case finds another spelling's folder here: never replaced.
+        name = own_spelling(subject, manifest.name)
+        if not replace or name != subject:
+            raise SubjectExists(name, subject)
 
 
 class GetImportInfoHandler:

@@ -360,6 +360,18 @@ def test_a_folder_recreated_between_the_two_renames_does_not_lose_the_old_subjec
     assert _tree(folder) == (before if second_fails else new)
 
 
+@pytest.mark.parametrize("damaged", ["other", 7])
+def test_placing_over_a_damaged_manifest_name_goes_by_the_subjects_own(tmp_path, damaged):
+    folder, staged = _old(tmp_path), _stage(tmp_path)
+    (folder / "manifest.json").write_text(
+        json.dumps({"name": damaged, "title": None, "created_at": "t"}), encoding="utf-8"
+    )
+    with pytest.raises(SubjectExists, match="^os already exists — "):
+        FileRegistry(tmp_path).place(staged, "os", replace=False)
+    FileRegistry(tmp_path).place(staged, "os", replace=True)
+    assert FileRegistry(tmp_path).manifest("os").name == "os"
+
+
 @pytest.mark.parametrize("replace", [False, True])
 def test_a_folder_without_a_manifest_at_the_target_refuses_the_placing(tmp_path, replace):
     folder = tmp_path / "subjects" / "os"

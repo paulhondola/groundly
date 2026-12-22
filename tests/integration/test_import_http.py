@@ -224,6 +224,45 @@ async def test_an_existing_name_is_refused_and_as_imports_beside_it(core, tmp_pa
         assert (await _post(client, tmp_path / "bad.groundly")).status_code == 422
 
 
+def _bytes(folder) -> dict:
+    return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+async def test_a_failed_replacing_import_is_not_retried_over_the_subject(
+    core, tmp_path, monkeypatch
+):
+    _app, client = core
+    path = sound_bundle(tmp_path)
+    assert (await _imported(client, path))["state"] == "succeeded"
+    subject = tmp_path / "home/subjects/apd"
+    before = _bytes(subject)
+
+    def full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ZipBundles, "extract", full)
+        failed = await _imported(client, path, replace=True)
+    assert failed["state"] == "failed", failed
+    r = await client.post(f"/api/jobs/{failed['id']}/retry", json={})
+    assert r.status_code == 409 and "--replace`" in r.json()["detail"]
+    assert _bytes(subject) == before
+
+
+async def test_a_subject_with_a_damaged_manifest_name_can_be_replaced(core, tmp_path):
+    _app, client = core
+    path = sound_bundle(tmp_path)
+    assert (await _imported(client, path))["state"] == "succeeded"
+    manifest = tmp_path / "home/subjects/apd/manifest.json"
+    manifest.write_text(manifest.read_text().replace('"apd"', '"other"'))
+    info = await client.post("/api/import/info", json={"path": str(path)})
+    assert info.json()["exists"], info.text  # so the CLI asks
+    refused = await _post(client, path)
+    assert refused.status_code == 409 and refused.json()["detail"].startswith("apd already")
+    assert (await _imported(client, path, replace=True))["state"] == "succeeded"
+    assert json.loads(manifest.read_text())["name"] == "apd"
+
+
 async def _attempt(client, token: str) -> None:
     """Draw from the whole subject and submit the first choice question."""
     drawn = await _draw(client)

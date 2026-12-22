@@ -316,6 +316,24 @@ async def test_a_name_differing_only_in_case_is_refused_at_the_request_and_in_th
     assert manifest.read_bytes() == before
 
 
+@pytest.mark.parametrize("damaged", ['"other"', "7"])
+async def test_a_damaged_manifest_name_is_refused_and_replaced_under_the_subjects_own(
+    tmp_path, damaged
+):
+    rig = _Rig(tmp_path)
+    rig.make_subject()
+    manifest = rig.home / "subjects/apd/manifest.json"
+    manifest.write_text(manifest.read_text().replace('"apd"', damaged), encoding="utf-8")
+    path = sound_bundle(tmp_path)
+    for attempt in (_enqueue(rig, path), _run(rig, path)):
+        with pytest.raises(SubjectExists, match="^apd already exists — "):
+            await attempt
+    assert (await _info(rig, path)).exists  # so the CLI asks before it replaces
+    assert await _enqueue(rig, path, replace=True) == "job"
+    assert await _run(rig, path, replace=True) is False
+    assert rig.registry.manifest("apd").name == "apd"
+
+
 async def test_the_job_checks_the_name_again(tmp_path):
     rig = _Rig(tmp_path)
     path = sound_bundle(tmp_path)

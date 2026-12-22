@@ -291,8 +291,10 @@ class FileRegistry:
             exists = (target / "manifest.json").is_file()
             if exists:
                 held = self.manifest(subject)
-                if held is not None and (not replace or held.name != subject):
-                    raise SubjectExists(held.name, subject)
+                if held is not None:
+                    name = own_spelling(subject, held.name)
+                    if not replace or name != subject:
+                        raise SubjectExists(name, subject)
             target.parent.mkdir(parents=True, exist_ok=True)
             replaced.mkdir(parents=True, exist_ok=True)
             # A subject an earlier failure left here is the student's only copy of it: it is
