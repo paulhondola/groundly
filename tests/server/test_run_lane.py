@@ -499,3 +499,22 @@ async def test_the_runs_span_carries_its_outcome_and_counts(tmp_path, stopped):
         "groundly.isolation": "held",
         **{f"groundly.{name}": n for name, n in SOME.items()},
     }
+
+
+async def test_cancelling_a_run_whose_end_was_not_recorded_stops_no_other_job():
+    class Flaky(InMemoryJobStore):
+        async def save(self, job: Job) -> None:
+            if job.kind == "run" and job.state == "succeeded":
+                raise OSError("disk I/O error")
+            await super().save(job)
+
+    runner, store, index, runs = await make(store=Flaky())
+    await runner.enqueue_index("db", None)
+    await index.next()
+    run = await write(runner, "os")
+    (await runs.next()).finish()
+    await asyncio.sleep(0.05)
+    assert (await store.get(run.id)).state == "running"
+    await runner.cancel(run.id)
+    assert not index.cancels["db"].is_set()
+    await runner.shutdown()

@@ -244,8 +244,11 @@ class JobRunner:
                     self._links.pop(job_id, None)
                 await self._save(job)
                 self._waiting.pop(job_id, None)
-            if stop:
-                (self._cancel if run is None else run.cancel).set()
+            # A row left running by a failed save belongs to neither lane: stop nothing.
+            if stop and run is not None:
+                run.cancel.set()
+            elif stop and job is current:
+                self._cancel.set()
             await self._advance()
             return job
 
