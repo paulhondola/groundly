@@ -40,11 +40,17 @@ class SubjectBusy(RuntimeError):
 
 
 class SubjectExists(RuntimeError):
-    def __init__(self, subject: str) -> None:
-        super().__init__(
-            f"{subject} already exists — import it under another name with `--as`, "
-            "or replace it with `--replace`"
-        )
+    def __init__(self, subject: str, asked: str | None = None) -> None:
+        if asked is None or asked == subject:
+            super().__init__(
+                f"{subject} already exists — import it under another name with `--as`, "
+                "or replace it with `--replace`"
+            )
+        else:
+            super().__init__(
+                f"{subject} already exists, and {asked} differs from it only in case — pass "
+                f"`--as {subject} --replace` to replace it, or another name with `--as`"
+            )
 
 
 class SubjectName:

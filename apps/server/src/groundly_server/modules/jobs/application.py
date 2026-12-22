@@ -97,7 +97,9 @@ class JobRunner:
         self._now = now
         self._lock = asyncio.Lock()
         self._queue: asyncio.Queue[int] = asyncio.Queue()
-        self._queued: dict[str, int] = {}  # subject -> its queued job's id
+        # Both keyed by the subject's name casefolded: a disk that ignores case holds apd and APD
+        # in one folder. refuse_busy keeps one spelling at a time under a key.
+        self._queued: dict[str, tuple[str, int]] = {}  # -> its queued job: subject, id
         self._links: dict[int, trace.SpanContext] = {}  # queued job id -> request span
         self._current: Job | None = None
         self._cancel = asyncio.Event()
@@ -116,7 +118,7 @@ class JobRunner:
     def admission(self, subject: str) -> asyncio.Lock:
         """Held while a job for the subject is admitted and while the subject is removed."""
         # ponytail: one small lock per subject name ever seen, kept for the process's life
-        return self._admissions.setdefault(subject, asyncio.Lock())
+        return self._admissions.setdefault(subject.casefold(), asyncio.Lock())
 
     async def enqueue_index(
         self,
@@ -142,12 +144,14 @@ class JobRunner:
 
     async def refuse_busy(self, subject: str, kind: str) -> None:
         """An import runs alone: it is refused beside any job of its subject, and any job
-        beside it."""
+        beside it. So is every request under another spelling of a busy subject's name."""
         active = self.active(subject)
         if active is not None and (
-            kind == "import" or (await self._get(active[0])).kind == "import"
+            kind == "import"
+            or active[0] != subject
+            or (await self._get(active[1])).kind == "import"
         ):
-            raise SubjectBusy(subject, *active)
+            raise SubjectBusy(*active)
 
     async def _enqueue(
         self,
@@ -161,8 +165,9 @@ class JobRunner:
         if self._stopped:
             raise CoreStopping()
         await self.refuse_busy(subject, kind)
-        queued_id = self._queued.get(subject)
-        if queued_id is not None:  # an index job: an import is refused above
+        queued = self._queued.get(subject.casefold())
+        if queued is not None:  # an index job of this subject: anything else is refused above
+            queued_id = queued[1]
             job = await self._get(queued_id)
             job.sources = merge_sources(job.sources, sources)
             if params is not None:
@@ -175,7 +180,7 @@ class JobRunner:
             Job(kind, subject, sources, created_at=self._now(), retry_of=retry_of, params=params)
         )
         assert job.id is not None
-        self._queued[subject] = job.id
+        self._queued[subject.casefold()] = subject, job.id
         _record_enqueue(job.id, retry_of)
         ctx = trace.get_current_span().get_span_context()
         if ctx.is_valid:
@@ -196,7 +201,7 @@ class JobRunner:
             stop = job.request_cancel(self._now())
             if job.state != before:
                 if before == "queued":
-                    self._queued.pop(job.subject, None)
+                    self._queued.pop(job.subject.casefold(), None)
                     self._links.pop(job_id, None)
                 await self._store.save(job)
             if stop:
@@ -215,24 +220,26 @@ class JobRunner:
         """A new job linked to the old one, of its kind and with its parameters."""
         async with self._lock:
             job = await self.retryable(job_id)
-            queued_id = self._queued.get(job.subject)
-            if queued_id is not None:
-                raise RetryRefused(job_id, queued_id, job.subject)
+            queued = self._queued.get(job.subject.casefold())
+            if queued is not None:
+                raise RetryRefused(job_id, queued[1], job.subject)
             return await self._enqueue(job.kind, job.subject, job.sources, job.params, job_id)
 
-    def active(self, subject: str) -> tuple[int, str] | None:
-        """The subject's running (or cancelling) job, else its queued one. The worker's job is
-        already finished during its final save, and is then not reported."""
+    def active(self, subject: str) -> tuple[str, int, str] | None:
+        """The subject's running (or cancelling) job, else its queued one, as the job names the
+        subject, its id and its state. Case is ignored. The worker's job is already finished
+        during its final save, and is then not reported."""
+        key = subject.casefold()
         current = self._current
         if (
             current is not None
-            and current.subject == subject
+            and current.subject.casefold() == key
             and current.id is not None
             and current.state in ("running", "cancelling")
         ):
-            return current.id, current.state
-        queued_id = self._queued.get(subject)
-        return None if queued_id is None else (queued_id, "queued")
+            return current.subject, current.id, current.state
+        queued = self._queued.get(key)
+        return None if queued is None else (*queued, "queued")
 
     def running(self) -> tuple[int, str] | None:
         """The running or cancelling job as (id, subject), or None."""
@@ -325,8 +332,8 @@ class JobRunner:
             except BaseException:
                 self._current = None
                 raise
-            if self._queued.get(job.subject) == job_id:
-                del self._queued[job.subject]
+            if self._queued.get(job.subject.casefold()) == (job.subject, job_id):
+                del self._queued[job.subject.casefold()]
             link = self._links.pop(job_id, None)
 
         async def record(outcome: FileOutcome) -> None:

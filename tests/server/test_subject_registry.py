@@ -308,6 +308,19 @@ def test_placing_over_an_existing_subject_is_refused_without_replace(tmp_path):
     assert _tree(folder) == before and _tree(staged) == waiting
 
 
+@pytest.mark.parametrize("replace", [False, True])
+def test_placing_over_a_subject_that_differs_only_in_case_is_refused(tmp_path, replace):
+    """The manifest at the target names another spelling, as a disk that ignores case shows it."""
+    folder, staged = _old(tmp_path), _stage(tmp_path)
+    (folder / "manifest.json").write_text(
+        '{"name": "OS", "title": null, "created_at": "t"}', encoding="utf-8"
+    )
+    before, waiting = _tree(folder), _tree(staged)
+    with pytest.raises(SubjectExists, match="^OS already exists, and os differs"):
+        FileRegistry(tmp_path).place(staged, "os", replace=replace)
+    assert _tree(folder) == before and _tree(staged) == waiting
+
+
 def test_a_replace_removes_everything_the_old_subject_had(tmp_path):
     folder, staged = _old(tmp_path), _stage(tmp_path)
     _write(tmp_path / "transfers/replaced-copies/os/lab/old.pdf", "old")

@@ -143,7 +143,7 @@ class _Course:
     def admission(self, subject: str) -> asyncio.Lock:
         return self.locks.setdefault(subject, asyncio.Lock())
 
-    def active(self, subject: str) -> tuple[int, str] | None:
+    def active(self, subject: str) -> tuple[str, int, str] | None:
         return self.job
 
     # Bundles
@@ -272,7 +272,7 @@ async def test_a_changed_file_refuses_the_export_and_names_it(tmp_path, count, s
 @pytest.mark.parametrize("state", ["queued", "running"])
 async def test_a_busy_subject_is_refused(tmp_path, state):
     course = _Course(tmp_path)
-    course.job = (7, state)
+    course.job = ("apd", 7, state)
     with pytest.raises(SubjectBusy, match="7"):
         await _export(course)
     assert course.staging() == [] and course.asked == []

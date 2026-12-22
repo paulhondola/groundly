@@ -241,8 +241,10 @@ class FileRegistry:
             if (leftover := self.leftover(subject)) is not None:
                 raise LeftoverSubjectData(leftover)
             exists = (target / "manifest.json").is_file()
-            if exists and not replace:
-                raise SubjectExists(subject)
+            if exists:
+                held = self.manifest(subject)
+                if held is not None and (not replace or held.name != subject):
+                    raise SubjectExists(held.name, subject)
             target.parent.mkdir(parents=True, exist_ok=True)
             replaced.mkdir(parents=True, exist_ok=True)
             # A subject an earlier failure left here is the student's only copy of it: it is

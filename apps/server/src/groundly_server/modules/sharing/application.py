@@ -131,7 +131,7 @@ class _Export:
             if manifest is None:
                 raise SubjectNotFound(subject)
             if (active := self._admissions.active(subject)) is not None:
-                raise SubjectBusy(subject, *active)
+                raise SubjectBusy(*active)
             materials = sorted(
                 (
                     m
@@ -321,8 +321,10 @@ def _target(manifest: BundleManifest, name: str | None) -> str:
 def _refuse_taken(subjects: SubjectFiles, subject: str, replace: bool) -> None:
     if (folder := subjects.leftover(subject)) is not None:
         raise LeftoverSubjectData(folder)
-    if not replace and subjects.manifest(subject) is not None:
-        raise SubjectExists(subject)
+    manifest = subjects.manifest(subject)
+    # A disk that ignores case finds another spelling's folder here: never replaced.
+    if manifest is not None and (not replace or manifest.name != subject):
+        raise SubjectExists(manifest.name, subject)
 
 
 class GetImportInfoHandler:
@@ -364,7 +366,7 @@ class EnqueueImportHandler:
         async with self._admissions.admission(target):
             _refuse_taken(self._subjects, target, cmd.replace)
             if (active := self._admissions.active(target)) is not None:
-                raise SubjectBusy(target, *active)
+                raise SubjectBusy(*active)
             return await self._admissions.enqueue_import(target, cmd.path, cmd.replace)
 
 

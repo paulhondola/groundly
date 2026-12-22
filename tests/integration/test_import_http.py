@@ -416,3 +416,50 @@ async def test_a_cancelled_a_failed_and_an_interrupted_import_place_nothing_and_
         r = await client.post(f"/api/jobs/{job['id']}/retry", json={})
         assert (await wait_job(client, r.json()["id"]))["state"] == "succeeded"
     assert (tmp_path / "home/subjects/apd/manifest.json").is_file()
+
+
+def _case_insensitive(folder) -> bool:
+    (folder / "probe").touch()
+    return (folder / "PROBE").exists()
+
+
+async def test_another_spelling_of_a_busy_subject_is_refused(core, tmp_path, monkeypatch):
+    """With apd's index job queued, and then with an import of apd running."""
+    _app, client = core
+    folder = tmp_path / "corpus"
+    folder.mkdir()
+    shutil.copy(PDF, folder / PDF.name)
+    assert (await indexed(client, "apd", path=str(folder)))["state"] == "succeeded"
+    one_folder = _case_insensitive(tmp_path)
+
+    async def refused(response, job: int) -> None:
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"].startswith(f"apd has job {job} "), response.text
+
+    async with _held_build(monkeypatch) as (started, release):
+        first = (await _post(client, sound_bundle(tmp_path, subject="other"))).json()
+        await started.wait()
+        queued = (await client.post("/api/subjects/apd/index", json={})).json()["id"]
+        replacing = await _post(client, sound_bundle(tmp_path), name="APD", replace=True)
+        if one_folder:  # the name is refused before the job is looked at
+            assert replacing.status_code == 409 and "differs" in replacing.json()["detail"]
+            await refused(await client.get("/api/subjects/APD/export/info"), queued)
+            await refused(await client.post("/api/subjects/APD/remove", json={}), queued)
+        else:
+            await refused(replacing, queued)
+        release.set()
+        await wait_job(client, first["id"])
+        assert (await wait_job(client, queued))["state"] == "succeeded"
+
+    async with _held_build(monkeypatch) as (started, release):
+        running = (await _post(client, sound_bundle(tmp_path), replace=True)).json()["id"]
+        await started.wait()
+        await refused(await client.post("/api/subjects/APD/index", json={}), running)
+        linking = await client.post("/api/subjects/APD/index", json={"path": str(folder)})
+        await refused(linking, running)
+        if one_folder:
+            await refused(await client.post("/api/subjects/APD/remove", json={}), running)
+        release.set()
+        assert (await wait_job(client, running))["state"] == "succeeded"
+    listed = (await client.get("/api/subjects")).json()["subjects"]
+    assert sorted(s["name"] for s in listed) == ["apd", "other"]

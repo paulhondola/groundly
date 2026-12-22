@@ -315,7 +315,7 @@ class RemoveSubjectHandler:
         # none can reach the RAG service between this check and the removal.
         async with self._jobs.admission(subject):
             if (active := self._jobs.active(subject)) is not None:
-                raise SubjectBusy(subject, *active)
+                raise SubjectBusy(*active)
             if not await asyncio.to_thread(self._exists, subject):
                 raise SubjectNotFound(subject)
             await self._rag.drop(subject)

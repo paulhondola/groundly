@@ -145,7 +145,7 @@ async def test_one_running_one_queued_and_a_third_request_joins_the_queue():
     running = await runner.enqueue_index("os", ["a"])
     await executor.next_call()
     assert (await store.get(running.id)).state == "running"
-    assert runner.active("os") == (running.id, "running")
+    assert runner.active("os") == ("os", running.id, "running")
 
     queued = await runner.enqueue_index("os", ["b"])
     assert queued.id != running.id and queued.state == "queued"
@@ -189,7 +189,7 @@ async def test_cancel_after_a_commit_keeps_it_and_records_cancelled():
     job = await runner.enqueue_index("os", None)
     await asyncio.wait_for(committed.wait(), 2)
     assert (await runner.cancel(job.id)).state == "cancelling"
-    assert runner.active("os") == (job.id, "cancelling")
+    assert runner.active("os") == ("os", job.id, "cancelling")
     assert (await finished(store, job.id)).state == "cancelled"
     assert [o.relative_path for o in await store.items(job.id)] == ["one.pdf"]
     await runner.shutdown()
@@ -217,7 +217,7 @@ async def test_cancel_is_idempotent_and_never_touches_a_finished_job():
 
     assert (await runner.cancel(queued.id)).state == "cancelled"
     assert (await runner.cancel(queued.id)).state == "cancelled"
-    assert runner.active("os") == (running.id, "running")
+    assert runner.active("os") == ("os", running.id, "running")
     assert (await runner.cancel(running.id)).state == "cancelling"
     assert (await runner.cancel(running.id)).state == "cancelling"
     assert call.cancel.is_set()
@@ -392,7 +392,7 @@ async def test_active_sees_a_job_while_the_worker_starts_it():
     runner, _, _ = await make(done(), store=store)
     job = await runner.enqueue_index("os", None)
     await finished(store, job.id)
-    assert seen == [(job.id, "running")]
+    assert seen == [("os", job.id, "running")]
     await runner.shutdown()
 
 
@@ -455,7 +455,7 @@ async def test_a_start_that_cannot_be_recorded_leaves_the_job_queued_and_runnabl
         await asyncio.sleep(0.01)
     # jobs.db and the runner agree: still queued, so a request joins it and remove refuses.
     assert (await store.get(first.id)).state == "queued"
-    assert runner.active("os") == (first.id, "queued")
+    assert runner.active("os") == ("os", first.id, "queued")
     assert (await runner.enqueue_index("os", ["a"])).id == first.id
     second = await runner.enqueue_index("db", None)
     await executor.next_call()
@@ -867,3 +867,75 @@ async def test_a_stopped_core_leaves_a_running_import_interrupted():
     await runner.shutdown()
     got = await store.get(job.id)
     assert (got.state, got.reason) == ("interrupted", SERVER_STOPPED)
+
+
+# A disk that ignores case holds apd and APD in one folder, so the jobs hold them as one subject.
+
+
+@pytest.mark.parametrize("state", ["queued", "running"])
+async def test_a_subject_is_busy_under_any_spelling_and_is_named_as_it_exists(state):
+    gate = asyncio.Event()
+    runner, store, executor = await make(blocked(gate), blocked(gate), importer=ScriptedImporter())
+    if state == "queued":
+        await runner.enqueue_index("db", None)  # holds the lane
+    job = await runner.enqueue_index("apd", None)
+    if state == "running":
+        await executor.next_call()
+    before = len(store.jobs)
+    for request in (
+        runner.enqueue_index("APD", None),
+        runner.enqueue_import("APD", "/b", True),
+    ):
+        with pytest.raises(SubjectBusy, match=f"^apd has job {job.id} {state}"):
+            await request
+    assert runner.active("Apd") == ("apd", job.id, state)
+    assert runner.admission("APD") is runner.admission("apd")
+    assert len(store.jobs) == before
+    gate.set()
+    await finished(store, job.id)
+    assert runner.active("APD") is None and runner.queued() == 0
+    await runner.shutdown()
+
+
+async def test_two_first_imports_differing_only_in_case_do_not_both_run():
+    importer = ScriptedImporter()
+    runner, store, _ = await make(importer=importer)
+    first = await runner.enqueue_import("apd", "/b", False)
+    with pytest.raises(SubjectBusy, match=f"^apd has job {first.id}"):
+        await runner.enqueue_import("APD", "/b", False)
+    await finished(store, first.id)
+    assert importer.calls == [("apd", "/b", False)]
+    await runner.shutdown()
+
+
+async def test_a_cancelled_queued_job_frees_every_spelling():
+    gate = asyncio.Event()
+    runner, store, _ = await make(blocked(gate), done())
+    await runner.enqueue_index("db", None)
+    queued = await runner.enqueue_index("apd", None)
+    await runner.cancel(queued.id)
+    assert runner.active("APD") is None
+    again = await runner.enqueue_index("APD", None)
+    gate.set()
+    assert (await finished(store, again.id)).state == "succeeded"
+    await runner.shutdown()
+
+
+async def test_clearing_every_cache_takes_one_admission_for_two_spellings():
+    """A disk that tells case apart can hold both; their one lock must not be taken twice."""
+    from groundly_server.modules.system import ClearCache
+    from groundly_server.modules.system.application import ClearCacheHandler
+
+    class Subjects:
+        def names(self):
+            return ["APD", "apd"]
+
+    class Cache:
+        async def clear_cache(self, targets):
+            return list(targets)
+
+    runner, _, _ = await make()
+    handler = ClearCacheHandler(Cache(), Subjects(), runner)
+    cleared = await asyncio.wait_for(handler.handle(ClearCache(all_subjects=True)), 2)
+    assert cleared == ["APD", "apd"]
+    await runner.shutdown()

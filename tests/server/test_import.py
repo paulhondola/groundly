@@ -66,7 +66,7 @@ class _Rig:
         self.log: list[str] = []
         self.hooks: dict[str, object] = {}
         self.lock = asyncio.Lock()
-        self.job: tuple[int, str] | None = None
+        self.job: tuple[str, int, str] | None = None
         self.enqueued: list[tuple] = []
         self.counts = MapCounts(2, 1)
         self.existing_questions = 0
@@ -266,7 +266,7 @@ async def test_the_request_refuses_what_the_job_would(tmp_path):
     (rig.home / "subjects/left").mkdir(parents=True)
     with pytest.raises(LeftoverSubjectData):
         await _enqueue(rig, path, "left", replace=True)
-    rig.job = (7, "queued")
+    rig.job = ("apd", 7, "queued")
     with pytest.raises(SubjectBusy, match="7"):
         await _enqueue(rig, path, replace=True)
     assert rig.enqueued == []
@@ -275,6 +275,31 @@ async def test_the_request_refuses_what_the_job_would(tmp_path):
     assert await _enqueue(rig, path, replace=True) == "job"
     assert await _enqueue(rig, path, "fresh") == "job"
     assert rig.enqueued == [("apd", str(path), True), ("fresh", str(path), False)]
+
+
+def _other_case(rig: _Rig) -> Path:
+    """apd as a disk that ignores case shows it at APD: its folder, its own name inside."""
+    folder = rig.home / "subjects/APD"
+    folder.mkdir(parents=True)
+    path = folder / "manifest.json"
+    path.write_text('{"name": "apd", "title": "Mine", "created_at": "t"}', encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("replace", [False, True])
+async def test_a_name_differing_only_in_case_is_refused_at_the_request_and_in_the_job(
+    tmp_path, replace
+):
+    rig = _Rig(tmp_path)
+    path = sound_bundle(tmp_path)
+    manifest = _other_case(rig)
+    before = manifest.read_bytes()
+    for attempt in (_enqueue(rig, path, "APD", replace), _run(rig, path, "APD", replace)):
+        with pytest.raises(SubjectExists, match="^apd already exists, and APD differs") as refused:
+            await attempt
+        assert "`--as apd --replace`" in str(refused.value)
+    assert rig.enqueued == [] and "extract" not in rig.log
+    assert manifest.read_bytes() == before
 
 
 async def test_the_job_checks_the_name_again(tmp_path):
@@ -291,7 +316,7 @@ async def test_the_job_checks_the_name_again(tmp_path):
 
 async def test_the_job_does_not_refuse_itself_as_busy(tmp_path):
     rig = _Rig(tmp_path)
-    rig.job = (1, "running")
+    rig.job = ("apd", 1, "running")
     assert await _run(rig, sound_bundle(tmp_path)) is False
     assert _placed(rig)
 

@@ -132,7 +132,7 @@ Unknown subject: `404`. Busy, stale, or no usable index for a chosen `index` par
 
 1. The file exists, is a zip and holds a `bundle.json` that passes the manifest checks below. Only the manifest is read.
 2. The target name is `name`, or the bundle's own.
-3. If the subject exists and `replace` is false, the request is refused: "apd already exists — import it under another name with `--as`, or replace it with `--replace`". A folder left at that name without a manifest refuses it too, as it refuses a link.
+3. If the subject exists and `replace` is false, the request is refused: "apd already exists — import it under another name with `--as`, or replace it with `--replace`". A folder left at that name without a manifest refuses it too, as it refuses a link. A target that differs from an existing subject only in case is refused even with `replace`, at the request, in the job and at placing: on a disk that ignores case it is that subject's folder.
 4. If the subject has a queued or running job, the request is refused, naming it.
 5. A job of kind `import` is queued for the target name. The reply is `202` with the job.
 
@@ -200,6 +200,7 @@ An imported map and bank were admitted by another Groundly. This install checks 
 - The runner picks the executor by kind. Both kinds share the index lane, so one runs at a time.
 - An import job is never merged with another request. While a subject has a queued or running import job, an index request for it is refused, naming the job.
 - Index requests still merge into the subject's queued index job, and their folders to mirror merge with them.
+- A subject's admission and its active job ignore the case of its name. While a subject has a queued or running job, a request under another spelling is refused, naming the job and the subject as the job names it.
 - `jobs.db` is upgraded in place. The jobs reply and `groundly jobs` show the kind.
 
 Phase 8 adds kind `run` and its own lane to the same module. The two changes meet in the job's fields and its table. Whichever lands second takes the other in.
