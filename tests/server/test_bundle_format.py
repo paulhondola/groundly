@@ -124,7 +124,10 @@ def both(*changes):
 NFC = unicodedata.normalize("NFC", "ș.pdf")
 NFD = unicodedata.normalize("NFD", "ș.pdf")
 
+DEEPEST = "/".join(["a"] * 63 + ["x.pdf"])  # 64 segments
+
 FAULTS = {
+    "path-too-deep": (path(f"a/{DEEPEST}"), "65 segments"),
     "format": (put("format", 2), "format 2"),
     "format-bool": (put("format", True), "format"),
     "format-float": (put("format", 1.0), "format"),
@@ -292,6 +295,12 @@ def test_names_the_scan_accepts_are_accepted():
     files(("s1", "build"), ("s1", "notes"), ("s2", "notes/a.pdf"))(data)
     read = sharing.read_manifest(json.dumps(data).encode())
     assert [f.relative_path for f in read.files] == ["build", "notes", "notes/a.pdf"]
+
+
+def test_a_path_of_64_segments_is_accepted():
+    data = json.loads(sharing.manifest_bytes(manifest()))
+    path(DEEPEST)(data)
+    assert sharing.read_manifest(json.dumps(data).encode()).files[0].relative_path == DEEPEST
 
 
 def test_a_manifest_in_another_order_reads_in_the_stated_one():

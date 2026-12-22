@@ -209,6 +209,18 @@ async def test_a_subject_whose_file_names_import_would_refuse_is_not_exported(
     assert course.staging() == []
 
 
+async def test_a_file_too_deep_for_import_is_refused_by_name_and_one_at_the_limit_is_not(
+    tmp_path,
+):
+    course = _Course(tmp_path, "x.pdf")
+    deepest = "/".join(["a"] * 63 + ["x.pdf"])  # 64 segments
+    course.rows = [_material(deepest, b"x")]
+    await _export(course, "index,map,questions")
+    course.rows = [_material(f"a/{deepest}", b"x")]
+    with pytest.raises(NotExportable, match=f"course/a/{deepest}"):
+        await _export(course, "index,map,questions")
+
+
 @pytest.mark.parametrize(
     ("rows", "named"),
     [

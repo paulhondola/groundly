@@ -29,6 +29,8 @@ IGNORED_SEGMENTS = frozenset({"node_modules", "venv", "dist", "build", "__pycach
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _MAX_SEGMENT_BYTES = 255
+# Comparing paths for clashes costs the square of their depth.
+_MAX_SEGMENTS = 64
 _MAX_INTEGER = 2**63 - 1  # the largest a column holds
 _MAX_PAGES = 1_000_000
 _MAX_TITLE, _MAX_SHORT = 200, 100
@@ -211,6 +213,11 @@ def _name(value: Any, kind: str) -> str:
 
 def _relative_path(value: Any) -> str:
     path = _str(value, "relative_path")
+    # Counted before the split: a hostile path holds millions of segments.
+    if (depth := path.count("/") + 1) > _MAX_SEGMENTS:
+        raise InvalidBundle(
+            f"a path of {depth} segments, over {_MAX_SEGMENTS}: it starts {path[:80]!r}"
+        )
     if "\\" in path or "\0" in path:
         raise InvalidBundle(f"{path!r} holds a backslash or a NUL")
     segments = path.split("/")
