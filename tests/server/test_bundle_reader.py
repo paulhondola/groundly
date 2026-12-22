@@ -162,6 +162,8 @@ def test_the_path_must_be_an_absolute_path_of_a_file(tmp_path):
         ZipBundles().manifest(Path("apd.groundly"))
     with pytest.raises(InvalidBundle, match="not a file"):
         ZipBundles().manifest(tmp_path)
+    with pytest.raises(InvalidBundle, match="not the path"):
+        ZipBundles().manifest(tmp_path / "a\0b")
 
 
 _End = namedtuple("_End", "entries size offset")

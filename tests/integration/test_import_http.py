@@ -107,6 +107,7 @@ async def test_a_round_trip_keeps_search_the_map_and_the_bank_and_starts_without
             read["demo"].structured_content, "demo", "copy"
         )
 
+        assert not (tmp_path / "home/subjects/copy/progress.db").exists()
         r = await client.get("/api/subjects/copy/test", params={"topic": topic_id})
         again = r.json()
         assert sorted(q["id"] for q in again["questions"]) == sorted(ids)
@@ -118,13 +119,6 @@ async def test_a_round_trip_keeps_search_the_map_and_the_bank_and_starts_without
         assert taken.status_code == 200, taken.text
         assert len((await client.get("/api/subjects/copy/attempts")).json()["attempts"]) == 1
         assert _transfers(tmp_path) == []
-
-
-async def test_an_imported_subject_has_no_history_of_its_own(core, tmp_path):
-    async with _course(core, tmp_path) as (_mcp, client, *_):
-        await _imported(client, await _export(client, tmp_path), name="copy")
-        assert not (tmp_path / "home/subjects/copy/progress.db").exists()
-        assert (await client.get("/api/subjects/copy/attempts")).json()["attempts"] == []
 
 
 async def test_an_unmapped_subject_round_trips_with_the_default_parts(core, tmp_path):
@@ -230,19 +224,46 @@ async def test_an_existing_name_is_refused_and_as_imports_beside_it(core, tmp_pa
         assert (await _post(client, tmp_path / "bad.groundly")).status_code == 422
 
 
+async def _attempt(client, token: str) -> None:
+    """Draw from the whole subject and submit the first choice question."""
+    drawn = await _draw(client)
+    question = next(q for q in drawn["questions"] if q["kind"] == "single")
+    r = await client.post(
+        "/api/subjects/demo/attempts",
+        json={
+            "token": token,
+            "bank": drawn["bank"],
+            "answers": [{"question_id": question["id"], "selected": [0]}],
+        },
+        headers=ORIGIN,
+    )
+    assert r.status_code == 200, r.text
+
+
+async def _attempts(client) -> list:
+    r = await client.get("/api/subjects/demo/attempts")
+    assert r.status_code == 200, r.text
+    return r.json()["attempts"]
+
+
 async def test_replace_replaces_and_drops_the_old_history(core, tmp_path):
     async with _course(core, tmp_path) as (_mcp, client, *_):
         before_hits, before_tree = await _hits(client, "demo"), await _tree(client, "demo")
         assert before_hits and before_tree["topics"]
+        await _attempt(client, "old")
+        assert len(await _attempts(client)) == 1
         progress = tmp_path / "home/subjects/demo/progress.db"
-        progress.write_bytes(b"old history")
+        assert progress.is_file()
         path = sound_bundle(tmp_path, subject="demo", title="Replaced")
         job = await _imported(client, path, replace=True)
         assert job["state"] == "succeeded", job
         assert not progress.exists()
+        assert await _attempts(client) == []
         assert [t["title"] for t in (await _tree(client, "demo"))["topics"]] == ["Scheduling"]
         r = await client.get("/api/subjects/demo/search", params={"q": "deadlock circular wait"})
         assert "mutual exclusion" in r.json()["hits"][0]["text"]
+        await _attempt(client, "new")
+        assert len(await _attempts(client)) == 1
         assert list((tmp_path / "home/transfers/replaced").iterdir()) == []
 
 
@@ -328,36 +349,7 @@ async def test_an_import_is_refused_while_an_index_job_is_queued_or_running(
         await wait_job(client, r.json()["id"])
 
 
-async def test_a_cancelled_and_a_failed_import_place_nothing_and_a_retry_imports(
-    core, tmp_path, monkeypatch
-):
-    _app, client = core
-    path = sound_bundle(tmp_path)
-    async with _held_build(monkeypatch) as (started, release):
-        job = (await _post(client, path)).json()
-        await started.wait()
-        await client.post(f"/api/jobs/{job['id']}/cancel", json={})
-        await asyncio.sleep(0.1)
-        release.set()
-        assert (await wait_job(client, job["id"]))["state"] == "cancelled"
-    assert not (tmp_path / "home/subjects/apd").exists() and _transfers(tmp_path) == []
-
-    def full(*args, **kwargs):
-        raise OSError(28, "No space left on device")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(ZipBundles, "extract", full)
-        r = await client.post(f"/api/jobs/{job['id']}/retry", json={})
-        failed = await wait_job(client, r.json()["id"])
-    assert (failed["state"], failed["error"]) == ("failed", "the disk is full")
-    assert not (tmp_path / "home/subjects/apd").exists()
-
-    r = await client.post(f"/api/jobs/{failed['id']}/retry", json={})
-    assert (await wait_job(client, r.json()["id"]))["state"] == "succeeded"
-    assert (tmp_path / "home/subjects/apd/manifest.json").is_file()
-
-
-async def test_an_interrupted_import_places_nothing_and_a_retry_imports(
+async def test_a_cancelled_a_failed_and_an_interrupted_import_place_nothing_and_a_retry_imports(
     tmp_path, cached_models, monkeypatch
 ):
     rag_client = httpx.AsyncClient(
@@ -386,9 +378,30 @@ async def test_an_interrupted_import_places_nothing_and_a_retry_imports(
             yield client
 
     path = sound_bundle(tmp_path)
+    async with started_core() as client:
+        async with _held_build(monkeypatch) as (started, release):
+            job = (await _post(client, path)).json()
+            await started.wait()
+            await client.post(f"/api/jobs/{job['id']}/cancel", json={})
+            await asyncio.sleep(0.1)
+            release.set()
+            assert (await wait_job(client, job["id"]))["state"] == "cancelled"
+        assert not (tmp_path / "home/subjects/apd").exists() and _transfers(tmp_path) == []
+
+        def full(*args, **kwargs):
+            raise OSError(28, "No space left on device")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(ZipBundles, "extract", full)
+            r = await client.post(f"/api/jobs/{job['id']}/retry", json={})
+            failed = await wait_job(client, r.json()["id"])
+        assert (failed["state"], failed["error"]) == ("failed", "the disk is full")
+        assert not (tmp_path / "home/subjects/apd").exists()
+
     async with _held_build(monkeypatch) as (started, release):
         async with started_core() as client:
-            job = (await _post(client, path)).json()
+            r = await client.post(f"/api/jobs/{failed['id']}/retry", json={})
+            job = r.json()
             await started.wait()
         assert not (tmp_path / "home/subjects/apd").exists()
         assert _transfers(tmp_path), "left for the next start"

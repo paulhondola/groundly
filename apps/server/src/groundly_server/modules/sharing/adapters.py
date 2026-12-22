@@ -93,10 +93,14 @@ def _opened(path: Path) -> Iterator[zipfile.ZipFile]:
         if not stat.S_ISREG(path.stat().st_mode):
             raise InvalidBundle(f"{path} is not a file")
         handle = path.open("rb")
+    except InvalidBundle:
+        raise
     except (FileNotFoundError, NotADirectoryError):
         raise BundleNotFound(path) from None
     except OSError as e:
         raise _unreadable(path, e) from None
+    except ValueError:  # a NUL in it
+        raise InvalidBundle("that is not the path of a file") from None
     with handle:
         _check_end(handle)
         try:
