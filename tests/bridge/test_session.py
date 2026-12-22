@@ -105,6 +105,72 @@ async def test_a_tool_the_run_was_not_given_is_foreign(tmp_path):
     assert b.core.calls == []
 
 
+UNNAMED = {"tool_update": None, "id": "u"}
+
+
+def one_violation(events) -> str:
+    (violation,) = of(events, "violation")
+    assert violation.code == "foreign_tool"
+    return end(events).outcome
+
+
+async def test_a_call_never_named_is_foreign_when_the_turn_ends(tmp_path):
+    steps = [UNNAMED, UNNAMED | {"status": "completed"}]
+    async with bridge(Fake(tmp_path, steps=steps)) as b:
+        events = await b.run()
+    assert one_violation(events) == "violated"
+    assert of(events, "tool") == []
+
+
+async def test_a_name_may_arrive_any_time_during_the_turn(tmp_path):
+    late = {"tool_update": "mcp__groundly__search", "id": "u", "status": "completed"}
+    async with bridge(Fake(tmp_path, steps=[UNNAMED, SEARCH, late])) as b:
+        events = await b.run()
+    assert end(events).outcome == "completed"
+    assert of(events, "violation") == []
+
+
+async def test_a_stopped_turn_with_an_unnamed_call_stays_stopped_and_is_violated(tmp_path):
+    async with bridge(Fake(tmp_path, steps=[UNNAMED, SEARCH, {"sleep": 30}]), stop_grace=20) as b:
+        assert (await b.start()).status_code == 202
+        await b.until(lambda e: e.state == "finished")
+        assert (await b.client.post("/runs/1/stop")).status_code == 204
+        events = await b.ended()
+    assert one_violation(events) == "stopped"
+
+
+async def test_a_permission_request_for_a_reported_unnamed_call_is_one_violation(tmp_path):
+    steps = [UNNAMED, {"permission": None, "id": "u"}, SEARCH]
+    async with bridge(Fake(tmp_path, steps=steps)) as b:
+        events = await b.run()
+    assert one_violation(events) == "violated"
+    assert b.core.calls == []
+
+
+async def test_leaving_the_permission_mode_fails_the_run(tmp_path):
+    async with bridge(Fake(tmp_path, steps=[{"set_mode": "auto"}, SEARCH])) as b:
+        events = await b.run()
+        assert await b.sandboxes() == []
+    assert end(events).outcome == "failed"
+    assert end(events).cause == "the agent left the permission mode"
+    assert of(events, "violation") == []
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        {"announce_mode": True, "steps": [SEARCH]},
+        {"steps": [{"set_mode": "default"}, SEARCH]},
+        {"steps": [{"set_mode": None}, SEARCH]},
+    ],
+    ids=["the starting mode, before the prompt", "still default", "no mode option"],
+)
+async def test_other_config_updates_leave_the_run_alone(tmp_path, script):
+    async with bridge(Fake(tmp_path, **script)) as b:
+        events = await b.run()
+    assert end(events).outcome == "completed"
+
+
 async def test_a_stop_after_the_result_ends_the_run_once(tmp_path):
     async with bridge(Fake(tmp_path, steps=[SEARCH])) as b:
         assert (await b.start()).status_code == 202

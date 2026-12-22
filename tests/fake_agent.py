@@ -4,10 +4,14 @@ FAKE_AGENT_SCRIPT names a JSON file that says what it does:
 
     {"protocol_version": 2, "mode_takes": true, "ignore_cancel": false,
      "steps": [{"call": "search", "arguments": {...}}, {"permission": "Bash"},
-               {"tool_update": "Bash"}, {"sleep": 30}, {"print": "not json"}, {"exit": 3}],
+               {"tool_update": "Bash"}, {"set_mode": "auto"}, {"sleep": 30},
+               {"print": "not json"}, {"exit": 3}],
      "stop_reason": "end_turn", "summary": "Stored 2 questions."}
 
-`{"permission": null}` asks about a call it gives no name. FAKE_AGENT_RESULTS, when set, receives
+`{"permission": null}` asks about a call it gives no name, and `{"tool_update": null}` reports
+one. Either takes an "id" to speak of one call again. `set_mode` reports the config options with
+that mode, or with none when null. "announce_mode" reports the starting mode before the mode is
+set. FAKE_AGENT_RESULTS, when set, receives
 one JSON line per tool call, and FAKE_AGENT_SEEN what the session and its prompts held."""
 
 import asyncio
@@ -103,6 +107,8 @@ class FakeAgent:
         return schema.NewSessionResponse(session_id=SESSION, config_options=[self._mode_option()])
 
     async def set_config_option(self, config_id, session_id, value, **kwargs):
+        if self.script.get("announce_mode"):
+            await self._options([self._mode_option()])
         if config_id == "mode" and self.script.get("mode_takes", True):
             self.mode = value
         return schema.SetSessionConfigOptionResponse(config_options=[self._mode_option()])
@@ -139,9 +145,13 @@ class FakeAgent:
         if "call" in step:
             await self._call(step["call"], step.get("arguments", {}))
         elif "permission" in step:
-            await self._ask(self._next_id(), step["permission"])
+            await self._ask(step.get("id") or self._next_id(), step["permission"])
         elif "tool_update" in step:
-            await self._update(self._next_id(), "pending", name=step["tool_update"])
+            call_id = step.get("id") or self._next_id()
+            await self._update(call_id, step.get("status", "pending"), name=step["tool_update"])
+        elif "set_mode" in step:
+            self.mode = step["set_mode"] or self.mode
+            await self._options([self._mode_option()] if step["set_mode"] else [])
         elif "sleep" in step:
             await asyncio.sleep(step["sleep"])
         elif "print" in step:
@@ -193,6 +203,11 @@ class FakeAgent:
             schema.SessionToolCallUpdate(
                 session_update="tool_call_update", tool_call_id=call_id, status=status, **named
             )
+        )
+
+    async def _options(self, options: list) -> None:
+        await self._send(
+            schema.ConfigOptionUpdate(session_update="config_option_update", config_options=options)
         )
 
     async def _idle(self, stop_reason: str) -> None:

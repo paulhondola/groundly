@@ -34,6 +34,7 @@ _CAUSE = 200
 _STOPPED = "the agent stopped unexpectedly"
 _NOT_ACP = "the agent sent something that is not ACP"
 _NO_MODE = "the agent did not accept the permission mode"
+_LEFT_MODE = "the agent left the permission mode"
 # The protocol's own stop reasons. The field is free text, so any other is the agent's writing.
 _REASONS = frozenset({"cancelled", "max_tokens", "max_turn_requests", "refusal"})
 _FINAL = {"completed": "finished", "failed": "failed", "cancelled": "failed"}
@@ -41,6 +42,10 @@ _FINAL = {"completed": "finished", "failed": "failed", "cancelled": "failed"}
 
 class _Fault(Exception):
     """A run's end with a cause of the bridge's own wording."""
+
+
+def _mode(options):
+    return next((o for o in options if o.config_id == "mode"), None)
 
 
 def _cancelled() -> schema.RequestPermissionResponse:
@@ -334,8 +339,7 @@ class Run:
             )
         except RequestError as exc:
             raise _Fault(_NO_MODE) from exc
-        mode = next((o for o in answer.config_options if o.config_id == "mode"), None)
-        if getattr(mode, "current_value", None) != "default":
+        if getattr(_mode(answer.config_options), "current_value", None) != "default":
             raise _Fault(_NO_MODE)
 
     # The ACP client.
@@ -348,10 +352,18 @@ class Run:
             call = update.tool_call_id
             self._statuses[call] = status or self._statuses.get(call)
             self._judge(call)
+        elif kind == "config_option_update" and self._prompted:
+            # Before the prompt the agent may still report the mode it started in.
+            mode = _mode(update.config_options)
+            if mode is not None and getattr(mode, "current_value", None) != "default":
+                self._decide("failed", _LEFT_MODE)
         elif kind in ("agent_message_chunk", "agent_message"):
             self._said(kind, update)
         elif kind == "state_update" and getattr(update, "state", None) == "idle" and self._prompted:
             self._idle.set()
+            # A call that was reported and never named cannot be shown to be on the list.
+            if self._statuses.keys() - self._names.keys():
+                self._violate()
             reason = update.stop_reason
             if reason == "end_turn":
                 self._decide("completed")
