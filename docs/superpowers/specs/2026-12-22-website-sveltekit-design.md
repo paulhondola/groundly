@@ -22,6 +22,7 @@ All three pages exist in `website/` as plain HTML, CSS and JavaScript. Their hea
 
 - Three.js, or any new swarm effect.
 - Choosing a host, a domain or a deployment job.
+- A limit on the size of the scripts. Paul set none.
 - New copy or a redesign. The OCR results, the second ranking method and the paper link are added when Paul has them, not by this port. `docs/website.md` asks for planned features to carry a status label. That check belongs to publication, not to this port.
 
 **This would be a failure even if it works:** a page looks "almost" the same, the dots move differently, a page or its link disappears part-way, or the marketing site ends up inside the student install.
@@ -122,11 +123,10 @@ Accessibility stays at least as good as today: keyboard use of the question, the
 1. `website/` builds to static files that work at the root and under a sub-folder.
 2. All three pages are ported, no old page, script or stylesheet remains in `website/` or `website/static/`, and nothing links to them.
 3. Every check above passes, locally and in CI.
-4. Each page's JavaScript is at most 60 KB compressed. Today they are 16 KB (Study), 23 KB (Research) and 20 KB (Engineering).
-5. The swarm's script time per frame is no more than a fifth above the old one's, on the same machine.
-6. Leaving a page stops its swarm's frame loop and removes its pinned scenes' listeners.
-7. The student install is unchanged: nothing from `website/` is in any Python package.
-8. `website/README.md`, `AGENTS.md` (workspace table), the frontend rule in `.claude/rules/conventions.md` and the frontend entry in the v2 architecture spec describe the website, in the same pull request. `docs/website.md` links to the three pages in `website/` instead of the prototype.
+4. The swarm's script time per frame is no more than a fifth above the old one's, on the same machine.
+5. Leaving a page stops its swarm's frame loop and removes its pinned scenes' listeners.
+6. The student install is unchanged: nothing from `website/` is in any Python package.
+7. `website/README.md`, `AGENTS.md` (workspace table), the frontend rule in `.claude/rules/conventions.md` and the frontend entry in the v2 architecture spec describe the website, in the same pull request. `docs/website.md` links to the three pages in `website/` instead of the prototype.
 
 ## Before starting
 

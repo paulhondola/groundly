@@ -55,10 +55,11 @@ Run with `/deliver`.
 | `website/src/lib/research/` | `rewind.ts`, `ocr.ts`, `ranking.ts`, `results.ts`, the two demos and one component per chart |
 | `website/src/lib/engineering/` | `pen.ts`, `board.ts`, `run.ts` |
 | `website/src/routes/` | `/`, `/research`, `/engineering`, and `/swarm` for us |
+| `website/src/hooks.client.ts`, `hooks.ts` | Keeps the place after a reload; opens the pages' `.html` links under `pnpm run dev` |
 | `website/recorded/` | What the old site drew and computed, and `trace.js`, which sums up a scene drawing |
 | `tests/website/` | Behavior tests, their static host and, until Task 9, the recorder and the comparison |
 
-One file per object matters for size: the bundler puts a whole module in a shared file as soon as two pages use part of it.
+One file per object, so that a page loads only the objects it shows: the bundler puts a whole module in a shared file as soon as two pages use part of it.
 
 ---
 
@@ -319,7 +320,7 @@ type Props = {
 ### Task 4: What the pages share
 
 **Files:**
-- Create: `website/src/lib/story.ts`, `website/src/lib/components/{SitePage,TopBar,Footer,Start,Commands,ScrollStory,Step}.svelte`
+- Create: `website/src/lib/story.ts`, `website/src/lib/components/{SitePage,TopBar,Footer,Start,Commands,ScrollStory,Step}.svelte`, `website/src/hooks.client.ts`
 - Modify: `website/src/app.css`, `website/src/routes/+layout.svelte`, `website/src/app.html`
 - Test: `website/src/lib/story.test.ts`, `website/src/lib/components/shared.test.ts`
 
@@ -389,7 +390,26 @@ test("one more object than steps: the first morph plays while the story scrolls 
 <svelte:window onpagehide={() => (history.scrollRestoration = "auto")} />
 ```
 
-  At the end of `<body>` in `src/app.html`, after the div with `%sveltekit.body%`, add `<script>scrollY; history.replaceState(null, "");</script>` with this reason: reading `scrollY` lays the page out, so the browser returns to the saved place before it follows a `#` in the address. Clearing SvelteKit's entry keeps it from scrolling there a second time when its scripts arrive, which would throw back a visitor who has already scrolled on.
+  SvelteKit still scrolls to the place it saved when its scripts start, which would throw back a visitor who has already scrolled on. Two more pieces prevent that. At the end of `<body>` in `src/app.html`, after the div with `%sveltekit.body%`:
+
+```html
+<script>
+  scrollY; // Lays the page out, so the browser returns to the saved place before it follows a # in the address.
+</script>
+```
+
+  And `src/hooks.client.ts`:
+
+```ts
+import type { ClientInit } from "@sveltejs/kit/hooks";
+
+/** SvelteKit scrolls to the place it saved. Once the browser has put the page back, the visitor may have scrolled on, so forget that place. At the top, SvelteKit still has to do it. */
+export const init: ClientInit = () => {
+  if (scrollY) history.replaceState(null, "");
+};
+```
+
+  Clear the entry only here. `init` always runs before SvelteKit reads it. Cleared later, or by a script in the page, Back inside the page can stop working. Under `pnpm run dev`, SvelteKit warns about this call once (`history_api_conflict`); leave it.
 
 - [ ] **Step 4: Write the components** from the old header, footer, closing section, `commands.js` and `story.js`.
   - `ScrollStory` creates its swarm with 3,000 dots above 900 px and 2,200 otherwise, decided once. `frame` reads the width each time: `{x: .73, y: .52, w: .245, h: .36}` above 900 px, else `{x: .5, y: .325, w: .44, h: .172}`. When it mounts, on scroll and on resize it calls `scrub` with `storyAt`'s result and the agent `terminal`. Without the first call, Engineering would open on the orb instead of the boxes.
@@ -403,7 +423,7 @@ test("one more object than steps: the first morph plays while the story scrolls 
 - Create: `website/src/lib/study/{practice,lanes}.ts`, `website/src/lib/study/{Practice,Slide}.svelte`, `website/src/routes/{+page,+error}.svelte`, `website/src/hooks.ts`
 - Modify: `tests/website/test_links.py`
 - Delete, in the commit that adds the route: `website/static/{index.html,study.css,study.js}`
-- Test: `website/src/lib/study/practice.test.ts`, `tests/website/{test_study,test_size}.py`
+- Test: `website/src/lib/study/practice.test.ts`, `tests/website/test_study.py`
 
 **Interfaces:**
 
@@ -437,14 +457,13 @@ export function assign(costs: readonly number[], threads: number): { thread: num
   - `test_crossing_900_px_moves_the_dots`: resizing from 1000 to 800 px wide on the second step moves the middle of the lit pixels from about 73% to about 50% of the canvas's width.
   - `test_the_page_reads_without_javascript`: the first question and its options, the five commands and the data table are visible, and the hidden slide holds its text.
 
-  In `test_links.py`, `test_reload_and_back_keep_the_place`: an init script keeps every `scrollY` the page has, frame by frame. Reload at 3,000 px, then follow the Research link from there and go back. Each time a route handler holds every `.js` request for 600 ms. The page is at 3,000 before they go, every value is 0 or 3,000, and the last one is 3,000. Follow the link with a script (`link.click()`), because Playwright's own click scrolls the page first. Do both once more and turn the wheel by 500 while the requests are held: the page ends at 3,500. Then do both from `index.html#practice` at 4,000 px, after the page has stopped gliding and without a route handler: every value is 0 or 4,000, and the last one is 4,000.
+  In `test_links.py`, `test_reload_and_back_keep_the_place`: an init script keeps every `scrollY` the page has, frame by frame. Reload at 3,000 px, then follow the Research link from there and go back. Each time a route handler holds every `.js` request for 600 ms. The page is at 3,000 before they go, no value lies between 0 and 3,000, and the last one is 3,000. Values above 3,000 don't count: a route handler turns the browser's cache off, and Chromium can then show another place until the fonts are there. Follow the link with a script (`link.click()`), because Playwright's own click scrolls the page first. Do both once more and turn the wheel by 500 while the requests are held: the page ends at 3,500. Then do both from `index.html#practice` at 4,000 px, after the page has stopped gliding and without a route handler: the place where it had stopped is never among the values, and the last one is 4,000. Last, open `index.html` afresh, go to 3,000 px, follow "Try a question" with a script, wait until the page has stopped gliding, and go back: it ends at 3,000.
 
   Also there, `test_the_main_buttons_answer_the_mouse`: a mouse click on "Try a question", "See the results" and "Follow a request" ends at `index.html#practice`, `research.html#results` and `engineering.html#board`. The canvas of a scroll story must not lie over them.
 
   Also there, `test_a_wrong_address_leads_to_the_study_page`, at both hosts, for `nothing` and `no/such/page.html`: the status is 404, the title is "Groundly: page not found", and the link "Go to the study page" opens Study. Clear `problems` after the 404, which the browser logs.
 
-  In `test_size.py`, `test_scripts_stay_under_60_kb`, for each page in a list that starts with `index.html`: the scripts the page requests add up to at most 60 × 1024 bytes, each compressed with `gzip` at level 9.
-- [ ] **Step 3: Run both.** Expected: the unit tests fail to import. Of the browser tests, only three fail: `test_the_page_reads_without_javascript` and `test_an_answer_given_before_the_script_loads_counts`, because the old page builds its question in a script, and `test_a_wrong_address_leads_to_the_study_page`. The others describe today's behavior and pass on the old page.
+- [ ] **Step 3: Run both.** Expected: the unit tests fail to import. Of the browser tests, only three fail: `test_the_page_reads_without_javascript` and `test_an_answer_given_before_the_script_loads_counts`, because the old page builds its question in a script, and `test_a_wrong_address_leads_to_the_study_page`. The others describe today's behavior and pass on the old page, except that `test_reload_and_back_keep_the_place` now and then fails there: without a cache, Chromium can leave the old page at the other place.
 - [ ] **Step 4: Build the page** from the old `index.html`, `study.js` and `study.css`. Stories: `orb book connect-plug agent-play map question` (`#story`) and `phone-link share-copies`. The badge has 700 dots, the frame `{x: .5, y: .5, w: .44, h: .42}`, and shows `check` while the topic is mastered, else `question`.
   - Bind the inputs with `bind:group` and `bind:value`, which keep what was entered before the script loaded. Every press of a tab starts its question over, also the current tab's.
   - Charts here and on Research keep a width of 640 until they can measure themselves, so the built HTML holds them. A hidden one measures 0, which must not be used: `bind:clientWidth={null, (now) => now && (width = now)}`.
@@ -526,7 +545,6 @@ export const TRIAL: { least: number; most: number; source: Source };
 
 **Files:**
 - Create: `website/src/routes/research/+page.svelte`, `website/src/lib/research/*.svelte` (the OCR demo, the ranking demo and one component per chart: funnel, versions, moves, interval, gate, census)
-- Modify: `tests/website/test_size.py` (add `research.html`)
 - Delete, in the commit that adds the route: `website/static/{research.html,research.css,rewind.js,ocr-score.js,ranking.js,results.js}`
 - Test: `tests/website/{scenes,test_research}.py`
 
@@ -545,17 +563,15 @@ export const TRIAL: { least: number; most: number; source: Source };
   - `test_a_link_to_a_section_lands_on_it`: `research.html#results` opened directly, at 1440 and 375 px wide. After the fonts have loaded and 500 ms, the section's top is within 4 px of 84.
   - `test_the_paper_link_is_hidden`.
 - [ ] **Step 2: Run them.** Expected: only `test_the_page_reads_without_javascript` and `test_a_link_to_a_section_lands_on_it` fail. The old page writes its scene lines from a script, and it is still gliding down after 500 ms. The others describe today's behavior and pass on it.
-- [ ] **Step 3: Build the page** from the old `research.html`, `research.css` and the drawing code of the old scripts. Stories: `pipeline scan rows` (`#story`) and `rows memory`. Scene: `<PinnedScene id="pipeline" tall={560} narrow={480} basis={520}>`. Both demos start as today: the second mistake, and every search and the reranker on, following page 35. The ranking chart also measures its height, so its default is the height the CSS gives it. The funnel's height depends on its width, and it stands above other sections, so give it in CSS instead of from a script: `calc(min(13px, round(100cqw, 1px) / 40) * 10 + 62px)` inside a `container-type: inline-size` box. It rounds because the old script read `clientWidth`, which is rounded. The two gate charts also change height with their width, and the last story, `#start` and the footer stand below them. Each card (`.gates > div`) gets `container-type: inline-size`, and the chart gets, with `--dots` as its number of dots: `--wide: round(100cqw, 1px); --row: clamp(18, round(down, tan(atan2(var(--wide), 14px)) + 0.001, 1), 35); height: calc(round(up, var(--dots) / var(--row), 1) * var(--wide) / var(--row));`. Nothing above `#results` then moves when the script starts.
+- [ ] **Step 3: Build the page** from the old `research.html`, `research.css` and the drawing code of the old scripts. Stories: `pipeline scan rows` (`#story`) and `rows memory`. Scene: `<PinnedScene id="pipeline" tall={560} narrow={480} basis={520}>`. Both demos start as today: the second mistake, and every search and the reranker on, following page 35. The ranking chart also measures its height, so its default is the height the CSS gives it. The funnel's height depends on its width, and it stands above other sections, so give it in CSS instead of from a script: `calc(min(13px, round(100cqw, 1px) / 40) * 10 + 62px)` inside a `container-type: inline-size` box. It rounds because the old script read `clientWidth`, which is rounded. The two gate charts also change height with their width, and the last story, `#start` and the footer stand below them. Each card (`.gates > div`) gets `container-type: inline-size`, and the chart gets, with `--dots` as its number of dots: `--wide: round(100cqw, 1px); --row: clamp(18, round(down, tan(atan2(var(--wide), 14px)) + 0.001, 1), 35); height: calc(round(up, var(--dots) / var(--row) - 0.001, 1) * var(--wide) / var(--row));`. Both 0.001 absorb rounding errors, which would make rows a dot short or add an empty row (Firefox does at 950 px). Nothing above `#results` then moves when the script starts.
 - [ ] **Step 4: Check that numbers are entered once.** `grep -rnE '0\.[0-9]{2}|\b(257|321|350|420|4,?224|624|579)\b' website/src/routes/research website/src/lib/research --include='*.svelte'` prints only drawing sizes, the scale from 0.6 to 0.9, BM25's `b = 0.75`, "at least 0.05 higher" and the invented sums of the "How a page earns its place" section. Those stay.
 - [ ] **Step 5: Build, then compare** with `uv run --locked python -m tests.website.looks research`. Expected: 0 differ on every line.
-- [ ] **Step 6: Check the size.** **Open, to settle before the run:** a trial put this page at 65.9 KB as planned and 63.1 KB at the leanest, both without Tailwind's class names, so 60 KB can't be met. Paul sets the new limit, here, in Task 5 Step 2 and in the spec. If `test_size.py` fails, first check that no page loads `catalogue.ts` and that this page's scripts hold only its own objects. If it still fails, stop and return `blocked` with the sizes: the limit is Paul's to change.
-- [ ] **Step 7: Run the checks and commit** `feat(website): port the research page`.
+- [ ] **Step 6: Run the checks and commit** `feat(website): port the research page`.
 
 ### Task 8: The Engineering page
 
 **Files:**
 - Create: `website/src/lib/engineering/{pen,board,run}.ts`, `website/src/routes/engineering/+page.svelte`
-- Modify: `tests/website/test_size.py` (add `engineering.html`)
 - Delete, in the commit that adds the route: `website/static/{engineering.html,engineering.css,engineering.js,site.css,swarm.js,story.js,scenes.js,commands.js}`
 - Test: `website/src/lib/engineering/scenes.test.ts`, `tests/website/test_engineering.py`
 
@@ -581,7 +597,7 @@ export const TRIAL: { least: number; most: number; source: Source };
 - Delete: `tests/website/{old_site,record,looks}.py`, `website/recorded/frame-time.mjs`
 
 - [ ] **Step 1: Compare all three pages once more:** `pnpm run build:test`, then `uv run --locked python -m tests.website.looks index research engineering`. Expected: 0 differ on every line.
-- [ ] **Step 2: Measure once more:** `node recorded/frame-time.mjs` in `website/`. Expected: a ratio of at most 1.2. Put it and the three page sizes in your note.
+- [ ] **Step 2: Measure once more:** `node recorded/frame-time.mjs` in `website/`. Expected: a ratio of at most 1.2. Put it in your note.
 - [ ] **Step 3: Check the student install.** `uv build --all-packages --out-dir <a temporary folder>`, then list every wheel and archive in it. Expected: no path contains `website/`.
 - [ ] **Step 4: Delete the four files above.** They need the old site and have done their work. The recordings and `trace.js` stay, because unit tests read them.
 - [ ] **Step 5: Update the documents.** `docs/website.md`: its introduction and table link to `../website/src/routes/+page.svelte`, `../website/src/routes/research/+page.svelte` and `../website/src/routes/engineering/+page.svelte` instead of the prototype. `website/README.md`: the final folders, where to change a question, a measured number, a command or an object, and that `recorded/` holds what the hand-written site at `a21feea` drew.
