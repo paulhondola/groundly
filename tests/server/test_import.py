@@ -44,6 +44,7 @@ from groundly_server.modules.subjects import (
     LeftoverSubjectData,
     Manifest,
     Source,
+    SourcesFileInvalid,
     SubjectBusy,
     SubjectExists,
 )
@@ -689,3 +690,14 @@ async def test_another_case_of_a_subject_is_refused_on_a_disk_that_tells_case_ap
             await attempt
     assert rig.enqueued == [] and rig.staging() == []
     assert await _enqueue(rig, path, replace=True) == "job"  # its exact name still replaces
+
+
+async def test_an_unreadable_subject_file_is_the_jobs_cause_with_its_text(tmp_path, caplog):
+    rig = _Rig(tmp_path)
+    broken = SourcesFileInvalid(tmp_path / "manifest.json", "manifest", "not JSON")
+
+    def unreadable():
+        raise broken
+
+    rig.hooks["extract"] = unreadable
+    assert await _as_job(rig, sound_bundle(tmp_path), caplog) == str(broken)

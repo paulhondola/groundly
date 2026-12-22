@@ -106,7 +106,7 @@ class SourceIsCopied(ValueError):
     def __init__(self, name: str) -> None:
         super().__init__(
             f"{name} is a copied source — run "
-            "`groundly index <subject> <folder> --copy` to refresh it"
+            f"`groundly index <subject> <folder> --copy --name {name}` to refresh it"
         )
 
 

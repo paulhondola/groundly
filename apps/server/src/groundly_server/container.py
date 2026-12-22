@@ -143,6 +143,7 @@ from groundly_server.modules.subjects import (
     Outline,
     RemoveSubject,
     SetTitle,
+    SourcesFileInvalid,
     SubjectBusy,
     SubjectExists,
 )
@@ -234,6 +235,7 @@ _IMPORT_CAUSES = (
     BundleNotFound,
     SubjectExists,
     LeftoverSubjectData,
+    SourcesFileInvalid,
     SubjectBusy,
     RagFailed,
     RagUnavailable,

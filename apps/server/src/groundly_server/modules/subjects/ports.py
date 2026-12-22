@@ -112,8 +112,8 @@ class RagAdmin(Protocol):
 
 class ActiveJobs(Protocol):
     def active(self, subject: str) -> tuple[str, int, str] | None:
-        """The subject's queued, running or cancelling job as (id, state); None when it has
-        none."""
+        """The subject's queued, running or cancelling job as (subject as the job names it, id,
+        state); None when it has none."""
         ...
 
     def admission(self, subject: str) -> AbstractAsyncContextManager[object]:

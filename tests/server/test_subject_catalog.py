@@ -156,7 +156,7 @@ def test_a_mode_change_is_refused_both_ways(tmp_path: Path) -> None:
         (_folder(tmp_path, "c"), "notes"),  # given
         (linked, "notes"),  # given, for a folder already linked
     ]:
-        with pytest.raises(SourceIsCopied, match="notes is a copied source"):
+        with pytest.raises(SourceIsCopied, match="notes is a copied source.*--copy --name notes`"):
             catalog.link("demo", folder, name)
 
     assert record.read_bytes() == before
