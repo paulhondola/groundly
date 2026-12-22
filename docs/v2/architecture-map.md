@@ -355,7 +355,7 @@ flowchart TB
 | Evidence and topics in `subject.db` (schema 2, upgraded in place) | 6a |
 | Questions in `subject.db` | 6b |
 | `progress.db` (attempts and answers, owned by `infra/progress_db.py`, used only by `practice`) | 7 |
-| Copied sources under the subject's `materials/`, staging for bundles and copies under `transfers/` (cleared at the next start; a subject or copy that a stopped replace set aside is put back first, and a set-aside subject whose name was taken again is kept) | 9a |
+| Copied sources under the subject's `materials/`, staging for bundles and copies under `transfers/` (cleared at the next start; what a stopped replace set aside is put back first; a set-aside subject whose name was taken again is deleted only when an import took it) | 9a |
 | General configuration commands | 9b |
 | `remote.db` | 9c |
 | `activity.db` | 9d |
