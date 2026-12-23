@@ -176,10 +176,10 @@ export function review(root: string, report: Review) {
     requireCondition(nothing, `Only a blocker that breaks nothing can be deferred: ${breaks.join(", ")} can't wait`);
   }
   // A later review reads only the fix, so earlier advice and waivers it doesn't mention still count.
-  // Only a blocker replaces a waiver: the same finding as advice would let the PR merge without Paul.
+  // Only an open blocker replaces a waiver: the same finding as advice, or deferred, would let the PR merge without Paul.
   const kept = (run.review?.findings ?? []).filter((old) => (old.severity === "advice" || old.waived || old.deferred)
     && !report.findings.some((found) => found.role === old.role && found.where === old.where && found.problem === old.problem
-      && (found.severity === "blocker" || old.severity === "advice")));
+      && (old.severity === "advice" || (found.severity === "blocker" && !(old.waived && found.deferred && !found.waived)))));
   const combined = { ...report, findings: [...report.findings, ...kept] };
   save(root, { ...run, review: combined, ...(run.landing && held ? { landing: { ...run.landing, reviewed: run.head } } : {}) });
   return { blockers: openBlockers(combined), advice: adviceIn(combined) };

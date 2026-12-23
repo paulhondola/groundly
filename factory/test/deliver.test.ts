@@ -855,6 +855,14 @@ test("a waived blocker beside a deferred one still holds the landing", async (t)
   assert.deepEqual(land(f.root).next, { step: "held", reason: "a blocker was waived", blockers: [] });
 });
 
+test("a waived blocker reported again as deferred keeps its waiver", async (t) => {
+  const f = published(t);
+  const waived: Finding = { ...minor, waived: "Paul: by design" };
+  review(f.root, reviewReport(f, { findings: [waived] }));
+  review(f.root, reviewReport(f, { findings: [deferred] }));
+  assert.ok(recorded(f.root).review?.findings.some((finding) => finding.waived));
+});
+
 test("a reviewer with an open blocker can't skip the next review", (t) => {
   const f = published(t);
   review(f.root, reviewReport(f, { findings: [blocker, { ...blocker, role: "testing-reviewer", waived: "Paul: by design" }] }));

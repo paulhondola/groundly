@@ -72,11 +72,11 @@ A failure the change didn't cause is rerun once before anyone fixes anything. Wh
 
 ## Plan
 
-`/phase` reads the architecture and the previous phase, then grills you on what's still open. You choose how to test doubts, and you approve the spec. It writes the plan in the format `/deliver` needs and checks it, and two separate `plan-checker` agents compare it with the whole spec. A plan or spec edited after its last check can't be handed over. Nothing is built or pushed.
+`/phase` reads the architecture and the previous phase, then grills you on what's still open. You choose how to test doubts, and you approve the spec, including which criteria the phase must meet and which can come later. It writes the plan in the format `/deliver` needs and checks it, and two separate `plan-checker` agents compare it with the whole spec. A plan or spec edited after its last check can't be handed over. Nothing is built or pushed.
 
 ## Deliver
 
-`/deliver <plan>` takes one approved plan to a merged PR. Your Claude Code session acts as the orchestrator. It starts a new implementer for each task, opens a draft PR, waits for CI, runs the ten reviewers, has failures fixed, and lands the PR. After a fix, a smaller round follows: the reviewers with open blockers and those whose area the fix touches read the fix, while requirements and security read the whole PR again. You're asked only when a decision is yours. The [design](../docs/superpowers/specs/2026-12-16-deliver-orchestrator-design.md) explains why it works this way.
+`/deliver <plan>` takes one approved plan to a merged PR. Your Claude Code session acts as the orchestrator. It starts a new implementer for each task, opens a draft PR, waits for CI, runs the ten reviewers, has failures fixed, and lands the PR. After a fix, a smaller round follows: the reviewers with open blockers and those whose area the fix touches read the fix, while requirements and security read the whole PR again. A problem that breaks neither the phase's main path, study data, citations, privacy nor security goes into one issue per phase, labelled `later`, and the reports list it. You're asked only when a decision is yours. The [design](../docs/superpowers/specs/2026-12-16-deliver-orchestrator-design.md) explains why it works this way.
 
 ### Start
 
@@ -103,11 +103,11 @@ Keep the session open, and don't edit the checkout during a run.
 - **Recover a writer:** if a stopped session left a claim, confirm that its orchestrator, agents and post-ready monitor are stopped. Use the owner ID in the refusal with `node factory/src/cli.ts claim recover <owner> <activity> <new-session-label>` in the same workspace. Pass the new token when invoking the skill again and to guarded commands via `GROUNDLY_FACTORY_CLAIM`. Keep that token local. A normal handoff releases the claim with `claim release`. A finished delivery needs no recovery: `/retro` takes its claim over once the PR is merged.
 - **Change the plan or incorporate `main`:** commit the approved change, then resume delivery. The script asks for acceptance when the plan has changed or a merge has been added.
 
-- **Differences from the spec:** an agent that leaves a gap says so in a note containing `Differs from the spec:`. The script won't go on to the review until you have decided on each one, saved as `Decided <note number>: ...`.
+- **Differences from the spec:** an agent that leaves a gap says so in a note containing `Differs from the spec:`. The script won't go on to the review until each one is decided, saved as `Decided <note number>: ...`. You decide, except on one that breaks nothing: that goes into the phase's `later` issue. The [design](../docs/superpowers/specs/2026-12-23-factory-later-design.md) draws the line.
 
 ### Landing
 
-Once the PR is ready, the run lands it. The script takes `main` in when the PR is behind and waits for CI again. It merges the PR itself when that update was exactly Git's own merge, CI is green and no blocker was waived. When `main` and the branch both raised the same database's `SCHEMA_VERSION`, the script treats it as a conflict even if Git doesn't, because two different upgrades would share a number. If `main` moves in the meantime it runs another lap, up to five.
+Once the PR is ready, the run lands it. The script takes `main` in when the PR is behind and waits for CI again. It merges the PR itself when that update was exactly Git's own merge, CI is green and no blocker was waived. A blocker moved to the `later` issue doesn't hold it. When `main` and the branch both raised the same database's `SCHEMA_VERSION`, the script treats it as a conflict even if Git doesn't, because two different upgrades would share a number. If `main` moves in the meantime it runs another lap, up to five.
 
 A run is held for you instead when a `merge-resolver` had to settle a conflict, when a fix was needed after taking `main` in, or when you waived a blocker. Three reviewers (correctness, requirements, testing) read what changed since the full review, and the session shows you their findings and the diff. You merge. Several deliveries can land in any order: one that loses a race runs one more lap.
 
