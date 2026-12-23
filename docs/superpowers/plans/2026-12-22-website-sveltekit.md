@@ -301,21 +301,21 @@ type Props = {
 
 - Object files: `orb`, `book`, `rows`, `connect-bridge`, `connect-plug`, `map`, `question`, `check`, `sandbox-box`, `sandbox-dome`, `boxes`, `agent-play`, `agent-talk`, `phone-screen`, `phone-link`, `share-plane`, `share-copies`, `pipeline`, `scan`, `memory`. Each exports its object under the camel-case name.
 
-- [ ] **Step 1: Write the failing unit tests** against `recorded/swarm.json`.
+- [x] **Step 1: Write the failing unit tests** against `recorded/swarm.json`.
   - `objects.test.ts`: one test per recorded shape. `buildDots(OBJECTS[id], 2600, agent)` has the recorded number of moving dots, and at each recorded `t` the sums and every 65th `dotAt` agree to 3 decimals (`toBeCloseTo(…, 3)`). Another test: the keys of `OBJECTS` are the 20 ids above, in that order.
   - `swarm.test.ts`, with `vi.stubGlobal` stand-ins for the canvas, `document.createElement`, both observers and `requestAnimationFrame`: `draws every recorded frame`; `a swarm out of sight asks for no frame, and wakes when it comes back`; and `destroy stops everything`: with a frame pending it cancels that frame, disconnects both observers, and neither the late callback nor a later `show`, `scrub` or `pause` draws or asks for a frame.
-- [ ] **Step 2: Run** `pnpm run test`. Expected: both files fail to import.
-- [ ] **Step 3: Move the code** from the old `swarm.js`, numbers unchanged. Defaults stay: `agent` `"orb"`, `count` 2600, `frame` `{x: .5, y: .5, w: .44, h: .37}`, `still` from `prefers-reduced-motion`; time starts at 2, a frame adds at most 0.05 s, a morph takes 1.3 s. Its `soft` is `ease`. No shape file may draw a random number while it loads.
-- [ ] **Step 4: Run** `pnpm run test`. Expected: pass.
-- [ ] **Step 5: Compare the frame time.** `node recorded/frame-time.mjs` runs the old file (`git show a21feea:website/swarm.js`, in `node:vm`) and `src/lib/swarm/swarm.ts` with the same empty canvas: 3,000 dots, the five morphs between Study's first six objects at 0.5, old and new taking turns for five rounds. It prints both medians and their ratio and exits with 1 above 1.2. Put the numbers in your note.
-- [ ] **Step 6: Write `SwarmCanvas.svelte`.** An attachment creates the swarm and returns `destroy`. It reads its props with `untrack`, because an attachment runs again when state it read changes. Two effects act on later changes: a new `object` or `agent` calls `show`, a new `paused` calls `pause`.
-- [ ] **Step 7: Move the catalogue page** to `/swarm`, with everything `docs/design/swarm/index.html` does now, the site's own Geist instead of Google's, and `<meta name="robots" content="noindex">`. The stage gets `agent` only while its object draws one (`agent={object.agent ? agent : undefined}`), because the old page redraws it only then. Pressing the object or agent that is already pressed plays the change again, as now: the click then calls `show` itself. Test it first in `test_swarm_page.py`, on `swarm.html`:
+- [x] **Step 2: Run** `pnpm run test`. Expected: both files fail to import.
+- [x] **Step 3: Move the code** from the old `swarm.js`, numbers unchanged. Defaults stay: `agent` `"orb"`, `count` 2600, `frame` `{x: .5, y: .5, w: .44, h: .37}`, `still` from `prefers-reduced-motion`; time starts at 2, a frame adds at most 0.05 s, a morph takes 1.3 s. Its `soft` is `ease`. No shape file may draw a random number while it loads.
+- [x] **Step 4: Run** `pnpm run test`. Expected: pass.
+- [x] **Step 5: Compare the frame time.** `node recorded/frame-time.mjs` runs the old file (`git show a21feea:website/swarm.js`, in `node:vm`) and `src/lib/swarm/swarm.ts` with the same empty canvas: 3,000 dots, the five morphs between Study's first six objects at 0.5, old and new taking turns for five rounds. It prints both medians and their ratio and exits with 1 above 1.2. Put the numbers in your note.
+- [x] **Step 6: Write `SwarmCanvas.svelte`.** An attachment creates the swarm and returns `destroy`. It reads its props with `untrack`, because an attachment runs again when state it read changes. Two effects act on later changes: a new `object` or `agent` calls `show`, a new `paused` calls `pause`.
+- [x] **Step 7: Move the catalogue page** to `/swarm`, with everything `docs/design/swarm/index.html` does now, the site's own Geist instead of Google's, and `<meta name="robots" content="noindex">`. The stage gets `agent` only while its object draws one (`agent={object.agent ? agent : undefined}`), because the old page redraws it only then. Pressing the object or agent that is already pressed plays the change again, as now: the click then calls `show` itself. Test it first in `test_swarm_page.py`, on `swarm.html`:
   - `test_every_object_can_be_picked`: 20 buttons in catalogue order; "Orb" is pressed at first; pressing "Book" presses only it and shows "Index: book" and the object's `says`.
   - `test_the_agent_can_be_changed`: "Helper" is pressed in both agent groups after one click, and the canvas of the plug changes.
   - `test_reduced_motion_starts_paused`: the button says "Play motion" and the stage's `toDataURL()` stays the same for 300 ms. After a click it says "Pause motion" and the picture changes.
   - `test_search_engines_are_told_to_skip_it`: the `noindex` tag is there.
-- [ ] **Step 8: Correct `docs/design/swarm/README.md`:** the catalogue is at `/swarm` when the site runs, shapes are in `website/src/lib/swarm/objects/`, the example passes objects instead of names, and a new object needs a file, a line in `catalogue.ts` and a row here.
-- [ ] **Step 9: Run the checks and commit** `feat(website): type the swarm and move its catalogue into the site`.
+- [x] **Step 8: Correct `docs/design/swarm/README.md`:** the catalogue is at `/swarm` when the site runs, shapes are in `website/src/lib/swarm/objects/`, the example passes objects instead of names, and a new object needs a file, a line in `catalogue.ts` and a row here.
+- [x] **Step 9: Run the checks and commit** `feat(website): type the swarm and move its catalogue into the site`.
 
 ### Task 4: What the pages share
 

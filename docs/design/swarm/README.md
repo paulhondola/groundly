@@ -1,6 +1,6 @@
 # Swarm objects
 
-Every object the silver dots become on the website. Open [index.html](index.html) to see them all. The shapes and the renderer are in [website/static/swarm.js](../../../website/static/swarm.js).
+Every object the silver dots become on the website. Run the site and open `/swarm` to see them all. The shapes are in [website/src/lib/swarm/objects/](../../../website/src/lib/swarm/objects/), one file each, and the renderer is in [swarm.ts](../../../website/src/lib/swarm/swarm.ts). The hand-written pages still load their own copy, [website/static/swarm.js](../../../website/static/swarm.js).
 
 | Object | Id | Action | Status |
 | --- | --- | --- | --- |
@@ -28,9 +28,9 @@ Every object the silver dots become on the website. Open [index.html](index.html
 The website draws the agent as `terminal`. The connect and sandbox objects can also draw it as `orb` or `helper`.
 
 ```js
-const swarm = new Swarm(canvas, {object: 'orb'})
-swarm.show('connect-plug', 'terminal')
-swarm.scrub('book', 'connect-plug', .4, 'terminal') // hold a morph 40% of the way, for scrolling
+const swarm = new Swarm(canvas, {object: orb})
+swarm.show(connectPlug, 'terminal')
+swarm.scrub(book, connectPlug, .4, 'terminal') // hold a morph 40% of the way, for scrolling
 ```
 
-To add an object, add an entry to `OBJECTS` in `website/static/swarm.js` whose `build` returns the points, then a row here.
+To add an object, add a file to `website/src/lib/swarm/objects/` that exports it, with a `build` that returns the dots, a line in `website/src/lib/swarm/catalogue.ts`, and a row here.
