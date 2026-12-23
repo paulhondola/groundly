@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -99,3 +100,15 @@ def test_every_agent_that_can_leave_a_gap_uses_the_words_the_script_looks_for():
         ".claude/skills/deliver/SKILL.md",
     ):
         assert "`Differs from the spec:`" in (ROOT / path).read_text(), path
+
+
+def test_what_a_blocker_breaks_has_the_same_words_everywhere():
+    script = (ROOT / "factory/src/run.ts").read_text()
+    listed = script.split("export const BREAKS = [", 1)[1].split("]", 1)[0]
+    words = re.findall(r'"([^"]+)"', listed)
+    assert words == ["main path", "study data", "citations", "privacy", "security"]
+    for path in (".claude/skills/review/protocol.md", ".claude/skills/deliver/SKILL.md"):
+        text = (ROOT / path).read_text()
+        assert all(f"`{word}`" in text for word in [*words, "none"]), path
+    phase = (ROOT / ".claude/skills/phase/SKILL.md").read_text()
+    assert "**Must**" in phase and "**Later**" in phase

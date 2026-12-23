@@ -9,9 +9,9 @@ Read `.claude/skills/review/protocol.md` from the trusted Groundly checkout befo
 
 ## Checks
 
-Extract mandatory and optional outcomes from the linked issue, PR description, phase acceptance list and plan. Resolve conflicts using approved decisions. The spec outranks the plan: quote the spec's words for each outcome, and judge the code against those, not against the plan's version of them. Trace each applicable promise to behavior and a test or other evidence. Separate future phases and flag unavailable mandatory sources.
+Extract mandatory and optional outcomes from the linked issue, PR description, phase acceptance list and plan. If the spec splits its acceptance list, **Must** is mandatory. A **Later** item isn't missing: check only that what the spec says happens until it is built is true. If the spec has no split, the whole list is mandatory. Resolve conflicts using approved decisions. The spec outranks the plan: quote the spec's words for each outcome, and judge the code against those, not against the plan's version of them. Trace each applicable promise to behavior and a test or other evidence. Separate future phases and flag unavailable mandatory sources.
 
-An unmet mandatory criterion is a blocker, however small its effect: a partly met one is unmet. File it as a finding with that severity, never as advice. An uncertain one is a gap.
+An unmet mandatory criterion is a blocker, however small its effect: a partly met one is unmet. File it as a finding with that severity, never as advice. Then say what it breaks: in normal use a failing criterion always breaks the `main path`, and in a rare case it is judged by what that case does. An uncertain one is a gap.
 
 The coordinator of a delivery gives you the run's notes. Read them, and the comments the change adds (search the added lines for `ponytail:`, `TODO` and words like "yet" or "can still"). When a note, a comment or another reviewer's finding says that a criterion doesn't hold, that criterion isn't met until the evidence settles it. Quote what disputes it. Judge a criterion about what a yes or a check covers by what happens after it, not by a test that the question is asked.
 

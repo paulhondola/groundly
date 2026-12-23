@@ -37,7 +37,7 @@
 - Produces: on `Finding`, `breaks?: string[]` and `deferred?: string`, the issue's URL. `ready` also returns `deferred: Finding[]`.
 - Produces: `export const BREAKS = ["main path", "study data", "citations", "privacy", "security"]` in `run.ts`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Give both `blocker` constants in the file `breaks: ["security"]`. After "a waived blocker reported again as advice keeps its waiver" add:
 
@@ -90,10 +90,10 @@ test("a waived blocker beside a deferred one still holds the landing", async (t)
 });
 ```
 
-- [ ] **Step 2: Run them.** `node --test test/deliver.test.ts` in `factory`. Expected: FAIL on three of the four. "reported again with a break" already passes and guards the change.
-- [ ] **Step 3: Implement.** `review` checks only the findings of the report it is given, so old records load. Messages: `A blocker says what it breaks: main path, study data, citations, privacy, security or none`, `A deferred blocker needs the URL of its issue`, `Only a blocker that breaks nothing can be deferred: <breaks> can't wait`. A deferred finding is kept in later reviews by the rule that keeps a waiver.
-- [ ] **Step 4: Run** `pnpm check` and all tests. Expected: PASS. `deliver.test.ts` runs its tests one after another, so split it into parallel runs with `--test-name-pattern`.
-- [ ] **Step 5: Commit** as `feat(factory): let a blocker that breaks nothing wait in an issue`.
+- [x] **Step 2: Run them.** `node --test test/deliver.test.ts` in `factory`. Expected: FAIL on three of the four. "reported again with a break" already passes and guards the change.
+- [x] **Step 3: Implement.** `review` checks only the findings of the report it is given, so old records load. Messages: `A blocker says what it breaks: main path, study data, citations, privacy, security or none`, `A deferred blocker needs the URL of its issue`, `Only a blocker that breaks nothing can be deferred: <breaks> can't wait`. A deferred finding is kept in later reviews by the rule that keeps a waiver.
+- [x] **Step 4: Run** `pnpm check` and all tests. Expected: PASS. `deliver.test.ts` runs its tests one after another, so split it into parallel runs with `--test-name-pattern`.
+- [x] **Step 5: Commit** as `feat(factory): let a blocker that breaks nothing wait in an issue`.
 
 ### Task 2: The instructions sort work by what it breaks
 
@@ -103,7 +103,7 @@ test("a waived blocker beside a deferred one still holds the landing", async (t)
 - Modify: `AGENTS.md`, `factory/README.md`, `docs/superpowers/specs/2026-12-09-v2-architecture-design.md`
 - Test: `tests/architecture/test_delivery_agents.py`
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```python
 def test_what_a_blocker_breaks_has_the_same_words_everywhere():
@@ -117,24 +117,24 @@ def test_what_a_blocker_breaks_has_the_same_words_everywhere():
     assert "**Must**" in phase and "**Later**" in phase
 ```
 
-- [ ] **Step 2: Run** `uv run --locked pytest tests/architecture/test_delivery_agents.py -q`. Expected: FAIL.
-- [ ] **Step 3: Edit the reviewing side**
+- [x] **Step 2: Run** `uv run --locked pytest tests/architecture/test_delivery_agents.py -q`. Expected: FAIL.
+- [x] **Step 3: Edit the reviewing side**
   - Protocol: the table under "The line" with its three additions. Each blocker names one or more of the five words, or `none`. This replaces the question whether it touches study data or a citation.
   - Review skill: a blocker that breaks nothing doesn't give the verdict **Block**. It is listed under "Can wait". In a later round the reviewers also get the deferred ones, and report one again only if it breaks something.
   - `requirements-reviewer`: mandatory means the spec's **Must** list, or the whole list if the spec has no split. A **Later** item isn't reported as missing. The sentence "An unmet mandatory criterion is a blocker" stays. A criterion that fails in normal use breaks the `main path`. One that fails only in a rare case is judged by what that case does.
-- [ ] **Step 4: Edit the building side**
+- [x] **Step 4: Edit the building side**
   - Phase skill: the **Must** and **Later** split in the spec step, approved by Paul with the spec, and a spec approved without one gets it before its plan is written or rechecked. No task for a Later item. The parity rule. Open items of `later` issues in the code the phase touches are shown to Paul.
   - `plan-checker`: reports a task that builds a Later item, not a missing one.
   - `implementer` and `review-fixer`: a `Differs from the spec:` line ends with `Breaks: <words>`.
   - Deliver skill: the issue (one per phase, title `Phase <id>: later`, label `later`, opened with the PR or with the first deferred problem, authorized by `/deliver`), its item format, and that a waived blocker goes there only when Paul says so. `review` row: defer blockers marked `none`, unless another reviewer names a break for the same problem. `task` and `ask` rows: a difference that breaks nothing is saved as `Decided <n>: deferred, <issue URL>` without asking. Late rounds: defer first, then as today. Updates and the final report list what was deferred. The report's JSON example shows `breaks` and `deferred`. The rule that every gap is a question for Paul gets this one exception.
   - If Paul says before the merge that an item can't wait, the review is recorded again with the break. After the merge it is an ordinary fix.
   - Retro skill: did anything deferred turn out to break something?
-- [ ] **Step 5: Edit the project documents**
+- [x] **Step 5: Edit the project documents**
   - `AGENTS.md`: the line in one sentence, and that a deferred blocker doesn't hold a PR. README: the same under "Deliver" and "Landing".
   - Architecture spec, Phase 10: every item in a `later` issue is fixed or dropped by Paul.
   - Architecture spec, "Order of the remaining phases": the four waves Paul agreed to on 23 December and what each phase waits for. Add 8d and split 5b into 5b1 and 5b2. Move 7 and 9a from the planned to the delivered table. Correct "8b and 8c add agents and Linux without changing Core". This replaces a separate docs PR. The 5b1, 5b2 and 8d specs reach `main` with their own phases.
-- [ ] **Step 6: Run** `uv run --locked pytest tests/architecture -q`. Expected: PASS.
-- [ ] **Step 7: Commit** the factory instructions as `docs(factory): sort work by what it breaks`, and the architecture spec alone as `docs: record the waves and clear later issues in Phase 10`.
+- [x] **Step 6: Run** `uv run --locked pytest tests/architecture -q`. Expected: PASS.
+- [x] **Step 7: Commit** the factory instructions as `docs(factory): sort work by what it breaks`, and the architecture spec alone as `docs: record the waves and clear later issues in Phase 10`.
 
 ### Task 3: Try the line on 9a
 

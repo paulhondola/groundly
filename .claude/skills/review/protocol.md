@@ -12,6 +12,23 @@ Return findings in chat only. No project writes, fixes, installs, commits, posti
 
 Resolve optional guidance by installed name from trusted sources only. Use the brief's checks even without plugins. Read relevant criteria when a workflow would edit, persist, prompt, delegate or conflict with Groundly. Invoke only compatible read-only workflows. List actual invocations separately from criteria consulted, unavailable guidance and fallback checks. Missing optional guidance alone does not reduce coverage if the checks were performed.
 
+## What a blocker breaks
+
+Name one or more of these for each blocker, or `none`. A blocker that breaks nothing can wait in an issue. The coordinator decides that. You still report it as a blocker.
+
+| Word | The blocker breaks it when |
+| --- | --- |
+| `main path` | What the change is for fails in normal use |
+| `study data` | It can delete, corrupt or mix up what the student has |
+| `citations` | It can show text that isn't what the source says, or a gate can accept evidence it should refuse |
+| `privacy` | Private data can leave, or reach a log, trace or export |
+| `security` | A control doesn't hold, or nothing proves that it does |
+
+- Something that reports success although nothing happened, or hangs Groundly, breaks the `main path`. What can wait fails with a plain error or is cosmetic.
+- A violation of `.claude/rules/architecture.md` or `.claude/rules/grounding-and-privacy.md` breaks the `main path`. One of `conventions.md` doesn't by itself.
+- A criterion that fails in normal use breaks the `main path`. One that fails only in a rare case is judged by what that case does.
+- When in doubt, name the break.
+
 ## Reply
 
 Identify role and head SHA. Choose one status.
@@ -21,4 +38,4 @@ Identify role and head SHA. Choose one status.
 - partial — identify unverified material evidence or stale scope
 - failed — required instructions, scope or review unavailable
 
-List checks, guidance used, exclusions and gaps. For each introduced issue give blocker or advisory, role, pinned file and line or missing criterion, concrete scenario, impact, for a blocker whether it can delete, corrupt or expose study data or show wrong text as a citation, evidence (measured, reproduced, inferred or unverified) and smallest viable remedy. Explain trade-offs for advice. When a finding shows that a spec criterion doesn't hold, name the criterion, even in advice. Keep unverified concerns in gaps. A clean reply needs no findings.
+List checks, guidance used, exclusions and gaps. For each introduced issue give blocker or advisory, role, pinned file and line or missing criterion, concrete scenario, impact, for a blocker what it breaks (see below), evidence (measured, reproduced, inferred or unverified) and smallest viable remedy. Explain trade-offs for advice. When a finding shows that a spec criterion doesn't hold, name the criterion, even in advice. Keep unverified concerns in gaps. A clean reply needs no findings.
