@@ -490,3 +490,13 @@ async def test_the_sound_bundle_is_sound(tmp_path):
     )
     assert [f.chunks for f in built.files] == [manifest.passages]
     assert (tmp_path / "data/materials" / SOURCE / PATH).read_bytes() == FILE
+
+
+async def test_the_bundle_is_gathered_under_the_admission(tmp_path):
+    course = _Course(tmp_path)
+    async with course.admission("apd"):
+        export = asyncio.create_task(_export(course))
+        await asyncio.sleep(0.2)
+        course.job = ("apd", 3, "queued")  # queued by whoever holds the admission
+    with pytest.raises(SubjectBusy):
+        await export

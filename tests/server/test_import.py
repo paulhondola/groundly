@@ -6,6 +6,8 @@ import dataclasses
 import errno
 import logging
 import os
+import threading
+import time
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path, PureWindowsPath
@@ -718,7 +720,8 @@ async def test_a_subject_that_could_not_be_put_back_is_said_to_be_set_aside(
     rig.hooks["place"] = arm
     error = await _as_job(rig, sound_bundle(tmp_path), caplog, replace=True)
     assert error == (
-        "apd is set aside — run `groundly stop`, then `groundly start` to bring it back"
+        "apd is set aside: it could not be put back (EACCES) — run `groundly stop`, then "
+        "`groundly start` to bring it back, before you import or index apd again"
     )
     assert not _placed(rig) and str(tmp_path) not in caplog.text
     monkeypatch.undo()
@@ -759,3 +762,49 @@ async def test_an_unreadable_subject_file_is_the_jobs_cause_with_its_text(tmp_pa
 
     rig.hooks["extract"] = unreadable
     assert await _as_job(rig, sound_bundle(tmp_path), caplog) == str(broken)
+
+
+async def test_the_request_checks_and_queues_under_the_admission(tmp_path):
+    rig = _Rig(tmp_path)
+    async with rig.lock:
+        asked = asyncio.create_task(_enqueue(rig, sound_bundle(tmp_path)))
+        await asyncio.sleep(0.2)
+        rig.make_subject()  # made by whoever holds the admission
+    with pytest.raises(SubjectExists):
+        await asked
+    assert rig.enqueued == []
+
+
+async def test_a_cancel_stops_a_running_extraction_between_entries(tmp_path):
+    rig = _Rig(tmp_path)
+    cancel = asyncio.Event()
+    written: list[Path] = []
+
+    def extract(path, manifest, data, materials, stop):
+        cancel.set()  # arrives while the thread is at work
+        rig.zip.extract(path, manifest, data, materials, stop)
+        written.extend(p for p in (*data.rglob("*"), *materials.rglob("*")) if p.is_file())
+
+    rig.extract = extract  # pyrefly: ignore
+    assert await _run(rig, sound_bundle(tmp_path), cancel=cancel) is True
+    assert written == [] and not _placed(rig)
+
+
+async def test_a_stopping_core_stops_a_running_extraction(tmp_path):
+    rig = _Rig(tmp_path)
+    started, stopped = threading.Event(), []
+
+    def extract(path, manifest, data, materials, stop):
+        started.set()
+        deadline = time.monotonic() + 3
+        while not stop() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        stopped.append(stop())
+
+    rig.extract = extract  # pyrefly: ignore
+    run = asyncio.create_task(_run(rig, sound_bundle(tmp_path)))
+    assert await asyncio.to_thread(started.wait, 5)
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(run, 10)
+    assert stopped == [True] and not _placed(rig)
