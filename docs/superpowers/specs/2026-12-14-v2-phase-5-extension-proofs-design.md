@@ -20,7 +20,7 @@ One large PR would bury the cost of each adapter in the pipeline refactor. A sep
 | 5d | Install and use Granite-Docling or optional MinerU2.5 for OCR alongside standard Docling. | Real extraction with each engine, independent adapter diffs, offline and resource checks |
 | 5e | Split passages at topic changes with the existing local BGE-M3 embedder as an experimental option. | Same cached extraction, boundary and citation tests, cost and retrieval comparison, extension diff |
 
-5a is merged. 5b–5e follow Phase 8 and start on 1 March 2027 at the latest ([order and reason](2026-12-09-v2-architecture-design.md#order-of-the-remaining-phases)). 5c, 5d and 5e depend on 5b and can be evaluated independently. Consolidate measurements after the five PRs. The core thesis comparisons remain OCR and fusion. Semantic chunking is a separate experiment that can be deferred by an explicit scope decision if the timetable changes. This overview records cross-phase decisions. The later phase specs settle their remaining implementation choices.
+5a is merged. 5b is built as 5b1 and 5b2. 5b–5e start on 1 March 2027 at the latest ([order and reason](2026-12-09-v2-architecture-design.md#order-of-the-remaining-phases)). 5c, 5d and 5e depend on 5b and can be evaluated independently. Consolidate measurements after the five PRs. The core thesis comparisons remain OCR and fusion. Semantic chunking is a separate experiment that can be deferred by an explicit scope decision if the timetable changes. This overview records cross-phase decisions. The later phase specs settle their remaining implementation choices.
 
 ## To settle before 5b
 

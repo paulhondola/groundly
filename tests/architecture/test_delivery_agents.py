@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -12,6 +13,7 @@ STEPS = (
     "review",
     "fix-review",
     "ready",
+    "update",
     "land",
     "resolve",
     "held",
@@ -77,3 +79,69 @@ def test_retro_is_started_by_a_person_and_reads_the_history():
     assert "disable-model-invocation: true" in meta.splitlines()
     assert "historyPath" in body
     assert "factory/retros/" in body
+
+
+def test_a_later_review_runs_the_roles_a_fix_concerns():
+    deliver = (ROOT / ".claude/skills/deliver/SKILL.md").read_text()
+    step = next(line for line in deliver.splitlines() if line.startswith("| `review` |"))
+    assert "`next.since`" in step and "Later rounds of a delivery" in step
+    procedure = (ROOT / ".claude/skills/review/SKILL.md").read_text()
+    section = procedure.split("## Later rounds of a delivery\n", 1)[1].split("\n## ", 1)[0]
+    assert "every role with an open blocker" in section
+    assert "`requirements-reviewer` and `security-reviewer` read the whole patch again" in section
+    assert "including waived ones" in section
+    assert "raised none of the listed blockers" in section
+
+
+def test_every_agent_that_can_leave_a_gap_uses_the_words_the_script_looks_for():
+    assert "Differs from the spec:" in (ROOT / "factory/src/run.ts").read_text()
+    for path in (
+        ".claude/agents/implementer.md",
+        ".claude/agents/review-fixer.md",
+        ".claude/skills/deliver/SKILL.md",
+    ):
+        assert "`Differs from the spec:`" in (ROOT / path).read_text(), path
+
+
+def test_what_a_blocker_breaks_has_the_same_words_everywhere():
+    script = (ROOT / "factory/src/run.ts").read_text()
+    listed = script.split("export const BREAKS = [", 1)[1].split("]", 1)[0]
+    words = re.findall(r'"([^"]+)"', listed)
+    assert words == ["main path", "study data", "citations", "privacy", "security"]
+    for path in (".claude/skills/review/protocol.md", ".claude/skills/deliver/SKILL.md"):
+        text = (ROOT / path).read_text()
+        assert all(f"`{word}`" in text for word in [*words, "none"]), path
+    phase = (ROOT / ".claude/skills/phase/SKILL.md").read_text()
+    assert "**Must**" in phase and "**Later**" in phase
+
+
+def test_taking_main_in_before_landing_is_the_scripts_step():
+    deliver = (ROOT / ".claude/skills/deliver/SKILL.md").read_text()
+    rows = {line.split("`")[1]: line for line in deliver.splitlines() if line.startswith("| `")}
+    assert "`conflicted`" in rows["ci"] and "`deliver update`" in rows["ci"]
+    assert "`deliver update`" in rows["resolve"] and "`deliver land`" in rows["resolve"]
+    # Typing /deliver in the main checkout still stops. Only a wave's lead works from there.
+    assert "yours to catch" in deliver and "`phase-lead`" in deliver
+
+
+def test_a_plan_can_name_the_phases_it_lands_after():
+    phase = (ROOT / ".claude/skills/phase/SKILL.md").read_text()
+    assert "**Lands after:**" in phase
+    assert "`/wave <plan>`" in phase
+
+
+RETURNS = ("question", "waiting", "ready-to-land", "held", "done", "stopped")
+
+
+def test_a_wave_is_started_by_a_person_and_its_leads_run_on_opus():
+    _, meta, wave = (ROOT / ".claude/skills/wave/SKILL.md").read_text().split("---", 2)
+    assert "disable-model-invocation: true" in meta.splitlines()
+    assert "model: opus" in meta.splitlines()
+    _, meta, lead = (ROOT / ".claude/agents/phase-lead.md").read_text().split("---", 2)
+    assert {"name: phase-lead", "model: opus", "effort: high"} <= set(meta.splitlines())
+    # A lead starts the workers, so it is the one delivery agent that keeps the Agent tool.
+    assert "disallowedTools" not in meta
+    for word in RETURNS:
+        assert f"`{word}`" in wave and f"`{word}`" in lead, word
+    assert ".claude/skills/deliver/SKILL.md" in lead
+    assert "git push origin <branch>" in lead

@@ -3,8 +3,9 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { gh, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
-import { approvedPlan, checkFiles, loadActive, openBlockers, pendingTask, save, type CiRecord, type Review, type Run } from "./run.ts";
+import { fetchMain, gh, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
+import { approvedPlan, BREAKS, checkFiles, loadActive, openBlockers, openDifferences, pendingTask, save, type CiRecord, type Review, type Run } from "./run.ts";
+import { openPhaseClashes } from "./schema.ts";
 
 export interface PullRequest {
   number: number;
@@ -125,34 +126,65 @@ export async function ci(root: string, { wait = sleep, write = unguarded, bind =
 }
 
 function mergeBase(root: string): string {
-  git(root, "fetch", "origin", "main");
+  fetchMain(root);
   return git(root, "merge-base", "--all", "origin/main", "HEAD");
 }
 
 const HOLD_ROLES = ["correctness-reviewer", "requirements-reviewer", "testing-reviewer"];
+// A round after a fix always has these two, and every role with an open blocker.
+const FOLLOW_UP_ROLES = ["requirements-reviewer", "security-reviewer"];
 const isText = (value: unknown) => typeof value === "string" && value.trim() !== "";
 
-// Records the ten-role review of the current commit.
+// The roles a report must cover, or null for all ten. Which others a fix touches is the orchestrator's call.
+function requiredRoles(run: Run, open: Set<string>): string[] | null {
+  // A held landing is read by three reviewers, who see only what changed since the full review.
+  if (run.landing?.hold) return HOLD_ROLES;
+  if (!run.review?.head) return null;
+  // The same commit reported again, with a waiver added, needs the roles it had.
+  if (run.review.head === run.head) return run.review.coverage.map((result) => result.role);
+  return [...FOLLOW_UP_ROLES, ...open];
+}
+
+// Records the review of the current commit.
 export function review(root: string, report: Review) {
-  const { run } = publishedRun(root);
+  const { run, pr } = publishedRun(root);
   requireCondition(Array.isArray(report?.coverage) && Array.isArray(report?.findings), "Not a review report");
   requireCondition(report.head === run.head, "The review is stale: it covers another commit");
   requireCondition(report.mergeBase === mergeBase(root), "The review used another merge base");
-  // A held landing is read by three reviewers, who see only what changed since the full review.
   const held = Boolean(run.landing?.hold);
+  const open = new Set(run.review ? openBlockers(run.review).map((finding) => finding.role) : []);
+  const required = requiredRoles(run, open);
   for (const file of readdirSync(join(root, ".claude/agents"))) {
     const role = file.replace(/\.md$/, "");
-    if (!role.endsWith("-reviewer") || (held && !HOLD_ROLES.includes(role))) continue;
+    if (!role.endsWith("-reviewer") || (required && !required.includes(role))) continue;
     requireCondition(report.coverage.some((result) => result?.role === role && result.head === run.head &&
       ["reviewed", "no applicable change"].includes(result.status) && isText(result.evidence)),
     `The review is missing a complete result from ${role}`);
+    requireCondition(!open.has(role) || !report.coverage.some((result) => result.role === role && result.status === "no applicable change"),
+      `${role} has an open blocker from the last review, so it must review whether that is fixed`);
   }
   for (const finding of report.findings) {
     requireCondition(["blocker", "advice"].includes(finding?.severity), "A finding's severity is blocker or advice");
     requireCondition(finding.waived === undefined || isText(finding.waived), "A waived blocker needs Paul's reason");
+    if (finding.severity !== "blocker") continue;
+    const breaks = finding.breaks ?? [];
+    const nothing = breaks.length === 1 && breaks[0] === "none";
+    requireCondition(nothing || (breaks.length && breaks.every((word) => BREAKS.includes(word))),
+      `A blocker says what it breaks: ${BREAKS.join(", ")} or none`);
+    if (finding.deferred === undefined) continue;
+    const issues = pr.url.replace(/pull\/\d+$/, "issues/");
+    requireCondition(finding.deferred.startsWith(issues) && /^\d+$/.test(finding.deferred.slice(issues.length)),
+      `A deferred blocker needs the URL of its issue: ${issues}<number>`);
+    requireCondition(nothing, `Only a blocker that breaks nothing can be deferred: ${breaks.join(", ")} can't wait`);
   }
-  save(root, { ...run, review: report, ...(run.landing && held ? { landing: { ...run.landing, reviewed: run.head } } : {}) });
-  return { blockers: openBlockers(report), advice: adviceIn(report) };
+  // A later review reads only the fix, so earlier advice and waivers it doesn't mention still count.
+  // Only an open blocker replaces a waiver: the same finding as advice, or deferred, would let the PR merge without Paul.
+  const kept = (run.review?.findings ?? []).filter((old) => (old.severity === "advice" || old.waived || old.deferred)
+    && !report.findings.some((found) => found.role === old.role && found.where === old.where && found.problem === old.problem
+      && (old.severity === "advice" || (found.severity === "blocker" && !(old.waived && found.deferred && !found.waived)))));
+  const combined = { ...report, findings: [...report.findings, ...kept] };
+  save(root, { ...run, review: combined, ...(run.landing && held ? { landing: { ...run.landing, reviewed: run.head } } : {}) });
+  return { blockers: openBlockers(combined), advice: adviceIn(combined) };
 }
 
 const adviceIn = (report: Review) => report.findings.filter((finding) => finding.severity === "advice");
@@ -168,6 +200,8 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
   requireCondition(report?.head === run.head, "This commit has no review");
   requireCondition(report.mergeBase === mergeBase(root), "The merge base changed since the review");
   requireCondition(!openBlockers(report).length, "The review has open blockers");
+  requireCondition(!openDifferences(run).length, "Paul hasn't decided on every difference from the spec");
+  const phaseClashes = openPhaseClashes(root);
   checkFiles(root, run.base, approvedPlan(root, run).body);
 
   const checked = run;
@@ -190,9 +224,8 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
       save(root, { ...run, ci: found?.status === "completed" ? ciRecord(run.head, found) : null });
       throw new Error("CI hasn't passed for this commit");
     }
-    requireCondition(pr.mergeable === "MERGEABLE", pr.mergeable === "UNKNOWN"
-      ? "GitHub hasn't worked out whether the PR conflicts with main"
-      : "The PR conflicts with main");
+    // Landing settles a conflict with main.
+    requireCondition(pr.mergeable !== "UNKNOWN", "GitHub hasn't worked out whether the PR conflicts with main");
 
     const binding = { url: pr.url, number: pr.number };
     if (pr.isDraft) {
@@ -205,14 +238,16 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
         throw new Error("The PR moved to another commit while it was being marked ready, so it is a draft again");
       }
     }
-    save(root, { ...run, landing: { reviewed: run.head, laps: 0, fixed: [] }, pr: binding, readyPending: false });
+    save(root, { ...run, landing: { reviewed: run.head, laps: 0, fixed: [], ...(run.resolved?.length ? { hold: "conflict resolved by an agent" } : {}) }, pr: binding, readyPending: false });
     return {
       number: pr.number,
       url: pr.url,
       advice: adviceIn(finalReport),
       waived: finalReport.findings.filter((finding) => finding.waived),
+      deferred: finalReport.findings.filter((finding) => finding.deferred),
       rounds: run.rounds,
       notes: run.notes,
+      schemaClashes: phaseClashes,
     };
   });
 }

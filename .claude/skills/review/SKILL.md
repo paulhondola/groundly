@@ -30,7 +30,25 @@ Use the host's native agent tool with these exact types. Start fresh contexts wi
 - usability-reviewer
 - requirements-reviewer
 
-Run all ten, even for small changes. Batch within available slots, collect each result and release completed slots before dispatching more. Retry failed dispatch once where possible. Do not silently substitute generic reviews. Record a missing brief, exhausted dispatch, empty reply, wrong role or wrong revision as failed. Never infer approval from silence. A missing optional plugin alone is fine when equivalent checks are documented.
+Run all ten, even for small changes, except in a later round of a delivery. Start them in one reply so they run in parallel, or as many at a time as the host allows. Retry failed dispatch once where possible. Do not silently substitute generic reviews. Record a missing brief, exhausted dispatch, empty reply, wrong role or wrong revision as failed. Never infer approval from silence. A missing optional plugin alone is fine when equivalent checks are documented.
+
+## Later rounds of a delivery
+
+`/deliver` can give a `since` commit, the last one a review covered. Target, base, merge base and head stay pinned as above. Every other use of this skill reviews the whole change with all ten.
+
+Run only these reviewers, in parallel:
+
+- every role with an open blocker from the last round
+- `requirements-reviewer` and `security-reviewer`, always
+- every role whose area the change since `since` touches. Decide from `git diff --name-status <since> HEAD` and the fixer's report. When in doubt, run it.
+
+`requirements-reviewer` and `security-reviewer` read the whole patch again, because the serious problems found late in earlier phases were in original code, not in a fix. The others read only `git diff --no-ext-diff --no-textconv --find-renames <since> HEAD`. Name the roles you left out in the report.
+
+Give each the last round's blockers, including waived ones and those moved to an issue, and the criteria requirements-reviewer left unmet or uncertain. For the roles that read only the fix, replace "Review the whole pinned change from your perspective." in the request with:
+
+> Review what changed since <since> from your perspective, and follow it into the callers, stored data and locks it touches. Check the same case on the other side of any condition it changed. Don't look for new problems elsewhere in the PR, but report one you come across. If you raised one of the listed blockers, say whether it is fixed, and report it again if it isn't. Report one that was moved to an issue again only if it breaks something after all, and name what.
+
+For requirements-reviewer and security-reviewer, keep the whole pinned change and add: "If you raised one of the listed blockers, say whether it is fixed, and report it again if it isn't. Report one that was moved to an issue again only if it breaks something after all, and name what. Check your earlier answers against the evidence again. Don't carry them over." A reviewer that raised none of the listed blockers and finds its area untouched returns `no applicable change`. One that raised a blocker always reviews whether it is fixed.
 
 ## Freshness
 
@@ -42,9 +60,9 @@ Check claims against the pinned source. Group by root cause, retaining all impac
 
 Choose the first applicable verdict.
 
-1. **Block** for a substantiated unsafe defect, violated binding guarantee or unmet mandatory criterion. Flag any incomplete coverage or staleness alongside the verdict.
+1. **Block** for a substantiated unsafe defect, violated binding guarantee or unmet mandatory criterion. A blocker that every reviewer who raised it says breaks `none` doesn't block. List it under "Can wait". Flag any incomplete coverage or staleness alongside the verdict.
 2. **Incomplete** for failed roles, unexplained omissions, material evidence gaps, unresolved material disputes or stale scope.
 3. **Ready with advice** for supported nonblocking improvements only.
 4. **Ready** for complete coverage without findings.
 
-Lead with verdict, target, base, M, head and coverage count. Show blockers first, then advice, using the protocol's finding fields. Include the requirements map and a compact ten-row table with role, status, checks, actual skill use, fallbacks and limitations. End with gaps and exclusions. Skip empty finding sections. Give one report in chat only.
+Lead with verdict, target, base, M, head and coverage count. Show blockers first, then advice, using the protocol's finding fields. Include the requirements map and a compact table, one row per reviewer that ran, with role, status, checks, actual skill use, fallbacks and limitations. End with gaps and exclusions. Skip empty finding sections. Give one report in chat only.

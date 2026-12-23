@@ -9,7 +9,7 @@ Read `.claude/skills/review/protocol.md` from the trusted Groundly checkout befo
 
 ## Checks
 
-Map risky branches to observable public behavior. Check negative cases, fixtures and whether a broken implementation could still satisfy assertions. Review verification, evidence, authorization, transactions, import/export and worker isolation against mandatory behavioral coverage. Favor real temporary SQLite files and stub embedders.
+Map risky branches to observable public behavior. Check negative cases, fixtures and whether a broken implementation could still satisfy assertions. Review verification, evidence, authorization, transactions, import/export and worker isolation against mandatory behavioral coverage. For each security control, find the test that observes its effect where it is received: the option the adapter got, the connection that was refused, the file that couldn't be written. A test that compares a value with itself, or a fake that drops its arguments, shows nothing. If nothing shows that a security control works, that is a blocker, not advice. Favor real temporary SQLite files and stub embedders.
 
 ## Optional guidance
 

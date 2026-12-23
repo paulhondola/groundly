@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 
-import { storyAt } from "./story.ts";
+import { chase, storyAt } from "./story.ts";
 
 const six = (scrolled: number, still = false) => storyAt(-scrolled, 6000, 6, 6, still);
 
@@ -26,4 +26,19 @@ test("with reduced motion it switches at the midpoint", () => {
 test("one more object than steps: the first morph plays while the story scrolls into view", () => {
   expect(storyAt(1000, 1000, 2, 1)).toEqual({ index: 0, progress: 0 });
   expect(storyAt(0, 1000, 2, 1)).toEqual({ index: 0, progress: 1 });
+});
+
+test("the dots ease towards the scrolled place and arrive", () => {
+  const halfway = chase(0, 100, 50, 900);
+  expect(halfway).toBeGreaterThan(0);
+  expect(halfway).toBeLessThan(100);
+  // Two short frames get as far as one long one.
+  expect(chase(chase(0, 100, 25, 900), 100, 25, 900)).toBeCloseTo(halfway);
+  expect(chase(0, 100, 0, 900)).toBe(0);
+  expect(chase(0, 100, 1000, 900)).toBe(100);
+});
+
+test("after a long jump only the last screen is played", () => {
+  expect(chase(0, -5000, 0, 900)).toBe(-4100);
+  expect(chase(0, 5000, 0, 900)).toBe(4100);
 });

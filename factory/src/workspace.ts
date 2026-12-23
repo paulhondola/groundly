@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdirSync, realpathSync, readFileSync, readdirSync, writeFileSync, renameSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
-import { branch, git, requireCondition } from "./git.ts";
+import { branch, fetchMain, git, requireCondition } from "./git.ts";
 
 export type PhaseWorkspace = { phase: string; branch: string; root: string; gitDir: string; plan?: string };
 export const gitDir = (root: string) => git(root, "rev-parse", "--absolute-git-dir");
@@ -44,8 +44,7 @@ export function phaseWorkspace(root: string): PhaseWorkspace | null {
 const validate = (phase: string) => requireCondition(/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(phase) && phase.length <= 64,
   "Use a phase ID or a lowercase idea slug of up to 64 characters");
 
-// Phases opened before the default moved have a codex/ branch.
-const phaseBranches = (phase: string) => [`v2-phase-${phase}`, `codex/v2-phase-${phase}`];
+const phaseBranch = (phase: string) => `v2-phase-${phase}`;
 
 export function findWorkspace(root: string, phase: string): PhaseWorkspace | null {
   validate(phase);
@@ -53,7 +52,7 @@ export function findWorkspace(root: string, phase: string): PhaseWorkspace | nul
     const registered = phaseWorkspace(path);
     if (registered) return registered.phase === phase ? [registered] : [];
     const current = branch(path);
-    return phaseBranches(phase).includes(current)
+    return current === phaseBranch(phase)
       ? [{ phase, branch: current, root: path, gitDir: gitDir(path) }] : [];
   });
   requireCondition(matches.length < 2, `Phase ${phase} matches multiple worktrees: ${matches.map((item) => item.root).join(", ")}`);
@@ -89,7 +88,7 @@ function refuseArchivedPhase(root: string, phase: string): void {
   if (!existsSync(directory)) return;
   for (const entry of readdirSync(directory).filter((name) => name.endsWith(".json"))) {
     const archived = JSON.parse(readFileSync(join(directory, entry), "utf8"));
-    if (archived.phase === phase || phaseBranches(phase).includes(archived.run.branch)) {
+    if (archived.phase === phase || archived.run.branch === phaseBranch(phase)) {
       throw new Error(`Phase ${phase} is complete. Resolve its retrospective using ${archived.pr.url}`);
     }
   }
@@ -120,28 +119,24 @@ export function ensureWorkspace(root: string, phase: string, workspaceHome: stri
       return register(existing);
     }
     requireCondition(current.phase === phase, `Workspace now belongs to phase ${current.phase}; reopen it by that ID`);
-    // Until a delivery starts, the phase follows its branch from one form of the name to the other.
+    // Until a delivery starts, a renamed phase follows its branch to the new name.
     const actual = branch(existing.root);
-    const renamed = actual !== current.branch && phaseBranches(phase).includes(actual)
+    const renamed = actual !== current.branch && actual === phaseBranch(phase)
       && !existsSync(join(stateDirectory(existing.root), "run.json"));
     ensureHooks(existing.root);
     return renamed ? register({ ...current, branch: actual }) : current;
   };
   const registered = changeInventory(root, phase, reuse);
   if (registered) return registered;
-  git(root, "fetch", "origin", "main");
+  fetchMain(root);
   return changeInventory(root, phase, () => {
     const existing = reuse();
     if (existing) return existing;
     const target = join(workspaceHome, phase);
-    const name = `v2-phase-${phase}`;
+    const name = phaseBranch(phase);
     mkdirSync(dirname(target), { recursive: true });
     requireCondition(!existsSync(target), `Workspace destination exists: ${target}`);
-    // Phases opened before the default moved keep their codex/ branch.
-    const branches = git(root, "for-each-ref", "--format=%(refname:short)", `refs/heads/${name}`, `refs/heads/codex/${name}`).split("\n");
-    const legacy = branches.includes(`codex/${name}`) ? `codex/${name}` : null;
-    requireCondition(!legacy || !branches.includes(name), `Two local branches match phase ${phase}`);
-    if (legacy || branches.includes(name)) git(root, "worktree", "add", target, legacy ?? name);
+    if (git(root, "for-each-ref", `refs/heads/${name}`)) git(root, "worktree", "add", target, name);
     else git(root, "worktree", "add", "-b", name, target, "origin/main");
     const resolved = realpathSync(target);
     ensureHooks(resolved);

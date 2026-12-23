@@ -4,6 +4,7 @@
 | --- | --- | --- |
 | `/phase <phase or idea>` | A phase you want to build | An approved spec and a committed plan |
 | `/deliver <plan>` | That plan | A merged PR, or one held for you to merge |
+| `/wave <plan> [<plan> ...]` | Several such plans | The same for each, from one session |
 | `/retro <plan>` | The merged run | What worked, what didn't, and the changes to approve |
 
 ## The pipeline
@@ -33,7 +34,7 @@ flowchart TB
         push --> ci{"CI"}:::script
         ci -- "failed<br/>(3 rounds)" --> cifix["ci-fixer<br/>finds the cause, fixes it"]:::sonnet
         cifix -- "checked by script" --> push
-        ci -- "passed" --> review["10 reviewers<br/>one at a time, read-only"]:::opus
+        ci -- "passed" --> review["10 reviewers<br/>in parallel, read-only"]:::opus
         review -- "blockers<br/>(2 rounds)" --> revfix["review-fixer<br/>confirms, then fixes"]:::sonnet
         revfix -- "checked by script" --> push
         review -- "no blockers" --> land{"Script: take main in.<br/>Clean, green, nothing waived?"}:::script
@@ -72,25 +73,27 @@ A failure the change didn't cause is rerun once before anyone fixes anything. Wh
 
 ## Plan
 
-`/phase` reads the architecture and the previous phase, then grills you on what's still open. You choose how to test doubts, and you approve the spec. It writes the plan in the format `/deliver` needs and checks it, and two separate `plan-checker` agents compare it with the whole spec. A plan or spec edited after its last check can't be handed over. Nothing is built or pushed.
+`/phase` reads the architecture and the previous phase, then grills you on what's still open. You choose how to test doubts, and you approve the spec, including which criteria the phase must meet and which can come later. It writes the plan in the format `/deliver` needs and checks it, and two separate `plan-checker` agents compare it with the whole spec. A plan or spec edited after its last check can't be handed over. Nothing is built or pushed.
 
 ## Deliver
 
-`/deliver <plan>` takes one approved plan to a merged PR. Your Claude Code session acts as the orchestrator. It starts a new implementer for each task, opens a draft PR, waits for CI, runs the ten reviewers, has failures fixed, and lands the PR. You're asked only when a decision is yours. The [design](../docs/superpowers/specs/2026-12-16-deliver-orchestrator-design.md) explains why it works this way.
+`/deliver <plan>` takes one approved plan to a merged PR. Your Claude Code session acts as the orchestrator. It starts a new implementer for each task, opens a draft PR, waits for CI, runs the ten reviewers, has failures fixed, and lands the PR. After a fix, a smaller round follows: the reviewers with open blockers and those whose area the fix touches read the fix, while requirements and security read the whole PR again. A problem that breaks neither the phase's main path, study data, citations, privacy nor security goes into one issue per phase, labelled `later`, and the reports list it. You're asked only when a decision is yours. The [design](../docs/superpowers/specs/2026-12-16-deliver-orchestrator-design.md) explains why it works this way.
 
 ### Start
 
-Run `/phase <id>` in Claude Code or `$phase <id>` in Codex. The factory creates or reopens its Git worktree. By default a new checkout is `.claude/worktrees/<id>` inside the main checkout, which `.gitignore` excludes, on branch `v2-phase-<id>`. Set `GROUNDLY_WORKSPACE_HOME` to an absolute directory to use a different parent. Work on an existing phase in its original checkout. If you rename its branch between `codex/v2-phase-<id>` and `v2-phase-<id>` before delivery starts, run `/phase <id>` again so the factory records the new name. For a fresh delivery session, open the exact workspace path from the planning handoff.
+Run `/phase <id>`. The factory creates or reopens its Git worktree. By default a new checkout is `.claude/worktrees/<id>` inside the main checkout, which `.gitignore` excludes, on branch `v2-phase-<id>`. Set `GROUNDLY_WORKSPACE_HOME` to an absolute directory to use a different parent. Work on an existing phase in its original checkout. If you rename its branch to `v2-phase-<id>` before delivery starts, run `/phase <id>` again so the factory records the new name. For a fresh delivery session, open the exact workspace path from the planning handoff.
 
-In Claude Code, launch from that directory and type `/deliver docs/superpowers/plans/<plan>.md`. In Codex, open the directory and invoke `$deliver` with that path. This approves the committed plan. The planning handoff records which plan belongs to that workspace. The factory can plan or deliver another phase concurrently in its own worktree. The Git worktree isolates checkout files and run state. Git remotes, the upstream base and any Groundly services you start are shared.
+Launch Claude Code from that directory and type `/deliver docs/superpowers/plans/<plan>.md`. This approves the committed plan. The planning handoff records which plan belongs to that workspace. The factory can plan or deliver another phase concurrently in its own worktree. The Git worktree isolates checkout files and run state. Git remotes, the upstream base and any Groundly services you start are shared.
 
-The branch must contain the current `origin/main` and have no uncommitted changes. The plan needs numbered `### Task N` headings, each with its own checkboxes. It can't change the files that control a run: `.claude` (except `.claude/rules`), `.mcp.json`, `.agents`, `.codex` and `factory`.
+The branch must contain the current `origin/main` and have no uncommitted changes. The plan needs numbered `### Task N` headings, each with its own checkboxes. It can't change the files that control a run: `.claude` (except `.claude/rules`), `.mcp.json` and `factory`.
 
 Changes to `AGENTS.md`, `CLAUDE.md`, `.claude/rules` or `.github` need a line in the plan's header that lists each file. Mentioning them elsewhere isn't enough:
 
 ```markdown
 **Rule files changed:** `AGENTS.md`, `.github/workflows/ci.yml`
 ```
+
+A delivery refuses to start from a session that was started in another worktree, because Claude Code refuses that session's file writes later.
 
 Keep the session open, and don't edit the checkout during a run.
 
@@ -99,13 +102,28 @@ Keep the session open, and don't edit the checkout during a run.
 - **Status:** invoke the delivery skill with no plan in the phase workspace. Status is read-only and available to another session.
 - **Resume:** after a stopped session, reopen the same workspace and invoke delivery with the same plan. Finished tasks aren't repeated.
 - **Recover a writer:** if a stopped session left a claim, confirm that its orchestrator, agents and post-ready monitor are stopped. Use the owner ID in the refusal with `node factory/src/cli.ts claim recover <owner> <activity> <new-session-label>` in the same workspace. Pass the new token when invoking the skill again and to guarded commands via `GROUNDLY_FACTORY_CLAIM`. Keep that token local. A normal handoff releases the claim with `claim release`. A finished delivery needs no recovery: `/retro` takes its claim over once the PR is merged.
-- **Change the plan or incorporate `main`:** commit the approved change, then resume delivery. The script asks for acceptance when the plan has changed or a merge has been added.
+- **Change the plan:** commit the approved change, then resume delivery. The script asks for acceptance when the plan has changed, or when another branch was merged.
+- **Take in `main` before landing:** `deliver update` does it when CI can't run because of a conflict, or when a task needs another phase's code. A conflict goes to a `merge-resolver`, and you merge that PR.
+
+- **Differences from the spec:** an agent that leaves a gap says so in a note containing `Differs from the spec:`. The script won't go on to the review until each one is decided, saved as `Decided <note number>: ...`. You decide, except on one that breaks nothing: that goes into the phase's `later` issue. The [design](../docs/superpowers/specs/2026-12-23-factory-later-design.md) draws the line.
+
+### Several phases at once
+
+`/wave <plan> [<plan> ...]` delivers up to three plans at the same time. Type it in a session started in the main checkout, on a clean `main`. It approves each plan you name. The session coordinates: it starts one `phase-lead` agent per phase, brings you their questions and decides which PR lands next. Each lead follows `/deliver` in its phase's worktree.
+
+- **Leave the main checkout alone until the wave ends.** Other work needs its own worktree.
+- **Order:** a plan names the phases that must be merged first in its header, as ``**Lands after:** `<phase>` ``.
+- **Status:** `/wave` without a plan shows where each phase stands. Typed again with a plan, it adds that plan.
+- **Tests:** full runs happen only in CI, so the phases don't compete for your Mac.
+- **After a stopped session:** type `/wave` with the same plans. Finished tasks aren't repeated. If the coordinator doesn't work out, `/deliver <plan>` in a phase's worktree continues that phase alone.
+
+`/wave` hasn't passed its [rehearsal](workspace-verification.md#results-so-far) yet, so stay at hand until its first real push has gone through. The [design](../docs/superpowers/specs/2026-12-23-factory-wave-design.md) explains the rules.
 
 ### Landing
 
-Once the PR is ready, the run lands it. The script takes `main` in when the PR is behind and waits for CI again. It merges the PR itself when that update was exactly Git's own merge, CI is green and no blocker was waived. If `main` moves in the meantime it runs another lap, up to five.
+Once the PR is ready, the run lands it. The script takes `main` in when the PR is behind and waits for CI again. It merges the PR itself when every update was exactly Git's own merge, CI is green and no blocker was waived. A blocker moved to the `later` issue doesn't hold it. When `main` and the branch both raised the same database's `SCHEMA_VERSION`, the script treats it as a conflict even if Git doesn't, because two different upgrades would share a number. If `main` moves in the meantime it runs another lap, up to five.
 
-A run is held for you instead when a `merge-resolver` had to settle a conflict, when a fix was needed after taking `main` in, or when you waived a blocker. Three reviewers (correctness, requirements, testing) read what changed since the full review, and the session shows you their findings and the diff. You merge. Several deliveries can land in any order: one that loses a race runs one more lap.
+A run is held for you instead when a `merge-resolver` had to settle a conflict, when a fix was needed after taking `main` in, or when you waived a blocker. Three reviewers (correctness, requirements, testing) read what changed since the full review, and the session shows you their findings and the diff. You merge. Several deliveries can land in any order, unless a plan's `**Lands after:**` line names a phase that isn't merged yet: then the session asks you first. One that loses a race runs one more lap.
 
 The [landing design](../docs/superpowers/specs/2026-12-21-factory-landing-design.md) explains the rules.
 
@@ -113,7 +131,7 @@ The [landing design](../docs/superpowers/specs/2026-12-21-factory-landing-design
 
 In the Claude desktop app, Auto-fix can run while a held PR waits for you. Keep the delivery workspace and its writing claim until the PR is merged and the monitor has stopped writing. Terminal sessions report when the monitor is unavailable.
 
-After merge, run `/retro` or `$retro` in the same worktree. It locates the worktree-local history, writes the retrospective on a branch from current `origin/main`, and archives the run locally. The archive stores transcript locators rather than their contents. Once committed and archived, move any ignored local files you need to keep, then remove the clean worktree explicitly from another checkout with `node factory/src/cli.ts workspace remove <id>`. The report remains on its branch. Look up archived evidence with `node factory/src/cli.ts retro resolve <plan-or-PR>`.
+After merge, run `/retro` in the same worktree. It locates the worktree-local history, writes the retrospective on a branch from current `origin/main`, and archives the run locally. The archive stores transcript locators rather than their contents. Once committed and archived, move any ignored local files you need to keep, then remove the clean worktree explicitly from another checkout with `node factory/src/cli.ts workspace remove <id>`. The report remains on its branch. Look up archived evidence with `node factory/src/cli.ts retro resolve <plan-or-PR>`.
 
 See the [parallel-session verification runbook](workspace-verification.md) for the disposable test procedure and its coverage.
 
@@ -134,7 +152,9 @@ pnpm test
 | `src/plan.ts` | Splits a plan into tasks and boxes |
 | `src/run.ts` | The run record and history, the task and fix checks, and the next step |
 | `src/github.ts` | The PR, CI, the review and readiness |
-| `src/land.ts` | Taking `main` in, holding a run and merging the PR |
+| `src/land.ts` | Taking `main` in, before landing too, holding a run and merging the PR |
+| `src/schema.ts` | Finds a database version that `main` or another open phase also changed |
+| `src/session.ts` | Finds the worktree a Claude Code session was started in |
 | `src/git.ts` | Runs `git` and `gh` |
 
-The instructions are in `.claude/skills/phase/` and `.claude/skills/deliver/`, and the agents in `.claude/agents/`. Claude Code only loads them from there. CI runs the type check and the tests.
+The instructions are in `.claude/skills/phase/`, `.claude/skills/deliver/` and `.claude/skills/wave/`, and the agents in `.claude/agents/`. Claude Code only loads them from there. CI runs the type check and the tests.
