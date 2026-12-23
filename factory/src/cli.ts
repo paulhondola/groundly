@@ -94,9 +94,8 @@ async function main(args: string[]): Promise<unknown> {
       } else if (value && (args.length === 2 || (args.length === 3 && flag === "--accept")) && name === "start") {
         validateWorkspacePlan(root, value);
         const run = start(root, value, { accept: flag === "--accept" });
-        const host = process.env.GROUNDLY_FACTORY_HOST;
         const session = process.env.GROUNDLY_FACTORY_SESSION;
-        if (host && session) recordSession(root, run, host, session);
+        if (session) recordSession(root, run, session);
         result = status(root);
       } else if (value && args.length === 2 && name === "review") {
         result = review(root, JSON.parse(readFileSync(value, "utf8")));

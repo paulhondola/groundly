@@ -23,6 +23,7 @@ export interface Finding {
 }
 
 export interface Review {
+  // Empty when a full review is due and only the findings still count.
   head: string;
   mergeBase: string;
   coverage: { role: string; head: string; status: string; evidence: string }[];
@@ -47,7 +48,6 @@ export interface Landing {
 
 // `head` is the last commit the script accepted. `planBlob` is the approved plan.
 export interface SessionLocator {
-  host: "codex" | "claude-code";
   session: string;
   root: string;
 }
@@ -77,7 +77,9 @@ export type Next =
   | { step: "ask"; reason: string }
   | { step: "resolve"; target: string; conflicts: string[] }
   | { step: "held"; reason: string; blockers: Finding[] }
-  | { step: "check-fix" | "publish" | "ci" | "review" | "ready" | "land" | "done" };
+  // `since` is the commit the last review covered.
+  | { step: "review"; since?: string }
+  | { step: "check-fix" | "publish" | "ci" | "ready" | "land" | "done" };
 
 export interface Status {
   plan: string;
@@ -92,7 +94,7 @@ export interface Status {
 }
 
 // Files that control a run. A run must not rewrite its own rules.
-const DELIVERY_FILES = [".claude", ":(exclude).claude/rules", ".mcp.json", ".agents", ".codex", "factory"];
+const DELIVERY_FILES = [".claude", ":(exclude).claude/rules", ".mcp.json", "factory"];
 const RULE_FILES = ["AGENTS.md", "CLAUDE.md", ".claude/rules", ".github"];
 
 const recordPath = (root: string) =>
@@ -236,11 +238,11 @@ export function registerPhasePlan(root: string, path: string, checked: string): 
   bindWorkspacePlan(root, path);
 }
 
-export function recordSession(root: string, run: Run, host: string, session: string): void {
-  requireCondition((host === "codex" || host === "claude-code") && session.trim(), "A valid delivery host and session are required");
+export function recordSession(root: string, run: Run, session: string): void {
+  requireCondition(session.trim(), "A delivery session is required");
   const sessions = run.sessions ?? [];
-  if (!sessions.some((entry) => entry.host === host && entry.session === session && entry.root === root)) {
-    save(root, { ...run, sessions: [...sessions, { host, session, root }] });
+  if (!sessions.some((entry) => entry.session === session && entry.root === root)) {
+    save(root, { ...run, sessions: [...sessions, { session, root }] });
   }
 }
 
@@ -275,7 +277,10 @@ export function start(root: string, planPath: string, { accept = false } = {}): 
   if (current && !current.done) {
     const base = git(root, "merge-base", "origin/main", "HEAD");
     checkFiles(root, base, plan.body);
-    return save(root, { ...current, base, planBlob, head: head(root) });
+    // What Paul accepted changes more than a fix does, so the next review reads the whole PR.
+    // The findings stay, because a waiver must still hold the PR.
+    const review = current.landing ? current.review : current.review && { ...current.review, head: "" };
+    return save(root, { ...current, base, planBlob, head: head(root), review });
   }
 
   requireCondition(plan.tasks.some((task) => task.marks.includes(false)), "The plan has nothing left to do");
@@ -403,7 +408,7 @@ function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision
     if (blockers.length && !landing.fixed.includes("review")) return { step: "fix-review", blockers };
     return { step: "held", reason: landing.hold, blockers };
   }
-  if (run.review?.head !== revision) return { step: "review" };
+  if (run.review?.head !== revision) return { step: "review", ...(run.review?.head ? { since: run.review.head } : {}) };
   const blockers = openBlockers(run.review);
   return blockers.length ? { step: "fix-review", blockers } : { step: "ready" };
 }

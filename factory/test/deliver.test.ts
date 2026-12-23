@@ -11,7 +11,7 @@ import { test, type TestContext } from "node:test";
 import { ci, ready, review, type PullRequest } from "../src/github.ts";
 import { land } from "../src/land.ts";
 import { parsePlan } from "../src/plan.ts";
-import { draftPlan, fix, load, note, pendingTask, remember, round, save, start, status, task, type Finding, type Review, type Run } from "../src/run.ts";
+import { draftPlan, fix, load, note, pendingTask, recordSession, remember, round, save, start, status, task, type Finding, type Review, type Run } from "../src/run.ts";
 
 const PLAN_PATH = "docs/superpowers/plans/feature.md";
 const PLAN = `# Plan
@@ -215,7 +215,7 @@ test("rule files may change only when the plan declares them", async (t) => {
 });
 
 test("start refuses changes to anything that controls a run", async (t) => {
-  for (const path of [".claude/settings.local.json", ".claude/commands/a.md", ".mcp.json", ".agents/skills/a/SKILL.md"]) {
+  for (const path of [".claude/settings.local.json", ".claude/commands/a.md", ".mcp.json"]) {
     await t.test(path, (t) => {
       const f = fixture(t);
       f.commit("Control", { [path]: "x\n" });
@@ -385,6 +385,14 @@ test("rounds are charged once per commit and stop at the limit", (t) => {
   next();
   assert.throws(() => round(root, "review"), /no review rounds left/i);
   assert.throws(() => round(root, "other" as "ci"), /ci or review/i);
+});
+
+test("a session is recorded once", (t) => {
+  const { root } = started(t);
+  recordSession(root, recorded(root), "abc");
+  recordSession(root, recorded(root), "abc");
+  assert.deepEqual(recorded(root).sessions, [{ session: "abc", root }]);
+  assert.throws(() => recordSession(root, recorded(root), " "), /session/i);
 });
 
 test("notes are kept in order", (t) => {
@@ -708,6 +716,102 @@ test("review separates blockers, advice and waived blockers", (t) => {
   const waived = { ...blocker, waived: "Paul: by design" };
   assert.deepEqual(review(f.root, reviewReport(f, { findings: [waived, advice] })).blockers, []);
   assert.equal(nextStep(f.root)?.step, "ready");
+});
+
+// Commits a fix the run accepts, and pushes it with passing CI.
+function repaired(f: Fixture) {
+  f.commit("Repair");
+  fix(f.root);
+  f.gh.reply("pr list", [pr(f.head())]);
+  save(f.root, { ...recorded(f.root), ci: { head: f.head(), result: "passed", runId: 6, attempt: 1 } });
+}
+
+test("a later review starts from the commit the last one covered", (t) => {
+  const f = published(t);
+  save(f.root, { ...recorded(f.root), ci: { head: f.head(), result: "passed", runId: 5, attempt: 1 } });
+  assert.deepEqual(nextStep(f.root), { step: "review" });
+  const since = f.head();
+  review(f.root, reviewReport(f, { findings: [blocker] }));
+  repaired(f);
+  repaired(f); // A CI fix on top of the review fix.
+  assert.deepEqual(nextStep(f.root), { step: "review", since });
+  const report = reviewReport(f);
+  assert.throws(() => review(f.root, { ...report, coverage: report.coverage.slice(1) }), /correctness-reviewer/);
+});
+
+test("a later review keeps earlier advice and waivers, not open blockers", (t) => {
+  const f = published(t);
+  const waived: Finding = { ...blocker, where: "b.py:1", waived: "Paul: by design" };
+  review(f.root, reviewReport(f, { findings: [blocker, advice, waived] }));
+  repaired(f);
+  const later: Finding = { ...advice, problem: "new in the fix" };
+  assert.deepEqual(review(f.root, reviewReport(f, { findings: [advice, later] })), { blockers: [], advice: [advice, later] });
+  assert.deepEqual(recorded(f.root).review?.findings, [advice, later, waived]);
+});
+
+test("recording a later review again with a waiver keeps what came before", (t) => {
+  const f = published(t);
+  review(f.root, reviewReport(f, { findings: [advice] }));
+  repaired(f);
+  review(f.root, reviewReport(f, { findings: [blocker] }));
+  const waived = { ...blocker, waived: "Paul: by design" };
+  assert.deepEqual(review(f.root, reviewReport(f, { findings: [waived] })), { blockers: [], advice: [advice] });
+  assert.deepEqual(recorded(f.root).review?.findings, [waived, advice]);
+  // Reported again without the waiver, it is open again.
+  assert.deepEqual(review(f.root, reviewReport(f, { findings: [blocker] })).blockers, [blocker]);
+});
+
+test("a blocker waived in an earlier review still holds the landing", async (t) => {
+  const f = published(t);
+  review(f.root, reviewReport(f, { findings: [{ ...blocker, waived: "Paul: by design" }] }));
+  repaired(f);
+  review(f.root, reviewReport(f));
+  f.gh.reply("run list", ciRow("completed", "success"));
+  f.gh.write("pr ready", { "pr list": [pr(f.head(), { isDraft: false })] });
+  await ready(f.root, noWait);
+  assert.deepEqual(land(f.root).next, { step: "held", reason: "a blocker was waived", blockers: [] });
+  assert.deepEqual(mergeCalls(f.gh), []);
+});
+
+test("a waived blocker reported again as advice keeps its waiver", (t) => {
+  const f = published(t);
+  const waived: Finding = { ...blocker, waived: "Paul: by design" };
+  review(f.root, reviewReport(f, { findings: [waived] }));
+  repaired(f);
+  const softened: Finding = { ...blocker, severity: "advice" };
+  review(f.root, reviewReport(f, { findings: [softened] }));
+  assert.deepEqual(recorded(f.root).review?.findings, [softened, waived]);
+});
+
+test("a reviewer with an open blocker can't skip the next review", (t) => {
+  const f = published(t);
+  review(f.root, reviewReport(f, { findings: [blocker, { ...blocker, role: "testing-reviewer", waived: "Paul: by design" }] }));
+  repaired(f);
+  const skippedBy = (role: string) => {
+    const report = reviewReport(f);
+    return { ...report, coverage: report.coverage.map((result) =>
+      result.role === role ? { ...result, status: "no applicable change" } : result) };
+  };
+  assert.throws(() => review(f.root, skippedBy("security-reviewer")), /security-reviewer has an open blocker/);
+  assert.deepEqual(review(f.root, skippedBy("testing-reviewer")).blockers, []);
+});
+
+test("accepting a merge asks for a full review and keeps waivers, except while landing", async (t) => {
+  const f = await reviewed(t);
+  const waived: Finding = { ...blocker, waived: "Paul: by design" };
+  review(f.root, reviewReport(f, { findings: [waived, advice] }));
+  f.pushMain({ "other.txt": "from main\n" });
+  f.git("merge", "--no-edit", "main");
+  start(f.root, PLAN_PATH, { accept: true });
+  f.git("push", "-q", "origin", "HEAD");
+  f.gh.reply("pr list", [pr(f.head())]);
+  save(f.root, { ...recorded(f.root), ci: { head: f.head(), result: "passed", runId: 7, attempt: 1 } });
+  assert.deepEqual(nextStep(f.root), { step: "review" });
+  review(f.root, reviewReport(f));
+  assert.deepEqual(recorded(f.root).review?.findings, [waived, advice]);
+  const landing = await readied(t);
+  const { review: kept } = recorded(landing.root);
+  assert.deepEqual(start(landing.root, PLAN_PATH, { accept: true }).review, kept);
 });
 
 // A published run with passing CI and a clean review.

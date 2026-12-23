@@ -77,3 +77,15 @@ def test_retro_is_started_by_a_person_and_reads_the_history():
     assert "disable-model-invocation: true" in meta.splitlines()
     assert "historyPath" in body
     assert "factory/retros/" in body
+
+
+def test_a_later_review_reads_only_the_fix_with_all_ten_reviewers():
+    deliver = (ROOT / ".claude/skills/deliver/SKILL.md").read_text()
+    step = next(line for line in deliver.splitlines() if line.startswith("| `review` |"))
+    assert "`next.since`" in step and "Later rounds of a delivery" in step
+    procedure = (ROOT / ".claude/skills/review/SKILL.md").read_text()
+    section = procedure.split("## Later rounds of a delivery\n", 1)[1].split("\n## ", 1)[0]
+    assert "Still run all ten" in section
+    assert "including waived ones" in section
+    assert "raised none of the listed blockers" in section
+    assert "Add for requirements-reviewer" in section

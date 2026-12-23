@@ -32,6 +32,16 @@ Use the host's native agent tool with these exact types. Start fresh contexts wi
 
 Run all ten, even for small changes. Batch within available slots, collect each result and release completed slots before dispatching more. Retry failed dispatch once where possible. Do not silently substitute generic reviews. Record a missing brief, exhausted dispatch, empty reply, wrong role or wrong revision as failed. Never infer approval from silence. A missing optional plugin alone is fine when equivalent checks are documented.
 
+## Later rounds of a delivery
+
+`/deliver` can give a `since` commit, the last one all ten reviewers covered. The scope is then `git diff --no-ext-diff --no-textconv --find-renames <since> HEAD` instead of the whole patch. Target, base, merge base and head stay pinned as above. Every other use of this skill reviews the whole change.
+
+Still run all ten. Give each the last round's blockers, including waived ones, and the criteria requirements-reviewer left unmet or uncertain. In the request, replace "Review the whole pinned change from your perspective." with:
+
+> Review what changed since <since> from your perspective, and follow it into the callers, stored data and locks it touches. Check the same case on the other side of any condition it changed. Don't look for new problems elsewhere in the PR, but report one you come across. If you raised one of the listed blockers, say whether it is fixed, and report it again if it isn't.
+
+Add for requirements-reviewer: "Recheck only the criteria the change touches and those left unmet or uncertain." A reviewer that raised none of the listed blockers and whose area is untouched returns `no applicable change`. One that raised a blocker always reviews whether it is fixed.
+
 ## Freshness
 
 Immediately before reporting, resolve the same PR number or local refs again. Check target name and head SHA. If the base moved, recompute the merge base. A changed target, head or merge base makes the review stale. An unchanged merge base with the same target and head stays current. Unverifiable freshness is a material gap. Identify the reviewed revision even if stale.
