@@ -5,7 +5,11 @@ from contextlib import asynccontextmanager
 
 import httpx
 from groundly_contracts.rag import WorkerHealth
-from groundly_server.infra.workers import RagUnavailable
+from groundly_server.infra.workers import (
+    BridgeUnavailable,
+    RagUnavailable,
+    SandboxUnavailable,
+)
 from groundly_server.modules.system import WorkerState
 from groundly_telemetry import inject_headers
 from pydantic import ValidationError
@@ -51,3 +55,55 @@ class FixedWorker:
 
     async def shutdown(self) -> None:
         pass
+
+
+class FixedService:
+    """In-process stand-in for the bridge's or the sandbox's supervisor."""
+
+    def __init__(
+        self, client: httpx.AsyncClient, unavailable: type[RuntimeError], state: str = "stopped"
+    ) -> None:
+        self._client = client
+        self._unavailable = unavailable
+        self._state = state
+        self.broken: RuntimeError | None = None  # set it, and every use fails with it
+        self.on_idle: Callable[[], Awaitable[None]] | None = None
+
+    @property
+    def state(self) -> WorkerState:
+        return WorkerState(self._state, None, None)
+
+    @asynccontextmanager
+    async def use(self, work: str) -> AsyncIterator[httpx.AsyncClient]:
+        if self.broken is not None:
+            raise self.broken
+        try:
+            yield self._client
+        except httpx.TimeoutException:
+            raise
+        except httpx.TransportError as exc:
+            raise self._unavailable() from exc
+
+    async def health(self) -> object | None:
+        return None
+
+    async def stop_if_idle(self) -> bool:
+        return False
+
+
+def no_agents() -> tuple[FixedService, FixedService]:
+    """A bridge and a sandbox for a Core that can run no agent."""
+    support = {"supported": False, "cause": "this test has no sandbox"}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/providers":
+            claude = {"id": "claude", "label": "Claude", "available": True}
+            claude |= {"cause": None, "install_command": None}
+            return httpx.Response(200, json={"providers": [claude]})
+        return httpx.Response(200, json={"working": [], "support": support})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(answer), base_url="http://none")
+    return (
+        FixedService(client, BridgeUnavailable),
+        FixedService(client, SandboxUnavailable),
+    )

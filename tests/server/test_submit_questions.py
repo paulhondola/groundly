@@ -43,7 +43,7 @@ from groundly_server.modules.grounding.domain import (
     shape,
 )
 from groundly_server.modules.jobs.application import JobRunner
-from groundly_server.modules.subjects import Material, RemoveSubject, SubjectNotFound
+from groundly_server.modules.subjects import Manifest, Material, RemoveSubject, SubjectNotFound
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.modules.subjects.application import (
     RemoveSubjectHandler,
@@ -387,6 +387,27 @@ async def test_a_subject_removed_during_the_search_is_named(demo):
     with pytest.raises(SubjectNotFound):
         await demo.submit(topic, _q("one"))
     assert not (demo.home / "subjects" / "os").exists()
+
+
+async def test_a_subject_replaced_during_the_search_gets_no_question(demo):
+    """An import with replace: another subject at the name, whose topic has the same id."""
+    topic = await demo.leaf()
+
+    async def swap():
+        demo.rag.during = None
+        shutil.rmtree(demo.home / "subjects" / "os")
+        demo.registry.write_manifest(Manifest("os", None, "a later time"))
+        link_source(demo.registry, "os", demo.folder, None)
+        await demo.file("a.pdf")
+        await demo.file("b.pdf")
+        assert await demo.leaf("Unrelated") == topic
+
+    demo.rag.during = swap
+    with pytest.raises(TopicChanged, match="the subject was replaced"):
+        await demo.submit(topic, _q("for the old topic"))
+    assert await demo.bank() == []
+    # The next submission is for the subject that is there now.
+    assert len((await demo.submit(topic, _q("for the new topic"))).accepted) == 1
 
 
 async def test_a_file_that_changes_during_the_search_outdates_only_its_questions(demo):

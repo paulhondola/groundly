@@ -450,3 +450,43 @@ async def test_no_confined_open_support_refuses_only_pdf_reads(core, corpus, mon
         await client.get("/s/demo/materials/corpus/Lectures/01-processes.pdf")
     ).status_code == 404
     assert (await client.get("/api/subjects/demo/outline")).status_code == 200
+
+
+async def _copied(corpus: CorpusFixture, *paths: str) -> Path:
+    """The demo subject with one copied source holding a PDF; returns the copy's folder."""
+    registry = FileRegistry(corpus.home)
+    root = registry.copy_path("demo", "notes")
+    registry.write_sources("demo", [Source("notes", root, "copied")])
+    root.mkdir(parents=True)
+    (root / "own.pdf").write_bytes(corpus.pdf_bytes)
+    await SqlSubjectStore(SubjectDatabase(corpus.home)).save(
+        "demo", [_material("notes", path) for path in ("own.pdf", *paths)]
+    )
+    return root
+
+
+async def test_a_copied_pdf_is_served_from_the_subjects_own_folder(
+    core, corpus: CorpusFixture
+) -> None:
+    _app, client = core
+    root = await _copied(corpus)
+    assert root == corpus.home.resolve() / "subjects/demo/materials/notes"
+
+    r = await client.get("/s/demo/materials/notes/own.pdf")
+
+    assert r.status_code == 200
+    assert r.content == corpus.pdf_bytes
+
+
+async def test_a_link_inside_the_copy_is_not_followed(core, corpus: CorpusFixture) -> None:
+    _app, client = core
+    root = await _copied(corpus, "link.pdf", "secret.pdf")
+    (root / "link.pdf").symlink_to(corpus.outside / "secret.pdf")
+
+    r = await client.get("/s/demo/materials/notes/link.pdf")
+    assert r.status_code == 404 and r.text == "unknown material"
+
+    shutil.rmtree(root)
+    root.symlink_to(corpus.outside, target_is_directory=True)
+    r = await client.get("/s/demo/materials/notes/secret.pdf")
+    assert r.status_code == 404 and r.text == "unknown material"

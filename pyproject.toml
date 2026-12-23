@@ -5,9 +5,11 @@ description = "Groundly CLI, MCP adapter, application server and RAG service"
 license = "MIT"
 requires-python = ">=3.11,<3.15"
 dependencies = [
+    "groundly-bridge==2.0.0.dev0",
     "groundly-cli==2.0.0.dev0",
     "groundly-mcp==2.0.0.dev0",
     "groundly-rag==2.0.0.dev0",
+    "groundly-sandbox==2.0.0.dev0",
     "groundly-server==2.0.0.dev0",
     "groundly-telemetry==2.0.0.dev0",
 ]
@@ -28,15 +30,19 @@ members = [
     "packages/client",
     "packages/contracts",
     "packages/telemetry",
+    "services/bridge",
     "services/rag",
+    "services/sandbox",
 ]
 
 [tool.uv.sources]
+groundly-bridge = { workspace = true }
 groundly-cli = { workspace = true }
 groundly-client = { workspace = true }
 groundly-contracts = { workspace = true }
 groundly-mcp = { workspace = true }
 groundly-rag = { workspace = true }
+groundly-sandbox = { workspace = true }
 groundly-server = { workspace = true }
 groundly-telemetry = { workspace = true }
 
@@ -73,11 +79,13 @@ testpaths = ["tests", "apps", "packages", "services"]
 [tool.importlinter]
 include_external_packages = true
 root_packages = [
+    "groundly_bridge",
     "groundly_cli",
     "groundly_client",
     "groundly_contracts",
     "groundly_mcp",
     "groundly_rag",
+    "groundly_sandbox",
     "groundly_server",
     "groundly_telemetry",
 ]
@@ -86,7 +94,7 @@ root_packages = [
 name = "The client and contracts are independent of their consumers"
 type = "layers"
 layers = [
-    "groundly_cli | groundly_mcp | groundly_server | groundly_rag",
+    "groundly_cli | groundly_mcp | groundly_server | groundly_rag | groundly_sandbox | groundly_bridge",
     "groundly_client | groundly_telemetry",
     "groundly_contracts",
 ]
@@ -108,6 +116,8 @@ containers = [
     "groundly_server.modules.system",
     "groundly_server.modules.grounding",
     "groundly_server.modules.practice",
+    "groundly_server.modules.runs",
+    "groundly_server.modules.sharing",
 ]
 layers = ["(adapters)", "(application)", "(ports)", "(domain)"]
 exhaustive = false
@@ -197,12 +207,47 @@ forbidden_modules = [
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
+name = "runs reaches other modules only through their package API"
+type = "forbidden"
+source_modules = ["groundly_server.modules.runs"]
+forbidden_modules = [
+    "groundly_server.modules.*.application",
+    "groundly_server.modules.*.ports",
+    "groundly_server.modules.*.domain",
+    "groundly_server.modules.*.adapters",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "sharing reaches other modules only through their package API"
+type = "forbidden"
+source_modules = ["groundly_server.modules.sharing"]
+forbidden_modules = [
+    "groundly_server.modules.*.application",
+    "groundly_server.modules.*.ports",
+    "groundly_server.modules.*.domain",
+    "groundly_server.modules.*.adapters",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Sharing never reaches test history"
+type = "forbidden"
+source_modules = ["groundly_server.modules.sharing"]
+forbidden_modules = [
+    "groundly_server.modules.practice",
+    "groundly_server.infra.progress_db",
+]
+
+[[tool.importlinter.contracts]]
 name = "Adapters and infrastructure are wired only by the composition root"
 type = "forbidden"
 source_modules = ["groundly_server.modules", "groundly_server.hosts"]
 forbidden_modules = [
     "groundly_server.modules.*.adapters",
     "groundly_server.infra.rag",
+    "groundly_server.infra.bridge",
+    "groundly_server.infra.sandbox",
     "groundly_server.infra.supervisor",
     "groundly_server.infra.memory",
     "groundly_server.container",
@@ -232,6 +277,12 @@ name = "Domain is framework-free"
 type = "forbidden"
 source_modules = ["groundly_server.modules.*.domain"]
 forbidden_modules = ["sqlalchemy", "fastapi", "fastmcp", "dishka", "mediary", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "Core imports no ACP SDK"
+type = "forbidden"
+source_modules = ["groundly_server"]
+forbidden_modules = ["acp"]
 
 [[tool.importlinter.contracts]]
 name = "Core loads no model"

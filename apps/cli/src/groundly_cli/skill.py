@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from groundly_contracts.skills import SKILL_NAMES as NAMES
 
 skill_app = typer.Typer(help="Install the Groundly skills into your agents.")
 
@@ -20,7 +21,6 @@ ANTIGRAVITY_CONNECT_HINT = (
     'add "groundly": {"command": "groundly", "args": ["mcp"]} to mcpServers in '
     "~/.gemini/config/mcp_config.json"
 )
-NAMES = ("groundly-map", "groundly-questions", "groundly-grade")
 HOSTS = (".claude", ".codex", ".gemini/config")
 
 
@@ -43,7 +43,7 @@ def _active_dirs() -> list[Path]:
 
 
 def _packaged(name: str) -> bytes:
-    return files("groundly_cli").joinpath("skills", name, "SKILL.md").read_bytes()
+    return files("groundly_contracts").joinpath("skills", name, "SKILL.md").read_bytes()
 
 
 def _refuse_symlinks() -> None:

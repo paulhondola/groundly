@@ -15,6 +15,7 @@ dependencies = [
     "sqlalchemy>=2.0.40",
     "httpx>=0.28",
     "psutil>=7",
+    "sse-starlette>=3.7",
 ]
 
 [build-system]

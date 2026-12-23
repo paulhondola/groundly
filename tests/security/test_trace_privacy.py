@@ -1,4 +1,5 @@
 import sqlite3
+import zipfile
 
 import pytest
 from fastmcp import Client
@@ -320,3 +321,68 @@ async def test_no_answer_or_review_reaches_a_trace(core, tmp_path, caplog):
         "ReviewAnswers",
     } <= {row[3] for row in rows}
     assert "SECRET" not in repr(rows)
+
+
+async def test_export_and_import_spans_carry_no_path_name_or_text(core, tmp_path):
+    _app, client = core
+    db = tmp_path / "traces-bundles.db"
+    folder = tmp_path / "SECRET_folder"
+    folder.mkdir()
+    (folder / "SECRET_notes.md").write_text("# SECRET_heading\n\nSECRET_text for retrieval.\n")
+    bundle = tmp_path / "SECRET_bundle.groundly"
+    hostile = tmp_path / "SECRET_hostile.groundly"
+
+    setup_tracing("groundly-server", db)
+    try:
+        copied = await indexed(client, "course", path=str(folder), copy=True)
+        assert copied["state"] == "succeeded", copied
+        r = await client.post("/api/subjects/course/title", json={"title": "SECRET_title"})
+        assert r.status_code == 200, r.text
+        r = await client.get("/api/subjects/course/export/info")
+        assert r.status_code == 200, r.text
+        r = await client.get("/api/subjects/course/export")
+        assert r.status_code == 200, r.text
+        bundle.write_bytes(r.content)
+
+        body = {"path": str(bundle), "name": "again"}
+        assert (await client.post("/api/import/info", json=body)).status_code == 200
+        r = await client.post("/api/import", json=body)
+        assert r.status_code == 202, r.text
+        assert (await wait_job(client, r.json()["id"]))["state"] == "succeeded"
+
+        # Failures are where a message slips into a span: each of these quotes a marker.
+        hostile.write_bytes(bundle.read_bytes())
+        with zipfile.ZipFile(hostile, "a") as z:
+            z.writestr("SECRET_entry", "x")
+        r = await client.post("/api/import", json={"path": str(hostile), "name": "third"})
+        failed = await wait_job(client, r.json()["id"])
+        assert failed["state"] == "failed" and "SECRET_entry" in failed["error"], failed
+        r = await client.post("/api/import", json={"path": str(tmp_path / "SECRET_gone")})
+        assert r.status_code == 404 and "SECRET_gone" in r.text
+        # The folder left empty, as by an unplugged drive: the mirror refuses to copy nothing
+        # over the copy. A retry then finds the folder gone.
+        (folder / "SECRET_notes.md").unlink()
+        empty = await indexed(client, "course", path=str(folder), copy=True)
+        assert empty["state"] == "failed" and "SECRET_folder" in empty["error"], empty
+        folder.rmdir()
+        r = await client.post(f"/api/jobs/{empty['id']}/retry", json={})
+        assert r.status_code == 200, r.text
+        gone = await wait_job(client, r.json()["id"])
+        assert gone["state"] == "failed" and "SECRET_folder" in gone["error"], gone
+    finally:
+        shutdown_tracing()
+
+    with sqlite3.connect(db) as c:
+        rows = c.execute("select * from spans").fetchall()
+    assert {
+        "RunIndexJob",
+        "GetExportInfo",
+        "ExportBundle",
+        "GetImportInfo",
+        "EnqueueImport",
+        "RunImportJob",
+        "RetryJob",
+    } <= {row[3] for row in rows}
+    dump = repr(rows)
+    assert "SECRET" not in dump
+    assert str(tmp_path) not in dump

@@ -14,7 +14,7 @@ from mediary import notification
 from mediary.cqrs import Command, command
 
 from tests.conftest import indexed, running
-from tests.worker import FixedWorker
+from tests.worker import FixedWorker, no_agents
 
 
 @command
@@ -97,7 +97,9 @@ async def test_cancelling_the_worker_cancels_the_dispatch_on_shutdown(tmp_path):
     folder.mkdir()
     (folder / "intro.md").write_text("# Intro\n")
     rag_client = httpx.AsyncClient(transport=httpx.MockTransport(handle), base_url="http://rag")
-    app = build_app(Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client))
+    app = build_app(
+        Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client), *no_agents()
+    )
     try:
         async with (
             running(app),
@@ -160,7 +162,9 @@ async def test_core_prunes_at_startup_and_survives_an_unusable_traces_db(tmp_pat
             ),
         )
 
-    app1 = build_app(Settings(home=home1, port=8765), FixedWorker(httpx.AsyncClient()))
+    app1 = build_app(
+        Settings(home=home1, port=8765), FixedWorker(httpx.AsyncClient()), *no_agents()
+    )
     async with running(app1):
         pass
     with sqlite3.connect(home1 / "traces.db") as conn:
@@ -170,7 +174,9 @@ async def test_core_prunes_at_startup_and_survives_an_unusable_traces_db(tmp_pat
     (home2 / "traces.db").mkdir(parents=True)
     setup_tracing("groundly-server", home2 / "traces.db")
     caplog.clear()
-    app2 = build_app(Settings(home=home2, port=8765), FixedWorker(httpx.AsyncClient()))
+    app2 = build_app(
+        Settings(home=home2, port=8765), FixedWorker(httpx.AsyncClient()), *no_agents()
+    )
     try:
         with caplog.at_level(logging.WARNING, logger="groundly_server.app"):
             async with (

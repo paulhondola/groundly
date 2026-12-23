@@ -1,0 +1,341 @@
+"""The Study page: the practice question, the command block and the two scroll stories."""
+
+import asyncio
+import re
+
+import pytest
+from playwright.async_api import expect
+
+RIGHT = "Handed out four at a time to whichever thread is free next"
+WRONG = "Split into equal blocks, one per thread, before the loop starts"
+WHY = (
+    "A thread asks for four more iterations each time it finishes. A fixed rotation would be "
+    "static scheduling with a chunk size of four."
+)
+UNMASTERED = "8 of the last 10 correct. Mastered at 9."
+COMMANDS = [
+    "uv tool install groundly",
+    "groundly start",
+    "groundly index apd ~/Courses/parallel-algorithms",
+    "claude mcp add --scope user groundly -- groundly mcp",
+    "groundly skill install",
+]
+STORY = ".story canvas"
+PICTURE = "(canvas) => canvas.toDataURL()"
+# Where the middle of the lit pixels lies, as a fraction of the canvas's width.
+MIDDLE = """(canvas) => {
+  const { width, height } = canvas;
+  const pixels = canvas.getContext("2d").getImageData(0, 0, width, height).data;
+  let sum = 0, weight = 0;
+  for (let i = 3; i < pixels.length; i += 4) {
+    sum += (((i - 3) / 4) % width) * pixels[i];
+    weight += pixels[i];
+  }
+  return weight ? sum / weight / width : -1;
+}"""
+
+
+@pytest.fixture
+async def study(page, site):
+    await page.goto(site + "index.html")
+    await page.evaluate("document.fonts.ready.then(() => true)")
+    return page
+
+
+def check_button(page):
+    return page.locator("#check")
+
+
+async def test_a_right_answer_masters_the_topic(study):
+    check = check_button(study)
+    slide = study.locator("#slide")
+    await expect(check).to_have_text("Check answer")
+    await expect(check).to_be_disabled()
+    await expect(slide).to_be_hidden()
+    await study.get_by_text(RIGHT).click()
+    await expect(check).to_be_enabled()
+    await check.click()
+    await expect(study.locator("#say")).to_have_text(f"✓ Correct. {WHY}")
+    await expect(study.locator(".opt.right")).to_have_count(1)
+    await expect(study.locator(".opt").nth(1).locator(".mk")).to_have_text("✓ Right answer")
+    await expect(study.locator(".mk")).to_have_count(1)
+    await expect(study.locator("#mastery")).to_have_text("Mastered: 9 of the last 10 correct")
+    await expect(study.locator("#ten i")).to_have_count(10)
+    await expect(study.locator("#ten")).to_have_attribute(
+        "aria-label", "Last ten answers, oldest first: 9 correct"
+    )
+    await expect(slide).to_be_visible()
+    await expect(slide).to_contain_text("p. 35")
+    await expect(check).to_have_text("Try again")
+    await check.click()
+    await expect(slide).to_be_hidden()
+    await expect(study.locator("#say")).to_have_text("")
+    await expect(study.locator("#field input:checked")).to_have_count(0)
+    await expect(study.locator("#field input").first).to_be_focused()
+    await expect(check).to_be_disabled()
+
+
+async def test_a_wrong_answer_shows_the_right_one(study):
+    await study.get_by_text(WRONG).click()
+    await check_button(study).click()
+    await expect(study.locator("#say")).to_contain_text("✕ Not quite.")
+    await expect(study.locator(".opt").nth(1).locator(".mk")).to_have_text("✓ Right answer")
+    await expect(study.locator(".mk")).to_have_count(1)
+    await expect(study.locator("#mastery")).to_have_text(UNMASTERED)
+
+
+async def test_multi_select_needs_both(study):
+    await study.get_by_role("button", name="Multi-select").click()
+    options = study.locator(".opt")
+    await options.nth(1).click()
+    await check_button(study).click()
+    await expect(study.locator("#say")).to_contain_text("✕ Not quite.")
+    await check_button(study).click()
+    await options.nth(3).click()
+    await options.nth(1).click()
+    await check_button(study).click()
+    await expect(study.locator("#say")).to_contain_text("✓ Correct.")
+    await expect(study.locator(".mk")).to_have_count(2)
+
+
+async def test_a_written_answer_waits_for_review(study):
+    await study.get_by_role("button", name="Written").click()
+    check = check_button(study)
+    await expect(check).to_have_text("Submit answer")
+    answer = study.get_by_role("textbox", name="Your answer")
+    await answer.fill("   ")
+    await expect(check).to_be_disabled()
+    await answer.fill("Fast threads take more.")
+    await check.click()
+    await expect(study.locator("#say")).to_have_text(
+        re.compile(
+            "^Waiting for your agent’s review. It won’t count towards mastery until then. "
+            "Reference answer: A thread that finishes early"
+        )
+    )
+    await expect(study.locator("#mastery")).to_have_text(UNMASTERED)
+
+
+async def test_a_tab_starts_its_question_over(study):
+    for tab in ("Single choice", "Multi-select"):
+        for checked in (False, True):
+            await study.get_by_role("button", name="Single choice").click()
+            await study.get_by_text(RIGHT).click()
+            if checked:
+                await check_button(study).click()
+            await study.get_by_role("button", name=tab).click()
+            await expect(study.locator("#field input:checked")).to_have_count(0)
+            await expect(study.locator("#say")).to_have_text("")
+            await expect(study.locator("#slide")).to_be_hidden()
+            await expect(study.locator("#wait")).to_be_visible()
+            await expect(check_button(study)).to_be_disabled()
+
+
+async def outlined(page):
+    """Whether the focused button, or the row of the focused option, has a visible outline."""
+    return await page.evaluate(
+        """() => {
+          const at = document.activeElement.closest("label") ?? document.activeElement;
+          const style = getComputedStyle(at);
+          return style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0;
+        }"""
+    )
+
+
+async def tab_to(page, locator):
+    for _ in range(20):
+        await page.keyboard.press("Tab")
+        if await locator.evaluate("(node) => node === document.activeElement"):
+            assert await outlined(page)
+            return
+    raise AssertionError("Tab never reached it")
+
+
+async def test_the_question_works_from_the_keyboard(study):
+    single = study.get_by_role("button", name="Single choice")
+    await single.focus()
+    multi = study.get_by_role("button", name="Multi-select")
+    await tab_to(study, multi)
+    await study.keyboard.press("Enter")
+    await expect(multi).to_have_attribute("aria-pressed", "true")
+    await single.focus()
+    await study.keyboard.press("Space")
+    await expect(single).to_have_attribute("aria-pressed", "true")
+    inputs = study.locator("#field input")
+    await tab_to(study, inputs.first)
+    await study.keyboard.press("ArrowDown")
+    await expect(inputs.nth(1)).to_be_checked()
+    assert await outlined(study)
+    await tab_to(study, check_button(study))
+    await study.keyboard.press("Enter")
+    await expect(study.locator("#say")).to_contain_text("✓ Correct.")
+    await expect(check_button(study)).to_have_text("Try again")
+    await study.keyboard.press("Enter")
+    await expect(inputs.first).to_be_focused()
+    await expect(study.locator("#say")).to_have_text("")
+
+
+async def test_an_answer_given_before_the_script_loads_counts(page, site):
+    release = asyncio.Event()
+
+    async def hold(route):
+        await release.wait()
+        await route.continue_()
+
+    await page.route("**/*.js", hold)
+    await page.goto(site + "index.html", wait_until="commit")
+    await page.get_by_text(RIGHT).click()
+    release.set()
+    await expect(check_button(page)).to_be_enabled()
+    await expect(page.locator("#field input").nth(1)).to_be_checked()
+    await check_button(page).click()
+    await expect(page.locator("#say")).to_contain_text("✓ Correct.")
+
+
+@pytest.mark.parametrize("clipboard", ["allowed", "refused", "missing"])
+async def test_copy_falls_back_to_selecting(page, site, clipboard):
+    if clipboard == "allowed":
+        await page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    elif clipboard == "refused":
+        await page.add_init_script(
+            "navigator.clipboard.writeText = () => Promise.reject(new Error('no'))"
+        )
+    else:
+        await page.add_init_script(
+            "Object.defineProperty(navigator, 'clipboard', { value: undefined })"
+        )
+    await page.goto(site + "index.html")
+    command = COMMANDS[2]
+    button = page.get_by_role("button", name=f"Copy: {command}", exact=True)
+    await button.click()
+    if clipboard == "allowed":
+        await expect(button).to_have_text("Copied")
+        assert await page.evaluate("navigator.clipboard.readText()") == command
+    else:
+        await expect(button).to_have_text("Selected")
+        assert await page.evaluate("getSelection().toString()") == command
+    await expect(button).to_have_text("Copy")
+
+
+async def test_pause_stops_the_stories_but_not_the_badge(study):
+    pauses = study.locator(".pause")
+    await expect(pauses).to_have_text(["Pause motion", "Pause motion"])
+    await pauses.first.click()
+    await expect(pauses).to_have_text(["Play motion", "Play motion"])
+    for index, canvas in enumerate(await study.locator(STORY).all()):
+        await canvas.scroll_into_view_if_needed()
+        await study.wait_for_timeout(400)
+        before = await canvas.evaluate(PICTURE)
+        await study.wait_for_timeout(300)
+        assert await canvas.evaluate(PICTURE) == before, f"story {index} moves"
+    badge = study.locator("#badge")
+    await badge.scroll_into_view_if_needed()
+    before = await badge.evaluate(PICTURE)
+    await study.wait_for_timeout(300)
+    assert await badge.evaluate(PICTURE) != before
+
+
+async def scrolled(page, fraction):
+    """The first story's picture, that far between the places of its first two steps."""
+    await page.evaluate(
+        """(fraction) => {
+          const [first, second] = document.querySelectorAll("#story .step");
+          const top = (step) => step.getBoundingClientRect().top + scrollY;
+          // The story starts under the top bar: its first step's place is the story's top.
+          const at = top(first) + (top(second) - top(first)) * fraction;
+          scrollTo({ top: at, behavior: "instant" });
+        }""",
+        fraction,
+    )
+    await page.wait_for_timeout(200)
+    return await page.locator(STORY).first.evaluate(PICTURE)
+
+
+async def test_reduced_motion_holds_the_dots_still(open_page, site):
+    page = await open_page(reduced_motion="reduce")
+    await page.goto(site + "index.html")
+    await page.wait_for_timeout(300)
+    canvases = page.locator("canvas")
+    before = [await canvas.evaluate(PICTURE) for canvas in await canvases.all()]
+    await page.wait_for_timeout(300)
+    assert [await canvas.evaluate(PICTURE) for canvas in await canvases.all()] == before
+    for pause in await page.locator(".pause").all():
+        await expect(pause).to_be_hidden()
+    start = await scrolled(page, 0)
+    end = await scrolled(page, 1)
+    assert start != end
+    assert await scrolled(page, 0.49) == start
+    assert await scrolled(page, 0.51) == end
+
+
+async def test_the_first_picture_fits_the_place(open_page, site):
+    pictures = []
+    for address in ("index.html", "index.html#index"):
+        page = await open_page(reduced_motion="reduce")
+        await page.goto(site + address)
+        await page.wait_for_timeout(400)
+        pictures.append(await page.locator(STORY).first.evaluate(PICTURE))
+    assert pictures[0] != pictures[1]
+    await page.evaluate("dispatchEvent(new Event('scroll'))")
+    await page.wait_for_timeout(200)
+    assert await page.locator(STORY).first.evaluate(PICTURE) == pictures[1]
+
+
+async def test_crossing_900_px_moves_the_dots(open_page, site):
+    page = await open_page(viewport={"width": 1000, "height": 900}, reduced_motion="reduce")
+    await page.goto(site + "index.html#index")
+    await page.wait_for_timeout(400)
+    canvas = page.locator(STORY).first
+    assert await canvas.evaluate(MIDDLE) == pytest.approx(0.73, abs=0.04)
+    await page.set_viewport_size({"width": 800, "height": 900})
+    await page.wait_for_timeout(400)
+    assert await canvas.evaluate(MIDDLE) == pytest.approx(0.5, abs=0.04)
+
+
+async def test_the_page_reads_without_javascript(open_page, site):
+    page = await open_page(java_script_enabled=False)
+    await page.goto(site + "index.html")
+    await expect(page.locator("legend")).to_contain_text(
+        "how are loop iterations given to threads?"
+    )
+    for text in (WRONG, RIGHT, "Dealt four at a time in a fixed rotation"):
+        await expect(page.get_by_text(text)).to_be_visible()
+    for command in COMMANDS:
+        await expect(page.locator("#cmds code").get_by_text(command, exact=True)).to_be_visible()
+    await expect(page.get_by_role("table")).to_be_visible()
+    await expect(page.get_by_role("cell", name="Answers and mastery")).to_be_visible()
+    slide = page.locator("#slide")
+    await expect(slide).to_be_hidden()
+    assert "it requests the next one" in (await slide.text_content())
+
+
+async def test_what_is_planned_and_what_leaves_the_computer(study):
+    planned = study.locator(".copy h2").filter(has=study.locator(".planned"))
+    await expect(planned).to_have_text(
+        [
+            "Planned Start it with one button.",
+            "Planned Practise away from your desk.",
+        ]
+    )
+    leaves = study.locator("td[data-l='Leaves?']")
+    await expect(leaves).to_have_text(
+        [
+            (
+                "The passages your agent looks up, if it uses a cloud model, and any course file "
+                "you share. Planned Any backup you make"
+            ),
+            (
+                "What your agent asks to read, and any course file you share. "
+                "Planned Any backup you make"
+            ),
+            (
+                "What your agent reads when you ask it to grade or report on them. "
+                "Planned Any backup you make"
+            ),
+            "Groundly never asks for a key or an account",
+        ]
+    )
+
+
+async def test_the_commands_say_which_version_they_install(study):
+    await expect(study.locator("#start")).to_contain_text("These commands install version 1.9.")

@@ -38,6 +38,66 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/events": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Events
+     * @description What changes from now on; read the state each time this opens. Nothing is replayed.
+     */
+    get: operations["events_api_events_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/import": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Import Bundle
+     * @description Queue the import of a bundle on this computer; nothing is uploaded.
+     */
+    post: operations["import_bundle_api_import_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/import/info": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Import Info
+     * @description What a bundle on this computer holds and what importing it would replace.
+     */
+    post: operations["import_info_api_import_info_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/jobs": {
     parameters: {
       query?: never;
@@ -197,6 +257,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/runs/agents": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Agents
+     * @description Which agents can run now. Starts the bridge and the sandbox when needed.
+     */
+    get: operations["agents_api_runs_agents_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/status": {
     parameters: {
       query?: never;
@@ -266,6 +346,46 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/subjects/{subject}/export": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Export
+     * @description The subject as one bundle, complete on disk before the first byte is sent.
+     */
+    get: operations["export_api_subjects__subject__export_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/subjects/{subject}/export/info": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Export Info
+     * @description What a bundle of these parts would hold, with each part's size and count.
+     */
+    get: operations["export_info_api_subjects__subject__export_info_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/subjects/{subject}/index": {
     parameters: {
       query?: never;
@@ -278,7 +398,8 @@ export interface paths {
     /**
      * Index
      * @description Queue indexing; the work runs in the job, never in the request. With a path: link the
-     *     folder if it is new, then index that source only. Without: re-index every source.
+     *     folder if it is new, then index that source only. Without: re-index every source. With
+     *     `copy`, the job copies the folder into the subject instead of linking it.
      */
     post: operations["index_api_subjects__subject__index_post"];
     delete?: never;
@@ -352,6 +473,26 @@ export interface paths {
      * @description Delete the subject's index and Groundly's data for it; linked folders are not touched.
      */
     post: operations["remove_api_subjects__subject__remove_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/subjects/{subject}/runs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Start Run
+     * @description Queue an agent run; it starts when the subject is free.
+     */
+    post: operations["start_run_api_subjects__subject__runs_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -433,6 +574,24 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** AgentInfo */
+    AgentInfo: {
+      /** Available */
+      available: boolean;
+      /** Cause */
+      cause: string | null;
+      /** Id */
+      id: string;
+      /** Install Command */
+      install_command: string | null;
+      /** Label */
+      label: string;
+    };
+    /** AgentList */
+    AgentList: {
+      /** Agents */
+      agents: components["schemas"]["AgentInfo"][];
+    };
     /** AnswerInput */
     AnswerInput: {
       /** Question Id */
@@ -671,6 +830,26 @@ export interface components {
      * @description The JSON body of a write route that takes no parameters.
      */
     Empty: Record<string, never>;
+    /** ExportInfo */
+    ExportInfo: {
+      /** File Name */
+      file_name: string;
+      /** Parts */
+      parts: components["schemas"]["ExportPart"][];
+      /** Sentence */
+      sentence: string;
+      /** Subject */
+      subject: string;
+    };
+    /** ExportPart */
+    ExportPart: {
+      /** Count */
+      count: number;
+      /** Name */
+      name: string;
+      /** Size */
+      size: number;
+    };
     /** FileOutcome */
     FileOutcome: {
       cache?: components["schemas"]["CacheStats"];
@@ -698,6 +877,29 @@ export interface components {
        */
       status: "indexed" | "failed" | "skipped" | "unchanged" | "missing" | "returned";
     };
+    /** GateWrites */
+    GateWrites: {
+      /**
+       * Maps
+       * @default 0
+       */
+      maps: number;
+      /**
+       * Questions
+       * @default 0
+       */
+      questions: number;
+      /**
+       * Rejected
+       * @default 0
+       */
+      rejected: number;
+      /**
+       * Reviews
+       * @default 0
+       */
+      reviews: number;
+    };
     /** HTTPValidationError */
     HTTPValidationError: {
       /** Detail */
@@ -719,11 +921,60 @@ export interface components {
       /** Rerank Score */
       rerank_score?: number | null;
     };
+    /** ImportBody */
+    ImportBody: {
+      /** Name */
+      name?: string | null;
+      /** Path */
+      path: string;
+      /**
+       * Replace
+       * @default false
+       */
+      replace: boolean;
+    };
+    /** ImportInfo */
+    ImportInfo: {
+      /** Existing Questions */
+      existing_questions: number;
+      /** Exists */
+      exists: boolean;
+      /** Files */
+      files: number;
+      /** Groundly Version */
+      groundly_version: string;
+      /** Parts */
+      parts: string[];
+      /** Passages */
+      passages: number;
+      /** Questions */
+      questions: number;
+      /** Subject */
+      subject: string;
+      /** Target */
+      target: string;
+      /** Title */
+      title: string | null;
+      /** Topics */
+      topics: number;
+      /** Written At */
+      written_at: string;
+    };
+    /** ImportInfoBody */
+    ImportInfoBody: {
+      /** Name */
+      name?: string | null;
+      /** Path */
+      path: string;
+    };
     /**
      * IndexBody
      * @description With a path, link that folder (if new) and index it; without, re-index every source.
+     *     With `copy`, the folder is copied into the subject instead of linked.
      */
     IndexBody: {
+      /** Copy */
+      copy?: boolean;
       /** Name */
       name?: string | null;
       /** Path */
@@ -762,15 +1013,16 @@ export interface components {
       items: components["schemas"]["FileOutcome"][];
       /**
        * Kind
-       * @constant
+       * @enum {string}
        */
-      kind: "index";
+      kind: "index" | "import" | "run";
       /** Linked */
       linked?: string | null;
       /** Reason */
       reason: string | null;
       /** Retry Of */
       retry_of: number | null;
+      run?: components["schemas"]["RunDetail"] | null;
       /** Sources */
       sources: string[] | null;
       /** Started At */
@@ -795,6 +1047,30 @@ export interface components {
        */
       unavailable_sources?: string[] | null;
     };
+    /** JobEvent */
+    JobEvent: {
+      /** Id */
+      id: number;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "index" | "import" | "run";
+      /**
+       * State
+       * @enum {string}
+       */
+      state:
+        | "queued"
+        | "running"
+        | "succeeded"
+        | "failed"
+        | "interrupted"
+        | "cancelling"
+        | "cancelled";
+      /** Subject */
+      subject: string;
+    };
     /**
      * JobInfo
      * @description `sources` None means every source of the subject. `linked` names the source the index
@@ -811,15 +1087,16 @@ export interface components {
       id: number;
       /**
        * Kind
-       * @constant
+       * @enum {string}
        */
-      kind: "index";
+      kind: "index" | "import" | "run";
       /** Linked */
       linked?: string | null;
       /** Reason */
       reason: string | null;
       /** Retry Of */
       retry_of: number | null;
+      run?: components["schemas"]["RunInfo"] | null;
       /** Sources */
       sources: string[] | null;
       /** Started At */
@@ -955,6 +1232,75 @@ export interface components {
       /** Text */
       text: string;
     };
+    /** RunDetail */
+    RunDetail: {
+      /** Agent */
+      agent: string;
+      /**
+       * Flow
+       * @enum {string}
+       */
+      flow: "map" | "write" | "grade";
+      gate_writes: components["schemas"]["GateWrites"] | null;
+      /** Isolation */
+      isolation: ("held" | "foreign_tool" | "outside_scope") | null;
+      /** Steps */
+      steps: components["schemas"]["RunStep"][];
+      /** Summary */
+      summary: string | null;
+      /** Topic Id */
+      topic_id: number | null;
+    };
+    /** RunEvent */
+    RunEvent: {
+      /** Id */
+      id: number;
+      /** State */
+      state?: ("started" | "finished" | "failed") | null;
+      /** Summary */
+      summary?: string | null;
+      /** Tool */
+      tool?: string | null;
+    };
+    /**
+     * RunInfo
+     * @description `gate_writes` and `isolation` are None until the run ends, and for a run a crashed Core
+     *     left.
+     */
+    RunInfo: {
+      /** Agent */
+      agent: string;
+      /**
+       * Flow
+       * @enum {string}
+       */
+      flow: "map" | "write" | "grade";
+      gate_writes: components["schemas"]["GateWrites"] | null;
+      /** Isolation */
+      isolation: ("held" | "foreign_tool" | "outside_scope") | null;
+      /** Topic Id */
+      topic_id: number | null;
+    };
+    /** RunRequest */
+    RunRequest: {
+      /**
+       * Flow
+       * @enum {string}
+       */
+      flow: "map" | "write" | "grade";
+      /** Topic Id */
+      topic_id?: number | null;
+    };
+    /** RunStep */
+    RunStep: {
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "started" | "finished" | "failed";
+      /** Tool */
+      tool: string;
+    };
     /** Score */
     Score: {
       /** Awaiting */
@@ -1004,6 +1350,20 @@ export interface components {
       /** Subject */
       subject: string;
     };
+    /** ServiceStatus */
+    ServiceStatus: {
+      /** Cause */
+      cause: string | null;
+      /** Children Mb */
+      children_mb: number | null;
+      /** Memory Mb */
+      memory_mb: number | null;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "stopped" | "starting" | "running" | "not_answering";
+    };
     /** SourceInfo */
     SourceInfo: {
       /** Available */
@@ -1013,14 +1373,20 @@ export interface components {
     };
     /** Status */
     Status: {
+      bridge: components["schemas"]["ServiceStatus"];
       core: components["schemas"]["CoreStatus"];
       jobs: components["schemas"]["JobCounts"];
       rag: components["schemas"]["RagStatus"];
+      sandbox: components["schemas"]["ServiceStatus"];
       /** Version */
       version: string;
     };
     /** SubjectInfo */
     SubjectInfo: {
+      /** Indexed */
+      indexed: boolean;
+      /** Mapped */
+      mapped: boolean;
       /** Materials */
       materials: number;
       /** Name */
@@ -1229,6 +1595,95 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["CacheClearResult"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  events_api_events_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/event-stream":
+            | string
+            | components["schemas"]["JobEvent"]
+            | components["schemas"]["RunEvent"];
+        };
+      };
+    };
+  };
+  import_bundle_api_import_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ImportBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["JobInfo"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  import_info_api_import_info_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ImportInfoBody"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ImportInfo"];
         };
       };
       /** @description Validation Error */
@@ -1513,6 +1968,26 @@ export interface operations {
       };
     };
   };
+  agents_api_runs_agents_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentList"];
+        };
+      };
+    };
+  };
   status_api_status_get: {
     parameters: {
       query?: never;
@@ -1638,6 +2113,72 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AttemptResult"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  export_api_subjects__subject__export_get: {
+    parameters: {
+      query?: {
+        parts?: string | null;
+      };
+      header?: never;
+      path: {
+        subject: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/zip": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  export_info_api_subjects__subject__export_info_get: {
+    parameters: {
+      query?: {
+        parts?: string | null;
+      };
+      header?: never;
+      path: {
+        subject: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ExportInfo"];
         };
       };
       /** @description Validation Error */
@@ -1806,6 +2347,41 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Removed"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  start_run_api_subjects__subject__runs_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subject: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RunRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["JobInfo"];
         };
       };
       /** @description Validation Error */

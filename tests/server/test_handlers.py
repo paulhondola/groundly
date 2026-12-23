@@ -21,6 +21,7 @@ from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.infra.workers import RagFailed
 from groundly_server.modules.indexing import UnknownSource
 from groundly_server.modules.indexing.application import SourceIndexer
+from groundly_server.modules.jobs.ports import JobStore
 from groundly_server.modules.retrieval import (
     GetPage,
     InvalidCitation,
@@ -42,6 +43,7 @@ from groundly_server.modules.subjects import (
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.modules.subjects.application import SubjectCatalog, link_source
 
+from tests.conftest import wait_job
 from tests.server.fakes import InMemorySubjectStore, RecordingRevalidator
 
 # The revision of the one-byte file "x" that _indexed_demo indexes.
@@ -1065,3 +1067,23 @@ async def test_prune_cache_skips_on_cancel_and_preserves_offline_and_unselected_
     assert len(rag.prune_calls) == 1
     _, current, removed = rag.prune_calls[0]
     assert current == [] and removed == []
+
+
+async def test_a_copy_request_queues_a_job_that_remembers_the_folder(core, tmp_path):
+    app, client = core
+    folder = tmp_path / "course"
+    folder.mkdir()
+    (folder / "a.md").write_text("# A\n\nA page fault.")
+    r = await client.post("/api/subjects/os/index", json={"path": str(folder), "copy": True})
+    assert r.status_code == 202, r.text
+    assert r.json()["sources"] == ["course"] and "params" not in r.json()
+    store = await app.state.dishka_container.get(JobStore)
+    job = await store.get(r.json()["id"])
+    assert job is not None and job.params == {"mirror": {"course": str(folder.resolve())}}
+    await wait_job(client, r.json()["id"])
+
+
+async def test_a_copy_without_a_folder_is_refused(core):
+    _app, client = core
+    r = await client.post("/api/subjects/os/index", json={"copy": True})
+    assert r.status_code == 422 and "pass the folder to copy" in r.json()["detail"]

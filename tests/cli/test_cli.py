@@ -2,17 +2,21 @@ import asyncio
 import re
 import shutil
 import threading
+from pathlib import Path
 from typing import ClassVar
 
 import httpx
 import pytest
 from groundly_cli import app as cli
 from groundly_cli.app import app
-from groundly_client import Client, NotRunning
+from groundly_client import Client, GroundlyError, NotRunning
 from groundly_contracts.api import (
     BrokenSubject,
+    ExportInfo,
+    ExportPart,
     FileOutcome,
     HitExplain,
+    ImportInfo,
     JobDetail,
     JobInfo,
     JobList,
@@ -24,17 +28,20 @@ from groundly_contracts.api import (
     SubjectList,
     Unloaded,
 )
-from groundly_contracts.runtime import NOT_RUNNING, start_path
+from groundly_contracts.runtime import NOT_RUNNING, StartInfo, start_path
+from groundly_contracts.sandbox import SandboxSupport
 from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
+from groundly_server.modules.system import application as system_application
 from groundly_server.settings import Settings
 from typer.testing import CliRunner
 
 from tests.cli.conftest import free_port
 from tests.conftest import running
-from tests.worker import FixedWorker
+from tests.runs import run_core
+from tests.worker import FixedWorker, no_agents
 
 
 def test_every_verb_names_the_missing_server(tmp_path, monkeypatch):
@@ -45,6 +52,7 @@ def test_every_verb_names_the_missing_server(tmp_path, monkeypatch):
         ["search", "demo", "q"],
         ["index", "demo", str(tmp_path)],
         ["subjects"],
+        ["export", "demo"],
         ["title", "demo", "OS"],
         ["remove", "demo", "-y"],
         ["jobs"],
@@ -105,8 +113,8 @@ class FakeClient:
     def __init__(self, base_url: str | None = None) -> None:
         self.base_url = base_url
 
-    def index(self, subject, path=None, name=None):
-        self.calls.append(("index", subject, path, name))
+    def index(self, subject, path=None, name=None, copy=False):
+        self.calls.append(("index", subject, path, name, *(["copy"] if copy else [])))
         return _job(linked="corpus" if path is not None else None)
 
     def job(self, job_id):
@@ -120,7 +128,9 @@ class FakeClient:
         return SubjectList(subjects=[], broken=[])
 
     def jobs(self):
-        return JobList(jobs=[_job(8, "running"), _job(7, "failed", error="RAG down")])
+        return JobList(
+            jobs=[_job(8, "running", kind="import"), _job(7, "failed", error="RAG down")]
+        )
 
     def cancel_job(self, job_id):
         self.calls.append(("cancel", job_id))
@@ -170,6 +180,15 @@ def test_index_prints_each_item_once_then_the_summary_and_the_state(tmp_path, fa
     assert "unchanged corpus/a.md" in r.output.splitlines()
 
 
+def test_index_copy_says_what_it_copies(tmp_path, fake):
+    fake.script += [_job(state="succeeded", items=[A])]
+    r = CliRunner().invoke(app, ["index", "os", str(tmp_path), "--copy"])
+    assert r.exit_code == 0, r.output
+    assert fake.calls[0] == ("index", "os", tmp_path, None, "copy")
+    assert r.output.splitlines()[:2] == ["job 7 queued", f"copying {tmp_path.resolve()} into os"]
+    assert "linked" not in r.output
+
+
 def test_a_job_that_did_not_succeed_exits_non_zero_with_its_cause(fake):
     fake.script += [_job(state="failed", items=[B], error="the RAG service is not running")]
     r = CliRunner().invoke(app, ["index", "os"])
@@ -203,8 +222,8 @@ def test_jobs_lists_cancels_and_retries(fake):
     r = CliRunner().invoke(app, ["jobs"])
     assert r.exit_code == 0, r.output
     assert r.output.splitlines() == [
-        "8  os  running  1 indexed, 0 unchanged, 0 missing, 0 failed",
-        "7  os  failed  1 indexed, 0 unchanged, 0 missing, 1 failed  — RAG down",
+        "8  import  os  running  1 indexed, 0 unchanged, 0 missing, 0 failed",
+        "7  index  os  failed  1 indexed, 0 unchanged, 0 missing, 1 failed  — RAG down",
     ]
     r = CliRunner().invoke(app, ["jobs", "cancel", "8"])
     assert r.exit_code == 0 and r.output.splitlines() == ["job 8 cancelling"]
@@ -250,7 +269,9 @@ def inprocess(tmp_path, monkeypatch, cached_models):
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    core = build_app(Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client))
+    core = build_app(
+        Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client), *no_agents()
+    )
     lifespan = running(core)
     asyncio.run_coroutine_threadsafe(lifespan.__aenter__(), loop).result()
     transport = LoopTransport(core, loop)
@@ -417,19 +438,25 @@ class FakeSubjects:
                     name="os",
                     title="Operating Systems",
                     materials=4,
+                    indexed=True,
+                    mapped=True,
                     sources=[
                         SourceInfo(name="corpus", available=False),
                         SourceInfo(name="labs", available=True),
                     ],
                 ),
-                SubjectInfo(name="db", title=None, materials=0, sources=[]),
+                SubjectInfo(
+                    name="db", title=None, materials=0, sources=[], indexed=False, mapped=False
+                ),
             ],
             broken=[BrokenSubject(name="ml", error="sources.toml: file: bad")],
         )
 
     def title(self, subject, title):
         self.calls.append(("title", subject, title))
-        return SubjectInfo(name=subject, title=title, materials=0, sources=[])
+        return SubjectInfo(
+            name=subject, title=title, materials=0, sources=[], indexed=False, mapped=False
+        )
 
     def remove(self, subject):
         self.calls.append(("remove", subject))
@@ -463,9 +490,11 @@ def test_title_and_remove_ask_before_deleting(monkeypatch):
     FakeSubjects.calls.clear()
     r = CliRunner().invoke(app, ["remove", "os"], input="n\n")
     prompt = (
-        "Remove os? Its index, topic map, questions and test history are deleted; "
+        "Remove os? Its index, topic map, questions, test history and copied files are deleted; "
         "linked folders are not touched. [y/N]"
     )
+    help_text = " ".join(CliRunner().invoke(app, ["remove", "--help"]).output.split())
+    assert "copied files" in help_text and "Linked folders are not touched" in help_text
     assert prompt in r.output and r.exit_code == 1 and FakeSubjects.calls == []
     r = CliRunner().invoke(app, ["remove", "os"], input="y\n")
     assert r.exit_code == 0 and FakeSubjects.calls == [("remove", "os")]
@@ -738,17 +767,20 @@ def test_models_install_prints_progress_handles_noop_ctrl_c_and_errors(fake, mon
 
 
 def test_status_formats_every_rag_state_and_job_counts(fake, monkeypatch):
-    from groundly_contracts.api import CoreStatus, JobCounts, RagStatus, Status
+    from groundly_contracts.api import CoreStatus, JobCounts, RagStatus, ServiceStatus, Status
     from groundly_contracts.runtime import StartInfo
 
     monkeypatch.setattr(cli, "read_start", lambda: StartInfo(1, 8765, "2.0.0"))
     monkeypatch.setattr(fake, "status", lambda self: self.script.pop(0), raising=False)
+    idle = ServiceStatus(state="stopped", cause=None, memory_mb=None, children_mb=None)
     fake.script += [
         Status(
             version="2.0.0",
             core=CoreStatus(memory_mb=124),
             rag=RagStatus(state="stopped", cause=None, memory_mb=None, children_mb=None, models=[]),
             jobs=JobCounts(running=0, queued=0),
+            bridge=idle,
+            sandbox=idle,
         ),
         Status(
             version="2.0.0",
@@ -761,6 +793,8 @@ def test_status_formats_every_rag_state_and_job_counts(fake, monkeypatch):
                 models=[],
             ),
             jobs=JobCounts(running=0, queued=0),
+            bridge=idle,
+            sandbox=idle,
         ),
         Status(
             version="2.0.0",
@@ -773,6 +807,8 @@ def test_status_formats_every_rag_state_and_job_counts(fake, monkeypatch):
                 models=["bge-m3"],
             ),
             jobs=JobCounts(running=1, queued=2),
+            bridge=idle,
+            sandbox=idle,
         ),
         Status(
             version="2.0.0",
@@ -785,6 +821,8 @@ def test_status_formats_every_rag_state_and_job_counts(fake, monkeypatch):
                 models=[],
             ),
             jobs=JobCounts(running=0, queued=0),
+            bridge=idle,
+            sandbox=idle,
         ),
         Status(
             version="2.0.0",
@@ -797,6 +835,8 @@ def test_status_formats_every_rag_state_and_job_counts(fake, monkeypatch):
                 models=[],
             ),
             jobs=JobCounts(running=0, queued=1),
+            bridge=idle,
+            sandbox=idle,
         ),
     ]
 
@@ -804,45 +844,55 @@ def test_status_formats_every_rag_state_and_job_counts(fake, monkeypatch):
     assert r1.exit_code == 0, r1.output
     assert r1.output.splitlines() == [
         "Groundly 2.0.0 at http://127.0.0.1:8765",
-        "Core   running   124 MB",
-        "RAG    stopped",
-        "Jobs   0 running, 0 queued",
+        "Core    running   124 MB",
+        "RAG     stopped",
+        "Bridge  stopped",
+        "Sandbox stopped",
+        "Jobs    0 running, 0 queued",
     ]
 
     r2 = CliRunner().invoke(app, ["status"])
     assert r2.exit_code == 0, r2.output
     assert r2.output.splitlines() == [
         "Groundly 2.0.0 at http://127.0.0.1:8765",
-        "Core   running   124 MB",
-        "RAG    stopped   idle for 15 minutes",
-        "Jobs   0 running, 0 queued",
+        "Core    running   124 MB",
+        "RAG     stopped   idle for 15 minutes",
+        "Bridge  stopped",
+        "Sandbox stopped",
+        "Jobs    0 running, 0 queued",
     ]
 
     r3 = CliRunner().invoke(app, ["status"])
     assert r3.exit_code == 0, r3.output
     assert r3.output.splitlines() == [
         "Groundly 2.0.0 at http://127.0.0.1:8765",
-        "Core   running   124 MB",
-        "RAG    running   1180 MB, worker processes 812 MB, bge-m3 loaded",
-        "Jobs   1 running, 2 queued",
+        "Core    running   124 MB",
+        "RAG     running   1180 MB, worker processes 812 MB, bge-m3 loaded",
+        "Bridge  stopped",
+        "Sandbox stopped",
+        "Jobs    1 running, 2 queued",
     ]
 
     r4 = CliRunner().invoke(app, ["status"])
     assert r4.exit_code == 0, r4.output
     assert r4.output.splitlines() == [
         "Groundly 2.0.0 at http://127.0.0.1:8765",
-        "Core   running   124 MB",
-        "RAG    not answering — run `groundly stop`, then `groundly start`",
-        "Jobs   0 running, 0 queued",
+        "Core    running   124 MB",
+        "RAG     not answering — run `groundly stop`, then `groundly start`",
+        "Bridge  stopped",
+        "Sandbox stopped",
+        "Jobs    0 running, 0 queued",
     ]
 
     r5 = CliRunner().invoke(app, ["status"])
     assert r5.exit_code == 0, r5.output
     assert r5.output.splitlines() == [
         "Groundly 2.0.0 at http://127.0.0.1:8765",
-        "Core   running",
-        "RAG    starting",
-        "Jobs   0 running, 1 queued",
+        "Core    running",
+        "RAG     starting",
+        "Bridge  stopped",
+        "Sandbox stopped",
+        "Jobs    0 running, 1 queued",
     ]
 
 
@@ -868,6 +918,8 @@ def test_status_reads_start_once_and_passes_url_to_client(monkeypatch):
             "models": [],
         },
         "jobs": {"running": 0, "queued": 0},
+        "bridge": {"state": "stopped", "cause": None, "memory_mb": None, "children_mb": None},
+        "sandbox": {"state": "stopped", "cause": None, "memory_mb": None, "children_mb": None},
     }
     transport = httpx.MockTransport(lambda _req: httpx.Response(200, json=payload))
     monkeypatch.setattr(cli, "read_start", _cli_read_start)
@@ -1079,7 +1131,7 @@ def test_index_prints_job_cache_warnings(fake, monkeypatch):
     monkeypatch.setattr(
         fake,
         "index",
-        lambda self, subject, path=None, name=None: JobInfo(
+        lambda self, subject, path=None, name=None, copy=False: JobInfo(
             id=1,
             kind="index",
             subject=subject,
@@ -1126,3 +1178,428 @@ def test_index_prints_job_cache_warnings(fake, monkeypatch):
     r = CliRunner().invoke(app, ["index", "apd"])
     assert r.exit_code == 0, r.output
     assert "cache_corrupt" in r.output
+
+
+def _run(job_id, state, flow, writes=None, isolation=None, topic_id=None, **fields):
+    run = {"flow": flow, "topic_id": topic_id, "agent": "claude"}
+    run |= {"gate_writes": writes, "isolation": isolation}
+    return _job(job_id, state, kind="run", run=run, **fields)
+
+
+def _writes(**counts):
+    return {"maps": 0, "questions": 0, "rejected": 0, "reviews": 0} | counts
+
+
+def test_jobs_lists_a_run_with_its_flow_and_counts(fake, monkeypatch):
+    listed = [
+        _run(9, "queued", "map"),
+        _run(8, "running", "write", topic_id=3),
+        _run(7, "succeeded", "write", _writes(questions=8, rejected=2), "held", topic_id=3),
+        _run(6, "succeeded", "map", _writes(maps=1), "held"),
+        _run(5, "succeeded", "grade", _writes(reviews=5), "held"),
+        _run(4, "cancelled", "grade", _writes(reviews=1), "held"),
+        _run(
+            3,
+            "failed",
+            "write",
+            _writes(questions=1),
+            "outside_scope",
+            topic_id=3,
+            error="the agent left its sandbox rules",
+        ),
+        _run(
+            2, "failed", "map", _writes(), "foreign_tool", error="the agent left its sandbox rules"
+        ),
+        _run(1, "interrupted", "map", reason="Core exited unexpectedly"),
+        # Core keeps the violation beside a cause of its own.
+        _run(11, "interrupted", "map", _writes(), "foreign_tool", reason="server stopped"),
+        _run(10, "failed", "map", _writes(), "outside_scope", error="stopped after 20 minutes"),
+    ]
+    monkeypatch.setattr(fake, "jobs", lambda self: JobList(jobs=listed))
+    r = CliRunner().invoke(app, ["jobs"])
+    assert r.exit_code == 0, r.output
+    assert r.output.splitlines() == [
+        "9  run  os  queued  map run",
+        "8  run  os  running  write run  topic 3",
+        "7  run  os  succeeded  write run  topic 3  8 questions, 2 rejected",
+        "6  run  os  succeeded  map run  1 map",
+        "5  run  os  succeeded  grade run  5 reviews",
+        "4  run  os  cancelled  grade run  1 review",
+        (
+            "3  run  os  failed  write run  topic 3  1 question, 0 rejected  — the agent left its sandbox"
+            " rules; the agent reached outside the run's subject or tools"
+        ),
+        (
+            "2  run  os  failed  map run  0 maps  — the agent left its sandbox rules; the agent used a"
+            " tool outside the run's list"
+        ),
+        "1  run  os  interrupted  map run  — Core exited unexpectedly",
+        (
+            "11  run  os  interrupted  map run  0 maps  — server stopped; the agent used a tool outside the"
+            " run's list"
+        ),
+        (
+            "10  run  os  failed  map run  0 maps  — stopped after 20 minutes; the agent reached outside the"
+            " run's subject or tools"
+        ),
+    ]
+    assert fake.calls == [], "a run needs no request of its own"
+
+
+def test_retrying_a_run_prints_the_refusal_and_exits_1(fake, monkeypatch):
+    refusal = "job 7 is an agent run — start it again from the page"
+
+    def refuse(self, job_id):
+        raise cli.GroundlyError(refusal)
+
+    monkeypatch.setattr(fake, "retry_job", refuse)
+    r = CliRunner().invoke(app, ["jobs", "retry", "7"])
+    assert r.exit_code == 1 and r.output.splitlines() == [refusal]
+
+
+def test_cancelling_a_working_run_says_cancelling(fake, monkeypatch):
+    monkeypatch.setattr(fake, "cancel_job", lambda self, i: _run(i, "cancelling", "map"))
+    r = CliRunner().invoke(app, ["jobs", "cancel", "7"])
+    assert r.exit_code == 0 and r.output.splitlines() == ["job 7 cancelling"]
+
+
+def test_status_shows_the_bridge_and_the_sandbox(fake, monkeypatch):
+    from groundly_contracts.api import CoreStatus, JobCounts, RagStatus, ServiceStatus, Status
+
+    def service(state, cause=None, memory_mb=None, children_mb=None):
+        return ServiceStatus(state=state, cause=cause, memory_mb=memory_mb, children_mb=children_mb)
+
+    def status(bridge, sandbox):
+        return Status(
+            version="2.0.0",
+            core=CoreStatus(memory_mb=124),
+            rag=RagStatus(state="stopped", cause=None, memory_mb=None, children_mb=None, models=[]),
+            jobs=JobCounts(running=0, queued=0),
+            bridge=bridge,
+            sandbox=sandbox,
+        )
+
+    none = "agent runs need macOS; there is no sandbox for this platform yet"
+    monkeypatch.setattr(cli, "read_start", lambda: StartInfo(1, 8765, "2.0.0"))
+    monkeypatch.setattr(fake, "status", lambda self: self.script.pop(0), raising=False)
+    fake.script += [
+        status(service("running", memory_mb=80), service("running", None, 40, 539)),
+        status(service("stopped", "idle for 5 minutes"), service("stopped", none)),
+        status(service("starting"), service("running", none, 40)),
+        status(service("not_answering", memory_mb=80), service("not_answering", none)),
+    ]
+    restart = "not answering — run `groundly stop`, then `groundly start`"
+    for bridge, sandbox in (
+        ("running   80 MB", "running   40 MB, agents 539 MB"),
+        ("stopped   idle for 5 minutes", f"stopped   {none}"),
+        ("starting", f"running   {none}, 40 MB"),
+        (restart, f"{restart} ({none})"),
+    ):
+        r = CliRunner().invoke(app, ["status"])
+        assert r.exit_code == 0, r.output
+        assert r.output.splitlines()[3:5] == [f"Bridge  {bridge}", f"Sandbox {sandbox}"]
+
+
+async def test_a_real_core_names_how_each_run_ended(tmp_path, monkeypatch, cached_models):
+    """What the commands print for what a served Core really answers."""
+    none = "there is no sandbox here"
+    monkeypatch.setattr(
+        system_application,
+        "platform_support",
+        lambda: SandboxSupport(supported=False, cause=none),
+    )
+    async with run_core(tmp_path, cached_models) as rc:
+        monkeypatch.setattr(cli, "Client", lambda base_url=None: Client(rc.url))
+        monkeypatch.setattr(cli, "read_start", lambda: StartInfo(1, 1, "2.0.0"))
+
+        async def run(*argv):
+            # The CLI blocks, and Core serves on this loop.
+            return await asyncio.to_thread(CliRunner().invoke, app, list(argv))
+
+        async def ended(*steps):
+            rc.script(*steps)
+            job_id = await rc.start("map")
+            await rc.finished(job_id)
+            return job_id
+
+        r = await run("status")
+        assert r.output.splitlines()[3:5] == ["Bridge  stopped", f"Sandbox stopped   {none}"]
+
+        await rc.course()
+        foreign = await ended({"tool_update": "Bash"}, {"sleep": 60})
+        outside = await ended({"call": "search", "arguments": {"subject": "x", "query": "q"}})
+        crashed = await ended({"exit": 3})
+        rc.script(stop_reason="refusal")
+        refused = await rc.start("map")
+        await rc.finished(refused)
+        rc.script({"sleep": 60})
+        (rc.agent / "seen.json").unlink()  # an earlier run's
+        working = await rc.start("map")
+        async with asyncio.timeout(60):
+            while not rc.seen.get("prompts"):
+                await asyncio.sleep(0.05)
+
+        r = await run("remove", "demo", "-y")
+        assert r.exit_code == 1 and f"demo has job {working} running" in r.output, r.output
+        r = await run("jobs", "cancel", str(working))
+        assert r.output.splitlines() == [f"job {working} cancelling"]
+        await rc.finished(working)
+        done = await ended()
+        r = await run("jobs", "retry", str(done))
+        assert r.exit_code == 1
+        assert r.output.splitlines() == [
+            f"job {done} is an agent run — start it again from the page"
+        ]
+
+        r = await run("jobs")
+        lines = {int(line.split()[0]): line for line in r.output.splitlines()}
+        left = "run  demo  failed  map run  0 maps  — the agent left its sandbox rules; the agent "
+        assert lines[foreign] == f"{foreign}  {left}used a tool outside the run's list"
+        assert lines[outside] == f"{outside}  {left}reached outside the run's subject or tools"
+        failed = "run  demo  failed  map run  0 maps  — "
+        assert lines[crashed] == f"{crashed}  {failed}the agent stopped unexpectedly"
+        assert lines[refused] == f"{refused}  {failed}the agent refused the task"
+        assert lines[working] == f"{working}  run  demo  cancelled  map run  0 maps"
+        assert lines[done] == f"{done}  run  demo  succeeded  map run  0 maps"
+
+
+class FakeExporter:
+    calls: ClassVar[list] = []
+    refusal: ClassVar[str | None] = None
+
+    def __init__(self, base_url: str | None = None) -> None:
+        pass
+
+    def export_info(self, subject, parts=None):
+        if self.refusal:
+            raise GroundlyError(self.refusal)
+        return ExportInfo(
+            file_name=f"{subject}.groundly",
+            subject=subject,
+            parts=[ExportPart(name="materials", size=2_500_000, count=12)],
+            sentence=f"this bundle contains only the files indexed in {subject}",
+        )
+
+    def export(self, subject, to, parts=None):
+        self.calls.append((subject, to, parts))
+        to.write_bytes(b"new")
+
+
+@pytest.fixture
+def exporter(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "Client", FakeExporter)
+    monkeypatch.chdir(tmp_path)
+    FakeExporter.calls.clear()
+    FakeExporter.refusal = None
+    return FakeExporter
+
+
+def test_export_prints_what_the_bundle_holds_and_writes_it_here(exporter):
+    r = CliRunner().invoke(app, ["export", "apd", "--parts", "materials"])
+    assert r.exit_code == 0, r.output
+    assert "this bundle contains only the files indexed in apd" in r.output
+    assert re.search(r"materials\s+2\.5 MB\s+12 files", r.output)
+    assert exporter.calls == [("apd", Path("apd.groundly"), "materials")]
+
+
+def test_an_existing_file_is_replaced_only_after_a_yes(exporter, tmp_path):
+    target = tmp_path / "apd.groundly"
+    target.write_bytes(b"old")
+    r = CliRunner().invoke(app, ["export", "apd"], input="n\n")
+    assert r.exit_code == 1 and target.read_bytes() == b"old" and exporter.calls == []
+    r = CliRunner().invoke(app, ["export", "apd"], input="y\n")
+    assert r.exit_code == 0 and target.read_bytes() == b"new"
+    target.write_bytes(b"old")
+    r = CliRunner().invoke(app, ["export", "apd", "-y"])
+    assert r.exit_code == 0 and "[y/N]" not in r.output and target.read_bytes() == b"new"
+
+
+def test_to_a_folder_writes_the_bundle_inside_it(exporter, tmp_path):
+    folder = tmp_path / "out"
+    folder.mkdir()
+    r = CliRunner().invoke(app, ["export", "apd", "--to", str(folder)])
+    assert r.exit_code == 0 and exporter.calls == [("apd", folder / "apd.groundly", None)]
+    r = CliRunner().invoke(app, ["export", "apd", "--to", str(folder)], input="n\n")
+    assert r.exit_code == 1 and len(exporter.calls) == 1
+
+
+def test_a_refused_export_writes_nothing_and_says_why(exporter, tmp_path):
+    exporter.refusal = "apd has a queued job (3)"
+    r = CliRunner().invoke(app, ["export", "apd"])
+    assert r.exit_code == 1 and "apd has a queued job (3)" in r.output
+    assert list(tmp_path.iterdir()) == []
+
+
+class FakeImporter(FakeClient):
+    """What the bundle holds, and a job that follows the script."""
+
+    found: ClassVar[dict] = {}
+    refusal: ClassVar[str | None] = None
+
+    def import_info(self, path, name=None):
+        self.calls.append(("info", path, name))
+        fields = {
+            "subject": "apd",
+            "title": "Algorithms",
+            "target": name or "apd",
+            "parts": ["materials", "index", "map", "questions"],
+            "files": 12,
+            "passages": 30,
+            "topics": 4,
+            "questions": 5,
+            "written_at": "2026-12-01T10:00:00+00:00",
+            "groundly_version": "2.0.0",
+            "exists": False,
+            "existing_questions": 0,
+        }
+        return ImportInfo(**fields | self.found)
+
+    def import_bundle(self, path, name=None, replace=False):
+        self.calls.append(("import", path, name, replace))
+        if self.refusal and not replace:
+            raise GroundlyError(self.refusal)
+        return _job(kind="import")
+
+
+@pytest.fixture
+def importer(monkeypatch, fake, tmp_path):
+    monkeypatch.setattr(cli, "Client", FakeImporter)
+    monkeypatch.chdir(tmp_path)
+    FakeImporter.found, FakeImporter.refusal = {}, None
+    return FakeImporter
+
+
+def test_import_prints_what_the_bundle_holds_and_follows_the_job(importer, tmp_path):
+    importer.script += [_job(state="succeeded", items=[A])]
+    r = CliRunner().invoke(app, ["import", "apd.groundly"])
+    assert r.exit_code == 0, r.output
+    path = tmp_path.resolve() / "apd.groundly"
+    assert importer.calls[:2] == [("info", path, None), ("import", path, "apd", False)]
+    for text in ("apd", "Algorithms", "12 files", "30 passages", "4 topics", "5 questions"):
+        assert text in r.output
+    assert "job 7 queued" in r.output and r.output.splitlines()[-1] == "job 7 succeeded"
+    assert "groundly index" not in r.output
+
+
+def test_a_materials_only_import_ends_by_naming_the_index_command(importer):
+    importer.found = {"parts": ["materials"]}
+    importer.script += [_job(state="succeeded", items=[A])]
+    r = CliRunner().invoke(app, ["import", "apd.groundly", "--as", "apd2"])
+    assert r.exit_code == 0, r.output
+    assert r.output.splitlines()[-1] == "run `groundly index apd2` to index its 12 files"
+    assert importer.calls[1][2] == "apd2"
+
+
+def test_replace_asks_first_and_minus_y_does_not(importer):
+    importer.found = {"exists": True, "existing_questions": 42}
+    question = (
+        "replace apd? Its 42 questions, its test history and any copied files on this computer "
+        "are deleted"
+    )
+    r = CliRunner().invoke(app, ["import", "apd.groundly", "--replace"], input="n\n")
+    assert r.exit_code == 1 and question in r.output
+    assert [c[0] for c in importer.calls] == ["info"]
+    importer.script += [_job(state="succeeded", items=[A])]
+    r = CliRunner().invoke(app, ["import", "apd.groundly", "--replace", "-y"])
+    assert r.exit_code == 0 and question not in r.output
+    assert importer.calls[-2][3] is True
+
+
+def test_replace_of_a_subject_that_was_not_there_is_sent_without_replace(importer, tmp_path):
+    """Nothing was asked, so a subject made meanwhile must be refused."""
+    importer.script += [_job(state="succeeded", items=[A])]
+    r = CliRunner().invoke(app, ["import", "apd.groundly", "--replace"])
+    assert r.exit_code == 0, r.output
+    assert importer.calls[1] == ("import", tmp_path.resolve() / "apd.groundly", "apd", False)
+
+
+def test_without_replace_an_existing_name_prints_the_refusal(importer):
+    importer.found = {"exists": True}
+    importer.refusal = "apd already exists — import it under another name"
+    r = CliRunner().invoke(app, ["import", "apd.groundly"])
+    assert r.exit_code == 1 and r.output.splitlines()[-1] == importer.refusal
+
+
+HOSTILE = "bad\x1b[31m\rnews\nhere"
+INERT = "bad[31m news here"
+
+
+def test_text_from_the_server_is_printed_without_control_characters(importer, monkeypatch):
+    def clean(result):
+        assert result.output.count(INERT) >= 1, result.output
+        assert "\x1b" not in result.output and "\r" not in result.output
+
+    importer.found = {"title": HOSTILE}
+    importer.script += [_job(state="failed", items=[], error=HOSTILE)]
+    r = CliRunner().invoke(app, ["import", "apd.groundly"])
+    clean(r)
+    assert r.output.splitlines()[-1] == f"job 7 failed — {INERT}"
+
+    monkeypatch.setattr(
+        FakeImporter,
+        "subjects",
+        lambda self: SubjectList(
+            subjects=[
+                SubjectInfo(
+                    name="apd",
+                    title=HOSTILE,
+                    materials=1,
+                    sources=[],
+                    indexed=True,
+                    mapped=False,
+                )
+            ],
+            broken=[],
+        ),
+    )
+    clean(CliRunner().invoke(app, ["subjects"]))
+
+    hit = SearchHit(
+        uri="groundly://apd/lectures/a.pdf#page=1",
+        source="lectures",
+        relative_path="a.pdf",
+        page=1,
+        heading_path=HOSTILE,
+        text=HOSTILE,
+        score=1.0,
+        available=True,
+        stale=False,
+        handle="0" * 16,
+    )
+    monkeypatch.setattr(
+        FakeImporter,
+        "search",
+        lambda self, *a, **k: SearchResult(subject="apd", query="q", hits=[hit]),
+        raising=False,
+    )
+    r = CliRunner().invoke(app, ["search", "apd", "q"])
+    clean(r)
+    assert r.output.count(INERT) == 2
+
+    monkeypatch.setattr(
+        FakeImporter, "jobs", lambda self: JobList(jobs=[_job(7, "failed", error=HOSTILE)])
+    )
+    importer.script += [_job(7, "failed", items=[])]
+    clean(CliRunner().invoke(app, ["jobs"]))
+
+
+def test_no_direction_override_reaches_the_terminal():
+    """Joiners are part of ordinary text and stay."""
+    overrides = "".join(map(chr, [*range(0x202A, 0x202F), *range(0x2066, 0x206A)]))
+    assert cli._inert(f"a{overrides}b\u200c\u200dc") == "ab\u200c\u200dc"
+
+
+def test_export_to_a_folder_that_is_not_there_is_refused_before_core_is_asked(
+    exporter, monkeypatch, tmp_path
+):
+    asked = []
+    monkeypatch.setattr(exporter, "export_info", lambda *a: asked.append(a))
+    r = CliRunner().invoke(app, ["export", "apd", "--to", str(tmp_path / "gone" / "x.groundly")])
+    assert r.exit_code == 1 and f"no folder at {tmp_path / 'gone'}" in r.output, r.output
+    assert asked == [] and exporter.calls == []
+
+
+@pytest.mark.parametrize("verb", ["cancel", "retry"])
+def test_job_help_covers_import_jobs(verb):
+    help_text = " ".join(CliRunner().invoke(app, ["jobs", verb, "--help"]).output.split())
+    assert "import" in help_text

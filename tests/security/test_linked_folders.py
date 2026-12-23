@@ -481,3 +481,19 @@ def test_formats_skip_reason_and_sha256_refuse_symlinks_and_fifos(tmp_path: Path
             os.close(fd)
             pytest.fail("_sha256 blocked on FIFO")
         assert len(results) == 1 and isinstance(results[0], OSError)
+
+
+async def test_removing_a_subject_deletes_its_copies_and_leaves_its_linked_folder(core, tmp_path):
+    _app, client = core
+    linked, copied = tmp_path / "linked", tmp_path / "copied"
+    for folder in (linked, copied):
+        folder.mkdir()
+        (folder / "notes.md").write_text(f"# {folder.name}\n\nA page fault occurs.")
+    assert (await indexed(client, "demo", path=str(linked)))["state"] == "succeeded"
+    assert (await indexed(client, "demo", path=str(copied), copy=True))["state"] == "succeeded"
+    assert (tmp_path / "home/subjects/demo/materials/copied/notes.md").is_file()
+    before = (_tree_digest(linked), _tree_digest(copied))
+    r = await client.post("/api/subjects/demo/remove", json={})
+    assert r.status_code == 200, r.text
+    assert (_tree_digest(linked), _tree_digest(copied)) == before
+    assert not (tmp_path / "home/subjects/demo").exists()

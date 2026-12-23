@@ -27,6 +27,7 @@ from groundly_server.modules.grounding.domain import (
     Passage,
     QuestionDraft,
     Topic,
+    TopicChanged,
     clean_question,
     outdated,
     question_query,
@@ -101,6 +102,7 @@ class SubmitQuestionsHandler:
         under the write lock, so a topic, a file or a stored question that changed meanwhile
         is caught there."""
         subject = known_subject(self._files, cmd.subject)
+        created = self._files.created(subject)
         topic = _find(await self._maps.read(subject), cmd.topic_id)
         if call := _call_fault(topic, len(cmd.questions)):
             return _result([], [(None, call)])
@@ -118,9 +120,12 @@ class SubmitQuestionsHandler:
 
         checked = await self._check(subject, sound)
         async with self._admissions.admission(subject):
-            # A removal holds this admission too, so the subject cannot go from here on.
-            if not self._files.exists(subject):
+            # A removal and an import's placing hold this admission too, so the subject cannot
+            # change from here on.
+            if (now := self._files.created(subject)) is None:
                 raise SubjectNotFound(subject)
+            if now != created:  # another subject was put at the name; its topic ids are its own
+                raise TopicChanged(cmd.topic_id, replaced=True)
             stored, refused = await self._questions.add(subject, cmd.topic_id, checked)
         return _result(stored, [*rejected, *refused])
 

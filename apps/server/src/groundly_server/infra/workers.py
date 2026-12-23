@@ -48,3 +48,13 @@ class IndexNotBuilt(LookupError):
         super().__init__(
             f"{subject} has no usable index yet — index it with `groundly index {subject}`"
         )
+
+
+class BridgeUnavailable(RuntimeError):
+    def __init__(self, message: str = "the agent bridge isn't answering") -> None:
+        super().__init__(message)
+
+
+class SandboxUnavailable(RuntimeError):
+    def __init__(self, message: str = "the sandbox service isn't answering") -> None:
+        super().__init__(message)

@@ -1,0 +1,142 @@
+<!-- Scrolling morphs one swarm from each object to the next, behind the steps that are its children. -->
+<script lang="ts">
+  import { untrack, type Snippet } from "svelte";
+
+  import SwarmCanvas from "#lib/components/SwarmCanvas.svelte";
+  import { storyAt } from "#lib/story.ts";
+  import type { SwarmObject } from "#lib/swarm/dots.ts";
+  import type { Swarm } from "#lib/swarm/swarm.ts";
+
+  type Props = {
+    objects: readonly SwarmObject[];
+    paused: boolean; // bindable: a page binds one to all its stories, so they pause together
+    id?: string;
+    children: Snippet;
+  };
+
+  let { objects, paused = $bindable(), id, children }: Props = $props();
+
+  const wide = () => innerWidth > 900;
+  // Decided once. There is no window while the page is pre-rendered.
+  const count = globalThis.innerWidth > 900 ? 3000 : 2200;
+  const frame = () =>
+    wide() ? { x: 0.73, y: 0.52, w: 0.245, h: 0.36 } : { x: 0.5, y: 0.325, w: 0.44, h: 0.172 };
+
+  let story: HTMLDivElement;
+  let swarm = $state<Swarm>();
+  let steps = 0;
+
+  function follow() {
+    if (!swarm) return;
+    steps ||= story.querySelectorAll(".step").length;
+    const { index, progress } = storyAt(
+      story.getBoundingClientRect().top,
+      story.offsetHeight,
+      objects.length,
+      steps,
+      matchMedia("(prefers-reduced-motion: reduce)").matches,
+    );
+    swarm.scrub(objects[index], objects[index + 1], progress, "terminal");
+  }
+
+  // The first frame, once the canvas has made its swarm: nobody has scrolled yet.
+  $effect(() => {
+    if (swarm) untrack(follow);
+  });
+</script>
+
+<svelte:window onscroll={follow} onresize={follow} />
+
+<div class="story" {id} bind:this={story}>
+  <div class="track">
+    <div class="stage">
+      <SwarmCanvas
+        class="relative block size-full"
+        object={objects[0]}
+        agent="terminal"
+        {count}
+        {frame}
+        {paused}
+        bind:swarm
+      /><button class="pause" type="button" onclick={() => (paused = !paused)}>
+        {paused ? "Play motion" : "Pause motion"}
+      </button>
+    </div>
+  </div>
+  {@render children()}
+</div>
+
+<style>
+  .story {
+    position: relative;
+    --x: 73%;
+    --y: 52%;
+    --near: 180px;
+    --far: 470px;
+  }
+  /* The first story of a page starts under the top bar. */
+  #story {
+    margin-top: -65px;
+  }
+  .track {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .stage {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    height: 100svh;
+    overflow: hidden;
+  }
+  .stage::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    -webkit-mask: linear-gradient(transparent, #000 26%, #000 78%, transparent);
+    mask: linear-gradient(transparent, #000 26%, #000 78%, transparent);
+    background:
+      url(/grain.png),
+      radial-gradient(
+        circle at var(--x) var(--y),
+        rgb(190 204 224/0.2) 0,
+        rgb(190 204 224/0.1) 230px,
+        rgb(190 204 224/0.03) 440px,
+        transparent 680px
+      ),
+      radial-gradient(
+        circle at var(--x) var(--y),
+        var(--color-bg) var(--near),
+        transparent var(--far)
+      );
+  }
+  .pause {
+    position: absolute;
+    right: max(5vw, 16px);
+    bottom: 22px;
+    pointer-events: auto;
+    background: var(--color-bg);
+    font-size: 14px;
+    padding: 8px 14px;
+  }
+  @media (max-width: 900px) {
+    .story {
+      --x: 50%;
+      --y: 32.5%;
+      --near: 110px;
+      --far: 280px;
+    }
+    .pause {
+      bottom: auto;
+      top: 72px;
+      font-size: 12px;
+      padding: 5px 10px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pause {
+      display: none;
+    }
+  }
+</style>

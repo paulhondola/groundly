@@ -9,7 +9,9 @@
   import TopicPanel from "#lib/map/TopicPanel.svelte";
   import PastTests from "#lib/practice/PastTests.svelte";
   import { progressQuery, attemptsQuery, treeQuery } from "#lib/practice/queries.js";
+  import RunButton from "#lib/runs/RunButton.svelte";
   import FilesDrawer from "#lib/subjects/FilesDrawer.svelte";
+  import { subjectsQuery } from "#lib/subjects/queries.js";
   import type { PageProps } from "./$types.js";
 
   let { params }: PageProps = $props();
@@ -27,6 +29,12 @@
   const tree = createQuery(() => treeQuery(params.subject));
   const progress = createQuery(() => progressQuery(params.subject));
   const attempts = createQuery(() => attemptsQuery(params.subject));
+  const subjects = createQuery(() => subjectsQuery());
+  // Core's word that there is indexed material; false while that is unknown.
+  const indexed = $derived(
+    !subjects.isError &&
+      subjects.data?.subjects.find((s) => s.name === params.subject)?.indexed === true,
+  );
 
   // The drawer sits beside the map from 768px. The panel needs room of its own beside the map,
   // so with the drawer open it waits for a wider window and is a sheet until then.
@@ -106,6 +114,7 @@
     void tree.refetch();
     void progress.refetch();
     void attempts.refetch();
+    void subjects.refetch();
   }
 
   // Mastery by topic id, for the map and the panel.
@@ -206,9 +215,18 @@
             {/if}
           </div>
         {/if}
+        {#key params.subject}
+          <RunButton
+            subject={params.subject}
+            flow="map"
+            offer={indexed && !tree.isError && tree.data !== undefined && topics.length === 0}
+            label="Create topic map"
+            sentence={`map my ${params.subject} course`}
+          />
+        {/key}
         {#if tree.isPending}
           <p class="text-muted-foreground">Loading…</p>
-        {:else if tree.data && topics.length === 0}
+        {:else if tree.data && topics.length === 0 && !indexed}
           <div class="flex flex-col gap-2 rounded-xl border border-border p-6 text-sm [overflow-wrap:anywhere]">
             <p>
               No map yet. Tell your agent:
@@ -219,7 +237,7 @@
               <code class="font-mono text-foreground">groundly skill install</code>
             </p>
           </div>
-        {:else if tree.data}
+        {:else if tree.data && topics.length > 0}
           <TopicMap {topics} {selectedId} progress={mastery} onselect={select} />
         {/if}
         <PastTests subject={params.subject} attempts={pastAttempts} />

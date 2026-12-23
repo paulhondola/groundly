@@ -1,0 +1,186 @@
+"""The bridge as Core drives it: a real Sandbox app that starts commands unconfined, the fake
+agent, the real relay and a stand-in Core that records what each request carried."""
+
+import asyncio
+import json
+import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import httpx
+import uvicorn
+from fastmcp import FastMCP
+from groundly_bridge.app import create_app
+from groundly_bridge.profiles import Launch, Profile
+from groundly_contracts.acp import Address, BridgeEvent, BridgeEvents, BridgeRunRequest
+from groundly_contracts.sandbox import SandboxSupport
+from groundly_sandbox.app import create_app as create_sandbox
+
+FAKE_AGENT = Path(__file__).parents[1] / "fake_agent.py"
+SEARCH = {"call": "search", "arguments": {"subject": "apd", "query": "q"}}
+TOKEN = "run-token-SECRET"
+
+
+class Core:
+    def __init__(self) -> None:
+        self.url = ""
+        self.headers: list[str] = []
+        self.calls: list[str] = []
+
+
+@asynccontextmanager
+async def core():
+    found = Core()
+    mcp = FastMCP("core")
+
+    @mcp.tool
+    async def search(subject: str, query: str) -> list[dict]:
+        found.calls.append("search")
+        return [{"subject": subject, "text": query}]
+
+    @mcp.tool
+    async def submit_tree(subject: str) -> dict:
+        found.calls.append("submit_tree")
+        return {}
+
+    app = mcp.http_app(path="/mcp")
+
+    async def recording(scope, receive, send):
+        if scope["type"] == "http":
+            found.headers.append(dict(scope["headers"]).get(b"authorization", b"").decode())
+        await app(scope, receive, send)
+
+    server = uvicorn.Server(uvicorn.Config(recording, port=0, log_level="warning"))
+    task = asyncio.create_task(server.serve())
+    while not server.started:
+        assert not task.done(), "the server did not start"
+        await asyncio.sleep(0.01)
+    port = server.servers[0].sockets[0].getsockname()[1]
+    found.url = f"http://127.0.0.1:{port}/mcp"
+    try:
+        yield found
+    finally:
+        server.should_exit = True
+        server.force_exit = True
+        await task
+
+
+class Fake:
+    """A profile that runs the fake agent with `script`, and the files the agent leaves."""
+
+    def __init__(
+        self,
+        folder: Path,
+        id: str = "fake",
+        argv: tuple[str, ...] | None = None,
+        enforces: bool = True,
+        **script,
+    ) -> None:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "script.json").write_text(
+            json.dumps({"protocol_version": 2, "summary": "Stored 2 questions.", **script})
+        )
+        self.seen_file = folder / "seen.json"
+        self.results_file = folder / "results.jsonl"
+        launch = Launch(
+            argv or (sys.executable, str(FAKE_AGENT)),
+            {
+                "FAKE_AGENT_SCRIPT": str(folder / "script.json"),
+                "FAKE_AGENT_RESULTS": str(self.results_file),
+                "FAKE_AGENT_SEEN": str(self.seen_file),
+            },
+            (),
+            (),
+        )
+        self.profile = Profile(id, "Fake", enforces, {}, lambda path: launch)
+
+    def seen(self) -> dict:
+        return json.loads(self.seen_file.read_text())
+
+
+class Bridge:
+    def __init__(
+        self, client: httpx.AsyncClient, sandbox: httpx.AsyncClient, core: Core, app
+    ) -> None:
+        self.client, self.sandbox, self.core, self.app = client, sandbox, core, app
+
+    def request(self, run_id: int = 1, agent: str = "fake", **change) -> BridgeRunRequest:
+        fields = {
+            "run_id": run_id,
+            "agent": agent,
+            "skill": "groundly-questions",
+            "prompt": "do it",
+            "tools": ["search", "submit_tree"],
+            "core": Address(url=self.core.url, token=TOKEN),
+            "sandbox": Address(url="http://sandbox", token="s"),
+            "deny": [],
+        }
+        return BridgeRunRequest(**(fields | change))
+
+    async def start(self, run_id: int = 1, agent: str = "fake", **change) -> httpx.Response:
+        request = self.request(run_id, agent, **change)
+        return await self.client.post("/runs", json=request.model_dump())
+
+    async def events(self, run_id: int = 1, after: int = 0) -> list[BridgeEvent]:
+        r = await self.client.get(f"/runs/{run_id}/events", params={"after": after})
+        assert r.status_code == 200, r.text
+        return BridgeEvents.model_validate_json(r.content).events
+
+    async def until(self, ready, run_id: int = 1) -> list[BridgeEvent]:
+        events: list[BridgeEvent] = []
+        async with asyncio.timeout(30):
+            while not any(ready(e) for e in events):
+                events += await self.events(run_id, len(events))
+        return events
+
+    async def ended(self, run_id: int = 1) -> list[BridgeEvent]:
+        return await self.until(lambda e: e.type == "ended", run_id)
+
+    async def run(self, run_id: int = 1, agent: str = "fake", **change) -> list[BridgeEvent]:
+        r = await self.start(run_id, agent, **change)
+        assert r.status_code == 202, r.text
+        return await self.ended(run_id)
+
+    async def sandboxes(self) -> list[str]:
+        return (await self.sandbox.get("/health")).json()["working"]
+
+
+@asynccontextmanager
+async def bridge(*fakes: Fake, **kwargs):
+    box = create_sandbox(
+        token="s",
+        confine=lambda request, folder: request.argv,
+        supported=SandboxSupport(supported=True, cause=None),
+    )
+
+    def client(app, url: str, token: str) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            transport=httpx.ASGITransport(app),
+            base_url=url,
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    app = create_app(
+        token="b",
+        profiles=[fake.profile for fake in fakes],
+        sandbox=lambda address: client(box, address.url, address.token),
+        **kwargs,
+    )
+    async with (
+        core() as stand_in,
+        box.router.lifespan_context(box),
+        app.router.lifespan_context(app),
+        client(app, "http://bridge", "b") as http,
+        client(box, "http://sandbox", "s") as sandbox_http,
+    ):
+        yield Bridge(http, sandbox_http, stand_in, app)
+
+
+def of(events: list[BridgeEvent], type: str) -> list[BridgeEvent]:
+    return [e for e in events if e.type == type]
+
+
+def end(events: list[BridgeEvent]) -> BridgeEvent:
+    (ended,) = of(events, "ended")
+    assert events[-1] is ended
+    return ended

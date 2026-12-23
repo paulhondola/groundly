@@ -28,7 +28,10 @@ Reason = Literal[
     "below_relevance_cutoff",
     "topic_has_questions",
     "index_incomplete",
+    "map_already_exists",
 ]
+
+MAP_ALREADY_EXISTS = "this subject already has a map, and this run only makes the first one"
 
 _BELOW_CUTOFF = (
     "no passage in this course matches closely enough (needs a score of 1.0) — reword it in the "
@@ -46,10 +49,17 @@ _OUTDATED = (
 
 
 class MapChanged(RuntimeError):
-    def __init__(self) -> None:
+    def __init__(self, *, replaced: bool = False) -> None:
         super().__init__(
-            "the map changed while this one was being checked — call outline and submit again"
+            "the subject was replaced while this map was being checked — nothing was stored, "
+            "call outline and submit again"
+            if replaced
+            else "the map changed while this one was being checked — call outline and submit again"
         )
+
+
+class MapExists(Exception):
+    """A first map found a map stored."""
 
 
 class UnknownTopic(LookupError):

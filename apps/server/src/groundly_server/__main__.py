@@ -2,6 +2,7 @@
 on demand, serves 127.0.0.1:<port>, and announces itself in start.json once it listens."""
 
 import asyncio
+import logging
 import signal
 import socket
 import sys
@@ -11,8 +12,12 @@ from groundly_contracts.runtime import read_start, remove_start, write_start
 from groundly_telemetry import setup_logging, setup_tracing, shutdown_tracing
 
 from groundly_server.app import build_app
+from groundly_server.infra.bridge import bridge_supervisor
 from groundly_server.infra.rag import rag_supervisor
+from groundly_server.infra.sandbox import sandbox_supervisor
 from groundly_server.settings import ConfigError, Settings
+
+logger = logging.getLogger(__name__)
 
 
 def _answers(host: str, port: int) -> bool:
@@ -55,8 +60,10 @@ def _on_signal(_signum, _frame) -> None:
 async def _serve(settings: Settings, sock: socket.socket) -> None:
     global _server
     worker = rag_supervisor(settings)
+    bridge = bridge_supervisor(settings)
+    sandbox = sandbox_supervisor(settings)
     try:
-        app = build_app(settings, worker)
+        app = build_app(settings, worker, bridge, sandbox)
         server = _server = uvicorn.Server(
             uvicorn.Config(
                 app,
@@ -74,7 +81,12 @@ async def _serve(settings: Settings, sock: socket.socket) -> None:
         await serving
     finally:
         remove_start()
-        await worker.shutdown()
+        # The bridge first: it ends its runs through the sandbox.
+        for service in (bridge, sandbox, worker):
+            try:
+                await service.shutdown()
+            except Exception:
+                logger.exception("could not stop a service")
 
 
 def main() -> None:
