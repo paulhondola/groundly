@@ -19,12 +19,12 @@ Name one or more of these for each blocker, or `none`. A blocker that breaks not
 | Word | The blocker breaks it when |
 | --- | --- |
 | `main path` | What the change is for fails in normal use |
-| `study data` | It can delete, corrupt or mix up what the student has |
+| `study data` | It can delete, corrupt or mix up anything the student has, including files outside Groundly |
 | `citations` | It can show text that isn't what the source says, or a gate can accept evidence it should refuse |
 | `privacy` | Private data can leave, or reach a log, trace or export |
 | `security` | A control doesn't hold, or nothing proves that it does |
 
-- Something that reports success although nothing happened, or hangs Groundly, breaks the `main path`. What can wait fails with a plain error or is cosmetic.
+- Something that reports success although nothing happened, or hangs Groundly, breaks the `main path`. What can wait fails with a plain error or is cosmetic. A correct refusal whose text is vague or incomplete is cosmetic.
 - A violation of `.claude/rules/architecture.md` or `.claude/rules/grounding-and-privacy.md` breaks the `main path`. One of `conventions.md` doesn't by itself.
 - A criterion that fails in normal use breaks the `main path`. One that fails only in a rare case is judged by what that case does.
 - When in doubt, name the break.

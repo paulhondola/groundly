@@ -18,6 +18,8 @@ The implementers see one task each and do what it says, so a wrong condition in 
 7. For every security control, find the step that proves its effect where it is received, not that the value was built. Check that each fake records what it is sent. A control nothing proves is `missing`.
 8. If the phase talks to an outside program, find the gate that runs the real one once, as soon as the path works from end to end. If there is none, or it comes after the last task, that is `missing`.
 
+If you get a commit and a first open task, `main` was taken in halfway through the plan. Check only that task and the ones after it, against the code at that commit: every path, name and signature they rely on, and every outcome that code now changes.
+
 Read existing code where a step depends on it. Report only what you can show with both texts.
 
 ## Return
