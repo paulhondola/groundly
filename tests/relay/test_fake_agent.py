@@ -223,6 +223,7 @@ async def test_it_ends_the_turn_with_its_stop_reason(core):
         "system_prompt": "the skill",
         "cwd": str(folder),
         "mcp_servers": ["groundly"],
+        "meta": {},
         "prompts": ["do it"],
     }
 

@@ -109,7 +109,15 @@ class FakeAgent:
             info=schema.Implementation(name="fake-agent", version="0"),
         )
 
-    async def new_session(self, cwd, mcp_servers=None, system_prompt=None, **kwargs):
+    async def new_session(
+        self,
+        cwd,
+        mcp_servers=None,
+        system_prompt=None,
+        additional_directories=None,
+        config_options=None,
+        **meta,
+    ):
         servers = mcp_servers or []
         self.seen |= {
             "system_prompt": "".join(c.text for c in system_prompt.content)
@@ -118,7 +126,7 @@ class FakeAgent:
             "cwd": cwd,
             "mcp_servers": [s.name for s in servers],
             "pid": os.getpid(),
-            "meta": kwargs,
+            "meta": meta,
         }
         self._record()
         if stdio := next((s for s in servers if isinstance(s, schema.StdioMcpServer)), None):
