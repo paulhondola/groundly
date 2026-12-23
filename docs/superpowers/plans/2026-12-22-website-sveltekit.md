@@ -201,7 +201,7 @@ type ResearchJson = {
 type EngineeringJson = { board: RecordedScene; run: RecordedScene };
 ```
 
-- [ ] **Step 1: Write `trace.js`,** exactly, with JSDoc types so that strict TypeScript can import it:
+- [x] **Step 1: Write `trace.js`,** exactly, with JSDoc types so that strict TypeScript can import it:
 
 ```js
 const round = (value) => (typeof value === "number" ? Math.round(value * 1e4) / 1e4 : value);
@@ -227,21 +227,21 @@ export function traceScene(draw, W, H, t) {
 }
 ```
 
-- [ ] **Step 2: Write `record.py`,** run as `uv run --locked python -m tests.website.record`. It serves `old_site()`, opens the old Research and Engineering pages in Chromium at 1440×900 and records from there:
+- [x] **Step 2: Write `record.py`,** run as `uv run --locked python -m tests.website.record`. It serves `old_site()`, opens the old Research and Engineering pages in Chromium at 1440×900 and records from there:
   - **Shapes:** every object, and each of `orb`, `terminal`, `helper` for objects with `agent`, built through `Swarm.prototype.get` with an identity `order`. `t` is 0, and also 1.7 and 6.3 when the shape has moving dots.
   - **Frames:** a `Swarm` with 700 dots, `still: true` and a context that only keeps `drawImage` calls, after `scrub(from, to, p, "terminal")` and `draw()`. Morphs: `orb`→`book` at 0 and 0.25, `connect-plug`→`agent-play` at 0.5, `map`→`question` at 0.8, `rows`→`memory` at 1. Each at 1440×900 and 375×812 with the matching frame from the old `story.js`.
   - **Scenes:** an init script replaces `window.pinnedScene` with one that also keeps the scene. Each is traced at 1240×560 and 343×430, at 0, 1, `still` and 0.03 after each beat's start. Also trace `run` at .06, .44, .62, .74, .82, .86 and .91, and `board` at .2 and .86: some things are drawn only between the other moments.
   - **Demos:** click every mistake button; click the switches through all 14 combinations of at least one search and the reranker.
-- [ ] **Step 3: Record twice.** Expected: 28 shapes, 10 frames, 9 beats in `pipeline` and `board`, 11 in `run`, 5 mistakes and 14 orders, in about 100, 35 and 70 KB. The second run changes no byte.
-- [ ] **Step 4: Write `looks.py`,** run as `uv run --locked python -m tests.website.looks index [research] [engineering]`. It compares the page in `website/build` with the old one and exits with 1 on any difference.
+- [x] **Step 3: Record twice.** Expected: 28 shapes, 10 frames, 9 beats in `pipeline` and `board`, 11 in `run`, 5 mistakes and 14 orders, in about 100, 35 and 70 KB. The second run changes no byte.
+- [x] **Step 4: Write `looks.py`,** run as `uv run --locked python -m tests.website.looks index [research] [engineering]`. It compares the page in `website/build` with the old one and exits with 1 on any difference.
   - **Sizes:** 1440×900, 1280×600 (the old CSS has a rule for low windows), 900×1000 (the exact switch), 768×1024 and 375×812, each with normal and reduced motion. With reduced motion only: 950×900, 667×375 and 540×900, so that one size lies between every two width switches.
   - **Steady pictures:** `clock.install(time=0)`, `clock.pause_at(1000)`, `goto`, wait for `document.fonts.ready` and 250 ms, hide `#badge` (it ignores the pause button; leave it visible with reduced motion), click the first `.pause` from a script, `clock.run_for(100)`. At each place: scroll there with `behavior: "instant"`, wait 60 ms, `clock.run_for(100)`, wait 30 ms, `screenshot(animations="disabled")`.
   - **Places,** measured on the old page only: the top and middle of every `.step`; the fractions 0, .08, .2, .33, .46, .6, .75, .9 and 1 of every `.rewind`; every 0.9 window heights of all other sections and the footer.
   - **States:** Study after a right answer, and its written question. Research with mistakes 1, 3 and 5, and with Meaning and Rerank off. Find the controls by their visible text.
   - **Compared:** the title, the `description` and the `og:` tags; the page's height; the text of `header`, `main` and `footer` in order, with each element's `href`, `alt`, `role`, `title`, `placeholder`, `tabindex`, `data-l` and `aria-*`; and the pictures, where a pixel differs when any channel is off by more than 4: the site's dark colors lie close together. Compare text and attributes at the start and again in each state. Leave out whatever is inside `display: none`, because the old page fills the hidden slide's chart only when it shows. Remove all whitespace first: Svelte trims and splits text nodes in other places, and a missing space shows in the pictures.
   - It prints one line per size and mode (`research@768 calm: 39 places, 0 differ`) and what differs, and saves differing pictures side by side in `website/looks/`. Run five sizes at a time in processes; one page should take about a minute.
-- [ ] **Step 5: Run it on all three pages.** The build still holds the old pages, so the expected result is 0 differ everywhere. Then change `--mute` in `website/static/site.css`, build, and run it on `index`: it must exit with 1. Undo the change.
-- [ ] **Step 6: Run the checks and commit** `test(website): record what the hand-written site draws`.
+- [x] **Step 5: Run it on all three pages.** The build still holds the old pages, so the expected result is 0 differ everywhere. Then change `--mute` in `website/static/site.css`, build, and run it on `index`: it must exit with 1. Undo the change.
+- [x] **Step 6: Run the checks and commit** `test(website): record what the hand-written site draws`.
 
 ### Task 3: The swarm, typed, and its catalogue
 
