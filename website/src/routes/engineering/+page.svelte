@@ -51,8 +51,8 @@ layers = [
     title="Four ways in, one core."
     label="Page, terminal, agent and phone send requests into the core, which routes them to search, the agent bridge, the sandbox and a memory service"
     scene={board}
-    tall={760}
-    narrow={660}
+    tall={560}
+    narrow={480}
     basis={560}
   />
   <div class="band pt-0">
@@ -65,8 +65,8 @@ layers = [
     title="An agent that never holds the run key."
     label="A run key goes from the core to the bridge, never to the agent, which works in a sandbox with one door to Groundly"
     scene={run}
-    tall={900}
-    narrow={780}
+    tall={660}
+    narrow={560}
     basis={560}
   />
 

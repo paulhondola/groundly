@@ -57,6 +57,17 @@ async def test_the_page_says_which_key_the_agent_never_holds(engineering):
     assert re.findall(r"(\w+) keys?\b", text) == ["run", "run"]
 
 
+@pytest.mark.parametrize(("width", "height", "pace"), [(1440, 900, 0.51), (390, 844, 0.42)])
+async def test_the_scenes_keep_the_pace_of_the_one_on_research(
+    open_page, site, width, height, pace
+):
+    page = await open_page(viewport={"width": width, "height": height})
+    await page.goto(site + "engineering.html")
+    for name, lines in LINES.items():
+        tall = await page.locator(f"#{name}").evaluate("(scene) => scene.offsetHeight")
+        assert (tall / height - 1) / len(lines) == pytest.approx(pace, abs=0.02)
+
+
 async def test_both_scenes_tell_their_lines(engineering):
     assert [len(LINES["board"]), len(LINES["run"])] == [9, 11]
     for name, lines in LINES.items():
