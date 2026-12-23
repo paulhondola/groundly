@@ -1,5 +1,7 @@
 import json
 import os
+import subprocess
+import sys
 
 import httpx
 from groundly_telemetry.service import BearerToken, write_port
@@ -25,3 +27,21 @@ def test_the_port_is_written_once_and_the_descriptor_closed():
     write_port(write, 4321)
     with os.fdopen(read, "rb") as out:
         assert out.read() == b"4321\n"  # EOF: the writing end is closed
+
+
+def test_a_service_that_stops_with_its_stdin_open_exits_cleanly():
+    code = (
+        "import sys, time\n"
+        "from groundly_telemetry.service import exit_at_eof\n"
+        "exit_at_eof(sys.stdin.buffer)\n"
+        "time.sleep(0.3)\n"  # the watcher is now waiting on stdin
+        "raise SystemExit(0)\n"
+    )
+    pipe = subprocess.PIPE
+    # Not `communicate`, which would close stdin first.
+    with subprocess.Popen([sys.executable, "-c", code], stdin=pipe, stderr=pipe) as process:
+        try:
+            assert process.wait(timeout=30) == 0, process.stderr.read().decode()
+            assert b"Fatal Python error" not in process.stderr.read()
+        finally:
+            process.kill()

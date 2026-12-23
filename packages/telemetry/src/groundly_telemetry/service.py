@@ -65,9 +65,11 @@ def exit_at_eof(stream: BinaryIO, grace: float = 5) -> None:
     force-kill descendants and exit if the process is still running."""
 
     def _watch() -> None:
+        # The descriptor, not the stream: a buffered read holds the stream's lock, and an
+        # interpreter that stops while a daemon thread holds it aborts with a fatal error.
         while True:
             try:
-                if not stream.read(4096):
+                if not os.read(stream.fileno(), 4096):
                     break
             except (OSError, ValueError):
                 break
