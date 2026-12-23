@@ -157,6 +157,26 @@ async def test_the_panel_recovers_after_core_restarts(site, page, gate):
     await expect(panel(page).get_by_role("alert")).to_have_count(0)
 
 
+async def test_core_gone_before_the_stream_first_opened_is_said(site, page, gate):
+    corpus(site.folder)
+    await start_index(site)
+    held: asyncio.Queue = asyncio.Queue()
+    await page.route(STREAM, held.put)  # unanswered, so no stream of this page ever opens
+    await page.goto(site.url)
+    await expect(row(page, "demo", "running")).to_be_visible()
+    first = await asyncio.wait_for(held.get(), 10)
+
+    async with asyncio.timeout(20):
+        await site.stop()
+    await first.abort()
+    await page.unroute(STREAM)  # the browser's own retries find nothing listening
+    await expect(panel(page).get_by_role("alert")).to_have_text(UNREACHABLE)
+
+    reads = job_reads(page)
+    await page.wait_for_timeout(7000)  # longer than two of the stream's retries
+    assert reads == [], "one read for one loss"
+
+
 async def test_a_finished_index_job_refreshes_the_subjects_files(site, page):
     await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
     await page.goto(f"{site.url}/s/demo")

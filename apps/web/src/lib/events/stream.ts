@@ -85,8 +85,11 @@ export function followEvents(client: QueryClient): () => void {
     read(["jobs", id]);
   }
 
+  // Whether nothing is lost that the page hasn't read yet. True before the first stream opens,
+  // so that a Core that goes away by then is still said.
+  let connected = true;
+
   function open() {
-    let connected = false;
     source = new EventSource("/api/events");
     source.addEventListener("job", onJob);
     source.addEventListener("run", onRun);
