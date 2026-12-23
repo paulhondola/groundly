@@ -1597,3 +1597,9 @@ def test_export_to_a_folder_that_is_not_there_is_refused_before_core_is_asked(
     r = CliRunner().invoke(app, ["export", "apd", "--to", str(tmp_path / "gone" / "x.groundly")])
     assert r.exit_code == 1 and f"no folder at {tmp_path / 'gone'}" in r.output, r.output
     assert asked == [] and exporter.calls == []
+
+
+@pytest.mark.parametrize("verb", ["cancel", "retry"])
+def test_job_help_covers_import_jobs(verb):
+    help_text = " ".join(CliRunner().invoke(app, ["jobs", verb, "--help"]).output.split())
+    assert "import" in help_text

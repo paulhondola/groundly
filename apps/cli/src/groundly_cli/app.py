@@ -295,8 +295,8 @@ def jobs(ctx: typer.Context) -> None:
 
 @jobs_app.command("cancel")
 def cancel_job(job_id: int) -> None:
-    """Cancel job JOB_ID: a queued job at once, indexing after its current file, a run by
-    stopping its agent."""
+    """Cancel job JOB_ID: a queued job at once, indexing or an import after its current file,
+    a run by stopping its agent."""
     try:
         job = Client().cancel_job(job_id)
     except GroundlyError as exc:
@@ -309,8 +309,8 @@ def retry_job(
     job_id: int,
     verbose: Annotated[bool, typer.Option("-v", "--verbose", help="Also list unchanged")] = False,
 ) -> None:
-    """Retry a failed, interrupted or cancelled indexing job, and follow the new one. A run is
-    started again from the page."""
+    """Retry a failed, interrupted or cancelled indexing or import job, and follow the new one.
+    A run is started again from the page."""
     client = Client()
     try:
         job = client.retry_job(job_id)
