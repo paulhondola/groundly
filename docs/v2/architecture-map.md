@@ -420,7 +420,7 @@ flowchart LR
 | Passage handle (digest of source, path, revision, position, page, text) in the index, topic gate, evidence snapshot, historical evidence, revalidation by exact text | 6a |
 | Handle in public results, question gate | 6b |
 
-Both gates refuse passages of changed files not yet indexed again and of deleted files, and accept files on an unplugged source. Phase 5b, built after Phase 8, also excludes old revisions and removed files from search.
+Both gates refuse passages of changed files not yet indexed again and of deleted files, and accept files on an unplugged source. Phase 5b also excludes old revisions and removed files from search.
 
 ## 11. Contracts and frontend
 
@@ -510,7 +510,7 @@ Traces serve debugging. Every process writes its own spans to the one file; no c
 
 ## What this changes in the phases
 
-See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-design.md#7-phases) for all phases and delivery status. After 5a the order is 6a, 6b, 7, 8 beside 9a, then 9b, 5b–5e, 9c, 9d and 10.
+See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-design.md#7-phases) for all phases and delivery status.
 
 | Phase | Added by these decisions |
 | --- | --- |

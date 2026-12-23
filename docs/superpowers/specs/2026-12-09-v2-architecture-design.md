@@ -201,37 +201,60 @@ Each phase leaves a running system. Check each increment end to end against v1 w
 | [6a](2026-12-17-v2-phase-6a-topic-map-design.md) | Map a course into topics with evidence | Added `submit_tree` behind the topic gate, the map and page headings in `outline`, the topic tree API, evidence snapshots with revalidation, the map on the subject page with a file drawer, the mapping skill and `groundly skill install/uninstall`. |
 | [6b](2026-12-17-v2-phase-6b-questions-design.md) | Admit evidence-backed questions | Added passage handles to public results, `topic`, `submit_questions` and `remove_questions` behind the question gate, the question bank, question counts on the map, the question-writing skill and Playwright tests of the page. |
 
+### Merged from Phase 7
+
+| Phase | Feature | Delivered behavior |
+| --- | --- | --- |
+| [7](2026-12-18-v2-phase-7-tests-and-mastery-design.md) | Take tests, review attempts and track mastery | Added tests, answer checks, results and past tests on the page, grading of written answers through `answers_to_review` and `review_answers`, mastery through `progress`, and the grading skill. |
+
 ### Merged from Phase 8
 
 | Phase | Feature | Delivered behavior |
 | --- | --- | --- |
 | [8a](2026-12-21-v2-phase-8a-agent-runs-design.md) | Run one sandboxed agent from the page | Added runs as jobs in their own lane, with stop and remove, the run token and the tools each chore may use, the Sandbox service on macOS, the ACP v2 bridge with the Claude profile, `GET /api/events` with the jobs panel on it, and the page's three run buttons. Tested with a fake agent; the real Claude is checked by hand (acceptance 44 and 45). |
 
+### Merged from Phase 9
+
+| Phase | Feature | Delivered behavior |
+| --- | --- | --- |
+| [9a](2026-12-21-v2-phase-9a-bundles-design.md) | Share subjects as bundles and keep managed copies | Added export and import of bundles of data files in parts, import as a job, and indexing of managed copies with `--copy`. No page change. |
+
 ### Order of the remaining phases
 
-**6a, 6b, 7, 8a–8c beside 9a, 9b, 5b, 5c, 5d, 5e, 9c, 9d, 10.** Phase numbers are names, not positions. 9a touches no page file, so it is built beside Phase 8; 9c and 9d wait for 8, because the Tailscale socket gates its routes and the status pill shows its runs. The thesis experiments (5b–5e) start on **1 March 2027 at the latest**, even if Phase 8 is unfinished.
+Phase numbers are names, not positions. The remaining phases are built in four waves, at most three at a time:
+
+| Wave | Phases | Waits for |
+| --- | --- | --- |
+| 1 | 8d, 5b1, 8c | Nothing. 8d lands first, because 5b1 puts its controls on 8d's page. |
+| 2 | 5b2, 8b, 9d | 5b2 for 5b1; 8b and 9d for 8d |
+| 3 | 5c, 5d, 9b | 5c and 5d for 5b2; 9b for 5b2 and 8d. 5e follows 5d when time allows. |
+| 4 | 9c, then 10 | 9c for every other page and API change, because its security review covers the final routes; 10 for everything |
+
+A phase starts when what it waits for has merged, not when its wave does. The thesis experiments (5b1, 5b2, 5c, 5d, 5e) start on **1 March 2027 at the latest**, and never wait for 8b, 8c, 9b, 9c or 9d. If 8d is late, 5b1 puts its controls on the current page instead of waiting, and moving them later is the cost.
 
 - **Why.** One index with standard Docling and its default settings is enough for the study loop. Finishing the page, the map, tests and agent runs first gives the thesis a complete system to show, and the experiments a system to run in. The date protects the experiments, which are the research result.
 - **Cost.** Until 5b, passages of changed and deleted files stay in search results, labelled, and a folder cannot exclude files. 5b will have to add several indexes to subjects that already hold maps and questions. Evidence records its representation from 6a, so that migration has what it needs.
 - **Alternative.** 5b–5e before 6, as first planned. It delays everything a student sees for options that only the experiments need.
-- **Phase 8 in three parts.** 8a carries every new pattern with one agent on one platform, so the page's loop is whole on macOS before the date. 8b and 8c add agents and Linux without changing Core. The cost is that page runs are unavailable on Linux until 8c. The alternative, one Phase 8 with both sandboxes and every agent, puts the least certain part (bubblewrap and an egress proxy) in front of the experiments.
+- **Phase 8 in parts.** 8a carries every new pattern with one agent on one platform, so the page's loop is whole on macOS before the date. 8d rebuilds the page around the sidebar. 8b adds agents, and 8c adds Linux. The cost is that page runs are unavailable on Linux until 8c. The alternative, one Phase 8 with both sandboxes and every agent, puts the least certain part (bubblewrap and an egress proxy) in front of the experiments.
 
 | Phase | Feature | Planned behavior |
 | --- | --- | --- |
-| 7 | Take tests, review attempts and track mastery | Serve tests, answer checks, results and past tests on the page ([design](2026-12-18-v2-phase-7-tests-and-mastery-design.md)). Add grading of written answers through `answers_to_review` and `review_answers`, mastery through `progress`, and the grading skill. |
 | 8b | Choose an agent and see its quota | Add Codex, the agent switcher with model and effort, usage, the quota check before each start and live agent text. Add Antigravity when it speaks ACP v2. |
 | 8c | Run agents on Linux | Add the Linux sandbox (bubblewrap with an egress proxy). |
-| 5b | Select indexes and retrieval profiles per subject | Choose named presets and query profiles, activate persistent representations, enforce freshness and validate folder OCR languages and ignore rules. Expose chunker selection. Plain indexing stays on standard Docling. Its scope is [reviewed before its design](2026-12-14-v2-phase-5-extension-proofs-design.md#to-settle-before-5b). |
-| 5c | Compare search fusion strategies on one index | Make fusion selectable, retain RRF, add a second algorithm and explain how each ranks the same candidates. |
-| 5d | Index with Granite-Docling and optional MinerU2.5 | Add both OCR adapters, offline model management and platform checks. Keep Docling + RapidOCR as default. Package MinerU in `groundly[research]`. |
+| 8d | Study from a new page | Replace the home page with a sidebar of courses, give each course the tabs Map, Practice and Material, and show Groundly's own state. |
+| 5b1 | Search only current files | Search, page reads and both gates use only text that matches the file as last scanned, and count what is waiting or failed. Add ignore rules in `.groundly/ignore`. |
+| 5b2 | Keep several indexes per subject | Build, list, switch and delete indexes made with built-in presets, one of them active. Expose chunker selection. Plain indexing updates the active index. |
+| 5c | Compare search fusion strategies on one index | Make fusion selectable, retain RRF, add a second algorithm and explain how each ranks the same candidates. Add retrieval profiles, with both gates fixing their own channels, fusion and depth. |
+| 5d | Index with Granite-Docling and optional MinerU2.5 | Add both OCR adapters, offline model management and platform checks. Keep Docling + RapidOCR as default. Package MinerU in `groundly[research]`. Read OCR languages from `.groundly/config.toml`. |
 | 5e | Split passages by topic changes using local BGE-M3 | Add experimental semantic chunking and compare its boundaries, cost and retrieval quality with structural and fixed-size chunking on identical extractions. |
-| 9a | Share subjects as bundles and keep managed copies | Export and import bundles of data files in parts ([design](2026-12-21-v2-phase-9a-bundles-design.md)), import as a job, and index managed copies with `--copy`. No page change. |
 | 9b | Back up and restore | Back up every subject with its test history to a folder, on a timer, and restore, on the bundle's reader and writer. Add `groundly config`, the Share dialog and the page controls for bundles and backups. |
 | 9c | Pair remote devices | Serve the page on the Tailscale socket to paired devices, pair and revoke them, limit request bodies there, and review its security. |
 | 9d | Inspect activity and traces | Log what hosts and jobs are doing, show it with a minimal trace view, and add the header status pill. |
-| 10 | Validate and release Groundly 2.0 | Close the parity matrix, review security, compare performance against Phase 0, smoke-test supported platform installs and publish release documentation. |
+| 10 | Validate and release Groundly 2.0 | Close the parity matrix, review security, compare performance against Phase 0, smoke-test supported platform installs and publish release documentation. Every item in a `later` issue is fixed or dropped by Paul. |
 
-The [Phase 5 overview](2026-12-14-v2-phase-5-extension-proofs-design.md) covers its five PRs. Each records the adapter and registration diffs for a new strategy and runs benchmarks through the product pipeline. Every phase gets its own design, plan and acceptance record.
+Where §5 or the Phase 5 overview still describes 5b differently (refusing searches on an outdated index, plain indexing on standard Docling, profiles and OCR languages in 5b), the 5b1 and 5b2 designs replace it when they land.
+
+The [Phase 5 overview](2026-12-14-v2-phase-5-extension-proofs-design.md) covers its PRs. Each records the adapter and registration diffs for a new strategy and runs benchmarks through the product pipeline. Every phase gets its own design, plan and acceptance record.
 
 ## 8. Calls made while writing this down
 
