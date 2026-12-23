@@ -205,6 +205,8 @@ def seatbelt_profile(request: LaunchRequest, home: Path, folder: Path) -> str:
         "(allow network-outbound",
         '  (remote unix-socket (path-literal "/private/var/run/mDNSResponder"))',
         f"  (remote unix-socket (path-literal {_quoted(socket)})))",
+        # A mount in the run's folder would outlive the run and hold up the folder's removal.
+        "(deny file-mount file-mount-update file-unmount)",
         *_OTHERS,
     ]
     return "\n".join(lines) + "\n"

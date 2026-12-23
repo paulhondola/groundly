@@ -233,6 +233,7 @@ On macOS it writes a Seatbelt profile and starts the command with `/usr/bin/sand
 | Area | Rule |
 | --- | --- |
 | Writing | Refused everywhere, except the run's folder, what the launch adds, and `/dev/null`, `/dev/zero`, `/dev/tty`, `/dev/dtracehelper` and `/dev/fd` |
+| Mounting | Mounting, remounting and unmounting are refused: a mount in the run's folder would outlive the run and hold up the folder's removal |
 | Home folder, `/Volumes`, `/Users/Shared` | Closed for reading and writing |
 | Temp folders (`/private/tmp`, `/private/var/tmp`, `/private/var/folders`) | Closed, except the run's own folder, which is its working directory |
 | Network | The IPv4 internet is open. Loopback and this computer's own addresses are refused under every spelling, and so is all outbound IPv6: Seatbelt does not recognise an IPv4-mapped spelling of a local address. Listening is refused. |

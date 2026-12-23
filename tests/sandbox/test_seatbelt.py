@@ -1,6 +1,7 @@
 """The real `sandbox-exec` around real processes. pytest's folders lie in the closed temp
 folders, so each test is built to fail when the rule it is named after is removed."""
 
+import asyncio
 import os
 import socket
 import subprocess
@@ -442,3 +443,20 @@ async def test_stopping_a_run_ends_a_child_left_behind():
         assert (await client.delete(f"/sandboxes/{run.id}")).status_code == 204
     _, alive = psutil.wait_procs([child], timeout=5)
     assert not alive
+
+
+async def test_mounting_in_the_run_folder_is_refused():
+    """A mount would outlive the run, and removing the folder would walk into it."""
+    mount = status("/sbin/mount -t devfs devfs m")
+    async with sandbox() as client:
+        run = await launch(client, ["/bin/sh", "-c", f"/bin/mkdir m && {{ {mount}; }}"])
+        target = Path(run.folder) / "m"
+        try:
+            out = await finish(client, run)
+            assert not os.path.ismount(target)
+            assert out.split() == ["1"]
+        finally:
+            # Before the sandbox ends: its removal of a mounted folder may never return.
+            if os.path.ismount(target):
+                umount = ["/sbin/umount", str(target)]
+                await asyncio.to_thread(subprocess.run, umount, check=True, timeout=10)
