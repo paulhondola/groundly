@@ -1305,3 +1305,31 @@ test("land refuses its own merge when it hides a database clash", async (t) => {
   f.git("merge", "--no-edit", "origin/main");
   assert.throws(() => land(f.root), /new SCHEMA_VERSION/);
 });
+
+test("a merge of main accepted before landing needs its own database version", async (t) => {
+  const f = await migrated(t);
+  const before = f.head();
+  f.pushMain({ [DB]: schema(4, "b") });
+  f.git("merge", "--no-edit", "main");
+  assert.throws(() => start(f.root, PLAN_PATH, { accept: true }), /needs a SCHEMA_VERSION above main's/);
+  f.git("reset", "-q", "--hard", before);
+  f.git("merge", "--no-commit", "main");
+  f.commit("Merge main", { [DB]: schema(5, "b") });
+  assert.equal(start(f.root, PLAN_PATH, { accept: true }).head, f.head());
+});
+
+test("declaring a rule file keeps the review, and any other plan change needs a full one", async (t) => {
+  const f = await reviewed(t);
+  const { review: kept } = recorded(f.root);
+  const declares = marked("xxx").replace("# Plan\n", "# Plan\n\n**Rule files changed:** `AGENTS.md`\n");
+  f.commit("Declare", { [PLAN_PATH]: declares });
+  assert.deepEqual(start(f.root, PLAN_PATH, { accept: true }).review, kept);
+  f.commit("Change", { [PLAN_PATH]: declares.replace("First", "Another") });
+  assert.equal(start(f.root, PLAN_PATH, { accept: true }).review?.head, "");
+});
+
+test("a rule file declared together with other work needs a full review", async (t) => {
+  const f = await reviewed(t);
+  f.commit("Declare and more", { [PLAN_PATH]: marked("xxx").replace("# Plan\n", "# Plan\n\n**Rule files changed:** `AGENTS.md`\n"), "more.txt": "x\n" });
+  assert.equal(start(f.root, PLAN_PATH, { accept: true }).review?.head, "");
+});

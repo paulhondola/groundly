@@ -5,6 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { branch, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
 import { findPr, type PullRequest } from "./github.ts";
 import { parsePlan, type Plan } from "./plan.ts";
+import { requireRenumbered } from "./schema.ts";
 
 export interface CiRecord {
   head: string;
@@ -246,6 +247,15 @@ export function recordSession(root: string, run: Run, session: string): void {
   }
 }
 
+// True when all that changed since a commit is the plan's line of declared rule files.
+function onlyDeclaresRules(root: string, since: string, planPath: string): boolean {
+  if (git(root, "rev-list", "--merges", `${since}..HEAD`)) return false;
+  if (git(root, "diff", "--name-only", "--no-renames", since, "HEAD") !== planPath) return false;
+  const rest = (revision: string) => git(root, "show", `${revision}:${planPath}`).split("\n")
+    .filter((line) => line.trim() && !line.startsWith("**Rule files changed:**")).join("\n");
+  return rest(since) === rest("HEAD");
+}
+
 export function start(root: string, planPath: string, { accept = false } = {}): Run {
   const current = load(root);
   const workBranch = branch(root);
@@ -277,9 +287,11 @@ export function start(root: string, planPath: string, { accept = false } = {}): 
   if (current && !current.done) {
     const base = git(root, "merge-base", "origin/main", "HEAD");
     checkFiles(root, base, plan.body);
+    if (base !== current.base) requireRenumbered(root, current.head, base);
     // What Paul accepted changes more than a fix does, so the next review reads the whole PR.
+    // Declaring a rule file changes nothing a reviewer has read.
     // The findings stay, because a waiver must still hold the PR.
-    const review = current.landing ? current.review : current.review && { ...current.review, head: "" };
+    const review = current.landing || onlyDeclaresRules(root, current.head, planPath) ? current.review : current.review && { ...current.review, head: "" };
     return save(root, { ...current, base, planBlob, head: head(root), review });
   }
 
