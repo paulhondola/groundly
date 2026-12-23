@@ -172,7 +172,7 @@ export const board: Scene = {
       : [
           ["Search and models", "BGE-M3, Docling, MLX"],
           ["Agent bridge", "Agent Client Protocol"],
-          ["Sandbox", "Seatbelt, bubblewrap"],
+          ["Sandbox", "Seatbelt"],
           ["Memory", "MeMo, planned"],
         ];
     const serviceIn = (i: number): Point =>
