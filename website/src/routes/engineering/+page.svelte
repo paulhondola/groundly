@@ -28,7 +28,7 @@ layers = [
 <SitePage
   current="engineering"
   title="Groundly engineering"
-  description="How Groundly is built: one core that routes every request, services it wakes when needed, and a plan for agents that run sealed in a sandbox."
+  description="How Groundly is built: one core that routes every request, services it wakes when needed, and agents that run sealed in a sandbox."
 >
   <ScrollStory id="story" objects={OBJECTS} bind:paused>
     <Step>
@@ -57,14 +57,13 @@ layers = [
   />
   <div class="band pt-0">
     <p class="in text-mute" id="board-planned">
-      <i class="planned">Planned</i> The phone, the runs module, the agent bridge, the sandbox and the memory service.
+      <i class="planned">Planned</i> The phone and the memory service.
     </p>
   </div>
   <PinnedScene
     id="run"
-    title="An agent that never holds the key."
+    title="An agent that never holds the run key."
     label="A run key goes from the core to the bridge, never to the agent, which works in a sandbox with one door to Groundly"
-    planned
     scene={run}
     tall={900}
     narrow={780}
@@ -117,8 +116,8 @@ layers = [
     <div class="in">
       <h2>Nine modules, all the same shape.</h2>
       <p class="lead">
-        Core is one program divided into modules. The one marked Planned isn’t built yet. A module can only use another through its
-        public package, and what it needs from outside, it asks for through a port.
+        Core is one program divided into modules. A module can only use another through its public
+        package, and what it needs from outside, it asks for through a port.
       </p>
       <ul class="mods">
         <li><b>subjects</b><span>Courses and their folders</span></li>
@@ -126,7 +125,7 @@ layers = [
         <li><b>retrieval</b><span>Search and page lookups</span></li>
         <li><b>jobs</b><span>The queue and its history</span></li>
         <li><b>grounding</b><span>Evidence, topic maps and questions</span></li>
-        <li><b>runs</b><span>Agent runs and their keys <i class="planned">Planned</i></span></li>
+        <li><b>runs</b><span>Agent runs, each with its own run key</span></li>
         <li><b>practice</b><span>Tests, answers and mastery</span></li>
         <li><b>sharing</b><span>Export and import</span></li>
         <li><b>system</b><span>Status, models and idle services</span></li>
@@ -193,11 +192,11 @@ layers = [
           <tr>
             <td>Agents</td>
             <td data-l="Built with">FastMCP, Agent Client Protocol</td>
-            <td data-l="Does">Tools for the agent. Starting one from the page is planned</td>
+            <td data-l="Does">Gives an agent its tools, and starts it from the page</td>
           </tr>
           <tr>
-            <td>Sandbox <i class="planned">Planned</i></td>
-            <td data-l="Built with">Seatbelt on macOS, bubblewrap on Linux</td>
+            <td>Sandbox</td>
+            <td data-l="Built with"><span>Seatbelt on macOS. <i class="planned">Planned</i> bubblewrap on Linux</span></td>
             <td data-l="Does">Keeps an agent out of the student’s files</td>
           </tr>
           <tr>

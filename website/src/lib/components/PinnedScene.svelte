@@ -10,14 +10,13 @@
     id: string;
     title: string;
     label: string; // says what the canvas draws
-    planned?: boolean; // whether Groundly can't do what the scene shows yet
     scene: Scene;
     tall: number; // height in vh above 900 px wide
     narrow: number; // height in vh at most 900 px wide
     basis: number; // the canvas's preferred height in px
   };
 
-  let { id, title, label, planned, scene, tall, narrow, basis }: Props = $props();
+  let { id, title, label, scene, tall, narrow, basis }: Props = $props();
 
   let section: HTMLElement;
   // Only the line is state: time and frames stay out of it.
@@ -82,7 +81,6 @@
     <div class="in w-full">
       <h2>
         {title}
-        {#if planned}<i class="planned align-middle">Planned</i>{/if}
       </h2>
     </div>
     <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role (the drawing is a picture to a screen reader) -->
