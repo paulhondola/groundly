@@ -8,7 +8,7 @@ export const TITLES: Readonly<Record<number, string>> = {
   41: "Thread numbering",
   47: "Mandelbrot load balance",
 };
-const PAGES = Object.keys(TITLES).map(Number);
+export const PAGES = Object.keys(TITLES).map(Number);
 
 export type Column = { name: string; short?: string; order: readonly number[] }; // best first
 
@@ -34,7 +34,7 @@ export type Ranking = {
   final: readonly number[];
 };
 
-const place = (order: readonly number[], page: number) => order.indexOf(page) + 1;
+export const place = (order: readonly number[], page: number) => order.indexOf(page) + 1;
 
 /** Reciprocal rank fusion: each list adds 1 / (60 + place). enabled follows SEARCHES. */
 export function rank(enabled: readonly boolean[], rerank: boolean): Ranking {

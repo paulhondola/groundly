@@ -83,6 +83,9 @@ export const SPLITTER: {
   change: { low: -0.057, middle: 0.005, high: 0.066 },
   source: SOURCES.phase5a,
 };
+/** Whether a query's right page moved up. */
+export const improved = ({ before, after }: (typeof SPLITTER.moves)[number]) =>
+  (before ?? 9) > (after ?? 9);
 export const MOVES_LABEL =
   "Six queries moved up and seven moved down. Thirty-seven kept their place.";
 const { low, middle, high } = SPLITTER.change;

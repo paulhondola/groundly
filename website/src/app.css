@@ -335,6 +335,37 @@
   font-size: 15px;
   color: var(--color-mute);
 }
+/* The frame of a demo, and the bar of switches along its top. */
+@utility lab {
+  margin-top: clamp(24px, 3vw, 40px);
+  border: 1px solid var(--color-line);
+  border-radius: 18px;
+  background: var(--color-panel);
+  overflow: hidden;
+}
+@utility set {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 28px;
+  padding: 18px clamp(16px, 2.4vw, 28px);
+  border-bottom: 1px solid var(--color-line);
+  align-items: center;
+  & > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+  & span {
+    font-size: 14px;
+    color: var(--color-mute);
+    margin-right: 4px;
+  }
+  & button {
+    padding: 8px 14px;
+    font-size: 14px;
+  }
+}
 @utility scroll {
   overflow-x: auto;
 }
