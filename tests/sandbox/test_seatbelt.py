@@ -186,6 +186,21 @@ async def test_this_computers_own_address_is_refused_in_both_spellings():
             assert (await python(client, code)).split() == ["1", "1"]
 
 
+# What a student types in a terminal is read from its device, whoever opens it.
+@pytest.mark.parametrize("flags", ["os.O_RDONLY", "os.O_WRONLY"], ids=["read", "write"])
+async def test_another_terminal_is_closed(flags):
+    controller, terminal = os.openpty()
+    try:
+        code = CONNECT + (
+            f"import os\ntried(lambda: os.open({os.ttyname(terminal)!r}, {flags} | os.O_NOCTTY))\n"
+        )
+        async with sandbox() as client:
+            assert (await python(client, code)).split() == ["1"]
+    finally:
+        os.close(controller)
+        os.close(terminal)
+
+
 async def test_only_its_own_socket_can_be_connected():
     with tempfile.TemporaryDirectory(prefix="groundly-test-") as other_folder:
         other = os.path.join(os.path.realpath(other_folder), "other.sock")

@@ -194,6 +194,9 @@ def seatbelt_profile(request: LaunchRequest, home: Path, folder: Path) -> str:
         lines.append(f"(deny file-read* file-write* {_subpaths(deny)})")
     socket = os.path.join(run, "mcp.sock")
     lines += [
+        # A terminal's device reads what the student types in it. /dev/tty, the caller's own,
+        # is not matched.
+        '(deny file-read* file-write* file-ioctl (regex #"^/dev/tty[a-z][0-9a-f]+$"))',
         # No outbound IPv6: Seatbelt does not see loopback or this computer's own address in
         # their IPv4-mapped spellings. "localhost" covers both over IPv4.
         '(deny network-outbound (remote ip4 "localhost:*") (remote ip6 "*:*"))',

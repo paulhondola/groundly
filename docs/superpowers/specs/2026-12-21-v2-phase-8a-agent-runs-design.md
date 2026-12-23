@@ -236,6 +236,7 @@ On macOS it writes a Seatbelt profile and starts the command with `/usr/bin/sand
 | Home folder, `/Volumes`, `/Users/Shared` | Closed for reading and writing |
 | Temp folders (`/private/tmp`, `/private/var/tmp`, `/private/var/folders`) | Closed, except the run's own folder, which is its working directory |
 | Network | The IPv4 internet is open. Loopback and this computer's own addresses are refused under every spelling, and so is all outbound IPv6: Seatbelt does not recognise an IPv4-mapped spelling of a local address. Listening is refused. |
+| Other terminals | Not read, written or controlled: a terminal's device gives what the student types in it |
 | Unix sockets | Refused, except DNS and the run's socket |
 | Environment | Built from a short allowlist, with `TMPDIR` set to the run's folder. No variable of Core or of a service reaches the agent. |
 | System services | Only those for the user's name, the Keychain and certificate checks: `com.apple.system.opendirectoryd.libinfo`, `com.apple.SecurityServer`, `com.apple.securityd.xpc`, `com.apple.trustd.agent`, `com.apple.TrustEvaluationAgent`. Registering a service is refused. |
