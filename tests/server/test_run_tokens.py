@@ -273,6 +273,15 @@ async def test_gate_writes_are_counted_from_results():
     assert core.tokens.writes(token) == {"maps": 0, "questions": 3, "rejected": 2, "reviews": 0}
     assert core.tokens.so_far(2) == (core.tokens.writes(token), "held")
 
+    # A call refused as a whole names no question, so none was rejected.
+    core.result = QuestionResult(
+        accepted=[],
+        rejected=[QuestionRejection(index=None, reason="too_large", detail="d")],
+    )
+    token = core.issue("write", job_id=4)
+    await core.send(SubmitQuestions("demo", 1, ()), token)
+    assert core.tokens.writes(token)["rejected"] == 0
+
     token = core.issue("grade", job_id=3)
     core.result = ReviewsRecorded(ids=[1, 2, 3, 4], remaining=0)
     await core.send(ReviewAnswers("demo", ()), token)

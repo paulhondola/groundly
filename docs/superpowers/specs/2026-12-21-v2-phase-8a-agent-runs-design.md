@@ -150,7 +150,7 @@ A run is a job of kind `run`. It uses the job states and the job routes.
 
 Gate writes that were committed stay in every case. A stop that arrives while a gate is committing does not undo the commit, and the run still ends once.
 
-`jobs.db` goes to schema 4, upgraded in place. A run's row adds its flow, topic id, agent, gate writes and isolation result. Gate writes are four counts: maps stored, questions stored, questions rejected, reviews recorded. The isolation result is `held`, or `violated` with one of the codes below. The agent's text is never stored.
+`jobs.db` goes to schema 4, upgraded in place. A run's row adds its flow, topic id, agent, gate writes and isolation result. Gate writes are four counts: maps stored, questions stored, questions rejected (a call refused as a whole counts none), reviews recorded. The isolation result is `held`, or `violated` with one of the codes below. The agent's text is never stored.
 
 ## The run token
 

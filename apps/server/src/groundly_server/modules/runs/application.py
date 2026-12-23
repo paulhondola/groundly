@@ -251,7 +251,8 @@ class RunScopeBehavior:
                 self._tokens.count(token, "maps", 1)
             case QuestionResult(accepted=accepted, rejected=rejected):
                 self._tokens.count(token, "questions", len(accepted))
-                self._tokens.count(token, "rejected", len(rejected))
+                # A call refused as a whole has one entry with no index: not a question.
+                self._tokens.count(token, "rejected", sum(r.index is not None for r in rejected))
             case ReviewsRecorded(ids=ids):
                 self._tokens.count(token, "reviews", len(ids))
 
