@@ -447,8 +447,8 @@ export function masteryLine(lastTen: readonly boolean[]): string;
 export function assign(costs: readonly number[], threads: number): { thread: number; start: number }[];
 ```
 
-- [ ] **Step 1: Write the failing unit tests.** `isRight` of the second question: true for `[1, 3]` and `[3, 1]`, false for `[1]` and `[0, 1, 3]`. `masteryLine(PAST)` is "8 of the last 10 correct. Mastered at 9."; for `[...PAST.slice(1), true]` it is "Mastered: 9 of the last 10 correct". `assign([5, 2, 3, 8, 2, 3, 4, 2, 3, 2, 4, 3], 4)` gives threads `[0, 1, 2, 3, 1, 2, 1, 0, 2, 0, 1, 3]`.
-- [ ] **Step 2: Write the failing browser tests** in `test_study.py`, on `index.html`:
+- [x] **Step 1: Write the failing unit tests.** `isRight` of the second question: true for `[1, 3]` and `[3, 1]`, false for `[1]` and `[0, 1, 3]`. `masteryLine(PAST)` is "8 of the last 10 correct. Mastered at 9."; for `[...PAST.slice(1), true]` it is "Mastered: 9 of the last 10 correct". `assign([5, 2, 3, 8, 2, 3, 4, 2, 3, 2, 4, 3], 4)` gives threads `[0, 1, 2, 3, 1, 2, 1, 0, 2, 0, 1, 3]`.
+- [x] **Step 2: Write the failing browser tests** in `test_study.py`, on `index.html`:
   - `test_a_right_answer_masters_the_topic`: "Check answer" is disabled until an option is chosen, and the slide is hidden. The second option gives "✓ Correct." with the question's `why`, "✓ Right answer" on that row only, "Mastered: 9 of the last 10 correct", ten marks labelled "Last ten answers, oldest first: 9 correct", the slide with "p. 35", and "Try again". That button hides the slide, clears the choice and the message, and focuses the first option.
   - `test_a_wrong_answer_shows_the_right_one`: "✕ Not quite.", the mark on the second row, still "8 of the last 10 correct. Mastered at 9."
   - `test_multi_select_needs_both`: options 2 and 4 are right; option 2 alone isn't.
@@ -483,8 +483,8 @@ export function assign(costs: readonly number[], threads: number): { thread: num
 
   Also there, `test_a_wrong_address_leads_to_the_study_page`, at both hosts, for `nothing` and `no/such/page.html`: the status is 404, the title is "Groundly: page not found", and the link "Go to the study page" opens Study. Clear `problems` after the 404, which the browser logs.
 
-- [ ] **Step 3: Run both.** Expected: the unit tests fail to import. Of the browser tests, only three fail: `test_the_page_reads_without_javascript` and `test_an_answer_given_before_the_script_loads_counts`, because the old page builds its question in a script, and `test_a_wrong_address_leads_to_the_study_page`. The others describe today's behavior and pass on the old page, except that `test_reload_and_back_keep_the_place` now and then fails there: without a cache, Chromium can leave the old page at the other place.
-- [ ] **Step 4: Build the page** from the old `index.html`, `study.js` and `study.css`. Stories: `orb book connect-plug agent-play map question` (`#story`) and `phone-link share-copies`. The badge has 700 dots, the frame `{x: .5, y: .5, w: .44, h: .42}`, and shows `check` while the topic is mastered, else `question`.
+- [x] **Step 3: Run both.** Expected: the unit tests fail to import. Of the browser tests, only three fail: `test_the_page_reads_without_javascript` and `test_an_answer_given_before_the_script_loads_counts`, because the old page builds its question in a script, and `test_a_wrong_address_leads_to_the_study_page`. The others describe today's behavior and pass on the old page, except that `test_reload_and_back_keep_the_place` now and then fails there: without a cache, Chromium can leave the old page at the other place.
+- [x] **Step 4: Build the page** from the old `index.html`, `study.js` and `study.css`. Stories: `orb book connect-plug agent-play map question` (`#story`) and `phone-link share-copies`. The badge has 700 dots, the frame `{x: .5, y: .5, w: .44, h: .42}`, and shows `check` while the topic is mastered, else `question`.
   - Bind the inputs with `bind:group` and `bind:value`, which keep what was entered before the script loaded. Every press of a tab starts its question over, also the current tab's.
   - Charts here and on Research keep a width of 640 until they can measure themselves, so the built HTML holds them. A hidden one measures 0, which must not be used: `bind:clientWidth={null, (now) => now && (width = now)}`.
   - Add `src/hooks.ts`. Without it the dev server answers 404 to the pages' own links. Check that `/index.html` opens under `pnpm run dev`.
@@ -498,8 +498,8 @@ export const reroute: Reroute = ({ url }) => url.pathname.replace(/(\/index)?\.h
 
   - Add `src/routes/+error.svelte`, which `404.html` shows: the title from the test, the heading "Page not found" and the link, to `resolve("/")` from `$app/paths` with `rel="external"`. A relative link would miss from a nested address.
 
-- [ ] **Step 5: Build, then compare** with `uv run --locked python -m tests.website.looks index`. Expected: 0 differ on every line. Fix the port, never the tool.
-- [ ] **Step 6: Run the checks and commit** `feat(website): port the study page`.
+- [x] **Step 5: Build, then compare** with `uv run --locked python -m tests.website.looks index`. Expected: 0 differ on every line. Fix the port, never the tool.
+- [x] **Step 6: Run the checks and commit** `feat(website): port the study page`.
 
 ### Task 6: Research's scene, scores, ranks and numbers
 
