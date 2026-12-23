@@ -16,7 +16,7 @@
   const COURSE = [orb, book, connectPlug, agentPlay, map, question];
   const AWAY = [phoneLink, shareCopies];
 
-  let paused = $state(false); // both stories pause together
+  let paused = $state(false); // both stories and the practice badge pause together
 </script>
 
 <SitePage
@@ -86,7 +86,7 @@
       <p class="lead">
         Who gets the next piece of work in a parallel loop? Answer first, then check the slide.
       </p>
-      <Practice />
+      <Practice {paused} />
       <p class="small mt-[28px] text-mute">
         The course, slide and past answers are invented for this demo.
       </p>

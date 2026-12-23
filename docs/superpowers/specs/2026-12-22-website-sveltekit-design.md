@@ -71,7 +71,7 @@ One page at a time: Study first, because it sets up everything shared, then Rese
 
 **In Svelte.** One component owns a canvas and its `Swarm`, and destroys it on unmount. Dots, scroll position and frame state never enter Svelte's reactive state. The scroll handler calls `scrub` directly.
 
-**Scroll stories.** A story takes its list of objects and its steps. The rule for a story with one more object than steps, the easing, the 900 px switch between layouts, and the dot counts (3,000 wide, 2,200 narrow) stay as they are. "Pause motion" still pauses both stories together, and leaves the mastery badge alone.
+**Scroll stories.** A story takes its list of objects and its steps. The rule for a story with one more object than steps, the easing, the 900 px switch between layouts, and the dot counts (3,000 wide, 2,200 narrow) stay as they are. "Pause motion" pauses both stories and the mastery badge together. A paused badge still changes shape when an answer masters the topic.
 
 **The catalogue.** `docs/design/swarm/index.html` loads the old `swarm.js`, so it moves to the `/swarm` route with everything it does now. No page links to it, and it is marked `noindex`. `docs/design/swarm/README.md` stays the written list, with its links and its "add an object" steps corrected.
 

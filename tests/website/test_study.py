@@ -42,6 +42,20 @@ async def study(page, site):
     return page
 
 
+def contrast(one, other):
+    """The WCAG contrast of two colours written as rgb(r, g, b)."""
+
+    def light(colour):
+        parts = [int(part) / 255 for part in re.findall(r"\d+", colour)[:3]]
+        red, green, blue = [
+            part / 12.92 if part <= 0.04045 else ((part + 0.055) / 1.055) ** 2.4 for part in parts
+        ]
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+    dark, bright = sorted((light(one), light(other)))
+    return (bright + 0.05) / (dark + 0.05)
+
+
 def check_button(page):
     return page.locator("#check")
 
@@ -49,7 +63,7 @@ def check_button(page):
 async def test_a_right_answer_masters_the_topic(study):
     check = check_button(study)
     slide = study.locator("#slide")
-    await expect(check).to_have_text("Check answer")
+    await expect(check).to_have_text("Submit answer")
     await expect(check).to_be_disabled()
     await expect(slide).to_be_hidden()
     await study.get_by_text(RIGHT).click()
@@ -84,6 +98,75 @@ async def test_a_wrong_answer_shows_the_right_one(study):
     await expect(study.locator("#mastery")).to_have_text(UNMASTERED)
 
 
+async def test_trying_again_replaces_the_answer(study):
+    """The strip holds nine past answers and one of the visitor's, however often they try."""
+    check = check_button(study)
+    for option, mastery in (
+        (RIGHT, "Mastered: 9 of the last 10 correct"),
+        (RIGHT, "Mastered: 9 of the last 10 correct"),
+        (WRONG, UNMASTERED),
+        (WRONG, UNMASTERED),
+        (RIGHT, "Mastered: 9 of the last 10 correct"),
+    ):
+        await study.get_by_text(option).click()
+        await check.click()
+        await expect(study.locator("#mastery")).to_have_text(mastery)
+        await expect(study.locator("#ten i")).to_have_count(10)
+        await expect(study.locator("#ten .new")).to_have_count(1)
+        await check.click()
+
+
+@pytest.mark.parametrize("motion", ["no-preference", "reduce"])
+@pytest.mark.parametrize("size", [(1440, 900), (844, 390), (390, 844), (320, 568)])
+async def test_submitting_brings_the_verdict_into_view(open_page, site, size, motion):
+    width, height = size
+    page = await open_page(
+        viewport={"width": width, "height": height},
+        reduced_motion=motion,
+    )
+    await page.goto(site + "index.html")
+    await page.evaluate("document.fonts.ready.then(() => true)")
+    await expect(page.locator("html.settled")).to_have_count(1)
+    await page.get_by_text(RIGHT).click()
+    check = check_button(page)
+    # The button stands at the lower edge, so what follows it is out of sight.
+    await check.evaluate("(node) => node.scrollIntoView({ block: 'end', behavior: 'instant' })")
+    await check.focus()
+    before = await page.evaluate("scrollY")
+    await page.keyboard.press("Enter")
+    await expect(page.locator("#say")).to_contain_text("✓ Correct.")
+    if motion == "reduce":
+        # There at once: nothing glides.
+        moved = await page.evaluate("scrollY")
+        await page.wait_for_timeout(300)
+        assert await page.evaluate("scrollY") == moved > before
+    await expect(page.locator("#say")).to_be_in_viewport(ratio=1)
+    await expect(check).to_be_focused()
+    if width <= 900:
+        await expect(page.locator("#slide h3")).to_be_in_viewport(ratio=0.9)
+
+
+async def test_the_slide_follows_the_verdict_on_a_narrow_screen(open_page, site):
+    page = await open_page(viewport={"width": 900, "height": 900})
+    await page.goto(site + "index.html")
+    parts = "#check, #say, #slide, .topic"
+    order = await page.eval_on_selector_all(parts, "all => all.map((e) => e.id || e.className)")
+    assert [name.split()[0] for name in order] == ["check", "say", "slide", "topic"]
+    await page.get_by_text(RIGHT).click()
+    await check_button(page).click()
+    tops = "all => all.map((e) => e.getBoundingClientRect().top)"
+    narrow = await page.eval_on_selector_all(parts, tops)
+    assert narrow == sorted(narrow)
+    await page.set_viewport_size({"width": 901, "height": 900})
+    slide, say, topic = [
+        await page.locator(part).bounding_box() for part in ("#slide", "#say", ".topic")
+    ]
+    assert slide["x"] > say["x"] + say["width"]
+    assert slide["y"] < say["y"]
+    # Mastery stays right under the verdict.
+    assert topic["y"] - say["y"] - say["height"] == pytest.approx(24, abs=1)
+
+
 async def test_multi_select_needs_both(study):
     await study.get_by_role("button", name="Multi-select").click()
     options = study.locator(".opt")
@@ -102,6 +185,16 @@ async def test_a_written_answer_waits_for_review(study):
     await study.get_by_role("button", name="Written").click()
     check = check_button(study)
     await expect(check).to_have_text("Submit answer")
+    border, placeholder, opacity = await study.locator("#written").evaluate(
+        """(field) => {
+          const hint = getComputedStyle(field, "::placeholder");
+          return [getComputedStyle(field).borderTopColor, hint.color, hint.opacity];
+        }"""
+    )
+    page_colour = await study.evaluate("getComputedStyle(document.body).backgroundColor")
+    assert contrast(border, page_colour) >= 3
+    assert contrast(placeholder, page_colour) >= 4.5
+    assert opacity == "1"
     answer = study.get_by_role("textbox", name="Your answer")
     await answer.fill("   ")
     await expect(check).to_be_disabled()
@@ -217,22 +310,39 @@ async def test_copy_falls_back_to_selecting(page, site, clipboard):
     await expect(button).to_have_text("Copy")
 
 
-async def test_pause_stops_the_stories_but_not_the_badge(study):
+async def moves(page, canvas):
+    before = await canvas.evaluate(PICTURE)
+    await page.wait_for_timeout(300)
+    return await canvas.evaluate(PICTURE) != before
+
+
+async def test_pause_stops_every_drawing(study):
+    badge = study.locator("#badge")
+    await badge.scroll_into_view_if_needed()
+    assert await moves(study, badge)
     pauses = study.locator(".pause")
     await expect(pauses).to_have_text(["Pause motion", "Pause motion"])
     await pauses.first.click()
     await expect(pauses).to_have_text(["Play motion", "Play motion"])
-    for index, canvas in enumerate(await study.locator(STORY).all()):
+    for index, canvas in enumerate(await study.locator(f"{STORY}, #badge").all()):
         await canvas.scroll_into_view_if_needed()
         await study.wait_for_timeout(400)
-        before = await canvas.evaluate(PICTURE)
-        await study.wait_for_timeout(300)
-        assert await canvas.evaluate(PICTURE) == before, f"story {index} moves"
+        assert not await moves(study, canvas), f"drawing {index} moves"
+
+
+async def test_the_paused_badge_still_shows_mastery(study):
+    await study.locator(".pause").first.click()
+    await study.get_by_text(RIGHT).click()
     badge = study.locator("#badge")
     await badge.scroll_into_view_if_needed()
-    before = await badge.evaluate(PICTURE)
     await study.wait_for_timeout(300)
-    assert await badge.evaluate(PICTURE) != before
+    question = await badge.evaluate(PICTURE)
+    await check_button(study).click()
+    await expect(study.locator("#mastery")).to_contain_text("Mastered: 9")
+    await badge.scroll_into_view_if_needed()
+    await study.wait_for_timeout(2500)  # the change of shape takes 1.3 s
+    assert await badge.evaluate(PICTURE) != question
+    assert not await moves(study, badge)
 
 
 async def scrolled(page, fraction):
