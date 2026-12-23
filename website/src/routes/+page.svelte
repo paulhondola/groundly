@@ -33,8 +33,8 @@
         exact slide. Groundly runs on your computer and works with the AI agent you already use.
       </p>
       <div class="row">
-        <a class="btn solid" href="#practice">Try a question</a><a class="btn" href="#index"
-          >See how it works</a
+        <a class="btn solid" href="#practice">Try a question</a><a class="btn" href="#start"
+          >Install Groundly</a
         >
       </div>
     </Step>
@@ -92,6 +92,7 @@
       </p>
     </div>
   </section>
+      <p class="mt-[22px]"><a href="#start">Set it up for your own course</a></p>
 
   <ScrollStory objects={AWAY} bind:paused>
     <Step>

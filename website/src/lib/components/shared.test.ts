@@ -47,11 +47,12 @@ test.each(Object.keys(PAGES) as Current[])("the %s page has its links", (current
   const expected = PAGES[current];
   const [brand, ...nav] = links(part(body, "header"));
   expect([brand.href, brand.label]).toEqual(expected.brand);
-  expect(nav.map((a) => a.text)).toEqual(["Study", "Research", "Engineering", ""]);
+  expect(nav.map((a) => a.text)).toEqual(["Study", "Research", "Engineering", "Install", ""]);
   expect(nav.slice(0, 3).map((a) => a.href)).toEqual(expected.nav);
-  expect(nav[3].label).toBe("GitHub");
+  expect(nav[3].href).toBe("#start");
+  expect(nav[4].label).toBe("GitHub");
   expect(nav.map((a) => a.current)).toEqual(
-    ["study", "research", "engineering", ""].map((id) => (id === current ? "page" : undefined)),
+    ["study", "research", "engineering", "", ""].map((id) => (id === current ? "page" : undefined)),
   );
   expect(links(part(body, "footer")).map((a) => a.text)).toEqual(expected.footer);
   for (const link of links(body).filter((a) => a.href.endsWith(".html")))
