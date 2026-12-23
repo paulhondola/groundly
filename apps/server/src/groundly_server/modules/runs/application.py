@@ -519,7 +519,8 @@ class StartRunHandler:
                 end.outcome, end.cause = event.outcome or "failed", event.cause
                 if event.outcome == "violated":
                     self._tokens.violate(spec.token, "foreign_tool")
-                if event.summary:
+                # A write run's last message can hold an answer key, and no test came first.
+                if event.summary and spec.scope.flow != "write":
                     await self._feed.summary(job_id, event.summary)
 
     @staticmethod

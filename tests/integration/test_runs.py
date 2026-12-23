@@ -340,6 +340,36 @@ async def test_the_job_detail_carries_the_steps_and_the_summary(served):
     assert "steps" not in run and "summary" not in run
 
 
+@pytest.mark.parametrize("ending", ["completed", "stopped", "violated"])
+async def test_a_write_run_keeps_no_summary_however_it_ends(served, ending):
+    """The agent's last message can hold an answer key, shown before any test."""
+    rc = served
+    topic_id, _ = await _mapped(rc)
+    said = {"say": "KEY-CANARY: the answer is B."}
+    last = {"completed": [], "stopped": [{"sleep": 60}], "violated": [{"tool_update": "Bash"}]}
+    rc.script(said, *last[ending])
+    job_id = await rc.start("write", topic_id=topic_id)
+    if ending == "stopped":
+        await _working(rc)
+        await asyncio.sleep(0.5)  # the fake says it at once
+        await rc.client.post(f"/api/jobs/{job_id}/cancel", json={})
+    job = await rc.finished(job_id)
+
+    states = {"completed": "succeeded", "stopped": "cancelled", "violated": "failed"}
+    assert job["state"] == states[ending], job
+    assert job["run"]["summary"] is None
+    assert job["run"]["gate_writes"] is not None
+    assert "KEY-CANARY" not in json.dumps(job)
+
+
+async def test_a_grade_run_keeps_its_summary(served):
+    rc = served
+    await _answered(rc)
+    rc.script(summary="Graded one.")
+    job = await rc.finished(await rc.start("grade"))
+    assert job["run"]["summary"] == "Graded one."
+
+
 async def test_a_subject_with_a_run_cannot_be_removed(served):
     rc = served
     await rc.course()

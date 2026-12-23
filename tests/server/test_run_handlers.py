@@ -263,10 +263,8 @@ async def test_a_completed_run_succeeds_with_its_counts():
     assert (outcome.state, outcome.error, outcome.isolation) == ("succeeded", None, "held")
     assert outcome.gate_writes == {**NOTHING, "questions": 3}
     assert w.agents.stopped == 0
-    assert await GetRunLogHandler(w.log).handle(GetRunLog(1)) == (
-        [("topic", "started")],
-        "Stored three questions.",
-    )
+    # A write run keeps no summary: it could hold an answer key.
+    assert await GetRunLogHandler(w.log).handle(GetRunLog(1)) == ([("topic", "started")], None)
 
 
 @pytest.mark.parametrize(

@@ -299,7 +299,7 @@ A trace gets one span per run, linked to the request that queued it, with the jo
 | **Write questions** | A topic's panel | Always; **Write more questions** when the topic has some |
 | **Grade now** | A test's result | Answers of the subject await review |
 
-- **The run strip.** While a chore waits or works, its button's place shows the strip: "Waiting" or "Working", the latest step in plain words, and **Remove** or **Stop**. When it ends, the strip shows the outcome, Core's counts ("Stored 8 questions, 2 rejected") and the agent's summary, however the run ended. An ended strip stays until the page is left, also when the button's own condition no longer holds. It is a polite live region and works by keyboard.
+- **The run strip.** While a chore waits or works, its button's place shows the strip: "Waiting" or "Working", the latest step in plain words, and **Remove** or **Stop**. When it ends, the strip shows the outcome, Core's counts ("Stored 8 questions, 2 rejected") and the agent's summary, however the run ended. A write run has no summary, however it ended: the agent's last message could give away an answer key before any test, so Core never keeps it. An ended strip stays until the page is left, also when the button's own condition no longer holds. It is a polite live region and works by keyboard.
 - **After a run.** The page reads the map, the topic or the result again.
 - **What the page adds.** A refused start stays on screen after its button goes. A click made offline says so at once and queues nothing later. A live strip says when Core can't be reached.
 - **The summary is data.** It is the agent's text, so it is inserted as a text node, and nothing in it is called verified.

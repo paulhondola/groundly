@@ -119,7 +119,7 @@ async def test_write_questions_shows_waiting_working_a_step_and_the_counts(run_s
     await expect(button(page, "Stop run")).to_be_visible()
     await expect(run).to_contain_text("Done", timeout=RAN)
     await expect(run).to_contain_text("Stored 1 question, 0 rejected")
-    await expect(run).to_contain_text("Wrote one.")
+    await expect(run).not_to_contain_text("Wrote one.")
     panel = page.get_by_role("complementary")
     await expect(panel.get_by_text("1 question", exact=True)).to_be_visible()
     await expect(button(page, "Write more questions")).to_be_visible()
@@ -297,7 +297,7 @@ async def test_no_place_asks_for_agents_while_it_offers_nothing(run_site, page):
     assert agents == []
 
 
-async def test_a_failed_run_still_shows_its_counts_and_summary(run_site, page):
+async def test_a_failed_write_run_shows_its_counts_and_nothing_the_agent_said(run_site, page):
     rc = run_site
     topic_id, question = await _mapped(rc)
     stored = _submit_questions(topic_id, question)
@@ -310,7 +310,7 @@ async def test_a_failed_run_still_shows_its_counts_and_summary(run_site, page):
     run = strip(page, "Question")
     await expect(run).to_contain_text("the agent left its sandbox rules", timeout=RAN)
     await expect(run).to_contain_text("Stored 2 questions, 0 rejected")
-    await expect(run).to_contain_text("Two so far.")
+    await expect(run).not_to_contain_text("Two so far.")
 
 
 async def test_a_run_that_stored_nothing_says_so(run_site, page):
