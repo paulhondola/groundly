@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Build on [PR 79](https://github.com/paulhondola/groundly/pull/79) after it has merged. Names and lines here were read at its commit `f7d991de`.
+- Build on [PR 79](https://github.com/paulhondola/groundly/pull/79), merged as `76bea87a`, and after the change for work that can wait (branch `factory-later`), which edits the same files. Names here were read at `f7d991de`. Tasks 1 to 3 were tried in a throwaway copy of it on 23 December, where every test here passed.
 - This changes delivery files, so it can't run through `/deliver`. It is one ordinary branch, `factory-wave`, and one PR, reviewed with `/review`. Paul merges it, with no delivery running.
 - Script changes (Tasks 1 to 3) and instructions (Tasks 4 to 6) go in separate commits. Tasks 1 to 3 also help a single `/deliver`.
 - `/deliver <plan>` typed in a phase worktree must keep working without a wave.
@@ -41,7 +41,7 @@
 
 - [ ] **Step 1: Prepare the branch**
 
-PR 79 is merged (`gh pr view 79 --json state`). On `factory-wave`, merge `origin/main`. If PR 79 changed after `f7d991de` (`git diff f7d991de origin/main -- factory/src .claude/skills .claude/agents`), correct this plan first.
+The change for work that can wait is on `main`. On `factory-wave`, merge `origin/main`. Compare what changed since this plan was written (`git diff f7d991de origin/main -- factory/src .claude/skills .claude/agents`) and correct the plan first where it no longer fits.
 
 - [ ] **Step 2: Write the failing test**
 
@@ -85,12 +85,12 @@ In that test, after `session("main", main);` add the coordinator, whose shell we
 | Clean, at the run's head, `main` ahead, clean merge without a database clash | As today | Merges, proves the tree is Git's own, accepts |
 | The same with a conflict or a database clash | As today | Restores the checkout, saves `update`, returns `resolve` |
 | `update` saved, still at the run's head | `resolve` | Returns the same `resolve` |
-| `HEAD` merges a commit of `origin/main` onto the run's head | `update` | Accepts or refuses it by the landing's rules |
+| `HEAD` merges a commit of `origin/main` onto the run's head | `update` | Accepts or refuses it by the landing's rules, and refuses a merge that changes the plan or its boxes |
 | Any other new merge | `ask`, as today | Refuses |
 
 - [ ] **Step 1: Write the failing tests**
 
-After `resolve` and before the landing's conflict tests, add a helper and these tests. `resolve(f, ref)`, `migrated`, `reviewed`, `readied`, `schema` and `DB` exist. Move `DB` and `schema` up if needed.
+After `resolve` and before the landing's conflict tests, add a helper and these tests. Import `update` from `../src/land.ts`. `resolve(f, ref)`, `migrated`, `reviewed`, `readied`, `schema` and `DB` exist.
 
 ```ts
 // A run between its two tasks, whose first task added a file that main then adds too.
@@ -156,6 +156,18 @@ test("an update interrupted after Git's merge continues", (t) => {
   assert.equal(update(f.root).next.step, "task");
 });
 
+test("an interrupted update continues although main moved again", (t) => {
+  const f = started(t);
+  f.pushMain({ "a.txt": "x\n" });
+  const target = f.git("rev-parse", "origin/main");
+  f.git("merge", "--no-edit", "origin/main");
+  f.pushMain({ "later.txt": "x\n" });
+  assert.equal(update(f.root).next.step, "task");
+  assert.equal(recorded(f.root).base, target);
+  update(f.root);
+  assert.equal(recorded(f.root).base, f.git("rev-parse", "origin/main"));
+});
+
 test("a plan that main changed goes to Paul", (t) => {
   const f = started(t);
   f.pushMain({ [PLAN_PATH]: "# Other\n" });
@@ -216,6 +228,13 @@ test("update refuses", async (t) => {
     resolve(f);
     return f;
   });
+  await refuses("a resolver that ticked a task", /changes the plan or its boxes/, (t) => {
+    const f = midway(t);
+    update(f.root);
+    spawnSync("git", ["merge", "origin/main"], { cwd: f.root });
+    f.commit("Merge main", { "shared file.txt": "both\n", [PLAN_PATH]: marked("xxx") });
+    return f;
+  });
 });
 ```
 
@@ -225,15 +244,15 @@ Change the existing test "merging main needs acceptance" to the new rule. It mer
 
 - [ ] **Step 3: Implement in `run.ts`**
 
-- One helper decides whether `HEAD` is a merge with exactly two parents, the run's head and then a commit contained in `origin/main`.
+- One exported helper returns the commit of `origin/main` that `HEAD` merges onto the run's head (exactly two parents), or null.
 - `needsAcceptance` compares the plan first, as today, then ignores such a merge.
 - `start` without `--accept` skips `checkFiles` for such a merge, because the old base would blame the branch for `main`'s files. `update` and `land` check it against the new base.
 - `status`, with no `landing` and after `needsAcceptance`: such a merge gives `update`, and a saved `update` at the run's head gives `resolve`. Both come before the task steps.
-- `start --accept` clears a saved `update`. If one was saved, it adds `HEAD` to `resolved`.
+- `start --accept` clears a saved `update`. If one was saved and the accepted commits include a merge, it adds that merge to `resolved`.
 
 - [ ] **Step 4: Implement in `land.ts` and `cli.ts`**
 
-- Split what `land` has, without changing its behavior or messages: one function checks the merge at `HEAD` against `resolving` or the fetched commit and returns the new `head` and `base`. Another tries the merge and returns the conflicted paths, or null after a clean one.
+- Split what `land` has, without changing its behavior or messages: one function checks the merge at `HEAD` against a given target and returns the new `head` and `base`. `land` passes `resolving` or the fetched commit. `update` passes its saved target, or else the commit `HEAD` merges, or else the fetched commit. Another tries the merge and returns the conflicted paths, or null after a clean one.
 - `update` uses both. On acceptance it saves the new `head` and `base`, removes `update`, adds the merge to `resolved` if an agent resolved a conflict, and sets an existing review's `head` to `""`, the mark `start --accept` uses for "full review due".
 - The refusal while landing says to use `deliver land`.
 
@@ -287,7 +306,7 @@ test("a conflict an agent resolved before landing leaves the merge to Paul", asy
 
 - [ ] **Step 2: Run them.** Expected: FAIL with "The PR conflicts with main", "main also changed the database", and `land` instead of `held`.
 
-- [ ] **Step 3: Implement.** Remove the refusal for a clash with `main` and its unused import. `openPhaseClashes` stays.
+- [ ] **Step 3: Implement.** Refuse only `UNKNOWN`, with its message. Set `hold` when `run.resolved` has entries. Remove the refusal for a clash with `main` and its unused import. `openPhaseClashes` stays.
 
 - [ ] **Step 4: Run** `pnpm check` and `pnpm test`. Expected: PASS.
 
@@ -331,7 +350,7 @@ def test_a_plan_can_name_the_phases_it_lands_after():
 - `resolve` row: after the resolver, run `deliver land`, or `deliver update` when `status` shows no `landing`.
 - New `update` row: run `deliver update`. If it refuses, ask Paul.
 - `held` row: for each merge in `resolved`, also show `git show --remerge-diff <merge>`.
-- New short section, "Taking `main` in": `deliver update` is used at a plan gate that names another phase, and on `conflicted`. While tasks are left, a `plan-checker` then compares the remaining tasks with the merged code, and any problem goes to Paul before the next task. An agreed plan change is committed alone, read by one `plan-checker` and accepted with `deliver start <plan> --accept`.
+- New short section, "Taking `main` in": fix open blockers first, because an update needs a full review again. `deliver update` is used at a plan gate that names another phase, and on `conflicted`. While tasks are left, a `plan-checker` then compares the remaining tasks with the merged code, and any problem goes to Paul before the next task. An agreed plan change is committed alone, read by one `plan-checker` and accepted with `deliver start <plan> --accept`.
 - Late rounds: they apply once `rounds.review.heads` in `status` has two entries, instead of "from the third review on". A full review caused by taking `main` in doesn't count.
 - The rule "Never edit … the plan beyond that one line" also allows a plan change Paul agreed to there.
 
