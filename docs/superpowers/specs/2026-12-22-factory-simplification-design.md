@@ -1,6 +1,6 @@
 # Factory simplification
 
-**Status:** approved by Paul on 22 December 2026.
+**Status:** approved by Paul on 22 December 2026. Amended on 23 December 2026 after the [9a](../../../factory/retros/2026-12-23-phase-9a.md) and [8a](../../../factory/retros/2026-12-23-phase-8a.md) retrospectives: a round after a fix runs fewer reviewers, in parallel, and requirements and security read the whole PR in it.
 
 Two changes to the development tooling: review rounds after a fix read only the fix, and Codex goes. Nothing here ships with Groundly.
 
@@ -16,12 +16,12 @@ Paul asked whether Claude Code's ultracode could replace the factory's agents, a
 
 **Goals**
 
-- A review after a fix covers the fix and the earlier blockers, not the whole PR.
+- A review after a fix covers the fix and the earlier blockers. Only requirements and security read the whole PR again.
 - The development tooling knows one host, Claude Code.
 
 **Non-goals**
 
-- Removing or merging agents, running reviewers in parallel, or changing the number of fix rounds.
+- Removing or merging agents.
 - Changing `/review` on its own. It still reads the whole PR.
 - Changing the three-reviewer check of a held landing.
 - Codex support in Groundly itself: `groundly skill install`, the MCP instructions and the Codex agent planned for Phase 8b. Those serve students, and dropping them would be a product decision.
@@ -36,7 +36,8 @@ For repeat reviews:
 
 | Approach | Trade-off |
 | --- | --- |
-| **A. All ten reviewers read only the fix (Paul's pick)** | Every kind of reviewer still checks each fix, which is where Phase 7's new blockers came from. It misses older bugs the first round overlooked: round 2 caught at least three. |
+| A. All ten reviewers read only the fix (Paul's first pick) | Every kind of reviewer still checks each fix, which is where Phase 7's new blockers came from. It misses older bugs the first round overlooked: round 2 caught at least three. |
+| **D. The roles with open blockers, requirements, security and the roles whose area the fix touches (Paul's pick since 23 December)** | On 9a this would have run the finder of every late blocker. Requirements and security read the whole PR, because all three genuine late blockers of 8a, and four of 9a's nine, were in original code. The orchestrator can misjudge which areas a fix touches. |
 | B. Only the reviewers that found blockers, plus requirements | Fewer agents. In Phase 7's round 2 it would have skipped `performance`, which caught a problem the first fix introduced. |
 | C. Leave it | Nothing is missed, and the cost stays. |
 
@@ -46,13 +47,13 @@ For Codex, the alternative was to leave the files unused. They would still have 
 
 **The first review** of a run is unchanged: ten reviewers, the whole PR.
 
-**A later review** starts the same ten reviewers. Each gets:
+**A later review** starts, in parallel, the roles with open blockers, requirements, security and every role whose area the fix touches. Requirements and security read the whole PR again. Each of the others gets:
 
 - the commit the last review covered (`since`) and the current one. The scope is `git diff <since> <head>`.
 - the blockers from the last review, including the waived ones, and the criteria that requirements left unmet or uncertain
 - this instruction: review what the fix changed, and follow it into the callers, stored data and locks it touches. Check the same case on the other side of any condition it changed. Don't look for new problems elsewhere in the PR, but report one you come across.
 
-A reviewer whose area the fix doesn't touch returns `no applicable change`, as the protocol already allows, unless it raised one of the open blockers. That reviewer always says whether the blocker is fixed, and reports it again if it isn't. The script refuses a report in which it skipped. The requirements reviewer rechecks only the criteria the fix touches and those still unmet or uncertain.
+A reviewer whose area the fix doesn't touch returns `no applicable change`, as the protocol already allows, unless it raised one of the open blockers. That reviewer always says whether the blocker is fixed, and reports it again if it isn't. The script refuses a report in which it skipped. The script also refuses a later report without requirements, security or a role that has an open blocker. It can't judge which other roles the fix touches.
 
 **The script needs three small changes.** The earlier proposal said wording alone would do. It wouldn't, because each review replaces the last one in the run record:
 
@@ -110,14 +111,14 @@ Factory tests:
 3. Advice missing from the next report stays in the record, and repeated findings appear once. An open blocker missing from the next report is not carried.
 4. Recording the same report again with a waiver added keeps earlier advice and doesn't leave the blocker open.
 5. After `start --accept` before landing, the next review has no `since`, and earlier advice and waivers stay in the record. During landing the review is kept unchanged.
-6. A later review that lacks one of the ten roles is still refused, and so is one where a reviewer with an open blocker returns `no applicable change`.
+6. A later review that lacks requirements, security or a role with an open blocker is refused, a first review and one after `start --accept` still need all ten, and so is one where a reviewer with an open blocker returns `no applicable change`.
 7. An archived run whose sessions name a Codex host still resolves.
 
 Then:
 
 8. `git grep -i codex` finds nothing in `AGENTS.md`, `.claude/`, `factory/` outside `retros/`, or `tests/architecture/`, except the archived-run test. `.codex/` and `.agents/` are gone.
 9. `pnpm check` and `pnpm test` pass in `factory`, and so do the repository's architecture tests.
-10. The next `/retro` of a run with a second review reports what that round cost, what it found, and any bug found later that a full review should have caught. If one was missed, reconsider option A.
+10. The next `/retro` of a run with a second review reports what that round cost, what it found, and any bug found later that a full review should have caught. If one was missed, reconsider option D.
 
 ## Left to the builder
 

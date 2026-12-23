@@ -33,7 +33,7 @@ Done when Paul confirms that you both understand the phase the same way.
 
 ## 3. Test doubts
 
-List what the design relies on but nobody has shown to be true, such as a library's behavior, a speed or a quality. For each, suggest the cheapest way to find out: the documentation, a measurement or a throwaway prototype. Paul picks what to run and with which skills. Keep prototypes in the scratchpad. Take surprises back to step 2.
+List what the design relies on but nobody has shown to be true, such as a library's behavior, a speed or a quality. For each, suggest the cheapest way to find out: the documentation, a measurement or a throwaway prototype. Paul picks what to run and with which skills. A probe of a security control observes its effect where it is received, never the value that was meant to be sent. Keep prototypes in the scratchpad. Take surprises back to step 2.
 
 Done when each doubt is answered, or Paul accepts it as a risk to name in the spec.
 
@@ -49,6 +49,8 @@ Use the `superpowers:writing-plans` skill, with these differences because `/deli
 
 - Each `### Task N: Title` goes to a new agent that sees only the plan, the spec, the commits and short notes. State everything it needs.
 - Every checkbox belongs to a numbered task, and an agent can finish it without Paul. Put Paul's decisions and inputs before the first task. If one has to come later, write it as a gate that stops the task.
+- If the phase talks to an outside program, such as an agent, a real run of it comes as soon as the path works from end to end, never only after the last task. Write it as a gate at the start of the next task: what to run, what to look for, and that it needs Paul when it uses an account or quota. Fakes record what they are sent, and a test of a security control reads that record.
+- If the phase changes a database, its task says "the next version after `main`'s", not a fixed number, and names any open phase that changes the same database.
 - Publishing, CI, the review and the merge belong to `/deliver`, so they aren't tasks.
 - If the branch changes `AGENTS.md`, `CLAUDE.md`, `.claude/rules/` or `.github/`, the plan's header has one line listing each file, including those already changed with the spec: ``**Rule files changed:** `<path>`, `<path>` ``. Changes to the files that control a run, listed in `factory/README.md`, can't be part of a plan.
 - In the plan's header, replace the line about sub-skills with: "Run with `/deliver`." Skip the choice of execution method.
@@ -61,4 +63,4 @@ After any later edit to the plan, the spec or a rule, however small, commit it a
 
 ## 6. Hand over
 
-Run guarded `node factory/src/cli.ts workspace plan <plan-path> <checked-commit>` with the commit the last `plan-checker` read, to bind the plan to this phase. Check that the branch contains the current `origin/main` and has nothing uncommitted. Give Paul the link to the plan, its task list, the rule files it declares, what you and the `plan-checker` agents corrected in step 5 and the remaining risks. Release the writing claim with `claim release`, using its token. End with the workspace path and the exact `/deliver <plan>` line for a new session rooted there. Typing it approves the plan. Pushing and starting the run are up to Paul.
+Run guarded `node factory/src/cli.ts workspace plan <plan-path> <checked-commit>` with the commit the last `plan-checker` read, to bind the plan to this phase. Check that the branch contains the current `origin/main` and has nothing uncommitted. Give Paul the link to the plan, its task list, the rule files it declares, what you and the `plan-checker` agents corrected in step 5 and the remaining risks. Release the writing claim with `claim release`, using its token. End with the workspace path to open and, in a code block of its own, only the `/deliver <plan>` line. Say that it has to be typed in a new session started in that folder, because pasted text doesn't run a command. Keep notes for the run out of that block, to be sent once it has started. Typing the line approves the plan. Pushing and starting the run are up to Paul.

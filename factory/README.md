@@ -33,7 +33,7 @@ flowchart TB
         push --> ci{"CI"}:::script
         ci -- "failed<br/>(3 rounds)" --> cifix["ci-fixer<br/>finds the cause, fixes it"]:::sonnet
         cifix -- "checked by script" --> push
-        ci -- "passed" --> review["10 reviewers<br/>one at a time, read-only"]:::opus
+        ci -- "passed" --> review["10 reviewers<br/>in parallel, read-only"]:::opus
         review -- "blockers<br/>(2 rounds)" --> revfix["review-fixer<br/>confirms, then fixes"]:::sonnet
         revfix -- "checked by script" --> push
         review -- "no blockers" --> land{"Script: take main in.<br/>Clean, green, nothing waived?"}:::script
@@ -76,7 +76,7 @@ A failure the change didn't cause is rerun once before anyone fixes anything. Wh
 
 ## Deliver
 
-`/deliver <plan>` takes one approved plan to a merged PR. Your Claude Code session acts as the orchestrator. It starts a new implementer for each task, opens a draft PR, waits for CI, runs the ten reviewers, has failures fixed, and lands the PR. After a fix, the ten reviewers read only what changed since the last review. You're asked only when a decision is yours. The [design](../docs/superpowers/specs/2026-12-16-deliver-orchestrator-design.md) explains why it works this way.
+`/deliver <plan>` takes one approved plan to a merged PR. Your Claude Code session acts as the orchestrator. It starts a new implementer for each task, opens a draft PR, waits for CI, runs the ten reviewers, has failures fixed, and lands the PR. After a fix, a smaller round follows: the reviewers with open blockers and those whose area the fix touches read the fix, while requirements and security read the whole PR again. You're asked only when a decision is yours. The [design](../docs/superpowers/specs/2026-12-16-deliver-orchestrator-design.md) explains why it works this way.
 
 ### Start
 
@@ -92,6 +92,8 @@ Changes to `AGENTS.md`, `CLAUDE.md`, `.claude/rules` or `.github` need a line in
 **Rule files changed:** `AGENTS.md`, `.github/workflows/ci.yml`
 ```
 
+A delivery refuses to start from a session that was started in another worktree, because Claude Code refuses that session's file writes later.
+
 Keep the session open, and don't edit the checkout during a run.
 
 ### During a run
@@ -101,9 +103,11 @@ Keep the session open, and don't edit the checkout during a run.
 - **Recover a writer:** if a stopped session left a claim, confirm that its orchestrator, agents and post-ready monitor are stopped. Use the owner ID in the refusal with `node factory/src/cli.ts claim recover <owner> <activity> <new-session-label>` in the same workspace. Pass the new token when invoking the skill again and to guarded commands via `GROUNDLY_FACTORY_CLAIM`. Keep that token local. A normal handoff releases the claim with `claim release`. A finished delivery needs no recovery: `/retro` takes its claim over once the PR is merged.
 - **Change the plan or incorporate `main`:** commit the approved change, then resume delivery. The script asks for acceptance when the plan has changed or a merge has been added.
 
+- **Differences from the spec:** an agent that leaves a gap says so in a note containing `Differs from the spec:`. The script won't go on to the review until you have decided on each one, saved as `Decided <note number>: ...`.
+
 ### Landing
 
-Once the PR is ready, the run lands it. The script takes `main` in when the PR is behind and waits for CI again. It merges the PR itself when that update was exactly Git's own merge, CI is green and no blocker was waived. If `main` moves in the meantime it runs another lap, up to five.
+Once the PR is ready, the run lands it. The script takes `main` in when the PR is behind and waits for CI again. It merges the PR itself when that update was exactly Git's own merge, CI is green and no blocker was waived. When `main` and the branch both raised the same database's `SCHEMA_VERSION`, the script treats it as a conflict even if Git doesn't, because two different upgrades would share a number. If `main` moves in the meantime it runs another lap, up to five.
 
 A run is held for you instead when a `merge-resolver` had to settle a conflict, when a fix was needed after taking `main` in, or when you waived a blocker. Three reviewers (correctness, requirements, testing) read what changed since the full review, and the session shows you their findings and the diff. You merge. Several deliveries can land in any order: one that loses a race runs one more lap.
 
@@ -135,6 +139,8 @@ pnpm test
 | `src/run.ts` | The run record and history, the task and fix checks, and the next step |
 | `src/github.ts` | The PR, CI, the review and readiness |
 | `src/land.ts` | Taking `main` in, holding a run and merging the PR |
+| `src/schema.ts` | Finds a database version that `main` or another open phase also changed |
+| `src/session.ts` | Finds the worktree a Claude Code session was started in |
 | `src/git.ts` | Runs `git` and `gh` |
 
 The instructions are in `.claude/skills/phase/` and `.claude/skills/deliver/`, and the agents in `.claude/agents/`. Claude Code only loads them from there. CI runs the type check and the tests.

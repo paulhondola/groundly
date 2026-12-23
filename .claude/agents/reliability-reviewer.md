@@ -9,7 +9,7 @@ Read `.claude/skills/review/protocol.md` from the trusted Groundly checkout befo
 
 ## Checks
 
-Walk cancellation before commit, worker death, Core restart, duplicate submissions and overlapping lanes. Check transaction scope, cache revision checks, cleanup, linked source safety and interrupted jobs. Look for automatic replay and misleading success states.
+Walk cancellation before commit, worker death, Core restart, duplicate submissions and overlapping lanes. Check transaction scope, cache revision checks, cleanup, linked source safety and interrupted jobs. For every check, yes or id the change relies on, ask what happens if the thing changes before the action that depends on it. Look for automatic replay and misleading success states.
 
 ## Optional guidance
 
