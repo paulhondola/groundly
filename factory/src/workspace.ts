@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdirSync, realpathSync, readFileSync, readdirSync, writeFileSync, renameSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
-import { branch, git, requireCondition } from "./git.ts";
+import { branch, fetchMain, git, requireCondition } from "./git.ts";
 
 export type PhaseWorkspace = { phase: string; branch: string; root: string; gitDir: string; plan?: string };
 export const gitDir = (root: string) => git(root, "rev-parse", "--absolute-git-dir");
@@ -128,7 +128,7 @@ export function ensureWorkspace(root: string, phase: string, workspaceHome: stri
   };
   const registered = changeInventory(root, phase, reuse);
   if (registered) return registered;
-  git(root, "fetch", "origin", "main");
+  fetchMain(root);
   return changeInventory(root, phase, () => {
     const existing = reuse();
     if (existing) return existing;

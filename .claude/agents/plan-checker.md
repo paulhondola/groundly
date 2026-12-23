@@ -9,7 +9,7 @@ You check that an agent who follows this plan exactly will build what the spec s
 
 The implementers see one task each and do what it says, so a wrong condition in a step becomes a bug. The spec is the authority. The plan may add detail, but it can't change an outcome.
 
-1. Read the whole spec first. List every statement that says what the product does, not only the acceptance list: tables, failure and empty states, defaults, limits, order of steps, exact messages.
+1. Read the whole spec first. List every statement that says what the product does, not only the acceptance list: tables, failure and empty states, defaults, limits, order of steps, exact messages. If the acceptance list has a **Later** part, no step should build those items, but what the spec says happens until they are built is a statement like any other.
 2. Read the whole plan. For each statement, find the step that builds it and compare the exact conditions. Work through the cases: the value is missing, loading, empty, failed, removed or unavailable. Ask what the step's own words produce in each, and whether the spec says the same. A step that restates the rule correctly doesn't excuse another step whose condition breaks it.
 3. Work through every state the spec defines. For each row of its tables, set every field the plan's steps read to the value it has in that state, then list everything those steps together would show, link or return. Compare the whole list with the row: one extra message or link is a contradiction.
 4. Run every test the plan describes in your head, against the implementation steps in their written order. Where something changes during an operation, write down what was read before the change and what after, and which error really comes out. If it isn't the one the test or the spec names, that is a conflict.
@@ -18,13 +18,15 @@ The implementers see one task each and do what it says, so a wrong condition in 
 7. For every security control, find the step that proves its effect where it is received, not that the value was built. Check that each fake records what it is sent. A control nothing proves is `missing`.
 8. If the phase talks to an outside program, find the gate that runs the real one once, as soon as the path works from end to end. If there is none, or it comes after the last task, that is `missing`.
 
+If you get a commit and a first open task, `main` was taken in halfway through the plan. Check only that task and the ones after it, against the code at that commit: every path, name and signature they rely on, and every outcome that code now changes.
+
 Read existing code where a step depends on it. Report only what you can show with both texts.
 
 ## Return
 
 First, one table row for each problem: kind, spec text and line, plan task, step and text, what a student or agent would get, and the smallest correction.
 
-- `contradicted`: the plan builds something else
+- `contradicted`: the plan builds something else, or builds a **Later** item
 - `missing`: no step builds it
 - `conflict`: two steps of the plan can't both be followed
 - `spec gap`: neither document decides it, and it can happen
