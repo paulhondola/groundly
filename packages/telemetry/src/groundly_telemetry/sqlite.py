@@ -28,6 +28,17 @@ ATTRIBUTES: frozenset[str] = frozenset(
                 "engine",
                 "model",
                 "cache_hit",
+                "kind",
+                "flow",
+                "agent",
+                "isolation",
+                "maps",
+                "questions",
+                "rejected",
+                "reviews",
+                "run_id",
+                "sandbox_id",
+                "exit_code",
             )
         ),
     }

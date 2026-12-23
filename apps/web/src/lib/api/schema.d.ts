@@ -38,6 +38,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/events": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Events
+     * @description What changes from now on; read the state each time this opens. Nothing is replayed.
+     */
+    get: operations["events_api_events_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/import": {
     parameters: {
       query?: never;
@@ -229,6 +249,26 @@ export interface paths {
     };
     /** Page */
     get: operations["page_api_page_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/runs/agents": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Agents
+     * @description Which agents can run now. Starts the bridge and the sandbox when needed.
+     */
+    get: operations["agents_api_runs_agents_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -439,6 +479,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/subjects/{subject}/runs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Start Run
+     * @description Queue an agent run; it starts when the subject is free.
+     */
+    post: operations["start_run_api_subjects__subject__runs_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/subjects/{subject}/search": {
     parameters: {
       query?: never;
@@ -514,6 +574,24 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** AgentInfo */
+    AgentInfo: {
+      /** Available */
+      available: boolean;
+      /** Cause */
+      cause: string | null;
+      /** Id */
+      id: string;
+      /** Install Command */
+      install_command: string | null;
+      /** Label */
+      label: string;
+    };
+    /** AgentList */
+    AgentList: {
+      /** Agents */
+      agents: components["schemas"]["AgentInfo"][];
+    };
     /** AnswerInput */
     AnswerInput: {
       /** Question Id */
@@ -799,6 +877,29 @@ export interface components {
        */
       status: "indexed" | "failed" | "skipped" | "unchanged" | "missing" | "returned";
     };
+    /** GateWrites */
+    GateWrites: {
+      /**
+       * Maps
+       * @default 0
+       */
+      maps: number;
+      /**
+       * Questions
+       * @default 0
+       */
+      questions: number;
+      /**
+       * Rejected
+       * @default 0
+       */
+      rejected: number;
+      /**
+       * Reviews
+       * @default 0
+       */
+      reviews: number;
+    };
     /** HTTPValidationError */
     HTTPValidationError: {
       /** Detail */
@@ -914,13 +1015,14 @@ export interface components {
        * Kind
        * @enum {string}
        */
-      kind: "index" | "import";
+      kind: "index" | "import" | "run";
       /** Linked */
       linked?: string | null;
       /** Reason */
       reason: string | null;
       /** Retry Of */
       retry_of: number | null;
+      run?: components["schemas"]["RunDetail"] | null;
       /** Sources */
       sources: string[] | null;
       /** Started At */
@@ -945,6 +1047,30 @@ export interface components {
        */
       unavailable_sources?: string[] | null;
     };
+    /** JobEvent */
+    JobEvent: {
+      /** Id */
+      id: number;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "index" | "import" | "run";
+      /**
+       * State
+       * @enum {string}
+       */
+      state:
+        | "queued"
+        | "running"
+        | "succeeded"
+        | "failed"
+        | "interrupted"
+        | "cancelling"
+        | "cancelled";
+      /** Subject */
+      subject: string;
+    };
     /**
      * JobInfo
      * @description `sources` None means every source of the subject. `linked` names the source the index
@@ -963,13 +1089,14 @@ export interface components {
        * Kind
        * @enum {string}
        */
-      kind: "index" | "import";
+      kind: "index" | "import" | "run";
       /** Linked */
       linked?: string | null;
       /** Reason */
       reason: string | null;
       /** Retry Of */
       retry_of: number | null;
+      run?: components["schemas"]["RunInfo"] | null;
       /** Sources */
       sources: string[] | null;
       /** Started At */
@@ -1105,6 +1232,75 @@ export interface components {
       /** Text */
       text: string;
     };
+    /** RunDetail */
+    RunDetail: {
+      /** Agent */
+      agent: string;
+      /**
+       * Flow
+       * @enum {string}
+       */
+      flow: "map" | "write" | "grade";
+      gate_writes: components["schemas"]["GateWrites"] | null;
+      /** Isolation */
+      isolation: ("held" | "foreign_tool" | "outside_scope") | null;
+      /** Steps */
+      steps: components["schemas"]["RunStep"][];
+      /** Summary */
+      summary: string | null;
+      /** Topic Id */
+      topic_id: number | null;
+    };
+    /** RunEvent */
+    RunEvent: {
+      /** Id */
+      id: number;
+      /** State */
+      state?: ("started" | "finished" | "failed") | null;
+      /** Summary */
+      summary?: string | null;
+      /** Tool */
+      tool?: string | null;
+    };
+    /**
+     * RunInfo
+     * @description `gate_writes` and `isolation` are None until the run ends, and for a run a crashed Core
+     *     left.
+     */
+    RunInfo: {
+      /** Agent */
+      agent: string;
+      /**
+       * Flow
+       * @enum {string}
+       */
+      flow: "map" | "write" | "grade";
+      gate_writes: components["schemas"]["GateWrites"] | null;
+      /** Isolation */
+      isolation: ("held" | "foreign_tool" | "outside_scope") | null;
+      /** Topic Id */
+      topic_id: number | null;
+    };
+    /** RunRequest */
+    RunRequest: {
+      /**
+       * Flow
+       * @enum {string}
+       */
+      flow: "map" | "write" | "grade";
+      /** Topic Id */
+      topic_id?: number | null;
+    };
+    /** RunStep */
+    RunStep: {
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "started" | "finished" | "failed";
+      /** Tool */
+      tool: string;
+    };
     /** Score */
     Score: {
       /** Awaiting */
@@ -1154,6 +1350,20 @@ export interface components {
       /** Subject */
       subject: string;
     };
+    /** ServiceStatus */
+    ServiceStatus: {
+      /** Cause */
+      cause: string | null;
+      /** Children Mb */
+      children_mb: number | null;
+      /** Memory Mb */
+      memory_mb: number | null;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "stopped" | "starting" | "running" | "not_answering";
+    };
     /** SourceInfo */
     SourceInfo: {
       /** Available */
@@ -1163,14 +1373,20 @@ export interface components {
     };
     /** Status */
     Status: {
+      bridge: components["schemas"]["ServiceStatus"];
       core: components["schemas"]["CoreStatus"];
       jobs: components["schemas"]["JobCounts"];
       rag: components["schemas"]["RagStatus"];
+      sandbox: components["schemas"]["ServiceStatus"];
       /** Version */
       version: string;
     };
     /** SubjectInfo */
     SubjectInfo: {
+      /** Indexed */
+      indexed: boolean;
+      /** Mapped */
+      mapped: boolean;
       /** Materials */
       materials: number;
       /** Name */
@@ -1388,6 +1604,29 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  events_api_events_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/event-stream":
+            | string
+            | components["schemas"]["JobEvent"]
+            | components["schemas"]["RunEvent"];
         };
       };
     };
@@ -1725,6 +1964,26 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  agents_api_runs_agents_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentList"];
         };
       };
     };
@@ -2088,6 +2347,41 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Removed"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  start_run_api_subjects__subject__runs_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        subject: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RunRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["JobInfo"];
         };
       };
       /** @description Validation Error */

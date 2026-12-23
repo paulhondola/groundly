@@ -107,9 +107,28 @@ def test_job_calls_use_their_routes():
     ]
 
 
+def test_a_run_job_round_trips():
+    run = {"flow": "write", "topic_id": 3, "agent": "claude", "isolation": "held"}
+    run["gate_writes"] = {"maps": 0, "questions": 8, "rejected": 2, "reviews": 0}
+    listed = {**JOB, "kind": "run", "run": run}
+    detail = {**listed, "items": []}
+    detail["run"] = {**run, "steps": [{"tool": "topic", "state": "started"}], "summary": "Done."}
+
+    def answer(request):
+        body = {"jobs": [listed]} if request.url.path == "/api/jobs" else detail
+        return httpx.Response(200, json=body)
+
+    client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
+    [job] = client.jobs().jobs
+    assert job.run is not None and job.run.model_dump() == run
+    found = client.job(3)
+    assert found.run is not None and found.run.model_dump() == detail["run"]
+
+
 def test_subject_calls_use_their_routes():
     sent = []
     info = {"name": "os", "title": "OS", "materials": 0, "sources": []}
+    info |= {"indexed": False, "mapped": False}
     replies = {
         "/api/subjects": {"subjects": [info], "broken": []},
         "/api/subjects/os/title": info,
@@ -256,6 +275,8 @@ def test_status_parses_full_shape():
             "models": ["bge-m3"],
         },
         "jobs": {"running": 1, "queued": 2},
+        "bridge": {"state": "stopped", "cause": None, "memory_mb": None, "children_mb": None},
+        "sandbox": {"state": "stopped", "cause": None, "memory_mb": None, "children_mb": None},
     }
     client = Client(
         "http://127.0.0.1:1",

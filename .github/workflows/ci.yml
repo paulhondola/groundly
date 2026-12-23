@@ -20,6 +20,8 @@ jobs:
           - { name: contracts, src: packages/contracts, tests: tests/contracts }
           - { name: telemetry, src: packages/telemetry, tests: tests/telemetry }
           - { name: rag, src: services/rag, tests: tests/rag }
+          - { name: sandbox, src: services/sandbox, tests: tests/sandbox }
+          - { name: bridge, src: services/bridge, tests: tests/bridge }
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

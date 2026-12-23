@@ -26,6 +26,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 - OTel spans per Mediary operation, propagated to services, written to `traces.db` and pruned to 7 days; bounded attributes only, never course text, file names or paths.
 - Enforcement: import-linter layer contracts, pyrefly, ruff, isolated per-package installs, OpenAPI drift checks, web import rules with cycle detection.
 - Risk-based tests: mandatory behavioral tests for verification, evidence, authorization, transactions, import/export and worker isolation. pytest with SQLite files and stub embedders; no service containers.
+- Agent runs are tested with a fake ACP agent; no test needs a real agent or a network. Tests that need a real sandbox run in the CI job of that platform.
 - Page behavior is tested in `tests/browser` (from 6b): Playwright for Python on the committed build, in Chromium. A fixed page bug gets a test there.
 
 ## Style

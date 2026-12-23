@@ -3,7 +3,8 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import AnswerCard from "#lib/practice/AnswerCard.svelte";
   import { masteryLabel } from "#lib/practice/mastery.js";
-  import { attemptQuery } from "#lib/practice/queries.js";
+  import { attemptQuery, progressQuery } from "#lib/practice/queries.js";
+  import RunButton from "#lib/runs/RunButton.svelte";
   import type { PageProps } from "./$types.js";
 
   let { params }: PageProps = $props();
@@ -15,10 +16,15 @@
     ...attemptQuery(params.subject, Number(params.id)),
     enabled: valid,
   }));
+  // A grade run reviews every answer of the subject that waits, this test's and others'.
+  const progress = createQuery(() => progressQuery(params.subject));
 
   // TanStack Query refetches when the tab is shown again, not when a visible window gets focus,
   // which is how a student comes back from the agent that grades the test.
-  const refresh = () => void (valid && result.refetch());
+  function refresh() {
+    if (valid) void result.refetch();
+    void progress.refetch();
+  }
 
   const data = $derived(result.data && !("notFound" in result.data) ? result.data : undefined);
   const error = $derived(result.error?.message ??
@@ -76,10 +82,18 @@
         {#if data.score.awaiting > 0}
           <p class="text-sm">
             This score is provisional: {data.score.awaiting}
-            {data.score.awaiting === 1 ? "answer awaits" : "answers await"} review. Tell your agent:
-            <code class="font-mono">grade my test</code>
+            {data.score.awaiting === 1 ? "answer awaits" : "answers await"} review.
           </p>
         {/if}
+        {#key subject}
+          <RunButton
+            {subject}
+            flow="grade"
+            offer={(progress.data?.awaiting_review ?? 0) > 0 || data.score.awaiting > 0}
+            label="Grade now"
+            sentence={data.score.awaiting > 0 ? "grade my test" : undefined}
+          />
+        {/key}
         {#if removed > 0}
           <p class="text-sm text-muted-foreground">
             {removed === 1 ? "1 question was" : `${removed} questions were`} removed before you submitted

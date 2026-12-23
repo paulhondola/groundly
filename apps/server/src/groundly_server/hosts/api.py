@@ -1,5 +1,7 @@
 """Core's HTTP API. Every route dispatches one message through the mediator."""
 
+import logging
+from collections.abc import AsyncIterator
 from dataclasses import asdict
 from typing import Annotated
 
@@ -7,6 +9,8 @@ from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from groundly_contracts.api import (
+    AgentInfo,
+    AgentList,
     AttemptBody,
     AttemptCreated,
     AttemptList,
@@ -25,11 +29,14 @@ from groundly_contracts.api import (
     ImportInfoBody,
     IndexBody,
     JobDetail,
+    JobEvent,
     JobInfo,
     JobList,
     ModelList,
     PageResult,
     Removed,
+    RunEvent,
+    RunRequest,
     SearchResult,
     Status,
     SubjectInfo,
@@ -42,14 +49,24 @@ from groundly_contracts.api import (
     Unloaded,
 )
 from mediary import Mediator
+from sse_starlette import EventSourceResponse
+from sse_starlette.sse import SendTimeoutError
 from starlette.types import Receive, Scope, Send
 
-from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable, WorkerBusy
+from groundly_server.infra.workers import (
+    BridgeUnavailable,
+    IndexNotBuilt,
+    RagFailed,
+    RagUnavailable,
+    SandboxUnavailable,
+    WorkerBusy,
+)
 from groundly_server.modules.grounding import GetTree, MapChanged, MaterialChanged
 from groundly_server.modules.indexing import UnknownSource
 from groundly_server.modules.jobs import (
     CancelJob,
     CoreStopping,
+    DuplicateRun,
     EnqueueIndex,
     GetJob,
     Job,
@@ -59,6 +76,8 @@ from groundly_server.modules.jobs import (
     ReplaceRetryRefused,
     RetryJob,
     RetryRefused,
+    RunNotRetryable,
+    RunQueueFull,
     StaleCopyRetry,
 )
 from groundly_server.modules.practice import (
@@ -82,6 +101,15 @@ from groundly_server.modules.retrieval import (
     InvalidCitation,
     Search,
     UnknownMaterial,
+)
+from groundly_server.modules.runs import (
+    GetRunLog,
+    InvalidRunRequest,
+    ListAgents,
+    NoAgent,
+    NotEligible,
+    RequestRun,
+    UnknownRunTopic,
 )
 from groundly_server.modules.sharing import (
     BundleNotFound,
@@ -122,6 +150,7 @@ from groundly_server.modules.subjects import (
 )
 from groundly_server.modules.system import (
     ClearCache,
+    FollowEvents,
     GetStatus,
     InstallModels,
     InvalidCacheClearTarget,
@@ -131,7 +160,25 @@ from groundly_server.modules.system import (
     UnloadModels,
 )
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", route_class=DishkaRoute)
+
+# A comment line this often keeps a quiet event stream open.
+PING_SECONDS = 15.0
+# A listener that takes nothing for this long is disconnected.
+SEND_SECONDS = 15.0
+
+
+class _EventStream(EventSourceResponse):
+    media_type = "text/event-stream"  # where OpenAPI files the events' schema
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """A listener given up on is left unfinished, which closes its connection: it is no
+        error of Core's, so it gets no traceback."""
+        try:
+            await super().__call__(scope, receive, send)
+        except SendTimeoutError:
+            log.warning("an event listener stopped reading and was disconnected")
 
 
 @router.get("/subjects")
@@ -210,10 +257,50 @@ async def attempt(subject: str, attempt_id: int, mediator: FromDishka[Mediator])
     return await mediator.send(GetAttempt(subject, attempt_id))
 
 
-def _job_info(job: Job, linked: str | None = None) -> JobInfo:
-    data = asdict(job)
-    data.pop("cache_warnings", None)
+@router.post("/subjects/{subject}/runs", status_code=202, dependencies=[Depends(_needs_origin)])
+async def start_run(subject: str, body: RunRequest, mediator: FromDishka[Mediator]) -> JobInfo:
+    """Queue an agent run; it starts when the subject is free."""
+    return _job_info(await mediator.send(RequestRun(subject, body.flow, body.topic_id)))
+
+
+@router.get("/runs/agents")
+async def agents(mediator: FromDishka[Mediator]) -> AgentList:
+    """Which agents can run now. Starts the bridge and the sandbox when needed."""
+    found = await mediator.send(ListAgents())
+    return AgentList(agents=[AgentInfo(**p.model_dump()) for p in found])
+
+
+@router.get("/events", response_class=_EventStream, responses={200: {"model": JobEvent | RunEvent}})
+async def events(mediator: FromDishka[Mediator]) -> _EventStream:
+    """What changes from now on; read the state each time this opens. Nothing is replayed."""
+    followed = mediator.stream(FollowEvents())
+    # Listening before the headers go out, so a read made after them misses nothing.
+    await anext(followed)
+
+    async def body() -> AsyncIterator[dict[str, str]]:
+        async with followed:
+            async for change in followed:
+                if change is not None:
+                    yield {"event": change[0], "data": change[1]}
+
+    return _EventStream(body(), ping=PING_SECONDS, send_timeout=SEND_SECONDS)
+
+
+_RUN_FIELDS = ("flow", "topic_id", "agent", "gate_writes", "isolation")
+
+
+def _job_data(job: Job, **detail: object) -> dict[str, object]:
+    """A job's fields as its DTO takes them: a run's own are nested under `run`."""
+    data: dict[str, object] = {**asdict(job)}
     data.pop("params")  # holds folders and bundle paths; no reply carries them
+    run = {name: data.pop(name) for name in _RUN_FIELDS}
+    data["run"] = {**run, **detail} if job.kind == "run" else None
+    return data
+
+
+def _job_info(job: Job, linked: str | None = None) -> JobInfo:
+    data = _job_data(job)
+    data.pop("cache_warnings", None)
     return JobInfo.model_validate({**data, "linked": linked})
 
 
@@ -246,11 +333,13 @@ async def job(job_id: int, mediator: FromDishka[Mediator]) -> JobDetail:
         corrupt=sum(i.cache.corrupt for i in items),
         write_failures=sum(i.cache.write_failures for i in items),
     )
-    data = asdict(found)
-    data.pop("params")
+    steps, summary = [], None
+    if found.kind == "run" and (logged := await mediator.send(GetRunLog(job_id))):
+        steps = [{"tool": tool, "state": state} for tool, state in logged[0]]
+        summary = logged[1]
     return JobDetail.model_validate(
         {
-            **data,
+            **_job_data(found, steps=steps, summary=summary),
             "items": items,
             "cache": cache,
             "cache_warnings": found.cache_warnings or [],
@@ -402,6 +491,15 @@ _STATUS: dict[type[Exception], int] = {
     NotRetryable: 409,
     ReplaceRetryRefused: 409,
     RetryRefused: 409,
+    RunNotRetryable: 409,
+    DuplicateRun: 409,
+    RunQueueFull: 409,
+    NotEligible: 409,
+    InvalidRunRequest: 422,
+    UnknownRunTopic: 404,
+    NoAgent: 503,
+    BridgeUnavailable: 503,
+    SandboxUnavailable: 503,
     StaleCopyRetry: 409,
     MapChanged: 409,
     MaterialChanged: 409,
@@ -438,6 +536,8 @@ def add_error_handlers(app: FastAPI) -> None:
         body = {"detail": str(exc)}
         if isinstance(exc, BankReplaced | NothingLeft):
             body["code"] = exc.code
+        if isinstance(exc, NoAgent) and exc.install_command:
+            body["install_command"] = exc.install_command
         return JSONResponse(body, status_code=status)
 
     for exc_type in _STATUS:

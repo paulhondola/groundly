@@ -1,3 +1,5 @@
+from tests.worker import no_agents
+
 """Drawing, checking and submitting a test, against a real question bank and progress.db."""
 
 import asyncio
@@ -431,7 +433,7 @@ async def test_the_container_resolves_the_three_handlers(tmp_path):
     from tests.server.test_subject_catalog import FixedWorker
 
     container = make_async_container(
-        *providers(Settings(home=tmp_path / "home"), FixedWorker(httpx.AsyncClient()))
+        *providers(Settings(home=tmp_path / "home"), FixedWorker(httpx.AsyncClient()), *no_agents())
     )
     try:
         async with container() as scope:

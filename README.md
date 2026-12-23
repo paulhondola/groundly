@@ -13,6 +13,8 @@ This branch is the starting point for the rebuild. It contains the Python worksp
 | `apps/mcp` | MCP adapter for Groundly's HTTP API |
 | `apps/web` | SvelteKit application and static assets |
 | `services/rag` | Document extraction, indexing, retrieval and reranking |
+| `services/bridge` | ACP v2 client that runs an agent for a page chore |
+| `services/sandbox` | Confines that agent with the operating system's sandbox |
 | `packages/contracts` | Core-owned public and worker transport models |
 | `packages/client` | Handwritten Python HTTP client |
 | `tests` | Cross-package architecture, contract, integration and security tests |
@@ -32,16 +34,18 @@ uv run --locked --all-packages ruff check src apps packages services tests
 uv build --all-packages --no-sources
 ```
 
-The root `groundly` package depends on the CLI, MCP adapter, server and RAG service. `uv build` builds the root distribution. Use the all-packages build above to produce the companion wheels for a local installation. The shared `.venv` includes development tools. Use a separate environment for each runtime to check its declared dependencies.
+The root `groundly` package depends on the CLI, MCP adapter, server, RAG service, ACP bridge and Sandbox service. `uv build` builds the root distribution. Use the all-packages build above to produce the companion wheels for a local installation. The shared `.venv` includes development tools. Use a separate environment for each runtime to check its declared dependencies.
 
 ```sh
 UV_PROJECT_ENVIRONMENT=.venv-cli uv sync --locked --no-dev --package groundly-cli
 UV_PROJECT_ENVIRONMENT=.venv-mcp uv sync --locked --no-dev --package groundly-mcp
 UV_PROJECT_ENVIRONMENT=.venv-server uv sync --locked --no-dev --package groundly-server
 UV_PROJECT_ENVIRONMENT=.venv-rag uv sync --locked --no-dev --package groundly-rag
+UV_PROJECT_ENVIRONMENT=.venv-bridge uv sync --locked --no-dev --package groundly-bridge
+UV_PROJECT_ENVIRONMENT=.venv-sandbox uv sync --locked --no-dev --package groundly-sandbox
 ```
 
-Use `uv add --package <member> <dependency>` for runtime dependencies. The CLI and MCP adapter use the Python client. The client, server and RAG service depend on the contracts package. The web app will use its own JavaScript toolchain.
+Use `uv add --package <member> <dependency>` for runtime dependencies. The CLI and MCP adapter use the Python client. The CLI, client, server and the three services depend on the contracts package. The web app will use its own JavaScript toolchain.
 
 ## Planning and migration
 

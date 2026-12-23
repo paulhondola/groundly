@@ -96,3 +96,18 @@ def test_phase_seven_capabilities_name_v2_tests():
     for name, _, _, phase, status, _, tests in _table("Capabilities"):
         if phase == "7":
             assert status in {"ported", "redesigned"} and tests, name
+
+
+def test_phase_eight_a_capabilities_name_v2_tests():
+    eight_a = {
+        "POST /api/subjects/{subject}/runs",
+        "GET /api/runs",
+        "POST /api/runs/queue/remove",
+        "POST /api/runs/stop",
+        "GET /api/runs/stream",
+        "Run queue",
+    }
+    rows = {row[0]: row for row in _table("Capabilities")}
+    for name in eight_a:
+        _, _, _, phase, status, _, tests = rows[name]
+        assert phase == "8" and status == "redesigned" and tests, name

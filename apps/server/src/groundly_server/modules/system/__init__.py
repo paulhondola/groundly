@@ -2,6 +2,7 @@
 
 from groundly_server.modules.system.application import (
     ClearCache,
+    FollowEvents,
     GetStatus,
     InstallModels,
     ListCache,
@@ -13,6 +14,7 @@ from groundly_server.modules.system.domain import InvalidCacheClearTarget, Worke
 
 __all__ = [
     "ClearCache",
+    "FollowEvents",
     "GetStatus",
     "InstallModels",
     "InvalidCacheClearTarget",

@@ -21,7 +21,7 @@ from tests.conftest import indexed, running, wait_job
 from tests.integration.test_practice_http import ORIGIN, _course, _draw
 from tests.integration.test_topic_map import PDF
 from tests.server.bundles import sound_bundle
-from tests.worker import FixedWorker
+from tests.worker import FixedWorker, no_agents
 
 QUERY = "circular wait deadlock"
 
@@ -407,7 +407,9 @@ async def test_a_cancelled_a_failed_and_an_interrupted_import_place_nothing_and_
 
     @asynccontextmanager
     async def started_core():
-        app = build_app(Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client))
+        app = build_app(
+            Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client), *no_agents()
+        )
         async with (
             running(app),
             httpx.AsyncClient(

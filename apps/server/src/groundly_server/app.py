@@ -6,7 +6,8 @@ import contextlib
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
+from functools import partial
+from typing import Any, Literal
 
 from dishka import make_async_container
 from dishka.integrations.fastapi import setup_dishka
@@ -22,6 +23,7 @@ from groundly_server.hosts import api, web
 from groundly_server.hosts.mcp import build_mcp
 from groundly_server.hosts.perimeter import Perimeter
 from groundly_server.infra.rag import ManagedWorker
+from groundly_server.infra.supervisor import ManagedService
 from groundly_server.modules.jobs.application import JobRunner
 from groundly_server.modules.subjects.ports import SubjectRegistry
 from groundly_server.modules.system.application import StopIdleWorker
@@ -31,20 +33,27 @@ logger = logging.getLogger(__name__)
 _PRUNE_INTERVAL_SECONDS = 3600
 
 
-def build_app(settings: Settings, worker: ManagedWorker) -> FastAPI:
-    container = make_async_container(*providers(settings, worker))
+def build_app(
+    settings: Settings,
+    worker: ManagedWorker,
+    bridge: ManagedService,
+    sandbox: ManagedService,
+) -> FastAPI:
+    container = make_async_container(*providers(settings, worker, bridge, sandbox))
     mcp = build_mcp(container)
     # Served at exactly /mcp (the documented host URL); /mcp/ redirects there.
     mcp_app = mcp.http_app(path="/mcp", allowed_hosts=["groundly.localhost"])
 
     @asynccontextmanager
     async def core_lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        async def _stop_idle() -> None:
+        async def _stop_idle(service: Literal["rag", "bridge", "sandbox"]) -> None:
             async with container() as scope:
                 mediator = await scope.get(Mediator)
-                await mediator.send(StopIdleWorker())
+                await mediator.send(StopIdleWorker(service))
 
-        worker.on_idle = _stop_idle
+        worker.on_idle = partial(_stop_idle, "rag")
+        bridge.on_idle = partial(_stop_idle, "bridge")
+        sandbox.on_idle = partial(_stop_idle, "sandbox")
         registry = await container.get(SubjectRegistry)
         # Before any job: it puts back what a stopped server left set aside.
         await asyncio.to_thread(registry.recover)
@@ -71,7 +80,7 @@ def build_app(settings: Settings, worker: ManagedWorker) -> FastAPI:
             prune_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await prune_task
-            worker.on_idle = None
+            worker.on_idle = bridge.on_idle = sandbox.on_idle = None
             await runner.shutdown()
         await container.close()
 

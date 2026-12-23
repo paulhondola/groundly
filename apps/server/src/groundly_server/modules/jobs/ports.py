@@ -6,7 +6,7 @@ from typing import Protocol
 from groundly_contracts.api import FileOutcome
 
 from groundly_server.modules.indexing import IndexRun
-from groundly_server.modules.jobs.domain import Job
+from groundly_server.modules.jobs.domain import Job, RunOutcome
 from groundly_server.modules.subjects import LinkResult, Manifest
 
 
@@ -63,6 +63,20 @@ class ImportExecutor(Protocol):
         cancel: asyncio.Event,
     ) -> bool:
         """True when it stopped on the cancel. Raises JobFailed with the cause."""
+        ...
+
+
+class RunExecutor(Protocol):
+    async def run(self, job: Job, cancel: asyncio.Event) -> RunOutcome: ...
+
+    def so_far(self, job_id: int) -> tuple[dict[str, int], str] | None:
+        """A working run's gate writes and isolation."""
+        ...
+
+
+class JobEvents(Protocol):
+    async def changed(self, job: Job) -> None:
+        """Called after every saved change and every recorded file."""
         ...
 
 

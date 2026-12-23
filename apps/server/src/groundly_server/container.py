@@ -5,16 +5,23 @@ import errno
 import logging
 import sqlite3
 from collections.abc import Mapping
+from typing import cast
 
 from dishka import AnyOf, AsyncContainer, Provider, Scope, provide
+from groundly_contracts.acp import Flow, ToolState
+from groundly_contracts.api import JobEvent, RunEvent
 from mediary import Mediator
 from mediary.ext.dishka import MediaryProvider
 
+from groundly_server.infra.bridge import HttpBridge
+from groundly_server.infra.events import EventHub
 from groundly_server.infra.mediation import build_mediator
 from groundly_server.infra.memory import SystemProcessMemory
 from groundly_server.infra.progress_db import ProgressDatabase
 from groundly_server.infra.rag import HttpRag, ManagedWorker
+from groundly_server.infra.sandbox import HttpSandbox
 from groundly_server.infra.subject_db import SubjectDatabase
+from groundly_server.infra.supervisor import ManagedService
 from groundly_server.infra.workers import RagFailed, RagUnavailable
 from groundly_server.modules.grounding import (
     GetTopic,
@@ -70,9 +77,12 @@ from groundly_server.modules.jobs import (
     CancelJob,
     EnqueueIndex,
     GetJob,
+    Job,
+    JobChanged,
     JobFailed,
     ListJobs,
     RetryJob,
+    RunOutcome,
 )
 from groundly_server.modules.jobs.adapters import SqlJobStore
 from groundly_server.modules.jobs.application import (
@@ -86,7 +96,9 @@ from groundly_server.modules.jobs.application import (
 from groundly_server.modules.jobs.ports import (
     ImportExecutor,
     IndexExecutor,
+    JobEvents,
     JobStore,
+    RunExecutor,
     SubjectGate,
 )
 from groundly_server.modules.practice import (
@@ -110,6 +122,7 @@ from groundly_server.modules.practice.application import (
     ListAttemptsHandler,
     ReviewAnswersHandler,
     SubmitAttemptHandler,
+    awaiting_review,
 )
 from groundly_server.modules.retrieval import GetHeadings, GetPage, Search
 from groundly_server.modules.retrieval.application import (
@@ -118,6 +131,33 @@ from groundly_server.modules.retrieval.application import (
     SearchHandler,
 )
 from groundly_server.modules.retrieval.ports import MaterialCatalog, RagSearcher
+from groundly_server.modules.runs import (
+    GetRunLog,
+    GetRunScope,
+    ListAgents,
+    RequestRun,
+    RunStepped,
+    RunSummarized,
+)
+from groundly_server.modules.runs.application import (
+    GetRunLogHandler,
+    GetRunScopeHandler,
+    ListAgentsHandler,
+    RequestRunHandler,
+    RunLog,
+    RunScopeBehavior,
+    RunTokens,
+    StartRun,
+    StartRunHandler,
+)
+from groundly_server.modules.runs.domain import RunTopic
+from groundly_server.modules.runs.ports import (
+    Agents,
+    RunFeed,
+    RunJobs,
+    SandboxSupport,
+    SubjectFacts,
+)
 from groundly_server.modules.sharing import (
     BundleNotFound,
     EnqueueImport,
@@ -163,6 +203,7 @@ from groundly_server.modules.subjects.application import (
 )
 from groundly_server.modules.subjects.ports import (
     ActiveJobs,
+    MapPresence,
     MaterialFiles,
     RagAdmin,
     SubjectRegistry,
@@ -170,6 +211,7 @@ from groundly_server.modules.subjects.ports import (
 )
 from groundly_server.modules.system import (
     ClearCache,
+    FollowEvents,
     GetStatus,
     InstallModels,
     ListCache,
@@ -179,6 +221,7 @@ from groundly_server.modules.system import (
 )
 from groundly_server.modules.system.application import (
     ClearCacheHandler,
+    FollowEventsHandler,
     GetStatusHandler,
     InstallModelsHandler,
     ListCacheHandler,
@@ -189,17 +232,20 @@ from groundly_server.modules.system.application import (
     UnloadModelsHandler,
 )
 from groundly_server.modules.system.ports import (
+    BridgeControl,
     CacheAdmin,
     CacheSubjects,
+    EventFeed,
     JobActivity,
     ModelAdmin,
     ProcessMemory,
+    SandboxControl,
     SubjectJobs,
     WorkerControl,
 )
 from groundly_server.settings import Settings
 
-logger = logging.getLogger(__name__)
+log = logging.getLogger(__name__)
 
 
 class DispatchingExecutor:
@@ -227,6 +273,146 @@ class DispatchingExecutor:
                     mirror,
                 )
             )
+
+
+class DispatchingRunExecutor:
+    """Carries out agent runs inside a request-scoped Mediary dispatch."""
+
+    def __init__(self, container: AsyncContainer, tokens: RunTokens) -> None:
+        self._container = container
+        self._tokens = tokens
+
+    async def run(self, job: Job, cancel: asyncio.Event) -> RunOutcome:
+        assert job.id is not None
+        async with self._container() as scope:
+            mediator = await scope.get(Mediator)
+            return await mediator.send(
+                StartRun(
+                    job.id,
+                    job.subject,
+                    cast(Flow, job.flow),
+                    job.topic_id,
+                    cancel,
+                )
+            )
+
+    def so_far(self, job_id: int) -> tuple[dict[str, int], str] | None:
+        return self._tokens.so_far(job_id)
+
+
+class PublishedJobEvents:
+    """Tells whoever listens that a job changed. It waits on no listener."""
+
+    def __init__(self, container: AsyncContainer) -> None:
+        self._container = container
+
+    async def changed(self, job: Job) -> None:
+        assert job.id is not None
+        async with self._container() as scope:
+            mediator = await scope.get(Mediator)
+            await mediator.publish(JobChanged(job.id, job.kind, job.subject, job.state))
+
+
+class PublishedRunFeed:
+    """A run's steps and summary: kept for the job's page first, then announced. A failure to
+    announce never fails the run."""
+
+    def __init__(self, runs: RunLog, container: AsyncContainer) -> None:
+        self._runs = runs
+        self._container = container
+
+    async def step(self, job_id: int, tool: str, state: ToolState) -> None:
+        await self._runs.step(job_id, tool, state)
+        await self._publish(RunStepped(job_id, tool, state))
+
+    async def summary(self, job_id: int, text: str) -> None:
+        await self._runs.summary(job_id, text)
+        await self._publish(RunSummarized(job_id, text))
+
+    async def _publish(self, change: RunStepped | RunSummarized) -> None:
+        try:
+            async with self._container() as scope:
+                mediator = await scope.get(Mediator)
+                await mediator.publish(change)
+        except Exception as exc:  # noqa: BLE001 - the message may quote the agent
+            log.warning("run %s: not announced: %s", change.job_id, type(exc).__name__)
+
+
+class ForwardJob:
+    def __init__(self, hub: EventHub) -> None:
+        self._hub = hub
+
+    async def handle(self, change: JobChanged) -> None:
+        self._hub.publish(
+            "job",
+            JobEvent(
+                id=change.job_id, kind=change.kind, subject=change.subject, state=change.state
+            ),
+        )
+
+
+class ForwardStep:
+    def __init__(self, hub: EventHub) -> None:
+        self._hub = hub
+
+    async def handle(self, change: RunStepped) -> None:
+        self._hub.publish("run", RunEvent(id=change.job_id, tool=change.tool, state=change.state))
+
+
+class ForwardSummary:
+    def __init__(self, hub: EventHub) -> None:
+        self._hub = hub
+
+    async def handle(self, change: RunSummarized) -> None:
+        self._hub.publish("run", RunEvent(id=change.job_id, summary=change.summary))
+
+
+class CoreSubjectFacts:
+    """What a run and the subject list ask about a subject, read from the modules that know. It
+    takes no admission: a run request already holds the subject's."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        catalog: SubjectCatalog,
+        maps: MapStore,
+        bank: practice.QuestionBank,
+        attempts: practice.AttemptStore,
+    ) -> None:
+        self._home = settings.home
+        self._catalog = catalog
+        self._maps = maps
+        self._bank = bank
+        self._attempts = attempts
+
+    def exists(self, subject: str) -> bool:
+        return self._catalog.exists(subject)
+
+    async def indexed(self, subject: str) -> bool:
+        return any(m.status == "indexed" for m in await self._catalog.materials(subject))
+
+    async def mapped(self, subject: str) -> bool:
+        # ponytail: reads the whole map (150 topics at most); add a count if listing is slow
+        return bool(await self._maps.read(subject))
+
+    async def topic(self, subject: str, topic_id: int) -> RunTopic | None:
+        for big in await self._maps.read(subject):
+            for found in (big, *big.subtopics):
+                if found.id == topic_id:
+                    usable = tuple(
+                        leaf.question_count - leaf.changed_question_count
+                        for leaf in found.subtopics or (found,)
+                    )
+                    return RunTopic(bool(found.subtopics), usable)
+        return None
+
+    async def awaiting_review(self, subject: str) -> int:
+        return await awaiting_review(subject, self._bank, self._attempts)
+
+    def closed_paths(self) -> list[str]:
+        """Raises SourcesFileInvalid rather than leave a linked folder out."""
+        linked = (s for name in self._catalog.names() for s in self._catalog.sources(name))
+        return [str(self._home), *(str(source.path) for source in linked)]
 
 
 # Failures of an import whose sentence already names the cause.
@@ -278,15 +464,23 @@ class DispatchingImporter:
         except _IMPORT_CAUSES as error:
             raise JobFailed(str(error)) from None
         except Exception as error:  # noqa: BLE001 - its text must reach no log or job
-            logger.warning("an import failed: %s", type(error).__name__)
+            log.warning("an import failed: %s", type(error).__name__)
             raise JobFailed(_import_fault(error)) from None
 
 
 class CoreProvider(Provider):
-    def __init__(self, settings: Settings, worker: ManagedWorker) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        worker: ManagedWorker,
+        bridge: ManagedService,
+        sandbox: ManagedService,
+    ) -> None:
         super().__init__(scope=Scope.APP)
         self._settings = settings
         self._worker = worker
+        self._bridge = bridge
+        self._sandbox = sandbox
         self._rag = HttpRag(worker)
 
     @provide
@@ -337,6 +531,7 @@ class CoreProvider(Provider):
     subject_catalog = provide(
         SubjectCatalog,
         provides=AnyOf[
+            SubjectCatalog,
             MaterialCatalog,
             SourceCatalog,
             SubjectGate,
@@ -366,13 +561,42 @@ class CoreProvider(Provider):
             SubjectJobs,
             Admissions,
             practice.Admissions,
+            RunJobs,
             sharing.Admissions,
         ]
     )
     def job_runner(
-        self, store: JobStore, executor: IndexExecutor, importer: ImportExecutor
+        self,
+        store: JobStore,
+        executor: IndexExecutor,
+        importer: ImportExecutor,
+        runs: RunExecutor,
+        events: JobEvents,
     ) -> JobRunner:
-        return JobRunner(store, executor, importer)
+        return JobRunner(store, executor, importer, runs=runs, events=events)
+
+    run_executor = provide(DispatchingRunExecutor, provides=RunExecutor)
+    subject_facts = provide(CoreSubjectFacts, provides=AnyOf[SubjectFacts, MapPresence])
+    run_log = provide(RunLog)
+    run_feed = provide(PublishedRunFeed, provides=RunFeed)
+    job_events = provide(PublishedJobEvents, provides=JobEvents)
+    event_hub = provide(EventHub, provides=AnyOf[EventHub, EventFeed])
+
+    @provide
+    def agents(self, settings: Settings) -> Agents:
+        return HttpBridge(self._bridge, self._sandbox, settings)
+
+    @provide
+    def sandbox_support(self) -> SandboxSupport:
+        return HttpSandbox(self._sandbox)
+
+    @provide
+    def bridge_control(self) -> BridgeControl:
+        return self._bridge
+
+    @provide
+    def sandbox_control(self) -> SandboxControl:
+        return self._sandbox
 
     @provide(provides=WorkerControl)
     def worker(self) -> ManagedWorker:
@@ -397,9 +621,16 @@ class CoreProvider(Provider):
         return self._rag
 
     process_memory = provide(SystemProcessMemory, provides=ProcessMemory)
+    run_tokens = provide(RunTokens)
 
 
 def _register(m: Mediator) -> None:
+    m.use(RunScopeBehavior)
+    m.register(GetRunScope, GetRunScopeHandler)
+    m.register(RequestRun, RequestRunHandler)
+    m.register(StartRun, StartRunHandler)
+    m.register(ListAgents, ListAgentsHandler)
+    m.register(GetRunLog, GetRunLogHandler)
     m.register(ListSubjects, ListSubjectsHandler)
     m.register(SetTitle, SetTitleHandler)
     m.register(RemoveSubject, RemoveSubjectHandler)
@@ -429,6 +660,10 @@ def _register(m: Mediator) -> None:
     m.register(GetAnswersToReview, GetAnswersToReviewHandler)
     m.register(ReviewAnswers, ReviewAnswersHandler)
     m.register(GetStatus, GetStatusHandler)
+    m.register(FollowEvents, FollowEventsHandler)
+    m.register(JobChanged, ForwardJob)
+    m.register(RunStepped, ForwardStep)
+    m.register(RunSummarized, ForwardSummary)
     m.register(ListModels, ListModelsHandler)
     m.register(InstallModels, InstallModelsHandler)
     m.register(UninstallModels, UninstallModelsHandler)
@@ -443,5 +678,11 @@ def _register(m: Mediator) -> None:
     m.register(RunImportJob, RunImportJobHandler)
 
 
-def providers(settings: Settings, worker: ManagedWorker) -> list[Provider]:
-    return [CoreProvider(settings, worker), MediaryProvider(build_mediator(_register))]
+def providers(
+    settings: Settings,
+    worker: ManagedWorker,
+    bridge: ManagedService,
+    sandbox: ManagedService,
+) -> list[Provider]:
+    core = CoreProvider(settings, worker, bridge, sandbox)
+    return [core, MediaryProvider(build_mediator(_register))]

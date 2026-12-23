@@ -11,6 +11,8 @@ from typing import TypeVar
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.pool import NullPool
 
+from groundly_server.infra.withdrawal import withdrawn
+
 T = TypeVar("T")
 
 
@@ -49,11 +51,12 @@ def sqlite_engine(
 async def run_unit_of_work(work: Callable[[Callable[[], None]], T]) -> T:
     """Run `work(check)` on a worker thread. Cancelling the awaiting task cannot stop the thread,
     so it sets a flag instead and `check()` raises Cancelled: `work` calls it immediately before
-    `session.commit()`."""
+    `session.commit()`. A withdrawn request is refused the same way."""
     cancelled = threading.Event()
 
     def check() -> None:
-        if cancelled.is_set():
+        given_up = withdrawn.get()  # to_thread runs `work` in a copy of the context
+        if cancelled.is_set() or (given_up is not None and given_up.is_set()):
             raise Cancelled()
 
     try:

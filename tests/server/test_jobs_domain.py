@@ -7,6 +7,7 @@ from groundly_server.modules.jobs.domain import (
     InvalidTransition,
     Job,
     JobState,
+    RunOutcome,
     merge_sources,
 )
 
@@ -65,3 +66,34 @@ def test_finished_jobs_never_change(state):
 def test_merge_sources():
     assert merge_sources(["b"], ["a", "b"]) == ["a", "b"]
     assert merge_sources(["a"], None) is None and merge_sources(None, ["a"]) is None
+
+
+ZERO = {"maps": 0, "questions": 0, "rejected": 0, "reviews": 0}
+
+
+def run_job() -> Job:
+    return Job("run", "os", None, flow="write", topic_id=1, agent="claude")
+
+
+@pytest.mark.parametrize("end", ["request_cancel", "interrupt"])
+def test_a_run_that_never_started_wrote_nothing(end):
+    job = run_job()
+    job.request_cancel("t") if end == "request_cancel" else job.interrupt("t", "why")
+    assert (job.gate_writes, job.isolation) == (ZERO, "held")
+
+
+def test_a_working_run_that_is_interrupted_keeps_unknown_counts():
+    job = run_job()
+    job.start("t1")
+    job.interrupt("t2", "why")
+    assert (job.gate_writes, job.isolation) == (None, None)
+
+
+def test_a_run_is_recorded_from_its_outcome():
+    job = run_job()
+    with pytest.raises(InvalidTransition):
+        job.finish_run("t", RunOutcome("succeeded", None, ZERO, "held"))
+    job.start("t1")
+    job.request_cancel("t2")
+    job.finish_run("t3", RunOutcome("cancelled", None, ZERO, "held"))
+    assert (job.state, job.finished_at, job.isolation) == ("cancelled", "t3", "held")

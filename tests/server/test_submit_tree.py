@@ -118,11 +118,11 @@ class Demo:
         material = Material("course", path, sha, 1, 1, status, available, 1, 1, None, "now")
         await self.files.save("os", [material])
 
-    async def submit(self, *tree, subject="os"):
+    async def submit(self, *tree, subject="os", first_map=False):
         handler = SubmitTreeHandler(
             self.catalog, self.search, self.maps, self.held, self.admissions
         )
-        return await handler.handle(SubmitTree(subject, tree))
+        return await handler.handle(SubmitTree(subject, tree, first_map))
 
     async def tree(self, subject="os"):
         return await GetTreeHandler(self.catalog, self.maps).handle(GetTree(subject))
@@ -471,6 +471,36 @@ async def test_questions_stored_during_the_search_under_a_topic_it_keeps_do_not_
     assert result.accepted
     stored = await demo.maps.read("os")
     assert [(t.title, t.question_count) for t in stored] == [("One", 1), ("Two!", 0)]
+
+
+async def test_a_first_map_is_refused_when_a_map_exists(demo):
+    await demo.stored_elsewhere("Kept")
+    # A malformed tree too: the one answer is that there is a map, and nothing is searched.
+    result = await demo.submit(TopicDraft(" ", "empty title"), first_map=True)
+    assert not result.accepted and result.topics is None
+    assert [(r.reason, r.path) for r in result.rejections] == [("map_already_exists", [])]
+    assert demo.search.requests == []
+    assert [t.title for t in await demo.topics()] == ["Kept"]
+
+
+async def test_a_first_map_that_loses_the_race_gets_map_already_exists(demo):
+    demo.search.during = lambda: demo.stored_elsewhere("Theirs")
+    result = await demo.submit(_draft("Mine"), first_map=True)
+    assert [(r.reason, r.path) for r in result.rejections] == [("map_already_exists", [])]
+    assert not result.accepted and result.topics is None
+    assert [t.title for t in await demo.topics()] == ["Theirs"]
+
+
+async def test_a_first_map_is_stored_on_an_unmapped_subject(demo):
+    result = await demo.submit(_draft("Processes"), first_map=True)
+    assert result.accepted
+    assert [t.title for t in await demo.topics()] == ["Processes"]
+
+
+async def test_without_the_flag_a_second_tree_replaces_the_map(demo):
+    await demo.stored_elsewhere("Old")
+    assert (await demo.submit(_draft("New"))).accepted
+    assert [t.title for t in await demo.topics()] == ["New"]
 
 
 @pytest.mark.parametrize("mapped", [False, True], ids=["no map", "an equal map"])

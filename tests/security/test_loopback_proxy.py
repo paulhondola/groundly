@@ -12,7 +12,9 @@ from groundly_server.infra.supervisor import worker_client
 STATUS = (
     b'{"version": "test", "core": {"memory_mb": 100}, '
     b'"rag": {"state": "running", "cause": null, "memory_mb": 200, "children_mb": null, "models": []}, '
-    b'"jobs": {"running": 0, "queued": 0}}'
+    b'"jobs": {"running": 0, "queued": 0}, '
+    b'"bridge": {"state": "stopped", "cause": null, "memory_mb": null, "children_mb": null}, '
+    b'"sandbox": {"state": "stopped", "cause": null, "memory_mb": null, "children_mb": null}}'
 )
 
 
