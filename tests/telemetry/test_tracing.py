@@ -237,3 +237,14 @@ def test_a_log_line_carries_the_current_trace(capfd, tmp_path):
     assert "trace=- span=-" in outside[0]
     assert len(inside) == 1
     assert f"trace={ctx.trace_id:032x} span={ctx.span_id:016x}" in inside[0]
+
+
+def test_httpx_request_lines_stay_out_of_a_services_log(capfd):
+    setup_logging()
+    client = logging.getLogger("httpx")
+    client.info('HTTP Request: GET /stdout "200 OK"')
+    client.warning("a warning")
+    client.error("an error")
+    err = capfd.readouterr().err
+    assert "HTTP Request" not in err
+    assert "a warning" in err and "an error" in err
