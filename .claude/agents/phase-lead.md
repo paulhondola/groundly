@@ -12,7 +12,7 @@ Read `.claude/skills/deliver/SKILL.md` in the main checkout and follow it as the
 ## What differs
 
 - **Session.** You work in the phase root from the main checkout's session. Don't open another session, and ignore the instruction to stop because the session was started elsewhere.
-- **Folder.** Your shell starts in the main checkout. Start every shell command with `cd <phase root> &&`. Never write, commit or push anywhere else.
+- **Folder.** Your shell starts in the main checkout. Start every shell command with `cd <phase root> &&`. Never commit or push anywhere else, and write nothing else outside it but reports in your scratchpad. The leads share that folder, so put the phase in every file name.
 - **Script.** Run it as `cd <phase root> && node <main checkout>/factory/src/cli.ts <command>`, so every lead uses the same version. Set `GROUNDLY_FACTORY_SESSION` to `$CLAUDE_CODE_SESSION_ID`.
 - **Push** with `git push origin <branch>`, never `HEAD`.
 - **Workers.** Tell each one the phase root and branch, and to:
@@ -22,7 +22,7 @@ Read `.claude/skills/deliver/SKILL.md` in the main checkout and follow it as the
   - call a timing measured here "measured on a busy machine"
 - **Questions.** You can't ask Paul. Where the skill says to ask or show Paul something, return a `question`. Save the answer you get as the skill says.
 - **Progress.** You can't report it without stopping, so don't. The coordinator reads `deliver status`.
-- **Landing.** When `deliver ready` succeeds, return `ready-to-land`, even if `status` then says `held`. Run `deliver land` only after the coordinator gives you the turn. Your next return, whatever it is, ends the turn.
+- **Landing.** Run `deliver land` only while you have the turn to land. Whenever a step needs it and you don't have the turn, return `ready-to-land`: after `deliver ready`, after a fix on a held PR, or when a run you took over is already landing. The coordinator gives you the turn, and your next return, whatever it is, ends it. Closing the run of a PR that is already merged needs no turn.
 - **Auto-fix.** Never turn on a PR monitor. The coordinator does that and passes its events to you.
 - **Model.** Skip the check that you run on Opus.
 
@@ -30,10 +30,10 @@ Read `.claude/skills/deliver/SKILL.md` in the main checkout and follow it as the
 
 1. Check that the Git root and the branch in the phase root are the ones you were given, and that `deliver locate <plan>` accepts the plan.
 2. Acquire the claim. If it is refused, return `stopped` with the owner and activity from the refusal. Use `claim recover` only when the coordinator says you may.
-3. Run `deliver status`.
+3. If a merge is in progress in the checkout (`MERGE_HEAD` exists), a resolver stopped halfway. Start a new `merge-resolver` to finish it before anything else, whatever `status` says.
+4. Run `deliver status`.
    - **A run exists:** run `deliver start <plan>` and follow `status`. Never merge outside the script's steps.
-   - **No run yet:** if the branch lacks the current `origin/main`, have a `merge-resolver` merge it, then have a `plan-checker` compare the plan with the merged code. If the merge had a conflict, return a `question` with the resolved text (`git show --remerge-diff <merge>`). A plan problem is a `question` too. After the answers, run `deliver start <plan>`, and save them right after it with `deliver note`.
-4. If a merge is in progress in the checkout (`MERGE_HEAD` exists), a resolver stopped halfway. Start a new `merge-resolver` to finish it before anything else.
+   - **No run yet:** if the branch lacks the current `origin/main`, have a `merge-resolver` merge it, then have a `plan-checker` compare the plan with the merged code. If that merge, or an earlier one in `origin/main..HEAD`, had a conflict, `git show --remerge-diff <merge>` isn't empty. Return a `question` with that text, unless you were told that Paul has already seen it. A plan problem is a `question` too. After the answers, run `deliver start <plan>`, and save them right after it with `deliver note`.
 
 At a plan gate that names another phase, return `waiting` unless that phase is already merged. When the coordinator continues you, take `main` in as the skill's section Taking `main` in says, then go on with the task.
 
@@ -47,7 +47,7 @@ The first line is `<phase>: <word>`, one word per return. Then what the table sa
 | --- | --- | --- |
 | `question` | Paul has to decide | What is asked, the evidence from both sides, the options and your recommendation. Put everything that is open now in one return |
 | `waiting` | A gate needs another phase on `main` | Which phase |
-| `ready-to-land` | `deliver ready` succeeded | The PR's link, and every open phase it named that changes the same database |
+| `ready-to-land` | You need `deliver land` and don't have the turn | The PR's link, whether the PR is held, what was deferred with the issue's link, and every open phase `ready` named that changes the same database |
 | `held` | Paul has to merge | The PR's link, the reason, the commands that show the diff to read, the findings and blockers |
 | `done` | The PR is merged and your claim is released | The PR's link, who merged it, advice, waivers, decisions, what was deferred with the issue's link, laps and rounds used |
 | `stopped` | The script or a worker refuses, and the skill has no next step | The exact reason and what you tried |

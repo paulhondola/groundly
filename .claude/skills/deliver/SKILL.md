@@ -20,6 +20,8 @@ This role belongs on Opus. The setting above covers only the turn that typed the
 
 ## Steps
 
+If a merge is in progress in the checkout (`MERGE_HEAD` exists) when you start or resume, a resolver stopped halfway. Start a new `merge-resolver` to finish it before you follow `next.step`. If the script then refuses that merge, show Paul the resolved text and use `deliver start <plan> --accept` only after a yes. Paul then merges the PR.
+
 For each agent assignment give the absolute phase root and expected branch. Writing agents must verify both before editing. Review agents follow the pinned PR scope from trusted instructions. If the host cannot scope agents to the worktree, open a fresh host session rooted there before dispatching. Keep the writing claim through landing and, for a held PR, through Auto-fix. After merge and after any agents or monitor writes have stopped, release it with `claim release`. If this session ends first, `/retro` takes the claim over once the PR is merged.
 
 
@@ -36,7 +38,7 @@ For each agent assignment give the absolute phase root and expected branch. Writ
 | `ready` | Run `deliver ready`. If it returns `schemaClashes`, tell Paul which open phase also changed that database: the one that lands second has to renumber its version. If it refuses, run `deliver status`. If that still says `ready`, ask Paul. |
 | `update` | Run `deliver update`, which takes `main` in before landing. Follow Taking `main` in below. If it refuses, ask Paul. |
 | `land` | Run `deliver land` and do what its `next.step` says. It takes `main` in when the PR is behind, and merges the PR when that update was clean, CI is green and nothing was waived. If it refuses, show Paul the reason. |
-| `resolve` | Start a `merge-resolver` with the phase root, the branch, `target` and `conflicts`. Then run `deliver land`, or `deliver update` when `status` shows no `landing`. If it refuses, send the reason to the same agent once. If it refuses again, or the agent returns `blocked`, ask Paul. |
+| `resolve` | Start a `merge-resolver` with the phase root, the branch, `target` and `conflicts`. Then run `deliver land`, or `deliver update` when `status` shows no `landing`. If it refuses, send the reason to the same agent once, which may amend its merge commit. If it refuses again, or the agent returns `blocked`, ask Paul. |
 | `held` | Run `deliver land`, which takes `main` in again if the PR is behind. If `next.step` is still `held`, tell Paul the reason and show the changes since `landing.reviewed` (`git show --remerge-diff <merge>` for a merge), the hold reviewers' findings and any `blockers`. For each merge in `resolved`, also show `git show --remerge-diff <merge>`. Turn on Auto-fix as described below unless Paul has turned it off. Then wait: Paul merges. |
 | `ask` | Ask Paul, giving `reason`. When it lists differences from the spec, first decide those that can wait yourself, as Work that can wait says. Put the others all in one dialog, each with what the spec says, what was built, and your recommendation. Save each answer as `deliver note "Decided <n>: <Paul's answer>"`, with the note number from `reason`. Have an agreed change made before the review: a code change by a `review-fixer`, then `deliver fix`. |
 | `done` | The PR is merged. Release the claim. Report the PR link, who merged it (the script or Paul), the laps, advice, waivers, decisions, everything that was deferred with the issue's link, and rounds used. |
@@ -73,9 +75,9 @@ A problem can wait when it breaks none of these: `main path`, `study data`, `cit
 
 If you doubt that a problem breaks nothing, it doesn't wait. Never put a security or privacy hole in the issue yourself: the repository is public. For the same reason leave out course text, private paths and student data.
 
-**The issue.** One per phase, titled `Phase <id>: later`, with the label `later`. Look for it first, and create it when the first item needs it. `/deliver` authorizes creating and extending it. It is a checklist. Each item says what is missing, what happens today, the place in the code, and whether anyone reproduced it. Reviewers' advice doesn't go in.
+**The issue.** One per phase, titled `Phase <id>: later`, with the label `later`. Look for it first, and create it when the first item needs it, and the label too if it is missing. `/deliver` authorizes creating and extending it. It is a checklist. Each item says what is missing, what happens today, the place in the code, and whether anyone reproduced it. Reviewers' advice doesn't go in.
 
-**Paul sees it.** The report after a review round and the final report list everything deferred since the last one. If Paul says that an item can't wait, record the review again with what it breaks and without `deferred`, or have a deferred difference fixed before the review, and remove it from the issue. After the merge it is an ordinary fix.
+**Paul sees it.** The report after a review round and the final report list everything deferred since the last one. If Paul says that an item can't wait, record the review again with what it breaks and without `deferred`, or have a deferred difference fixed before the review, and remove it from the issue. That also works while the PR is landing: `deliver land` then stops for the fix, and Paul merges. After the merge it is an ordinary fix.
 
 ## Late rounds
 

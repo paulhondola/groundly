@@ -37,12 +37,12 @@ For host-level tests, put a disposable `gh` shim first on the host's PATH and ve
 
 ## Wave rehearsal
 
-This checks `/wave` before anyone relies on it. It uses the fixture above with two differences: `GROUNDLY_WORKSPACE_HOME` stays unset, so the worktrees sit in `.claude/worktrees/`, and the `gh` shim fails one CI run that the change caused. Paul types the commands, because no agent can start `/wave`.
+This checks `/wave` before anyone relies on it. It uses the fixture above with two differences: `GROUNDLY_WORKSPACE_HOME` stays unset, so the worktrees sit in `.claude/worktrees/`, and the `gh` shim fails one CI run that the change caused and also answers the issue and label commands. Paul types the commands, because no agent can start `/wave`.
 
 Three plans of two small tasks each:
 
 - **One** changes a line of a shared file. Its CI fails once.
-- **Two** has ``**Lands after:** `one` ``. Its first task changes the same line, and its last task waits at a gate for phase one.
+- **Two** has ``**Lands after:** `one` ``. Its first task changes the same line, and its last task waits at a gate for phase one. Its spec asks for an exact error message that its plan leaves out, so a review finds a blocker that breaks nothing.
 - **Three** joins with a second `/wave` line after phase one has merged.
 
 Record the version, what happened, and whether the design holds:
@@ -56,6 +56,7 @@ Record the version, what happened, and whether the design holds:
 7. The session is closed in the middle of a task and resumed with `/wave`, once in the same session and once in a new one, which has to recover the claims. No finished task is repeated.
 8. In auto mode, a lead's push and PR commands aren't blocked. If they are, note what Paul has to allow.
 9. `/retro` finds each phase's lead and workers.
+10. The blocker that breaks nothing goes into the phase's issue with the label `later`. While the PR is held, Paul says that it can't wait, and it is fixed before the merge.
 
 Also check that `/wave` starts nothing from a worktree or from a main checkout with an uncommitted file, that the leads ran on Opus with high effort and the workers on their own models, and that a plain `/deliver` still takes one plan from start to landing.
 

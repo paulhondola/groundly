@@ -38,7 +38,7 @@ A notice that a lead waits for its own background work isn't a return. Do nothin
 | --- | --- |
 | `question` | Ask Paul. Send the answer to that lead word for word |
 | `waiting` | Continue the lead when the phase it names is merged |
-| `ready-to-land` | Give it the turn when Order below allows. If it names an open phase that changes the same database, tell Paul: the one that lands second renumbers its version |
+| `ready-to-land` | Tell Paul what it lists as deferred. Give it the turn when Order below allows. If it names an open phase that changes the same database, tell Paul: the one that lands second renumbers its version |
 | `held` | Follow Held phases below |
 | `done` | Report it to Paul with everything the lead lists, including what was deferred. Start or continue whatever waited for it |
 | `stopped` | Show Paul the reason. The other phases go on. If the reason is a claim, see When something goes wrong |
@@ -52,20 +52,20 @@ After each return, check that the main checkout is still on the noted commit wit
 - A phase gets its turn to land only when every phase on its `**Lands after:**` line is merged. If a named phase isn't merged and isn't in this wave, or its lead has stopped, or its PR was closed, ask Paul.
 - One phase lands at a time. The turn starts when you give it and ends with that lead's next return. A phase that had to ask something while landing gets another turn together with the answer.
 - When several may land, the one that became ready first goes first. A held PR that waits for Paul holds up only the phases that must land after it.
-- When a phase lands, each held phase gets the next free turn, so the PR Paul merges is up to date.
+- Phases that can merge go before held ones. A held PR gets a turn to take `main` in when it conflicts with `main`, or when Paul is about to merge it. Not after every landing: the script allows five laps per phase.
 
 ## Held phases
 
-1. Show Paul the reason, the diff to read, the findings and the blockers.
+1. Show Paul the reason, the diff to read, the findings and the blockers. If `main` moves after that, say that the PR is behind, and that one word from them before merging brings it up to date.
 2. Turn on Auto-fix for the PR as `.claude/skills/deliver/SKILL.md` describes, unless Paul turned it off. If the app can't watch several PRs, say which ones aren't watched.
 3. Wait in the background, one command per PR: `until s=$(gh pr view <n> --json state -q .state) && [ "$s" != OPEN ]; do sleep 300; done; echo "$s"`.
-4. When it ends, read the PR's state again. Merged: continue the lead, which closes the run and returns `done`. Closed without a merge: ask Paul. Anything else: start the command again.
+4. When it ends, read the PR's state again. Merged: continue the lead, which closes the run and returns `done`. That needs no turn. Closed without a merge: ask Paul. Anything else: start the command again.
 
 Pass Auto-fix events and review comments to that phase's lead. If the fix needs `deliver land`, the lead needs the turn first.
 
 ## Updates
 
-Whenever you wake, run `status` for each phase. Tell Paul which phases finished their tasks, finished a review round, landed or need a decision since your last update, and what a finished review round deferred. Not per task, agent or reviewer.
+Whenever you wake, run `status` for each phase. Tell Paul which phases finished their tasks, finished a review round, landed or need a decision since your last update, and what a finished review round deferred, which `status` lists under `deferred`. Not per task, agent or reviewer.
 
 ## When something goes wrong
 

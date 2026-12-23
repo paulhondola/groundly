@@ -108,7 +108,7 @@ A new agent file, `.claude/agents/phase-lead.md`. It tells the lead to read `.cl
 - **Folder.** Its shell starts in the main checkout, so every shell command starts with `cd <phase root> &&`. It pushes by branch name, `git push origin <branch>`, never `HEAD`, because a forgotten `cd` would otherwise push `main`. Before starting, it checks the worktree's Git root and branch.
 - **Workers** get the phase root and branch, as today, and four more instructions: start every shell command with that `cd`, use absolute paths with the file tools, leave full test runs to CI (see [Tests](#tests)), and read `AGENTS.md` and `.claude/rules/` in the phase root. The session loads those files from `main`, and a phase may have changed them. Reviewers are the exception: their protocol has them read the rules at the base, so a branch can't relax the rules it is judged by.
 - **Questions.** Where the deliver skill says to ask Paul, the lead returns the question instead. See [What a lead returns](#what-a-lead-returns).
-- **Landing.** It returns `ready-to-land` as soon as `deliver ready` succeeds, whether `status` then says `land` or `held`, and runs `deliver land` only while it has the turn. That includes a conflict that Auto-fix reports on a held PR.
+- **Landing.** It runs `deliver land` only while it has the turn, and returns `ready-to-land` whenever it needs one: after `deliver ready`, whether `status` then says `land` or `held`, after a fix or a conflict on a held PR, and when a new lead takes over a landing. Closing the run of a merged PR needs no turn.
 - **Auto-fix.** It never turns on the PR monitor. The app delivers those events to the session, so the coordinator does it.
 - **Model check.** The skill's check that the orchestrator runs on Opus is the coordinator's job. The lead's model is set in its file.
 - **Session record.** It sets `GROUNDLY_FACTORY_SESSION` to `CLAUDE_CODE_SESSION_ID`, which names the shared session.
@@ -123,7 +123,7 @@ A lead returns only when it can't continue alone. Each return names the phase an
 | --- | --- | --- |
 | `question` | A decision for Paul: what is asked, the evidence, the options and the lead's recommendation | Asks Paul, then sends the answer to that lead, which saves it with `deliver note` |
 | `waiting` | A plan gate needs another phase on `main` | Continues the lead when that phase is merged |
-| `ready-to-land` | The PR is ready. Names any open phase that `ready` reported for changing the same database | Gives it the turn when the order allows. Tells Paul about such a phase, because the one that lands second renumbers its version |
+| `ready-to-land` | The lead needs `deliver land`. Lists what was deferred, and names any open phase that `ready` reported for changing the same database | Gives it the turn when the order allows. Tells Paul about such a phase, because the one that lands second renumbers its version |
 | `held` | Paul has to merge: the reason, the diff to read, findings and blockers | Shows Paul, turns on Auto-fix, and watches the PR. See [Held phases](#held-phases) |
 | `done` | The PR is merged: link, advice, waivers, what was deferred and rounds used | Reports it, starts whatever waited for it |
 | `stopped` | The script or a worker refuses and the skill has no next step | Shows Paul the reason. The other phases go on. If the reason is a claim that a stopped session left, see [When something goes wrong](#when-something-goes-wrong) |
@@ -136,7 +136,7 @@ The coordinator continues a lead by sending it a message. If that lead no longer
 
 The coordinator waits for a held PR with a background command that asks GitHub for its state every five minutes and ends when it is merged or closed. That wakes the coordinator without Paul having to say anything. If the PR is merged, it continues the lead, which closes the run with `deliver land`, releases its claim and returns `done`. If it was closed without merging, it asks Paul. If the command ended for another reason, it starts it again.
 
-Auto-fix events and review comments reach the coordinator, which passes them to that phase's lead. The lead handles them as the deliver skill says. When another phase lands, the held phase gets the next free turn to take `main` in, so the PR Paul merges is up to date.
+Auto-fix events and review comments reach the coordinator, which passes them to that phase's lead. The lead handles them as the deliver skill says. A held PR takes `main` in when it conflicts, or when Paul is about to merge it. Doing it after every landing would use up its five laps. The coordinator tells Paul when a held PR is behind.
 
 ### Updates
 
@@ -171,7 +171,7 @@ Today only a landing PR can take `main` in by itself. In a wave `main` moves whi
 - **Clean merge:** the script merges `origin/main` itself and proves that the result is exactly Git's own merge.
 - **Conflict,** or a database version both sides changed: the script returns the checkout to where it was, records the conflict, and `status` reports `resolve`. After the `merge-resolver`'s commit, `deliver update` accepts it only if it merges the recorded commit onto the run's head and gives each such database a version above `main`'s. The record survives a new session, so an unfinished update continues instead of asking Paul.
 - **Reviews:** an earlier review no longer counts, and the next one reads the whole PR with all ten roles. Its advice and waivers stay. It uses no fix round, so it doesn't bring the late-round limits closer.
-- **Merging:** the run remembers each merge whose conflict an agent resolved. The PR is then held for Paul once it is ready, who is shown those resolutions, even though all ten reviewers read the resolution. That keeps the rule in `AGENTS.md` that a delivery merges itself only when no conflict had to be resolved.
+- **Merging:** the run remembers each merge whose conflict an agent resolved, including one that Paul accepts with `--accept` because the script couldn't. The PR is then held for Paul once it is ready, who is shown those resolutions, even though all ten reviewers read the resolution. That keeps the rule in `AGENTS.md` that a delivery merges itself only when no conflict had to be resolved.
 
 After any of these, while tasks are left, a `plan-checker` compares the remaining tasks with the merged code. It gets the plan, the commit and the first open task. A problem goes to Paul as a `question`. If Paul agrees to a change, the lead edits the plan exactly as agreed, commits it, has one `plan-checker` read it again, and runs `deliver start <plan> --accept`, or plain `start` if the run hasn't begun. The plan is the only file a lead ever edits, here and for the rule-file line the deliver skill allows.
 
@@ -245,6 +245,7 @@ Record for each: the version, what happened, and whether the design holds.
 7. The session is closed in the middle of a task and resumed with `/wave`. No finished task is repeated.
 8. In auto mode, a lead's push and PR commands aren't blocked. If they are, note what Paul has to allow.
 9. `/retro` finds each phase's lead and workers.
+10. A blocker that breaks nothing goes into the phase's issue. Paul says that it can't wait, and it is fixed before the merge.
 
 The fixture pushes to a local folder, so it can't show how auto mode treats a push to GitHub. Auto-fix on two real PRs and a real usage limit can't be rehearsed there either. The first wave checks all three, so Paul stays at hand until the first real push, and the retrospective reports them.
 
@@ -254,9 +255,9 @@ If 2, 3, 6 or 8 fails with no small fix, waves wait and Paul uses one `/deliver`
 
 1. `/wave` from a worktree, or from a main checkout that isn't clean and on `main`, starts nothing and names the right folder.
 2. The agent file sets the lead's model to Opus and its effort to high. The rehearsal transcripts show it, with workers on their own models.
-3. Rehearsal steps 1 to 9 are recorded, and steps 2, 3, 6 and 8 passed.
+3. Rehearsal steps 1 to 10 are recorded, and steps 2, 3, 6 and 8 passed.
 4. A single `/deliver <plan>` in a phase worktree still works from start to landing, on the same fixture.
-5. A session started in the main checkout can claim a phase after its shell was in another phase's worktree. A session started in another worktree still can't.
+5. A session started in the main checkout can claim a phase after its shell was in another phase's worktree. A session started in another worktree can't, as long as its shell is still there.
 6. Factory tests for `deliver update`: a clean merge moves the run's head and base. A merge whose tree differs from Git's own is refused. A conflict leaves the checkout as it was and `status` reports `resolve`, also in a new session. A resolver commit that merges another commit is refused. A database version both sides changed reports `resolve` although Git merges it cleanly, and is refused until it is above `main`'s. It refuses while landing, with uncommitted changes or with unaccepted commits. An earlier review no longer counts, and its waivers stay.
 7. Factory tests for landing: a PR with a resolved earlier conflict is held once ready and never merged by the script. A PR that conflicts after its review, or whose database version `main` also changed, passes `ready`, and `land` then reports `resolve`.
 8. `pnpm check`, `pnpm test` and the repository's architecture tests pass. A test checks that `phase-lead` names its model and effort, like the one for the reviewers.

@@ -29,6 +29,8 @@ Name one or more of these for each blocker, or `none`. A blocker that breaks not
 - A criterion that fails in normal use breaks the `main path`. One that fails only in a rare case is judged by what that case does.
 - When in doubt, name the break.
 
+If the spec splits its acceptance list, a **Later** item isn't missing, so don't report it. Do report one whose absence breaks something in the table.
+
 ## Reply
 
 Identify role and head SHA. Choose one status.
@@ -38,4 +40,4 @@ Identify role and head SHA. Choose one status.
 - partial — identify unverified material evidence or stale scope
 - failed — required instructions, scope or review unavailable
 
-List checks, guidance used, exclusions and gaps. For each introduced issue give blocker or advisory, role, pinned file and line or missing criterion, concrete scenario, impact, for a blocker what it breaks (see below), evidence (measured, reproduced, inferred or unverified) and smallest viable remedy. Explain trade-offs for advice. When a finding shows that a spec criterion doesn't hold, name the criterion, even in advice. Keep unverified concerns in gaps. A clean reply needs no findings.
+List checks, guidance used, exclusions and gaps. For each introduced issue give blocker or advisory, role, pinned file and line or missing criterion, concrete scenario, impact, for a blocker what it breaks (see above), evidence (measured, reproduced, inferred or unverified) and smallest viable remedy. Explain trade-offs for advice. When a finding shows that a spec criterion doesn't hold, name the criterion, even in advice. Keep unverified concerns in gaps. A clean reply needs no findings.
