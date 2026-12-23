@@ -250,3 +250,13 @@ async def test_the_short_answer_fits_one_screen(open_page, site, size):
     await page.evaluate("document.fonts.ready.then(() => true)")
     reads = await page.locator("#short > .in").evaluate("(node) => node.offsetHeight")
     assert reads <= size[1] - 84  # what the top bar leaves
+
+
+async def test_the_sum_is_read_as_a_sentence(research):
+    await expect(
+        research.get_by_role(
+            "img",
+            name="One over 60 plus 2, plus one over 60 plus 1, plus one over 60 plus 2, equals 0.0487",
+            exact=True,
+        )
+    ).to_be_visible()

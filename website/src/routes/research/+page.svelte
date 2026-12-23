@@ -341,6 +341,7 @@
           </div>
           <div
             class="eq"
+            role="img"
             aria-label="One over 60 plus 2, plus one over 60 plus 1, plus one over 60 plus 2, equals 0.0487"
           >
             <span class="fr"><span>1</span><span>60 + <b>2</b></span></span><i>+</i><span class="fr"
