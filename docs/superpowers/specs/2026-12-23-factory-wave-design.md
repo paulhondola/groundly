@@ -1,6 +1,6 @@
 # Factory waves
 
-**Status:** draft of 23 December 2026, waiting for Paul's approval. Development tooling only. Nothing here ships with Groundly.
+**Status:** approved by Paul on 23 December 2026. Development tooling only. Nothing here ships with Groundly.
 
 One Claude Code session coordinates the deliveries of a wave. It starts one lead agent per phase, and each lead runs today's `/deliver` steps in that phase's worktree.
 
