@@ -8,7 +8,7 @@ from typing import Protocol
 from groundly_contracts.acp import BridgeEvent, Provider, ToolState
 
 from groundly_server.modules.jobs import Job
-from groundly_server.modules.runs.domain import RunScope
+from groundly_server.modules.runs.domain import RunScope, RunTopic
 
 
 class RunJobs(Protocol):
@@ -31,8 +31,8 @@ class SubjectFacts(Protocol):
 
     async def mapped(self, subject: str) -> bool: ...
 
-    async def topic(self, subject: str, topic_id: int) -> bool | None:
-        """None for an unknown topic, True when it has subtopics."""
+    async def topic(self, subject: str, topic_id: int) -> RunTopic | None:
+        """None for an unknown topic."""
         ...
 
     async def awaiting_review(self, subject: str) -> int: ...

@@ -112,7 +112,7 @@ sequenceDiagram
 | Flow | `topic_id` | Refused unless | Prompt |
 | --- | --- | --- | --- |
 | `map` | absent | the subject has indexed materials and no map | the first-map prompt |
-| `write` | required | the topic exists | the leaf prompt, or the big-topic prompt when the topic has subtopics; the target is 10 usable questions |
+| `write` | required | the topic exists, and it, or one of its subtopics when it has them, has fewer than 10 usable questions | the leaf prompt, or the big-topic prompt when the topic has subtopics; the target is 10 usable questions |
 | `grade` | absent | at least one answer awaits review | the grading prompt |
 
 The prompts are fixed templates, begun from v1's (`git show d4cc0fb:groundly/web/runs.py`) and filled only with the validated subject name and the topic id. They live in `runs`' domain. A run has only its flow's tools and a skill's first steps ask for more, so each prompt skips the skill's connection and subject checks and allows only the supplied tools. The write prompts also skip the map check, use `progress` where the skill or a tool says `outline`, and count usable questions (`question_count` minus `changed_question_count`).

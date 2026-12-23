@@ -150,6 +150,7 @@ from groundly_server.modules.runs.application import (
     StartRun,
     StartRunHandler,
 )
+from groundly_server.modules.runs.domain import RunTopic
 from groundly_server.modules.runs.ports import (
     Agents,
     RunFeed,
@@ -394,11 +395,15 @@ class CoreSubjectFacts:
         # ponytail: reads the whole map (150 topics at most); add a count if listing is slow
         return bool(await self._maps.read(subject))
 
-    async def topic(self, subject: str, topic_id: int) -> bool | None:
+    async def topic(self, subject: str, topic_id: int) -> RunTopic | None:
         for big in await self._maps.read(subject):
             for found in (big, *big.subtopics):
                 if found.id == topic_id:
-                    return bool(found.subtopics)
+                    usable = tuple(
+                        leaf.question_count - leaf.changed_question_count
+                        for leaf in found.subtopics or (found,)
+                    )
+                    return RunTopic(bool(found.subtopics), usable)
         return None
 
     async def awaiting_review(self, subject: str) -> int:

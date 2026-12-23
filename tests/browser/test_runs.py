@@ -24,6 +24,7 @@ from tests.browser.course import (
 from tests.browser.test_jobs_panel import drop_listeners, gate, hub, listeners
 from tests.integration.test_runs import (
     _answered,
+    _fill,
     _mapped,
     _submit_questions,
     _submit_tree,
@@ -649,3 +650,15 @@ async def test_every_step_has_plain_words(run_site, page, flow):
         if "_" in name:  # the others are words the sentences use
             assert name not in shown
     assert all("error" not in r for r in rc.results), rc.results
+
+
+async def test_write_more_on_a_full_topic_says_why_and_keeps_the_button(run_site, page):
+    rc = run_site
+    topic_id, _ = await _mapped(rc)
+    await _fill(rc, topic_id, 10)
+    await open_panel(page, rc)
+    await button(page, "Write more questions").click()
+    cause = "this topic already has 10 or more usable questions"
+    await expect(page.get_by_role("alert")).to_have_text(cause)
+    await expect(button(page, "Write more questions")).to_be_visible()
+    await expect(strip(page, "Question")).to_have_text("")

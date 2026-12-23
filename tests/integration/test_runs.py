@@ -21,6 +21,7 @@ from groundly_server.modules.runs.ports import RunSpec
 from groundly_server.settings import Settings
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
+from tests.conftest import indexed
 from tests.runs import RunCore, run_core
 from tests.worker import FixedService
 
@@ -569,3 +570,95 @@ async def test_a_service_that_cannot_start_ends_the_run_and_keeps_the_logs_path(
         (event,) = [event async for event in run.events()]
     assert event.cause is not None and len(event.cause) <= 200
     assert event.cause.endswith("/tmp/logs/bridge.log")
+
+
+FULL = "this topic already has 10 or more usable questions"
+ALL_FULL = "every subtopic of this topic already has 10 or more usable questions"
+
+
+async def _fill(
+    rc: RunCore, topic_id: int, count: int, start: int = 0, source: tuple[str, str] = ()
+) -> None:
+    """Store `count` open questions on a topic, citing the passage of the file `source`, or the
+    topic's first."""
+    if source:
+        found = await _tool(rc, "search", subject="demo", query=source[1])
+        passage = next(s for s in found["result"] if source[0] in s["uri"])
+    else:
+        passage = (await _tool(rc, "topic", subject="demo", topic_id=topic_id))["sources"][0]
+    words = " ".join(passage["text"].split()[:12])
+    questions = [
+        {
+            "kind": "open",
+            "stem": f"{words} (case {n})",
+            "reference_answer": "an answer",
+            "handles": [passage["handle"]],
+        }
+        for n in range(start, start + count)
+    ]
+    stored = await _tool(
+        rc, "submit_questions", subject="demo", topic_id=topic_id, questions=questions
+    )
+    assert len(stored["accepted"]) == count, stored
+
+
+async def _runs(rc: RunCore) -> list[dict]:
+    jobs = (await rc.client.get("/api/jobs")).json()["jobs"]
+    return [j for j in jobs if j["kind"] == "run"]
+
+
+async def test_a_write_run_on_a_topic_with_ten_usable_questions_is_refused(served):
+    rc = served
+    topic_id, _ = await _mapped(rc)
+    await _fill(rc, topic_id, 9)
+    rc.script({"sleep": 60})
+    r = await rc.request("write", topic_id=topic_id)
+    assert r.status_code == 202, r.text
+    await rc.client.post(f"/api/jobs/{r.json()['id']}/cancel", json={})
+    await rc.finished(r.json()["id"])
+
+    await _fill(rc, topic_id, 1, start=9)
+    r = await rc.request("write", topic_id=topic_id)
+    assert (r.status_code, r.json()["detail"]) == (409, FULL)
+    assert len(await _runs(rc)) == 1
+
+
+async def test_an_outdated_question_does_not_count_toward_the_ten(served):
+    rc = served
+    folder = await rc.course()
+    other = folder / "waiting.md"
+    bankers = "The banker's algorithm grants a request only when the state stays safe."
+    other.write_text(f"# Banker\n\n{bankers}\n")
+    await indexed(rc.client, "demo")
+    stored = await _tool(rc, "submit_tree", subject="demo", tree=[await _topic(rc)])
+    topic_id = stored["topics"][0]["id"]
+    await _fill(rc, topic_id, 9)
+    await _fill(rc, topic_id, 1, start=9, source=("waiting.md", bankers))
+    assert (await rc.request("write", topic_id=topic_id)).status_code == 409
+
+    other.write_text("# Ledger\n\nA ledger records every transfer twice.\n")
+    await indexed(rc.client, "demo")
+    rc.script()
+    r = await rc.request("write", topic_id=topic_id)
+    assert r.status_code == 202, r.text
+
+
+async def test_a_big_topic_is_refused_only_when_every_subtopic_is_full(served):
+    rc = served
+    await rc.course()
+    leaf = await _topic(rc)
+    words = leaf["summary"].split()
+    subtopics = [leaf | {"title": " ".join(words[n : n + 3])} for n in (3, 6)]
+    stored = await _tool(rc, "submit_tree", subject="demo", tree=[leaf | {"subtopics": subtopics}])
+    big = stored["topics"][0]
+    first, second = (t["id"] for t in big["subtopics"])
+    await _fill(rc, first, 10)
+    await _fill(rc, second, 9)
+    rc.script()
+    r = await rc.request("write", topic_id=big["id"])
+    assert r.status_code == 202, r.text
+    await rc.finished(r.json()["id"])
+
+    await _fill(rc, second, 1, start=9)
+    r = await rc.request("write", topic_id=big["id"])
+    assert (r.status_code, r.json()["detail"]) == (409, ALL_FULL)

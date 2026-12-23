@@ -40,6 +40,7 @@ from groundly_server.modules.runs.domain import (
     RunScope,
     RunTokenRefused,
     UnknownRunTopic,
+    check_room,
     prompt,
 )
 from groundly_server.modules.runs.ports import (
@@ -337,7 +338,8 @@ async def _check(
         found = await facts.topic(subject, topic_id)
         if found is None:
             raise UnknownRunTopic(subject, topic_id)
-        big = found
+        check_room(found)
+        big = found.big
     elif flow == "map":
         if not await facts.indexed(subject):
             raise NotEligible("index the course first")

@@ -57,6 +57,22 @@ _MAP = (
 
 
 @dataclass(frozen=True)
+class RunTopic:
+    """What a write run asks about a topic."""
+
+    big: bool  # it has subtopics
+    # The usable questions of each topic a run would write on: its subtopics, else itself.
+    usable: tuple[int, ...]
+
+
+def check_room(topic: RunTopic) -> None:
+    """Refuse a write run that has nothing to do."""
+    if all(count >= TARGET_QUESTIONS for count in topic.usable):
+        scope = "every subtopic of this topic" if topic.big else "this topic"
+        raise NotEligible(f"{scope} already has {TARGET_QUESTIONS} or more usable questions")
+
+
+@dataclass(frozen=True)
 class RunScope:
     """What one run token may reach."""
 

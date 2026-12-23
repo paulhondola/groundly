@@ -27,6 +27,7 @@ from groundly_server.modules.runs.application import (
     StartRun,
     StartRunHandler,
 )
+from groundly_server.modules.runs.domain import RunTopic
 from groundly_server.modules.subjects import InvalidSubjectName, SubjectNotFound
 
 CLAUDE = Provider(id="claude", label="Claude", available=True, cause=None, install_command=None)
@@ -41,7 +42,7 @@ class Facts:
         self.known = True
         self.is_indexed = True
         self.is_mapped = False
-        self.topics = {1: False, 2: True}
+        self.topics = {1: RunTopic(False, (0,)), 2: RunTopic(True, (10, 9))}
         self.waiting = 1
 
     def exists(self, subject):
@@ -172,6 +173,8 @@ REFUSALS = [
     ("map", 1, None, InvalidRunRequest, "only write takes a topic"),
     ("grade", 1, None, InvalidRunRequest, "only write takes a topic"),
     ("write", 9, None, UnknownRunTopic, "topic 9"),
+    ("write", 1, lambda w: w.facts.topics.update({1: RunTopic(False, (10,))}), NotEligible, "this topic already has 10"),
+    ("write", 2, lambda w: w.facts.topics.update({2: RunTopic(True, (10, 12))}), NotEligible, "every subtopic of this topic already has 10"),
     ("map", None, lambda w: setattr(w.facts, "is_indexed", False), NotEligible, "index the course first"),
     ("map", None, lambda w: setattr(w.facts, "is_mapped", True), NotEligible, "this subject already has a map"),
     ("grade", None, lambda w: setattr(w.facts, "waiting", 0), NotEligible, "no answers await review"),
@@ -213,6 +216,7 @@ async def test_a_request_queues_a_run_for_claude(flow, topic_id):
     [
         ("map", None, lambda w: setattr(w.facts, "is_mapped", True), "already has a map"),
         ("write", 1, lambda w: w.facts.topics.clear(), "topic 1"),
+        ("write", 1, lambda w: w.facts.topics.update({1: RunTopic(False, (10,))}), "10 or more"),
         ("grade", None, lambda w: setattr(w.facts, "waiting", 0), "no answers await review"),
         ("map", None, _unsupported, "no sandbox here"),
         ("map", None, lambda w: setattr(w.facts, "known", False), "no subject named"),
