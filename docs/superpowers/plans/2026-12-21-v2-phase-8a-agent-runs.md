@@ -10,7 +10,7 @@ Run with `/deliver`.
 
 **Spec:** [Phase 8a design](../specs/2026-12-21-v2-phase-8a-agent-runs-design.md) · [Architecture](../specs/2026-12-09-v2-architecture-design.md)
 
-**Rule files changed:** `.claude/rules/architecture.md`, `.claude/rules/conventions.md`, `.claude/rules/grounding-and-privacy.md`, `.github/workflows/ci.yml`
+**Rule files changed:** `AGENTS.md`, `.claude/rules/architecture.md`, `.claude/rules/conventions.md`, `.claude/rules/grounding-and-privacy.md`, `.github/workflows/ci.yml`
 
 Paul's two checks before the merge (spec acceptance 44 and 45) need the real Claude. They are not tasks.
 
