@@ -11,7 +11,7 @@
 
 ### Install
 
-Install [uv](https://docs.astral.sh/uv/) first, then run these in a terminal. `my-course` is a name the student chooses for the course, and the path is the folder that holds it. `groundly start` keeps running in the background and prints the address of Groundly's page, `http://127.0.0.1:8765/`. The first `groundly index` also downloads the models: 2.7 GB on a Mac with Apple silicon, about 5 GB elsewhere.
+Install [uv](https://docs.astral.sh/uv/) first, then run these in a terminal. `my-course` is the name the student gives the course, without spaces, and the path is the folder that holds it. `groundly start` keeps running in the background and prints the address of Groundly's page, `http://127.0.0.1:8765/`. The first `groundly index` also downloads the models: 2.7 GB on a Mac with Apple silicon, about 5 GB elsewhere.
 
 ```sh
 uv tool install groundly
