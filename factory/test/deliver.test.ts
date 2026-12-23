@@ -484,7 +484,7 @@ test("status follows a finished implementation to ready", (t) => {
   assert.deepEqual(nextStep(root), { step: "fix-ci", runId: 5, attempt: 1 });
   record({ ci: { head: head(), result: "passed", runId: 5, attempt: 2 } });
   assert.equal(step(), "review");
-  const blocker: Finding = { severity: "blocker", role: "security-reviewer", where: "a.py:1", problem: "leak" };
+  const blocker: Finding = { severity: "blocker", role: "security-reviewer", where: "a.py:1", problem: "leak", breaks: ["security"] };
   record({ review: { head: head(), mergeBase: "", coverage: [], findings: [blocker] } });
   assert.deepEqual(nextStep(root), { step: "fix-review", blockers: [blocker] });
   record({ review: { head: head(), mergeBase: "", coverage: [], findings: [{ ...blocker, waived: "by design" }] } });
@@ -673,7 +673,7 @@ test("ci needs the pushed, checked commit", async (t) => {
   await assert.rejects(ci(root), /check the new commits first/i);
 });
 
-const blocker: Finding = { severity: "blocker", role: "security-reviewer", where: "a.py:1", problem: "leak" };
+const blocker: Finding = { severity: "blocker", role: "security-reviewer", where: "a.py:1", problem: "leak", breaks: ["security"] };
 const advice: Finding = { severity: "advice", role: "simplicity-reviewer", where: "a.py:2", problem: "shorter" };
 
 function reviewReport(f: Fixture, changes: Partial<Review> = {}): Review {
@@ -806,6 +806,53 @@ test("a waived blocker reported again as advice keeps its waiver", (t) => {
   const softened: Finding = { ...blocker, severity: "advice" };
   review(f.root, reviewReport(f, { findings: [softened] }));
   assert.deepEqual(recorded(f.root).review?.findings, [softened, waived]);
+});
+
+const minor: Finding = { ...blocker, breaks: ["none"], problem: "wrong case in a name" };
+const deferred: Finding = { ...minor, deferred: "https://github.com/o/r/issues/9" };
+
+test("a blocker says what it breaks, and only one that breaks nothing can be deferred", async (t) => {
+  const refuses = (name: string, pattern: RegExp, finding: object) => t.test(name, (t) => {
+    const f = published(t);
+    assert.throws(() => review(f.root, reviewReport(f, { findings: [finding as Finding] })), pattern);
+    assert.equal(recorded(f.root).review, null);
+  });
+  await refuses("nothing said", /what it breaks/, { ...blocker, breaks: undefined });
+  await refuses("an empty list", /what it breaks/, { ...blocker, breaks: [] });
+  await refuses("an unknown word", /what it breaks/, { ...blocker, breaks: ["speed"] });
+  await refuses("none beside a break", /what it breaks/, { ...blocker, breaks: ["none", "privacy"] });
+  await refuses("deferred without an issue", /issue/, { ...minor, deferred: "later" });
+  await refuses("deferred with a break", /can't wait/, { ...deferred, breaks: ["citations"] });
+});
+
+test("a deferred blocker needs no fix, stays in later reviews and doesn't hold the landing", async (t) => {
+  const f = published(t);
+  f.gh.reply("run list", ciRow("completed", "success"));
+  await ci(f.root);
+  assert.deepEqual(review(f.root, reviewReport(f, { findings: [minor] })).blockers, [minor]);
+  assert.deepEqual(review(f.root, reviewReport(f, { findings: [deferred] })).blockers, []);
+  assert.equal(nextStep(f.root)?.step, "ready");
+  repaired(f);
+  review(f.root, reviewReport(f));
+  assert.deepEqual(recorded(f.root).review?.findings, [deferred]);
+  f.gh.write("pr ready", { "pr list": [pr(f.head(), { isDraft: false })] });
+  assert.deepEqual((await ready(f.root, noWait)).deferred, [deferred]);
+  merges(f);
+  assert.equal(land(f.root).next.step, "done");
+});
+
+test("a deferred blocker reported again with a break is open again", (t) => {
+  const f = published(t);
+  review(f.root, reviewReport(f, { findings: [deferred] }));
+  repaired(f);
+  const again: Finding = { ...minor, breaks: ["study data"] };
+  assert.deepEqual(review(f.root, reviewReport(f, { findings: [again] })).blockers, [again]);
+  assert.deepEqual(recorded(f.root).review?.findings, [again]);
+});
+
+test("a waived blocker beside a deferred one still holds the landing", async (t) => {
+  const f = await readied(t, [deferred, { ...blocker, waived: "Paul: by design" }]);
+  assert.deepEqual(land(f.root).next, { step: "held", reason: "a blocker was waived", blockers: [] });
 });
 
 test("a reviewer with an open blocker can't skip the next review", (t) => {

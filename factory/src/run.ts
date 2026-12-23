@@ -14,6 +14,9 @@ export interface CiRecord {
   attempt: number;
 }
 
+// What never waits. A blocker that breaks none of these can go into an issue.
+export const BREAKS = ["main path", "study data", "citations", "privacy", "security"];
+
 export interface Finding {
   severity: "blocker" | "advice";
   role: string;
@@ -21,6 +24,10 @@ export interface Finding {
   problem: string;
   // Paul's reason for accepting a blocker.
   waived?: string;
+  // Words from BREAKS, or only "none".
+  breaks?: string[];
+  // The issue a blocker that breaks nothing was moved to.
+  deferred?: string;
 }
 
 export interface Review {
@@ -402,7 +409,7 @@ export function round(root: string, kind: RoundKind, { extra = false } = {}): Ru
 }
 
 export const openBlockers = (review: Review) =>
-  review.findings.filter((finding) => finding.severity === "blocker" && !finding.waived);
+  review.findings.filter((finding) => finding.severity === "blocker" && !finding.waived && !finding.deferred);
 
 function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision: string): Next {
   if (!pr && run.pr) return { step: "ask", reason: `The delivery's PR could not be found: ${run.pr.url}` };

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { gh, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
-import { approvedPlan, checkFiles, loadActive, openBlockers, openDifferences, pendingTask, save, type CiRecord, type Review, type Run } from "./run.ts";
+import { approvedPlan, BREAKS, checkFiles, loadActive, openBlockers, openDifferences, pendingTask, save, type CiRecord, type Review, type Run } from "./run.ts";
 import { openPhaseClashes, schemaClashes } from "./schema.ts";
 
 export interface PullRequest {
@@ -166,10 +166,18 @@ export function review(root: string, report: Review) {
   for (const finding of report.findings) {
     requireCondition(["blocker", "advice"].includes(finding?.severity), "A finding's severity is blocker or advice");
     requireCondition(finding.waived === undefined || isText(finding.waived), "A waived blocker needs Paul's reason");
+    if (finding.severity !== "blocker") continue;
+    const breaks = finding.breaks ?? [];
+    const nothing = breaks.length === 1 && breaks[0] === "none";
+    requireCondition(nothing || (breaks.length && breaks.every((word) => BREAKS.includes(word))),
+      `A blocker says what it breaks: ${BREAKS.join(", ")} or none`);
+    if (finding.deferred === undefined) continue;
+    requireCondition(/^https:\/\/\S+\/issues\/\d+$/.test(finding.deferred), "A deferred blocker needs the URL of its issue");
+    requireCondition(nothing, `Only a blocker that breaks nothing can be deferred: ${breaks.join(", ")} can't wait`);
   }
   // A later review reads only the fix, so earlier advice and waivers it doesn't mention still count.
   // Only a blocker replaces a waiver: the same finding as advice would let the PR merge without Paul.
-  const kept = (run.review?.findings ?? []).filter((old) => (old.severity === "advice" || old.waived)
+  const kept = (run.review?.findings ?? []).filter((old) => (old.severity === "advice" || old.waived || old.deferred)
     && !report.findings.some((found) => found.role === old.role && found.where === old.where && found.problem === old.problem
       && (found.severity === "blocker" || old.severity === "advice")));
   const combined = { ...report, findings: [...report.findings, ...kept] };
@@ -237,6 +245,7 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
       url: pr.url,
       advice: adviceIn(finalReport),
       waived: finalReport.findings.filter((finding) => finding.waived),
+      deferred: finalReport.findings.filter((finding) => finding.deferred),
       rounds: run.rounds,
       notes: run.notes,
       schemaClashes: phaseClashes,
