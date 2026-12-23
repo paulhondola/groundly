@@ -599,16 +599,16 @@ export const TRIAL: { least: number; most: number; source: Source };
 - Consumes: `Scene`, `SceneView` and `PinnedScene` (Task 6), `lines_while_scrolling` (Task 7).
 - Produces: `pen(view: SceneView)` in `pen.ts`, and `board: Scene` and `run: Scene`.
 
-- [ ] **Step 1: Write the failing tests.** `scenes.test.ts` compares `board` and `run` with `recorded/engineering.json` as `rewind.test.ts` does. `test_engineering.py`, on `engineering.html`:
+- [x] **Step 1: Write the failing tests.** `scenes.test.ts` compares `board` and `run` with `recorded/engineering.json` as `rewind.test.ts` does. `test_engineering.py`, on `engineering.html`:
   - `test_both_scenes_tell_their_lines`: 9 lines in `board` and 11 in `run`, as recorded.
   - `test_reduced_motion_lists_both_scenes` and `test_the_page_reads_without_javascript`: all 20 lines, the nine modules, the code excerpt and both tables are visible.
   - `test_the_code_excerpt_can_be_scrolled_from_the_keyboard`: it can take the focus.
-- [ ] **Step 2: Run both.** Expected: the unit test fails to import, and the test without JavaScript fails on the old page.
-- [ ] **Step 3: Move the scenes** from the old `engineering.js`, numbers and order of drawing unchanged. Its helpers share `c`, `W`, `H`, `small` and `fade` through the file. They become what `pen(view)` returns for one paint, with `fade` starting at 1 and round line caps and joins set, so two canvases never share state.
-- [ ] **Step 4: Build the page** from the old `engineering.html` and `engineering.css`. Story: `orb boxes`, one step. Scenes: `board` with `tall={760} narrow={660}`, `run` with `tall={900} narrow={780}`, both `basis={560}`.
-- [ ] **Step 5: Build, then compare** with `uv run --locked python -m tests.website.looks engineering`. Expected: 0 differ on every line, at the reduced-motion heights too.
-- [ ] **Step 6: Check that the old site is gone.** `git ls-files website/static` lists only `fonts/`, `grain.png` and `mark.svg`. `git grep -nE '(site|study|research|engineering)\.css|(swarm|story|scenes|commands|study|rewind|ocr-score|ranking|results|engineering)\.js([^a-z]|$)' -- ':!docs/superpowers' ':!docs/prototypes' ':!tests/website/record.py' ':!website/recorded/frame-time.mjs'` prints nothing; correct any document it finds.
-- [ ] **Step 7: Run the checks and commit** `feat(website): port the engineering page`.
+- [x] **Step 2: Run both.** Expected: the unit test fails to import, and the test without JavaScript fails on the old page.
+- [x] **Step 3: Move the scenes** from the old `engineering.js`, numbers and order of drawing unchanged. Its helpers share `c`, `W`, `H`, `small` and `fade` through the file. They become what `pen(view)` returns for one paint, with `fade` starting at 1 and round line caps and joins set, so two canvases never share state.
+- [x] **Step 4: Build the page** from the old `engineering.html` and `engineering.css`. Story: `orb boxes`, one step. Scenes: `board` with `tall={760} narrow={660}`, `run` with `tall={900} narrow={780}`, both `basis={560}`.
+- [x] **Step 5: Build, then compare** with `uv run --locked python -m tests.website.looks engineering`. Expected: 0 differ on every line, at the reduced-motion heights too.
+- [x] **Step 6: Check that the old site is gone.** `git ls-files website/static` lists only `fonts/`, `grain.png` and `mark.svg`. `git grep -nE '(site|study|research|engineering)\.css|(swarm|story|scenes|commands|study|rewind|ocr-score|ranking|results|engineering)\.js([^a-z]|$)' -- ':!docs/superpowers' ':!docs/prototypes' ':!tests/website/record.py' ':!website/recorded/frame-time.mjs'` prints nothing; correct any document it finds.
+- [x] **Step 7: Run the checks and commit** `feat(website): port the engineering page`.
 
 ### Task 9: Final checks and documents
 

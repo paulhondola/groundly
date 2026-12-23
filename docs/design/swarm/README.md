@@ -1,6 +1,6 @@
 # Swarm objects
 
-Every object the silver dots become on the website. Run the site and open `/swarm` to see them all. The shapes are in [website/src/lib/swarm/objects/](../../../website/src/lib/swarm/objects/), one file each, and the renderer is in [swarm.ts](../../../website/src/lib/swarm/swarm.ts). The hand-written pages still load their own copy, [website/static/swarm.js](../../../website/static/swarm.js).
+Every object the silver dots become on the website. Run the site and open `/swarm` to see them all. The shapes are in [website/src/lib/swarm/objects/](../../../website/src/lib/swarm/objects/), one file each, and the renderer is in [swarm.ts](../../../website/src/lib/swarm/swarm.ts).
 
 | Object | Id | Action | Status |
 | --- | --- | --- | --- |

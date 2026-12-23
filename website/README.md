@@ -19,24 +19,15 @@ uv run --locked playwright install --only-shell chromium
 uv run --locked pytest tests/website -q
 ```
 
-| Folder    | What it holds                                                                                                |
-| --------- | ------------------------------------------------------------------------------------------------------------ |
-| `src/`    | The SvelteKit project: the theme in `app.css`, the routes                                                    |
-| `static/` | Copied into the build as it is: fonts and their licences, `grain.png`, `mark.svg` and the hand-written pages |
-
-The files of the hand-written pages, all in `static/`:
-
-| File                                                    | What it holds                                                                                                                                                 |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `index.html`, `study.css`, `study.js`                   | The study page and its practice question                                                                                                                      |
-| `research.html`, `research.css`                         | The research page. Its numbers are written in the HTML, each beside a link to its source                                                                      |
-| `rewind.js`, `ocr-score.js`, `ranking.js`, `results.js` | The research page's scroll scene, OCR scoring demo, ranking demo and result charts                                                                            |
-| `engineering.html`, `engineering.css`, `engineering.js` | The engineering page and its two scroll scenes                                                                                                                |
-| `site.css`                                              | Type, colour, the top bar and everything pages share                                                                                                          |
-| `story.js`                                              | Scroll stories told by the swarm: each `.story` lists its objects in `data-scenes`                                                                            |
-| `scenes.js`                                             | Pinned scroll scenes drawn on a canvas, with a still version for reduced motion                                                                               |
-| `swarm.js`                                              | The dot swarm. Its objects are catalogued in [docs/design/swarm](../docs/design/swarm/README.md)                                                              |
-| `commands.js`                                           | The command block that ends every page                                                                                                                        |
-| `fonts/`                                                | Geist and Geist Mono, and Dune Rise for the name and the opening and closing titles. All are under the SIL Open Font License, with a licence file beside them |
+| Folder                 | What it holds                                                                                                                                                                                                                                   |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app.css`          | The theme, element rules and the classes components share                                                                                                                                                                                       |
+| `src/routes/`          | The pages: `/`, `/research`, `/engineering` and `/swarm`                                                                                                                                                                                        |
+| `src/lib/study/`       | The practice question and its slide                                                                                                                                                                                                             |
+| `src/lib/research/`    | The research page's scroll scene, demos, charts and measured numbers                                                                                                                                                                            |
+| `src/lib/engineering/` | The engineering page's two scroll scenes                                                                                                                                                                                                        |
+| `src/lib/components/`  | What the pages share: the top bar, scroll stories, pinned scenes and the command block                                                                                                                                                          |
+| `src/lib/swarm/`       | The dot swarm. Its objects are catalogued in [docs/design/swarm](../docs/design/swarm/README.md)                                                                                                                                                |
+| `static/`              | Copied into the build as it is: `grain.png`, `mark.svg` and `fonts/`, which holds Geist and Geist Mono, and Dune Rise for the name and the opening and closing titles. All are under the SIL Open Font License, with a licence file beside them |
 
 The course, slide and past answers in the practice question are invented, and so are the slide and the ranked pages in the research demos.
