@@ -67,7 +67,7 @@ One page at a time: Study first, because it sets up everything shared, then Rese
 
 **Shapes.** All 20 objects and three agent drawings move over with their numbers unchanged. A shape is still a function from a dot count and an agent to a list of dots. A dot is either still (position, brightness, size) or moving (a path function, a starting point, a speed, an offset, brightness, size). These two become a TypeScript union. The random seed is still reset before each object is built, so a shape is always the same. Shape code uses no browser API. All of them move with Study, including those only Research and Engineering use.
 
-**Renderer.** The `Swarm` class keeps its behaviour: `show`, `scrub` and `pause`, the morph timing, the resize and visibility observers, and drawing only while visible. It gains `destroy()`, which stops the frame loop and disconnects both observers. It is created only in the browser. There is no renderer interface: the module boundary is enough until a second renderer exists.
+**Renderer.** The `Swarm` class keeps its behaviour: `show`, `scrub` and `pause`, the morph timing, the resize and visibility observers, and drawing only while visible. While nothing happens but the dots' own motion, it draws about 30 times a second. It gains `destroy()`, which stops the frame loop and disconnects both observers. It is created only in the browser. There is no renderer interface: the module boundary is enough until a second renderer exists.
 
 **In Svelte.** One component owns a canvas and its `Swarm`, and destroys it on unmount. Dots, scroll position and frame state never enter Svelte's reactive state. The scroll handler calls `scrub` directly.
 
@@ -106,7 +106,7 @@ One page at a time: Study first, because it sets up everything shared, then Rese
 
 ### Accessibility
 
-Accessibility stays at least as good as today: keyboard use of the question, the tabs and the Research demos, visible focus, status messages announced, the decorative canvases hidden from screen readers. With reduced motion, the dots hold still, each scene switches at its midpoint, and the pause buttons are hidden.
+Accessibility stays at least as good as today: keyboard use of the question, the tabs and the Research demos, visible focus, status messages announced, the decorative canvases hidden from screen readers. With reduced motion, the dots hold still, each scene switches at its midpoint, and the pause buttons are hidden. The dots follow the setting while the page is open.
 
 ## Checks
 
