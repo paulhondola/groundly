@@ -3,7 +3,7 @@
   import { untrack, type Snippet } from "svelte";
 
   import SwarmCanvas from "#lib/components/SwarmCanvas.svelte";
-  import { storyAt } from "#lib/story.ts";
+  import { chase, storyAt } from "#lib/story.ts";
   import type { SwarmObject } from "#lib/swarm/dots.ts";
   import type { Swarm } from "#lib/swarm/swarm.ts";
 
@@ -19,25 +19,34 @@
   const wide = () => innerWidth > 900;
   // Decided once. There is no window while the page is pre-rendered.
   const count = globalThis.innerWidth > 900 ? 3000 : 2200;
-  const frame = () =>
+  const view = () =>
     wide() ? { x: 0.73, y: 0.52, w: 0.245, h: 0.36 } : { x: 0.5, y: 0.325, w: 0.44, h: 0.172 };
 
   let story: HTMLDivElement;
   let swarm = $state<Swarm>();
   let steps = 0;
+  let place: number | undefined; // the story's top as the dots have it, a little behind the real one
+  let last = 0;
+  let frame = 0; // the pending frame while the dots catch up, or 0
 
   function follow() {
     if (!swarm) return;
     steps ||= story.querySelectorAll(".step").length;
-    const { index, progress } = storyAt(
-      story.getBoundingClientRect().top,
-      story.offsetHeight,
-      objects.length,
-      steps,
-      matchMedia("(prefers-reduced-motion: reduce)").matches,
-    );
+    const { top } = story.getBoundingClientRect();
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const now = performance.now();
+    place =
+      still || paused || place === undefined
+        ? top
+        : chase(place, top, frame ? now - last : 0, innerHeight);
+    last = now;
+    const { index, progress } = storyAt(place, story.offsetHeight, objects.length, steps, still);
     swarm.scrub(objects[index], objects[index + 1], progress, "terminal");
+    cancelAnimationFrame(frame);
+    frame = place === top ? 0 : requestAnimationFrame(follow);
   }
+
+  $effect(() => () => cancelAnimationFrame(frame));
 
   // The first frame, once the canvas has made its swarm: nobody has scrolled yet.
   $effect(() => {
@@ -55,7 +64,7 @@
         object={objects[0]}
         agent="terminal"
         {count}
-        {frame}
+        frame={view}
         {paused}
         bind:swarm
       /><button class="pause" type="button" onclick={() => (paused = !paused)}>

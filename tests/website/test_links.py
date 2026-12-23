@@ -44,6 +44,24 @@ async def test_the_top_bar_and_the_footer_change_pages(page, site, bar):
         await expect(page.locator("h1")).to_contain_text(PAGES[name])
 
 
+@pytest.mark.parametrize("motion", ["no-preference", "reduce"])
+async def test_changing_pages_fades_around_the_top_bar(open_page, site, motion):
+    page = await open_page(reduced_motion=motion)
+    await page.add_init_script(
+        """addEventListener("pagereveal", async ({ viewTransition }) => {
+          await viewTransition?.ready;
+          window.fading = document.getAnimations().map((each) => each.effect.pseudoElement);
+        });"""
+    )
+    await page.goto(site + "index.html")
+    await page.locator("header").get_by_role("link", name="Research").click()
+    await expect(page.locator("h1")).to_contain_text(PAGES["research.html"])
+    await page.wait_for_function("window.fading")
+    fading = await page.evaluate("fading")
+    for part in ("::view-transition-new(root)", "::view-transition-new(top-bar)"):
+        assert (part in fading) == (motion == "no-preference")
+
+
 @pytest.mark.parametrize(
     "button, lands",
     [
