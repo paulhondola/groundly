@@ -309,3 +309,61 @@ async def test_a_sandbox_that_does_not_answer_is_named_as_the_cause(call):
             with pytest.raises(ConnectionError):
                 await transport.send({})
     assert transport.fault == "the sandbox did not answer"
+
+
+_SIGNED_OUT = (
+    "Claude isn't signed in — run `claude` in a terminal, sign in with /login, then try again"
+)
+_LIMIT = "Claude's rate or usage limit is reached — try again later"
+_BILLING = "Claude's account has a billing problem — check your plan"
+_DOWN = "Claude's service is unavailable — try again in a few minutes"
+_OTHER = "the agent's request to its provider failed"
+
+
+def _failed_turn(code: int, data: object) -> dict:
+    error = {"code": code, "message": "SECRET-AGENT-TEXT", "data": data}
+    update = {
+        "sessionUpdate": "state_update",
+        "state": "idle",
+        "stopReason": "error",
+        "error": error,
+    }
+    params = {"sessionId": "fake-session", "update": update}
+    return {"print": json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": params})}
+
+
+@pytest.mark.parametrize(
+    ("code", "data", "cause"),
+    [
+        (-32000, None, _SIGNED_OUT),
+        (-32603, {"errorKind": "rate_limit"}, _LIMIT),
+        (-32603, {"errorKind": "billing_error"}, _BILLING),
+        (-32603, {"errorKind": "account_on_hold"}, _BILLING),
+        (-32603, {"errorKind": "overloaded"}, _DOWN),
+        (-32603, {"errorKind": "server_error"}, _DOWN),
+        (-32603, {"errorKind": "SECRET-AGENT-TEXT"}, _OTHER),
+        (-32603, {"errorKind": ["rate_limit"]}, _OTHER),
+        (-32603, None, _OTHER),
+    ],
+)
+async def test_a_failed_turn_is_named_from_its_code_and_kind(tmp_path, code, data, cause):
+    fake = Fake(tmp_path, steps=[_failed_turn(code, data), {"sleep": 30}])
+    async with bridge(fake) as b:
+        ended = end(await b.run())
+    assert (ended.outcome, ended.cause) == ("failed", cause)
+
+
+@pytest.mark.parametrize(
+    ("request_", "error", "cause"),
+    [
+        ("mode_error", {"code": -32000}, _SIGNED_OUT),
+        ("mode_error", {"code": -32603}, "the agent did not accept the permission mode"),
+        ("prompt_error", {"code": -32000}, _SIGNED_OUT),
+        ("prompt_error", {"code": -32603, "data": {"errorKind": "rate_limit"}}, _LIMIT),
+        ("prompt_error", {"code": -32603}, "the agent refused a request"),
+    ],
+)
+async def test_a_refused_request_is_named_from_its_code_and_kind(tmp_path, request_, error, cause):
+    async with bridge(Fake(tmp_path, **{request_: error})) as b:
+        ended = end(await b.run())
+    assert (ended.outcome, ended.cause) == ("failed", cause)

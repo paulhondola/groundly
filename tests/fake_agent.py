@@ -13,7 +13,7 @@ FAKE_AGENT_SCRIPT names a JSON file that says what it does:
 `{"permission": null}` asks about a call it gives no name, and `{"tool_update": null}` reports
 one. Either takes an "id" to speak of one call again. `set_mode` reports the config options with
 that mode, or with none when null. "announce_mode" reports the starting mode before the mode is
-set.
+set. "mode_error" and "prompt_error", each `{"code": -32000, "data": {...}}`, refuse that request.
 
 `read`, `listdir` and `connect` try that action and record "ok" or the name of the OSError;
 `env` records the names of the agent's environment variables. FAKE_AGENT_RESULTS, when set,
@@ -27,6 +27,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
+from acp.exceptions import RequestError
 from acp.experimental import v2
 from acp.experimental.v2 import schema
 from acp.stdio import stdio_streams
@@ -128,7 +129,12 @@ class FakeAgent:
             await self.mcp.__aenter__()
         return schema.NewSessionResponse(session_id=SESSION, config_options=[self._mode_option()])
 
+    def _refuse(self, key: str) -> None:
+        if error := self.script.get(key):
+            raise RequestError(error["code"], "SECRET-AGENT-TEXT", error.get("data"))
+
     async def set_config_option(self, config_id, session_id, value, **kwargs):
+        self._refuse("mode_error")
         if self.script.get("announce_mode"):
             await self._options([self._mode_option()])
         if config_id == "mode" and self.script.get("mode_takes", True):
@@ -136,6 +142,7 @@ class FakeAgent:
         return schema.SetSessionConfigOptionResponse(config_options=[self._mode_option()])
 
     async def prompt(self, session_id, prompt, **kwargs):
+        self._refuse("prompt_error")
         self.seen["prompts"].append("".join(block.text for block in prompt))
         self._record()
         self.turn = asyncio.create_task(self._run_script())

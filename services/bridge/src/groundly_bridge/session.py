@@ -45,10 +45,34 @@ _REASONS = {
     "refusal": "the agent refused the task",
 }
 _FINAL = {"completed": "finished", "failed": "failed", "cancelled": "failed"}
+# A failed turn or a refused request is named from its error's code and `data.errorKind` alone:
+# the message is the agent's text.
+_AUTH_REQUIRED = -32000
+_SIGNED_OUT = (
+    "Claude isn't signed in — run `claude` in a terminal, sign in with /login, then try again"
+)
+_BILLING = "Claude's account has a billing problem — check your plan"
+_UNAVAILABLE = "Claude's service is unavailable — try again in a few minutes"
+_ERROR_KINDS = {
+    "rate_limit": "Claude's rate or usage limit is reached — try again later",
+    "billing_error": _BILLING,
+    "account_on_hold": _BILLING,
+    "overloaded": _UNAVAILABLE,
+    "server_error": _UNAVAILABLE,
+}
+_PROVIDER_FAILED = "the agent's request to its provider failed"
 
 
 class _Fault(Exception):
     """A run's end with a cause of the bridge's own wording."""
+
+
+def _known(code: object, data: object) -> str | None:
+    """The sentence for an error the bridge knows, else None."""
+    if code == _AUTH_REQUIRED:
+        return _SIGNED_OUT
+    kind = data.get("errorKind") if isinstance(data, dict) else None
+    return _ERROR_KINDS.get(kind) if isinstance(kind, str) else None
 
 
 def _mode(options):
@@ -337,7 +361,9 @@ class Run:
         if transport.fault:
             return transport.fault
         # Never the error's message: the agent wrote it.
-        return "the agent refused a request" if isinstance(exc, RequestError) else _STOPPED
+        if isinstance(exc, RequestError):
+            return _known(exc.code, exc.data) or "the agent refused a request"
+        return _STOPPED
 
     async def _ask_first(self, connection, session: str) -> None:
         """The agent has to ask before each call; no prompt is sent unless it says it will."""
@@ -346,7 +372,7 @@ class Run:
                 config_id="mode", session_id=session, value="default", type="id"
             )
         except RequestError as exc:
-            raise _Fault(_NO_MODE) from exc
+            raise _Fault(_known(exc.code, exc.data) or _NO_MODE) from exc
         if getattr(_mode(answer.config_options), "current_value", None) != "default":
             raise _Fault(_NO_MODE)
 
@@ -377,6 +403,8 @@ class Run:
                 self._decide("completed")
             elif reason in _REASONS:
                 self._decide("failed", _REASONS[reason])
+            elif reason == "error" and (error := getattr(update, "error", None)) is not None:
+                self._decide("failed", _known(error.code, error.data) or _PROVIDER_FAILED)
             else:
                 self._decide("failed", "the agent ended its turn without a known reason")
 

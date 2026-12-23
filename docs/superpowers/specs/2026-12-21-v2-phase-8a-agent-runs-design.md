@@ -191,6 +191,8 @@ No run gets `remove_questions` or `list_subjects`. The tool surface stays at 11.
 - **Model and effort** are the agent's defaults.
 - **Which Claude runs.** `claude-agent-acp` starts the Claude Code shipped inside its own package, not the installed `claude`, which the checks require and the sandbox opens read-only (read from the adapter 0.115.1). The run signs in with the student's own account. `CLAUDE_CODE_EXECUTABLE` is not passed on.
 
+**A failed turn's cause** is a fixed sentence chosen from the error's code and its `data.errorKind`, never its message: signed out, a rate or usage limit, a billing problem, the provider unavailable, or otherwise that the request to the provider failed.
+
 **The permission seam.** Before the prompt, the bridge sets `mode` to `default` and checks the reply. If the mode did not take, the run fails and no prompt is sent. It then answers each permission request: `allow_once` for a tool on the run's list, `cancelled` for anything else. A mode reported as anything but `default` after the prompt ends the run `failed`, "the agent left the permission mode".
 
 **Violations.** The bridge ends the run as violated on a permission request or a tool call for anything outside the run's list, and when a turn ends with a call that was reported and never named. A call the agent never reports is invisible to the bridge, which forwards it: the token's scope at Core is what stops it. Core does the same on a refused message.
