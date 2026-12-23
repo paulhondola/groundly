@@ -22,4 +22,4 @@ You handle the blockers from one review, or one finding an automatic check repor
 
 ## Return
 
-A short report: `done` or `blocked`, the commits, the checks you ran with their results, any question, and a line starting with `Differs from the spec:` for each gap against the spec you found and didn't fix, naming the criterion. In the first stage, each blocker as confirmed or disputed with its evidence.
+A short report: `done` or `blocked`, the commits, the checks you ran with their results, any question, and a line starting with `Differs from the spec:` for each gap against the spec you found and didn't fix, naming the criterion and ending with `Breaks:` and the words from "What a blocker breaks" in `.claude/skills/review/protocol.md`, or `none`. In the first stage, each blocker as confirmed or disputed with its evidence.

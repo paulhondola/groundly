@@ -3,9 +3,9 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { gh, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
-import { approvedPlan, checkFiles, loadActive, openBlockers, openDifferences, pendingTask, save, type CiRecord, type Review, type Run } from "./run.ts";
-import { openPhaseClashes, schemaClashes } from "./schema.ts";
+import { fetchMain, gh, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
+import { approvedPlan, BREAKS, checkFiles, loadActive, openBlockers, openDifferences, pendingTask, save, type CiRecord, type Review, type Run } from "./run.ts";
+import { openPhaseClashes } from "./schema.ts";
 
 export interface PullRequest {
   number: number;
@@ -126,7 +126,7 @@ export async function ci(root: string, { wait = sleep, write = unguarded, bind =
 }
 
 function mergeBase(root: string): string {
-  git(root, "fetch", "origin", "main");
+  fetchMain(root);
   return git(root, "merge-base", "--all", "origin/main", "HEAD");
 }
 
@@ -147,7 +147,7 @@ function requiredRoles(run: Run, open: Set<string>): string[] | null {
 
 // Records the review of the current commit.
 export function review(root: string, report: Review) {
-  const { run } = publishedRun(root);
+  const { run, pr } = publishedRun(root);
   requireCondition(Array.isArray(report?.coverage) && Array.isArray(report?.findings), "Not a review report");
   requireCondition(report.head === run.head, "The review is stale: it covers another commit");
   requireCondition(report.mergeBase === mergeBase(root), "The review used another merge base");
@@ -166,12 +166,22 @@ export function review(root: string, report: Review) {
   for (const finding of report.findings) {
     requireCondition(["blocker", "advice"].includes(finding?.severity), "A finding's severity is blocker or advice");
     requireCondition(finding.waived === undefined || isText(finding.waived), "A waived blocker needs Paul's reason");
+    if (finding.severity !== "blocker") continue;
+    const breaks = finding.breaks ?? [];
+    const nothing = breaks.length === 1 && breaks[0] === "none";
+    requireCondition(nothing || (breaks.length && breaks.every((word) => BREAKS.includes(word))),
+      `A blocker says what it breaks: ${BREAKS.join(", ")} or none`);
+    if (finding.deferred === undefined) continue;
+    const issues = pr.url.replace(/pull\/\d+$/, "issues/");
+    requireCondition(finding.deferred.startsWith(issues) && /^\d+$/.test(finding.deferred.slice(issues.length)),
+      `A deferred blocker needs the URL of its issue: ${issues}<number>`);
+    requireCondition(nothing, `Only a blocker that breaks nothing can be deferred: ${breaks.join(", ")} can't wait`);
   }
   // A later review reads only the fix, so earlier advice and waivers it doesn't mention still count.
-  // Only a blocker replaces a waiver: the same finding as advice would let the PR merge without Paul.
-  const kept = (run.review?.findings ?? []).filter((old) => (old.severity === "advice" || old.waived)
+  // Only an open blocker replaces a waiver: the same finding as advice, or deferred, would let the PR merge without Paul.
+  const kept = (run.review?.findings ?? []).filter((old) => (old.severity === "advice" || old.waived || old.deferred)
     && !report.findings.some((found) => found.role === old.role && found.where === old.where && found.problem === old.problem
-      && (found.severity === "blocker" || old.severity === "advice")));
+      && (old.severity === "advice" || (found.severity === "blocker" && !(old.waived && found.deferred && !found.waived)))));
   const combined = { ...report, findings: [...report.findings, ...kept] };
   save(root, { ...run, review: combined, ...(run.landing && held ? { landing: { ...run.landing, reviewed: run.head } } : {}) });
   return { blockers: openBlockers(combined), advice: adviceIn(combined) };
@@ -191,8 +201,6 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
   requireCondition(report.mergeBase === mergeBase(root), "The merge base changed since the review");
   requireCondition(!openBlockers(report).length, "The review has open blockers");
   requireCondition(!openDifferences(run).length, "Paul hasn't decided on every difference from the spec");
-  const [clash] = schemaClashes(root, "HEAD", "origin/main");
-  requireCondition(!clash, `main also changed the database in ${clash}. Take main in and give this branch's change the next SCHEMA_VERSION`);
   const phaseClashes = openPhaseClashes(root);
   checkFiles(root, run.base, approvedPlan(root, run).body);
 
@@ -216,9 +224,8 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
       save(root, { ...run, ci: found?.status === "completed" ? ciRecord(run.head, found) : null });
       throw new Error("CI hasn't passed for this commit");
     }
-    requireCondition(pr.mergeable === "MERGEABLE", pr.mergeable === "UNKNOWN"
-      ? "GitHub hasn't worked out whether the PR conflicts with main"
-      : "The PR conflicts with main");
+    // Landing settles a conflict with main.
+    requireCondition(pr.mergeable !== "UNKNOWN", "GitHub hasn't worked out whether the PR conflicts with main");
 
     const binding = { url: pr.url, number: pr.number };
     if (pr.isDraft) {
@@ -231,12 +238,13 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
         throw new Error("The PR moved to another commit while it was being marked ready, so it is a draft again");
       }
     }
-    save(root, { ...run, landing: { reviewed: run.head, laps: 0, fixed: [] }, pr: binding, readyPending: false });
+    save(root, { ...run, landing: { reviewed: run.head, laps: 0, fixed: [], ...(run.resolved?.length ? { hold: "conflict resolved by an agent" } : {}) }, pr: binding, readyPending: false });
     return {
       number: pr.number,
       url: pr.url,
       advice: adviceIn(finalReport),
       waived: finalReport.findings.filter((finding) => finding.waived),
+      deferred: finalReport.findings.filter((finding) => finding.deferred),
       rounds: run.rounds,
       notes: run.notes,
       schemaClashes: phaseClashes,

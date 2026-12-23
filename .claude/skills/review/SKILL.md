@@ -44,11 +44,11 @@ Run only these reviewers, in parallel:
 
 `requirements-reviewer` and `security-reviewer` read the whole patch again, because the serious problems found late in earlier phases were in original code, not in a fix. The others read only `git diff --no-ext-diff --no-textconv --find-renames <since> HEAD`. Name the roles you left out in the report.
 
-Give each the last round's blockers, including waived ones, and the criteria requirements-reviewer left unmet or uncertain. For the roles that read only the fix, replace "Review the whole pinned change from your perspective." in the request with:
+Give each the last round's blockers, including waived ones and those moved to an issue, and the criteria requirements-reviewer left unmet or uncertain. For the roles that read only the fix, replace "Review the whole pinned change from your perspective." in the request with:
 
-> Review what changed since <since> from your perspective, and follow it into the callers, stored data and locks it touches. Check the same case on the other side of any condition it changed. Don't look for new problems elsewhere in the PR, but report one you come across. If you raised one of the listed blockers, say whether it is fixed, and report it again if it isn't.
+> Review what changed since <since> from your perspective, and follow it into the callers, stored data and locks it touches. Check the same case on the other side of any condition it changed. Don't look for new problems elsewhere in the PR, but report one you come across. If you raised one of the listed blockers, say whether it is fixed, and report it again if it isn't. Report one that was moved to an issue again only if it breaks something after all, and name what.
 
-For requirements-reviewer and security-reviewer, keep the whole pinned change and add: "If you raised one of the listed blockers, say whether it is fixed, and report it again if it isn't. Check your earlier answers against the evidence again. Don't carry them over." A reviewer that raised none of the listed blockers and finds its area untouched returns `no applicable change`. One that raised a blocker always reviews whether it is fixed.
+For requirements-reviewer and security-reviewer, keep the whole pinned change and add: "If you raised one of the listed blockers, say whether it is fixed, and report it again if it isn't. Report one that was moved to an issue again only if it breaks something after all, and name what. Check your earlier answers against the evidence again. Don't carry them over." A reviewer that raised none of the listed blockers and finds its area untouched returns `no applicable change`. One that raised a blocker always reviews whether it is fixed.
 
 ## Freshness
 
@@ -60,7 +60,7 @@ Check claims against the pinned source. Group by root cause, retaining all impac
 
 Choose the first applicable verdict.
 
-1. **Block** for a substantiated unsafe defect, violated binding guarantee or unmet mandatory criterion. Flag any incomplete coverage or staleness alongside the verdict.
+1. **Block** for a substantiated unsafe defect, violated binding guarantee or unmet mandatory criterion. A blocker that every reviewer who raised it says breaks `none` doesn't block. List it under "Can wait". Flag any incomplete coverage or staleness alongside the verdict.
 2. **Incomplete** for failed roles, unexplained omissions, material evidence gaps, unresolved material disputes or stale scope.
 3. **Ready with advice** for supported nonblocking improvements only.
 4. **Ready** for complete coverage without findings.
