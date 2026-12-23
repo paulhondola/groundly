@@ -107,12 +107,12 @@
             nears first place, went from {unranked.mrr.toFixed(3)} to {before.mrr.toFixed(3)}.
           </li>
           <li>
-            Meaning alone found the exact page in {meaning.hits} of {QUERIES} queries, the full search in
-            {after.hits}.
+            Splitting by structure <a href="#compare">was a tie</a>: MRR {before.mrr.toFixed(3)} before,
+            {after.mrr.toFixed(3)} after, on {QUERIES} queries.
           </li>
           <li>
-            Splitting by structure <a href="#compare">was a tie</a>: {before.mrr.toFixed(3)} before,
-            {after.mrr.toFixed(3)} after, on {QUERIES} queries.
+            Meaning alone had the exact page in the top eight for {meaning.hits} of {QUERIES} queries, the
+            full search for {after.hits}.
           </li>
           <li>
             After <a href="#pipeline">swapping the splitter</a>, indexing {FILES} files took
@@ -125,8 +125,8 @@
         <h3>Still open</h3>
         <p>
           The question itself. <a href="#ocr">Two more OCR engines</a> and
-          <a href="#ranking">a second way to combine rankings</a> are planned but not built, so what each
-          one changes hasn’t been counted.
+          <a href="#ranking">a second way to combine rankings</a> are planned, so what they change
+          hasn’t been counted.
         </p>
       </div>
     </div>

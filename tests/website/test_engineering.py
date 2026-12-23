@@ -51,7 +51,7 @@ async def test_the_page_says_which_key_the_agent_never_holds(engineering):
         "An agent that never holds the run key."
     )
     text = await engineering.locator("main").evaluate(
-        "(main) => [...main.children].filter((part) => !part.matches('.rewind'))"
+        "(main) => [...main.children].filter((part) => !part.matches('#board, #run'))"
         ".map((part) => part.innerText).join(' ')"
     )
     assert re.findall(r"(\w+) keys?\b", text) == ["run", "run"]
