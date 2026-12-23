@@ -33,6 +33,10 @@ uv run --locked pytest tests/website -q
 | `recorded/`            | What the hand-written site at `a21feea` drew and computed, and `trace.js`, which sums up a scene drawing. Tests compare the site with it                                                                                                        |
 | `static/`              | Copied into the build as it is: `grain.png`, `mark.svg` and `fonts/`, which holds Geist and Geist Mono, and Dune Rise for the name and the opening and closing titles. All are under the SIL Open Font License, with a licence file beside them |
 
+## Publishing
+
+A push to `main` that changes `website/` publishes the site to GitHub Pages, through `.github/workflows/website.yml`. It can also be started by hand from the Actions tab. The repository's Pages source must be set to GitHub Actions.
+
 ## Changing things
 
 | To change                                                                        | Edit                                                                                                             |
