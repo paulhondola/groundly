@@ -74,7 +74,7 @@ In that test, after `session("main", main);` add the coordinator, whose shell we
 
 **Interfaces:**
 - Produces: `update(root: string): Status` in `land.ts`, run as `deliver update` under the writing claim.
-- Produces: on `Run`, `update?: { target: string; conflicts: string[] }` while a resolver works, and `resolved?: boolean` once an agent's resolution was accepted. Task 3 reads `resolved`.
+- Produces: on `Run`, `update?: { target: string; conflicts: string[] }` while a resolver works, and `resolved?: string[]`, the accepted merge commits whose conflict an agent resolved. `Status` shows `resolved` too. Task 3 reads it.
 - Produces: `status().next` can be `{ step: "update" }`, and `{ step: "resolve", target, conflicts }` now also appears before landing.
 
 **Behavior**
@@ -132,7 +132,7 @@ test("a conflict before landing goes to a resolver, also in a new session", (t) 
   assert.deepEqual(nextStep(f.root), { step: "update" });
   assert.deepEqual(update(f.root).next, second);
   assert.equal(recorded(f.root).update, undefined);
-  assert.equal(recorded(f.root).resolved, true);
+  assert.deepEqual(recorded(f.root).resolved, [f.head()]);
 });
 
 test("main moving while a resolver works before landing needs one more update", (t) => {
@@ -229,12 +229,12 @@ Change the existing test "merging main needs acceptance" to the new rule. It mer
 - `needsAcceptance` compares the plan first, as today, then ignores such a merge.
 - `start` without `--accept` skips `checkFiles` for such a merge, because the old base would blame the branch for `main`'s files. `update` and `land` check it against the new base.
 - `status`, with no `landing` and after `needsAcceptance`: such a merge gives `update`, and a saved `update` at the run's head gives `resolve`. Both come before the task steps.
-- `start --accept` clears a saved `update`. If one was saved, it sets `resolved`.
+- `start --accept` clears a saved `update`. If one was saved, it adds `HEAD` to `resolved`.
 
 - [ ] **Step 4: Implement in `land.ts` and `cli.ts`**
 
 - Split what `land` has, without changing its behavior or messages: one function checks the merge at `HEAD` against `resolving` or the fetched commit and returns the new `head` and `base`. Another tries the merge and returns the conflicted paths, or null after a clean one.
-- `update` uses both. On acceptance it saves the new `head` and `base`, removes `update`, sets `resolved` if an agent resolved a conflict (it stays set through later updates), and sets an existing review's `head` to `""`, the mark `start --accept` uses for "full review due".
+- `update` uses both. On acceptance it saves the new `head` and `base`, removes `update`, adds the merge to `resolved` if an agent resolved a conflict, and sets an existing review's `head` to `""`, the mark `start --accept` uses for "full review due".
 - The refusal while landing says to use `deliver land`.
 
 - [ ] **Step 5: Run the tests.** The new tests and every landing test pass, the latter unchanged. Then `pnpm check` and `pnpm test`.
@@ -249,7 +249,7 @@ Change the existing test "merging main needs acceptance" to the new rule. It mer
 
 **Interfaces:**
 - Consumes: `run.resolved` from Task 2.
-- Produces: `ready` accepts `mergeable` `MERGEABLE` and `CONFLICTING`, and still refuses `UNKNOWN`. With `run.resolved` the new `landing` has `hold: "conflict resolved by an agent"`.
+- Produces: `ready` accepts `mergeable` `MERGEABLE` and `CONFLICTING`, and still refuses `UNKNOWN`. With a non-empty `run.resolved` the new `landing` has `hold: "conflict resolved by an agent"`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -327,17 +327,18 @@ def test_a_plan_can_name_the_phases_it_lands_after():
 - [ ] **Step 3: Edit the deliver skill**
 
 - After "A session started in the main checkout is yours to catch": the one exception is a `phase-lead` agent that a `/wave` started. It works from there and follows its own file where the two differ.
-- `ci` row: on `conflicted`, run `deliver update`. `missing` and `pending` still go to Paul.
+- `ci` row: on `conflicted`, run `deliver update`, or `deliver land` when `status` shows a `landing`. `missing` and `pending` still go to Paul.
 - `resolve` row: after the resolver, run `deliver land`, or `deliver update` when `status` shows no `landing`.
 - New `update` row: run `deliver update`. If it refuses, ask Paul.
+- `held` row: for each merge in `resolved`, also show `git show --remerge-diff <merge>`.
 - New short section, "Taking `main` in": `deliver update` is used at a plan gate that names another phase, and on `conflicted`. While tasks are left, a `plan-checker` then compares the remaining tasks with the merged code, and any problem goes to Paul before the next task. An agreed plan change is committed alone, read by one `plan-checker` and accepted with `deliver start <plan> --accept`.
-- Late rounds: "the third review" means the third round of fixes and reviews. A full review caused by taking `main` in doesn't count. `status` shows the fix rounds used.
+- Late rounds: they apply once `rounds.review.heads` in `status` has two entries, instead of "from the third review on". A full review caused by taking `main` in doesn't count.
 - The rule "Never edit … the plan beyond that one line" also allows a plan change Paul agreed to there.
 
 - [ ] **Step 4: Edit the others**
 
-- `phase`: the header line and its meaning. A task that needs another phase's code comes last, behind a gate that names the phase and says that `main` is taken in there. The handover offers `/wave <plan>`, typed in the main checkout, beside `/deliver <plan>`.
-- `merge-resolver`: it may be started before landing, and before a run begins with a `target` and no conflicts. It then merges and commits in the same way.
+- `phase`: the header line and its meaning. A task that needs another phase's code comes last, behind a gate that names the phase and says that `main` is taken in there. That phase is also on the header line. The handover offers `/wave <plan>`, typed in the main checkout, beside `/deliver <plan>`.
+- `merge-resolver`: it may be started before landing, and before a run begins with a `target` and no conflicts. It then merges and commits in the same way. If `MERGE_HEAD` already is `target`, it skips the merge command and finishes that merge. If it is another commit, it returns `blocked`.
 - `plan-checker`: when it gets a commit and a first open task, it checks only the remaining tasks against the code at that commit.
 - `retro`: in a wave the recorded session is shared. Open `~/.claude/projects/*/<session>/subagents/`, take the agents whose `.meta.json` has `agentType` `phase-lead` and the description `Deliver <phase>`, then those whose `parentAgentId` is one of these. A phase can have had several leads. The phase's lead and workers must have stopped, not the whole session. Report the coordinator's own tokens once, for the wave.
 
@@ -382,7 +383,10 @@ def test_a_wave_is_started_by_a_person_and_its_leads_run_on_opus():
 
 - Its input: plan, absolute phase root, branch, main checkout path, and any answers already given.
 - It runs the script as `cd <phase root> && node <main checkout>/factory/src/cli.ts <command>`, so an older phase branch works and every lead uses the same version.
-- First steps: check the root and branch, claim, take `main` in with a `merge-resolver` if the branch lacks it, then `deliver start <plan>`. On a refused claim it returns `stopped` with the owner. It recovers a claim only when the coordinator says that the old lead has stopped.
+- First steps: check the root and branch, claim, run `deliver status`.
+  - **A run exists:** `deliver start <plan>` and follow `status`. Never merge outside the script's steps.
+  - **No run yet:** if the branch lacks `origin/main`, a `merge-resolver` takes it in and a `plan-checker` compares the plan with the merged code. A resolved conflict or a plan problem is a `question`. Then `deliver start <plan>`. Answers given before the start are saved with `deliver note` right after it.
+- On a refused claim it returns `stopped` with the owner. It uses `claim recover` only when the coordinator allows it.
 - A `git merge` in progress in the checkout (`MERGE_HEAD` exists) belongs to a resolver that stopped. A new `merge-resolver` finishes it.
 - One return per reply, first line `<phase>: <word>`. Waiting for its own background command is not a return.
 
@@ -393,6 +397,7 @@ def test_a_wave_is_started_by_a_person_and_its_leads_run_on_opus():
 - The model check of the deliver skill, before the first step and after every resume.
 - The wait for a held PR: one background command per PR, `until [ "$(gh pr view <n> --json state -q .state)" != OPEN ]; do sleep 300; done`. A failed `gh` call must not end it as merged: the coordinator reads the state again when it wakes.
 - After each return, the main checkout is still on the noted commit and clean.
+- Every return ends that lead's turn to land.
 
 - [ ] **Step 5: Run the architecture tests.** Expected: PASS.
 
@@ -412,7 +417,7 @@ def test_a_wave_is_started_by_a_person_and_its_leads_run_on_opus():
 
 **Gate:** Paul starts this, because only they can type `/wave`. It uses their Claude quota.
 
-- [ ] **Step 1: Prepare** the fixture from the runbook, with `GROUNDLY_WORKSPACE_HOME` unset, the `gh` stand-in, and three plans of two small tasks each, registered with `workspace plan`. The second has ``**Lands after:**`` the first and a gated last task that conflicts with it. Give Paul the folder and the one line to type.
-- [ ] **Step 2: Record** the spec's nine steps in the runbook: the version, what happened, and whether the design holds. Also run one plan with a plain `/deliver` on the same fixture (acceptance 4).
+- [ ] **Step 1: Prepare** the fixture from the runbook, with `GROUNDLY_WORKSPACE_HOME` unset, the `gh` stand-in, and three plans of two small tasks each, registered with `workspace plan`. The second has ``**Lands after:**`` the first, changes the same lines in its first task, and has a gated last task. One plan's change fails CI once in the stand-in. Give Paul the folder and two lines: `/wave` with the first two plans, and `/wave` with the third for after the first has merged.
+- [ ] **Step 2: Record** the spec's nine steps in the runbook: the version, what happened, and whether the design holds. Also try `/wave` from a worktree and from a main checkout with an uncommitted file (acceptance 1), run one plan with a plain `/deliver` on the same fixture (acceptance 4), and resume the wave once in a new session, so the old claims have to be recovered.
 - [ ] **Step 3: Decide.** Steps 2, 3, 6 and 8 must pass. If one fails without a small fix, Tasks 4 to 6 don't merge, and waves run as one `/deliver` session per phase. Tasks 1 to 3 can still merge.
 - [ ] **Step 4: Commit** the record as `docs(factory): record the wave rehearsal`, then open the PR and run `/review` on it.
