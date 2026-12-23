@@ -43,7 +43,17 @@ def test_a_host_importing_a_handler_breaks_the_contract(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "module", ["subjects", "retrieval", "indexing", "jobs", "system", "grounding", "practice"]
+    "module",
+    [
+        "subjects",
+        "retrieval",
+        "indexing",
+        "jobs",
+        "system",
+        "grounding",
+        "practice",
+        "sharing",
+    ],
 )
 def test_a_module_cannot_reach_another_modules_internals(tmp_path, module):
     shutil.copytree(ROOT / "apps/server/src/groundly_server", tmp_path / "groundly_server")

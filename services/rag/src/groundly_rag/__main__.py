@@ -9,6 +9,7 @@ from pathlib import Path
 
 import uvicorn
 from groundly_telemetry import setup_logging, setup_tracing, shutdown_tracing
+from groundly_telemetry.service import write_port
 
 from groundly_rag.app import create_app
 from groundly_rag.embedder import Embedder, HashEmbedder
@@ -24,13 +25,6 @@ def _on_signal(_signum, _frame) -> None:
     raise SystemExit(0)
 
 
-def _write_port(out_fd: int, port: int) -> None:
-    try:
-        os.write(out_fd, f"{port}\n".encode())
-    finally:
-        os.close(out_fd)
-
-
 def main() -> None:
     out = os.dup(1)
     os.dup2(2, 1)
@@ -40,7 +34,7 @@ def main() -> None:
     port = sock.getsockname()[1]
 
     try:
-        _write_port(out, port)
+        write_port(out, port)
         token = os.environ.pop("GROUNDLY_RAG_TOKEN")  # children (the extractor) never inherit it
         os.environ.setdefault("HF_HUB_OFFLINE", "1")
         os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")

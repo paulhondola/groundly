@@ -421,3 +421,37 @@ async def test_cache_clear_preserves_search_and_page(started, monkeypatch):
 
     after = await snapshot_evidence()
     assert after == before
+
+
+def test_a_subject_round_trips_through_a_bundle(started, corpus, tmp_path, monkeypatch):
+    home, _env, groundly = started
+    monkeypatch.setenv("GROUNDLY_HOME", str(home))
+    info = runtime.read_start()
+    assert info is not None
+    client = GroundlyClient(info.url)
+
+    def hits(subject):
+        searched = groundly("search", subject, MEMORY_QUERY)
+        assert searched.returncode == 0, searched.stdout + searched.stderr
+        return re.findall(rf"groundly://{subject}/(\S+)", searched.stdout)
+
+    indexed = groundly("index", "demo", str(corpus))
+    assert indexed.returncode == 0, indexed.stdout + indexed.stderr
+    original = hits("demo")
+    assert original[0] == "corpus/Lectures/02-memory.pdf#page=1"
+    bundle = tmp_path / "demo.groundly"
+    exported = groundly("export", "demo", "--to", str(bundle))
+    assert exported.returncode == 0, exported.stdout + exported.stderr
+
+    assert client.status().rag.models
+    unloaded = groundly("models", "unload")
+    assert unloaded.returncode == 0, unloaded.stdout + unloaded.stderr
+    assert "RAG stopped" in unloaded.stdout
+
+    imported = groundly("import", str(bundle), "--as", "demo2")
+    assert imported.returncode == 0, imported.stdout + imported.stderr
+    rag = client.status().rag
+    # Running, so the empty list is RAG's own answer and not that of a stopped service.
+    assert (rag.state, rag.models) == ("running", [])
+
+    assert hits("demo2") == original

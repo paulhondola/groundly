@@ -1,0 +1,104 @@
+#track{height:auto}
+main{position:relative;min-height:100svh;height:auto;overflow:visible}
+section{padding:1svh 0 5svh}
+canvas{display:block;width:min(78vw,42svh,480px)}
+h1{font-size:clamp(39px,min(7.7vw,8svh),94px);text-wrap:balance;margin:1.6svh auto 2svh;width:94%}
+main p{width:min(90%,650px);min-height:0}
+.actions,.formats{display:flex;align-items:center;justify-content:center;gap:12px}
+.actions{margin-top:3.5svh}
+.actions button,#practice form button{border:1px solid #39404a;border-radius:10px;font-size:15px;padding:13px 20px;color:#e7eaee}
+.actions button:first-child,#practice form button{background:#e7eaee;color:#0b0d10;font-weight:600}
+.actions button:hover,#practice form button:enabled:hover{border-color:white;box-shadow:0 0 0 2px #ffffff30}
+footer{justify-content:center;gap:4vw}
+footer button{padding:10px 0}
+footer b{font:12px M,monospace;color:#828c9c;margin-right:8px}
+#steps{align-items:center}
+#steps canvas,#practice canvas{width:clamp(64px,10svh,108px);flex:none}
+#practice{display:grid;grid-template-columns:29% 67%;gap:4%;align-items:center;min-height:100svh;padding:8svh 0;border-top:1px solid var(--line)}
+#practice h2{font-size:clamp(35px,4vw,60px)}
+#practice p{font-size:17px}
+#practice canvas{margin-bottom:20px}
+.formats{justify-content:flex-start;border-bottom:1px solid #343943;margin-bottom:24px;gap:20px}
+.formats button{border-bottom:2px solid transparent;padding:8px 0 12px}
+.formats [aria-pressed=true]{color:white;border-color:white}
+fieldset{padding:0;margin:0;border:0;min-width:0;counter-reset:choice}
+legend{font-size:clamp(21px,2vw,30px);letter-spacing:-.03em;font-weight:550;margin-bottom:18px}
+#practice label,#practice textarea{display:flex;align-items:center;gap:12px;position:relative;background:#0b0d10;border:1px solid #2a3039;border-radius:10px;padding:12px;margin:9px 0;cursor:pointer;color:#e7eaee;font:inherit;width:100%}
+#practice textarea{resize:vertical;cursor:text}
+#practice input{position:absolute;opacity:0}
+#practice label:before{content:counter(choice,upper-alpha);counter-increment:choice;background:#1a1e25;padding:6px 10px;border-radius:6px;font:14px M,monospace}
+#practice label:hover,#practice label:has(:checked){border-color:#b7c1d0;background:#1b2028}
+#practice label:has(:focus-visible){outline:2px solid white}
+#practice label:has(:checked):before{background:#e7eaee;color:#12151a}
+#practice form button{margin-top:14px}
+#practice form button:disabled{opacity:.42;cursor:default}
+#practice details{margin-top:16px}
+#practice ol{padding-left:22px;font-size:14px;color:#a6aeba;line-height:1.8}
+#practice .history{margin-top:30px}
+#practice .jump{margin-top:16px;padding-left:0}
+@media(max-width:950px){
+ #practice{display:block;padding:36px 0;min-height:0}
+ #practice canvas{float:right;margin:0;width:58px}
+ #practice h2{font-size:30px;margin:10px 0}
+ #practice p{font-size:15px;min-height:0;margin-bottom:18px}
+ #steps canvas{width:46px}
+ #steps{gap:4px}
+ .rail{padding-bottom:0}
+ .story{min-height:66svh}
+ .formats{gap:14px}
+ .formats button{font-size:13px}
+}
+@media(max-width:600px){
+ header{height:60px}
+ section{padding-top:46px}
+ footer{height:auto;flex-direction:row;gap:4vw;padding:15px 0}
+ footer button{font-size:12px}
+ footer b{display:block;margin:0 0 6px}
+ .actions{gap:8px}
+ .actions button{font-size:14px;padding:12px}
+ #practice .sheet{padding:16px}
+}
+.progressNote{margin-top:20px;padding:12px 0;border-top:1px solid #343943;font-size:15px;line-height:1.55}
+#practice .history summary{font:14px G,Arial;color:#cdd4dd;padding:10px 12px}
+#practice ol{max-height:120px;overflow:auto}
+@media(min-width:951px){
+ .viewer :is(#steps,#window,.hint){width:min(100%,102svh)}
+}
+@media(max-width:400px){
+ .formats{gap:10px}
+ .formats button{font-size:12px}
+ .actions button{font-size:13px;padding:10px}
+}
+
+/* Keep the large swarm in view through all three transformations. */
+#track{height:340svh}
+main{position:sticky;top:0;height:100svh;min-height:0}
+main footer{position:relative}
+main footer:before{content:'';position:absolute;top:-1px;left:0;height:1px;background:#d7dee8;width:var(--progress)}
+main footer [aria-current=true],main footer [aria-current=true] b{color:#fff}
+main footer [aria-current=true]{text-decoration:underline;text-underline-offset:7px}
+main p{min-height:4.5em}
+main section{padding-bottom:2svh}
+@media(max-width:600px){
+ main footer{gap:6vw}
+ main footer button:first-child{padding-top:30px}
+ h1{font-size:min(9vw,5.4svh);max-width:96%}
+ main p{min-height:6em}
+ main canvas{width:min(78vw,38svh)}
+}
+@media(max-height:620px){
+ main canvas{width:30svh}
+ main h1{font-size:5.5svh;margin:5px auto}
+ main p{font-size:13px;min-height:0}
+ main .actions{margin-top:10px}
+ main .actions button{padding:8px 12px}
+}
+@media(max-height:460px){
+ main section{display:grid;grid-template-columns:30% 65%;padding:0 3%;gap:3px 5%;align-content:center}
+ main canvas{grid-row:1/5;width:min(28vw,42svh);justify-self:center}
+ main p{width:100%;margin:auto}
+ main small{display:none}
+ main .actions{margin-top:4px}
+ main footer{padding:0}
+ main header{height:44px}
+}

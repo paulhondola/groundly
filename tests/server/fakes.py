@@ -1,6 +1,7 @@
 """In-memory stand-ins for Core's outbound ports."""
 
 from dataclasses import replace
+from pathlib import Path
 
 from groundly_contracts.api import FileOutcome
 from groundly_server.modules.jobs import FINISHED, Job
@@ -10,6 +11,9 @@ from groundly_server.modules.subjects import Material
 class InMemorySubjectStore:
     def __init__(self) -> None:
         self.rows: dict[str, dict[tuple[str, str], Material]] = {}
+
+    def at(self, home: Path) -> "InMemorySubjectStore":
+        return self
 
     async def materials(self, subject: str) -> list[Material]:
         return sorted(
@@ -61,6 +65,9 @@ class InMemoryJobStore:
 
     async def recent(self, limit: int = 50) -> list[Job]:
         return [replace(j) for j in sorted(self.jobs.values(), key=lambda j: -(j.id or 0))][:limit]
+
+    async def since(self, created_at: str) -> list[Job]:
+        return [j for j in await self.recent(len(self.jobs)) if j.created_at >= created_at]
 
     async def unfinished(self) -> list[Job]:
         return [replace(j) for j in self.jobs.values() if j.state not in FINISHED]

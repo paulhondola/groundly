@@ -24,7 +24,10 @@ from groundly_server.modules.subjects import StoreTooNew
 
 # 2: jobs.unavailable_sources, added in place.
 # 3: jobs.cache_warnings, job_items.cache_stats, job_items.cache_warnings, added in place.
-SCHEMA_VERSION = 3
+# 4: jobs.params, or a run's jobs.flow, topic_id, agent, gate_writes and isolation: two builds
+#    used this number for different columns.
+# 5: whichever of those a version 4 file lacks, added in place.
+SCHEMA_VERSION = 5
 
 metadata = MetaData()
 jobs_table = Table(
@@ -43,6 +46,12 @@ jobs_table = Table(
     Column("reason", Text),
     Column("unavailable_sources", JSON(none_as_null=True)),
     Column("cache_warnings", JSON(none_as_null=True)),
+    Column("flow", Text),
+    Column("topic_id", Integer),
+    Column("agent", Text),
+    Column("gate_writes", JSON(none_as_null=True)),
+    Column("isolation", Text),
+    Column("params", JSON(none_as_null=True)),
 )
 items_table = Table(
     "job_items",
@@ -98,6 +107,18 @@ class SqlJobStore:
                             conn.execute(
                                 text("ALTER TABLE job_items ADD COLUMN cache_warnings JSON")
                             )
+                if version < 5:
+                    present = _columns(conn, "jobs")
+                    for column, kind in (
+                        ("params", "JSON"),
+                        ("flow", "TEXT"),
+                        ("topic_id", "INTEGER"),
+                        ("agent", "TEXT"),
+                        ("gate_writes", "JSON"),
+                        ("isolation", "TEXT"),
+                    ):
+                        if column not in present:
+                            conn.execute(text(f"ALTER TABLE jobs ADD COLUMN {column} {kind}"))
             if version < SCHEMA_VERSION:
                 conn.execute(text(f"PRAGMA user_version = {SCHEMA_VERSION}"))
         self._engine_ = engine
@@ -138,6 +159,13 @@ class SqlJobStore:
 
     async def recent(self, limit: int = 50) -> list[Job]:
         return await self._select(select(Job).order_by(jobs_table.c.id.desc()).limit(limit))
+
+    async def since(self, created_at: str) -> list[Job]:
+        return await self._select(
+            select(Job)
+            .where(jobs_table.c.created_at >= created_at)
+            .order_by(jobs_table.c.id.desc())
+        )
 
     async def unfinished(self) -> list[Job]:
         return await self._select(

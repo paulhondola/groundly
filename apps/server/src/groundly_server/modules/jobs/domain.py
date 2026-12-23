@@ -1,7 +1,7 @@
 """Job lifecycle. Timestamps are passed in; the domain never reads a clock."""
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 JobState = Literal[
     "queued", "running", "succeeded", "failed", "interrupted", "cancelling", "cancelled"
@@ -9,6 +9,9 @@ JobState = Literal[
 FINISHED = frozenset({"succeeded", "failed", "interrupted", "cancelled"})
 SERVER_STOPPED = "server stopped"
 CORE_EXITED = "Core exited unexpectedly"
+MAX_WORKING_RUNS, MAX_WAITING_RUNS, RUN_LIMIT_SECONDS = 5, 10, 1200.0
+# The gate writes of a run that wrote nothing.
+NO_WRITES = {"maps": 0, "questions": 0, "rejected": 0, "reviews": 0}
 
 
 class JobNotFound(LookupError):
@@ -33,16 +36,61 @@ class NotRetryable(RuntimeError):
         )
 
 
+class JobFailed(RuntimeError):
+    """A failure whose message is the job's cause."""
+
+
 class RetryRefused(RuntimeError):
-    def __init__(self, job_id: int, queued_id: int, subject: str) -> None:
+    def __init__(self, job_id: int, queued_id: int, subject: str, covered: bool) -> None:
+        after = "it will pick up the same changes"
+        if not covered:  # the queued job would not copy what this one was to
+            after = f"retry job {job_id} once it finishes"
+        super().__init__(f"job {queued_id} is already queued for {subject} — {after}")
+
+
+class ReplaceRetryRefused(RuntimeError):
+    def __init__(self, job_id: int, subject: str) -> None:
         super().__init__(
-            f"job {queued_id} is already queued for {subject} — it will pick up the same changes"
+            f"{subject} exists, and retrying job {job_id} would replace it and delete its test "
+            f"history — run `groundly import <file> --as {subject} --replace`"
         )
+
+
+class StaleCopyRetry(RuntimeError):
+    def __init__(self, job_id: int, subject: str, source: str) -> None:
+        super().__init__(
+            f"job {job_id} is out of date for the copy {source} of {subject} — run "
+            f"`groundly index {subject} <folder> --copy --name {source}` with the folder you want"
+        )
+
+
+class RunQueueFull(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__(f"{MAX_WAITING_RUNS} runs are already waiting — try again when one starts")
+
+
+class DuplicateRun(RuntimeError):
+    def __init__(self, job_id: int) -> None:
+        super().__init__(f"job {job_id} is already doing this")
+        self.job_id = job_id
+
+
+class RunNotRetryable(RuntimeError):
+    def __init__(self, job_id: int) -> None:
+        super().__init__(f"job {job_id} is an agent run — start it again from the page")
+
+
+@dataclass(frozen=True)
+class RunOutcome:
+    state: Literal["succeeded", "failed", "cancelled"]
+    error: str | None
+    gate_writes: dict[str, int]  # maps, questions, rejected, reviews
+    isolation: str  # held, foreign_tool or outside_scope
 
 
 @dataclass
 class Job:
-    kind: Literal["index"]
+    kind: Literal["index", "import", "run"]
     subject: str
     sources: list[str] | None  # None means every source
     state: JobState = "queued"
@@ -55,6 +103,16 @@ class Job:
     # The sources whose folder the run could not reach; None until the job finishes.
     unavailable_sources: list[str] | None = None
     cache_warnings: list[str] | None = None
+    # A run's own fields; None for an index job. `gate_writes` and `isolation` stay None until
+    # the run ends, and for a working run that a crashed Core left.
+    flow: str | None = None
+    topic_id: int | None = None
+    agent: str | None = None
+    gate_writes: dict[str, int] | None = None
+    isolation: str | None = None
+    # index: {"mirror": {source: folder}} or None; import: {"path": str, "replace": bool}.
+    # Assign a new dict, never mutate: a retry shares it.
+    params: dict[str, Any] | None = None
     id: int | None = None
 
     def _require(self, action: str, *allowed: str) -> None:
@@ -68,6 +126,7 @@ class Job:
     def request_cancel(self, now: str) -> bool:
         """True when a running job must now be told to stop; a queued job is cancelled outright."""
         if self.state == "queued":
+            self._never_started()
             self.state, self.finished_at = "cancelled", now
         elif self.state == "running":
             self.state = "cancelling"
@@ -92,8 +151,18 @@ class Job:
         self._require("fail", "running", "cancelling")
         self.state, self.finished_at, self.error = "failed", now, error
 
+    def finish_run(self, now: str, outcome: RunOutcome) -> None:
+        self._require("finish", "running", "cancelling")
+        self.state, self.finished_at, self.error = outcome.state, now, outcome.error
+        self.gate_writes, self.isolation = dict(outcome.gate_writes), outcome.isolation
+
+    def _never_started(self) -> None:
+        if self.kind == "run" and self.state == "queued":
+            self.gate_writes, self.isolation = dict(NO_WRITES), "held"
+
     def interrupt(self, now: str, reason: str) -> None:
         self._require("be interrupted", "queued", "running", "cancelling")
+        self._never_started()
         self.state, self.finished_at, self.reason = "interrupted", now, reason
 
 

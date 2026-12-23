@@ -101,13 +101,18 @@ def test_an_unavailable_source_marks_every_file_unavailable():
     assert not root.available and not root.children[0].children[0].available
 
 
+class _NoMaps:
+    async def mapped(self, subject: str) -> bool:
+        return False
+
+
 async def test_a_broken_subject_is_named_and_the_others_are_listed(tmp_path):
     registry, store = FileRegistry(tmp_path / "home"), InMemorySubjectStore()
     subject(registry, tmp_path, "demo")
     subject(registry, tmp_path, "zbroken")
     (tmp_path / "home/subjects/zbroken/sources.toml").write_text("[[sources]\n")
     await store.save("demo", [material("corpus", "a.md")])
-    result = await ListSubjectsHandler(registry, store).handle(ListSubjects())
+    result = await ListSubjectsHandler(registry, store, _NoMaps()).handle(ListSubjects())
     assert [(s.name, s.materials) for s in result.subjects] == [("demo", 1)]
     assert [(s.name, s.available) for s in result.subjects[0].sources] == [("corpus", True)]
     assert [b.name for b in result.broken] == ["zbroken"]
@@ -117,11 +122,13 @@ async def test_a_broken_subject_is_named_and_the_others_are_listed(tmp_path):
 async def test_a_title_is_stored_as_a_label_and_the_name_stays(tmp_path):
     registry, store = FileRegistry(tmp_path / "home"), InMemorySubjectStore()
     subject(registry, tmp_path)
-    info = await SetTitleHandler(registry, store).handle(SetTitle("demo", "Operating Systems"))
+    info = await SetTitleHandler(registry, store, _NoMaps()).handle(
+        SetTitle("demo", "Operating Systems")
+    )
     assert (info.name, info.title) == ("demo", "Operating Systems")
     assert registry.manifest("demo") == Manifest("demo", "Operating Systems", "t")
     with pytest.raises(SubjectNotFound):
-        await SetTitleHandler(registry, store).handle(SetTitle("nope", "x"))
+        await SetTitleHandler(registry, store, _NoMaps()).handle(SetTitle("nope", "x"))
 
 
 async def test_remove_drops_the_index_then_the_subject(tmp_path):
@@ -148,7 +155,7 @@ async def test_remove_is_refused_while_the_subject_has_a_job(tmp_path, state):
     registry, rag = FileRegistry(tmp_path / "home"), FakeRag()
     subject(registry, tmp_path)
     with pytest.raises(SubjectBusy) as info:
-        await RemoveSubjectHandler(registry, rag, FakeJobs((7, state))).handle(
+        await RemoveSubjectHandler(registry, rag, FakeJobs(("demo", 7, state))).handle(
             RemoveSubject("demo")
         )
     assert str(info.value) == (

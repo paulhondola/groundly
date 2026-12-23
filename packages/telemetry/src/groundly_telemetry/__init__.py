@@ -147,6 +147,8 @@ def setup_logging() -> None:
     root.addHandler(handler)
     if root.level == logging.NOTSET or root.level > logging.INFO:
         root.setLevel(logging.INFO)
+    # httpx writes a line for every request, and a run reads its agent's output all along.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 class TracingMiddleware:

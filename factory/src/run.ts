@@ -2,9 +2,10 @@ import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameS
 import { bindWorkspacePlan, phaseWorkspace, stateDirectory, workspaceRoots } from "./workspace.ts";
 import { basename, dirname, join } from "node:path";
 
-import { branch, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
+import { branch, fetchMain, git, head, isAncestor, isClean, ownMerge, requireCondition } from "./git.ts";
 import { findPr, type PullRequest } from "./github.ts";
 import { parsePlan, type Plan } from "./plan.ts";
+import { requireRenumbered, schemaClashes } from "./schema.ts";
 
 export interface CiRecord {
   head: string;
@@ -13,6 +14,9 @@ export interface CiRecord {
   attempt: number;
 }
 
+// What never waits. A blocker that breaks none of these can go into an issue.
+export const BREAKS = ["main path", "study data", "citations", "privacy", "security"];
+
 export interface Finding {
   severity: "blocker" | "advice";
   role: string;
@@ -20,9 +24,14 @@ export interface Finding {
   problem: string;
   // Paul's reason for accepting a blocker.
   waived?: string;
+  // Words from BREAKS, or only "none".
+  breaks?: string[];
+  // The issue a blocker that breaks nothing was moved to.
+  deferred?: string;
 }
 
 export interface Review {
+  // Empty when a full review is due and only the findings still count.
   head: string;
   mergeBase: string;
   coverage: { role: string; head: string; status: string; evidence: string }[];
@@ -47,7 +56,6 @@ export interface Landing {
 
 // `head` is the last commit the script accepted. `planBlob` is the approved plan.
 export interface SessionLocator {
-  host: "codex" | "claude-code";
   session: string;
   root: string;
 }
@@ -68,6 +76,10 @@ export interface Run {
   done: boolean;
   readyPending?: boolean;
   landing?: Landing;
+  // The conflict with main a merge-resolver is working on before landing.
+  update?: { target: string; conflicts: string[] };
+  // The merges before landing whose conflict an agent resolved. With any, Paul merges.
+  resolved?: string[];
 }
 
 export type Next =
@@ -77,7 +89,9 @@ export type Next =
   | { step: "ask"; reason: string }
   | { step: "resolve"; target: string; conflicts: string[] }
   | { step: "held"; reason: string; blockers: Finding[] }
-  | { step: "check-fix" | "publish" | "ci" | "review" | "ready" | "land" | "done" };
+  // `since` is the commit the last review covered.
+  | { step: "review"; since?: string }
+  | { step: "check-fix" | "update" | "publish" | "ci" | "ready" | "land" | "done" };
 
 export interface Status {
   plan: string;
@@ -89,10 +103,12 @@ export interface Status {
   notes: string[];
   pr: PullRequest | null;
   landing?: Landing;
+  resolved?: string[];
+  deferred?: Finding[];
 }
 
 // Files that control a run. A run must not rewrite its own rules.
-const DELIVERY_FILES = [".claude", ":(exclude).claude/rules", ".mcp.json", ".agents", ".codex", "factory"];
+const DELIVERY_FILES = [".claude", ":(exclude).claude/rules", ".mcp.json", "factory"];
 const RULE_FILES = ["AGENTS.md", "CLAUDE.md", ".claude/rules", ".github"];
 
 const recordPath = (root: string) =>
@@ -177,14 +193,20 @@ function readCommittedPlan(root: string, path: string): Plan {
   }
 }
 
+// The commit of main that HEAD merges onto the run's head, or null. `update` accepts or refuses it.
+export function mergedMain(root: string, run: Run): string | null {
+  const [ours, theirs, ...more] = git(root, "rev-list", "--parents", "-1", "HEAD").split(" ").slice(1);
+  return ours === run.head && theirs && !more.length && isAncestor(root, theirs, "origin/main") ? theirs : null;
+}
+
 // Why Paul has to accept the committed work before the run continues, or null.
 function needsAcceptance(root: string, run: Run): string | null {
   if (planAt(root, "HEAD", run.plan).body !== approvedPlan(root, run).body) {
     return "The plan changed since it was approved:\n" +
       git(root, "diff", run.planBlob, `HEAD:${run.plan}`);
   }
-  // During landing, `land` checks every merge itself.
-  if (!run.landing && git(root, "rev-list", "--merges", `${run.head}..HEAD`)) {
+  // During landing, `land` checks every merge itself. Before it, `update` checks a merge of main.
+  if (!run.landing && git(root, "rev-list", "--merges", `${run.head}..HEAD`) && !mergedMain(root, run)) {
     return "The branch has a merge commit this run hasn't accepted";
   }
   return null;
@@ -236,12 +258,29 @@ export function registerPhasePlan(root: string, path: string, checked: string): 
   bindWorkspacePlan(root, path);
 }
 
-export function recordSession(root: string, run: Run, host: string, session: string): void {
-  requireCondition((host === "codex" || host === "claude-code") && session.trim(), "A valid delivery host and session are required");
+export function recordSession(root: string, run: Run, session: string): void {
+  requireCondition(session.trim(), "A delivery session is required");
   const sessions = run.sessions ?? [];
-  if (!sessions.some((entry) => entry.host === host && entry.session === session && entry.root === root)) {
-    save(root, { ...run, sessions: [...sessions, { host, session, root }] });
+  if (!sessions.some((entry) => entry.session === session && entry.root === root)) {
+    save(root, { ...run, sessions: [...sessions, { session, root }] });
   }
+}
+
+// True when all that changed since a commit is the plan's line of declared rule files.
+function onlyDeclaresRules(root: string, since: string, planPath: string): boolean {
+  if (git(root, "rev-list", "--merges", `${since}..HEAD`)) return false;
+  if (git(root, "diff", "--name-only", "--no-renames", since, "HEAD") !== planPath) return false;
+  const rest = (revision: string) => git(root, "show", `${revision}:${planPath}`).split("\n")
+    .filter((line) => line.trim() && !line.startsWith("**Rule files changed:**")).join("\n");
+  return rest(since) === rest("HEAD");
+}
+
+// This branch's merges since a commit that someone had to settle: Git's own merge would differ, or
+// would have kept two versions of one database under the same number.
+function resolvedMerges(root: string, from: string): string[] {
+  return git(root, "rev-list", "--merges", `${from}..HEAD`, "^origin/main").split("\n").filter(Boolean)
+    .filter((merge) => ownMerge(root, `${merge}^1`, `${merge}^2`) !== git(root, "rev-parse", `${merge}^{tree}`)
+      || schemaClashes(root, `${merge}^1`, `${merge}^2`).length > 0);
 }
 
 export function start(root: string, planPath: string, { accept = false } = {}): Run {
@@ -258,7 +297,8 @@ export function start(root: string, planPath: string, { accept = false } = {}): 
     if (!accept) {
       const reason = needsAcceptance(root, current);
       if (reason) throw new Error(reason);
-      checkFiles(root, current.base, approvedPlan(root, current).body);
+      // The old base would blame the branch for main's files. The merge is checked against the new one.
+      if (!mergedMain(root, current)) checkFiles(root, current.base, approvedPlan(root, current).body);
       return current;
     }
   }
@@ -269,18 +309,31 @@ export function start(root: string, planPath: string, { accept = false } = {}): 
   const plan = readCommittedPlan(root, planPath);
   requireCondition(lstatSync(join(root, planPath)).isFile(), `Invalid plan path: ${planPath} is a symlink`);
   checkPlan(plan);
-  git(root, "fetch", "origin", "main");
+  fetchMain(root);
   const planBlob = git(root, "rev-parse", `HEAD:${planPath}`);
 
   if (current && !current.done) {
     const base = git(root, "merge-base", "origin/main", "HEAD");
     checkFiles(root, base, plan.body);
-    return save(root, { ...current, base, planBlob, head: head(root) });
+    if (base !== current.base) requireRenumbered(root, current.head, base);
+    // What Paul accepted changes more than a fix does, so the next review reads the whole PR.
+    // Declaring a rule file changes nothing a reviewer has read.
+    // The findings stay, because a waiver must still hold the PR.
+    const review = current.landing || onlyDeclaresRules(root, current.head, planPath) ? current.review : current.review && { ...current.review, head: "" };
+    const { update, landing: before, ...rest } = current;
+    const settled = resolvedMerges(root, current.head);
+    const landing = before && settled.length
+      ? { ...before, resolving: undefined, hold: before.hold ?? "conflict resolved by an agent" } : before;
+    return save(root, { ...rest, base, planBlob, head: head(root), review, ...(landing ? { landing } : {}),
+      ...(settled.length ? { resolved: [...current.resolved ?? [], ...settled] } : {}) });
   }
 
   requireCondition(plan.tasks.some((task) => task.marks.includes(false)), "The plan has nothing left to do");
   const base = git(root, "rev-parse", "origin/main");
   requireCondition(isAncestor(root, base, "HEAD"), "The branch doesn't contain the current origin/main");
+  const resolved = accept ? [] : resolvedMerges(root, base);
+  requireCondition(!resolved.length, `Someone resolved a conflict with main before this run. Paul reads it first: ${
+    resolved.map((merge) => `git show --remerge-diff ${merge}`).join(", ")}`);
   checkFiles(root, base, plan.body);
   return save(root, {
     plan: planPath,
@@ -302,6 +355,15 @@ export function loadActive(root: string): Run {
   requireCondition(run && !run.done, "No delivery run is in progress");
   requireCondition(branch(root) === run.branch, `The run belongs to branch ${run.branch}`);
   return run;
+}
+
+const DIFFERS = /\bDiffers from the spec:/;
+const DECIDED = /^Decided (\d+):/;
+
+// Numbers of the notes, from 1, that name a difference from the spec Paul hasn't decided on.
+export function openDifferences(run: Run): number[] {
+  const decided = run.notes.map((text) => Number(DECIDED.exec(text)?.[1]));
+  return run.notes.flatMap((text, i) => DIFFERS.test(text) && !DECIDED.test(text) && !decided.includes(i + 1) ? [i + 1] : []);
 }
 
 // The first task that isn't finished at the last accepted commit.
@@ -359,6 +421,10 @@ export function note(root: string, text: string): Run {
   requireCondition(text.trim(), "The note is empty");
   requireCondition(!text.trim().startsWith("--"), `A note can't be an option: ${text.trim()} starts with --`);
   const run = loadActive(root);
+  const decided = DECIDED.exec(text.trim())?.[1];
+  requireCondition(!decided || openDifferences(run).includes(Number(decided)), `Note ${decided} has no open difference from the spec`);
+  requireCondition(!/^Decided \d+:\s*deferred\b/i.test(text.trim()) || /\bBreaks: none\.?$/.test(run.notes[Number(decided) - 1] ?? ""),
+    `Note ${decided} doesn't end with "Breaks: none", so Paul decides it`);
   return save(root, { ...run, notes: [...run.notes, text.trim()] });
 }
 
@@ -374,7 +440,7 @@ export function round(root: string, kind: RoundKind, { extra = false } = {}): Ru
 }
 
 export const openBlockers = (review: Review) =>
-  review.findings.filter((finding) => finding.severity === "blocker" && !finding.waived);
+  review.findings.filter((finding) => finding.severity === "blocker" && !finding.waived && !finding.deferred);
 
 function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision: string): Next {
   if (!pr && run.pr) return { step: "ask", reason: `The delivery's PR could not be found: ${run.pr.url}` };
@@ -393,6 +459,11 @@ function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision
     if (landing?.fixed.includes("ci")) return { step: "ask", reason: "CI failed again after a fix made while landing" };
     return { step: "fix-ci", runId: run.ci.runId, attempt: run.ci.attempt };
   }
+  const open = openDifferences(run);
+  if (open.length) {
+    return { step: "ask", reason: "Paul hasn't decided on these differences from the spec:\n" +
+      open.map((number) => `${number}: ${run.notes[number - 1]}`).join("\n") };
+  }
   if (landing) {
     if (!landing.hold) {
       return landing.reviewed === revision ? { step: "land" }
@@ -403,7 +474,7 @@ function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision
     if (blockers.length && !landing.fixed.includes("review")) return { step: "fix-review", blockers };
     return { step: "held", reason: landing.hold, blockers };
   }
-  if (run.review?.head !== revision) return { step: "review" };
+  if (run.review?.head !== revision) return { step: "review", ...(run.review?.head ? { since: run.review.head } : {}) };
   const blockers = openBlockers(run.review);
   return blockers.length ? { step: "fix-review", blockers } : { step: "ready" };
 }
@@ -411,16 +482,20 @@ function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision
 export function status(root: string): Status | null {
   const run = load(root);
   if (!run) return null;
+  const deferred = run.review?.findings.filter((finding) => finding.deferred) ?? [];
   const report = (next: Next, pr: PullRequest | null = null): Status => ({
     plan: run.plan, branch: run.branch, head: run.head, dirty: !isClean(root), next,
-    rounds: run.rounds, notes: run.notes, pr, ...(run.landing ? { landing: run.landing } : {}),
+    rounds: run.rounds, notes: run.notes, pr, ...(run.landing ? { landing: run.landing } : {}), ...(run.resolved ? { resolved: run.resolved } : {}),
+    ...(deferred.length ? { deferred } : {}),
   });
   if (run.done) return report({ step: "done" }, run.pr ? findPr(root, run) : null);
   loadActive(root);
   const reason = needsAcceptance(root, run);
   if (reason) return report({ step: "ask", reason });
+  if (!run.landing && mergedMain(root, run)) return report({ step: "update" });
   const pending = pendingTask(root, run);
   const revision = head(root);
+  if (!run.landing && run.update && revision === run.head) return report({ step: "resolve", ...run.update });
   if (revision !== run.head) {
     // A merge during landing is `land`'s to accept or refuse.
     const merge = git(root, "rev-list", "--parents", "-1", "HEAD").split(" ").length === 3;

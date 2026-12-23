@@ -18,10 +18,16 @@ class _Strict(BaseModel):
 
 
 class IndexBody(_Strict):
-    """With a path, link that folder (if new) and index it; without, re-index every source."""
+    """With a path, link that folder (if new) and index it; without, re-index every source.
+    With `copy`, the folder is copied into the subject instead of linked."""
+
+    # A field named `copy` would shadow BaseModel.copy, so it travels under that alias only.
+    model_config = ConfigDict(extra="forbid", validate_by_name=True)
 
     path: str | None = None
     name: str | None = None
+    # A factory puts no default in the schema, so the generated types keep `copy` optional.
+    as_copy: bool = Field(default_factory=bool, alias="copy")
 
 
 CacheWarning = Literal[
@@ -64,12 +70,61 @@ JobState = Literal[
 ]
 
 
+RunFlow = Literal["map", "write", "grade"]
+Isolation = Literal["held", "foreign_tool", "outside_scope"]
+
+
+class RunRequest(_Strict):
+    flow: RunFlow
+    topic_id: Annotated[int, Field(ge=1)] | None = None
+
+
+class GateWrites(_Strict):
+    maps: int = 0
+    questions: int = 0
+    rejected: int = 0
+    reviews: int = 0
+
+
+class RunStep(_Strict):
+    tool: str
+    state: Literal["started", "finished", "failed"]
+
+
+class RunInfo(_Strict):
+    """`gate_writes` and `isolation` are None until the run ends, and for a run a crashed Core
+    left."""
+
+    flow: RunFlow
+    topic_id: int | None
+    agent: str
+    gate_writes: GateWrites | None
+    isolation: Isolation | None
+
+
+class RunDetail(RunInfo):
+    steps: list[RunStep]
+    summary: str | None
+
+
+class AgentInfo(_Strict):
+    id: str
+    label: str
+    available: bool
+    cause: str | None
+    install_command: str | None
+
+
+class AgentList(_Strict):
+    agents: list[AgentInfo]
+
+
 class JobInfo(_Strict):
     """`sources` None means every source of the subject. `linked` names the source the index
     request created, on that request's answer only."""
 
     id: int
-    kind: Literal["index"]
+    kind: Literal["index", "import", "run"]
     subject: str
     sources: list[str] | None
     state: JobState
@@ -85,6 +140,7 @@ class JobInfo(_Strict):
         "None until the job finishes.",
     )
     linked: str | None = None
+    run: RunInfo | None = None
 
 
 class JobDetail(JobInfo):
@@ -93,12 +149,27 @@ class JobDetail(JobInfo):
     items: list[FileOutcome]
     cache: CacheStats = Field(default_factory=CacheStats)
     cache_warnings: list[CacheWarning] = Field(default_factory=list)
+    run: RunDetail | None = None  # pyrefly: ignore [bad-override-mutable-attribute]
 
 
 class JobList(_Strict):
     """Newest first."""
 
     jobs: list[JobInfo]
+
+
+class JobEvent(_Strict):
+    id: int
+    kind: Literal["index", "import", "run"]
+    subject: str
+    state: JobState
+
+
+class RunEvent(_Strict):
+    id: int
+    tool: str | None = None
+    state: Literal["started", "finished", "failed"] | None = None
+    summary: str | None = None
 
 
 class SearchHit(_Strict):
@@ -160,6 +231,13 @@ class RagStatus(_Strict):
     models: list[str]
 
 
+class ServiceStatus(_Strict):
+    state: Literal["stopped", "starting", "running", "not_answering"]
+    cause: Annotated[str, Field(max_length=200)] | None
+    memory_mb: int | None
+    children_mb: int | None
+
+
 class JobCounts(_Strict):
     running: int
     queued: int
@@ -170,6 +248,8 @@ class Status(_Strict):
     core: CoreStatus
     rag: RagStatus
     jobs: JobCounts
+    bridge: ServiceStatus
+    sandbox: ServiceStatus
 
 
 class Unloaded(_Strict):
@@ -204,6 +284,8 @@ class SubjectInfo(_Strict):
     title: str | None
     materials: int
     sources: list[SourceInfo]
+    indexed: bool
+    mapped: bool
 
 
 class BrokenSubject(_Strict):
@@ -230,6 +312,45 @@ class Empty(_Strict):
 
 class Removed(_Strict):
     subject: str
+
+
+class ExportPart(_Strict):
+    name: str
+    size: int
+    count: int
+
+
+class ExportInfo(_Strict):
+    file_name: str
+    subject: str
+    parts: list[ExportPart]
+    sentence: str
+
+
+class ImportInfoBody(_Strict):
+    path: str
+    name: str | None = None
+
+
+class ImportBody(_Strict):
+    path: str
+    name: str | None = None
+    replace: bool = False
+
+
+class ImportInfo(_Strict):
+    subject: str
+    title: str | None
+    target: str
+    parts: list[str]
+    files: int
+    passages: int
+    topics: int
+    questions: int
+    written_at: str
+    groundly_version: str
+    exists: bool
+    existing_questions: int
 
 
 class OutlineNode(_Strict):
@@ -333,6 +454,7 @@ RejectionReason = Literal[
     "below_relevance_cutoff",
     "topic_has_questions",
     "index_incomplete",
+    "map_already_exists",
 ]
 
 

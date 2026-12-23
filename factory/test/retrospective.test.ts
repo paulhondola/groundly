@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { acquireClaim, releaseClaim, withClaim } from "../src/claim.ts";
 import { git } from "../src/git.ts";
 import { archiveRetrospective, removePhaseWorkspace, resolveRetrospective } from "../src/retrospective.ts";
-import { remember, save, type Run } from "../src/run.ts";
+import { remember, save, type Run, type SessionLocator } from "../src/run.ts";
 import { ensureWorkspace } from "../src/workspace.ts";
 
 test("the merged phase can retire without losing its retrospective or affecting another phase", (t) => {
@@ -38,7 +38,7 @@ test("the merged phase can retire without losing its retrospective or affecting 
     plan: "docs/superpowers/plans/6a.md", branch: a.branch, base: revision, start: revision, head: revision,
     planBlob: revision, rounds: { ci: { heads: [], limit: 3 }, review: { heads: [], limit: 2 } },
     notes: [], ci: null, review: null, done: true, pr: { number: 42, url },
-    sessions: [{ host: "codex", session: "test-session", root: a.root }],
+    sessions: [{ session: "test-session", root: a.root }],
   };
   save(a.root, run);
   remember(a.root, ["ready"], {});
@@ -123,7 +123,8 @@ test("a delivery whose PR was merged before ready still resolves, takes over the
     plan: "docs/superpowers/plans/7.md", branch: ws.branch, base: revision, start: revision, head: revision,
     planBlob: revision, rounds: { ci: { heads: [], limit: 3 }, review: { heads: [], limit: 3 } },
     notes: [], ci: null, review: null, done: false, pr: { number: 69, url },
-    sessions: [{ host: "codex", session: "test-session", root: ws.root }],
+    // Older records name their host.
+    sessions: [{ host: "codex", session: "test-session", root: ws.root } as SessionLocator],
   };
   save(ws.root, run);
   remember(ws.root, ["fix"], {});

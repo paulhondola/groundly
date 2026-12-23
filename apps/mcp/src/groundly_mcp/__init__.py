@@ -5,6 +5,7 @@ from collections.abc import Callable
 from typing import Annotated
 
 import httpx
+import httpx2
 from fastmcp import FastMCP
 from fastmcp.client.transports import ClientTransport, FastMCPTransport
 from fastmcp.exceptions import NotFoundError, ToolError
@@ -17,7 +18,8 @@ from pydantic import Field
 
 __all__ = ["build_relay"]
 
-_UNREACHABLE = (httpx.TransportError, ConnectionError)
+# httpx2.ConnectError: a unix socket that is not there raises no ConnectionError underneath.
+_UNREACHABLE = (httpx.TransportError, httpx2.ConnectError, ConnectionError)
 
 
 def _unreachable(exc: BaseException) -> bool:

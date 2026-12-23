@@ -19,12 +19,15 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 
 - SvelteKit + Svelte 5 static SPA, feature-organized; TanStack Query for server state, runes for client state; Tailwind + shadcn-svelte. The build is committed into the server package: no Node at install or test time.
 - Add a specialized library only with the feature that needs it.
+- `website/` is the public website: a standalone, pre-rendered SvelteKit project on the same toolchain, with its own theme and lockfile. It shares no code with `apps/web`, its build is not committed, and nothing from it ships in a Python package.
 
 ## Observability, enforcement, tests
 
 - OTel spans per Mediary operation, propagated to services, written to `traces.db` and pruned to 7 days; bounded attributes only, never course text, file names or paths.
 - Enforcement: import-linter layer contracts, pyrefly, ruff, isolated per-package installs, OpenAPI drift checks, web import rules with cycle detection.
 - Risk-based tests: mandatory behavioral tests for verification, evidence, authorization, transactions, import/export and worker isolation. pytest with SQLite files and stub embedders; no service containers.
+- A security control is tested by its effect where it is received, never by the value we meant to send. A fake records what it is sent.
+- Agent runs are tested with a fake ACP agent; no test needs a real agent or a network. Tests that need a real sandbox run in the CI job of that platform.
 - Page behavior is tested in `tests/browser` (from 6b): Playwright for Python on the committed build, in Chromium. A fixed page bug gets a test there.
 
 ## Style

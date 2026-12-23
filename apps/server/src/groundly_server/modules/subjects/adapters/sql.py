@@ -1,6 +1,8 @@
 """Materials in subject.db through SQLAlchemy imperative mapping of the plain domain
 dataclass."""
 
+from pathlib import Path
+
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, registry
 
@@ -25,6 +27,9 @@ registry().map_imperatively(Material, materials_table)
 class SqlSubjectStore:
     def __init__(self, database: SubjectDatabase) -> None:
         self._database = database
+
+    def at(self, home: Path) -> "SqlSubjectStore":
+        return SqlSubjectStore(SubjectDatabase(home))
 
     async def materials(self, subject: str) -> list[Material]:
         if not self._database.exists(subject):

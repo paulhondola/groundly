@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0b0d10" />
+    <link rel="icon" href="%sveltekit.assets%/mark.svg" type="image/svg+xml" />
+    <link
+      rel="preload"
+      href="%sveltekit.assets%/fonts/geist-latin.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <style>
+      /* Changing pages fades, where the browser can. In a linked stylesheet Chromium often reads this too late. */
+      @media (prefers-reduced-motion: no-preference) {
+        @view-transition {
+          navigation: auto;
+        }
+        /* Short, because clicks do nothing until it ends. */
+        ::view-transition-group(*) {
+          animation-duration: 150ms;
+        }
+      }
+    </style>
+    %sveltekit.head%
+  </head>
+  <body>
+    <div style="display: contents">%sveltekit.body%</div>
+    <script>
+      scrollY; // Lays the page out, so the browser returns to the saved place before it follows a # in the address.
+    </script>
+  </body>
+</html>

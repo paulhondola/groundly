@@ -26,6 +26,7 @@ from groundly_server.modules.grounding.domain import (
     PROFILE,
     Confirmation,
     MapChanged,
+    MapExists,
     MapShape,
     PlannedTopic,
     Topic,
@@ -56,7 +57,9 @@ class SqlMapStore:
 
         return await run_unit_of_work(work)
 
-    async def replace(self, subject: str, topics: list[PlannedTopic], expected: MapShape) -> None:
+    async def replace(
+        self, subject: str, topics: list[PlannedTopic], expected: MapShape, first_map: bool = False
+    ) -> None:
         engine = self._database.engine(subject)
 
         def work(check) -> None:
@@ -64,7 +67,7 @@ class SqlMapStore:
                 # The write lock comes before anything is read, so what is checked here still
                 # holds at the commit.
                 conn.exec_driver_sql("BEGIN IMMEDIATE")
-                _replace(conn, topics, expected)
+                _replace(conn, topics, expected, first_map)
                 check()
 
         await run_unit_of_work(work)
@@ -170,8 +173,12 @@ def _loses_questions(stored: list[Topic], topics: list[PlannedTopic]) -> bool:
     return lost(stored)
 
 
-def _replace(conn: Connection, topics: list[PlannedTopic], expected: MapShape) -> None:
+def _replace(
+    conn: Connection, topics: list[PlannedTopic], expected: MapShape, first_map: bool
+) -> None:
     stored = read_map(conn)
+    if first_map and stored:
+        raise MapExists()
     if shape(stored) != expected or _loses_questions(stored, topics):
         raise MapChanged()
     passages = {p.handle: p for big in topics for t in (big, *big.subtopics) for p in t.sources}

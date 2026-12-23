@@ -22,7 +22,7 @@ from groundly_telemetry import setup_tracing, shutdown_tracing, traced
 
 from tests.conftest import indexed, running, wait_job
 from tests.integration.test_jobs_http import GatedRag, until_state
-from tests.worker import FixedWorker
+from tests.worker import FixedWorker, no_agents
 
 STUB_SERVICE = Path(__file__).parents[1] / "server" / "stub_service.py"
 STUB_FETCHER = Path(__file__).parents[1] / "rag" / "stub_fetcher.py"
@@ -43,7 +43,9 @@ async def gated(tmp_path, cached_models):
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    app = build_app(Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client))
+    app = build_app(
+        Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client), *no_agents()
+    )
     async with (
         running(app),
         httpx.AsyncClient(

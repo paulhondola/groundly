@@ -28,9 +28,12 @@ from groundly_server.modules.grounding.application.evidence import (
 )
 from groundly_server.modules.grounding.domain import (
     INDEX_INCOMPLETE,
+    MAP_ALREADY_EXISTS,
     POOL,
     REPRESENTATION,
     FileState,
+    MapChanged,
+    MapExists,
     Passage,
     Rejection,
     Topic,
@@ -107,6 +110,11 @@ def _rejected(subject: str, rejections: Sequence[Rejection]) -> TreeResult:
 class SubmitTree(Command[TreeResult]):
     subject: str
     tree: tuple[TopicDraft, ...]
+    first_map: bool = False  # store only if the subject has no map
+
+
+def _map_exists(subject: str) -> TreeResult:
+    return _rejected(subject, [Rejection((), "map_already_exists", MAP_ALREADY_EXISTS)])
 
 
 class SubmitTreeHandler:
@@ -126,10 +134,14 @@ class SubmitTreeHandler:
 
     async def handle(self, cmd: SubmitTree) -> TreeResult:
         """The search holds no admission and no transaction. The map and the files are read before
-        it, and `replace` refuses to store if either has moved since."""
+        it, and `replace` refuses to store if either has moved since. Another subject put at the
+        name meanwhile can read the same, so it is told apart by when it was made."""
         subject = known_subject(self._files, cmd.subject)
+        created = self._files.created(subject)
         tree = clean(cmd.tree)
         stored = await self._maps.read(subject)
+        if cmd.first_map and stored:
+            return _map_exists(subject)
         if rejections := structural_rejections(tree, stored):
             return _rejected(subject, rejections)
         files = {
@@ -176,10 +188,16 @@ class SubmitTreeHandler:
                     ]
             return _rejected(subject, rejections)
         async with self._admissions.admission(subject):
-            # A removal holds this admission too, so the subject cannot go from here on.
-            if not self._files.exists(subject):
+            # A removal and an import's placing hold this admission too, so the subject cannot
+            # change from here on.
+            if (now := self._files.created(subject)) is None:
                 raise SubjectNotFound(subject)
-            await self._maps.replace(subject, topics, shape(stored))
+            if now != created:
+                raise MapChanged(replaced=True)
+            try:
+                await self._maps.replace(subject, topics, shape(stored), cmd.first_map)
+            except MapExists:
+                return _map_exists(subject)
             stored = await self._maps.read(subject)
         return TreeResult(accepted=True, rejections=[], topics=[_summary(t) for t in stored])
 
