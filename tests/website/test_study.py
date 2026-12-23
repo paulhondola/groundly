@@ -158,9 +158,10 @@ async def test_the_slide_follows_the_verdict_on_a_narrow_screen(open_page, site)
     narrow = await page.eval_on_selector_all(parts, tops)
     assert narrow == sorted(narrow)
     await page.set_viewport_size({"width": 901, "height": 900})
-    slide, say, topic = [
-        await page.locator(part).bounding_box() for part in ("#slide", "#say", ".topic")
-    ]
+    # Read at one moment: the page may still be gliding to the verdict.
+    say, slide, topic = await page.eval_on_selector_all(
+        "#say, #slide, .topic", "all => all.map((e) => e.getBoundingClientRect().toJSON())"
+    )
     assert slide["x"] > say["x"] + say["width"]
     assert slide["y"] < say["y"]
     # Mastery stays right under the verdict.
