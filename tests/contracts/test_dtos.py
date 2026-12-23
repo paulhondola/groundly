@@ -1,5 +1,5 @@
 import pytest
-from groundly_contracts.api import HitExplain, SearchHit, SearchResult
+from groundly_contracts.api import HitExplain, JobInfo, SearchHit, SearchResult
 from groundly_contracts.rag import RagHit, RagHitExplain, RagSearchRequest
 from pydantic import ValidationError
 
@@ -109,3 +109,11 @@ def test_explain_dtos_validate_bounds_and_extra_fields():
     assert RagSearchRequest(subject="s", query="q").explain is False
     assert RagSearchRequest(subject="s", query="q").rerank is True
     assert RagSearchRequest(subject="s", query="q", rerank=False).rerank is False
+
+
+def test_a_job_is_an_index_or_an_import():
+    fields = dict.fromkeys(("sources", "started_at", "finished_at", "retry_of", "error", "reason"))
+    job = {"id": 1, "subject": "os", "state": "queued", "created_at": "t", **fields}
+    assert JobInfo(kind="import", **job).kind == "import"
+    with pytest.raises(ValidationError):
+        JobInfo(kind="run", **job)

@@ -44,6 +44,11 @@ from groundly_contracts.rag import (
     RagPassagesResponse,
     RagSearchRequest,
     RagSearchResponse,
+    RagStagedPassagesRequest,
+    RagTransferBuild,
+    RagTransferBuildRequest,
+    RagTransferExport,
+    RagTransferExportRequest,
     RagUninstallResponse,
     RelativeFile,
     WorkerHealth,
@@ -312,15 +317,10 @@ class HttpRag:
             raise RagFailed("the RAG service returned headings from outside the requested path")
         return result
 
-    async def passages(self, request: RagPassagesRequest) -> RagPassagesResponse:
-        response = await self._post("reading passages", "/passages", request, timeout=60)
-        if response.status_code == 404:
-            # Core has already found the subject: only its index can be missing or outdated.
-            raise IndexNotBuilt(request.subject)
-        if response.status_code != 200:
-            raise self._fail(response)
+    @staticmethod
+    def _asked_passages(response: httpx.Response, handles: list[str]) -> RagPassagesResponse:
         result = _reply(RagPassagesResponse, response)
-        asked = set(request.handles)
+        asked = set(handles)
         seen: set[str] = set()
         revisions: dict[tuple[str, str], str] = {}
         for passage in result.passages:
@@ -333,6 +333,53 @@ class HttpRag:
             if revisions.setdefault(key, passage.sha256) != passage.sha256:
                 raise RagFailed("the RAG service mixed revisions of a material")
         return result
+
+    async def passages(self, request: RagPassagesRequest) -> RagPassagesResponse:
+        response = await self._post("reading passages", "/passages", request, timeout=60)
+        if response.status_code == 404:
+            # Core has already found the subject: only its index can be missing or outdated.
+            raise IndexNotBuilt(request.subject)
+        if response.status_code != 200:
+            raise self._fail(response)
+        return self._asked_passages(response, request.handles)
+
+    async def export_passages(self, request: RagTransferExportRequest) -> RagTransferExport:
+        response = await self._post(
+            f"exporting {request.subject}", "/transfer/export", request, timeout=None
+        )
+        if response.status_code == 404:
+            # Core has already found the subject: only its index can be missing or outdated.
+            raise IndexNotBuilt(request.subject)
+        if response.status_code != 200:
+            raise self._fail(response)
+        result = _reply(RagTransferExport, response)
+        asked = {(f.source, f.relative_path, f.sha256) for f in request.files}
+        if result.representation != request.representation:
+            raise RagFailed("the RAG service exported a different representation")
+        if not {(f.source, f.relative_path, f.sha256) for f in result.stale} <= asked:
+            raise RagFailed("the RAG service reported a file that was not asked for")
+        if result.stale and result.passages:
+            raise RagFailed("the RAG service exported passages of a stale index")
+        return result
+
+    async def build_index(self, request: RagTransferBuildRequest) -> RagTransferBuild:
+        """Stopped through `cancel(request.operation)`."""
+        response = await self._post(
+            f"importing {request.subject}", "/transfer/build", request, timeout=None
+        )
+        if response.status_code != 200:
+            raise self._fail(response)
+        result = _reply(RagTransferBuild, response)
+        built = [(f.source, f.relative_path) for f in result.files]
+        if not result.cancelled and built != [(f.source, f.relative_path) for f in request.files]:
+            raise RagFailed("the RAG service did not report one result per file")
+        return result
+
+    async def staged_passages(self, request: RagStagedPassagesRequest) -> RagPassagesResponse:
+        response = await self._post("reading passages", "/transfer/passages", request, timeout=60)
+        if response.status_code != 200:
+            raise self._fail(response)
+        return self._asked_passages(response, request.handles)
 
     async def indexed(self, subject: str) -> list[RagIndexedFile]:
         response = await self._post(

@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import AsyncGenerator
+from pathlib import Path
 from typing import Protocol
 
 from groundly_contracts.api import CacheWarning
@@ -26,6 +27,15 @@ class SourceCatalog(Protocol):
     async def set_available(
         self, subject: str, keys: list[tuple[str, str]], available: bool
     ) -> None: ...
+
+    def transfer(self, prefix: str) -> Path:
+        """A new empty private folder to stage into."""
+        ...
+
+    async def place_copy(self, subject: str, source: str, staged: Path) -> None:
+        """Swap `staged` in as the source's copy, or raise and leave the copy as it was. It owns
+        `staged` from the call on, and returns or raises only once the swap is over."""
+        ...
 
 
 class EvidenceRevalidator(Protocol):

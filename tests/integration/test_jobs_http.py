@@ -1,6 +1,8 @@
 """Indexing over HTTP runs as a job: the request enqueues, the job does the work."""
 
 import asyncio
+import shutil
+from pathlib import Path
 
 import httpx
 import pytest
@@ -8,9 +10,11 @@ from groundly_rag.app import create_app as create_rag
 from groundly_rag.embedder import HashEmbedder
 from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
+from groundly_server.modules.jobs import Job
+from groundly_server.modules.jobs.ports import JobStore
 from groundly_server.settings import Settings
 
-from tests.conftest import running, wait_job
+from tests.conftest import indexed, running, wait_job
 from tests.worker import FixedWorker
 
 PAGE = {"Origin": "http://127.0.0.1:8765"}
@@ -433,3 +437,58 @@ async def test_prune_warning_survives_empty_job_restart(tmp_path, cached_models)
         recovered = JobDetail.model_validate(await wait_job(client, r3.json()["id"]))
         assert recovered.cache_warnings == []
         assert list((home / "subjects/demo/extraction-cache").rglob("*.jsonl.zst")) == []
+
+
+async def test_a_job_with_parameters_is_listed_and_read_without_them(core):
+    app, client = core
+    store = await app.state.dishka_container.get(JobStore)
+    params = {"mirror": {"notes": "/private/course"}}
+    job = await store.add(
+        Job("index", "demo", None, state="succeeded", created_at="t", params=params)
+    )
+    for url in ("/api/jobs", f"/api/jobs/{job.id}"):
+        r = await client.get(url)
+        assert r.status_code == 200, r.text
+        assert "/private/course" not in r.text and "params" not in r.text
+
+
+PDF = Path(__file__).parents[1] / "fixtures/corpus/Lectures/01-processes.pdf"
+
+
+async def test_index_copy_indexes_the_copy_and_survives_the_original(core, tmp_path):
+    _app, client = core
+    folder = tmp_path / "course"
+    folder.mkdir()
+    shutil.copy(PDF, folder / "processes.pdf")
+    job = await indexed(client, "demo", path=str(folder), copy=True)
+    assert job["state"] == "succeeded" and job["linked"] == "course", job
+
+    async def check() -> None:
+        r = await client.get("/api/subjects/demo/search", params={"q": "circular wait deadlock"})
+        cited = r.json()["hits"][0]["uri"]
+        assert cited.startswith("groundly://demo/course/processes.pdf#page=")
+        r = await client.get("/s/demo/materials/course/processes.pdf")
+        assert r.status_code == 200 and r.content == PDF.read_bytes()
+
+    await check()
+    shutil.rmtree(folder)
+    await check()
+    again = await indexed(client, "demo")
+    assert again["state"] == "succeeded" and again["unavailable_sources"] == []
+    assert [i["status"] for i in again["items"]] == ["unchanged"]
+
+
+async def test_a_second_copy_follows_an_added_a_changed_and_a_removed_file(core, tmp_path):
+    _app, client = core
+    folder = notes(tmp_path)
+    assert (await indexed(client, "demo", path=str(folder), copy=True))["state"] == "succeeded"
+    (folder / "faults.md").write_text("# Faults\n\nA major page fault reads from disk.")
+    (folder / "swap.md").write_text("# Swap\n\nSwap holds evicted pages.")
+    (folder / "tlb.md").unlink()
+    job = await indexed(client, "demo", path=str(folder), copy=True)
+    assert job["state"] == "succeeded" and job["linked"] is None, job
+    assert sorted((i["relative_path"], i["status"]) for i in job["items"]) == [
+        ("faults.md", "indexed"),
+        ("swap.md", "indexed"),
+        ("tlb.md", "missing"),
+    ]

@@ -1,19 +1,35 @@
+import asyncio
+import contextlib
+import hashlib
+import json
+import os
+import shutil
+import threading
 from pathlib import Path
 
 import pytest
 from groundly_server.modules.subjects import (
+    Imported,
+    LeftoverSubjectData,
     Manifest,
     Source,
     SourceName,
     SourcesFileInvalid,
+    SubjectExists,
     check_link,
 )
-from groundly_server.modules.subjects.adapters import FileRegistry
+from groundly_server.modules.subjects.adapters import FileRegistry, files
+from groundly_server.modules.subjects.application import SubjectCatalog
 from groundly_server.modules.subjects.domain import (
     InvalidSourceName,
     SourceNameTaken,
     SourceNested,
 )
+
+from tests.server.bundles import CaseTellingRegistry
+from tests.server.fakes import InMemorySubjectStore
+
+NOTE = Imported("2026-12-01T10:00:00+00:00", "2.0.0")
 
 
 def test_source_names_derive_from_the_folder():
@@ -67,7 +83,10 @@ def test_a_malformed_sources_file_names_the_entry(tmp_path):
     ("body", "match"),
     [
         ('name = "a"\nmode = "linked"\npath = "rel/x"', r"source a: path 'rel/x' is not absolute"),
-        ('name = "a"\nmode = "copy"\npath = "/x"', r"source a: mode 'copy'"),
+        (
+            'name = "a"\nmode = "copy"\npath = "/x"',
+            r"source a: mode 'copy' is not 'linked' or 'copied'",
+        ),
         ('name = "-a"\nmode = "linked"\npath = "/x"', r"source -a: invalid source name"),
     ],
 )
@@ -155,3 +174,540 @@ def test_remove_reports_a_failed_delete(tmp_path):
             reg.remove("os")
     finally:
         folder.chmod(0o700)
+
+
+def test_a_copied_source_is_stored_without_a_path(tmp_path):
+    reg = FileRegistry(tmp_path)
+    src = Source("notes", reg.copy_path("os", "notes"), "copied")
+    assert src.path == tmp_path.resolve() / "subjects/os/materials/notes"
+    reg.write_sources("os", [src])
+    assert "path" not in (tmp_path / "subjects/os/sources.toml").read_text()
+    assert reg.sources("os") == [src]
+
+
+@pytest.mark.parametrize(
+    ("body", "match"),
+    [
+        ('name = "a"\nmode = "copied"\npath = "/x"', r"source a: a copied source has no path"),
+        ('name = "a"\nmode = "linked"', r"source a: missing key 'path'"),
+    ],
+)
+def test_a_copied_entry_with_a_path_and_a_linked_one_without_are_invalid(tmp_path, body, match):
+    reg = _bad(tmp_path, f"[[sources]]\n{body}\n")
+    with pytest.raises(SourcesFileInvalid, match=match):
+        reg.sources("os")
+
+
+def test_an_unknown_mode_is_invalid(tmp_path):
+    reg = _bad(tmp_path, '[[sources]]\nname = "a"\nmode = "moved"\npath = "/x"\n')
+    with pytest.raises(SourcesFileInvalid, match="mode 'moved' is not 'linked' or 'copied'"):
+        reg.sources("os")
+
+
+def test_linked_and_copied_sources_live_side_by_side(tmp_path):
+    reg = FileRegistry(tmp_path)
+    home = tmp_path.resolve()
+    # A linked folder around the copy's own path never counts as nesting.
+    sources = [
+        Source("all", home),
+        Source("notes", reg.copy_path("os", "notes"), "copied"),
+        Source("labs", reg.copy_path("os", "labs"), "copied"),
+    ]
+    reg.write_sources("os", sources)
+    assert reg.sources("os") == sources
+    reg.write_sources("os", sources[::-1])
+    assert reg.sources("os") == sources[::-1]
+
+
+def _stage(home: Path, name: str = "os", note: Imported | None = None) -> Path:
+    """A staged subject with a manifest, sources and one copied file; returns its home."""
+    staged = FileRegistry(home).transfer("import")
+    twin = FileRegistry(home).at(staged)
+    twin.write_manifest(Manifest(name, "new", "t2", imported=note or NOTE))
+    twin.write_sources(name, [Source("lab", twin.copy_path(name, "lab"), "copied")])
+    _write(twin.copy_path(name, "lab") / "new.pdf", "new")
+    return staged
+
+
+def _old(home: Path, name: str = "os") -> Path:
+    reg = FileRegistry(home)
+    reg.write_manifest(Manifest(name, "old", "t1"))
+    folder = home / "subjects" / name
+    for relative in ("progress.db", "cache/extraction.json", "materials/lab/old.pdf"):
+        _write(folder / relative, "old")
+    return folder
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def _tree(folder: Path) -> dict[str, str]:
+    """A digest of every file under `folder`, by relative path."""
+    return {
+        p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in folder.rglob("*")
+        if p.is_file()
+    }
+
+
+def _renames(monkeypatch, fail: tuple[int, ...] = (), after: dict | None = None) -> None:
+    """Make the nth `os.rename` calls fail, or run something after one."""
+    real, calls = os.rename, []
+
+    def rename(source, target):
+        calls.append(source)
+        number = len(calls)
+        if number in fail:
+            raise OSError(5, "boom", str(source))
+        real(source, target)
+        if after and number in after:
+            after[number]()
+
+    monkeypatch.setattr(os, "rename", rename)
+
+
+def _done(home: Path) -> list[Path]:
+    """The half-deleted folders, which the next start clears."""
+    return list((home / "transfers").glob("done-*"))
+
+
+def _set_aside(home: Path) -> list[str]:
+    replaced = home / "transfers" / "replaced"
+    return sorted(p.name for p in replaced.iterdir()) if replaced.is_dir() else []
+
+
+def test_a_manifest_keeps_its_imported_note(tmp_path):
+    reg = FileRegistry(tmp_path)
+    reg.write_manifest(Manifest("os", None, "t", imported=NOTE))
+    assert reg.manifest("os").imported == NOTE
+    assert reg.manifests()[0].imported == NOTE
+
+
+def test_a_manifest_without_one_is_written_as_before(tmp_path):
+    reg = FileRegistry(tmp_path)
+    reg.write_manifest(Manifest("os", None, "t"))
+    keys = json.loads((tmp_path / "subjects/os/manifest.json").read_text()).keys()
+    assert sorted(keys) == ["created_at", "format", "name", "title"]
+
+
+def test_placing_moves_the_staged_subject_in_whole(tmp_path):
+    staged = _stage(tmp_path)
+    files = _tree(staged / "subjects" / "os")
+    FileRegistry(tmp_path).place(staged, "os", replace=False)
+    assert _tree(tmp_path / "subjects" / "os") == files
+    assert not list((staged / "subjects").iterdir())
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_a_first_placing_on_a_fresh_home_works(tmp_path, replace):
+    FileRegistry(tmp_path).place(_stage(tmp_path), "os", replace=replace)
+    assert FileRegistry(tmp_path).manifest("os").imported == NOTE
+
+
+def test_placing_over_an_existing_subject_is_refused_without_replace(tmp_path):
+    folder, staged = _old(tmp_path), _stage(tmp_path)
+    before, waiting = _tree(folder), _tree(staged)
+    with pytest.raises(SubjectExists):
+        FileRegistry(tmp_path).place(staged, "os", replace=False)
+    assert _tree(folder) == before and _tree(staged) == waiting
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_placing_over_a_subject_that_differs_only_in_case_is_refused(tmp_path, replace):
+    """The manifest at the target names another spelling, as a disk that ignores case shows it."""
+    folder, staged = _old(tmp_path), _stage(tmp_path)
+    (folder / "manifest.json").write_text(
+        '{"name": "OS", "title": null, "created_at": "t"}', encoding="utf-8"
+    )
+    before, waiting = _tree(folder), _tree(staged)
+    with pytest.raises(SubjectExists, match="^OS already exists, and os differs"):
+        FileRegistry(tmp_path).place(staged, "os", replace=replace)
+    assert _tree(folder) == before and _tree(staged) == waiting
+
+
+def test_a_replace_removes_everything_the_old_subject_had(tmp_path):
+    folder, staged = _old(tmp_path), _stage(tmp_path)
+    _write(tmp_path / "transfers/replaced-copies/os/lab/old.pdf", "old")
+    files = _tree(staged / "subjects" / "os")
+    FileRegistry(tmp_path).place(staged, "os", replace=True)
+    assert _tree(folder) == files
+    assert _set_aside(tmp_path) == []
+    assert not (tmp_path / "transfers/replaced-copies/os").exists()
+
+
+def test_a_replace_whose_rename_fails_puts_the_old_subject_back(tmp_path, monkeypatch):
+    folder, staged = _old(tmp_path), _stage(tmp_path)
+    before = _tree(folder)
+    _renames(monkeypatch, fail=(2,))
+    with pytest.raises(OSError, match="boom"):
+        FileRegistry(tmp_path).place(staged, "os", replace=True)
+    assert _tree(folder) == before and _set_aside(tmp_path) == []
+
+
+@pytest.mark.parametrize("second_fails", [False, True])
+def test_a_folder_recreated_between_the_two_renames_does_not_lose_the_old_subject(
+    tmp_path, monkeypatch, second_fails
+):
+    folder, staged = _old(tmp_path), _stage(tmp_path)
+    before, new = _tree(folder), _tree(staged / "subjects" / "os")
+    # As a reader that passed the manifest check just before the first rename would.
+    after = {1: lambda: _write(folder / "subject.db", "fresh")}
+    _renames(monkeypatch, fail=(2,) if second_fails else (), after=after)
+    with pytest.raises(OSError) if second_fails else contextlib.nullcontext():
+        FileRegistry(tmp_path).place(staged, "os", replace=True)
+    assert _tree(folder) == (before if second_fails else new)
+
+
+@pytest.mark.parametrize("damaged", ["other", 7])
+def test_placing_over_a_damaged_manifest_name_goes_by_the_subjects_own(tmp_path, damaged):
+    folder, staged = _old(tmp_path), _stage(tmp_path)
+    (folder / "manifest.json").write_text(
+        json.dumps({"name": damaged, "title": None, "created_at": "t"}), encoding="utf-8"
+    )
+    with pytest.raises(SubjectExists, match="^os already exists — "):
+        FileRegistry(tmp_path).place(staged, "os", replace=False)
+    FileRegistry(tmp_path).place(staged, "os", replace=True)
+    assert FileRegistry(tmp_path).manifest("os").name == "os"
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_a_folder_without_a_manifest_at_the_target_refuses_the_placing(tmp_path, replace):
+    folder = tmp_path / "subjects" / "os"
+    _write(folder / "index.db", "early")
+    with pytest.raises(LeftoverSubjectData):
+        FileRegistry(tmp_path).place(_stage(tmp_path), "os", replace=replace)
+    assert list(_tree(folder)) == ["index.db"]
+
+
+def test_a_failed_delete_of_the_old_subject_still_counts_as_placed(tmp_path, monkeypatch, caplog):
+    folder, staged = _old(tmp_path), _stage(tmp_path)
+    new = _tree(staged / "subjects" / "os")
+
+    def boom(path, *args, **kwargs):
+        raise OSError(5, "boom", str(path))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "rmtree", boom)
+        FileRegistry(tmp_path).place(staged, "os", replace=True)
+    assert _tree(folder) == new
+    assert "OSError" in caplog.text and str(tmp_path) not in caplog.text
+    assert _set_aside(tmp_path) == [] and _done(tmp_path)
+    FileRegistry(tmp_path).recover()
+    assert _done(tmp_path) == []
+
+
+@pytest.mark.parametrize("cancels", [1, 2])
+async def test_a_task_cancelled_during_placing_still_ends_with_one_whole_subject(
+    tmp_path, monkeypatch, cancels
+):
+    folder, staged = _old(tmp_path), _stage(tmp_path)
+    new = _tree(staged / "subjects" / "os")
+    moving, release = threading.Event(), threading.Event()
+
+    def slow():
+        moving.set()
+        release.wait(10)
+
+    _renames(monkeypatch, after={1: slow})
+    catalog = SubjectCatalog(FileRegistry(tmp_path), InMemorySubjectStore())
+
+    async def place_then_clean():
+        try:
+            await catalog.place(staged, "os", True)
+        finally:
+            shutil.rmtree(staged)  # what an import job does with its staged home
+
+    task = asyncio.create_task(place_then_clean())
+    await asyncio.to_thread(moving.wait, 10)
+    for _ in range(cancels):
+        task.cancel()
+        await asyncio.sleep(0.05)
+    assert not task.done() and staged.exists()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert _tree(folder) == new
+
+
+def test_recover_puts_back_a_subject_moved_aside_and_clears_the_rest(tmp_path):
+    transfers = tmp_path / "transfers"
+    reg = FileRegistry(tmp_path)
+    # "gone" was moved aside and nothing took its place; "stray" has a folder with no manifest.
+    for name in ("gone", "stray"):
+        reg.write_manifest(Manifest(name, "old", "t"))
+        (transfers / "replaced").mkdir(parents=True, exist_ok=True)
+        os.rename(tmp_path / "subjects" / name, transfers / "replaced" / name)
+    _write(tmp_path / "subjects/stray/subject.db", "fresh")
+    reg.write_manifest(Manifest("new", None, "t", imported=NOTE))
+    _write(transfers / "replaced/new/manifest.json", "{}")
+    # Copies: "a" was moved aside and not replaced; "b" has its new copy.
+    reg.write_manifest(Manifest("os", None, "t"))
+    _write(transfers / "replaced-copies/os/a/a.pdf", "a")
+    _write(transfers / "replaced-copies/os/b/b.pdf", "old")
+    _write(tmp_path / "subjects/os/materials/b/b.pdf", "new")
+    _write(transfers / "replaced-copies/gone/c/c.pdf", "c")  # its subject is restored first
+    _write(transfers / "import-123/subjects/x/manifest.json", "{}")
+    _write(transfers / "stray.txt", "x")
+    _write(tmp_path / "staging/keep", "rag")
+
+    reg.recover()
+
+    assert reg.manifest("gone").title == "old" and reg.manifest("stray").title == "old"
+    assert not (tmp_path / "subjects/stray/subject.db").exists()
+    assert reg.manifest("new").imported == NOTE
+    assert (tmp_path / "subjects/os/materials/a/a.pdf").read_text() == "a"
+    assert (tmp_path / "subjects/os/materials/b/b.pdf").read_text() == "new"
+    assert (tmp_path / "subjects/gone/materials/c/c.pdf").read_text() == "c"
+    assert not list(transfers.rglob("*.pdf")) and _set_aside(tmp_path) == []
+    assert sorted(p.name for p in transfers.iterdir()) == ["replaced", "replaced-copies"]
+    assert (tmp_path / "staging/keep").exists()
+
+
+def test_recover_never_restores_what_a_finished_replace_set_aside(tmp_path):
+    transfers = tmp_path / "transfers"
+    _write(transfers / f"done-{'0' * 32}/manifest.json", "{}")
+    _write(transfers / f"done-{'1' * 32}/a.pdf", "a")
+    _write(transfers / "replaced-copies/removed/lab/a.pdf", "a")
+    FileRegistry(tmp_path).write_manifest(Manifest("os", None, "t"))
+    FileRegistry(tmp_path).recover()
+    assert not (tmp_path / "subjects/os/materials").exists()
+    assert not (tmp_path / "subjects/removed").exists()
+    assert not list(transfers.rglob("*.pdf")) and _set_aside(tmp_path) == []
+
+
+def test_recover_keeps_an_unmarked_subject_when_another_was_made_at_its_name(tmp_path):
+    reg = FileRegistry(tmp_path)
+    _write(tmp_path / "transfers/replaced/os/progress.db", "old")
+    reg.write_manifest(Manifest("os", None, "t"))  # as `groundly index` makes one
+    reg.recover()
+    reg.recover()
+    assert _set_aside(tmp_path) == ["os"]
+    reg.write_manifest(Manifest("os", None, "t", imported=NOTE))
+    reg.recover()
+    assert _set_aside(tmp_path) == []
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_a_subject_left_set_aside_survives_a_later_import_at_its_name(tmp_path, replace):
+    _write(tmp_path / "transfers/replaced/os/progress.db", "kept")
+    if replace:
+        FileRegistry(tmp_path).write_manifest(Manifest("os", None, "t"))
+    FileRegistry(tmp_path).place(_stage(tmp_path), "os", replace=replace)
+    FileRegistry(tmp_path).recover()
+    [kept] = _set_aside(tmp_path)
+    assert kept.startswith("os.kept-")
+    assert (tmp_path / "transfers/replaced" / kept / "progress.db").read_text() == "kept"
+
+
+def test_a_failed_placing_leaves_a_subject_set_aside_earlier_where_recover_finds_it(
+    tmp_path, monkeypatch
+):
+    _write(tmp_path / "transfers/replaced/os/manifest.json", "{}")
+    staged = _stage(tmp_path)
+    _renames(monkeypatch, fail=(2,))
+    with pytest.raises(OSError):
+        FileRegistry(tmp_path).place(staged, "os", replace=False)
+    assert _set_aside(tmp_path) == ["os"]
+
+
+def test_recover_puts_back_a_kept_subject_when_its_name_is_free(tmp_path):
+    """A server stopped during a placing that had just moved an earlier subject out of the way."""
+    kept = tmp_path / "transfers" / "replaced" / f"os.kept-{'0' * 32}"
+    _write(kept / "manifest.json", '{"name": "os", "title": "old", "created_at": "t"}')
+    FileRegistry(tmp_path).recover()
+    assert FileRegistry(tmp_path).manifest("os").title == "old"
+    assert _set_aside(tmp_path) == []
+
+
+def test_recover_refuses_to_follow_a_link(tmp_path):
+    outside = tmp_path / "outside"
+    _write(outside / "os/manifest.json", "{}")
+    _write(outside / "lab/a.pdf", "a")
+    before = _tree(outside)
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "transfers").symlink_to(outside, target_is_directory=True)
+    FileRegistry(home).recover()
+    assert not (home / "transfers").is_symlink() and _tree(outside) == before
+
+    FileRegistry(home).write_manifest(Manifest("db", None, "t"))
+    for link in ("replaced/os", "replaced-copies/db/lab", "replaced-copies/x", "import-1/in"):
+        path = home / "transfers" / link
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(outside, target_is_directory=True)
+    FileRegistry(home).recover()
+    assert _tree(outside) == before
+    assert not [p for p in (home / "transfers").rglob("*") if p.is_symlink()]
+    assert not (home / "subjects/os").exists() and not (home / "subjects/db/materials").exists()
+
+    shutil.rmtree(home / "transfers" / "replaced")
+    (home / "transfers" / "replaced").symlink_to(outside, target_is_directory=True)
+    FileRegistry(home).recover()
+    assert _tree(outside) == before and not (home / "transfers" / "replaced").is_symlink()
+
+
+def test_recover_never_raises(tmp_path, monkeypatch, caplog):
+    for name in ("aa", "bb"):
+        _write(tmp_path / f"transfers/replaced/{name}/manifest.json", "{}")
+    _renames(monkeypatch, fail=(1,))
+    FileRegistry(tmp_path).recover()
+    assert len(_set_aside(tmp_path)) == 1  # the other one was still put back
+    assert "OSError" in caplog.text and str(tmp_path) not in caplog.text
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_placing_beside_another_case_of_a_subject_is_refused_where_case_tells_apart(
+    tmp_path, replace
+):
+    folder, staged = _old(tmp_path), _stage(tmp_path)
+    (staged / "subjects/os").rename(staged / "subjects/OS")
+    before, waiting = _tree(folder), _tree(staged)
+    with pytest.raises(SubjectExists, match="^os already exists, and OS differs"):
+        CaseTellingRegistry(tmp_path).place(staged, "OS", replace=replace)
+    assert _tree(folder) == before and _tree(staged) == waiting
+
+
+def _imported(home: Path) -> None:
+    """What makes a set-aside folder a finished replace: the subject there came from an import."""
+    FileRegistry(home).write_manifest(Manifest("os", "new", "t2", imported=NOTE))
+
+
+def test_remove_takes_what_a_replace_set_aside_but_not_a_kept_subject(tmp_path):
+    folder = _old(tmp_path)
+    _imported(tmp_path)
+    replaced = tmp_path / "transfers/replaced"
+    copies = tmp_path / "transfers/replaced-copies/os"
+    gone = [replaced / "os", copies]
+    kept = [replaced / "os.kept-1", replaced / "other"]
+    for aside in (*gone, *kept):
+        shutil.copytree(folder, aside)
+
+    registry = FileRegistry(tmp_path)
+    registry.remove("os")
+    assert [p for p in gone if p.exists()] == [] and all(p.exists() for p in kept)
+    (replaced / "other").rename(tmp_path / "other")
+    registry.recover()
+    assert registry.manifest("os") is not None  # the kept subject was never replaced
+
+
+def test_remove_under_another_spelling_takes_what_was_set_aside(tmp_path):
+    folder = _old(tmp_path)
+    _imported(tmp_path)
+    aside = tmp_path / "transfers/replaced/os"
+    shutil.copytree(folder, aside)
+    typed = tmp_path / "subjects/OS"
+    typed.mkdir(exist_ok=True)  # on a disk that ignores case this is the folder itself
+    if not typed.samefile(folder):
+        pytest.skip("this disk tells case apart: OS is another subject")
+    FileRegistry(tmp_path).remove("OS")
+    assert not aside.exists() and not folder.exists()
+
+
+def test_an_undeletable_set_aside_does_not_stop_a_removal_and_never_comes_back(
+    tmp_path, monkeypatch
+):
+    folder = _old(tmp_path)
+    _imported(tmp_path)
+    shutil.copytree(folder, tmp_path / "transfers/replaced/os")
+    _write(tmp_path / "transfers/replaced-copies/os/lab/old.pdf", "old")
+
+    def locked(path, *args, **kwargs):
+        raise OSError(13, "locked", str(path))
+
+    registry = FileRegistry(tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(files, "_delete", locked)
+        registry.remove("os")
+        registry.recover()  # still locked
+    assert not folder.exists() and _set_aside(tmp_path) == [] and len(_done(tmp_path)) == 2
+    registry.recover()
+    assert not folder.exists() and _done(tmp_path) == []
+
+
+def test_a_removal_that_cannot_move_a_set_aside_folder_fails_and_keeps_the_subject(
+    tmp_path, monkeypatch
+):
+    folder = _old(tmp_path)
+    _imported(tmp_path)
+    shutil.copytree(folder, tmp_path / "transfers/replaced/os")
+    _renames(monkeypatch, fail=(1,))
+    with pytest.raises(OSError):
+        FileRegistry(tmp_path).remove("os")
+    assert folder.is_dir()
+
+
+@pytest.mark.parametrize("length", [218, 255])
+def test_a_long_subject_name_is_replaced_and_removed_whole(tmp_path, length):
+    name = "a" * length
+    folder, staged = _old(tmp_path, name), _stage(tmp_path, name)
+    registry = FileRegistry(tmp_path)
+    registry.place(staged, name, replace=True)
+    assert _set_aside(tmp_path) == [] and _done(tmp_path) == []
+    shutil.copytree(folder, tmp_path / "transfers/replaced" / name)
+    registry.remove(name)
+    assert not folder.exists() and _set_aside(tmp_path) == []
+
+
+async def test_a_copy_with_a_long_source_name_leaves_nothing_set_aside(tmp_path):
+    _old(tmp_path)
+    registry, source = FileRegistry(tmp_path), "s" * 255
+    for text in ("first", "second"):
+        staged = registry.transfer("copy")
+        _write(staged / "a.pdf", text)
+        registry.place_copy("os", source, staged)
+    assert (registry.copy_path("os", source) / "a.pdf").read_text() == "second"
+    assert not list((tmp_path / "transfers/replaced-copies/os").iterdir())
+    assert _done(tmp_path) == []
+
+
+@pytest.mark.parametrize("damaged", ["../../subjects/other", "{home}/subjects/other", "", 7])
+def test_remove_never_takes_a_path_from_a_damaged_manifest_name(tmp_path, damaged):
+    folder = _old(tmp_path)
+    other = tmp_path / "subjects/other"
+    beside = tmp_path / "transfers/replaced-copies/beside"
+    shutil.copytree(folder, other)
+    shutil.copytree(folder, beside)
+    if isinstance(damaged, str):
+        damaged = damaged.format(home=tmp_path)
+    (folder / "manifest.json").write_text(
+        json.dumps({"name": damaged, "title": None, "created_at": "t"}), encoding="utf-8"
+    )
+
+    FileRegistry(tmp_path).remove("os")
+    assert other.is_dir() and beside.is_dir() and not folder.exists()
+
+
+def test_remove_leaves_the_subject_of_an_unfinished_replace_to_come_back(tmp_path):
+    """Its put-back failed and `index` then made a new subject at the name: the only copy."""
+    folder = _old(tmp_path)
+    old, copies = tmp_path / "transfers/replaced/os", tmp_path / "transfers/replaced-copies/os"
+    shutil.copytree(folder, old)
+    _write(copies / "lab/only.pdf", "old")
+    held = _tree(old), _tree(copies)
+
+    registry = FileRegistry(tmp_path)
+    registry.remove("os")
+    assert not folder.exists() and (_tree(old), _tree(copies)) == held
+    registry.recover()
+    assert registry.manifest("os").title == "old"
+
+
+def test_remove_takes_the_copy_a_subject_that_replaced_nothing_set_aside(tmp_path):
+    _old(tmp_path)
+    copies = tmp_path / "transfers/replaced-copies/os"
+    _write(copies / "lab/only.pdf", "old")
+    FileRegistry(tmp_path).remove("os")
+    assert not copies.exists()
+
+
+def test_remove_deletes_no_set_aside_folder_when_the_manifest_cannot_be_read(tmp_path):
+    folder = _old(tmp_path)
+    asides = [tmp_path / "transfers" / name for name in ("replaced/os", "replaced-copies/os")]
+    for aside in asides:
+        shutil.copytree(folder, aside)
+    (folder / "manifest.json").write_text("{", encoding="utf-8")
+
+    FileRegistry(tmp_path).remove("os")
+    assert not folder.exists() and all(aside.is_dir() for aside in asides)

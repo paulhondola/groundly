@@ -24,7 +24,8 @@ from groundly_server.modules.subjects import StoreTooNew
 
 # 2: jobs.unavailable_sources, added in place.
 # 3: jobs.cache_warnings, job_items.cache_stats, job_items.cache_warnings, added in place.
-SCHEMA_VERSION = 3
+# 4: jobs.params, added in place.
+SCHEMA_VERSION = 4
 
 metadata = MetaData()
 jobs_table = Table(
@@ -43,6 +44,7 @@ jobs_table = Table(
     Column("reason", Text),
     Column("unavailable_sources", JSON(none_as_null=True)),
     Column("cache_warnings", JSON(none_as_null=True)),
+    Column("params", JSON(none_as_null=True)),
 )
 items_table = Table(
     "job_items",
@@ -98,6 +100,8 @@ class SqlJobStore:
                             conn.execute(
                                 text("ALTER TABLE job_items ADD COLUMN cache_warnings JSON")
                             )
+                if version < 4 and "params" not in _columns(conn, "jobs"):
+                    conn.execute(text("ALTER TABLE jobs ADD COLUMN params JSON"))
             if version < SCHEMA_VERSION:
                 conn.execute(text(f"PRAGMA user_version = {SCHEMA_VERSION}"))
         self._engine_ = engine
@@ -138,6 +142,13 @@ class SqlJobStore:
 
     async def recent(self, limit: int = 50) -> list[Job]:
         return await self._select(select(Job).order_by(jobs_table.c.id.desc()).limit(limit))
+
+    async def since(self, created_at: str) -> list[Job]:
+        return await self._select(
+            select(Job)
+            .where(jobs_table.c.created_at >= created_at)
+            .order_by(jobs_table.c.id.desc())
+        )
 
     async def unfinished(self) -> list[Job]:
         return await self._select(

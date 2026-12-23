@@ -1,5 +1,6 @@
 """Subjects and their materials. A subject's name is its ID: strict, used in paths and URIs."""
 
+import errno
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,12 +40,35 @@ class SubjectBusy(RuntimeError):
         )
 
 
+class SubjectExists(RuntimeError):
+    def __init__(self, subject: str, asked: str | None = None) -> None:
+        if asked is None or asked == subject:
+            super().__init__(
+                f"{subject} already exists — import it under another name with `--as`, "
+                "or replace it with `--replace`"
+            )
+        else:
+            super().__init__(
+                f"{subject} already exists, and {asked} differs from it only in case — pass "
+                f"`--as {subject} --replace` to replace it, or another name with `--as`"
+            )
+
+
 class SubjectName:
     @staticmethod
     def parse(raw: str) -> str:
         if not _NAME.fullmatch(raw):
             raise InvalidSubjectName(raw)
         return raw
+
+
+def own_spelling(subject: str, recorded: object) -> str:
+    """The manifest's spelling of a validated subject name, for building a path or a file name.
+    A manifest is a file anyone can edit: a recorded name that is not this name apart from case
+    is ignored."""
+    if isinstance(recorded, str) and recorded.casefold() == subject.casefold():
+        return recorded
+    return subject
 
 
 @dataclass
@@ -79,6 +103,28 @@ class SourceNested(ValueError):
         super().__init__(f"{folder} {relation} source {other.name} ({other.path})")
 
 
+class CopyFromElsewhere(ValueError):
+    def __init__(self, subject: str, name: str) -> None:
+        super().__init__(
+            f"{subject} already has a copy named {name}, and Groundly has no record that it "
+            f"holds only this folder — pass `--name {name}` to replace it, or `--name <other>` "
+            "to keep both"
+        )
+
+
+class SourceIsCopied(ValueError):
+    def __init__(self, name: str) -> None:
+        super().__init__(
+            f"{name} is a copied source — run "
+            f"`groundly index <subject> <folder> --copy --name {name}` to refresh it"
+        )
+
+
+class SourceIsLinked(ValueError):
+    def __init__(self, name: str) -> None:
+        super().__init__(f"{name} is a linked folder — it cannot become a copy")
+
+
 class FolderNotAbsolute(ValueError):
     def __init__(self, path: Path) -> None:
         super().__init__(f"{path} is not an absolute path — pass the folder's full path")
@@ -101,6 +147,33 @@ class NotAFolder(ValueError):
         super().__init__(
             f"{path} is a file — link its folder: groundly index {subject} {path.parent}"
         )
+
+
+def _set_aside(what: str, subject: str, error: OSError) -> str:
+    """The cause by its kind alone: the error's own text holds paths."""
+    kind = (
+        "the disk is full"
+        if error.errno == errno.ENOSPC
+        else errno.errorcode.get(error.errno or 0, "an I/O error")
+    )
+    return (
+        f"{what} is set aside: it could not be put back ({kind}) — run `groundly stop`, then "
+        f"`groundly start` to bring it back, before you import or index {subject} again"
+    )
+
+
+class ReplacedSubjectSetAside(OSError):
+    """A replace failed and could not put the old subject back: the next start does."""
+
+    def __init__(self, subject: str, error: OSError) -> None:
+        super().__init__(_set_aside(subject, subject, error))
+
+
+class ReplacedCopySetAside(OSError):
+    """A swap failed and could not put the old copy back: the next start does."""
+
+    def __init__(self, subject: str, source: str, error: OSError) -> None:
+        super().__init__(_set_aside(f"the copy of {source} in {subject}", subject, error))
 
 
 class LeftoverSubjectData(RuntimeError):
@@ -134,7 +207,15 @@ class SourceName:
 class Source:
     name: str
     path: Path
-    mode: Literal["linked"] = "linked"
+    mode: Literal["linked", "copied"] = "linked"
+
+
+@dataclass(frozen=True)
+class Imported:
+    """The bundle a subject was imported from: when and by which version it was written."""
+
+    written_at: str
+    groundly_version: str
 
 
 @dataclass
@@ -143,6 +224,7 @@ class Manifest:
     title: str | None
     created_at: str
     format: int = 1
+    imported: Imported | None = None
 
 
 def _identity(folder: Path) -> tuple[int, int] | None:
