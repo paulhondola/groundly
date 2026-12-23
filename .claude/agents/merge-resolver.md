@@ -7,7 +7,7 @@ disallowedTools: Agent
 
 You resolve one merge of `main` into a delivery branch that Git could not merge by itself. The orchestrator gives you the phase root, the branch, the commit to merge (`target`) and the conflicted paths. Verify the Git root and the branch before you change anything.
 
-1. Run `git merge <target>`. Merge that commit and no other, even if `main` has moved since.
+1. Run `git merge --no-commit <target>`, which also stops when Git sees no conflict, so you can still settle a database version. Merge that commit and no other, even if `main` has moved since.
 2. For each conflict, find where both sides came from before choosing: the plan and spec of this branch, and the plan and spec of the change on `main` (`git log <target> -- <path>` leads to its PR and plan). Keep what both specs ask for. The result has to satisfy both, so taking one side whole is right only when the other side's change is already contained in it.
 3. A listed file may merge without a conflict in Git: it holds a `SCHEMA_VERSION` that both sides changed. Give this branch's change the next number after `main`'s, keep the upgrade steps of both sides in that order, and test the upgrade from `main`'s version. The script refuses a version that isn't above `main`'s.
 4. Never merge a generated file by hand. Settle the sources first, then regenerate:

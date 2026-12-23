@@ -1,6 +1,6 @@
 # Factory simplification
 
-**Status:** approved by Paul on 22 December 2026. Amended on 23 December 2026 after the [9a](../../../factory/retros/2026-12-23-phase-9a.md) and [8a](../../../factory/retros/2026-12-23-phase-8a.md) retrospectives: a round after a fix runs fewer reviewers, in parallel, and requirements and security read the whole PR in it.
+**Status:** approved by Paul on 22 December 2026. Amended on 23 December 2026 after the Phase 9a retrospective (commit `f0a45acb`, not on `main` yet) and the [Phase 8a](../../../factory/retros/2026-12-23-phase-8a.md) one: a round after a fix runs fewer reviewers, in parallel, and requirements and security read the whole PR in it.
 
 Two changes to the development tooling: review rounds after a fix read only the fix, and Codex goes. Nothing here ships with Groundly.
 
@@ -59,7 +59,7 @@ A reviewer whose area the fix doesn't touch returns `no applicable change`, as t
 
 1. **`status` returns `since`** with the `review` step when the run has an earlier review, so a resumed session uses the right scope.
 2. **`review` carries findings forward.** It keeps the previous report's advice and waived blockers unless the new report has the same finding (same role, place and problem). A waived blocker is only replaced by a blocker, not by the same finding as advice. Without this, a waived blocker the new round didn't mention would vanish from the record, and `deliver land` would merge a PR that should wait for Paul. Open blockers aren't carried. The new round decides those.
-3. **`start --accept` asks for a full review**, unless the PR is landing. Paul uses it after the plan changed or `main` was merged in, and then the whole PR needs reading again. Earlier advice and waivers stay, so a waived blocker still holds the PR. (The approved version cleared the whole review. The branch review showed that this dropped waivers, against the anti-goal.)
+3. **`start --accept` asks for a full review**, unless the PR is landing or the only change is the plan's "Rule files changed" line. Paul uses it after the plan changed or `main` was merged in, and then the whole PR needs reading again. Earlier advice and waivers stay, so a waived blocker still holds the PR. (The approved version cleared the whole review. The branch review showed that this dropped waivers, against the anti-goal.)
 
 While landing, the existing rules apply: three reviewers read the commits after `landing.reviewed`.
 
