@@ -863,6 +863,18 @@ test("status lists what was deferred", (t) => {
   assert.deepEqual(status(f.root)?.deferred, [deferred]);
 });
 
+test("a difference fixed while landing, after main was taken in, leaves the merge to Paul", async (t) => {
+  const f = await readied(t, [deferred]);
+  f.pushMain({ "other.txt": "from main\n" });
+  land(f.root);
+  note(f.root, "Differs from the spec: the name must be right. Paul: it can't wait");
+  repaired(f);
+  note(f.root, "Decided 1: fixed");
+  merges(f);
+  assert.equal(land(f.root).next.step, "review");
+  assert.deepEqual(mergeCalls(f.gh), []);
+});
+
 test("an open blocker or difference recorded while landing stops the merge", async (t) => {
   const f = await readied(t, [deferred]);
   merges(f);

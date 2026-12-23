@@ -77,7 +77,7 @@ If you doubt that a problem breaks nothing, it doesn't wait. Never put a securit
 
 **The issue.** One per phase, titled `Phase <id>: later`, with the label `later`. Look for it first, and create it when the first item needs it, and the label too if it is missing. `/deliver` authorizes creating and extending it. It is a checklist. Each item says what is missing, what happens today, the place in the code, and whether anyone reproduced it. Reviewers' advice doesn't go in.
 
-**Paul sees it.** The report after a review round and the final report list everything deferred since the last one. If Paul says that an item can't wait, record the review again with what it breaks and without `deferred`, or have a deferred difference fixed before the review, and remove it from the issue. That also works while the PR is landing: `deliver land` then stops for the fix, and Paul merges. After the merge it is an ordinary fix.
+**Paul sees it.** The report after a review round and the final report list everything deferred since the last one. If Paul says that an item can't wait, record the review again with what it breaks and without `deferred`, or have a deferred difference fixed before the review, and remove it from the issue. While `status` shows a `landing`, save it at once with `deliver note "Differs from the spec: <problem>"` instead, because that stops the merge whatever commit was reviewed. Have a `review-fixer` fix it, run `deliver fix`, and only then save `Decided <n>: fixed`. The hold reviewers read the fix, and Paul merges. After the merge it is an ordinary fix.
 
 ## Late rounds
 
