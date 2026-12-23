@@ -83,7 +83,7 @@ test("the closing section holds every command with its copy button", () => {
   for (const command of [
     "uv tool install groundly",
     "groundly start",
-    "groundly index apd ~/Courses/parallel-algorithms",
+    "groundly index my-course ~/path/to/folder",
     "claude mcp add --scope user groundly -- groundly mcp",
     "groundly skill install",
   ]) {

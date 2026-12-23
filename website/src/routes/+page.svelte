@@ -44,21 +44,23 @@
         Groundly reads your slides, notes and scans where they are, in Romanian, English or both. It
         never edits them, and every passage keeps its file and page.
       </p>
-      <code class="says cmd">groundly index apd ~/Courses/parallel-algorithms</code>
+      <code class="says cmd">groundly index algorithms ~/Courses/algorithms</code>
     </Step>
     <Step>
       <h2>Plug in your own agent.</h2>
       <p class="lead">
-        Claude Code, Codex or another MCP agent connects with one command. Passages from your course
-        go out to it, and the questions it writes come back.
+        Groundly writes nothing itself, so you need an AI agent such as Claude Code or Codex. It
+        connects with one command over MCP, an open standard that lets agents use other programs.
+        Passages from your course go out to it, and the questions it writes come back.
       </p>
       <code class="says cmd">claude mcp add --scope user groundly -- groundly mcp</code>
     </Step>
     <Step>
-      <h2><i class="planned mb-[16px]">Planned</i> <br />Start it with one button.</h2>
+      <h2>Start it with one button.</h2>
       <p class="lead">
         Ask for a topic map, new questions or grading without leaving Groundly. Your own agent does
-        that one job, sealed off from the rest of your files.
+        that one job, sealed off from the rest of your files. It works with Claude Code on
+        macOS. <i class="planned">Planned</i> Codex and Linux
       </p>
       <span class="says">▸ Create topic map</span>
     </Step>
@@ -68,7 +70,7 @@
         Your agent groups the lectures into topics, and Groundly looks each one up in your files. If
         even one has no passage behind it, the whole map is sent back.
       </p>
-      <code class="says">“Map the topics in apd”</code>
+      <code class="says">“Map the topics in algorithms”</code>
     </Step>
     <Step>
       <h2>Practise, then check the page.</h2>
@@ -90,9 +92,9 @@
       <p class="small mt-[28px] text-mute">
         The course, slide and past answers are invented for this demo.
       </p>
+      <p class="mt-[22px]"><a href="#start">Set it up for your own course</a></p>
     </div>
   </section>
-      <p class="mt-[22px]"><a href="#start">Set it up for your own course</a></p>
 
   <ScrollStory objects={AWAY} bind:paused>
     <Step>
@@ -108,7 +110,7 @@
         One file carries the lectures, the topic map and the questions, so classmates can study
         without indexing anything themselves. Your answers and mastery never go in it.
       </p>
-      <code class="says cmd">groundly export apd</code>
+      <code class="says cmd">groundly export algorithms</code>
     </Step>
   </ScrollStory>
 

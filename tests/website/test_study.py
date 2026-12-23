@@ -16,7 +16,7 @@ UNMASTERED = "8 of the last 10 correct. Mastered at 9."
 COMMANDS = [
     "uv tool install groundly",
     "groundly start",
-    "groundly index apd ~/Courses/parallel-algorithms",
+    "groundly index my-course ~/path/to/folder",
     "claude mcp add --scope user groundly -- groundly mcp",
     "groundly skill install",
 ]
@@ -300,6 +300,15 @@ async def test_copy_falls_back_to_selecting(page, site, clipboard):
     await page.goto(site + "index.html")
     command = COMMANDS[2]
     button = page.get_by_role("button", name=f"Copy: {command}", exact=True)
+    status = page.locator("#start [role=status]")
+    await expect(status).to_have_text("")
+    await status.evaluate(
+        """(node) => {
+          window.told = 0;
+          const seen = (records) => (told += records.some((each) => each.addedNodes.length));
+          new MutationObserver(seen).observe(node, { childList: true });
+        }"""
+    )
     await button.click()
     if clipboard == "allowed":
         await expect(button).to_have_text("Copied")
@@ -307,6 +316,13 @@ async def test_copy_falls_back_to_selecting(page, site, clipboard):
     else:
         await expect(button).to_have_text("Selected")
         assert await page.evaluate("getSelection().toString()") == command
+    said = "Copied" if clipboard == "allowed" else "Not copied. The command is selected"
+    await expect(status).to_contain_text(said)
+    told = await page.evaluate("told")
+    # A screen reader speaks only when something is added, so the same words need a new node.
+    await button.click()
+    await page.wait_for_function("(before) => told > before", arg=told)
+    await expect(status).to_contain_text(said)
     await expect(button).to_have_text("Copy")
 
 
@@ -455,15 +471,27 @@ async def test_the_page_reads_without_javascript(open_page, site):
     slide = page.locator("#slide")
     await expect(slide).to_be_hidden()
     assert "it requests the next one" in (await slide.text_content())
+    await expect(page.get_by_text("Answering needs JavaScript")).to_be_visible()
+    copies = page.locator("#cmds button")
+    await expect(copies).to_have_count(len(COMMANDS))
+    for copy in await copies.all():
+        await expect(copy).to_be_hidden()
+
+
+async def test_the_note_about_javascript_is_only_for_those_without(study):
+    await expect(study.get_by_text("Answering needs JavaScript")).to_be_hidden()
 
 
 async def test_what_is_planned_and_what_leaves_the_computer(study):
     planned = study.locator(".copy h2").filter(has=study.locator(".planned"))
     await expect(planned).to_have_text(
         [
-            "Planned Start it with one button.",
             "Planned Practise away from your desk.",
         ]
+    )
+    button = study.locator(".copy").filter(has_text="Start it with one button.")
+    await expect(button).to_contain_text(
+        "It works with Claude Code on macOS. Planned Codex and Linux"
     )
     leaves = study.locator("td[data-l='Leaves?']")
     await expect(leaves).to_have_text(
@@ -487,3 +515,20 @@ async def test_what_is_planned_and_what_leaves_the_computer(study):
 
 async def test_the_commands_say_which_version_they_install(study):
     await expect(study.locator("#start")).to_contain_text("These commands install version 1.9.")
+
+
+async def test_the_start_block_says_what_is_needed_and_what_comes_next(study):
+    start = study.locator("#start")
+    for text in (
+        "a terminal",
+        "2.7 GB",
+        "5 GB",
+        "“map my-course”",
+        "http://127.0.0.1:8765/",
+    ):
+        await expect(start).to_contain_text(text)
+    await expect(start.get_by_role("link", name="uv", exact=True)).to_be_visible()
+    await expect(start.get_by_role("link", name="GitHub")).to_have_attribute(
+        "href", "https://github.com/paulhondola/groundly/issues"
+    )
+    await expect(start.get_by_role("button")).to_have_count(len(COMMANDS))
