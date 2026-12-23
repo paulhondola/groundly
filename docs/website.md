@@ -18,7 +18,7 @@ Keep Research and Engineering in the header. Each page works as a direct entry p
 
 **Pick up where you left off.** Turn a folder of lectures into a topic map and practice questions you can trace back to the page. Groundly brings local models and the AI agent you already use into one study workspace.
 
-1. **First screen.** Show the promise, the silver orb and **Try a question**. Let visitors skip straight to practice. Offer **See how it works** for the guided tour.
+1. **First screen.** Show the promise, the silver orb and **Try a question**. Let visitors skip straight to practice. Offer **Install Groundly**, which leads to the commands.
 2. **Follow one course.** Start with scattered slides and a lost chat. As the orb becomes a book, constellation and question, pin the actual Groundly interface. Zoom from the subject library to a weak topic and its practice question. Explain how the saved map and question bank spare the student from rebuilding context.
 3. **Hand over to the learner.** Let visitors answer before showing feedback. Reveal the cited passage, then show where the attempt appears in history and on the mastery map. Preview single-choice, multiple-select and written questions. Groundly grades choices on submission. The connected agent reviews written answers later.
 4. **Explain the setup.** Local models help find and rank passages. A compatible agent can use an existing subscription to build the map and draft questions through MCP. Groundly checks citations and needs no model API key. A cloud agent may send passages to its provider.
