@@ -1,0 +1,52 @@
+name: website
+
+# Publishes website/ to GitHub Pages. ci.yml tests it, on the pull request.
+on:
+  push:
+    branches: [main]
+    paths: [website/**, .github/workflows/website.yml]
+  workflow_dispatch:
+
+concurrency:
+  group: pages-${{ github.ref }} # a run from another branch must not replace a waiting publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: website/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: pnpm
+          cache-dependency-path: website/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+        env:
+          BASE_PATH: /groundly # the site is at <owner>.github.io/groundly/
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: website/build
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

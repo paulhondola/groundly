@@ -11,6 +11,7 @@ test("sentences about the measurements are written beside their data, not in the
   for (const clause of [
     "two of them invented text",
     "Query 3 moved",
+    "took 241 s",
     "come from one scanned course",
     "between the second and third rows",
     "one course on one 16 GB M1 Pro",

@@ -1,6 +1,7 @@
 """Every link between the three pages, at the root and under a sub-folder."""
 
 import asyncio
+import re
 
 import pytest
 from playwright.async_api import expect
@@ -68,6 +69,23 @@ async def test_a_wrong_address_leads_to_the_study_page(request, page, problems, 
     problems.clear()  # the browser logs the 404
     await page.get_by_role("link", name="Go to the study page").click()
     await expect(page.locator("h1")).to_contain_text(PAGES["index.html"])
+
+
+async def test_a_page_that_fails_to_load_says_so_and_reloads(page, site, problems):
+    # The page's own script: nodes 0 and 1 are the layout and the error page.
+    own = re.compile(r"/nodes/(?![01]\.)\d+\.[^/]*\.js$")
+    await page.route(own, lambda route: route.abort())
+    await page.goto(site + "research.html")
+    await expect(
+        page.get_by_role("heading", name="This page didn’t finish loading")
+    ).to_be_visible()
+    await expect(page).to_have_title("Groundly: page didn’t load")
+    await expect(page.get_by_text("Page not found")).to_have_count(0)
+    await expect(page.get_by_role("link", name="Go to the study page")).to_be_visible()
+    problems.clear()  # the browser logs the failed script
+    await page.unroute(own)
+    await page.get_by_role("button", name="Reload the page").click()
+    await expect(page.locator("h1")).to_contain_text(PAGES["research.html"])
 
 
 # Every scrollY the page has, frame by frame.

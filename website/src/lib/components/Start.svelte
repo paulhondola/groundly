@@ -16,8 +16,13 @@
     <div>
       <h2 class="dune">{title[0]}<br />{title[1]}</h2>
       <p class="lead">{lead}</p>
+      <p class="mt-[22px]">
+        This site describes version 2, which is still in development. These commands install version
+        1.9. It already has some of the parts marked Planned, copies your files into its own folder,
+        and its courses won’t carry over to version 2.
+      </p>
       <p class="small mt-[22px] text-mute">
-        Install <a href="https://docs.astral.sh/uv/">uv</a> first if you don’t have it. The connect
+        Leave <code>groundly start</code> running and use a second terminal for the rest. Install <a href="https://docs.astral.sh/uv/">uv</a> first if you don’t have it. The connect
         command shown is for Claude Code.
       </p>
     </div>

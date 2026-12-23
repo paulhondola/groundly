@@ -33,6 +33,10 @@ uv run --locked pytest tests/website -q
 | `recorded/`            | What the hand-written site at `a21feea` drew and computed, and `trace.js`, which sums up a scene drawing. Tests compare the site with it                                                                                                        |
 | `static/`              | Copied into the build as it is: `grain.png`, `mark.svg` and `fonts/`, which holds Geist and Geist Mono, and Dune Rise for the name and the opening and closing titles. All are under the SIL Open Font License, with a licence file beside them |
 
+## Publishing
+
+A push to `main` that changes `website/` publishes the site to GitHub Pages, through `.github/workflows/website.yml`. It can also be started by hand from the Actions tab. The repository's Pages source must be set to GitHub Actions.
+
 ## Changing things
 
 | To change                                                                        | Edit                                                                                                             |
@@ -40,6 +44,7 @@ uv run --locked pytest tests/website -q
 | A practice question                                                              | `src/lib/study/practice.ts`                                                                                      |
 | A measured number, its source link, or a sentence that spells a number as a word | `src/lib/research/results.ts`                                                                                    |
 | A command in the block that closes each page                                     | `src/lib/components/Commands.svelte`                                                                             |
+| A Planned label, once the feature ships                                          | Search `src/` for `planned` and "once"; the version note is in `src/lib/components/Start.svelte`                 |
 | A dot object                                                                     | `src/lib/swarm/objects/`, one file each. [docs/design/swarm](../docs/design/swarm/README.md) says how to add one |
 
 Some tests hold what the site says and draws today, so a deliberate change fails them. The tests in `tests/website/` repeat some text, the commands among them. Tests also compare the dot objects (their shapes, names and order), the pinned scenes, and the OCR and ranking demos with `recorded/`. The hand-written site is gone, so nothing records it again: change the matching entry or expectation by hand, or remove it, in the same commit.

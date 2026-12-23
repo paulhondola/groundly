@@ -330,6 +330,17 @@
     margin-top: 14px;
   }
 }
+/* Marks what Groundly doesn't do yet. */
+@utility planned {
+  display: inline-block;
+  font: 500 13px/1 var(--font-mono);
+  letter-spacing: normal;
+  color: var(--color-mute);
+  border: 1px dashed currentColor;
+  border-radius: 999px;
+  padding: 5px 10px;
+  white-space: nowrap;
+}
 @utility src {
   margin-top: 28px;
   font-size: 15px;
