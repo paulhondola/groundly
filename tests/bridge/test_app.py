@@ -7,7 +7,7 @@ from groundly_bridge import app
 from groundly_contracts.acp import Providers
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
-from tests.bridge.harness import TOKEN, Fake, bridge, end
+from tests.bridge.harness import FAKE_AGENT, TOKEN, Fake, bridge, end
 
 SLOW = [{"sleep": 30}]
 
@@ -47,6 +47,27 @@ async def test_an_agent_that_answered_another_version_is_listed_unavailable(tmp_
     cause = "the agent speaks ACP v1 — update claude-agent-acp"
     assert (listed.available, listed.cause) == (False, cause)
     assert (r.status_code, r.json()["detail"]) == (503, cause)
+
+
+async def test_a_refused_adapter_is_offered_again_once_its_version_changes(tmp_path):
+    package = tmp_path / "package"
+    package.mkdir()
+    adapter = package / "agent"
+    adapter.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE_AGENT}" "$@"\n')
+    adapter.chmod(0o755)
+
+    def install(version: str) -> None:
+        (package / "package.json").write_text(json.dumps({"name": "a", "version": version}))
+
+    install("1.0.0")
+    fake = Fake(tmp_path / "fake", argv=(str(adapter),), protocol_version=1)
+    async with bridge(fake) as b:
+        await b.run()
+        assert not (await providers(b))[0].available
+        install("1.0.1")
+        assert (await providers(b))[0].available
+        install("1.0.0")
+        assert not (await providers(b))[0].available
 
 
 async def test_events_wait_and_resume_from_a_sequence(tmp_path):

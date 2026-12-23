@@ -20,7 +20,7 @@ from groundly_contracts.acp import (
 from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware
 from groundly_telemetry.service import BearerToken
 
-from groundly_bridge.profiles import Profile, claude_profile, provider
+from groundly_bridge.profiles import Profile, claude_profile, installed, provider
 from groundly_bridge.session import Run
 
 _WAIT = 25.0  # how long one events request waits for something new
@@ -49,14 +49,14 @@ def create_app(
     relay = relay_argv or (sys.executable, "-m", "groundly_mcp")
     runs: dict[int, Run] = {}
     tasks: set[asyncio.Task[None]] = set()
-    refused: dict[str, str] = {}  # an adapter's path to why it is not offered
+    refused: dict[tuple[str, str], str] = {}  # an installed adapter to why it is not offered
 
     def path_env() -> str:
         return os.environ.get("PATH", os.defpath)
 
     def offered(profile: Profile) -> Provider:
         listed = provider(profile, path_env())
-        if listed.available and (cause := refused.get(profile.resolve(path_env()).argv[0])):
+        if listed.available and (cause := refused.get(installed(profile.resolve(path_env())))):
             listed = listed.model_copy(update={"available": False, "cause": cause})
         return listed
 
@@ -98,9 +98,10 @@ def create_app(
         if not listed.available:
             raise HTTPException(503, listed.cause)
         launch = profile.resolve(path_env())
+        started = installed(launch)  # an update during the run is not what answered
 
         def refuse(cause: str) -> None:
-            refused[launch.argv[0]] = cause
+            refused[started] = cause
 
         run = Run(request, profile, launch, connect(request.sandbox), relay, stop_grace, refuse)
         runs[request.run_id] = run

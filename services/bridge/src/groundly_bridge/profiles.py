@@ -121,6 +121,17 @@ def _package_root(entry: Path) -> Path:
     return entry.parent
 
 
+def installed(launch: Launch) -> tuple[str, str]:
+    """The agent's program as it is installed now: its path and its package's version, so that
+    an update in place is told from what was there before."""
+    try:
+        meta = _package_root(Path(launch.argv[0])) / "package.json"
+        version = str(json.loads(meta.read_bytes())["version"])
+    except (OSError, ValueError, KeyError, TypeError):
+        version = ""
+    return launch.argv[0], version
+
+
 def _node(package: Path, path_env: str) -> Path | None:
     """The node of the npm prefix the adapter is installed in, else the one on the PATH. The
     PATH's may be a version manager's shim, which cannot be followed inside the sandbox."""
