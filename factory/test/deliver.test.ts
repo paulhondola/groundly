@@ -1337,6 +1337,18 @@ test("a conflict another phase resolved on main doesn't count as this branch's",
   assert.equal(recorded(f.root).resolved, undefined);
 });
 
+test("a conflict resolved on a side branch still leaves the merge to Paul", (t) => {
+  const f = midway(t);
+  const branch = f.git("branch", "--show-current");
+  f.git("switch", "-qc", "side");
+  finishedByHand(f);
+  const resolved = f.head();
+  f.git("switch", "-q", branch);
+  f.git("merge", "--no-ff", "--no-edit", "side");
+  start(f.root, PLAN_PATH, { accept: true });
+  assert.deepEqual(recorded(f.root).resolved, [resolved]);
+});
+
 test("a merge accepted by Paul while landing ends the resolver's step and holds the PR", async (t) => {
   for (const resolving of [true, false]) {
     const f = await conflicting(t);

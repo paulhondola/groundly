@@ -314,7 +314,7 @@ export function start(root: string, planPath: string, { accept = false } = {}): 
     const review = current.landing || onlyDeclaresRules(root, current.head, planPath) ? current.review : current.review && { ...current.review, head: "" };
     const { update, landing: before, ...rest } = current;
     // A merge that differs from Git's own had a conflict someone resolved, so Paul merges.
-    const settled = git(root, "rev-list", "--merges", "--first-parent", `${current.head}..HEAD`).split("\n").filter(Boolean)
+    const settled = git(root, "rev-list", "--merges", `${current.head}..HEAD`, "^origin/main").split("\n").filter(Boolean)
       .filter((merge) => ownMerge(root, `${merge}^1`, `${merge}^2`) !== git(root, "rev-parse", `${merge}^{tree}`));
     const landing = before && settled.length
       ? { ...before, resolving: undefined, hold: before.hold ?? "conflict resolved by an agent" } : before;
