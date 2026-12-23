@@ -616,9 +616,9 @@ export const TRIAL: { least: number; most: number; source: Source };
 - Modify: `website/README.md`, `docs/website.md`
 - Delete: `tests/website/{old_site,record,looks}.py`, `website/recorded/frame-time.mjs`
 
-- [ ] **Step 1: Compare all three pages once more:** `pnpm run build:test`, then `uv run --locked python -m tests.website.looks index research engineering`. Expected: 0 differ on every line.
-- [ ] **Step 2: Measure once more:** `node recorded/frame-time.mjs` in `website/`. Expected: a ratio of at most 1.2. Put it in your note.
-- [ ] **Step 3: Check the student install.** `uv build --all-packages --out-dir <a temporary folder>`, then list every wheel and archive in it. Expected: no path contains `website/`.
-- [ ] **Step 4: Delete the four files above.** They need the old site and have done their work. The recordings and `trace.js` stay, because unit tests read them.
-- [ ] **Step 5: Update the documents.** `docs/website.md`: its introduction and table link to `../website/src/routes/+page.svelte`, `../website/src/routes/research/+page.svelte` and `../website/src/routes/engineering/+page.svelte` instead of the prototype. `website/README.md`: the final folders, where to change a question, a measured number, a command or an object, and that `recorded/` holds what the hand-written site at `a21feea` drew.
-- [ ] **Step 6: Run the checks and commit** `docs(website): describe the finished site`.
+- [x] **Step 1: Compare all three pages once more:** `pnpm run build:test`, then `uv run --locked python -m tests.website.looks index research engineering`. Expected: 0 differ on every line.
+- [x] **Step 2: Measure once more:** `node recorded/frame-time.mjs` in `website/`. Expected: a ratio of at most 1.2. Put it in your note.
+- [x] **Step 3: Check the student install.** `uv build --all-packages --out-dir <a temporary folder>`, then list every wheel and archive in it. Expected: no path contains `website/`.
+- [x] **Step 4: Delete the four files above.** They need the old site and have done their work. The recordings and `trace.js` stay, because unit tests read them.
+- [x] **Step 5: Update the documents.** `docs/website.md`: its introduction and table link to `../website/src/routes/+page.svelte`, `../website/src/routes/research/+page.svelte` and `../website/src/routes/engineering/+page.svelte` instead of the prototype. `website/README.md`: the final folders, where to change a question, a measured number, a command or an object, and that `recorded/` holds what the hand-written site at `a21feea` drew.
+- [x] **Step 6: Run the checks and commit** `docs(website): describe the finished site`.
