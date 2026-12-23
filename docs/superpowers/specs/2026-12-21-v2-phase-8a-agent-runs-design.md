@@ -135,6 +135,7 @@ A run is a job of kind `run`. It uses the job states and the job routes.
 - A subject has one working job across both lanes. A run does not start while its subject has a working or waiting index job. An index job waits for its subject's working run.
 - The lane starts the oldest waiting run whose subject is free, so a blocked run does not hold the others back.
 - A run is stopped 20 minutes after it starts and fails with that cause.
+- When Core can no longer follow a run at the bridge, it tells the bridge to stop it and fails the run.
 - `POST /api/jobs/{id}/cancel` removes a waiting run at once. A working run becomes `cancelling`: Core tells the bridge to stop it, the bridge asks the agent to cancel and, after 5 seconds, has the sandbox kill it. It ends `cancelled`.
 - `POST /api/jobs/{id}/retry` refuses a run: "job N is an agent run — start it again from the page".
 - When Groundly stops, every unfinished run is recorded `interrupted` and its agent is killed. Nothing resumes at the next start.
@@ -220,6 +221,8 @@ Tool events are for display only. What a run wrote is what Core counted under it
 | `POST /sandboxes` | Creates the run's folder and starts a command confined |
 | stdin and stdout of a sandbox | Relayed to the bridge as bytes; the end of stdout is the process's exit |
 | `DELETE /sandboxes/{id}` | Kills the process tree and removes the run's folder |
+
+A sandbox whose output nothing has asked for in 60 seconds is ended the same way, running or exited: only the bridge deletes one, so this is what ends the agent of a bridge that died. A request being held counts as asking, and a live bridge asks again as soon as each reply arrives.
 
 On macOS it writes a Seatbelt profile and starts the command with `/usr/bin/sandbox-exec`. On any other platform it answers "unsupported" with the cause and starts nothing.
 
@@ -385,6 +388,7 @@ Automated tests use a fake agent: a small ACP v2 program whose script the test w
 - **The real Claude is tested only by Paul's two checks.** CI cannot log in, so sign-in, token refresh and a turn with a fresh config folder are unproven until then.
 - **A run can still write the Keychain folder** and `.credentials.json`, and can read Claude's own sign-in with the internet open.
 - **The page finds a run among the 50 newest jobs.** Once 50 newer jobs exist, finished ones included, a run's strip is gone, whether the run still waits, works or has ended. A second click on a live one gets the duplicate refusal with its job id.
+- **A killed Sandbox service leaves its runs behind.** The run's folder stays on disk, also after `groundly stop`, and an agent that was hung at that moment keeps running. An agent that is not hung exits when its input closes. Nothing is cleaned up at the next start: a sweep of the temp folder could reach another Core's live runs.
 - **A development checkout inside the home** makes Groundly's own source readable to the agent, because the relay runs from it.
 
 ## Left for later, by name

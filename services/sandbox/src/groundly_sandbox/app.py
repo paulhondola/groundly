@@ -34,6 +34,8 @@ Confine = Callable[[LaunchRequest, Path], list[str]]
 _WAIT = 25.0  # how long one stdout request waits for something new
 _TERM_GRACE = 1.0
 _DRAIN = 1.0  # after the exit, for what is still in the pipe
+# A live reader asks again at once, so this much silence means it is gone.
+_UNREAD_LIMIT = 60.0
 
 
 def _signal_group(pid: int, sig: int) -> None:
@@ -61,6 +63,9 @@ class _Sandbox:
         self.exit_code: int | None = None
         self.changed = asyncio.Event()
         self.task: asyncio.Task[None] | None = None
+        self.watch: asyncio.Task[None] | None = None
+        self.readers = 0  # stdout requests being held
+        self.read_at = asyncio.get_running_loop().time()  # when the last one ended
 
     def wake(self) -> None:
         self.changed.set()
@@ -118,6 +123,7 @@ def create_app(
     supported: SandboxSupport | None = None,
     home: Path | None = None,
     closed: Sequence[Path] = (),
+    unread_limit: float = _UNREAD_LIMIT,
 ) -> FastAPI:
     support = supported or platform_support()
     user_home = home or Path.home()
@@ -141,6 +147,17 @@ def create_app(
             await asyncio.gather(*(sandbox.kill() for sandbox in ending))
 
     app = FastAPI(lifespan=lifespan, telemetry=FASTAPI_TELEMETRY_OFF)
+
+    async def end_unread(sandbox_id: str, sandbox: _Sandbox) -> None:
+        """Only the bridge deletes a sandbox. One whose output nobody asks for has lost it,
+        and its agent would otherwise run for ever."""
+        loop = asyncio.get_running_loop()
+        while sandbox_id in sandboxes:
+            if not sandbox.readers and loop.time() - sandbox.read_at >= unread_limit:
+                await sandbox.kill()
+                sandboxes.pop(sandbox_id, None)
+                return
+            await asyncio.sleep(min(1.0, unread_limit / 4))
 
     def found(sandbox_id: str) -> _Sandbox:
         if (sandbox := sandboxes.get(sandbox_id)) is None:
@@ -186,6 +203,7 @@ def create_app(
             await sandbox.kill()
             raise HTTPException(503, "the sandbox service is stopping")
         sandboxes[sandbox_id] = sandbox
+        sandbox.watch = asyncio.create_task(end_unread(sandbox_id, sandbox))
         return Launched(id=sandbox_id, folder=str(folder), socket=str(folder / "mcp.sock"))
 
     @app.post("/sandboxes/{sandbox_id}/stdin", status_code=204)
@@ -200,10 +218,15 @@ def create_app(
     @app.get("/sandboxes/{sandbox_id}/stdout")
     async def stdout(sandbox_id: str, after: int = Query(0, ge=0)) -> Output:
         sandbox = found(sandbox_id)
-        with contextlib.suppress(TimeoutError):
-            async with asyncio.timeout(_WAIT):
-                while sandbox.exit_code is None and after >= sandbox.start + len(sandbox.text):
-                    await sandbox.changed.wait()
+        sandbox.readers += 1
+        try:
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(_WAIT):
+                    while sandbox.exit_code is None and after >= sandbox.start + len(sandbox.text):
+                        await sandbox.changed.wait()
+        finally:
+            sandbox.readers -= 1
+            sandbox.read_at = asyncio.get_running_loop().time()
         acknowledged = min(max(after - sandbox.start, 0), len(sandbox.text))
         sandbox.text = sandbox.text[acknowledged:]
         sandbox.start += acknowledged

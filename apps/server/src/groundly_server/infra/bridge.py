@@ -24,6 +24,8 @@ from groundly_server.settings import Settings
 
 _IDLE_SECONDS = 300
 _REQUEST_DEADLINE = 30.0
+# For telling a bridge that is already failing to stop, before the failure is recorded.
+_GIVE_UP_DEADLINE = 5.0
 # Longer than the bridge holds a request for something new.
 _EVENTS_TIMEOUT = httpx.Timeout(5, read=40)
 _MAX_CAUSE = 200
@@ -79,9 +81,11 @@ class _Run:
                 response.raise_for_status()
                 events = BridgeEvents.model_validate_json(response.content).events
             except ValueError:
+                await self._give_up()
                 yield _ended(_UNREADABLE)
                 return
             except (httpx.HTTPError, RuntimeError):  # RuntimeError: the client was closed
+                await self._give_up()
                 yield _ended(str(BridgeUnavailable()))
                 return
             for event in events:
@@ -90,11 +94,14 @@ class _Run:
                     return
             after += len(events)
 
-    async def stop(self) -> None:
+    async def stop(self, deadline: float = _REQUEST_DEADLINE) -> None:
         """A run that already ended is no error; a bridge that can't be told is."""
-        await self._client.post(
-            f"{self._path}/stop", headers=inject_headers({}), timeout=_REQUEST_DEADLINE
-        )
+        await self._client.post(f"{self._path}/stop", headers=inject_headers({}), timeout=deadline)
+
+    async def _give_up(self) -> None:
+        """Stop a run Core can no longer follow, if the bridge can still hear it."""
+        with contextlib.suppress(httpx.HTTPError, RuntimeError):
+            await self.stop(_GIVE_UP_DEADLINE)
 
 
 class _Unstarted:

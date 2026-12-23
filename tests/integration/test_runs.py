@@ -504,7 +504,13 @@ def _bridge_of(handler) -> HttpBridge:
     ],
 )
 async def test_a_bridge_that_fails_a_run_ends_it_with_the_cause(answer, cause):
+    posted: list[str] = []
+
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            posted.append(request.url.path)
+        if request.url.path == "/runs/1/stop":
+            return httpx.Response(204)
         if request.url.path == "/runs" and not isinstance(answer, str):
             if isinstance(answer, Exception):
                 raise answer
@@ -519,6 +525,10 @@ async def test_a_bridge_that_fails_a_run_ends_it_with_the_cause(answer, cause):
         events = [event async for event in run.events()]
 
     assert [(e.type, e.outcome, e.cause) for e in events] == [("ended", "failed", cause)]
+    # A bridge Core can no longer follow is told to stop; it may still be running the agent.
+    assert ("/runs/1/stop" in posted) == (
+        answer in ("events_fail", "events_garbled") or isinstance(answer, httpx.ConnectError)
+    )
 
 
 async def test_a_service_that_cannot_start_ends_the_run_and_keeps_the_logs_path():

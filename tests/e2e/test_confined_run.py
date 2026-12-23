@@ -390,6 +390,26 @@ def test_a_runs_token_is_in_no_file_that_core_or_a_service_writes(machine):
         assert not any(token.encode() in content for token in tokens), path
 
 
+def test_a_bridge_that_is_killed_leaves_no_agent_running(machine):
+    """Only the bridge deletes its sandbox, so the sandbox service ends one nobody reads."""
+    machine.start()
+    machine.index("demo")
+    machine.script(OUTLINE, {"sleep": 600})
+    job_id = machine.run()
+    machine.called(job_id)
+    processes = machine.processes()
+    agent = _family(_only(processes, "fake_agent.py"))
+    _only(processes, "groundly_bridge").kill()
+
+    job = machine.finished(job_id)
+
+    assert (job["state"], job["error"]) == ("failed", "the agent bridge isn't answering"), job
+    # A request the dead bridge left is held for 25 s, then the 60 s limit runs.
+    _, alive = psutil.wait_procs(agent, timeout=120)
+    assert not alive, [_command(p) for p in alive]
+    _wait(lambda: not machine.run_folders(), timeout=20)
+
+
 @pytest.mark.parametrize(
     ("how", "reason"),
     [(signal.SIGTERM, "server stopped"), (signal.SIGKILL, "Core exited unexpectedly")],

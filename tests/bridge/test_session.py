@@ -5,6 +5,7 @@ import sys
 
 import httpx
 import pytest
+from groundly_bridge.session import AgentTransport
 from groundly_contracts.skills import skill_text
 
 from tests.bridge.harness import FAKE_AGENT, SEARCH, TOKEN, Fake, bridge, end, of
@@ -291,3 +292,20 @@ async def test_runs_that_overlap_leave_the_signal_handler_alone(tmp_path):
         await b.ended(1)
         await b.ended(2)
         assert signal.getsignal(signal.SIGTERM) is before
+
+
+@pytest.mark.parametrize("call", ["read", "write"])
+async def test_a_sandbox_that_does_not_answer_is_named_as_the_cause(call):
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(refuse), base_url="http://sandbox"
+    ) as client:
+        transport = AgentTransport(client, "s")
+        if call == "read":
+            assert await transport.receive() is None
+        else:
+            with pytest.raises(ConnectionError):
+                await transport.send({})
+    assert transport.fault == "the sandbox did not answer"

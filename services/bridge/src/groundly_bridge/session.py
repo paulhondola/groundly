@@ -33,6 +33,7 @@ _SUMMARY = 2000
 _CAUSE = 200
 _STOPPED = "the agent stopped unexpectedly"
 _NOT_ACP = "the agent sent something that is not ACP"
+_NO_SANDBOX = "the sandbox did not answer"
 _NO_MODE = "the agent did not accept the permission mode"
 _LEFT_MODE = "the agent left the permission mode"
 # The cause for each of the protocol's own stop reasons. The field is free text, so any other is
@@ -84,7 +85,8 @@ class AgentTransport:
                     f"{self._url}/stdin", json={"data": line}, headers=inject_headers({})
                 )
             except httpx.HTTPError as exc:
-                raise ConnectionError("the sandbox did not answer") from exc
+                self.fault = _NO_SANDBOX
+                raise ConnectionError(_NO_SANDBOX) from exc
         if r.status_code != 204:
             raise ConnectionError("the agent has gone")
 
@@ -108,7 +110,7 @@ class AgentTransport:
             )
             r.raise_for_status()
         except httpx.HTTPError:
-            self._over = True
+            self.fault, self._over = _NO_SANDBOX, True
             return
         output = Output.model_validate_json(r.content)
         self._next = output.next
@@ -251,7 +253,7 @@ class Run:
                 "/sandboxes", json=body.model_dump(), headers=inject_headers({})
             )
         except httpx.HTTPError as exc:
-            raise _Fault("the sandbox did not answer") from exc
+            raise _Fault(_NO_SANDBOX) from exc
         if r.status_code != 201:
             detail = None
             with contextlib.suppress(ValueError, AttributeError):

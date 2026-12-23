@@ -185,6 +185,33 @@ async def test_deleting_a_sandbox_kills_a_detached_child_whose_leader_has_gone()
                 psutil.Process(child).kill()
 
 
+async def folder_gone(run: Launched) -> None:
+    async with asyncio.timeout(10):
+        while Path(run.folder).exists():
+            await asyncio.sleep(0.05)
+
+
+@pytest.mark.parametrize("code", ["import time; time.sleep(60)", "pass"], ids=["running", "exited"])
+async def test_a_sandbox_whose_output_nobody_asks_for_is_ended(code):
+    async with sandbox(unread_limit=0.3) as client:
+        run = await start(client, code)
+        await folder_gone(run)
+        r = await client.get(f"/sandboxes/{run.id}/stdout")
+        assert r.status_code == 404
+
+
+async def test_a_sandbox_that_is_being_read_is_kept():
+    """A request held for longer than the limit counts, and so does the gap between two."""
+    code = "import time; time.sleep(1); print('a', flush=True); time.sleep(60)"
+    async with sandbox(unread_limit=0.4) as client:
+        run = await start(client, code)
+        first = await output(client, run, 0)
+        assert first.data == "a\n" and first.exit_code is None
+        await asyncio.sleep(0.2)
+        assert Path(run.folder).exists()
+        await folder_gone(run)
+
+
 async def test_an_unsupported_platform_starts_nothing(tmp_path):
     unsupported = SandboxSupport(supported=False, cause="no sandbox here")
     marker = tmp_path / "ran"
