@@ -204,7 +204,7 @@
             />
             <figcaption class="border-t border-[#272e38] px-[clamp(16px,2vw,26px)] pt-5 pb-6">
               <h3 class="{HEADING} text-[20px]">{figure.title}</h3>
-              <p class="mx-0 mt-2 mb-0 max-w-[64ch] text-mute">{figure.text}</p>
+              <p class="mx-0 mt-2 mb-0 max-w-[64ch] text-wrap text-mute">{figure.text}</p>
             </figcaption>
           </figure>
         {/each}

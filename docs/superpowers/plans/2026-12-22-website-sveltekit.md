@@ -345,7 +345,7 @@ type Props = { objects: readonly SwarmObject[]; paused: boolean /* bindable */; 
 type Props = { id?: string; children: Snippet };
 ```
 
-- [ ] **Step 1: Write the failing unit tests.**
+- [x] **Step 1: Write the failing unit tests.**
 
 ```ts
 const six = (scrolled: number, still = false) => storyAt(-scrolled, 6000, 6, 6, still);
@@ -377,8 +377,8 @@ test("one more object than steps: the first morph plays while the story scrolls 
 | `engineering` | `index.html`, "Groundly home" | `index.html` | `research.html` | `engineering.html` | Study, Research, GitHub |
 
   - `Start` holds all five commands of the old `commands.js` as text, each with a button labelled `Copy: <command>`.
-- [ ] **Step 2: Run** `pnpm run test`. Expected: both files fail to import.
-- [ ] **Step 3: Finish `app.css`** from the old `site.css`: element rules (also `[hidden] { display: none !important; }`), and shared classes such as `band`, `in`, `lead`, `btn`, `dune`, `says`, `stack`, `sub` and `src` as utilities. `.light` redefines `--color-mute`, `--color-line` and `--color-raise`. Smooth scrolling moves from `html` to `html.settled`:
+- [x] **Step 2: Run** `pnpm run test`. Expected: both files fail to import.
+- [x] **Step 3: Finish `app.css`** from the old `site.css`: element rules (also `[hidden] { display: none !important; }`), and shared classes such as `band`, `in`, `lead`, `btn`, `dune`, `says`, `stack`, `sub` and `src` as utilities. `.light` redefines `--color-mute`, `--color-line` and `--color-raise`. Smooth scrolling moves from `html` to `html.settled`:
 
 ```svelte
 <script lang="ts">
@@ -417,11 +417,11 @@ export const init: ClientInit = async () => {
 </script>
 ```
 
-- [ ] **Step 4: Write the components** from the old header, footer, closing section, `commands.js` and `story.js`.
+- [x] **Step 4: Write the components** from the old header, footer, closing section, `commands.js` and `story.js`.
   - `ScrollStory` creates its swarm with 3,000 dots above 900 px and 2,200 otherwise, decided once. `frame` reads the width each time: `{x: .73, y: .52, w: .245, h: .36}` above 900 px, else `{x: .5, y: .325, w: .44, h: .172}`. When it mounts, on scroll and on resize it calls `scrub` with `storyAt`'s result and the agent `terminal`. Without the first call, Engineering would open on the orb instead of the boxes.
   - Its button reads "Pause motion" or "Play motion" and flips `paused`. The page owns `paused` and binds it to all its stories, so they pause together. With reduced motion the button is hidden.
   - Copy shows "Copied", or "Selected" after selecting the command when writing to the clipboard throws or there is no clipboard, and "Copy" again after 1.6 s.
-- [ ] **Step 5: Run the checks and commit** `feat(website): share the shell, the stories and the command block`.
+- [x] **Step 5: Run the checks and commit** `feat(website): share the shell, the stories and the command block`.
 
 ### Task 5: The Study page
 
