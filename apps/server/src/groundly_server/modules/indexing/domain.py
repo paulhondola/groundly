@@ -14,7 +14,7 @@ class UnknownSource(LookupError):
 
 
 class CopyFailed(RuntimeError):
-    """A folder could not be copied into its subject; the previous copy stays."""
+    """A folder could not be copied into its subject; the previous copy is kept."""
 
 
 @dataclass(frozen=True)

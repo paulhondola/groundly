@@ -43,7 +43,13 @@ from groundly_server.modules.indexing.ports import (
     RagIndexer,
     SourceCatalog,
 )
-from groundly_server.modules.subjects import Material, Source, SubjectName, SubjectNotFound
+from groundly_server.modules.subjects import (
+    Material,
+    ReplacedCopySetAside,
+    Source,
+    SubjectName,
+    SubjectNotFound,
+)
 
 log = logging.getLogger(__name__)
 
@@ -472,6 +478,8 @@ class SourceIndexer:
             finally:
                 if not swapping:  # once started, the swap owns the staging folder
                     await asyncio.to_thread(shutil.rmtree, staged, ignore_errors=True)
+        except ReplacedCopySetAside as exc:
+            raise CopyFailed(str(exc)) from exc
         except OSError as exc:
             if exc.errno == errno.ENOSPC:
                 raise CopyFailed(f"the disk is full — could not copy {folder}; {kept}") from exc

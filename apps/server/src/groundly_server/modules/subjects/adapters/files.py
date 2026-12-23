@@ -16,6 +16,7 @@ from groundly_server.modules.subjects.domain import (
     InvalidSourceName,
     LeftoverSubjectData,
     Manifest,
+    ReplacedCopySetAside,
     ReplacedSubjectSetAside,
     Source,
     SourceName,
@@ -233,7 +234,11 @@ class FileRegistry:
                 os.rename(staged, target)
             except OSError:
                 if old.exists() and not target.exists():
-                    os.rename(old, target)
+                    try:
+                        os.rename(old, target)
+                    except OSError as error:
+                        _log("putting a replaced copy back", error)
+                        raise ReplacedCopySetAside(subject, source, error) from error
                 raise
         finally:
             shutil.rmtree(staged, ignore_errors=True)
@@ -317,7 +322,7 @@ class FileRegistry:
                             os.rename(old, target)
                         except OSError as error:
                             _log("putting a replaced subject back", error)
-                            raise ReplacedSubjectSetAside(subject) from error
+                            raise ReplacedSubjectSetAside(subject, error) from error
                     raise
             except OSError:
                 if kept is not None and not old.exists():

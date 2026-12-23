@@ -1,5 +1,6 @@
 """Subjects and their materials. A subject's name is its ID: strict, used in paths and URIs."""
 
+import errno
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -148,13 +149,31 @@ class NotAFolder(ValueError):
         )
 
 
+def _set_aside(what: str, subject: str, error: OSError) -> str:
+    """The cause by its kind alone: the error's own text holds paths."""
+    kind = (
+        "the disk is full"
+        if error.errno == errno.ENOSPC
+        else errno.errorcode.get(error.errno or 0, "an I/O error")
+    )
+    return (
+        f"{what} is set aside: it could not be put back ({kind}) — run `groundly stop`, then "
+        f"`groundly start` to bring it back, before you import or index {subject} again"
+    )
+
+
 class ReplacedSubjectSetAside(OSError):
     """A replace failed and could not put the old subject back: the next start does."""
 
-    def __init__(self, subject: str) -> None:
-        super().__init__(
-            f"{subject} is set aside — run `groundly stop`, then `groundly start` to bring it back"
-        )
+    def __init__(self, subject: str, error: OSError) -> None:
+        super().__init__(_set_aside(subject, subject, error))
+
+
+class ReplacedCopySetAside(OSError):
+    """A swap failed and could not put the old copy back: the next start does."""
+
+    def __init__(self, subject: str, source: str, error: OSError) -> None:
+        super().__init__(_set_aside(f"the copy of {source} in {subject}", subject, error))
 
 
 class LeftoverSubjectData(RuntimeError):

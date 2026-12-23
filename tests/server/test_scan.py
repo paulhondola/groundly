@@ -432,3 +432,27 @@ async def test_a_locked_file_does_not_lock_the_copy(tmp_path: Path):
         c.world.registry.remove("os")  # raises while anything under it is locked
     finally:
         os.chflags(c.folder / "a.md", 0)
+
+
+async def test_a_copy_that_cannot_be_put_back_is_said_to_be_set_aside(tmp_path: Path, monkeypatch):
+    c = await _mirrored_then_changed(tmp_path)
+    real, calls = os.rename, []
+
+    def rename(source, target):
+        calls.append(source)
+        if len(calls) in (2, 3):  # swapping the new copy in, then putting the old one back
+            raise OSError(13, "denied", str(source))
+        real(source, target)
+
+    monkeypatch.setattr(os, "rename", rename)
+    with pytest.raises(CopyFailed) as failed:
+        await c.mirror()
+    assert str(failed.value) == (
+        "the copy of course in os is set aside: it could not be put back (EACCES) — run "
+        "`groundly stop`, then `groundly start` to bring it back, before you import or index "
+        "os again"
+    )
+    monkeypatch.undo()
+    assert not c.copy.exists()
+    c.world.registry.recover()
+    assert (c.copy / "a.md").read_text() == "a"
