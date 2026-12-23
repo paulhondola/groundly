@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { gh, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
 import { approvedPlan, BREAKS, checkFiles, loadActive, openBlockers, openDifferences, pendingTask, save, type CiRecord, type Review, type Run } from "./run.ts";
-import { openPhaseClashes, schemaClashes } from "./schema.ts";
+import { openPhaseClashes } from "./schema.ts";
 
 export interface PullRequest {
   number: number;
@@ -199,8 +199,6 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
   requireCondition(report.mergeBase === mergeBase(root), "The merge base changed since the review");
   requireCondition(!openBlockers(report).length, "The review has open blockers");
   requireCondition(!openDifferences(run).length, "Paul hasn't decided on every difference from the spec");
-  const [clash] = schemaClashes(root, "HEAD", "origin/main");
-  requireCondition(!clash, `main also changed the database in ${clash}. Take main in and give this branch's change the next SCHEMA_VERSION`);
   const phaseClashes = openPhaseClashes(root);
   checkFiles(root, run.base, approvedPlan(root, run).body);
 
@@ -224,9 +222,8 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
       save(root, { ...run, ci: found?.status === "completed" ? ciRecord(run.head, found) : null });
       throw new Error("CI hasn't passed for this commit");
     }
-    requireCondition(pr.mergeable === "MERGEABLE", pr.mergeable === "UNKNOWN"
-      ? "GitHub hasn't worked out whether the PR conflicts with main"
-      : "The PR conflicts with main");
+    // Landing settles a conflict with main.
+    requireCondition(pr.mergeable !== "UNKNOWN", "GitHub hasn't worked out whether the PR conflicts with main");
 
     const binding = { url: pr.url, number: pr.number };
     if (pr.isDraft) {
@@ -239,7 +236,7 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
         throw new Error("The PR moved to another commit while it was being marked ready, so it is a draft again");
       }
     }
-    save(root, { ...run, landing: { reviewed: run.head, laps: 0, fixed: [] }, pr: binding, readyPending: false });
+    save(root, { ...run, landing: { reviewed: run.head, laps: 0, fixed: [], ...(run.resolved?.length ? { hold: "conflict resolved by an agent" } : {}) }, pr: binding, readyPending: false });
     return {
       number: pr.number,
       url: pr.url,

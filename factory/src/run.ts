@@ -76,6 +76,10 @@ export interface Run {
   done: boolean;
   readyPending?: boolean;
   landing?: Landing;
+  // The conflict with main a merge-resolver is working on before landing.
+  update?: { target: string; conflicts: string[] };
+  // The merges before landing whose conflict an agent resolved. With any, Paul merges.
+  resolved?: string[];
 }
 
 export type Next =
@@ -87,7 +91,7 @@ export type Next =
   | { step: "held"; reason: string; blockers: Finding[] }
   // `since` is the commit the last review covered.
   | { step: "review"; since?: string }
-  | { step: "check-fix" | "publish" | "ci" | "ready" | "land" | "done" };
+  | { step: "check-fix" | "update" | "publish" | "ci" | "ready" | "land" | "done" };
 
 export interface Status {
   plan: string;
@@ -99,6 +103,7 @@ export interface Status {
   notes: string[];
   pr: PullRequest | null;
   landing?: Landing;
+  resolved?: string[];
 }
 
 // Files that control a run. A run must not rewrite its own rules.
@@ -187,14 +192,20 @@ function readCommittedPlan(root: string, path: string): Plan {
   }
 }
 
+// The commit of main that HEAD merges onto the run's head, or null. `update` accepts or refuses it.
+export function mergedMain(root: string, run: Run): string | null {
+  const [ours, theirs, ...more] = git(root, "rev-list", "--parents", "-1", "HEAD").split(" ").slice(1);
+  return ours === run.head && theirs && !more.length && isAncestor(root, theirs, "origin/main") ? theirs : null;
+}
+
 // Why Paul has to accept the committed work before the run continues, or null.
 function needsAcceptance(root: string, run: Run): string | null {
   if (planAt(root, "HEAD", run.plan).body !== approvedPlan(root, run).body) {
     return "The plan changed since it was approved:\n" +
       git(root, "diff", run.planBlob, `HEAD:${run.plan}`);
   }
-  // During landing, `land` checks every merge itself.
-  if (!run.landing && git(root, "rev-list", "--merges", `${run.head}..HEAD`)) {
+  // During landing, `land` checks every merge itself. Before it, `update` checks a merge of main.
+  if (!run.landing && git(root, "rev-list", "--merges", `${run.head}..HEAD`) && !mergedMain(root, run)) {
     return "The branch has a merge commit this run hasn't accepted";
   }
   return null;
@@ -277,7 +288,8 @@ export function start(root: string, planPath: string, { accept = false } = {}): 
     if (!accept) {
       const reason = needsAcceptance(root, current);
       if (reason) throw new Error(reason);
-      checkFiles(root, current.base, approvedPlan(root, current).body);
+      // The old base would blame the branch for main's files. The merge is checked against the new one.
+      if (!mergedMain(root, current)) checkFiles(root, current.base, approvedPlan(root, current).body);
       return current;
     }
   }
@@ -299,7 +311,9 @@ export function start(root: string, planPath: string, { accept = false } = {}): 
     // Declaring a rule file changes nothing a reviewer has read.
     // The findings stay, because a waiver must still hold the PR.
     const review = current.landing || onlyDeclaresRules(root, current.head, planPath) ? current.review : current.review && { ...current.review, head: "" };
-    return save(root, { ...current, base, planBlob, head: head(root), review });
+    const { update, ...rest } = current;
+    const merges = update ? git(root, "rev-list", "--merges", `${current.head}..HEAD`).split("\n").filter(Boolean) : [];
+    return save(root, { ...rest, base, planBlob, head: head(root), review, ...(merges.length ? { resolved: [...current.resolved ?? [], ...merges] } : {}) });
   }
 
   requireCondition(plan.tasks.some((task) => task.marks.includes(false)), "The plan has nothing left to do");
@@ -453,14 +467,16 @@ export function status(root: string): Status | null {
   if (!run) return null;
   const report = (next: Next, pr: PullRequest | null = null): Status => ({
     plan: run.plan, branch: run.branch, head: run.head, dirty: !isClean(root), next,
-    rounds: run.rounds, notes: run.notes, pr, ...(run.landing ? { landing: run.landing } : {}),
+    rounds: run.rounds, notes: run.notes, pr, ...(run.landing ? { landing: run.landing } : {}), ...(run.resolved ? { resolved: run.resolved } : {}),
   });
   if (run.done) return report({ step: "done" }, run.pr ? findPr(root, run) : null);
   loadActive(root);
   const reason = needsAcceptance(root, run);
   if (reason) return report({ step: "ask", reason });
+  if (!run.landing && mergedMain(root, run)) return report({ step: "update" });
   const pending = pendingTask(root, run);
   const revision = head(root);
+  if (!run.landing && run.update && revision === run.head) return report({ step: "resolve", ...run.update });
   if (revision !== run.head) {
     // A merge during landing is `land`'s to accept or refuse.
     const merge = git(root, "rev-list", "--parents", "-1", "HEAD").split(" ").length === 3;

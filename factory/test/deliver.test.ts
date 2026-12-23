@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { ci, ready, review, type PullRequest } from "../src/github.ts";
-import { land } from "../src/land.ts";
+import { land, update } from "../src/land.ts";
 import { parsePlan } from "../src/plan.ts";
 import { draftPlan, fix, load, note, pendingTask, recordSession, remember, round, save, start, status, task, type Finding, type Review, type Run } from "../src/run.ts";
 
@@ -260,11 +260,13 @@ test("a changed plan needs acceptance", (t) => {
   assert.deepEqual(start(root, PLAN_PATH), run);
 });
 
-test("merging main needs acceptance", (t) => {
-  const { root, git, pushMain } = fixture(t);
+test("merging another branch needs acceptance", (t) => {
+  const { root, git, commit } = fixture(t);
   start(root, PLAN_PATH);
-  pushMain({ ".claude/agents/a.md": "from main\n" });
-  git("merge", "--no-edit", "main");
+  git("switch", "-c", "side", "main");
+  commit("Side", { "side.txt": "s\n" });
+  git("switch", "feature");
+  git("merge", "--no-edit", "side");
   assert.throws(() => start(root, PLAN_PATH), /merge/i);
   const run = start(root, PLAN_PATH, { accept: true });
   assert.equal(run.base, git("rev-parse", "origin/main"));
@@ -956,7 +958,6 @@ test("ready refuses", async (t) => {
   await refuses("CI failed since", /CI/, (f) => f.gh.reply("run list", ciRow("completed", "failure", 2)));
   await refuses("CI running again", /CI/, (f) => f.gh.reply("run list", ciRow("in_progress", "", 2)));
   await refuses("PR behind", /push/i, (f) => f.gh.reply("pr list", [pr(f.git("rev-parse", "HEAD~1"))]));
-  await refuses("conflict", /conflict/i, reply({ mergeable: "CONFLICTING" }));
   await refuses("other target", /main/, reply({ baseRefName: "other" }));
   await refuses("merge base changed", /merge base/i, (f) => f.git("push", "origin", "HEAD~1:main"));
   await refuses("dirty", /uncommitted/i, (f) => f.write("left.txt", "x"));
@@ -1088,7 +1089,7 @@ test("land refuses before the PR is ready", async (t) => {
 });
 
 // A ready run whose branch added a file that main then adds too.
-async function conflicting(t: TestContext) {
+async function conflicting(t: TestContext, { early = false } = {}) {
   const f = started(t);
   f.commit("First", { [PLAN_PATH]: marked("xx "), "shared file.txt": "branch\n" });
   task(f.root, 1);
@@ -1098,9 +1099,14 @@ async function conflicting(t: TestContext) {
   f.gh.reply("run list", ciRow("completed", "success"));
   await ci(f.root);
   review(f.root, reviewReport(f));
+  const clash = () => f.pushMain({ "shared file.txt": "main\n" });
+  if (early) {
+    clash();
+    f.gh.reply("pr list", [pr(f.head(), { mergeable: "CONFLICTING" })]);
+  }
   f.gh.write("pr ready", { "pr list": [pr(f.head(), { isDraft: false })] });
   await ready(f.root, noWait);
-  f.pushMain({ "shared file.txt": "main\n" });
+  if (!early) clash();
   return f;
 }
 // What a merge-resolver leaves: a merge of `ref` with the conflict settled.
@@ -1108,6 +1114,152 @@ function resolve(f: Fixture, ref = "origin/main") {
   spawnSync("git", ["merge", ref], { cwd: f.root });
   return f.commit("Merge main", { "shared file.txt": "both\n" });
 }
+
+// A run between its two tasks, whose first task added a file that main then adds too.
+function midway(t: TestContext) {
+  const f = started(t);
+  f.commit("First", { [PLAN_PATH]: marked("xx "), "shared file.txt": "branch\n" });
+  task(f.root, 1);
+  f.pushMain({ "shared file.txt": "main\n" });
+  return f;
+}
+const second = { step: "task", task: 2, title: "Second" };
+
+test("update takes main in between tasks", (t) => {
+  const f = started(t);
+  f.commit("First", { [PLAN_PATH]: marked("xx ") });
+  task(f.root, 1);
+  const before = f.head();
+  f.pushMain({ "factory/tool.ts": "changed on main\n" });
+  assert.deepEqual(update(f.root).next, second);
+  const run = recorded(f.root);
+  assert.equal(run.head, f.head());
+  assert.equal(run.base, f.git("rev-parse", "origin/main"));
+  assert.deepEqual(f.git("rev-list", "--parents", "-1", "HEAD").split(" ").slice(1), [before, run.base]);
+  assert.equal(run.resolved, undefined);
+  assert.deepEqual(update(f.root).next, second); // Nothing left to take in.
+  assert.equal(recorded(f.root).head, run.head);
+});
+
+test("a conflict before landing goes to a resolver, also in a new session", (t) => {
+  const f = midway(t);
+  const before = f.head();
+  const step = { step: "resolve", target: f.git("rev-parse", "origin/main"), conflicts: ["shared file.txt"] };
+  assert.deepEqual(update(f.root).next, step);
+  assert.equal(f.head(), before);
+  assert.equal(f.git("status", "--porcelain"), "");
+  start(f.root, PLAN_PATH);
+  assert.deepEqual(nextStep(f.root), step);
+  resolve(f);
+  assert.deepEqual(nextStep(f.root), { step: "update" });
+  assert.deepEqual(update(f.root).next, second);
+  assert.equal(recorded(f.root).update, undefined);
+  assert.deepEqual(recorded(f.root).resolved, [f.head()]);
+  assert.deepEqual(status(f.root)?.resolved, [f.head()]);
+});
+
+test("main moving while a resolver works before landing needs one more update", (t) => {
+  const f = midway(t);
+  const target = f.git("rev-parse", "origin/main");
+  update(f.root);
+  f.pushMain({ "later.txt": "x\n" });
+  resolve(f, target);
+  assert.deepEqual(update(f.root).next, second);
+  assert.equal(recorded(f.root).base, target);
+  update(f.root);
+  assert.equal(recorded(f.root).base, f.git("rev-parse", "origin/main"));
+});
+
+test("an update interrupted after Git's merge continues", (t) => {
+  const f = started(t);
+  f.pushMain({ "factory/tool.ts": "changed on main\n" });
+  f.git("merge", "--no-edit", "origin/main");
+  start(f.root, PLAN_PATH);
+  assert.deepEqual(nextStep(f.root), { step: "update" });
+  assert.equal(update(f.root).next.step, "task");
+});
+
+test("an interrupted update continues although main moved again", (t) => {
+  const f = started(t);
+  f.pushMain({ "a.txt": "x\n" });
+  const target = f.git("rev-parse", "origin/main");
+  f.git("merge", "--no-edit", "origin/main");
+  f.pushMain({ "later.txt": "x\n" });
+  assert.equal(update(f.root).next.step, "task");
+  assert.equal(recorded(f.root).base, target);
+  update(f.root);
+  assert.equal(recorded(f.root).base, f.git("rev-parse", "origin/main"));
+});
+
+test("a plan that main changed goes to Paul", (t) => {
+  const f = started(t);
+  f.pushMain({ [PLAN_PATH]: "# Other\n" });
+  assert.equal(update(f.root).next.step, "resolve");
+  spawnSync("git", ["merge", "origin/main"], { cwd: f.root });
+  f.commit("Merge main", { [PLAN_PATH]: PLAN.replace("Second", "Other") });
+  assert.equal(nextStep(f.root)?.step, "ask");
+});
+
+test("an update asks for a full review and keeps waivers", async (t) => {
+  const f = await reviewed(t);
+  const waived: Finding = { ...blocker, waived: "Paul: by design" };
+  review(f.root, reviewReport(f, { findings: [waived, advice] }));
+  f.pushMain({ "other.txt": "from main\n" });
+  assert.equal(update(f.root).next.step, "publish");
+  const run = recorded(f.root);
+  assert.equal(run.review?.head, "");
+  assert.deepEqual(run.review?.findings, [waived, advice]);
+  assert.deepEqual(run.rounds.review.heads, []);
+});
+
+test("a database version main also changed goes to a resolver before landing", async (t) => {
+  const f = await migrated(t);
+  const before = f.head();
+  f.pushMain({ [DB]: schema(4, "b") });
+  const target = f.git("rev-parse", "origin/main");
+  assert.deepEqual(update(f.root).next, { step: "resolve", target, conflicts: [DB] });
+  f.git("merge", "--no-edit", "origin/main");
+  assert.throws(() => update(f.root), /needs a SCHEMA_VERSION above main's/);
+  f.git("reset", "-q", "--hard", before);
+  f.git("merge", "--no-commit", "origin/main");
+  f.commit("Merge main", { [DB]: schema(5, "b") });
+  assert.equal(update(f.root).next.step, "publish");
+});
+
+test("update refuses", async (t) => {
+  const refuses = (name: string, pattern: RegExp, make: (t: TestContext) => Fixture | Promise<Fixture>) =>
+    t.test(name, async (t) => {
+      const f = await make(t);
+      const before = recorded(f.root);
+      assert.throws(() => update(f.root), pattern);
+      assert.deepEqual(recorded(f.root), before);
+    });
+  await refuses("while landing", /landing/i, (t) => readied(t));
+  await refuses("uncommitted changes", /uncommitted/i, (t) => { const f = started(t); f.write("left.txt", "x"); return f; });
+  await refuses("unaccepted commits", /isn't the expected merge of main/, (t) => { const f = started(t); f.commit("Code", { "a.py": "a\n" }); return f; });
+  await refuses("a merge that isn't Git's own", /differs from Git's own merge/, (t) => {
+    const f = started(t);
+    f.pushMain({ "other.txt": "from main\n" });
+    f.git("merge", "--no-commit", "origin/main");
+    f.commit("Merge with an extra change", { "extra.txt": "from neither side\n" });
+    return f;
+  });
+  await refuses("a resolver that merged another commit", /isn't the expected merge of main/, (t) => {
+    const f = midway(t);
+    update(f.root);
+    f.pushMain({ "later.txt": "x\n" });
+    resolve(f);
+    return f;
+  });
+  await refuses("a resolver that ticked a task", /changes the plan or its boxes/, (t) => {
+    const f = midway(t);
+    update(f.root);
+    spawnSync("git", ["merge", "origin/main"], { cwd: f.root });
+    f.commit("Merge main", { "shared file.txt": "both\n", [PLAN_PATH]: marked("xxx") });
+    return f;
+  });
+});
+
 const HOLD_ROLES = ["correctness-reviewer", "requirements-reviewer", "testing-reviewer"];
 const holdReport = (f: Fixture, findings: Finding[] = []) => reviewReport(f, {
   findings,
@@ -1134,6 +1286,32 @@ test("a conflict goes to a resolver and the run is held", async (t) => {
   review(f.root, holdReport(f));
   assert.deepEqual(nextStep(f.root), { step: "held", reason: "conflict resolved by an agent", blockers: [] });
   assert.equal(land(f.root).next.step, "held");
+  assert.deepEqual(mergeCalls(f.gh), []);
+});
+
+test("a conflict that appears after the review is settled while landing", async (t) => {
+  const f = await conflicting(t, { early: true });
+  assert.equal(recorded(f.root).landing?.reviewed, f.head());
+  assert.deepEqual(land(f.root).next,
+    { step: "resolve", target: f.git("rev-parse", "origin/main"), conflicts: ["shared file.txt"] });
+});
+
+test("a conflict an agent resolved before landing leaves the merge to Paul", async (t) => {
+  const f = midway(t);
+  update(f.root);
+  resolve(f);
+  update(f.root);
+  f.commit("Second", { [PLAN_PATH]: marked("xxx") });
+  task(f.root, 2);
+  f.gh.reply("pr list", [pr(f.head())]);
+  f.gh.reply("run list", ciRow("completed", "success"));
+  await ci(f.root);
+  review(f.root, reviewReport(f));
+  f.gh.write("pr ready", { "pr list": [pr(f.head(), { isDraft: false })] });
+  await ready(f.root, noWait);
+  const held = { step: "held", reason: "conflict resolved by an agent", blockers: [] };
+  assert.deepEqual(nextStep(f.root), held);
+  assert.deepEqual(land(f.root).next, held);
   assert.deepEqual(mergeCalls(f.gh), []);
 });
 
@@ -1312,11 +1490,11 @@ async function migrated(t: TestContext) {
   return f;
 }
 
-test("ready refuses a database version main also changed", async (t) => {
+test("ready leaves a database version main also changed to landing", async (t) => {
   const f = await migrated(t);
   f.pushMain({ [DB]: schema(4) });
-  await assert.rejects(ready(f.root, noWait), /main also changed the database in apps\/server\/jobs\.py/);
-  assert.deepEqual(readyCalls(f.gh), []);
+  await ready(f.root, noWait);
+  assert.deepEqual(land(f.root).next, { step: "resolve", target: f.git("rev-parse", "origin/main"), conflicts: [DB] });
 });
 
 test("ready names an open phase that changed the same database", async (t) => {
