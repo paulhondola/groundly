@@ -69,11 +69,16 @@ async def open_page(problems):
             if message.type == "error":
                 problems.append(message.text)
 
+        def threw(error):
+            # A page that is drawn before the fade is ready changes without one.
+            if "Page already revealed" not in str(error.error):
+                problems.append(str(error.error))
+
         async def open_page(**context_options: Any):
             context_options.setdefault("viewport", {"width": 1440, "height": 900})
             context = await browser.new_context(**context_options)
             context.on("console", logged)
-            context.on("weberror", lambda error: problems.append(str(error.error)))
+            context.on("weberror", threw)
             context.on("requestfailed", failed)
             context.on("response", answered)
             return await context.new_page()

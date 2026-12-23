@@ -251,6 +251,44 @@ async def scrolled(page, fraction):
     return await page.locator(STORY).first.evaluate(PICTURE)
 
 
+async def test_the_dots_ease_to_the_scrolled_place(study):
+    """While paused the dots don't turn, and a scroll event puts them exactly in place."""
+    early, late = await study.evaluate(
+        """async () => {
+          const canvas = document.querySelector(".story canvas");
+          const pause = document.querySelector(".pause");
+          const [first, second] = document.querySelectorAll("#story .step");
+          const frames = async () => {
+            for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+          };
+          const scrollOn = async (steps) => {
+            const step = second.getBoundingClientRect().top - first.getBoundingClientRect().top;
+            const scrolled = new Promise((done) => addEventListener("scroll", done, { once: true }));
+            scrollBy({ top: step * steps, behavior: "instant" });
+            await scrolled;
+            await frames();
+          };
+          // What is drawn when motion pauses, then the exact place.
+          const compare = async () => {
+            const now = canvas.toDataURL();
+            pause.click();
+            dispatchEvent(new Event("scroll"));
+            await frames();
+            const exact = canvas.toDataURL();
+            pause.click();
+            return now === exact;
+          };
+          await scrollOn(0.5);
+          const early = await compare();
+          await scrollOn(-0.1);
+          await new Promise((done) => setTimeout(done, 1500));
+          return [early, await compare()];
+        }"""
+    )
+    assert not early, "the dots jumped"
+    assert late, "the dots stopped short"
+
+
 async def test_reduced_motion_holds_the_dots_still(open_page, site):
     page = await open_page(reduced_motion="reduce")
     await page.goto(site + "index.html")
