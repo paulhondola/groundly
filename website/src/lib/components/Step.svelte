@@ -59,6 +59,11 @@
       width: auto;
       max-width: 600px;
     }
+    @media (forced-colors: active) {
+      .step > .in::before {
+        background: Canvas;
+      }
+    }
   }
   @media (max-height: 620px) and (min-width: 901px) {
     .step :global(:is(h1, h2):not(.dune)) {
