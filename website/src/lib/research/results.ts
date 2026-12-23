@@ -85,7 +85,8 @@ export const SPLITTER: {
 };
 export const MOVES_LABEL =
   "Six queries moved up and seven moved down. Thirty-seven kept their place.";
-export const INTERVAL_LABEL = "Plus 0.005, with a 95 percent interval from minus 0.06 to plus 0.07";
+const { low, middle, high } = SPLITTER.change;
+export const INTERVAL_LABEL = `Plus ${middle.toFixed(3)}, with a 95 percent interval from minus ${Math.abs(low).toFixed(2)} to plus ${high.toFixed(2)}`;
 export const INTERVAL_NOTE = `The interval includes zero, so ${QUERIES} queries can’t tell the two apart.`;
 
 /** Indexing again from the text already read, with another splitter. */
