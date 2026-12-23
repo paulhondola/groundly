@@ -28,6 +28,22 @@ _SIGN_IN = (
     ".storage-write",
     ".credentials.json",
 )
+# The tools of the Claude Code in claude-agent-acp 0.115.1, their other names included. A
+# tool's name is the agent's writing: a log takes it only if it is one of these.
+CLAUDE_TOOLS = frozenset(
+    """
+    Agent Artifact AskUserQuestion Bash ClaudeDesign CronCreate CronDelete CronList Edit
+    EndConversation EnterPlanMode EnterWorktree ExitPlanMode ExitWorktree Glob Grep ListAgents
+    ListMcpResourcesTool LSP Monitor NotebookEdit OfferChromeSetup PowerShell Projects
+    propose_skills PushNotification Read ReadMcpResourceDirTool ReadMcpResourceTool
+    ReadNotifications RemoteTrigger ReportFindings ScheduleWakeup SendFeedback SendMessage
+    SendUserFile SendUserMessage SetGoal ShareOnboardingGuide ShowOnboardingRolePicker Skill
+    SubagentHandback TaskCreate TaskGet TaskList TaskStop TaskUpdate TodoWrite ToolSearch
+    WaitForMcpServers WebFetch WebSearch Workflow Write
+    Task KillShell KillBash ListPeers Brief ListMcpResources ReadMcpResource ReadMcpResourceDir
+    ProposeGoal DeferredToolPlaceholder
+    """.split()  # noqa: SIM905
+)
 
 
 @dataclass(frozen=True)

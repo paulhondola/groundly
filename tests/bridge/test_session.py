@@ -2,6 +2,7 @@ import asyncio
 import dataclasses
 import json
 import signal
+import sqlite3
 import sys
 
 import httpx
@@ -9,6 +10,7 @@ import pytest
 from groundly_bridge.profiles import claude_profile
 from groundly_bridge.session import AgentTransport
 from groundly_contracts.skills import skill_text
+from groundly_telemetry import setup_tracing, shutdown_tracing
 
 from tests.bridge.harness import FAKE_AGENT, SEARCH, TOKEN, Fake, bridge, end, of
 
@@ -160,6 +162,36 @@ async def test_a_permission_request_for_a_reported_unnamed_call_is_one_violation
         events = await b.run()
     assert one_violation(events) == "violated"
     assert b.core.calls == []
+
+
+CANARY = "SECRETToolName"
+
+
+@pytest.mark.parametrize(
+    "step, said",
+    [
+        ({"tool_update": "Bash"}, "update, tool Bash"),
+        ({"permission": "ToolSearch"}, "permission, tool ToolSearch"),
+        ({"tool_update": CANARY}, "update, tool other"),
+        ({"permission": CANARY}, "permission, tool other"),
+        ({"permission": None}, "permission, tool other"),
+        (UNNAMED, "unnamed at idle, tool other"),
+    ],
+)
+async def test_a_violation_logs_its_path_and_only_a_known_tools_name(tmp_path, caplog, step, said):
+    """A tool's name is the agent's writing: a log takes it only if Claude Code has that tool."""
+    db = tmp_path / "traces.db"
+    setup_tracing("groundly-bridge", db)
+    try:
+        async with bridge(Fake(tmp_path, steps=[step])) as b:
+            events = await b.run()
+    finally:
+        shutdown_tracing()
+    logged = [r.getMessage() for r in caplog.records if r.name == "groundly_bridge.session"]
+    assert logged == [f"run 1 violated: {said}"]
+    with sqlite3.connect(db) as conn:
+        spans = conn.execute("select name, attributes from spans").fetchall()
+    assert CANARY not in caplog.text + repr(spans) + repr(events)
 
 
 async def test_leaving_the_permission_mode_fails_the_run(tmp_path):

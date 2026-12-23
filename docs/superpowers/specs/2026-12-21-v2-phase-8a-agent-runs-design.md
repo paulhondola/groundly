@@ -195,7 +195,7 @@ No run gets `remove_questions` or `list_subjects`. The tool surface stays at 11.
 
 **The permission seam.** Before the prompt, the bridge sets `mode` to `default` and checks the reply. If the mode did not take, the run fails and no prompt is sent. It then answers each permission request: `allow_once` for a tool on the run's list, `cancelled` for anything else. A mode reported as anything but `default` after the prompt ends the run `failed`, "the agent left the permission mode".
 
-**Violations.** The bridge ends the run as violated on a permission request or a tool call for anything outside the run's list, and when a turn ends with a call that was reported and never named. A call the agent never reports is invisible to the bridge, which forwards it: the token's scope at Core is what stops it. Core does the same on a refused message.
+**Violations.** The bridge ends the run as violated on a permission request or a tool call for anything outside the run's list, and when a turn ends with a call that was reported and never named. A call the agent never reports is invisible to the bridge, which forwards it: the token's scope at Core is what stops it. Core does the same on a refused message. At its first violation the bridge writes one line to `bridge.log`: what saw it (an update, a permission request, or a call unnamed when the turn ended) and the tool's name if it is one of the Claude Code tools the pinned adapter ships, else `other`. No other text of the agent's reaches a log, and none reaches a trace.
 
 | Code | Seen by | Meaning |
 | --- | --- | --- |

@@ -2,7 +2,8 @@
 turn what it does into neutral events.
 
 What the agent writes is data. It reaches an event only as a tool name from the run's list, a
-stop reason the protocol names or the capped summary, and no log or trace at all."""
+stop reason the protocol names or the capped summary, and no trace at all. A log takes it only
+as the name of a Claude Code tool, at a violation."""
 
 import asyncio
 import contextlib
@@ -21,7 +22,7 @@ from groundly_contracts.skills import skill_text
 from groundly_telemetry import inject_headers, traced
 
 from groundly_bridge.forward import SocketFailed, forwarding
-from groundly_bridge.profiles import Launch, Profile
+from groundly_bridge.profiles import CLAUDE_TOOLS, Launch, Profile
 
 _log = logging.getLogger(__name__)
 # The SDK logs a failed handler with its input, which is the agent's text.
@@ -403,7 +404,7 @@ class Run:
             self._idle.set()
             # A call that was reported and never named cannot be shown to be on the list.
             if self._statuses.keys() - self._names.keys():
-                self._violate()
+                self._violate("unnamed at idle")
             reason = update.stop_reason
             if reason == "end_turn":
                 self._decide("completed")
@@ -418,12 +419,12 @@ class Run:
         self, session_id: str, title: str, options, subject=None, **kwargs
     ) -> schema.RequestPermissionResponse:
         if not isinstance(subject, schema.ToolCallPermissionSubjectVariant):
-            self._violate()
+            self._violate("permission")
             return _cancelled()
         call = subject.tool_call.tool_call_id
         self._name(subject.tool_call)
         if not self._allowed(self._names.get(call)):
-            self._violate()
+            self._violate("permission", self._names.get(call))
             return _cancelled()
         if call in self._statuses:
             self._judge(call)
@@ -451,7 +452,7 @@ class Run:
         if (name := self._names.get(call)) is None:
             return
         if not self._allowed(name):
-            self._violate()
+            self._violate("update", name)
             return
         if self._decided.is_set():
             return
@@ -464,9 +465,11 @@ class Run:
             self._reported[call] = state
             self._emit("tool", tool=tool, state=state)
 
-    def _violate(self) -> None:
+    def _violate(self, path: str, name: str | None = None) -> None:
         if not self._violated and not self.ended:
             self._violated = True
+            known = name if name in CLAUDE_TOOLS else "other"
+            _log.warning("run %s violated: %s, tool %s", self.request.run_id, path, known)
             self._emit("violation", code="foreign_tool")
         self._decide("violated", "the agent reached for a tool this run does not allow")
 
