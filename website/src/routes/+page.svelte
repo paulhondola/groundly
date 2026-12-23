@@ -55,6 +55,7 @@
       <code class="says cmd">claude mcp add --scope user groundly -- groundly mcp</code>
     </Step>
     <Step>
+      <i class="planned mb-[16px]">Planned</i>
       <h2>Start it with one button.</h2>
       <p class="lead">
         Ask for a topic map, new questions or grading without leaving Groundly. Your own agent does
@@ -95,6 +96,7 @@
 
   <ScrollStory objects={AWAY} bind:paused>
     <Step>
+      <i class="planned mb-[16px]">Planned</i>
       <h2>Practise away from your desk.</h2>
       <p class="lead">
         Open Groundly on your phone while it runs on your computer. You pair the phone once over
@@ -102,6 +104,7 @@
       </p>
     </Step>
     <Step>
+      <i class="planned mb-[16px]">Planned</i>
       <h2>Index once, share with the course.</h2>
       <p class="lead">
         One file carries the lectures, the topic map and the questions, so classmates can study
@@ -154,12 +157,12 @@
           <tr>
             <td>Index, topic map, questions</td>
             <td data-l="Kept">Groundly’s folder on your disk</td>
-            <td data-l="Leaves?">What your agent asks to read, and any course file you share</td>
+            <td data-l="Leaves?">What your agent asks to read, any course file you share, and any backup you make</td>
           </tr>
           <tr>
             <td>Answers and mastery</td>
             <td data-l="Kept">A separate private file per course</td>
-            <td data-l="Leaves?">Only when you ask your agent to grade or report on them</td>
+            <td data-l="Leaves?">Only when you ask your agent to grade or report on them, or back up to a folder that syncs</td>
           </tr>
           <tr>
             <td>API key</td>

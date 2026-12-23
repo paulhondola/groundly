@@ -10,13 +10,14 @@
     id: string;
     title: string;
     label: string; // says what the canvas draws
+    planned?: string | true; // the parts of the scene Groundly doesn't have yet, or all of it
     scene: Scene;
     tall: number; // height in vh above 900 px wide
     narrow: number; // height in vh at most 900 px wide
     basis: number; // the canvas's preferred height in px
   };
 
-  let { id, title, label, scene, tall, narrow, basis }: Props = $props();
+  let { id, title, label, planned, scene, tall, narrow, basis }: Props = $props();
 
   let section: HTMLElement;
   // Only the line is state: time and frames stay out of it.
@@ -78,7 +79,13 @@
   style="--tall: {tall}vh; --narrow: {narrow}vh; --basis: {basis}px"
 >
   <div class="pin">
-    <div class="in w-full"><h2>{title}</h2></div>
+    <div class="in w-full">
+      <h2>
+        {title}
+        {#if planned === true}<i class="planned align-middle">Planned</i>{/if}
+      </h2>
+      {#if typeof planned === "string"}<p class="mt-[12px] text-mute"><i class="planned">Planned</i> {planned}</p>{/if}
+    </div>
     <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role (the drawing is a picture to a screen reader) -->
     <canvas role="img" aria-label={label} {@attach attach}></canvas>
     <div class="in w-full">

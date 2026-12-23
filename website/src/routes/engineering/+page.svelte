@@ -28,7 +28,7 @@ layers = [
 <SitePage
   current="engineering"
   title="Groundly engineering"
-  description="How Groundly is built: one core that routes every request, services it wakes when needed, and agents that run sealed in a sandbox."
+  description="How Groundly is built: one core that routes every request, services it wakes when needed, and a plan for agents that run sealed in a sandbox."
 >
   <ScrollStory id="story" objects={OBJECTS} bind:paused>
     <Step>
@@ -50,6 +50,7 @@ layers = [
     id="board"
     title="Four ways in, one core."
     label="Page, terminal, agent and phone send requests into the core, which routes them to search, the agent bridge, the sandbox and a memory service"
+    planned="The phone, two of the nine modules, the agent bridge, the sandbox and the memory service."
     scene={board}
     tall={760}
     narrow={660}
@@ -59,6 +60,7 @@ layers = [
     id="run"
     title="An agent that never holds the key."
     label="A run key goes from the core to the bridge, never to the agent, which works in a sandbox with one door to Groundly"
+    planned
     scene={run}
     tall={900}
     narrow={780}
@@ -88,7 +90,7 @@ layers = [
             <td data-l="Stays">Core, the page and every citation rule</td>
           </tr>
           <tr>
-            <td>The agent</td>
+            <td>The agent <i class="planned">Planned</i></td>
             <td data-l="Changes">One profile in the bridge</td>
             <td data-l="Stays">Core, the sandbox rules and the run key</td>
           </tr>
@@ -109,9 +111,9 @@ layers = [
 
   <section class="band pt-0" id="modules">
     <div class="in">
-      <h2>Nine modules, built the same way.</h2>
+      <h2>Nine modules, all the same shape.</h2>
       <p class="lead">
-        Core is one program divided into modules. A module can only use another through its
+        Core is one program divided into modules. Seven are built, and two are planned. A module can only use another through its
         public package, and what it needs from outside, it asks for through a port.
       </p>
       <ul class="mods">
@@ -120,9 +122,9 @@ layers = [
         <li><b>retrieval</b><span>Search and page lookups</span></li>
         <li><b>jobs</b><span>The queue and its history</span></li>
         <li><b>grounding</b><span>Evidence, topic maps and questions</span></li>
-        <li><b>runs</b><span>Agent runs and their keys</span></li>
+        <li><b>runs</b><span>Agent runs and their keys <i class="planned">Planned</i></span></li>
         <li><b>practice</b><span>Tests, answers and mastery</span></li>
-        <li><b>sharing</b><span>Export and import</span></li>
+        <li><b>sharing</b><span>Export and import <i class="planned">Planned</i></span></li>
         <li><b>system</b><span>Status, models and idle services</span></li>
       </ul>
       <div class="inside">
@@ -148,7 +150,7 @@ layers = [
             <a
               href="https://github.com/paulhondola/groundly/blob/3d0557e9502ef197970af347ccc2c2fd591a583d/pyproject.toml"
               >pyproject.toml</a
-            >, where the rule also lists the modules.
+            >, where the rule also lists the seven modules built so far.
           </p>
         </div>
       </div>
@@ -187,10 +189,10 @@ layers = [
           <tr>
             <td>Agents</td>
             <td data-l="Built with">FastMCP, Agent Client Protocol</td>
-            <td data-l="Does">Tools for the agent, and starting one from the page</td>
+            <td data-l="Does">Tools for the agent. Starting one from the page is planned</td>
           </tr>
           <tr>
-            <td>Sandbox</td>
+            <td>Sandbox <i class="planned">Planned</i></td>
             <td data-l="Built with">Seatbelt on macOS, bubblewrap on Linux</td>
             <td data-l="Does">Keeps an agent out of the student’s files</td>
           </tr>

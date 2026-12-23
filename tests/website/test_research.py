@@ -195,6 +195,7 @@ async def test_the_sentences_about_the_measurements_read_as_before(research):
             "Term lookup was made faster between the second and third rows. All of this comes from "
             "one course on one 16 GB M1 Pro, in December 2026. Two queries"
         ),
-        "Query 3 moved only for the exact page. The interval",
+        "Query 3 moved only for the exact page. The indexing times compare the whole pipeline",
+        "took 241 s, so they don’t show that either splitter is faster. The interval",
     ):
         await expect(body).to_contain_text(sentence)

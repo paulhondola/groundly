@@ -12,6 +12,7 @@
   import OcrDemo from "#lib/research/OcrDemo.svelte";
   import RankingDemo from "#lib/research/RankingDemo.svelte";
   import {
+    BUILD_NOTE,
     COURSE_NOTE,
     EXACT_ONLY_NOTE,
     FILES,
@@ -217,9 +218,10 @@
           </li>
           <li>Search still finds the right page as often.</li>
           <li>Indexing takes at most 1.5 times as long, and no file that worked before fails.</li>
+          <li>It also runs on computers without Apple Silicon, through PyTorch and Transformers.</li>
         </ol>
         <p class="text-mute">
-          An early trial showed why all three matter. {TRIAL_NOTE}
+          An early trial showed why precision and time are on the list. {TRIAL_NOTE}
         </p>
       </div>
       <p class="src">
@@ -398,7 +400,7 @@
         splitter Groundly used before.
       </p>
       <div class="card">
-        <h3 class="verdict">A tie on ranking, and a faster build.</h3>
+        <h3 class="verdict">A tie on ranking.</h3>
         <div class="cols">
           <div>
             <h4>Where {moved} queries moved</h4>
@@ -451,7 +453,7 @@
         </div>
       </div>
       <p class="src">
-        {EXACT_ONLY_NOTE} The interval was worked out for this page by
+        {EXACT_ONLY_NOTE} {BUILD_NOTE} The interval was worked out for this page by
         resampling the recorded changes.
         <a href={SPLITTER.source.href}>{SPLITTER.source.label}</a>
       </p>

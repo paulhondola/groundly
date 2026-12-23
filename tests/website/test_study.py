@@ -307,3 +307,15 @@ async def test_the_page_reads_without_javascript(open_page, site):
     slide = page.locator("#slide")
     await expect(slide).to_be_hidden()
     assert "it requests the next one" in (await slide.text_content())
+
+
+async def test_what_is_planned_and_what_leaves_the_computer(study):
+    planned = study.locator(".copy").filter(has=study.locator(".planned"))
+    await expect(planned.locator("h2")).to_have_text(
+        [
+            "Start it with one button.",
+            "Practise away from your desk.",
+            "Index once, share with the course.",
+        ]
+    )
+    await expect(study.get_by_role("row", name="Answers and mastery")).to_contain_text("back up")
