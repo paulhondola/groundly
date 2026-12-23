@@ -1,6 +1,6 @@
 <!-- What kinds of page were counted: 100 dots, one for every hundredth of the pages. -->
 <script lang="ts">
-  import { CENSUS } from "./results.ts";
+  import { CENSUS, CENSUS_NOTE } from "./results.ts";
 
   const [WIDTH, GAP, R] = [400, 20, 6.4];
   const GREY = "#4c5562";
@@ -46,8 +46,7 @@
       <li><i class="d"></i>{blank} blank</li>
     </ul>
     <p class="src">
-      {pages.toLocaleString("en-US")} pages counted in November 2026. Nearly all the picture-only pages
-      come from one scanned course.
+      {pages.toLocaleString("en-US")} pages counted in November 2026. {CENSUS_NOTE}
       <a href={source.href}>{source.label}</a>
     </p>
   </div>

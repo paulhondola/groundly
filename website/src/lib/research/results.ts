@@ -26,6 +26,9 @@ export const QUERIES = 50;
 export const FILES = 200;
 export const QUERIES_NOTE =
   "Two queries move a hit rate by four points, so read small gaps as ties.";
+export const TIMES_NOTE = `Times are from one ${FILES}-file course on a 16 GB M1 Pro, December 2026, median of three runs.`;
+export const COURSE_NOTE =
+  "All of this comes from one course on one 16 GB M1 Pro, in December 2026.";
 
 /** hits: queries with the exact page in the top 8. ms: median search time. */
 export const VERSIONS: readonly {
@@ -49,6 +52,9 @@ export const VERSIONS: readonly {
     source: SOURCES.phase5a,
   },
 ];
+export const VERSIONS_NOTE =
+  "Searching by meaning alone put the exact page in the top eight most often. Rereading the 12 best candidates moved the right page higher in the list, and it takes most of the search time.";
+export const TERMS_NOTE = "Term lookup was made faster between the second and third rows.";
 
 /**
  * Splitting by structure against the splitter before it, the last two rows of VERSIONS.
@@ -86,6 +92,7 @@ export const SPLITTER: {
 /** Whether a query's right page moved up. */
 export const improved = ({ before, after }: (typeof SPLITTER.moves)[number]) =>
   (before ?? 9) > (after ?? 9);
+export const EXACT_ONLY_NOTE = "Query 3 moved only for the exact page.";
 export const MOVES_LABEL =
   "Six queries moved up and seven moved down. Thirty-seven kept their place.";
 const { low, middle, high } = SPLITTER.change;
@@ -120,6 +127,7 @@ export const CENSUS: {
   files: number;
   source: Source;
 } = { picture: 27, mixed: 4, text: 64, blank: 5, pages: 4224, files: 81, source: SOURCES.census };
+export const CENSUS_NOTE = "Nearly all the picture-only pages come from one scanned course.";
 
 /** How many times as long as Docling the vision-language models took. */
 export const TRIAL: { least: number; most: number; source: Source } = {
@@ -127,3 +135,4 @@ export const TRIAL: { least: number; most: number; source: Source } = {
   most: 42,
   source: SOURCES.trial,
 };
+export const TRIAL_NOTE = `Three vision-language models (MinerU, PaddleOCR-VL and Granite-Docling) took ${TRIAL.least} to ${TRIAL.most} times as long as Docling on digital pages, and two of them invented text or got stuck repeating it.`;

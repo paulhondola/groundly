@@ -12,6 +12,8 @@
   import OcrDemo from "#lib/research/OcrDemo.svelte";
   import RankingDemo from "#lib/research/RankingDemo.svelte";
   import {
+    COURSE_NOTE,
+    EXACT_ONLY_NOTE,
     FILES,
     GATES,
     improved,
@@ -21,8 +23,12 @@
     QUERIES_NOTE,
     SOURCES,
     SPLITTER,
+    TERMS_NOTE,
+    TIMES_NOTE,
     TRIAL,
+    TRIAL_NOTE,
     VERSIONS,
+    VERSIONS_NOTE,
   } from "#lib/research/results.ts";
   import { rewind } from "#lib/research/rewind.ts";
   import Versions from "#lib/research/Versions.svelte";
@@ -137,8 +143,7 @@
         </p>
       </div>
       <p class="src">
-        Times are from one {FILES}-file course on a 16 GB M1 Pro, December 2026, median of three
-        runs.
+        {TIMES_NOTE}
         <a
           href="https://github.com/paulhondola/groundly/blob/3d0557e9502ef197970af347ccc2c2fd591a583d/docs/superpowers/specs/2026-12-14-v2-phase-5-extension-proofs-design.md"
           >Extension plan</a
@@ -214,9 +219,7 @@
           <li>Indexing takes at most 1.5 times as long, and no file that worked before fails.</li>
         </ol>
         <p class="text-mute">
-          An early trial showed why all three matter. Three vision-language models (MinerU,
-          PaddleOCR-VL and Granite-Docling) took {TRIAL.least} to {TRIAL.most} times as long as Docling
-          on digital pages, and two of them invented text or got stuck repeating it.
+          An early trial showed why all three matter. {TRIAL_NOTE}
         </p>
       </div>
       <p class="src">
@@ -338,9 +341,7 @@
     <div class="in">
       <h2>On a real course, the reranker made the difference.</h2>
       <p class="lead">
-        Every version answered the same {QUERIES} queries over the same {FILES} files. Searching by
-        meaning alone put the exact page in the top eight most often. Rereading the 12 best candidates
-        moved the right page higher in the list, and it takes most of the search time.
+        Every version answered the same {QUERIES} queries over the same {FILES} files. {VERSIONS_NOTE}
       </p>
       <div class="how">
         <div>
@@ -363,8 +364,9 @@
       </div>
       <Versions />
       <p class="src">
-        Each dot is one of the {QUERIES} queries. Term lookup was made faster between the second and
-        third rows. All of this comes from one course on one 16 GB M1 Pro, in December 2026. {QUERIES_NOTE}
+        Each dot is one of the {QUERIES} queries. {TERMS_NOTE}
+        {COURSE_NOTE}
+        {QUERIES_NOTE}
       </p>
       <p class="src">
         <a href={SOURCES.phase3.href}>{SOURCES.phase3.label}</a>
@@ -449,7 +451,7 @@
         </div>
       </div>
       <p class="src">
-        Query 3 moved only for the exact page. The interval was worked out for this page by
+        {EXACT_ONLY_NOTE} The interval was worked out for this page by
         resampling the recorded changes.
         <a href={SPLITTER.source.href}>{SPLITTER.source.label}</a>
       </p>

@@ -171,3 +171,30 @@ async def test_a_link_to_a_section_lands_on_it(open_page, site, width):
 async def test_the_paper_link_is_hidden(research):
     await expect(research.locator("#paper")).to_have_count(1)
     await expect(research.locator("#paper")).to_be_hidden()
+
+
+async def test_the_sentences_about_the_measurements_read_as_before(research):
+    body = research.locator("body")
+    for sentence in (
+        "Times are from one 200-file course on a 16 GB M1 Pro, December 2026, median of three runs.",
+        (
+            "pages counted in November 2026. Nearly all the picture-only pages come from one scanned "
+            "course."
+        ),
+        (
+            "Three vision-language models (MinerU, PaddleOCR-VL and Granite-Docling) took 13 to 42 "
+            "times as long as Docling on digital pages, and two of them invented text or got stuck "
+            "repeating it."
+        ),
+        (
+            "Searching by meaning alone put the exact page in the top eight most often. Rereading the "
+            "12 best candidates moved the right page higher in the list, and it takes most of the "
+            "search time."
+        ),
+        (
+            "Term lookup was made faster between the second and third rows. All of this comes from "
+            "one course on one 16 GB M1 Pro, in December 2026. Two queries"
+        ),
+        "Query 3 moved only for the exact page. The interval",
+    ):
+        await expect(body).to_contain_text(sentence)
