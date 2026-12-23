@@ -15,7 +15,7 @@ from groundly_server.modules.jobs.ports import JobStore
 from groundly_server.settings import Settings
 
 from tests.conftest import indexed, running, wait_job
-from tests.worker import FixedWorker
+from tests.worker import FixedWorker, no_agents
 
 PAGE = {"Origin": "http://127.0.0.1:8765"}
 
@@ -56,7 +56,9 @@ async def gated(tmp_path, cached_models):
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    app = build_app(Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client))
+    app = build_app(
+        Settings(home=tmp_path / "home", port=8765), FixedWorker(rag_client), *no_agents()
+    )
     async with (
         running(app),
         httpx.AsyncClient(
@@ -192,7 +194,7 @@ async def test_cache_totals_survive_restart(tmp_path, cached_models, monkeypatch
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    app1 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client))
+    app1 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client), *no_agents())
     async with (
         running(app1),
         httpx.AsyncClient(
@@ -238,7 +240,7 @@ async def test_cache_totals_survive_restart(tmp_path, cached_models, monkeypatch
 
     monkeypatch.setattr(ExtractionCache, "publish", fail_write_fail)
 
-    app2 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client))
+    app2 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client), *no_agents())
     async with (
         running(app2),
         httpx.AsyncClient(
@@ -252,7 +254,7 @@ async def test_cache_totals_survive_restart(tmp_path, cached_models, monkeypatch
         assert done["state"] == "succeeded"
 
     # Restart Core and check persisted JobDetail cache totals.
-    app3 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client))
+    app3 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client), *no_agents())
     async with (
         running(app3),
         httpx.AsyncClient(
@@ -294,7 +296,7 @@ async def test_empty_scan_prunes_only_confirmed_obsolete_revisions(tmp_path, cac
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    app = build_app(Settings(home=home, port=8765), FixedWorker(rag_client))
+    app = build_app(Settings(home=home, port=8765), FixedWorker(rag_client), *no_agents())
     async with (
         running(app),
         httpx.AsyncClient(
@@ -401,7 +403,7 @@ async def test_prune_warning_survives_empty_job_restart(tmp_path, cached_models)
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    app1 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client))
+    app1 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client), *no_agents())
     async with (
         running(app1),
         httpx.AsyncClient(
@@ -421,7 +423,7 @@ async def test_prune_warning_survives_empty_job_restart(tmp_path, cached_models)
         job_id = r2.json()["id"]
         assert (await wait_job(client, job_id))["state"] == "succeeded"
 
-    app2 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client))
+    app2 = build_app(Settings(home=home, port=8765), FixedWorker(rag_client), *no_agents())
     async with (
         running(app2),
         httpx.AsyncClient(
@@ -437,6 +439,46 @@ async def test_prune_warning_survives_empty_job_restart(tmp_path, cached_models)
         recovered = JobDetail.model_validate(await wait_job(client, r3.json()["id"]))
         assert recovered.cache_warnings == []
         assert list((home / "subjects/demo/extraction-cache").rglob("*.jsonl.zst")) == []
+
+
+async def test_a_run_job_is_served_with_its_run_object_and_an_index_job_without(tmp_path):
+    app = build_app(
+        Settings(home=tmp_path / "home", port=8765), FixedWorker(httpx.AsyncClient()), *no_agents()
+    )
+    async with (
+        running(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://127.0.0.1:8765"
+        ) as client,
+    ):
+        store = await app.state.dishka_container.get(JobStore)
+        index = await store.add(Job("index", "os", None, state="succeeded", created_at="t"))
+        run = await store.add(
+            Job(
+                "run",
+                "os",
+                None,
+                state="succeeded",
+                created_at="t",
+                flow="write",
+                topic_id=3,
+                agent="claude",
+                gate_writes={"maps": 0, "questions": 2, "rejected": 1, "reviews": 0},
+                isolation="held",
+            )
+        )
+        served = {
+            "flow": "write",
+            "topic_id": 3,
+            "agent": "claude",
+            "gate_writes": {"maps": 0, "questions": 2, "rejected": 1, "reviews": 0},
+            "isolation": "held",
+        }
+        listed = {j["id"]: j for j in (await client.get("/api/jobs")).json()["jobs"]}
+        assert listed[run.id]["run"] == served and listed[index.id]["run"] is None
+        detail = (await client.get(f"/api/jobs/{run.id}")).json()
+        assert detail["run"] == {**served, "steps": [], "summary": None}
+        assert (await client.get(f"/api/jobs/{index.id}")).json()["run"] is None
 
 
 async def test_a_job_with_parameters_is_listed_and_read_without_them(core):

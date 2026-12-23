@@ -5,6 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { branch, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
 import { findPr, type PullRequest } from "./github.ts";
 import { parsePlan, type Plan } from "./plan.ts";
+import { requireRenumbered } from "./schema.ts";
 
 export interface CiRecord {
   head: string;
@@ -23,6 +24,7 @@ export interface Finding {
 }
 
 export interface Review {
+  // Empty when a full review is due and only the findings still count.
   head: string;
   mergeBase: string;
   coverage: { role: string; head: string; status: string; evidence: string }[];
@@ -47,7 +49,6 @@ export interface Landing {
 
 // `head` is the last commit the script accepted. `planBlob` is the approved plan.
 export interface SessionLocator {
-  host: "codex" | "claude-code";
   session: string;
   root: string;
 }
@@ -77,7 +78,9 @@ export type Next =
   | { step: "ask"; reason: string }
   | { step: "resolve"; target: string; conflicts: string[] }
   | { step: "held"; reason: string; blockers: Finding[] }
-  | { step: "check-fix" | "publish" | "ci" | "review" | "ready" | "land" | "done" };
+  // `since` is the commit the last review covered.
+  | { step: "review"; since?: string }
+  | { step: "check-fix" | "publish" | "ci" | "ready" | "land" | "done" };
 
 export interface Status {
   plan: string;
@@ -92,7 +95,7 @@ export interface Status {
 }
 
 // Files that control a run. A run must not rewrite its own rules.
-const DELIVERY_FILES = [".claude", ":(exclude).claude/rules", ".mcp.json", ".agents", ".codex", "factory"];
+const DELIVERY_FILES = [".claude", ":(exclude).claude/rules", ".mcp.json", "factory"];
 const RULE_FILES = ["AGENTS.md", "CLAUDE.md", ".claude/rules", ".github"];
 
 const recordPath = (root: string) =>
@@ -236,12 +239,21 @@ export function registerPhasePlan(root: string, path: string, checked: string): 
   bindWorkspacePlan(root, path);
 }
 
-export function recordSession(root: string, run: Run, host: string, session: string): void {
-  requireCondition((host === "codex" || host === "claude-code") && session.trim(), "A valid delivery host and session are required");
+export function recordSession(root: string, run: Run, session: string): void {
+  requireCondition(session.trim(), "A delivery session is required");
   const sessions = run.sessions ?? [];
-  if (!sessions.some((entry) => entry.host === host && entry.session === session && entry.root === root)) {
-    save(root, { ...run, sessions: [...sessions, { host, session, root }] });
+  if (!sessions.some((entry) => entry.session === session && entry.root === root)) {
+    save(root, { ...run, sessions: [...sessions, { session, root }] });
   }
+}
+
+// True when all that changed since a commit is the plan's line of declared rule files.
+function onlyDeclaresRules(root: string, since: string, planPath: string): boolean {
+  if (git(root, "rev-list", "--merges", `${since}..HEAD`)) return false;
+  if (git(root, "diff", "--name-only", "--no-renames", since, "HEAD") !== planPath) return false;
+  const rest = (revision: string) => git(root, "show", `${revision}:${planPath}`).split("\n")
+    .filter((line) => line.trim() && !line.startsWith("**Rule files changed:**")).join("\n");
+  return rest(since) === rest("HEAD");
 }
 
 export function start(root: string, planPath: string, { accept = false } = {}): Run {
@@ -275,7 +287,12 @@ export function start(root: string, planPath: string, { accept = false } = {}): 
   if (current && !current.done) {
     const base = git(root, "merge-base", "origin/main", "HEAD");
     checkFiles(root, base, plan.body);
-    return save(root, { ...current, base, planBlob, head: head(root) });
+    if (base !== current.base) requireRenumbered(root, current.head, base);
+    // What Paul accepted changes more than a fix does, so the next review reads the whole PR.
+    // Declaring a rule file changes nothing a reviewer has read.
+    // The findings stay, because a waiver must still hold the PR.
+    const review = current.landing || onlyDeclaresRules(root, current.head, planPath) ? current.review : current.review && { ...current.review, head: "" };
+    return save(root, { ...current, base, planBlob, head: head(root), review });
   }
 
   requireCondition(plan.tasks.some((task) => task.marks.includes(false)), "The plan has nothing left to do");
@@ -302,6 +319,15 @@ export function loadActive(root: string): Run {
   requireCondition(run && !run.done, "No delivery run is in progress");
   requireCondition(branch(root) === run.branch, `The run belongs to branch ${run.branch}`);
   return run;
+}
+
+const DIFFERS = /\bDiffers from the spec:/;
+const DECIDED = /^Decided (\d+):/;
+
+// Numbers of the notes, from 1, that name a difference from the spec Paul hasn't decided on.
+export function openDifferences(run: Run): number[] {
+  const decided = run.notes.map((text) => Number(DECIDED.exec(text)?.[1]));
+  return run.notes.flatMap((text, i) => DIFFERS.test(text) && !DECIDED.test(text) && !decided.includes(i + 1) ? [i + 1] : []);
 }
 
 // The first task that isn't finished at the last accepted commit.
@@ -359,6 +385,8 @@ export function note(root: string, text: string): Run {
   requireCondition(text.trim(), "The note is empty");
   requireCondition(!text.trim().startsWith("--"), `A note can't be an option: ${text.trim()} starts with --`);
   const run = loadActive(root);
+  const decided = DECIDED.exec(text.trim())?.[1];
+  requireCondition(!decided || openDifferences(run).includes(Number(decided)), `Note ${decided} has no open difference from the spec`);
   return save(root, { ...run, notes: [...run.notes, text.trim()] });
 }
 
@@ -393,6 +421,11 @@ function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision
     if (landing?.fixed.includes("ci")) return { step: "ask", reason: "CI failed again after a fix made while landing" };
     return { step: "fix-ci", runId: run.ci.runId, attempt: run.ci.attempt };
   }
+  const open = openDifferences(run);
+  if (open.length) {
+    return { step: "ask", reason: "Paul hasn't decided on these differences from the spec:\n" +
+      open.map((number) => `${number}: ${run.notes[number - 1]}`).join("\n") };
+  }
   if (landing) {
     if (!landing.hold) {
       return landing.reviewed === revision ? { step: "land" }
@@ -403,7 +436,7 @@ function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision
     if (blockers.length && !landing.fixed.includes("review")) return { step: "fix-review", blockers };
     return { step: "held", reason: landing.hold, blockers };
   }
-  if (run.review?.head !== revision) return { step: "review" };
+  if (run.review?.head !== revision) return { step: "review", ...(run.review?.head ? { since: run.review.head } : {}) };
   const blockers = openBlockers(run.review);
   return blockers.length ? { step: "fix-review", blockers } : { step: "ready" };
 }

@@ -47,6 +47,7 @@ from groundly_server.modules.subjects.domain import (
 )
 from groundly_server.modules.subjects.ports import (
     ActiveJobs,
+    MapPresence,
     MaterialFiles,
     MaterialUnreadable,
     RagAdmin,
@@ -80,12 +81,17 @@ def _manifest(registry: SubjectRegistry, subject: str) -> Manifest:
     return manifest
 
 
-async def _info(registry: SubjectRegistry, store: SubjectStore, manifest: Manifest) -> SubjectInfo:
+async def _info(
+    registry: SubjectRegistry, store: SubjectStore, maps: MapPresence, manifest: Manifest
+) -> SubjectInfo:
     availability = await source_availability(registry, manifest.name)
+    materials = await store.materials(manifest.name)
     return SubjectInfo(
         name=manifest.name,
         title=manifest.title,
-        materials=len(await store.materials(manifest.name)),
+        materials=len(materials),
+        indexed=any(m.status == "indexed" for m in materials),
+        mapped=await maps.mapped(manifest.name),
         sources=[SourceInfo(name=n, available=a) for n, a in availability.items()],
     )
 
@@ -254,9 +260,10 @@ class ListSubjects(Query[SubjectList]):
 
 
 class ListSubjectsHandler:
-    def __init__(self, registry: SubjectRegistry, store: SubjectStore) -> None:
+    def __init__(self, registry: SubjectRegistry, store: SubjectStore, maps: MapPresence) -> None:
         self._registry = registry
         self._store = store
+        self._maps = maps
 
     async def handle(self, _query: ListSubjects) -> SubjectList:
         """A subject that cannot be read is named in `broken`; it never hides the others."""
@@ -266,7 +273,7 @@ class ListSubjectsHandler:
                 broken.append(BrokenSubject(name=entry.path.parent.name, error=str(entry)))
                 continue
             try:
-                subjects.append(await _info(self._registry, self._store, entry))
+                subjects.append(await _info(self._registry, self._store, self._maps, entry))
             except (ValueError, StoreTooNew) as error:  # a bad name or sources.toml, a newer db
                 broken.append(BrokenSubject(name=entry.name, error=str(error)))
         return SubjectList(subjects=subjects, broken=broken)
@@ -280,9 +287,10 @@ class SetTitle(Command[SubjectInfo]):
 
 
 class SetTitleHandler:
-    def __init__(self, registry: SubjectRegistry, store: SubjectStore) -> None:
+    def __init__(self, registry: SubjectRegistry, store: SubjectStore, maps: MapPresence) -> None:
         self._registry = registry
         self._store = store
+        self._maps = maps
 
     def _set(self, subject: str, title: str) -> Manifest:
         with REGISTRY_WRITE:
@@ -292,7 +300,7 @@ class SetTitleHandler:
 
     async def handle(self, cmd: SetTitle) -> SubjectInfo:
         manifest = await asyncio.to_thread(self._set, cmd.subject, cmd.title)
-        return await _info(self._registry, self._store, manifest)
+        return await _info(self._registry, self._store, self._maps, manifest)
 
 
 @command

@@ -104,6 +104,12 @@ class SubjectRegistry(Protocol):
         ...
 
 
+class MapPresence(Protocol):
+    async def mapped(self, subject: str) -> bool:
+        """Whether the subject has a topic map."""
+        ...
+
+
 class RagAdmin(Protocol):
     async def drop(self, subject: str) -> None:
         """Delete the subject's representations; raises SubjectBeingIndexed while it indexes."""

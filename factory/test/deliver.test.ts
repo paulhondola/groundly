@@ -11,7 +11,7 @@ import { test, type TestContext } from "node:test";
 import { ci, ready, review, type PullRequest } from "../src/github.ts";
 import { land } from "../src/land.ts";
 import { parsePlan } from "../src/plan.ts";
-import { draftPlan, fix, load, note, pendingTask, remember, round, save, start, status, task, type Finding, type Review, type Run } from "../src/run.ts";
+import { draftPlan, fix, load, note, pendingTask, recordSession, remember, round, save, start, status, task, type Finding, type Review, type Run } from "../src/run.ts";
 
 const PLAN_PATH = "docs/superpowers/plans/feature.md";
 const PLAN = `# Plan
@@ -215,7 +215,7 @@ test("rule files may change only when the plan declares them", async (t) => {
 });
 
 test("start refuses changes to anything that controls a run", async (t) => {
-  for (const path of [".claude/settings.local.json", ".claude/commands/a.md", ".mcp.json", ".agents/skills/a/SKILL.md"]) {
+  for (const path of [".claude/settings.local.json", ".claude/commands/a.md", ".mcp.json"]) {
     await t.test(path, (t) => {
       const f = fixture(t);
       f.commit("Control", { [path]: "x\n" });
@@ -385,6 +385,14 @@ test("rounds are charged once per commit and stop at the limit", (t) => {
   next();
   assert.throws(() => round(root, "review"), /no review rounds left/i);
   assert.throws(() => round(root, "other" as "ci"), /ci or review/i);
+});
+
+test("a session is recorded once", (t) => {
+  const { root } = started(t);
+  recordSession(root, recorded(root), "abc");
+  recordSession(root, recorded(root), "abc");
+  assert.deepEqual(recorded(root).sessions, [{ session: "abc", root }]);
+  assert.throws(() => recordSession(root, recorded(root), " "), /session/i);
 });
 
 test("notes are kept in order", (t) => {
@@ -708,6 +716,129 @@ test("review separates blockers, advice and waived blockers", (t) => {
   const waived = { ...blocker, waived: "Paul: by design" };
   assert.deepEqual(review(f.root, reviewReport(f, { findings: [waived, advice] })).blockers, []);
   assert.equal(nextStep(f.root)?.step, "ready");
+});
+
+// Commits a fix the run accepts, and pushes it with passing CI.
+function repaired(f: Fixture) {
+  f.commit("Repair");
+  fix(f.root);
+  f.gh.reply("pr list", [pr(f.head())]);
+  save(f.root, { ...recorded(f.root), ci: { head: f.head(), result: "passed", runId: 6, attempt: 1 } });
+}
+
+test("a later review starts from the commit the last one covered", (t) => {
+  const f = published(t);
+  save(f.root, { ...recorded(f.root), ci: { head: f.head(), result: "passed", runId: 5, attempt: 1 } });
+  assert.deepEqual(nextStep(f.root), { step: "review" });
+  const since = f.head();
+  review(f.root, reviewReport(f, { findings: [blocker] }));
+  repaired(f);
+  repaired(f); // A CI fix on top of the review fix.
+  assert.deepEqual(nextStep(f.root), { step: "review", since });
+});
+
+test("a later review needs requirements, security and the roles with open blockers", (t) => {
+  const f = published(t);
+  const testing: Finding = { ...blocker, role: "testing-reviewer" };
+  const only = (...roles: string[]) => {
+    const report = reviewReport(f);
+    return { ...report, coverage: report.coverage.filter(({ role }) => roles.includes(role)) };
+  };
+  review(f.root, reviewReport(f, { findings: [testing] }));
+  repaired(f);
+  const needed = ["requirements-reviewer", "security-reviewer", "testing-reviewer"];
+  for (const role of needed) {
+    assert.throws(() => review(f.root, only(...needed.filter((other) => other !== role))), new RegExp(role));
+  }
+  review(f.root, { ...only(...needed), findings: [testing] });
+  // The same round recorded again with a waiver needs the same roles.
+  const waived = { ...only(...needed), findings: [{ ...testing, waived: "Paul: by design" }] };
+  assert.throws(() => review(f.root, { ...waived, coverage: waived.coverage.slice(1) }), /reviewer/);
+  assert.deepEqual(review(f.root, waived).blockers, []);
+});
+
+test("recording the first review again still needs all ten roles", (t) => {
+  const f = published(t);
+  review(f.root, reviewReport(f, { findings: [blocker] }));
+  const report = reviewReport(f, { findings: [{ ...blocker, waived: "Paul: by design" }] });
+  assert.throws(() => review(f.root, { ...report, coverage: report.coverage.slice(1) }), /correctness-reviewer/);
+});
+
+test("a later review keeps earlier advice and waivers, not open blockers", (t) => {
+  const f = published(t);
+  const waived: Finding = { ...blocker, where: "b.py:1", waived: "Paul: by design" };
+  review(f.root, reviewReport(f, { findings: [blocker, advice, waived] }));
+  repaired(f);
+  const later: Finding = { ...advice, problem: "new in the fix" };
+  assert.deepEqual(review(f.root, reviewReport(f, { findings: [advice, later] })), { blockers: [], advice: [advice, later] });
+  assert.deepEqual(recorded(f.root).review?.findings, [advice, later, waived]);
+});
+
+test("recording a later review again with a waiver keeps what came before", (t) => {
+  const f = published(t);
+  review(f.root, reviewReport(f, { findings: [advice] }));
+  repaired(f);
+  review(f.root, reviewReport(f, { findings: [blocker] }));
+  const waived = { ...blocker, waived: "Paul: by design" };
+  assert.deepEqual(review(f.root, reviewReport(f, { findings: [waived] })), { blockers: [], advice: [advice] });
+  assert.deepEqual(recorded(f.root).review?.findings, [waived, advice]);
+  // Reported again without the waiver, it is open again.
+  assert.deepEqual(review(f.root, reviewReport(f, { findings: [blocker] })).blockers, [blocker]);
+});
+
+test("a blocker waived in an earlier review still holds the landing", async (t) => {
+  const f = published(t);
+  review(f.root, reviewReport(f, { findings: [{ ...blocker, waived: "Paul: by design" }] }));
+  repaired(f);
+  review(f.root, reviewReport(f));
+  f.gh.reply("run list", ciRow("completed", "success"));
+  f.gh.write("pr ready", { "pr list": [pr(f.head(), { isDraft: false })] });
+  await ready(f.root, noWait);
+  assert.deepEqual(land(f.root).next, { step: "held", reason: "a blocker was waived", blockers: [] });
+  assert.deepEqual(mergeCalls(f.gh), []);
+});
+
+test("a waived blocker reported again as advice keeps its waiver", (t) => {
+  const f = published(t);
+  const waived: Finding = { ...blocker, waived: "Paul: by design" };
+  review(f.root, reviewReport(f, { findings: [waived] }));
+  repaired(f);
+  const softened: Finding = { ...blocker, severity: "advice" };
+  review(f.root, reviewReport(f, { findings: [softened] }));
+  assert.deepEqual(recorded(f.root).review?.findings, [softened, waived]);
+});
+
+test("a reviewer with an open blocker can't skip the next review", (t) => {
+  const f = published(t);
+  review(f.root, reviewReport(f, { findings: [blocker, { ...blocker, role: "testing-reviewer", waived: "Paul: by design" }] }));
+  repaired(f);
+  const skippedBy = (role: string) => {
+    const report = reviewReport(f);
+    return { ...report, coverage: report.coverage.map((result) =>
+      result.role === role ? { ...result, status: "no applicable change" } : result) };
+  };
+  assert.throws(() => review(f.root, skippedBy("security-reviewer")), /security-reviewer has an open blocker/);
+  assert.deepEqual(review(f.root, skippedBy("testing-reviewer")).blockers, []);
+});
+
+test("accepting a merge asks for a full review and keeps waivers, except while landing", async (t) => {
+  const f = await reviewed(t);
+  const waived: Finding = { ...blocker, waived: "Paul: by design" };
+  review(f.root, reviewReport(f, { findings: [waived, advice] }));
+  f.pushMain({ "other.txt": "from main\n" });
+  f.git("merge", "--no-edit", "main");
+  start(f.root, PLAN_PATH, { accept: true });
+  f.git("push", "-q", "origin", "HEAD");
+  f.gh.reply("pr list", [pr(f.head())]);
+  save(f.root, { ...recorded(f.root), ci: { head: f.head(), result: "passed", runId: 7, attempt: 1 } });
+  assert.deepEqual(nextStep(f.root), { step: "review" });
+  const full = reviewReport(f);
+  assert.throws(() => review(f.root, { ...full, coverage: full.coverage.slice(1) }), /correctness-reviewer/);
+  review(f.root, full);
+  assert.deepEqual(recorded(f.root).review?.findings, [waived, advice]);
+  const landing = await readied(t);
+  const { review: kept } = recorded(landing.root);
+  assert.deepEqual(start(landing.root, PLAN_PATH, { accept: true }).review, kept);
 });
 
 // A published run with passing CI and a clean review.
@@ -1082,4 +1213,123 @@ test("a merge that fails without a conflict leaves the checkout clean", async (t
   assert.equal(f.head(), before);
   assert.equal(f.git("status", "--porcelain"), "");
   assert.equal(recorded(f.root).landing?.laps, 0);
+});
+
+test("a difference from the spec waits for Paul's decision before the review", async (t) => {
+  const f = published(t);
+  save(f.root, { ...recorded(f.root), ci: { head: f.head(), result: "passed", runId: 5, attempt: 1 } });
+  note(f.root, "Task 1: the helper is called x");
+  note(f.root, "Task 2: Differs from the spec: a child can outlive the kill (31)");
+  const next = nextStep(f.root);
+  assert.equal(next?.step, "ask");
+  assert.match(next?.step === "ask" ? next.reason : "", /^2: Task 2: .*\(31\)$/m);
+  assert.throws(() => note(f.root, "Decided 1: fine"), /no open difference/);
+  note(f.root, "Decided 2: accepted. Differs from the spec: yes, on purpose");
+  assert.throws(() => note(f.root, "Decided 2: again"), /no open difference/);
+  assert.equal(nextStep(f.root)?.step, "review");
+});
+
+test("ready refuses an undecided difference from the spec", async (t) => {
+  const f = await reviewed(t);
+  note(f.root, "Differs from the spec: found after the review");
+  await assert.rejects(ready(f.root, noWait), /difference from the spec/);
+  assert.deepEqual(readyCalls(f.gh), []);
+});
+
+const DB = "apps/server/jobs.py";
+const schema = (version: number, columns = "a") => `COLUMNS = "${columns}"\n\n\n\n\n\nSCHEMA_VERSION = ${version}\n`;
+
+// A reviewed run that took a database from version 3 to 4.
+async function migrated(t: TestContext) {
+  const f = fixture(t);
+  f.pushMain({ [DB]: schema(3) });
+  f.git("merge", "--no-edit", "main");
+  start(f.root, PLAN_PATH);
+  f.commit("First", { [PLAN_PATH]: marked("xx "), [DB]: schema(4) });
+  task(f.root, 1);
+  f.commit("Second", { [PLAN_PATH]: marked("xxx") });
+  task(f.root, 2);
+  f.gh.reply("pr list", [pr(f.head())]);
+  f.gh.reply("run list", ciRow("completed", "success"));
+  await ci(f.root);
+  review(f.root, reviewReport(f));
+  f.gh.write("pr ready", { "pr list": [pr(f.head(), { isDraft: false })] });
+  return f;
+}
+
+test("ready refuses a database version main also changed", async (t) => {
+  const f = await migrated(t);
+  f.pushMain({ [DB]: schema(4) });
+  await assert.rejects(ready(f.root, noWait), /main also changed the database in apps\/server\/jobs\.py/);
+  assert.deepEqual(readyCalls(f.gh), []);
+});
+
+test("ready names an open phase that changed the same database", async (t) => {
+  const f = await migrated(t);
+  const other = (name: string, files: Files) => {
+    f.git("switch", "-c", name, "main");
+    f.commit(name, files);
+    f.git("switch", "feature");
+  };
+  other("v2-phase-9a", { [DB]: schema(5) });
+  other("v2-phase-9b", { "other.txt": "x\n" });
+  other("idea", { [DB]: schema(4) });
+  f.git("branch", "v2-phase-8", "main"); // Already in main.
+  assert.deepEqual((await ready(f.root, noWait)).schemaClashes, [{ branch: "v2-phase-9a", path: DB }]);
+});
+
+test("a database version main also changed goes to a resolver, though Git merges it cleanly", async (t) => {
+  const f = await migrated(t);
+  await ready(f.root, noWait);
+  const before = f.head();
+  f.pushMain({ [DB]: schema(4, "b") });
+  const target = f.git("rev-parse", "origin/main");
+  assert.deepEqual(land(f.root).next, { step: "resolve", target, conflicts: [DB] });
+  assert.equal(f.head(), before);
+  f.git("merge", "--no-edit", "origin/main");
+  assert.throws(() => land(f.root), /needs a SCHEMA_VERSION above main's/);
+  f.git("reset", "-q", "--hard", before);
+  f.git("merge", "--no-commit", "origin/main");
+  f.commit("Merge main", { [DB]: schema(5, "b") });
+  assert.equal(land(f.root).next.step, "publish");
+  assert.equal(recorded(f.root).landing?.hold, "conflict resolved by an agent");
+  // Settled once, it is no clash the next time main moves.
+  f.pushMain({ "later.txt": "x\n" });
+  assert.equal(land(f.root).next.step, "publish");
+});
+
+test("land refuses its own merge when it hides a database clash", async (t) => {
+  const f = await migrated(t);
+  await ready(f.root, noWait);
+  f.pushMain({ [DB]: schema(4, "b") });
+  f.git("merge", "--no-edit", "origin/main");
+  assert.throws(() => land(f.root), /new SCHEMA_VERSION/);
+});
+
+test("a merge of main accepted before landing needs its own database version", async (t) => {
+  const f = await migrated(t);
+  const before = f.head();
+  f.pushMain({ [DB]: schema(4, "b") });
+  f.git("merge", "--no-edit", "main");
+  assert.throws(() => start(f.root, PLAN_PATH, { accept: true }), /needs a SCHEMA_VERSION above main's/);
+  f.git("reset", "-q", "--hard", before);
+  f.git("merge", "--no-commit", "main");
+  f.commit("Merge main", { [DB]: schema(5, "b") });
+  assert.equal(start(f.root, PLAN_PATH, { accept: true }).head, f.head());
+});
+
+test("declaring a rule file keeps the review, and any other plan change needs a full one", async (t) => {
+  const f = await reviewed(t);
+  const { review: kept } = recorded(f.root);
+  const declares = marked("xxx").replace("# Plan\n", "# Plan\n\n**Rule files changed:** `AGENTS.md`\n");
+  f.commit("Declare", { [PLAN_PATH]: declares });
+  assert.deepEqual(start(f.root, PLAN_PATH, { accept: true }).review, kept);
+  f.commit("Change", { [PLAN_PATH]: declares.replace("First", "Another") });
+  assert.equal(start(f.root, PLAN_PATH, { accept: true }).review?.head, "");
+});
+
+test("a rule file declared together with other work needs a full review", async (t) => {
+  const f = await reviewed(t);
+  f.commit("Declare and more", { [PLAN_PATH]: marked("xxx").replace("# Plan\n", "# Plan\n\n**Rule files changed:** `AGENTS.md`\n"), "more.txt": "x\n" });
+  assert.equal(start(f.root, PLAN_PATH, { accept: true }).review?.head, "");
 });

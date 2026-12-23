@@ -1,12 +1,13 @@
 """The mediator every host dispatches through, with Groundly's own cross-cutting behaviors."""
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 
 from groundly_telemetry import traced
-from mediary import Mediator, Next, NotificationCall
+from mediary import Mediator, Next, NextStream, NotificationCall
 
 logger = logging.getLogger(__name__)
+_ENDED = object()
 
 
 class TracingBehavior:
@@ -16,6 +17,19 @@ class TracingBehavior:
     async def handle(self, message: object, next: Next[object]) -> object:
         with traced(type(message).__name__):
             return await next()
+
+    async def handle_stream(
+        self, message: object, next: NextStream[object]
+    ) -> AsyncIterator[object]:
+        """The span covers opening the stream: a span can't stay current across a yield."""
+        items = aiter(next())
+        with traced(type(message).__name__):
+            first = await anext(items, _ENDED)
+        if first is _ENDED:
+            return
+        yield first
+        async for item in items:
+            yield item
 
 
 class IsolatedPublish:

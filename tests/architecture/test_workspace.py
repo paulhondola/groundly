@@ -6,7 +6,8 @@ import pytest
 
 
 @pytest.mark.parametrize(
-    "member", ["cli", "server", "mcp", "client", "contracts", "rag", "telemetry"]
+    "member",
+    ["cli", "server", "mcp", "client", "contracts", "rag", "sandbox", "bridge", "telemetry"],
 )
 def test_member_is_importable(member: str) -> None:
     name = f"groundly_{member}"

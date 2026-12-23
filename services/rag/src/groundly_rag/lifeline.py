@@ -2,51 +2,13 @@
 
 import os
 import queue
-import signal
 import threading
-import time
 from collections.abc import Iterator
-from typing import BinaryIO, TextIO
+from typing import TextIO
 
-import psutil
+from groundly_telemetry.service import exit_at_eof, kill_descendants
 
-
-def _kill_descendants() -> None:
-    try:
-        children = psutil.Process(os.getpid()).children(recursive=True)
-    except psutil.Error:
-        children = []
-    for child in children:
-        try:
-            child.kill()
-        except psutil.Error:
-            pass
-    if children:
-        psutil.wait_procs(children, timeout=1.0)
-
-
-def exit_at_eof(stream: BinaryIO, grace: float = 5) -> None:
-    """Watch `stream` in a daemon thread; on EOF, send SIGTERM, wait `grace` seconds, then
-    force-kill descendants and exit if the process is still running."""
-
-    def _watch() -> None:
-        while True:
-            try:
-                if not stream.read(4096):
-                    break
-            except (OSError, ValueError):
-                break
-        # SIGTERM on Windows terminates immediately, skipping descendant cleanup.
-        if grace > 0 and os.name != "nt":
-            try:
-                os.kill(os.getpid(), signal.SIGTERM)
-            except OSError:
-                pass
-            time.sleep(grace)
-        _kill_descendants()
-        os._exit(1)
-
-    threading.Thread(target=_watch, name="lifeline", daemon=True).start()
+__all__ = ["exit_at_eof", "parent_requests"]
 
 
 def parent_requests(stream: TextIO) -> Iterator[str]:
@@ -65,7 +27,7 @@ def parent_requests(stream: TextIO) -> Iterator[str]:
         finally:
             lines.put(None)
             if not stopped.wait(1):
-                _kill_descendants()
+                kill_descendants()
                 os._exit(1)
 
     threading.Thread(target=read, name="extraction-lifeline", daemon=True).start()

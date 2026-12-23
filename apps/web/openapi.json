@@ -1,6 +1,71 @@
 {
   "components": {
     "schemas": {
+      "AgentInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "install_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Command"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "available",
+          "cause",
+          "install_command"
+        ],
+        "title": "AgentInfo",
+        "type": "object"
+      },
+      "AgentList": {
+        "additionalProperties": false,
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/AgentInfo"
+            },
+            "title": "Agents",
+            "type": "array"
+          }
+        },
+        "required": [
+          "agents"
+        ],
+        "title": "AgentList",
+        "type": "object"
+      },
       "AnswerInput": {
         "additionalProperties": false,
         "properties": {
@@ -828,6 +893,33 @@
         "title": "FileOutcome",
         "type": "object"
       },
+      "GateWrites": {
+        "additionalProperties": false,
+        "properties": {
+          "maps": {
+            "default": 0,
+            "title": "Maps",
+            "type": "integer"
+          },
+          "questions": {
+            "default": 0,
+            "title": "Questions",
+            "type": "integer"
+          },
+          "rejected": {
+            "default": 0,
+            "title": "Rejected",
+            "type": "integer"
+          },
+          "reviews": {
+            "default": 0,
+            "title": "Reviews",
+            "type": "integer"
+          }
+        },
+        "title": "GateWrites",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1136,7 +1228,8 @@
           "kind": {
             "enum": [
               "index",
-              "import"
+              "import",
+              "run"
             ],
             "title": "Kind",
             "type": "string"
@@ -1173,6 +1266,16 @@
               }
             ],
             "title": "Retry Of"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunDetail"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "sources": {
             "anyOf": [
@@ -1249,6 +1352,49 @@
         "title": "JobDetail",
         "type": "object"
       },
+      "JobEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "index",
+              "import",
+              "run"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "interrupted",
+              "cancelling",
+              "cancelled"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "subject",
+          "state"
+        ],
+        "title": "JobEvent",
+        "type": "object"
+      },
       "JobInfo": {
         "additionalProperties": false,
         "description": "`sources` None means every source of the subject. `linked` names the source the index\nrequest created, on that request's answer only.",
@@ -1286,7 +1432,8 @@
           "kind": {
             "enum": [
               "index",
-              "import"
+              "import",
+              "run"
             ],
             "title": "Kind",
             "type": "string"
@@ -1323,6 +1470,16 @@
               }
             ],
             "title": "Retry Of"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "sources": {
             "anyOf": [
@@ -1725,6 +1882,262 @@
         "title": "ResultOption",
         "type": "object"
       },
+      "RunDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "flow": {
+            "enum": [
+              "map",
+              "write",
+              "grade"
+            ],
+            "title": "Flow",
+            "type": "string"
+          },
+          "gate_writes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateWrites"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "isolation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "held",
+                  "foreign_tool",
+                  "outside_scope"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isolation"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/RunStep"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "topic_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Id"
+          }
+        },
+        "required": [
+          "flow",
+          "topic_id",
+          "agent",
+          "gate_writes",
+          "isolation",
+          "steps",
+          "summary"
+        ],
+        "title": "RunDetail",
+        "type": "object"
+      },
+      "RunEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "started",
+                  "finished",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "RunEvent",
+        "type": "object"
+      },
+      "RunInfo": {
+        "additionalProperties": false,
+        "description": "`gate_writes` and `isolation` are None until the run ends, and for a run a crashed Core\nleft.",
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "flow": {
+            "enum": [
+              "map",
+              "write",
+              "grade"
+            ],
+            "title": "Flow",
+            "type": "string"
+          },
+          "gate_writes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateWrites"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "isolation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "held",
+                  "foreign_tool",
+                  "outside_scope"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isolation"
+          },
+          "topic_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Id"
+          }
+        },
+        "required": [
+          "flow",
+          "topic_id",
+          "agent",
+          "gate_writes",
+          "isolation"
+        ],
+        "title": "RunInfo",
+        "type": "object"
+      },
+      "RunRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "flow": {
+            "enum": [
+              "map",
+              "write",
+              "grade"
+            ],
+            "title": "Flow",
+            "type": "string"
+          },
+          "topic_id": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Id"
+          }
+        },
+        "required": [
+          "flow"
+        ],
+        "title": "RunRequest",
+        "type": "object"
+      },
+      "RunStep": {
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "enum": [
+              "started",
+              "finished",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "state"
+        ],
+        "title": "RunStep",
+        "type": "object"
+      },
       "Score": {
         "additionalProperties": false,
         "properties": {
@@ -1865,6 +2278,63 @@
         "title": "SearchResult",
         "type": "object"
       },
+      "ServiceStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "cause": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause"
+          },
+          "children_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Children Mb"
+          },
+          "memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Mb"
+          },
+          "state": {
+            "enum": [
+              "stopped",
+              "starting",
+              "running",
+              "not_answering"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "cause",
+          "memory_mb",
+          "children_mb"
+        ],
+        "title": "ServiceStatus",
+        "type": "object"
+      },
       "SourceInfo": {
         "additionalProperties": false,
         "properties": {
@@ -1887,6 +2357,9 @@
       "Status": {
         "additionalProperties": false,
         "properties": {
+          "bridge": {
+            "$ref": "#/components/schemas/ServiceStatus"
+          },
           "core": {
             "$ref": "#/components/schemas/CoreStatus"
           },
@@ -1895,6 +2368,9 @@
           },
           "rag": {
             "$ref": "#/components/schemas/RagStatus"
+          },
+          "sandbox": {
+            "$ref": "#/components/schemas/ServiceStatus"
           },
           "version": {
             "title": "Version",
@@ -1905,7 +2381,9 @@
           "version",
           "core",
           "rag",
-          "jobs"
+          "jobs",
+          "bridge",
+          "sandbox"
         ],
         "title": "Status",
         "type": "object"
@@ -1913,6 +2391,14 @@
       "SubjectInfo": {
         "additionalProperties": false,
         "properties": {
+          "indexed": {
+            "title": "Indexed",
+            "type": "boolean"
+          },
+          "mapped": {
+            "title": "Mapped",
+            "type": "boolean"
+          },
           "materials": {
             "title": "Materials",
             "type": "integer"
@@ -1944,7 +2430,9 @@
           "name",
           "title",
           "materials",
-          "sources"
+          "sources",
+          "indexed",
+          "mapped"
         ],
         "title": "SubjectInfo",
         "type": "object"
@@ -2440,6 +2928,34 @@
         "summary": "Clear Cache"
       }
     },
+    "/api/events": {
+      "get": {
+        "description": "What changes from now on; read the state each time this opens. Nothing is replayed.",
+        "operationId": "events_api_events_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/JobEvent"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RunEvent"
+                    }
+                  ],
+                  "title": "Response 200 Events Api Events Get",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Events"
+      }
+    },
     "/api/import": {
       "post": {
         "description": "Queue the import of a bundle on this computer; nothing is uploaded.",
@@ -2844,6 +3360,25 @@
           }
         },
         "summary": "Page"
+      }
+    },
+    "/api/runs/agents": {
+      "get": {
+        "description": "Which agents can run now. Starts the bridge and the sandbox when needed.",
+        "operationId": "agents_api_runs_agents_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Agents"
       }
     },
     "/api/status": {
@@ -3358,6 +3893,56 @@
           }
         },
         "summary": "Remove"
+      }
+    },
+    "/api/subjects/{subject}/runs": {
+      "post": {
+        "description": "Queue an agent run; it starts when the subject is free.",
+        "operationId": "start_run_api_subjects__subject__runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subject",
+            "required": true,
+            "schema": {
+              "title": "Subject",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Run"
       }
     },
     "/api/subjects/{subject}/search": {

@@ -427,6 +427,14 @@ def _awaiting(history: Sequence[Answer], present: set[int]) -> list[Answer]:
     return [a for a in history if a.correct is None and a.question_id in present]
 
 
+async def awaiting_review(subject: str, bank: QuestionBank, attempts: AttemptStore) -> int:
+    """How many written answers await review. Takes no admission: its caller holds the
+    subject's, which is not reentrant."""
+    topics = tuple(_topic(t) for t in (await bank.overview(subject)).topics)
+    history = [a for attempt in await attempts.read(subject) for a in attempt.answers]
+    return len(_awaiting(history, _question_ids(topics)))
+
+
 @query
 @dataclass(frozen=True)
 class GetAnswersToReview(Query[AnswersToReview]):

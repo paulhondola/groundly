@@ -6,6 +6,7 @@
   import Passages from "#lib/map/Passages.svelte";
   import { questionCount } from "#lib/map/questions.js";
   import { lengths, masteryLabel, type TopicProgress } from "#lib/practice/mastery.js";
+  import RunButton from "#lib/runs/RunButton.svelte";
 
   interface Props {
     subject: string;
@@ -77,11 +78,17 @@
         Start test
       </Button>
     </div>
-  {:else}
-    <p class="text-sm">
-      Tell your agent: <code class="font-mono">write questions on {shown.title}</code>
-    </p>
   {/if}
+  {#key `${subject}/${shown.id}`}
+    <RunButton
+      {subject}
+      flow="write"
+      topicId={shown.id}
+      offer
+      label={shown.question_count > 0 ? "Write more questions" : "Write questions"}
+      sentence={usable > 0 ? undefined : `write questions on ${shown.title}`}
+    />
+  {/key}
   {#if shown.source_changed}
     <p class="text-sm text-muted-foreground">Ask your agent to update the map.</p>
   {/if}

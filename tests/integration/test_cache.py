@@ -20,7 +20,7 @@ from groundly_server.settings import Settings
 from typer.testing import CliRunner
 
 from tests.conftest import running, wait_job
-from tests.worker import FixedWorker
+from tests.worker import FixedWorker, no_agents
 
 STUB_WORKER = [sys.executable, str(Path(__file__).parents[1] / "rag" / "stub_worker.py")]
 
@@ -146,7 +146,7 @@ async def test_clear_all_races_index_start(tmp_path, cached_models, stub_chunker
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    app = build_app(Settings(home=home, port=8765), FixedWorker(rag_client))
+    app = build_app(Settings(home=home, port=8765), FixedWorker(rag_client), *no_agents())
     src = _notes(tmp_path, "os-src")
     async with (
         running(app),
@@ -355,7 +355,7 @@ async def test_cache_clear_removal_race(tmp_path, cached_models, stub_chunker):
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    app = build_app(Settings(home=home, port=8765), FixedWorker(rag_client))
+    app = build_app(Settings(home=home, port=8765), FixedWorker(rag_client), *no_agents())
     async with (
         running(app),
         httpx.AsyncClient(
@@ -416,7 +416,7 @@ async def test_cache_list_and_clear_load_no_models(tmp_path, cached_models, stub
         base_url="http://rag",
         headers={"Authorization": "Bearer t"},
     )
-    app = build_app(Settings(home=home, port=8765), FixedWorker(rag_client))
+    app = build_app(Settings(home=home, port=8765), FixedWorker(rag_client), *no_agents())
     async with (
         running(app),
         httpx.AsyncClient(

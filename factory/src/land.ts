@@ -1,6 +1,7 @@
 import { gh, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
 import { findPr } from "./github.ts";
 import { approvedPlan, checkFiles, loadActive, pendingTask, save, status, type Landing, type Run, type Status } from "./run.ts";
+import { requireRenumbered, schemaClashes } from "./schema.ts";
 
 const LAPS = 5;
 type LandingRun = Run & { landing: Landing };
@@ -32,6 +33,8 @@ function acceptMerge(root: string, run: LandingRun, fetched: string): Run {
     "The commit isn't the expected merge of main onto this run's head");
   requireCondition(resolving || ownMerge(root, run.head, target) === git(root, "rev-parse", "HEAD^{tree}"),
     "The merge differs from Git's own merge of main");
+  if (resolving) requireRenumbered(root, run.head, target);
+  else requireCondition(!schemaClashes(root, run.head, target).length, "The merge needs a new SCHEMA_VERSION");
   checkFiles(root, target, approvedPlan(root, run).body);
   const merged = head(root);
   const hold = resolving ? landing.hold ?? "conflict resolved by an agent" : landing.hold;
@@ -70,6 +73,12 @@ export function land(root: string): Status {
   }
   if (!isAncestor(root, target, "HEAD")) {
     requireCondition(landing.laps < LAPS, `No landing laps left (${LAPS} used)`);
+    const clashes = schemaClashes(root, run.head, target);
+    const resolve = (conflicts: string[]) => {
+      save(root, { ...run, landing: { ...landing, resolving: { target, conflicts } } });
+      return report();
+    };
+    if (clashes.length && ownMerge(root, run.head, target)) return resolve(clashes);
     try {
       git(root, "merge", "--no-edit", "origin/main");
     } catch (error) {
@@ -81,8 +90,7 @@ export function land(root: string): Status {
         // The merge never started.
       }
       if (!conflicts.length) throw error;
-      save(root, { ...run, landing: { ...landing, resolving: { target, conflicts } } });
-      return report();
+      return resolve([...new Set([...conflicts, ...clashes])]);
     }
     acceptMerge(root, landingRun, target);
     return report();

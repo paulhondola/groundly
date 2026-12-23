@@ -111,9 +111,10 @@ def test_explain_dtos_validate_bounds_and_extra_fields():
     assert RagSearchRequest(subject="s", query="q", rerank=False).rerank is False
 
 
-def test_a_job_is_an_index_or_an_import():
+def test_a_job_is_an_index_an_import_or_a_run():
     fields = dict.fromkeys(("sources", "started_at", "finished_at", "retry_of", "error", "reason"))
     job = {"id": 1, "subject": "os", "state": "queued", "created_at": "t", **fields}
     assert JobInfo(kind="import", **job).kind == "import"
+    assert JobInfo(kind="run", **job).kind == "run"
     with pytest.raises(ValidationError):
-        JobInfo(kind="run", **job)
+        JobInfo(kind="search", **job)

@@ -9,7 +9,7 @@ Read `.claude/skills/review/protocol.md` from the trusted Groundly checkout befo
 
 ## Checks
 
-Trace untrusted bytes and identities through import, restore, paths, prompts, DOM, subprocesses and worker tokens. Check loopback Host, write Origin and body, socket-specific exposure and scoped access. Distinguish backup from export. Inspect logs, traces, caches, model downloads and outbound data for private state.
+Trace untrusted bytes and identities through import, restore, paths, prompts, DOM, subprocesses and worker tokens. Check loopback Host, write Origin and body, socket-specific exposure and scoped access. Distinguish backup from export. For each control the change adds or relies on, ask what shows that it takes effect at the receiver. If nothing does, that is a blocker, not advice. Try more than the cases the spec names, such as other spellings of an address or a path. Inspect logs, traces, caches, model downloads and outbound data for private state.
 
 ## Optional guidance
 

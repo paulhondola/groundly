@@ -25,7 +25,7 @@ from groundly_server.modules.subjects.application import LinkResult, SubjectCata
 from groundly_server.settings import Settings
 
 from tests.server.fakes import InMemorySubjectStore
-from tests.worker import FixedWorker
+from tests.worker import FixedWorker, no_agents
 
 
 def _material(source: str, path: str) -> Material:
@@ -93,7 +93,7 @@ async def test_container_provides_same_app_scoped_catalog_for_all_three_ports(
     tmp_path: Path,
 ) -> None:
     container = make_async_container(
-        *providers(Settings(home=tmp_path / "home"), FixedWorker(httpx.AsyncClient()))
+        *providers(Settings(home=tmp_path / "home"), FixedWorker(httpx.AsyncClient()), *no_agents())
     )
     try:
         material_catalog = await container.get(MaterialCatalog)
