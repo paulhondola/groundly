@@ -338,6 +338,8 @@ async def test_try_again_loads_what_failed(site, page):
     async def fail(route):
         await route.fulfill(status=500, json={"detail": "not today"})
 
+    # The stream rereads everything when it opens, which would repair the page before the click.
+    await page.route("**/api/events", lambda route: route.abort())
     await page.route("**/api/subjects/demo/tree", fail)
     await page.goto(f"{site.url}/s/demo")
     await expect(alert).to_have_text("not today")
