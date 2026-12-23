@@ -125,6 +125,7 @@ def test_the_allowances_are_real_paths_and_never_the_home(home):
         assert not home.is_relative_to(path), path
     assert launch.env == {
         "CLAUDE_CODE_TMPDIR": "{folder}",
+        "ENABLE_TOOL_SEARCH": "false",
         "CLAUDE_CONFIG_DIR": "{folder}/config",
         # Empty, so that the Keychain item keeps the name the student signed in under.
         "CLAUDE_SECURESTORAGE_CONFIG_DIR": "",

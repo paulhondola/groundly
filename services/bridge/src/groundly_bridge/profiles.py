@@ -146,6 +146,8 @@ def _claude(path_env: str) -> Launch:
     own = os.environ.get("CLAUDE_CONFIG_DIR", "")
     env = {
         "CLAUDE_CODE_TMPDIR": "{folder}",
+        # Claude defers MCP tools behind a tool-search tool, which no run is given.
+        "ENABLE_TOOL_SEARCH": "false",
         # The adapter's `#!/usr/bin/env node` must find the node that is opened for it.
         "PATH": f"{node.parent}{os.pathsep}{path_env}",
         # The run's own config folder, so that it can plant nothing in the student's.

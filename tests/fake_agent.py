@@ -17,7 +17,7 @@ set. "mode_error" and "prompt_error", each `{"code": -32000, "data": {...}}`, re
 
 `read`, `listdir` and `connect` try that action and record "ok" or the name of the OSError;
 `env` records the names of the agent's environment variables. FAKE_AGENT_RESULTS, when set,
-receives one JSON line per tool call and per such step, and FAKE_AGENT_SEEN what the session and its prompts held."""
+receives one JSON line per tool call and per such step, and FAKE_AGENT_SEEN what the session, its `_meta` included, and its prompts held."""
 
 import asyncio
 import json
@@ -118,6 +118,7 @@ class FakeAgent:
             "cwd": cwd,
             "mcp_servers": [s.name for s in servers],
             "pid": os.getpid(),
+            "meta": kwargs,
         }
         self._record()
         if stdio := next((s for s in servers if isinstance(s, schema.StdioMcpServer)), None):

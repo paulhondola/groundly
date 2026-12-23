@@ -341,7 +341,7 @@ class Run:
                         schema.TextContentBlock(type="text", text=skill_text(self.request.skill))
                     ],
                 ),
-                field_meta=self.profile.session_meta,
+                **self.profile.session_meta,
             )
             self._session = session.session_id
             await self._ask_first(connection, session.session_id)

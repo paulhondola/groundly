@@ -1,10 +1,12 @@
 import asyncio
+import dataclasses
 import json
 import signal
 import sys
 
 import httpx
 import pytest
+from groundly_bridge.profiles import claude_profile
 from groundly_bridge.session import AgentTransport
 from groundly_contracts.skills import skill_text
 
@@ -45,6 +47,16 @@ async def test_the_skill_is_the_system_prompt_and_the_folder_is_the_cwd(tmp_path
     assert seen["mcp_servers"] == ["groundly"]
     assert seen["prompts"] == ["do it"]
     assert "/groundly-run-" in seen["cwd"]
+
+
+async def test_the_session_options_reach_the_agent(tmp_path):
+    """Claude's adapter reads `_meta.claudeCode` and silently ignores options anywhere else."""
+    fake = Fake(tmp_path, steps=[])
+    options = claude_profile().session_meta
+    fake.profile = dataclasses.replace(fake.profile, session_meta=options)
+    async with bridge(fake) as b:
+        await b.run()
+    assert fake.seen()["meta"].get("claudeCode") == options["claudeCode"]
 
 
 async def test_another_protocol_version_fails_with_the_cause(tmp_path):
