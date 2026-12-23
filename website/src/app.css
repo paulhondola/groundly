@@ -115,7 +115,7 @@
   }
   p {
     margin: 0;
-    max-width: 66ch;
+    max-width: 52ch; /* about 75 characters: Geist's zero is wide */
     text-wrap: pretty;
   }
   small {
@@ -282,9 +282,8 @@
   }
 }
 @utility dune {
-  white-space: nowrap;
   font:
-    400 clamp(25px, 2.7vw, 39px) / 1.26 "Dune Rise",
+    400 min(7vw, clamp(25px, 2.7vw, 39px)) / 1.26 "Dune Rise",
     var(--font-sans);
   letter-spacing: 0.02em;
   -webkit-text-stroke: 0.4px;
