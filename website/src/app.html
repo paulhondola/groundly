@@ -19,6 +19,10 @@
         @view-transition {
           navigation: auto;
         }
+        /* Short, because clicks do nothing until it ends. */
+        ::view-transition-group(*) {
+          animation-duration: 150ms;
+        }
       }
     </style>
     %sveltekit.head%
