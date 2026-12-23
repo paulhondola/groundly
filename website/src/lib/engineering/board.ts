@@ -15,8 +15,20 @@ import {
   type Point,
 } from "./pen.ts";
 
+const MODULES = [
+  "subjects",
+  "indexing",
+  "retrieval",
+  "jobs",
+  "grounding",
+  "runs",
+  "practice",
+  "sharing",
+  "system",
+];
+
 export const board: Scene = {
-  still: 0.72,
+  still: 0.74,
   beats: [
     [
       0,
@@ -37,7 +49,7 @@ export const board: Scene = {
     ],
     [0.57, "When a service has nothing to do, it stops and gives its memory back."],
     [0.66, "A new service plugs in the same way. The callers and the path stay as they are."],
-    [0.78, "Once they’re built, an agent run takes that path too, to the bridge and the sandbox."],
+    [0.78, "An agent run takes that path too, to the bridge and the sandbox."],
     [0.9, "That run is worth a closer look."],
   ],
   draw(view) {
@@ -47,13 +59,15 @@ export const board: Scene = {
     const callers = rows.map((v) => place(0.09, v));
     const doors = rows.map((v) => place(small ? 0.275 : 0.27, mix(0.46, v, small ? 0.8 : 0.72)));
     const hub = place(small ? 0.42 : 0.42, small ? 0.5 : 0.46);
-    const modules = Array.from({ length: 9 }, (_, i) =>
+    const modules = MODULES.map((_, i) =>
       place(small ? 0.56 : 0.575, small ? 0.14 + i * 0.09 : 0.14 + i * 0.08),
     );
-    const services = rows.map((v) => place(small ? 0.89 : 0.88, v));
     const bw = small ? W * 0.108 : W * 0.076;
     const sw = small ? W * 0.11 : W * 0.1;
-    const bh = small ? 24 : 29;
+    const bh = small ? 24 : Math.min(29, H * 0.075);
+    const stateY = bh + (small ? 19 : Math.min(19, H * 0.05)); // where a service's state is written
+    const serviceY = Math.min(0.89, 1 - (stateY + 3) / H);
+    const services = rows.map((v) => place(small ? serviceY : 0.88, v));
 
     /* The last beat moves in on the bridge and the sandbox. */
     const zoom = ease((t - 0.91) / 0.09);
@@ -69,7 +83,7 @@ export const board: Scene = {
     const cw = small ? W * 0.47 : W * 0.2;
     const ch = small ? H * 0.2 : H * 0.42;
     box(core, cw, ch, 0.55, 0.5);
-    if (small) word("Core, on FastAPI", core[0] - cw + 2, core[1] - ch - 9, 13, 0.9, 600, "left");
+    if (small) word("Core, on FastAPI", core[0] - cw + 2, core[1] - ch - 7, 13, 0.9, 600, "left");
     else {
       word("Core", core[0], core[1] - ch + 26, 18, 1, 600);
       word("FastAPI", core[0], core[1] - ch + 46, 13.5, 0.7, 450);
@@ -80,13 +94,13 @@ export const board: Scene = {
           ["Page", "SvelteKit"],
           ["Terminal", "Typer"],
           ["Agent", "MCP"],
-          ["Phone", "Tailscale"],
+          ["Phone", "Planned"],
         ]
       : [
           ["Page", "SvelteKit"],
           ["Terminal", "Typer"],
           ["Agent", "MCP, FastMCP"],
-          ["Phone", "Tailscale"],
+          ["Phone", W < 840 ? "Planned" : "Tailscale, planned"],
         ];
     callers.forEach((p, i) => {
       const a = since(t, 0.005 + i * 0.018);
@@ -114,24 +128,29 @@ export const board: Scene = {
       during(t, 0.45, 0.56) * Number(i === 2) +
       during(t, 0.71, 0.77) * Number(i === 8) +
       during(t, 0.8, 0.95) * Number(i === 5);
+    const mr = small ? 5.5 : Math.min(7, (H * 0.08 - 13) / 2); // leaves room for a name between two dots
     modules.forEach((p, i) => {
       wire(hub, p, 0.16);
-      dot(...p, small ? 5.5 : 7, 0.5 + 0.5 * busy(i));
+      dot(...p, mr, 0.5 + 0.5 * busy(i));
+      /* The wires meet a dot from the sides, or from above and below on phones. */
+      if (!small) word(MODULES[i], p[0], p[1] - mr - 4, 12.5, busy(i), 600);
+      else if (i < 8) word(MODULES[i], p[0] + 6, p[1] + 16, 12.5, busy(i), 600, "left");
+      else word(MODULES[i], p[0] - 6, p[1] + 16, 12.5, busy(i), 600, "right");
     });
     const data = place(0.43, 0.945);
-    const guarded = 0.45 + 0.55 * during(t, 0.33, 0.44);
+    const guarded = 0.6 + 0.4 * during(t, 0.33, 0.44);
     if (small)
-      word("Nine modules, with data in SQLite", core[0], core[1] + ch - 12, 12, guarded, 500);
+      word("Nine modules, with data in SQLite", core[0], core[1] + ch + 15, 12, guarded, 500);
     else {
       word(
         "Nine modules, wired by Dishka",
-        modules[8][0] - W * 0.03,
+        Math.min(modules[8][0] - W * 0.03, core[0] + cw - 98), // inside the core
         core[1] + ch - 12,
         13.5,
         0.72,
         450,
       );
-      box(data, W * 0.2, 19, guarded, during(t, 0.33, 0.44) * 2);
+      box(data, W * 0.2, Math.min(19, H * 0.05), guarded, during(t, 0.33, 0.44) * 2);
       word("One owner for each SQLite database", data[0], data[1] + 5, 14, guarded, 500);
     }
 
@@ -148,18 +167,18 @@ export const board: Scene = {
           ["Search", "BGE-M3"],
           ["Bridge", "ACP"],
           ["Sandbox", "Seatbelt"],
-          ["Memory", "MeMo"],
+          ["Memory", "Planned"],
         ]
       : [
           ["Search and models", "BGE-M3, Docling, MLX"],
           ["Agent bridge", "Agent Client Protocol"],
           ["Sandbox", "Seatbelt, bubblewrap"],
-          ["Memory", "MeMo"],
+          ["Memory", "MeMo, planned"],
         ];
     const serviceIn = (i: number): Point =>
       small ? [services[i][0], services[i][1] - bh - 5] : [services[i][0] - sw - 7, services[i][1]];
     services.forEach((p, i) => {
-      const away = (1 - here[i]) * (small ? 60 : 90);
+      const away = (1 - here[i]) * (small ? 20 : Math.min(90, W * 0.12 - 52));
       const at = plus(p, small ? [0, away] : [away, 0]);
       part(at, sw, bh, ...names[i], here[i], awake[i] * 2.2, 0.42 + 0.58 * awake[i]);
       if (i !== 2)
@@ -174,9 +193,9 @@ export const board: Scene = {
         word(
           state,
           at[0],
-          at[1] + bh + 19,
+          at[1] + stateY,
           small ? 12 : 13.5,
-          here[i] * (awake[i] > 0.5 ? 0.9 : 0.45),
+          here[i] * (awake[i] > 0.5 ? 0.9 : 0.6),
           500,
         );
     });
