@@ -65,8 +65,8 @@ Specs that are already approved, 8d, 5b1 and 5b2, get their split when their pla
 - One per phase, titled `Phase <id>: later`, with the label `later`. The orchestrator opens it with the PR if the spec has Later items, otherwise with the first deferred problem. `/deliver` authorizes this.
 - A checklist. Each item says what is missing, what happens today, the place in the code, and whether anyone reproduced it.
 - Reviewers' advice doesn't go in. The retrospective sorts it, as today.
-- No security or privacy hole goes in, because those don't wait. The repository is public.
-- Issues 77 and 78 get the label.
+- The orchestrator never puts a security or privacy hole there, because those don't wait. The repository is public.
+- Issues 77 and 78 get the label too. 78 is a security limit that Paul accepted for 8a. Only a waiver from Paul can put one there.
 
 **Clearing it.** In spare time, Paul picks items and has them fixed in an ordinary small PR. `/phase` shows open items in the code a phase touches, and Paul chooses whether to include any. Phase 10 can't finish until every item in a `later` issue is fixed or dropped by Paul.
 
