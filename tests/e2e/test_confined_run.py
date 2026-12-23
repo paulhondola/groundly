@@ -375,14 +375,18 @@ def test_a_runs_token_is_in_no_file_that_core_or_a_service_writes(machine):
     machine.script({"call": "search", "arguments": {"subject": "other", "query": "locks"}})
     refused = machine.finished(machine.run())
     assert refused["run"]["isolation"] == "outside_scope", refused
+    # A tool outside the run's list is the bridge's to see, and it writes its one line.
+    machine.script({"tool_update": "Bash"}, {"sleep": 10})
+    violated = machine.finished(machine.run())
+    assert violated["run"]["isolation"] == "foreign_tool", violated
     machine.stop()  # the services flush their logs and spans
 
     tokens = machine.tokens.read_text().split()
-    assert len(tokens) == 2 and all(len(token) >= 43 for token in tokens)
+    assert len(tokens) == 3 and all(len(token) >= 43 for token in tokens)
     logs = machine.home / "logs"
     for name in ("rag", "bridge", "sandbox"):
         assert (logs / f"{name}.log").is_file()
-    assert (logs / "bridge.log").stat().st_size and machine.log.stat().st_size
+    assert "violated" in (logs / "bridge.log").read_text() and machine.log.stat().st_size
     written = [p for p in (*machine.home.rglob("*"), machine.log) if p.is_file()]
     assert {"jobs.db", "traces.db", "bridge.log"} <= {p.name for p in written}
     for path in written:
