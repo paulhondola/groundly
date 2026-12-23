@@ -120,6 +120,7 @@
     position: sticky;
     top: env(safe-area-inset-top, 0px);
     z-index: 20;
+    view-transition-name: top-bar;
     background: var(--color-bg);
     border-bottom: 1px solid #1d232b;
   }

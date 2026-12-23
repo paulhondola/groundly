@@ -13,6 +13,14 @@
       type="font/woff2"
       crossorigin
     />
+    <style>
+      /* Changing pages fades, where the browser can. In a linked stylesheet Chromium often reads this too late. */
+      @media (prefers-reduced-motion: no-preference) {
+        @view-transition {
+          navigation: auto;
+        }
+      }
+    </style>
     %sveltekit.head%
   </head>
   <body>
