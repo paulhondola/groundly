@@ -83,7 +83,6 @@ async def test_the_page_reads_without_javascript(open_page, site):
 
 
 async def test_the_code_excerpt_can_be_scrolled_from_the_keyboard(engineering):
-    # From the last link before it, so that Tab has to stop at the excerpt.
-    await engineering.locator("#board").evaluate("(board) => board.scrollIntoView()")
+    # From the top bar, so that only real Tab presses reach the excerpt.
     await engineering.locator("header .gh").focus()
     await tab_to(engineering, engineering.locator("#modules pre"))
