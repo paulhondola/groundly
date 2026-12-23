@@ -21,7 +21,7 @@
       <div class="row mt-[26px]">
         <button class="solid" type="button" onclick={() => location.reload()}
           >Reload the page</button
-        >
+        ><a class="btn" href={resolve("/")} rel="external">Go to the study page</a>
       </div>
     {/if}
   </div>

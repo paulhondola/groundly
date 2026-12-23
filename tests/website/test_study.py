@@ -310,12 +310,33 @@ async def test_the_page_reads_without_javascript(open_page, site):
 
 
 async def test_what_is_planned_and_what_leaves_the_computer(study):
-    planned = study.locator(".copy").filter(has=study.locator(".planned"))
-    await expect(planned.locator("h2")).to_have_text(
+    planned = study.locator(".copy h2").filter(has=study.locator(".planned"))
+    await expect(planned).to_have_text(
         [
-            "Start it with one button.",
-            "Practise away from your desk.",
-            "Index once, share with the course.",
+            "Planned Start it with one button.",
+            "Planned Practise away from your desk.",
+            "Planned Index once, share with the course.",
         ]
     )
-    await expect(study.get_by_role("row", name="Answers and mastery")).to_contain_text("back up")
+    leaves = study.locator("td[data-l='Leaves?']")
+    await expect(leaves).to_have_text(
+        [
+            (
+                "The passages your agent looks up, if it uses a cloud model. "
+                "Planned Any course file you share and any backup you make"
+            ),
+            (
+                "What your agent asks to read. "
+                "Planned Any course file you share and any backup you make"
+            ),
+            (
+                "What your agent reads when you ask it to grade or report on them. "
+                "Planned Any backup you make"
+            ),
+            "Groundly never asks for a key or an account",
+        ]
+    )
+
+
+async def test_the_commands_say_which_version_they_install(study):
+    await expect(study.locator("#start")).to_contain_text("These commands install version 1.9.")

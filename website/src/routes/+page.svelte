@@ -55,8 +55,7 @@
       <code class="says cmd">claude mcp add --scope user groundly -- groundly mcp</code>
     </Step>
     <Step>
-      <i class="planned mb-[16px]">Planned</i>
-      <h2>Start it with one button.</h2>
+      <h2><i class="planned mb-[16px]">Planned</i> <br />Start it with one button.</h2>
       <p class="lead">
         Ask for a topic map, new questions or grading without leaving Groundly. Your own agent does
         that one job, sealed off from the rest of your files.
@@ -96,16 +95,14 @@
 
   <ScrollStory objects={AWAY} bind:paused>
     <Step>
-      <i class="planned mb-[16px]">Planned</i>
-      <h2>Practise away from your desk.</h2>
+      <h2><i class="planned mb-[16px]">Planned</i> <br />Practise away from your desk.</h2>
       <p class="lead">
         Open Groundly on your phone while it runs on your computer. You pair the phone once over
         Tailscale, your own private network, and every answer is saved back on the computer.
       </p>
     </Step>
     <Step>
-      <i class="planned mb-[16px]">Planned</i>
-      <h2>Index once, share with the course.</h2>
+      <h2><i class="planned mb-[16px]">Planned</i> <br />Index once, share with the course.</h2>
       <p class="lead">
         One file carries the lectures, the topic map and the questions, so classmates can study
         without indexing anything themselves. Your answers and mastery never go in it.
@@ -149,20 +146,17 @@
           <tr>
             <td>Lectures and notes</td>
             <td data-l="Kept">Your own folder, untouched</td>
-            <td data-l="Leaves?">
-              The passages your agent looks up, if it uses a cloud model, and any course file you
-              share
-            </td>
+            <td data-l="Leaves?"><span>The passages your agent looks up, if it uses a cloud model. <i class="planned">Planned</i> Any course file you share and any backup you make</span></td>
           </tr>
           <tr>
             <td>Index, topic map, questions</td>
             <td data-l="Kept">Groundly’s folder on your disk</td>
-            <td data-l="Leaves?">What your agent asks to read, any course file you share, and any backup you make</td>
+            <td data-l="Leaves?"><span>What your agent asks to read. <i class="planned">Planned</i> Any course file you share and any backup you make</span></td>
           </tr>
           <tr>
             <td>Answers and mastery</td>
             <td data-l="Kept">A separate private file per course</td>
-            <td data-l="Leaves?">Only when you ask your agent to grade or report on them, or back up to a folder that syncs</td>
+            <td data-l="Leaves?"><span>What your agent reads when you ask it to grade or report on them. <i class="planned">Planned</i> Any backup you make</span></td>
           </tr>
           <tr>
             <td>API key</td>

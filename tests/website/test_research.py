@@ -195,7 +195,33 @@ async def test_the_sentences_about_the_measurements_read_as_before(research):
             "Term lookup was made faster between the second and third rows. All of this comes from "
             "one course on one 16 GB M1 Pro, in December 2026. Two queries"
         ),
-        "Query 3 moved only for the exact page. The indexing times compare the whole pipeline",
-        "took 241 s, so they don’t show that either splitter is faster. The interval",
+        "Query 3 moved only for the exact page. The interval",
+        "before it saves a topic map or a question an agent wrote.",
     ):
         await expect(body).to_contain_text(sentence)
+
+
+async def test_the_card_calls_the_times_no_proof_of_a_faster_splitter(research):
+    await expect(research.locator("#compare .verdict")).to_have_text("A tie on ranking.")
+    await expect(research.locator("#compare .card")).to_contain_text(
+        "took 241 s, so they don’t show that either splitter is faster."
+    )
+
+
+async def test_a_new_ocr_engine_has_four_conditions(research):
+    conditions = research.locator("#ocr .bar li")
+    await expect(conditions).to_have_count(4)
+    await expect(conditions.last).to_contain_text("without Apple Silicon")
+
+
+async def test_the_options_not_built_yet_are_marked_planned(research):
+    planned = research.locator("td").filter(has=research.locator(".planned"))
+    await expect(planned).to_have_text(
+        [
+            "Planned Granite-Docling, MinerU2.5",
+            "Fixed size. Planned Where the topic changes",
+            "Planned A second method",
+            "Granite-Docling Planned",
+            "MinerU2.5 Planned",
+        ]
+    )

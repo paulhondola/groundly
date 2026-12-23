@@ -81,6 +81,7 @@ async def test_a_page_that_fails_to_load_says_so_and_reloads(page, site, problem
     ).to_be_visible()
     await expect(page).to_have_title("Groundly: page didn’t load")
     await expect(page.get_by_text("Page not found")).to_have_count(0)
+    await expect(page.get_by_role("link", name="Go to the study page")).to_be_visible()
     problems.clear()  # the browser logs the failed script
     await page.unroute(own)
     await page.get_by_role("button", name="Reload the page").click()

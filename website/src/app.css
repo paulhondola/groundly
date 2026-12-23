@@ -334,6 +334,7 @@
 @utility planned {
   display: inline-block;
   font: 500 13px/1 var(--font-mono);
+  letter-spacing: normal;
   color: var(--color-mute);
   border: 1px dashed currentColor;
   border-radius: 999px;

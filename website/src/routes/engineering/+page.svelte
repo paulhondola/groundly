@@ -50,12 +50,16 @@ layers = [
     id="board"
     title="Four ways in, one core."
     label="Page, terminal, agent and phone send requests into the core, which routes them to search, the agent bridge, the sandbox and a memory service"
-    planned="The phone, two of the nine modules, the agent bridge, the sandbox and the memory service."
     scene={board}
     tall={760}
     narrow={660}
     basis={560}
   />
+  <div class="band pt-0">
+    <p class="in text-mute" id="board-planned">
+      <i class="planned">Planned</i> The phone, the runs and sharing modules, the agent bridge, the sandbox and the memory service.
+    </p>
+  </div>
   <PinnedScene
     id="run"
     title="An agent that never holds the key."
@@ -113,7 +117,7 @@ layers = [
     <div class="in">
       <h2>Nine modules, all the same shape.</h2>
       <p class="lead">
-        Core is one program divided into modules. Seven are built, and two are planned. A module can only use another through its
+        Core is one program divided into modules. The ones marked Planned aren’t built yet. A module can only use another through its
         public package, and what it needs from outside, it asks for through a port.
       </p>
       <ul class="mods">
@@ -150,7 +154,7 @@ layers = [
             <a
               href="https://github.com/paulhondola/groundly/blob/3d0557e9502ef197970af347ccc2c2fd591a583d/pyproject.toml"
               >pyproject.toml</a
-            >, where the rule also lists the seven modules built so far.
+            >, where the rule also lists the modules built by then.
           </p>
         </div>
       </div>
