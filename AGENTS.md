@@ -27,6 +27,8 @@ Read these before changing code. Claude Code loads them automatically; other age
 | `apps/mcp` | Stdio relay to Core's `/mcp` |
 | `apps/web` | SvelteKit static SPA, built output committed into the server package |
 | `services/rag` | Extraction, indexing, embeddings, retrieval, reranking |
+| `services/bridge` | ACP bridge: agent profiles, binary checks, the permission seam, a run's events |
+| `services/sandbox` | Sandbox: starts an agent confined, relays its stdio, ends its process tree |
 | `packages/contracts` | Core-owned public and worker transport models |
 | `packages/client` | Handwritten Python HTTP client |
 | `tests` | Cross-package architecture, contract, integration and security tests |
