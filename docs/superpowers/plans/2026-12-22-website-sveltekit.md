@@ -547,19 +547,19 @@ export const CENSUS: { picture: number; mixed: number; text: number; blank: numb
 export const TRIAL: { least: number; most: number; source: Source };
 ```
 
-- [ ] **Step 1: Write the failing unit tests** against `recorded/research.json`.
+- [x] **Step 1: Write the failing unit tests** against `recorded/research.json`.
   - `rewind.test.ts`: `rewind.beats` and `still` equal the recording, and for every recorded frame `traceScene(rewind.draw, W, H, t)` equals it.
   - `ocr.test.ts`: for each mistake, the four scores to 2 decimals, and the missing words of `marked(PAGE, reading)` and `marked(reading, PAGE)`.
   - `ranking.test.ts`: for all 14 combinations, `final` with `worth`, `headline`, `explain`, and the chart's label made from `columns`: each as "Keywords: p. 33, p. 35, …", joined by ". ".
   - `scene.test.ts`: `lineAt([[0, "a"], [0.5, "b"]], t)` is "a" at 0 and 0.49, "b" at 0.5 and 1.
-- [ ] **Step 2: Run** `pnpm run test`. Expected: the four files fail to import.
-- [ ] **Step 3: Move the code** from the old `rewind.js`, `ocr-score.js`, `ranking.js` and `results.js`, numbers and order of drawing unchanged.
+- [x] **Step 2: Run** `pnpm run test`. Expected: the four files fail to import.
+- [x] **Step 3: Move the code** from the old `rewind.js`, `ocr-score.js`, `ranking.js` and `results.js`, numbers and order of drawing unchanged.
   - `results.ts` is the only place a measured number is written. The better, worse and unchanged counts, percentages and repeated values follow from it, and the scene's last line takes its 200, 56 and 257 from it. A sentence that spells a number out in words, such as the label of the moves chart, is a constant beside the data it describes.
   - Sources: rows 1 to 4 of `VERSIONS` are the Phase 3 record. Row 5, `SPLITTER` and `REBUILD` are the Phase 5a record (its spec's "Acceptance and fallback" has them all). `CENSUS`: page census. `TRIAL`: early trial. `GATES`: measurements and limits. The addresses are in the old `research.html`.
-- [ ] **Step 4: Write `PinnedScene.svelte`** from the old `scenes.js` and the `.rewind`, `.pin`, `.beat` and `.beats` rules.
+- [x] **Step 4: Write `PinnedScene.svelte`** from the old `scenes.js` and the `.rewind`, `.pin`, `.beat` and `.beats` rules.
   - It paints with fill and stroke `#e7eaee` and at most 2 device pixels per pixel: on scroll, once per frame and only within 50 px of the window, when the canvas changes size, and when the fonts are ready. `t` is the scrolled fraction from 0 to 1, or `still` with reduced motion. It asks for that setting at each paint, so it always agrees with the CSS.
   - The built HTML holds the first line and the full list of lines. The list is visually hidden, except with reduced motion: then the canvas is 520 px high whatever `basis` says, nothing is pinned, and the list replaces the single line. With `(scripting: none)` it is the same, and the empty canvas is hidden. Use media queries, not a class on `<html>`.
-- [ ] **Step 5: Run the checks and commit** `feat(website): type the research scene, scores, ranks and results`.
+- [x] **Step 5: Run the checks and commit** `feat(website): type the research scene, scores, ranks and results`.
 
 ### Task 7: The Research page
 
