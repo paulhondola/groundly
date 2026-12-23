@@ -373,3 +373,27 @@ def test_the_name_rule_is_the_one_subjects_uses(name):
 
 def test_the_ignored_folders_are_the_scans():
     assert domain.IGNORED_SEGMENTS == IGNORED_DIRS
+
+
+LONG = "k" * 1_000_000
+
+
+@pytest.mark.parametrize(
+    "change, cause",
+    [
+        (put(LONG, 1), "bundle.json has an unknown key 'kkk"),
+        (put("parts", [LONG]), "the parts are materials, index, map, questions"),
+        (put("files", 0, "source", "!" * 1_000_000), "use letters, digits, - and _"),
+        (put("files", 0, "relative_path", LONG), "is longer than"),
+        (put("files", 0, "relative_path", f".{LONG}"), "starts with '.'"),
+        (put("format", int("9" * 4000)), "this Groundly reads 1"),
+    ],
+    ids=["key", "part", "source", "segment", "path", "format"],
+)
+def test_a_long_value_is_cut_and_the_cause_stays(change, cause):
+    data = json.loads(sharing.manifest_bytes(manifest()))
+    change(data)
+    with pytest.raises(sharing.InvalidBundle) as refused:
+        sharing.read_manifest(json.dumps(data).encode())
+    message = str(refused.value)
+    assert cause in message and len(message) < 600, message[:600]

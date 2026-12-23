@@ -34,6 +34,7 @@ _MAX_SEGMENTS = 64
 _MAX_INTEGER = 2**63 - 1  # the largest a column holds
 _MAX_PAGES = 1_000_000
 _MAX_TITLE, _MAX_SHORT = 200, 100
+_MAX_QUOTED = 200
 
 
 class InvalidParts(ValueError):
@@ -42,6 +43,12 @@ class InvalidParts(ValueError):
 
 class InvalidBundle(ValueError):
     pass
+
+
+def quoted(value: object) -> str:
+    """`repr` of a value from a bundle, cut so that a cause written after it stays in sight."""
+    text = repr(value)
+    return text if len(text) <= _MAX_QUOTED else f"{text[:_MAX_QUOTED]}..."
 
 
 class BundleNotFound(LookupError):
@@ -100,7 +107,7 @@ def _in_order(names: Sequence[str]) -> tuple[str, ...]:
         raise InvalidParts("no part is named")
     for name in names:
         if name not in PARTS:
-            raise InvalidParts(f"unknown part {name!r}: the parts are {', '.join(PARTS)}")
+            raise InvalidParts(f"unknown part {quoted(name)}: the parts are {', '.join(PARTS)}")
     if len(set(names)) != len(names):
         raise InvalidParts("a part is named twice")
     for name in names:
@@ -152,10 +159,10 @@ def _fields(value: Any, names: Sequence[str], where: str) -> dict[str, Any]:
         raise InvalidBundle(f"{where} must be a JSON object")
     for key in value:
         if key not in names:
-            raise InvalidBundle(f"{where} has an unknown key {key!r}")
+            raise InvalidBundle(f"{where} has an unknown key {quoted(key)}")
     for key in names:
         if key not in value:
-            raise InvalidBundle(f"{where} has no {key!r}")
+            raise InvalidBundle(f"{where} has no {quoted(key)}")
     return value
 
 
@@ -171,7 +178,7 @@ def _str(value: Any, what: str) -> str:
     try:
         value.encode("utf-8")
     except UnicodeEncodeError:
-        raise InvalidBundle(f"{what} is not valid UTF-8: {value!r}") from None
+        raise InvalidBundle(f"{what} is not valid UTF-8: {quoted(value)}") from None
     return value
 
 
@@ -200,13 +207,13 @@ def _sha256(value: Any, what: str) -> str:
 
 def _segment(segment: str) -> None:
     if len(segment.encode("utf-8")) > _MAX_SEGMENT_BYTES:
-        raise InvalidBundle(f"{segment!r} is longer than {_MAX_SEGMENT_BYTES} bytes")
+        raise InvalidBundle(f"{quoted(segment)} is longer than {_MAX_SEGMENT_BYTES} bytes")
 
 
 def _name(value: Any, kind: str) -> str:
     name = _str(value, kind)
     if not _NAME.fullmatch(name):
-        raise InvalidBundle(f"invalid {kind} name {name!r}: use letters, digits, - and _")
+        raise InvalidBundle(f"invalid {kind} name {quoted(name)}: use letters, digits, - and _")
     _segment(name)
     return name
 
@@ -219,17 +226,17 @@ def _relative_path(value: Any) -> str:
             f"a path of {depth} segments, over {_MAX_SEGMENTS}: it starts {path[:80]!r}"
         )
     if "\\" in path or "\0" in path:
-        raise InvalidBundle(f"{path!r} holds a backslash or a NUL")
+        raise InvalidBundle(f"{quoted(path)} holds a backslash or a NUL")
     segments = path.split("/")
     for segment in segments:
         if not segment:
-            raise InvalidBundle(f"{path!r} is not a relative path: it has an empty segment")
+            raise InvalidBundle(f"{quoted(path)} is not a relative path: it has an empty segment")
         if segment.startswith("."):
-            raise InvalidBundle(f"{path!r} has a segment that starts with '.'")
+            raise InvalidBundle(f"{quoted(path)} has a segment that starts with '.'")
         _segment(segment)
     for folder in segments[:-1]:
         if folder in IGNORED_SEGMENTS:
-            raise InvalidBundle(f"{path!r} is inside {folder}, a folder Groundly never scans")
+            raise InvalidBundle(f"{quoted(path)} is inside {folder}, a folder Groundly never scans")
     return path
 
 
@@ -259,18 +266,24 @@ def _clashes(files: Sequence[BundleFile]) -> Iterator[tuple[str, tuple[str, ...]
     for key, path in keyed:
         for length in range(1, len(key)):
             if (other := held.get(key[:length])) is not None:
-                yield f"{other!r} is both a file and a folder of {path!r}", (other, path)
+                yield (
+                    f"{quoted(other)} is both a file and a folder of {quoted(path)}",
+                    (other, path),
+                )
         if (other := held.get(key)) is None:
             held[key] = path
         elif other == path:
-            yield f"{path!r} is listed twice", (path,)
+            yield f"{quoted(path)} is listed twice", (path,)
         else:
-            yield f"{other!r} and {path!r} would be the same file on this disk", (other, path)
+            yield (
+                f"{quoted(other)} and {quoted(path)} would be the same file on this disk",
+                (other, path),
+            )
     sources: dict[str, str] = {}
     for source in sorted({f.source for f in files}):
         other = sources.setdefault(source.casefold(), source)
         if other != source:
-            cause = f"sources {other!r} and {source!r} would be one folder on this disk"
+            cause = f"sources {quoted(other)} and {quoted(source)} would be one folder on this disk"
             both = tuple(
                 f"{f.source}/{f.relative_path}" for f in files if f.source in (other, source)
             )
@@ -308,7 +321,7 @@ def _entries(value: Any, parts: tuple[str, ...]) -> tuple[Entry, ...]:
         d = _fields(item, ("path", "sha256", "size"), "an entry")
         path = _str(d["path"], "an entry's path")
         if path in found:
-            raise InvalidBundle(f"entry {path!r} is listed twice")
+            raise InvalidBundle(f"entry {quoted(path)} is listed twice")
         found[path] = Entry(
             path,
             _sha256(d["sha256"], "an entry's sha256"),
@@ -320,7 +333,7 @@ def _entries(value: Any, parts: tuple[str, ...]) -> tuple[Entry, ...]:
             raise InvalidBundle(f"entry {path} is missing")
     for path in found:
         if path not in expected:
-            raise InvalidBundle(f"entry {path!r} belongs to no part of this bundle")
+            raise InvalidBundle(f"entry {quoted(path)} belongs to no part of this bundle")
     return tuple(found[path] for path in expected)
 
 
@@ -343,7 +356,7 @@ def _index_fields(
     kind = _short(d["representation_kind"], "representation_kind")
     if (representation, kind) != (REPRESENTATION, REPRESENTATION_KIND):
         raise InvalidBundle(
-            f"this Groundly cannot serve representation {representation!r} ({kind})"
+            f"this Groundly cannot serve representation {quoted(representation)} ({kind})"
         )
     return pin, representation, kind
 
@@ -363,7 +376,9 @@ def read_manifest(raw: bytes) -> BundleManifest:
     if type(version) is not int:  # never quoted: it may nest deeper than repr can walk
         raise InvalidBundle("format must be a whole number")
     if version != FORMAT:
-        raise InvalidBundle(f"unknown bundle format {version!r} — this Groundly reads {FORMAT}")
+        raise InvalidBundle(
+            f"unknown bundle format {quoted(version)} — this Groundly reads {FORMAT}"
+        )
     named = [_str(p, "a part") for p in _list(d.get("parts"), "parts")]
     try:
         parts = _in_order(named)
@@ -378,9 +393,9 @@ def read_manifest(raw: bytes) -> BundleManifest:
     try:
         datetime.fromisoformat(written_at)
     except ValueError:
-        raise InvalidBundle(f"written_at {written_at!r} is not an ISO-8601 time") from None
+        raise InvalidBundle(f"written_at {quoted(written_at)} is not an ISO-8601 time") from None
     if "T" not in written_at:
-        raise InvalidBundle(f"written_at {written_at!r} is not an ISO-8601 time")
+        raise InvalidBundle(f"written_at {quoted(written_at)} is not an ISO-8601 time")
 
     listed = _list(d["files"], "files")
     entries = _entries(d["entries"], parts)

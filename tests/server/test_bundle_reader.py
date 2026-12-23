@@ -354,3 +354,11 @@ def test_a_name_that_leaves_its_folder_is_refused_before_anything_is_made(tmp_pa
     with pytest.raises(InvalidBundle, match="outside its folder"):
         adapters._new_file(base, "lectures/D:evil.pdf")
     assert not (tmp_path / "out").exists()
+
+
+def test_a_long_entry_name_is_cut_and_the_cause_stays(tmp_path):
+    path = _rebuild(tmp_path, add=[("k" * 60_000, b"x")])
+    with pytest.raises(InvalidBundle) as refused:
+        _extract(path, tmp_path)
+    message = str(refused.value)
+    assert "is not in bundle.json" in message and len(message) < 600, message[:600]

@@ -26,6 +26,7 @@ from groundly_server.modules.sharing.domain import (
     expected_entries,
     manifest_bytes,
     material_entry,
+    quoted,
     read_manifest,
 )
 
@@ -118,11 +119,11 @@ def _plain(info: zipfile.ZipInfo) -> str:
     """The entry's name, once it is a plain file stored a way Groundly reads."""
     name = info.orig_filename  # `filename` is cut at a NUL
     if info.flag_bits & 0x1:
-        raise InvalidBundle(f"entry {name!r} is encrypted")
+        raise InvalidBundle(f"entry {quoted(name)} is encrypted")
     if stat.S_IFMT(info.external_attr >> 16) not in (0, stat.S_IFREG):
-        raise InvalidBundle(f"entry {name!r} is a link or a special file")
+        raise InvalidBundle(f"entry {quoted(name)} is a link or a special file")
     if info.compress_type not in _METHODS:
-        raise InvalidBundle(f"entry {name!r} is compressed a way Groundly does not read")
+        raise InvalidBundle(f"entry {quoted(name)} is compressed a way Groundly does not read")
     return name
 
 
@@ -134,15 +135,15 @@ def _directory(
     for info in bundle.infolist():
         name = _plain(info)
         if name in found:
-            raise InvalidBundle(f"entry {name!r} appears twice")
+            raise InvalidBundle(f"entry {quoted(name)} appears twice")
         if name != "bundle.json" and name not in expected:
-            raise InvalidBundle(f"entry {name!r} is not in bundle.json")
+            raise InvalidBundle(f"entry {quoted(name)} is not in bundle.json")
         if name != "bundle.json" and info.file_size != expected[name][1]:
-            raise InvalidBundle(f"entry {name!r} is not the size bundle.json declares")
+            raise InvalidBundle(f"entry {quoted(name)} is not the size bundle.json declares")
         found[name] = info
     for name in expected:
         if name not in found:
-            raise InvalidBundle(f"entry {name!r} is missing from the zip")
+            raise InvalidBundle(f"entry {quoted(name)} is missing from the zip")
     return found
 
 
@@ -160,9 +161,11 @@ def _stays(folder: PurePath, name: str) -> bool:
 def _new_file(base: Path, name: str) -> tuple[Path, BinaryIO]:
     """A new file at `name` below `base`, reached and made without following a link."""
     if not _stays(base, name):
-        raise InvalidBundle(f"entry {name!r} would be written outside its folder on this computer")
+        raise InvalidBundle(
+            f"entry {quoted(name)} would be written outside its folder on this computer"
+        )
     path = base
-    refused = InvalidBundle(f"staging already holds something where entry {name!r} goes")
+    refused = InvalidBundle(f"staging already holds something where entry {quoted(name)} goes")
     base.parent.mkdir(parents=True, exist_ok=True)
     for segment in name.split("/"):
         if path.is_symlink():
