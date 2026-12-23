@@ -125,7 +125,7 @@ class SubmitQuestionsHandler:
             if (now := self._files.created(subject)) is None:
                 raise SubjectNotFound(subject)
             if now != created:  # another subject was put at the name; its topic ids are its own
-                raise TopicChanged(cmd.topic_id)
+                raise TopicChanged(cmd.topic_id, replaced=True)
             stored, refused = await self._questions.add(subject, cmd.topic_id, checked)
         return _result(stored, [*rejected, *refused])
 

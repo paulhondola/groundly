@@ -403,7 +403,7 @@ async def test_a_subject_replaced_during_the_search_gets_no_question(demo):
         assert await demo.leaf("Unrelated") == topic
 
     demo.rag.during = swap
-    with pytest.raises(TopicChanged):
+    with pytest.raises(TopicChanged, match="the subject was replaced"):
         await demo.submit(topic, _q("for the old topic"))
     assert await demo.bank() == []
     # The next submission is for the subject that is there now.
