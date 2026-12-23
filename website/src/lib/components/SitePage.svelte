@@ -16,6 +16,9 @@
 
   // Where the site is published, whatever address this copy is served from.
   const SITE = "https://paulhondola.github.io/groundly/";
+  // What share.png shows, one picture for every page.
+  const IMAGE =
+    "Groundly: practice questions from your own lectures, each traceable to the exact slide. Beside it, an open book drawn in dots.";
   const url = $derived(SITE + (current === "study" ? "" : `${current}.html`));
 </script>
 
@@ -28,6 +31,11 @@
   <meta property="og:type" content="website" />
   <meta property="og:title" content={title} />
   <meta property="og:description" content={social ?? description} />
+  <meta property="og:image" content="{SITE}share.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content={IMAGE} />
+  <meta name="twitter:card" content="summary_large_image" />
 </svelte:head>
 
 <TopBar {current} />
