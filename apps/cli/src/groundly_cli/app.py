@@ -34,9 +34,15 @@ app.add_typer(skill_app, name="skill")
 
 def _inert(text: str) -> str:
     """Text the server sent can quote a bundle or a course file: no control character of it
-    reaches the terminal. Line breaks and tabs become spaces, so words stay apart."""
+    or direction override reaches the terminal. Line breaks and tabs become spaces, so words
+    stay apart."""
     spaced = text.replace("\r\n", " ").translate(str.maketrans("\r\n\t", "   "))
-    return "".join(c for c in spaced if unicodedata.category(c) != "Cc")
+    return "".join(
+        c
+        for c in spaced
+        if unicodedata.category(c) != "Cc"
+        and not ("\u202a" <= c <= "\u202e" or "\u2066" <= c <= "\u2069")
+    )
 
 
 def _echo(message: str, err: bool = False) -> None:
@@ -387,6 +393,8 @@ def export(
     yes: Annotated[bool, typer.Option("-y", "--yes", help="Do not ask first")] = False,
 ) -> None:
     """Write SUBJECT to one file, a bundle another Groundly can import."""
+    if to is not None and not to.is_dir() and not to.parent.is_dir():
+        raise _fail(f"no folder at {to.parent} — check the path")
     client = Client()
     try:
         info = client.export_info(subject, parts)
@@ -433,7 +441,9 @@ def import_bundle(
                 "history and any copied files on this computer are deleted"
             )
             typer.confirm(_inert(question), abort=True)
-        job = client.import_bundle(path, name, replace)
+        # The bundle can change while the question is open, so Core is given the subject the
+        # question named. Where there was none, nothing was agreed to be replaced.
+        job = client.import_bundle(path, info.target, replace and info.exists)
     except GroundlyError as exc:
         raise _fail(str(exc)) from exc
     _echo(f"job {job.id} queued")

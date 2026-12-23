@@ -1257,7 +1257,7 @@ def test_import_prints_what_the_bundle_holds_and_follows_the_job(importer, tmp_p
     r = CliRunner().invoke(app, ["import", "apd.groundly"])
     assert r.exit_code == 0, r.output
     path = tmp_path.resolve() / "apd.groundly"
-    assert importer.calls[:2] == [("info", path, None), ("import", path, None, False)]
+    assert importer.calls[:2] == [("info", path, None), ("import", path, "apd", False)]
     for text in ("apd", "Algorithms", "12 files", "30 passages", "4 topics", "5 questions"):
         assert text in r.output
     assert "job 7 queued" in r.output and r.output.splitlines()[-1] == "job 7 succeeded"
@@ -1286,6 +1286,14 @@ def test_replace_asks_first_and_minus_y_does_not(importer):
     r = CliRunner().invoke(app, ["import", "apd.groundly", "--replace", "-y"])
     assert r.exit_code == 0 and question not in r.output
     assert importer.calls[-2][3] is True
+
+
+def test_replace_of_a_subject_that_was_not_there_is_sent_without_replace(importer, tmp_path):
+    """Nothing was asked, so a subject made meanwhile must be refused."""
+    importer.script += [_job(state="succeeded", items=[A])]
+    r = CliRunner().invoke(app, ["import", "apd.groundly", "--replace"])
+    assert r.exit_code == 0, r.output
+    assert importer.calls[1] == ("import", tmp_path.resolve() / "apd.groundly", "apd", False)
 
 
 def test_without_replace_an_existing_name_prints_the_refusal(importer):
@@ -1347,3 +1355,19 @@ def test_text_from_the_server_is_printed_without_control_characters(importer, mo
     )
     importer.script += [_job(7, "failed", items=[])]
     clean(CliRunner().invoke(app, ["jobs"]))
+
+
+def test_no_direction_override_reaches_the_terminal():
+    """Joiners are part of ordinary text and stay."""
+    overrides = "".join(map(chr, [*range(0x202A, 0x202F), *range(0x2066, 0x206A)]))
+    assert cli._inert(f"a{overrides}b\u200c\u200dc") == "ab\u200c\u200dc"
+
+
+def test_export_to_a_folder_that_is_not_there_is_refused_before_core_is_asked(
+    exporter, monkeypatch, tmp_path
+):
+    asked = []
+    monkeypatch.setattr(exporter, "export_info", lambda *a: asked.append(a))
+    r = CliRunner().invoke(app, ["export", "apd", "--to", str(tmp_path / "gone" / "x.groundly")])
+    assert r.exit_code == 1 and f"no folder at {tmp_path / 'gone'}" in r.output, r.output
+    assert asked == [] and exporter.calls == []
