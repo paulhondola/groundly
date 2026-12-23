@@ -101,7 +101,7 @@ No module is added. Each addition stays where its data is owned.
 
 | Address | Shows |
 | --- | --- |
-| `/` | From 768 px: goes to the course opened last if it can be opened, or else to the first one that can, and replaces the history entry. If none can, it lists each with its cause. Below 768 px: the list of courses. With no course: how to add one. |
+| `/` | From 768 px: goes to the course opened last if it can be opened, or else to the first one that can, and replaces the history entry. If none can, it lists each with its cause. Below 768 px: the list of courses. With no course: how to add one. While the course list was never read because its read fails: that error with Try again, and never how to add a course. |
 | `/s/<subject>` | The course on Map. `?tab=practice` and `?tab=material` open the others. |
 | `/s/<subject>/test`, `/s/<subject>/attempts/<id>` | As in Phase 7. |
 | `/settings` | Settings. |
@@ -138,7 +138,7 @@ The first match wins. A job belongs to the course with exactly its name, or else
 | 2 files couldn't be read | Its newest ended index or import job is an index job that succeeded, with failed files. |
 | Reading stopped early / Import failed / Import stopped early | Its newest ended index or import job is a reading that failed or was interrupted, an import that failed, or an import that was interrupted before it changed anything. The last is one asked for after the course was created. An interrupted import that 9a finished placing made the course anew, so it was asked for before that and shows no line. |
 | Making the map failed / Writing questions failed / Grading answers failed; or Made no map / Wrote no questions / Graded no answers | A run [ended badly](#runs), and no later run of the same chore and topic has ended. The second form is for one that stored nothing. With several, the one that ended last. |
-| Unfinished test, 3 of 10 | This browser tab holds a test of the course with at least one answer: answered of asked. With several, the one saved last, which is also the one on Map. |
+| Unfinished test, 3 of 10 | This browser tab holds a test of the course with at least one answer: answered of asked. With several, the one saved last, which is also the one on Map. A test drawn before the course was created belongs to an earlier course and doesn't count, here or on Map. |
 | 3 answers not graded yet | `awaiting_review` in its standing. |
 | 8 new questions | Write runs that finished since the course was last opened stored this many. |
 | Folder not connected | A linked source is unavailable. A copied source never causes this line. |
@@ -147,7 +147,7 @@ The first match wins. A job belongs to the course with exactly its name, or else
 | 7 of 16 mastered | None of the above, and the standings hold topics for it. |
 
 - **Since last opened.** The browser keeps, for each course, the largest `finished_at` Core has reported for it while `/s/<subject>` was on screen, on any tab. Its test and result pages don't count, so a run that fails during a test still shows its line afterwards. The failure lines (files that couldn't be read, a reading or import that ended badly, and a run that ended badly) and "new questions" need a job that finished after that. Without a stored value the failure lines show and "new questions" doesn't. Core's times are compared only with each other.
-- **Nothing read yet.** Until the job list and the standings have each been read once, a row without a match shows no line. After a failed read the last values stay.
+- **Nothing read yet.** Until the job list and the standings have each been read once, a row without a match shows no line. After a failed read the last values stay. If the course list was never read, the sidebar shows the error with Try again in place of the rows.
 - **An import into a course that doesn't exist yet** has no row until the course exists. The terminal that started it follows it, and Activity shows it, with its cause and Retry if it failed or was interrupted.
 - **"New questions" is a hint.** Questions removed since aren't subtracted, and a run left by a crashed Core counts as nothing.
 
@@ -180,7 +180,7 @@ A button named Groundly between the courses and Settings opens the group in plac
 - It shows when a status read can't reach Core. A dropped event stream alone doesn't show it. Status is read on every error of the stream, also before it first opened, when it returns, and when any other request can't reach Core.
 - A place whose own request failed keeps its message beside the alert. A read's message goes when it is read again, and an action's when the action is repeated or the job it was about finishes. On a sidebar row it goes when the job list is read again.
 - What was read stays readable, and a student can keep typing in a test. The page is neither dimmed nor blocked.
-- When Core returns, the stream reopens and everything is read again. The alert goes without a reload, and a test that couldn't be drawn is drawn again.
+- When Core returns, the stream reopens and everything is read again. The alert goes without a reload, and a test that couldn't be drawn is drawn again. That also holds after a restart so quick that the alert never showed.
 - All of this also works without an internet connection. Groundly is on this computer, so no request waits for the browser to be online.
 
 ### Map
@@ -192,7 +192,7 @@ A button named Groundly between the courses and Settings opens the group in plac
 - The panel stands beside the map when the content, not the window, is at least 760 px wide. Otherwise it is a sheet from the bottom.
 - **Create topic map** is on this tab only. With no file read yet and no topic, the tab says what comes first. When the course list can't be read, it shows that error and offers no run.
 - **Strips.** Each chore and topic has at most one: its live run; or else its newest ended run, if that ended badly and may show; or else the run that finished last, a stopped one included, if it may show. A run *may show* if it finished after the time kept before this opening, or on this visit. With no time kept, a run that ended badly may show, and any other only if it finished on this visit. A change of tab keeps a strip.
-- A run for a topic that isn't selected shows its strip above the topics, with the topic's name, or "Removed topic" if the map no longer has it. So a failure named in the sidebar can always be found.
+- A run for a topic that isn't selected shows its strip above the topics, with the topic's name, or "Removed topic" if the map no longer has it. Until the map has been read, the strip has no title. So a failure named in the sidebar can always be found.
 
 ### Practice
 
@@ -204,10 +204,10 @@ A button named Groundly between the courses and Settings opens the group in plac
 ### Material
 
 - **A reading that ended badly.** If the course's newest ended index or import job is one the sidebar calls "Reading stopped early", "Import failed" or "Import stopped early", its cause stands at the top as plain text. A reading has Retry beside it, which repeats that job as Activity does, because reading a copied source again reads only Groundly's copy. For an import that stopped early, the page says that the course is as it was before. The cause stays until a newer such job ends, also after the sidebar's line has gone.
-- **Search in this course**: today's search with the course fixed. The query isn't kept. A search runs when the student asks for it, and again when a reading or import of that course finishes, a stopped one too. One that failed because Groundly wasn't running is asked again when Core returns. Nothing else repeats it, such as focus, a return to the tab or the end of a run, because a search starts a service.
+- **Search in this course**: today's search with the course fixed. The query isn't kept. A search runs when the student asks for it, and again when a reading or import of that course finishes, a stopped one too. If that happened while the tab was hidden or disconnected, it runs once on return. One that failed because Groundly wasn't running is asked again when Core returns. Nothing else repeats it, such as focus, a return to the tab or the end of a run, because a search starts a service.
 - **Files that couldn't be read**, each with its cause as plain text, and "Read the folder again", which also tries them again. The list joins the outline's `failed` with failed items of its index jobs, once for each source and path. For each source the course still has, they come from the newest ended index job in the job list that covered it: one that recorded an item for it, or that was asked to read it, succeeded and could reach it. They hold what the outline can't: folders that couldn't be listed, files outside the folder, and files that couldn't be opened.
 - **Files**: today's tree, always open, under a heading with the number of materials. The drawer and its remembered choice go. An unavailable copied source reads "Files not included".
-- "Read the folder again" is the Re-index button from the home page, for the whole course. For a copied source it reads Groundly's copy, not the folder it came from. While an index job of the course waits, works or stops, its line from the table above stands beside the button, with Stop or Cancel. A refused request shows Core's cause there.
+- "Read the folder again" is the Re-index button from the home page, for the whole course. For a copied source it reads Groundly's copy, not the folder it came from. While an index job of the course waits, works or stops, its line, or that of the working one if another waits, from the table above stands beside the button, with Stop or Cancel. A refused request shows Core's cause there.
 
 ### Header and failures
 
@@ -301,21 +301,21 @@ The page works without any of them when the browser refuses storage.
 19. At 375 px, `/` lists the courses, a course leads back to it, and a whole test works without sideways scrolling.
 20. While no run is offered, no page load, no focus and no open status group starts a service or resets its idle time, also while an index job runs and with search results on screen.
 
-21. From 768 px, `/` opens the course opened last, or the first that can be opened when that one is gone, broken or not remembered, and Back doesn't return to `/`. When none can be opened it lists each with its cause, and with no course it says how to add one.
-22. A course that was removed and made again, or replaced by an import, shows no failure, strip, failed file or "new questions" of the earlier one. An import that stopped before it changed anything says so in the line and on Material, and one that was placed doesn't.
+21. From 768 px, `/` opens the course opened last, or the first that can be opened when that one is gone, broken or not remembered, and Back doesn't return to `/`. When none can be opened it lists each with its cause, and with no course it says how to add one. When the list can't be read it shows that error with Try again.
+22. A course that was removed and made again, or replaced by an import, shows no failure, strip, failed file, unfinished test or "new questions" of the earlier one. An import that stopped before it changed anything says so in the line and on Material, and one that was placed doesn't.
 
 **Status and recovery**
 
 23. The group shows the states `GET /api/status` gives, for asleep, failed, not answering and no sandbox.
 24. A folded group makes no repeated request.
-25. Stopping Groundly shows one alert at the top of the page, with the command. Starting it again brings the page back without a reload: the alert and the messages of failed reads go, and a test's answers are in place. A dropped event stream alone shows no alert, and all of it works with the browser offline.
+25. Stopping Groundly shows one alert at the top of the page, with the command. Starting it again brings the page back without a reload: the alert and the messages of failed reads go, a test's answers are in place, and a test that couldn't be drawn is drawn, also after a restart too quick for the alert. A dropped event stream alone shows no alert, and all of it works with the browser offline.
 
 **Course**
 
 26. Study next and the `progress` tool name the same topic.
 27. Continue opens the stored test with its answers, also for a length other than ten.
-28. Search, re-index with its progress and Cancel (also at 375 px), retry, cancel, broken courses, the number of materials and the job list work from their new places, each with a browser test.
-29. A finished run's strip, a stopped one's too, survives a change of tab and goes when the course is left and opened again. A run that ended badly has its strip on the first opening in a new browser, and none once a later run of the same chore and topic ended well.
+28. Search, re-index with its progress and Cancel (also at 375 px), retry, cancel, broken courses, the number of materials and the job list work from their new places, each with a browser test. A search on screen runs again once after a reading or import of its course finished, also when the tab was hidden meanwhile.
+29. A finished run's strip, a stopped one's too, survives a change of tab and goes when the course is left and opened again. A run that ended badly has its strip on the first opening in a new browser, and none once a later run of the same chore and topic ended well. No strip says "Removed topic" before the map was read.
 30. The plus and Settings each give their command to copy. Practice names the tests with answers waiting, and Grade now starts one run for the course.
 31. `/s/<subject>` opens Map with Test the whole course and Start test, as the skills say. Where no agent can start, Map and Practice each show the cause and the sentence for the agent.
 
@@ -414,6 +414,17 @@ Filled in while writing these down:
 | A search on screen | Isn't repeated on focus or when a run ends | It would wake the search service. |
 | An index job's unexpected error | Only its kind is stored and logged | It can quote SQL with file names, and Material now shows it. |
 | "Account", not "plan" | "Your Claude account" | Claude can also be signed in without a subscription. |
+
+Paul's answers to what the plan checkers found undecided:
+
+| Case | Decision |
+| --- | --- |
+| An unfinished test of an earlier course with the same name | Isn't offered, because Core would refuse its answers |
+| A reading that finishes while the tab is hidden or disconnected | The search on screen runs once on return |
+| The course list was never read | Its error with Try again, never "add a course" |
+| A strip while the map isn't read | Has no title |
+| A restart that the page didn't notice | A test that couldn't be drawn is drawn as soon as Core answers |
+| One reading works and another waits | Material shows the working one |
 
 ## Decision changes recorded with this spec
 
