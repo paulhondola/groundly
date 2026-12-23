@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameS
 import { bindWorkspacePlan, phaseWorkspace, stateDirectory, workspaceRoots } from "./workspace.ts";
 import { basename, dirname, join } from "node:path";
 
-import { branch, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
+import { branch, fetchMain, git, head, isAncestor, isClean, ownMerge, requireCondition } from "./git.ts";
 import { findPr, type PullRequest } from "./github.ts";
 import { parsePlan, type Plan } from "./plan.ts";
 import { requireRenumbered } from "./schema.ts";
@@ -104,6 +104,7 @@ export interface Status {
   pr: PullRequest | null;
   landing?: Landing;
   resolved?: string[];
+  deferred?: Finding[];
 }
 
 // Files that control a run. A run must not rewrite its own rules.
@@ -300,7 +301,7 @@ export function start(root: string, planPath: string, { accept = false } = {}): 
   const plan = readCommittedPlan(root, planPath);
   requireCondition(lstatSync(join(root, planPath)).isFile(), `Invalid plan path: ${planPath} is a symlink`);
   checkPlan(plan);
-  git(root, "fetch", "origin", "main");
+  fetchMain(root);
   const planBlob = git(root, "rev-parse", `HEAD:${planPath}`);
 
   if (current && !current.done) {
@@ -311,9 +312,16 @@ export function start(root: string, planPath: string, { accept = false } = {}): 
     // Declaring a rule file changes nothing a reviewer has read.
     // The findings stay, because a waiver must still hold the PR.
     const review = current.landing || onlyDeclaresRules(root, current.head, planPath) ? current.review : current.review && { ...current.review, head: "" };
-    const { update, ...rest } = current;
-    const merges = update ? git(root, "rev-list", "--merges", `${current.head}..HEAD`).split("\n").filter(Boolean) : [];
-    return save(root, { ...rest, base, planBlob, head: head(root), review, ...(merges.length ? { resolved: [...current.resolved ?? [], ...merges] } : {}) });
+    const { update, landing: before, ...rest } = current;
+    // A merge that differs from Git's own had a conflict someone resolved, so Paul merges.
+    const settled = git(root, "rev-list", "--merges", "--parents", `${current.head}..HEAD`).split("\n").filter(Boolean)
+      .map((line) => line.split(" "))
+      .filter(([merge, ours, theirs]) => ownMerge(root, ours!, theirs!) !== git(root, "rev-parse", `${merge}^{tree}`))
+      .map(([merge]) => merge!);
+    const landing = before && settled.length
+      ? { ...before, resolving: undefined, hold: before.hold ?? "conflict resolved by an agent" } : before;
+    return save(root, { ...rest, base, planBlob, head: head(root), review, ...(landing ? { landing } : {}),
+      ...(settled.length ? { resolved: [...current.resolved ?? [], ...settled] } : {}) });
   }
 
   requireCondition(plan.tasks.some((task) => task.marks.includes(false)), "The plan has nothing left to do");
@@ -465,9 +473,11 @@ function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision
 export function status(root: string): Status | null {
   const run = load(root);
   if (!run) return null;
+  const deferred = run.review?.findings.filter((finding) => finding.deferred) ?? [];
   const report = (next: Next, pr: PullRequest | null = null): Status => ({
     plan: run.plan, branch: run.branch, head: run.head, dirty: !isClean(root), next,
     rounds: run.rounds, notes: run.notes, pr, ...(run.landing ? { landing: run.landing } : {}), ...(run.resolved ? { resolved: run.resolved } : {}),
+    ...(deferred.length ? { deferred } : {}),
   });
   if (run.done) return report({ step: "done" }, run.pr ? findPr(root, run) : null);
   loadActive(root);

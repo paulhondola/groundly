@@ -1,6 +1,6 @@
-import { gh, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
+import { fetchMain, gh, git, head, isAncestor, isClean, ownMerge, requireCondition } from "./git.ts";
 import { findPr } from "./github.ts";
-import { approvedPlan, checkFiles, loadActive, mergedMain, pendingTask, save, status, type Landing, type Run, type Status } from "./run.ts";
+import { approvedPlan, checkFiles, loadActive, mergedMain, openBlockers, openDifferences, pendingTask, save, status, type Landing, type Run, type Status } from "./run.ts";
 import { requireRenumbered, schemaClashes } from "./schema.ts";
 
 const LAPS = 5;
@@ -12,15 +12,6 @@ function requireGit(root: string): void {
   const [, major = "0", minor = "0"] = /(\d+)\.(\d+)/.exec(version) ?? [];
   requireCondition(Number(major) > 2 || (Number(major) === 2 && Number(minor) >= 38),
     `Git 2.38 or later is needed to land (found ${version})`);
-}
-
-// The tree Git produces by merging the two commits itself, or null when they conflict.
-function ownMerge(root: string, ours: string, theirs: string): string | null {
-  try {
-    return git(root, "merge-tree", "--write-tree", ours, theirs);
-  } catch {
-    return null;
-  }
 }
 
 type Conflict = { target: string; conflicts: string[] };
@@ -45,7 +36,7 @@ function mergeMain(root: string, run: Run, target: string): string[] | null {
   const clashes = schemaClashes(root, run.head, target);
   if (clashes.length && ownMerge(root, run.head, target)) return clashes;
   try {
-    git(root, "merge", "--no-edit", "origin/main");
+    git(root, "merge", "-m", "Merge main", target);
     return null;
   } catch (error) {
     const conflicts = git(root, "diff", "--name-only", "--diff-filter=U", "-z").split("\0").filter(Boolean);
@@ -67,7 +58,7 @@ export function update(root: string): Status {
   requireCondition(!run.landing, "The PR is landing. Use `deliver land`");
   requireCondition(isClean(root), "The checkout has uncommitted changes");
   const report = () => status(root) as Status;
-  git(root, "fetch", "origin", "main");
+  fetchMain(root);
   const target = git(root, "rev-parse", "origin/main");
   if (head(root) === run.head) {
     if (run.update || isAncestor(root, target, "HEAD")) return report();
@@ -94,7 +85,8 @@ export function update(root: string): Status {
 // Moves a landing run to the merge of main at HEAD. A resolver's merge holds the run.
 function acceptMerge(root: string, run: LandingRun, fetched: string): Run {
   const { resolving, ...landing } = run.landing;
-  const merged = checkMerge(root, run, fetched, resolving);
+  // Main can have moved since this merge was made. The next lap takes the rest.
+  const merged = checkMerge(root, run, mergedMain(root, run) ?? fetched, resolving);
   const hold = resolving ? landing.hold ?? "conflict resolved by an agent" : landing.hold;
   const reviewed = !resolving && landing.reviewed === run.head ? merged.head : landing.reviewed;
   return save(root, {
@@ -119,14 +111,15 @@ export function land(root: string): Status {
     save(root, { ...run, done: true });
     return report();
   }
-  git(root, "fetch", "origin", "main");
+  fetchMain(root);
   const target = git(root, "rev-parse", "origin/main");
   if (head(root) !== run.head) {
     acceptMerge(root, landingRun, target);
     return report();
   }
-  if (!landing.hold && run.review?.findings.some((finding) => finding.waived)) {
-    save(root, { ...run, landing: { ...landing, hold: "a blocker was waived" } });
+  const waived = run.review?.findings.some((finding) => finding.waived);
+  if (!landing.hold && (waived || (run.review && openBlockers(run.review).length))) {
+    save(root, { ...run, landing: { ...landing, hold: waived ? "a blocker was waived" : "a blocker was found while landing" } });
     return report();
   }
   if (!isAncestor(root, target, "HEAD")) {
@@ -139,7 +132,7 @@ export function land(root: string): Status {
     acceptMerge(root, landingRun, target);
     return report();
   }
-  const mergeable = !landing.hold && landing.reviewed === run.head && run.ci?.head === run.head && run.ci.result === "passed"
+  const mergeable = !landing.hold && !openDifferences(run).length && landing.reviewed === run.head && run.ci?.head === run.head && run.ci.result === "passed"
     && pr?.state === "OPEN" && pr.headRefOid === run.head && pr.baseRefName === "main";
   if (!mergeable) return report();
   gh(root, "pr", "merge", String(pr.number), "--merge", "--match-head-commit", run.head);

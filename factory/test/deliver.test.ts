@@ -857,6 +857,23 @@ test("a waived blocker beside a deferred one still holds the landing", async (t)
   assert.deepEqual(land(f.root).next, { step: "held", reason: "a blocker was waived", blockers: [] });
 });
 
+test("status lists what was deferred", (t) => {
+  const f = published(t);
+  review(f.root, reviewReport(f, { findings: [deferred, advice] }));
+  assert.deepEqual(status(f.root)?.deferred, [deferred]);
+});
+
+test("an open blocker or difference recorded while landing stops the merge", async (t) => {
+  const f = await readied(t, [deferred]);
+  merges(f);
+  note(f.root, "Differs from the spec: the name must be right. Paul: it can't wait");
+  assert.equal(land(f.root).next.step, "ask");
+  note(f.root, "Decided 1: fixed");
+  review(f.root, reviewReport(f, { findings: [{ ...minor, breaks: ["main path"] }] }));
+  assert.equal(land(f.root).next.step, "fix-review");
+  assert.deepEqual(mergeCalls(f.gh), []);
+});
+
 test("a waived blocker reported again as deferred keeps its waiver", async (t) => {
   const f = published(t);
   const waived: Finding = { ...minor, waived: "Paul: by design" };
@@ -1069,6 +1086,16 @@ test("land accepts its own merge after an interrupted call", async (t) => {
   assert.equal(recorded(f.root).landing?.hold, undefined);
 });
 
+test("an interrupted landing continues although main moved again", async (t) => {
+  const f = await readied(t);
+  f.pushMain({ "a.txt": "1\n" });
+  const target = f.git("rev-parse", "origin/main");
+  f.git("merge", "--no-edit", "origin/main");
+  f.pushMain({ "b.txt": "1\n" });
+  land(f.root);
+  assert.equal(recorded(f.root).base, target);
+});
+
 test("delivery files that arrive from main pass the file guard", async (t) => {
   const f = await readied(t);
   f.pushMain({ "factory/tool.ts": "changed on main\n", ".claude/agents/a.md": "changed on main\n" });
@@ -1258,6 +1285,77 @@ test("update refuses", async (t) => {
     f.commit("Merge main", { "shared file.txt": "both\n", [PLAN_PATH]: marked("xxx") });
     return f;
   });
+});
+
+// An update or landing killed inside a conflicting merge, which a new resolver then finishes.
+function finishedByHand(f: Fixture) {
+  spawnSync("git", ["merge", "--no-edit", "origin/main"], { cwd: f.root });
+  f.commit("Merge main", { "shared file.txt": "both\n" });
+}
+
+test("a conflict resolved outside the script still leaves the merge to Paul", (t) => {
+  const f = midway(t);
+  finishedByHand(f);
+  assert.throws(() => update(f.root), /differs from Git's own merge/);
+  start(f.root, PLAN_PATH, { accept: true });
+  assert.deepEqual(recorded(f.root).resolved, [f.head()]);
+});
+
+test("accepting Git's own merge doesn't count as a resolved conflict", (t) => {
+  const f = started(t);
+  f.pushMain({ "other.txt": "from main\n" });
+  f.git("merge", "--no-edit", "origin/main");
+  start(f.root, PLAN_PATH, { accept: true });
+  assert.equal(recorded(f.root).resolved, undefined);
+});
+
+test("a merge accepted by Paul while landing ends the resolver's step and holds the PR", async (t) => {
+  for (const resolving of [true, false]) {
+    const f = await conflicting(t);
+    if (resolving) land(f.root);
+    finishedByHand(f);
+    f.commit("A second commit", { "x.txt": "x\n" });
+    start(f.root, PLAN_PATH, { accept: true });
+    const { landing } = recorded(f.root);
+    assert.equal(landing?.resolving, undefined);
+    assert.equal(landing?.hold, "conflict resolved by an agent");
+    f.gh.reply("pr list", [pr(f.head(), { isDraft: false })]);
+    f.gh.reply("run list", ciRow("completed", "success"));
+    await ci(f.root);
+    assert.equal(nextStep(f.root)?.step, "review");
+  }
+});
+
+// The first matching git call goes to `script`, every other one to Git itself.
+function gitOnce(t: TestContext, f: Fixture, call: string, script: string) {
+  const bin = join(f.base, "git-once");
+  mkdirSync(bin);
+  const real = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+  writeFileSync(join(bin, "git"), `#!/bin/sh
+if [ "$1 $2 $3" = "${call}" ] && mkdir '${bin}/used' 2>/dev/null; then ${script}; fi
+exec '${real}' "$@"
+`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  t.after(() => { process.env.PATH = path; });
+}
+
+test("an update merges the commit it checked, though another phase fetched a newer one", async (t) => {
+  const f = await migrated(t);
+  f.pushMain({ "a.txt": "1\n" });
+  const target = f.git("rev-parse", "origin/main");
+  f.pushMain({ [DB]: schema(4, "b") });
+  gitOnce(t, f, "rev-parse origin/main ", `echo ${target}; exit 0`);
+  assert.equal(update(f.root).next.step, "publish");
+  assert.equal(recorded(f.root).base, target);
+});
+
+test("a fetch that meets another phase's lock is tried again", (t) => {
+  const f = started(t);
+  f.pushMain({ "a.txt": "1\n" });
+  gitOnce(t, f, "fetch origin main", "echo 'error: cannot lock ref' >&2; exit 1");
+  assert.equal(update(f.root).next.step, "task");
+  assert.equal(recorded(f.root).base, f.git("rev-parse", "origin/main"));
 });
 
 const HOLD_ROLES = ["correctness-reviewer", "requirements-reviewer", "testing-reviewer"];

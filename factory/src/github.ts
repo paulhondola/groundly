@@ -3,7 +3,7 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { gh, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
+import { fetchMain, gh, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
 import { approvedPlan, BREAKS, checkFiles, loadActive, openBlockers, openDifferences, pendingTask, save, type CiRecord, type Review, type Run } from "./run.ts";
 import { openPhaseClashes } from "./schema.ts";
 
@@ -126,7 +126,7 @@ export async function ci(root: string, { wait = sleep, write = unguarded, bind =
 }
 
 function mergeBase(root: string): string {
-  git(root, "fetch", "origin", "main");
+  fetchMain(root);
   return git(root, "merge-base", "--all", "origin/main", "HEAD");
 }
 
