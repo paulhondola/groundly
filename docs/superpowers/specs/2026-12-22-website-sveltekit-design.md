@@ -112,7 +112,7 @@ Accessibility stays at least as good as today: keyboard use of the question, the
 
 - **Shapes:** before the old file is deleted, a one-off script records sample dots from it, for every object and every agent it can be drawn with, including moving dots at several moments. The recorded file is committed, and a test compares the new shapes with it within a small tolerance.
 - **Drawing:** the same recording holds the dot positions, sizes and brightness the old renderer draws for several morphs, part-way and complete. The new renderer must match.
-- **Pinned scenes:** the same script records what each old scene draws at several moments, wide and narrow, before its page is ported. The new scene must match.
+- **Pinned scenes:** the same script records what each old scene draws at several moments, wide and narrow, before its page is ported. The new scene must match. A later, deliberate change to a scene updates its recording in the same commit.
 - **OCR scores and ranks:** unit tests hold the scores of the five mistakes and the order for every combination of switches, taken from the old page.
 - **Behaviour:** `tests/website/` runs Playwright for Python on the built site, as `tests/browser` does for the product page. It covers the practice question, the tabs, copy, pause, reduced motion, each page's text with JavaScript off, every link between pages in both the finished build and each step on the way, the Research demos, and no console errors. Without a build, these tests skip on a developer's machine and fail in CI.
 - **CI:** a `website` job runs install, lint, format, types, unit tests and build, then `tests/website`.

@@ -128,7 +128,7 @@ export const board: Scene = {
       during(t, 0.45, 0.56) * Number(i === 2) +
       during(t, 0.71, 0.77) * Number(i === 8) +
       during(t, 0.8, 0.95) * Number(i === 5);
-    const mr = small ? 5.5 : Math.min(7, (H * 0.08 - 13) / 2); // leaves room for a name between two dots
+    const mr = small ? 5.5 : Math.min(7, (H * 0.08 - 16) / 2); // leaves room for a name between two dots
     modules.forEach((p, i) => {
       wire(hub, p, 0.16);
       dot(...p, mr, 0.5 + 0.5 * busy(i));
