@@ -18,7 +18,10 @@ import {
 export const board: Scene = {
   still: 0.72,
   beats: [
-    [0, "There are four ways in: the page, the terminal, an agent and a paired phone."],
+    [
+      0,
+      "There are four ways in: the page, the terminal, an agent and, once it’s built, a paired phone.",
+    ],
     [
       0.12,
       "They speak differently, but at the door each request becomes the same kind of message.",
@@ -34,7 +37,7 @@ export const board: Scene = {
     ],
     [0.57, "When a service has nothing to do, it stops and gives its memory back."],
     [0.66, "A new service plugs in the same way. The callers and the path stay as they are."],
-    [0.78, "An agent run takes that path too, to the bridge and the sandbox."],
+    [0.78, "Once they’re built, an agent run takes that path too, to the bridge and the sandbox."],
     [0.9, "That run is worth a closer look."],
   ],
   draw(view) {

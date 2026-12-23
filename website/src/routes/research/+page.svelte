@@ -12,6 +12,7 @@
   import OcrDemo from "#lib/research/OcrDemo.svelte";
   import RankingDemo from "#lib/research/RankingDemo.svelte";
   import {
+    BUILD_NOTE,
     COURSE_NOTE,
     EXACT_ONLY_NOTE,
     FILES,
@@ -98,7 +99,7 @@
   <section class="band pt-0">
     <div class="in">
       <h3 class="sub mt-0">What can be swapped</h3>
-      <p class="text-mute">Together that makes 36 setups, from only three readings and nine indexes.</p>
+      <p class="text-mute">Together that will make 36 setups, from only three readings and nine indexes.</p>
       <table class="stack">
         <thead>
           <tr>
@@ -112,19 +113,19 @@
           <tr>
             <td>Read</td>
             <td data-l="Today">Docling with RapidOCR</td>
-            <td data-l="Against">Granite-Docling, MinerU2.5</td>
+            <td data-l="Against"><span><i class="planned">Planned</i> Granite-Docling, MinerU2.5</span></td>
             <td data-l="Runs again">Everything</td>
           </tr>
           <tr>
             <td>Split</td>
             <td data-l="Today">By structure</td>
-            <td data-l="Against">Fixed size, where the topic changes</td>
+            <td data-l="Against"><span>Fixed size. <i class="planned">Planned</i> Where the topic changes</span></td>
             <td data-l="Runs again">Splitting and indexing</td>
           </tr>
           <tr>
             <td>Combine</td>
             <td data-l="Today">Reciprocal rank fusion (RRF)</td>
-            <td data-l="Against">A second method</td>
+            <td data-l="Against"><span><i class="planned">Planned</i> A second method</span></td>
             <td data-l="Runs again">Nothing</td>
           </tr>
           <tr>
@@ -191,7 +192,7 @@
           </tr>
           <tr>
             <td>
-              <a href="https://huggingface.co/ibm-granite/granite-docling-258M">Granite-Docling</a>
+              <a href="https://huggingface.co/ibm-granite/granite-docling-258M">Granite-Docling</a> <i class="planned">Planned</i>
             </td>
             <td data-l="Reads by">
               One compact vision-language model turns the page image straight into structured text.
@@ -199,7 +200,7 @@
             <td data-l="Size">258 million parameters</td>
           </tr>
           <tr>
-            <td><a href="https://arxiv.org/abs/2509.22186">MinerU2.5</a></td>
+            <td><a href="https://arxiv.org/abs/2509.22186">MinerU2.5</a> <i class="planned">Planned</i></td>
             <td data-l="Reads by">
               A vision-language model maps the layout on a small copy, then reads each region at full
               resolution.
@@ -217,9 +218,10 @@
           </li>
           <li>Search still finds the right page as often.</li>
           <li>Indexing takes at most 1.5 times as long, and no file that worked before fails.</li>
+          <li>It also runs on computers without Apple Silicon, through PyTorch and Transformers.</li>
         </ol>
         <p class="text-mute">
-          An early trial showed why all three matter. {TRIAL_NOTE}
+          An early trial showed why precision and time are on the list. {TRIAL_NOTE}
         </p>
       </div>
       <p class="src">
@@ -398,7 +400,7 @@
         splitter Groundly used before.
       </p>
       <div class="card">
-        <h3 class="verdict">A tie on ranking, and a faster build.</h3>
+        <h3 class="verdict">A tie on ranking.</h3>
         <div class="cols">
           <div>
             <h4>Where {moved} queries moved</h4>
@@ -442,6 +444,7 @@
                 </tr>
               </tbody>
             </table>
+            <p class="text-mute">{BUILD_NOTE}</p>
             <h4 class="next">Difference in MRR</h4>
             <Interval />
             <p class="text-mute">
@@ -501,7 +504,7 @@
     <div class="in">
       <h2>How often does a wrong citation get through?</h2>
       <p class="lead">
-        Groundly searches again before it saves anything an agent wrote. To test those checks,
+        Groundly searches again before it saves a topic map or a question an agent wrote. To test those checks,
         version 1’s maps and questions were replayed along with deliberate mismatches. Each bright dot
         is a mismatch that slipped past.
       </p>

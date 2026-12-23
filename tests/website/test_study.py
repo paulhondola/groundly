@@ -307,3 +307,35 @@ async def test_the_page_reads_without_javascript(open_page, site):
     slide = page.locator("#slide")
     await expect(slide).to_be_hidden()
     assert "it requests the next one" in (await slide.text_content())
+
+
+async def test_what_is_planned_and_what_leaves_the_computer(study):
+    planned = study.locator(".copy h2").filter(has=study.locator(".planned"))
+    await expect(planned).to_have_text(
+        [
+            "Planned Start it with one button.",
+            "Planned Practise away from your desk.",
+        ]
+    )
+    leaves = study.locator("td[data-l='Leaves?']")
+    await expect(leaves).to_have_text(
+        [
+            (
+                "The passages your agent looks up, if it uses a cloud model, and any course file "
+                "you share. Planned Any backup you make"
+            ),
+            (
+                "What your agent asks to read, and any course file you share. "
+                "Planned Any backup you make"
+            ),
+            (
+                "What your agent reads when you ask it to grade or report on them. "
+                "Planned Any backup you make"
+            ),
+            "Groundly never asks for a key or an account",
+        ]
+    )
+
+
+async def test_the_commands_say_which_version_they_install(study):
+    await expect(study.locator("#start")).to_contain_text("These commands install version 1.9.")

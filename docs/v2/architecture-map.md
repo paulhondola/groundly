@@ -1,6 +1,6 @@
 # Groundly v2 — architecture map
 
-The architecture as decided, one diagram per concern, each part marked with the phase that builds it. After a phase merges, update the marks here; the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) stays the source of truth for decisions and their reasons.
+The architecture as decided, one diagram per concern, each part marked with the phase that builds it. After a phase merges, update the marks here and the Planned labels on the website; the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) stays the source of truth for decisions and their reasons.
 
 **Legend.** Green marks features built through Phase 7 and in 9a. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
 

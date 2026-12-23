@@ -33,6 +33,19 @@ async def engineering(page, site):
     return page
 
 
+async def test_the_parts_not_built_yet_are_marked_planned(engineering):
+    marked = engineering.locator("#modules .mods li").filter(has=engineering.locator(".planned"))
+    await expect(marked.locator("b")).to_have_text(["runs"])
+    await expect(engineering.locator("#board-planned")).to_have_text(
+        "Planned The phone, the runs module, the agent bridge, the sandbox and the memory service."
+    )
+    await expect(engineering.locator("#run h2")).to_have_text(
+        "An agent that never holds the key. Planned"
+    )
+    for row in ("The agent Planned", "Sandbox Planned"):
+        await expect(engineering.get_by_role("cell", name=row, exact=True)).to_be_visible()
+
+
 async def test_both_scenes_tell_their_lines(engineering):
     assert [len(LINES["board"]), len(LINES["run"])] == [9, 11]
     for name, lines in LINES.items():

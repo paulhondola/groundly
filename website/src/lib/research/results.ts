@@ -59,7 +59,8 @@ export const TERMS_NOTE = "Term lookup was made faster between the second and th
 /**
  * Splitting by structure against the splitter before it, the last two rows of VERSIONS.
  * moves: the queries whose place changed, the better ones first; null is not in the top 8.
- * near: queries within one page, before and after. seconds: indexing from nothing.
+ * near: queries within one page, before and after.
+ * seconds: indexing from nothing with the whole pipeline, one run before and the median of three after.
  * change: the difference in MRR with a 95% interval, from resampling the queries 100,000 times.
  */
 export const SPLITTER: {
@@ -93,6 +94,8 @@ export const SPLITTER: {
 export const improved = ({ before, after }: (typeof SPLITTER.moves)[number]) =>
   (before ?? 9) > (after ?? 9);
 export const EXACT_ONLY_NOTE = "Query 3 moved only for the exact page.";
+export const BUILD_NOTE =
+  "The indexing times compare the whole pipeline, one run before with the median of three after. An earlier run of the old version took 241 s, so they don’t show that either splitter is faster.";
 export const MOVES_LABEL =
   "Six queries moved up and seven moved down. Thirty-seven kept their place.";
 const { low, middle, high } = SPLITTER.change;
