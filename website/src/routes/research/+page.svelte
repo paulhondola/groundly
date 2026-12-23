@@ -503,7 +503,7 @@
     <div class="in">
       <h2>How often does a wrong citation get through?</h2>
       <p class="lead">
-        Groundly searches again before it saves anything an agent wrote. To test those checks,
+        Groundly searches again before it saves a topic map or a question an agent wrote. To test those checks,
         version 1’s maps and questions were replayed along with deliberate mismatches. Each bright dot
         is a mismatch that slipped past.
       </p>
