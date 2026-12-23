@@ -735,7 +735,32 @@ test("a later review starts from the commit the last one covered", (t) => {
   repaired(f);
   repaired(f); // A CI fix on top of the review fix.
   assert.deepEqual(nextStep(f.root), { step: "review", since });
-  const report = reviewReport(f);
+});
+
+test("a later review needs requirements, security and the roles with open blockers", (t) => {
+  const f = published(t);
+  const testing: Finding = { ...blocker, role: "testing-reviewer" };
+  const only = (...roles: string[]) => {
+    const report = reviewReport(f);
+    return { ...report, coverage: report.coverage.filter(({ role }) => roles.includes(role)) };
+  };
+  review(f.root, reviewReport(f, { findings: [testing] }));
+  repaired(f);
+  const needed = ["requirements-reviewer", "security-reviewer", "testing-reviewer"];
+  for (const role of needed) {
+    assert.throws(() => review(f.root, only(...needed.filter((other) => other !== role))), new RegExp(role));
+  }
+  review(f.root, { ...only(...needed), findings: [testing] });
+  // The same round recorded again with a waiver needs the same roles.
+  const waived = { ...only(...needed), findings: [{ ...testing, waived: "Paul: by design" }] };
+  assert.throws(() => review(f.root, { ...waived, coverage: waived.coverage.slice(1) }), /reviewer/);
+  assert.deepEqual(review(f.root, waived).blockers, []);
+});
+
+test("recording the first review again still needs all ten roles", (t) => {
+  const f = published(t);
+  review(f.root, reviewReport(f, { findings: [blocker] }));
+  const report = reviewReport(f, { findings: [{ ...blocker, waived: "Paul: by design" }] });
   assert.throws(() => review(f.root, { ...report, coverage: report.coverage.slice(1) }), /correctness-reviewer/);
 });
 
@@ -807,7 +832,9 @@ test("accepting a merge asks for a full review and keeps waivers, except while l
   f.gh.reply("pr list", [pr(f.head())]);
   save(f.root, { ...recorded(f.root), ci: { head: f.head(), result: "passed", runId: 7, attempt: 1 } });
   assert.deepEqual(nextStep(f.root), { step: "review" });
-  review(f.root, reviewReport(f));
+  const full = reviewReport(f);
+  assert.throws(() => review(f.root, { ...full, coverage: full.coverage.slice(1) }), /correctness-reviewer/);
+  review(f.root, full);
   assert.deepEqual(recorded(f.root).review?.findings, [waived, advice]);
   const landing = await readied(t);
   const { review: kept } = recorded(landing.root);
@@ -1186,4 +1213,95 @@ test("a merge that fails without a conflict leaves the checkout clean", async (t
   assert.equal(f.head(), before);
   assert.equal(f.git("status", "--porcelain"), "");
   assert.equal(recorded(f.root).landing?.laps, 0);
+});
+
+test("a difference from the spec waits for Paul's decision before the review", async (t) => {
+  const f = published(t);
+  save(f.root, { ...recorded(f.root), ci: { head: f.head(), result: "passed", runId: 5, attempt: 1 } });
+  note(f.root, "Task 1: the helper is called x");
+  note(f.root, "Task 2: Differs from the spec: a child can outlive the kill (31)");
+  const next = nextStep(f.root);
+  assert.equal(next?.step, "ask");
+  assert.match(next?.step === "ask" ? next.reason : "", /^2: Task 2: .*\(31\)$/m);
+  assert.throws(() => note(f.root, "Decided 1: fine"), /no open difference/);
+  note(f.root, "Decided 2: accepted. Differs from the spec: yes, on purpose");
+  assert.throws(() => note(f.root, "Decided 2: again"), /no open difference/);
+  assert.equal(nextStep(f.root)?.step, "review");
+});
+
+test("ready refuses an undecided difference from the spec", async (t) => {
+  const f = await reviewed(t);
+  note(f.root, "Differs from the spec: found after the review");
+  await assert.rejects(ready(f.root, noWait), /difference from the spec/);
+  assert.deepEqual(readyCalls(f.gh), []);
+});
+
+const DB = "apps/server/jobs.py";
+const schema = (version: number, columns = "a") => `COLUMNS = "${columns}"\n\n\n\n\n\nSCHEMA_VERSION = ${version}\n`;
+
+// A reviewed run that took a database from version 3 to 4.
+async function migrated(t: TestContext) {
+  const f = fixture(t);
+  f.pushMain({ [DB]: schema(3) });
+  f.git("merge", "--no-edit", "main");
+  start(f.root, PLAN_PATH);
+  f.commit("First", { [PLAN_PATH]: marked("xx "), [DB]: schema(4) });
+  task(f.root, 1);
+  f.commit("Second", { [PLAN_PATH]: marked("xxx") });
+  task(f.root, 2);
+  f.gh.reply("pr list", [pr(f.head())]);
+  f.gh.reply("run list", ciRow("completed", "success"));
+  await ci(f.root);
+  review(f.root, reviewReport(f));
+  f.gh.write("pr ready", { "pr list": [pr(f.head(), { isDraft: false })] });
+  return f;
+}
+
+test("ready refuses a database version main also changed", async (t) => {
+  const f = await migrated(t);
+  f.pushMain({ [DB]: schema(4) });
+  await assert.rejects(ready(f.root, noWait), /main also changed the database in apps\/server\/jobs\.py/);
+  assert.deepEqual(readyCalls(f.gh), []);
+});
+
+test("ready names an open phase that changed the same database", async (t) => {
+  const f = await migrated(t);
+  const other = (name: string, files: Files) => {
+    f.git("switch", "-c", name, "main");
+    f.commit(name, files);
+    f.git("switch", "feature");
+  };
+  other("v2-phase-9a", { [DB]: schema(5) });
+  other("v2-phase-9b", { "other.txt": "x\n" });
+  other("idea", { [DB]: schema(4) });
+  f.git("branch", "v2-phase-8", "main"); // Already in main.
+  assert.deepEqual((await ready(f.root, noWait)).schemaClashes, [{ branch: "v2-phase-9a", path: DB }]);
+});
+
+test("a database version main also changed goes to a resolver, though Git merges it cleanly", async (t) => {
+  const f = await migrated(t);
+  await ready(f.root, noWait);
+  const before = f.head();
+  f.pushMain({ [DB]: schema(4, "b") });
+  const target = f.git("rev-parse", "origin/main");
+  assert.deepEqual(land(f.root).next, { step: "resolve", target, conflicts: [DB] });
+  assert.equal(f.head(), before);
+  f.git("merge", "--no-edit", "origin/main");
+  assert.throws(() => land(f.root), /needs a SCHEMA_VERSION above main's/);
+  f.git("reset", "-q", "--hard", before);
+  f.git("merge", "--no-commit", "origin/main");
+  f.commit("Merge main", { [DB]: schema(5, "b") });
+  assert.equal(land(f.root).next.step, "publish");
+  assert.equal(recorded(f.root).landing?.hold, "conflict resolved by an agent");
+  // Settled once, it is no clash the next time main moves.
+  f.pushMain({ "later.txt": "x\n" });
+  assert.equal(land(f.root).next.step, "publish");
+});
+
+test("land refuses its own merge when it hides a database clash", async (t) => {
+  const f = await migrated(t);
+  await ready(f.root, noWait);
+  f.pushMain({ [DB]: schema(4, "b") });
+  f.git("merge", "--no-edit", "origin/main");
+  assert.throws(() => land(f.root), /new SCHEMA_VERSION/);
 });

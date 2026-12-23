@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { gh, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
-import { approvedPlan, checkFiles, loadActive, openBlockers, pendingTask, save, type CiRecord, type Review, type Run } from "./run.ts";
+import { approvedPlan, checkFiles, loadActive, openBlockers, openDifferences, pendingTask, save, type CiRecord, type Review, type Run } from "./run.ts";
+import { openPhaseClashes, schemaClashes } from "./schema.ts";
 
 export interface PullRequest {
   number: number;
@@ -130,20 +131,32 @@ function mergeBase(root: string): string {
 }
 
 const HOLD_ROLES = ["correctness-reviewer", "requirements-reviewer", "testing-reviewer"];
+// A round after a fix always has these two, and every role with an open blocker.
+const FOLLOW_UP_ROLES = ["requirements-reviewer", "security-reviewer"];
 const isText = (value: unknown) => typeof value === "string" && value.trim() !== "";
 
-// Records the ten-role review of the current commit.
+// The roles a report must cover, or null for all ten. Which others a fix touches is the orchestrator's call.
+function requiredRoles(run: Run, open: Set<string>): string[] | null {
+  // A held landing is read by three reviewers, who see only what changed since the full review.
+  if (run.landing?.hold) return HOLD_ROLES;
+  if (!run.review?.head) return null;
+  // The same commit reported again, with a waiver added, needs the roles it had.
+  if (run.review.head === run.head) return run.review.coverage.map((result) => result.role);
+  return [...FOLLOW_UP_ROLES, ...open];
+}
+
+// Records the review of the current commit.
 export function review(root: string, report: Review) {
   const { run } = publishedRun(root);
   requireCondition(Array.isArray(report?.coverage) && Array.isArray(report?.findings), "Not a review report");
   requireCondition(report.head === run.head, "The review is stale: it covers another commit");
   requireCondition(report.mergeBase === mergeBase(root), "The review used another merge base");
-  // A held landing is read by three reviewers, who see only what changed since the full review.
   const held = Boolean(run.landing?.hold);
   const open = new Set(run.review ? openBlockers(run.review).map((finding) => finding.role) : []);
+  const required = requiredRoles(run, open);
   for (const file of readdirSync(join(root, ".claude/agents"))) {
     const role = file.replace(/\.md$/, "");
-    if (!role.endsWith("-reviewer") || (held && !HOLD_ROLES.includes(role))) continue;
+    if (!role.endsWith("-reviewer") || (required && !required.includes(role))) continue;
     requireCondition(report.coverage.some((result) => result?.role === role && result.head === run.head &&
       ["reviewed", "no applicable change"].includes(result.status) && isText(result.evidence)),
     `The review is missing a complete result from ${role}`);
@@ -177,6 +190,10 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
   requireCondition(report?.head === run.head, "This commit has no review");
   requireCondition(report.mergeBase === mergeBase(root), "The merge base changed since the review");
   requireCondition(!openBlockers(report).length, "The review has open blockers");
+  requireCondition(!openDifferences(run).length, "Paul hasn't decided on every difference from the spec");
+  const [clash] = schemaClashes(root, "HEAD", "origin/main");
+  requireCondition(!clash, `main also changed the database in ${clash}. Take main in and give this branch's change the next SCHEMA_VERSION`);
+  const phaseClashes = openPhaseClashes(root);
   checkFiles(root, run.base, approvedPlan(root, run).body);
 
   const checked = run;
@@ -222,6 +239,7 @@ export async function ready(root: string, { wait = sleep, write = unguarded }: {
       waived: finalReport.findings.filter((finding) => finding.waived),
       rounds: run.rounds,
       notes: run.notes,
+      schemaClashes: phaseClashes,
     };
   });
 }

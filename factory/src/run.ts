@@ -309,6 +309,15 @@ export function loadActive(root: string): Run {
   return run;
 }
 
+const DIFFERS = /\bDiffers from the spec:/;
+const DECIDED = /^Decided (\d+):/;
+
+// Numbers of the notes, from 1, that name a difference from the spec Paul hasn't decided on.
+export function openDifferences(run: Run): number[] {
+  const decided = run.notes.map((text) => Number(DECIDED.exec(text)?.[1]));
+  return run.notes.flatMap((text, i) => DIFFERS.test(text) && !DECIDED.test(text) && !decided.includes(i + 1) ? [i + 1] : []);
+}
+
 // The first task that isn't finished at the last accepted commit.
 export function pendingTask(root: string, run: Run): { number: number; title: string } | null {
   const task = planAt(root, run.head, run.plan).tasks.find(({ marks }) => marks.includes(false));
@@ -364,6 +373,8 @@ export function note(root: string, text: string): Run {
   requireCondition(text.trim(), "The note is empty");
   requireCondition(!text.trim().startsWith("--"), `A note can't be an option: ${text.trim()} starts with --`);
   const run = loadActive(root);
+  const decided = DECIDED.exec(text.trim())?.[1];
+  requireCondition(!decided || openDifferences(run).includes(Number(decided)), `Note ${decided} has no open difference from the spec`);
   return save(root, { ...run, notes: [...run.notes, text.trim()] });
 }
 
@@ -397,6 +408,11 @@ function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision
   if (run.ci.result === "failed") {
     if (landing?.fixed.includes("ci")) return { step: "ask", reason: "CI failed again after a fix made while landing" };
     return { step: "fix-ci", runId: run.ci.runId, attempt: run.ci.attempt };
+  }
+  const open = openDifferences(run);
+  if (open.length) {
+    return { step: "ask", reason: "Paul hasn't decided on these differences from the spec:\n" +
+      open.map((number) => `${number}: ${run.notes[number - 1]}`).join("\n") };
   }
   if (landing) {
     if (!landing.hold) {

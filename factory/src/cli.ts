@@ -7,6 +7,7 @@ import { ci, ready, review } from "./github.ts";
 import { land } from "./land.ts";
 import { archiveRetrospective, removePhaseWorkspace, resolveRetrospective } from "./retrospective.ts";
 import { draftPlan, fix, note, recordSession, registerPhasePlan, remember, round, start, status, task, validateWorkspacePlan, type RoundKind } from "./run.ts";
+import { requireSessionHere } from "./session.ts";
 import { defaultWorkspaceHome, ensureWorkspace, phaseWorkspace, renameWorkspace } from "./workspace.ts";
 
 const factoryCli = fileURLToPath(import.meta.url);
@@ -54,9 +55,11 @@ async function main(args: string[]): Promise<unknown> {
       return { released: true };
     }
     if (value === "acquire" && flag && home && args.length === 4 && flag !== "cleanup") {
+      if (flag === "deliver") requireSessionHere(root);
       return acquireClaim(root, flag as Activity, home, flag === "retro" && !token ? finishedDelivery(root) : undefined, token);
     }
     if (value === "recover" && flag && home && args[4] && args.length === 5 && home !== "cleanup") {
+      if (home === "deliver") requireSessionHere(root);
       return acquireClaim(root, home as Activity, args[4], flag);
     }
     throw new Error("Usage: claim acquire <activity> <session> | claim recover <owner> <activity> <session> | claim release");
