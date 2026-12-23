@@ -344,11 +344,13 @@
             role="img"
             aria-label="One over 60 plus 2, plus one over 60 plus 1, plus one over 60 plus 2, equals 0.0487"
           >
-            <span class="fr"><span>1</span><span>60 + <b>2</b></span></span><i>+</i><span class="fr"
-              ><span>1</span><span>60 + <b>1</b></span></span
-            ><i>+</i><span class="fr"><span>1</span><span>60 + <b>2</b></span></span><i>=</i><strong
-              >0.0487</strong
-            >
+            <span class="contents" aria-hidden="true">
+              <span class="fr"><span>1</span><span>60 + <b>2</b></span></span><i>+</i><span class="fr"
+                ><span>1</span><span>60 + <b>1</b></span></span
+              ><i>+</i><span class="fr"><span>1</span><span>60 + <b>2</b></span></span><i>=</i><strong
+                >0.0487</strong
+              >
+            </span>
           </div>
         </div>
         <div class="join">
