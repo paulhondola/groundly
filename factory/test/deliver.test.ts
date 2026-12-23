@@ -1321,6 +1321,22 @@ test("accepting Git's own merge doesn't count as a resolved conflict", (t) => {
   assert.equal(recorded(f.root).resolved, undefined);
 });
 
+test("a conflict another phase resolved on main doesn't count as this branch's", (t) => {
+  const f = started(t);
+  const branch = f.git("branch", "--show-current");
+  f.pushMain({ "theirs.txt": "main\n" });
+  f.git("switch", "-qc", "other", `${f.git("merge-base", "HEAD", "origin/main")}`);
+  f.commit("Theirs", { "theirs.txt": "other\n" });
+  spawnSync("git", ["merge", "--no-edit", "origin/main"], { cwd: f.root });
+  f.commit("Merge main", { "theirs.txt": "both\n" });
+  f.git("push", "-q", "origin", "HEAD:main");
+  f.git("switch", "-q", branch);
+  f.git("fetch", "-q", "origin", "main");
+  f.git("merge", "--no-edit", "origin/main");
+  start(f.root, PLAN_PATH, { accept: true });
+  assert.equal(recorded(f.root).resolved, undefined);
+});
+
 test("a merge accepted by Paul while landing ends the resolver's step and holds the PR", async (t) => {
   for (const resolving of [true, false]) {
     const f = await conflicting(t);
