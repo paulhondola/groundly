@@ -12,8 +12,8 @@
 
 ## Global Constraints
 
-- Build on [PR 79](https://github.com/paulhondola/groundly/pull/79), merged as `76bea87a`, and after the change for work that can wait (branch `factory-later`), which edits the same files. Names here were read at `f7d991de`. Tasks 1 to 3 were tried in a throwaway copy of it on 23 December, where every test here passed.
-- This changes delivery files, so it can't run through `/deliver`. It is one ordinary branch, `factory-wave`, and one PR, reviewed with `/review`. Paul merges it, with no delivery running.
+- Build on [PR 79](https://github.com/paulhondola/groundly/pull/79), merged as `76bea87a`, and on the plan for [work that can wait](2026-12-23-factory-later.md), which is built first on this branch and edits the same files. Names here were read at `f7d991de`. Tasks 1 to 3 were tried in a throwaway copy of it on 23 December, where every test here passed.
+- This changes delivery files, so it can't run through `/deliver`. It is one ordinary branch, `factory-wave`, and one PR for both plans, reviewed with `/review`. Paul merges it, with no delivery running.
 - Script changes (Tasks 1 to 3) and instructions (Tasks 4 to 6) go in separate commits. Tasks 1 to 3 also help a single `/deliver`.
 - `/deliver <plan>` typed in a phase worktree must keep working without a wave.
 - No new dependencies and no new source file in `factory/src`. Run records written before this must still load.
@@ -41,7 +41,7 @@
 
 - [ ] **Step 1: Prepare the branch**
 
-The change for work that can wait is on `main`. On `factory-wave`, merge `origin/main`. Compare what changed since this plan was written (`git diff f7d991de origin/main -- factory/src .claude/skills .claude/agents`) and correct the plan first where it no longer fits.
+The other plan's tasks are committed. Merge `origin/main` if it moved. Compare what changed since this plan was written (`git diff f7d991de HEAD -- factory/src .claude/skills .claude/agents`) and correct the plan first where it no longer fits.
 
 - [ ] **Step 2: Write the failing test**
 
@@ -438,5 +438,5 @@ def test_a_wave_is_started_by_a_person_and_its_leads_run_on_opus():
 
 - [ ] **Step 1: Prepare** the fixture from the runbook, with `GROUNDLY_WORKSPACE_HOME` unset, the `gh` stand-in, and three plans of two small tasks each, registered with `workspace plan`. The second has ``**Lands after:**`` the first, changes the same lines in its first task, and has a gated last task. One plan's change fails CI once in the stand-in. Give Paul the folder and two lines: `/wave` with the first two plans, and `/wave` with the third for after the first has merged.
 - [ ] **Step 2: Record** the spec's nine steps in the runbook: the version, what happened, and whether the design holds. Also try `/wave` from a worktree and from a main checkout with an uncommitted file (acceptance 1), run one plan with a plain `/deliver` on the same fixture (acceptance 4), and resume the wave once in a new session, so the old claims have to be recovered.
-- [ ] **Step 3: Decide.** Steps 2, 3, 6 and 8 must pass. If one fails without a small fix, Tasks 4 to 6 don't merge, and waves run as one `/deliver` session per phase. Tasks 1 to 3 can still merge.
+- [ ] **Step 3: Decide.** Steps 2, 3, 6 and 8 must pass. If one fails without a small fix, the commits of Tasks 4 to 6 are reverted, and waves run as one `/deliver` session per phase. The rest still merges.
 - [ ] **Step 4: Commit** the record as `docs(factory): record the wave rehearsal`, then open the PR and run `/review` on it.

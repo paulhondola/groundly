@@ -1,6 +1,6 @@
 # Work that can wait
 
-**Status:** draft for Paul's approval, 23 December 2026. Development tooling only. Nothing here ships with Groundly.
+**Status:** approved by Paul on 23 December 2026, including the additions marked as mine. Development tooling only. Nothing here ships with Groundly.
 
 A phase builds what its main job needs. The rest goes into one GitHub issue per phase, for when Paul has spare time.
 
@@ -30,7 +30,7 @@ Paul's decision: work can wait unless it breaks one of these.
 | `privacy` | Private data can leave, or reach a log, trace or export |
 | `security` | A control doesn't hold, or nothing proves that it does |
 
-Three additions of mine, for Paul to check:
+Three additions of mine:
 
 - **A silent failure doesn't wait.** A case that reports success although nothing happened, or hangs Groundly, counts as `main path`. What waits has to fail with a plain error or be cosmetic.
 - **Architecture and grounding rules don't wait.** A violation of `.claude/rules/architecture.md` or `grounding-and-privacy.md` counts as `main path`. `conventions.md` can wait.
@@ -58,7 +58,7 @@ Specs that are already approved, 8d, 5b1 and 5b2, get their split when their pla
 
 **Late rounds.** What breaks nothing is deferred without a question. The rest stays as agreed: study data and citations are fixed, and other blockers go to Paul once.
 
-**Paul sees it.** The update after a review round and the final report list everything deferred since the last one. Paul can answer that an item can't wait, and it becomes a blocker again.
+**Paul sees it.** The update after a review round and the final report list everything deferred since the last one. Paul can answer that an item can't wait, and it becomes a blocker again. After the merge it is an ordinary fix.
 
 ## The issue
 
@@ -80,7 +80,7 @@ Specs that are already approved, 8d, 5b1 and 5b2, get their split when their pla
 | `AGENTS.md`, `factory/README.md` | The line, and that a deferred blocker doesn't hold a PR |
 | Architecture spec, Phase 10 | The `later` issues are cleared |
 
-It is one ordinary branch and PR, before `/wave`, which edits the same skills. Leads in a wave then follow the same rules, and their `done` also lists what was deferred.
+It ships in one ordinary PR together with `/wave`, which edits the same skills, and is built first. Paul decided that, to wait for CI once. Leads in a wave then follow the same rules, and their `done` also lists what was deferred.
 
 ## Acceptance
 

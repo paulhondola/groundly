@@ -125,7 +125,7 @@ A lead returns only when it can't continue alone. Each return names the phase an
 | `waiting` | A plan gate needs another phase on `main` | Continues the lead when that phase is merged |
 | `ready-to-land` | The PR is ready. Names any open phase that `ready` reported for changing the same database | Gives it the turn when the order allows. Tells Paul about such a phase, because the one that lands second renumbers its version |
 | `held` | Paul has to merge: the reason, the diff to read, findings and blockers | Shows Paul, turns on Auto-fix, and watches the PR. See [Held phases](#held-phases) |
-| `done` | The PR is merged: link, advice, waivers and rounds used | Reports it, starts whatever waited for it |
+| `done` | The PR is merged: link, advice, waivers, what was deferred and rounds used | Reports it, starts whatever waited for it |
 | `stopped` | The script or a worker refuses and the skill has no next step | Shows Paul the reason. The other phases go on. If the reason is a claim that a stopped session left, see [When something goes wrong](#when-something-goes-wrong) |
 
 The coordinator continues a lead by sending it a message. If that lead no longer answers, it starts a new one, as described under [When something goes wrong](#when-something-goes-wrong).
@@ -263,7 +263,7 @@ If 2, 3, 6 or 8 fails with no small fix, waves wait and Paul uses one `/deliver`
 
 ## When to build it
 
-After [PR 79](https://github.com/paulhondola/groundly/pull/79) has merged, with no delivery running, because both edit the deliver skill. These are delivery files, so this can't run through `/deliver`. It is an ordinary branch and PR, reviewed with `/review`, and Paul merges it.
+After [PR 79](https://github.com/paulhondola/groundly/pull/79) has merged, with no delivery running, because both edit the deliver skill. These are delivery files, so this can't run through `/deliver`. It is an ordinary branch and PR, shared with the [work that can wait](2026-12-23-factory-later-design.md), reviewed with `/review`, and Paul merges it.
 
 If it isn't ready when Paul wants to start wave 1, the wave starts with one `/deliver` session per phase. Nothing waits for this.
 
