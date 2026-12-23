@@ -22,3 +22,10 @@ test("sentences about the measurements are written beside their data, not in the
     expect(data.filter((value) => value.includes(clause))).toHaveLength(1);
   }
 });
+
+test("the short answer takes every number from the data", () => {
+  const short = /<section[^>]*id="short".*?<\/section>/s.exec(page)![0];
+  const written = short.replace(/<[^>]*>|\{[^}]*\}/g, "");
+  expect(written).toContain("was a tie");
+  expect(written).not.toMatch(/\d/);
+});

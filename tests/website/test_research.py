@@ -225,3 +225,28 @@ async def test_the_options_not_built_yet_are_marked_planned(research):
             "MinerU2.5 Planned",
         ]
     )
+
+
+async def test_a_short_answer_comes_before_the_scene(research):
+    short = research.locator("#short")
+    assert await short.evaluate(
+        "(node) => node.nextElementSibling === document.getElementById('pipeline')"
+    )
+    links = await short.locator("a").evaluate_all(
+        "all => all.map((link) => link.getAttribute('href'))"
+    )
+    assert links == ["#results", "#compare", "#pipeline", "#ocr", "#ranking"]
+    for link in links:
+        await expect(research.locator(link)).to_have_count(1)
+    await expect(short).to_contain_text("was a tie")
+    await expect(short.locator("h3", has_text="Still open")).to_have_count(1)
+    await expect(short).to_contain_text("hasn’t been counted")
+
+
+@pytest.mark.parametrize("size", [(1440, 900), (390, 844)])
+async def test_the_short_answer_fits_one_screen(open_page, site, size):
+    page = await open_page(viewport={"width": size[0], "height": size[1]})
+    await page.goto(site + "research.html")
+    await page.evaluate("document.fonts.ready.then(() => true)")
+    reads = await page.locator("#short > .in").evaluate("(node) => node.offsetHeight")
+    assert reads <= size[1] - 84  # what the top bar leaves
