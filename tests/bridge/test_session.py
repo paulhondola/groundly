@@ -367,3 +367,29 @@ async def test_a_refused_request_is_named_from_its_code_and_kind(tmp_path, reque
     async with bridge(Fake(tmp_path, **{request_: error})) as b:
         ended = end(await b.run())
     assert (ended.outcome, ended.cause) == ("failed", cause)
+
+
+@pytest.mark.parametrize(
+    ("chunks", "summary"),
+    [
+        (["a \ud83d"], "a \ufffd"),
+        (["a \ud83d", "\ude00 b"], "a \U0001f600 b"),
+        (["\ude00"], "\ufffd"),
+    ],
+    ids=["lone", "split", "lone-low"],
+)
+async def test_half_a_surrogate_pair_does_not_lose_the_end(tmp_path, caplog, chunks, summary):
+    def chunk(text: str) -> dict:
+        content = {"type": "text", "text": text}
+        update = {"sessionUpdate": "agent_message_chunk", "messageId": "m", "content": content}
+        params = {"sessionId": "fake-session", "update": update}
+        # json.dumps escapes the half, so the line on the wire is plain ASCII.
+        return {
+            "print": json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": params})
+        }
+
+    fake = Fake(tmp_path, steps=[chunk(text) for text in chunks], summary="")
+    async with bridge(fake) as b:
+        ended = end(await b.run())
+    assert (ended.outcome, ended.summary) == ("completed", summary)
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]

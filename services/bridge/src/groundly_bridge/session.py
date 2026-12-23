@@ -67,6 +67,12 @@ class _Fault(Exception):
     """A run's end with a cause of the bridge's own wording."""
 
 
+def _whole(text: str) -> str:
+    """The agent's text as it can be sent on: the halves of a surrogate pair joined, a lone half
+    replaced. An event refuses a half, and its error would quote the text."""
+    return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
 def _known(code: object, data: object) -> str | None:
     """The sentence for an error the bridge knows, else None."""
     if code == _AUTH_REQUIRED:
@@ -242,7 +248,7 @@ class Run:
                     "ended",
                     outcome=self._outcome,
                     cause=self._cause,
-                    summary=self._summary or None,
+                    summary=_whole(self._summary) or None,
                 )
                 self.ended = True
 
