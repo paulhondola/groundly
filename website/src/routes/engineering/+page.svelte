@@ -57,7 +57,7 @@ layers = [
   />
   <div class="band pt-0">
     <p class="in text-mute" id="board-planned">
-      <i class="planned">Planned</i> The phone, the runs and sharing modules, the agent bridge, the sandbox and the memory service.
+      <i class="planned">Planned</i> The phone, the runs module, the agent bridge, the sandbox and the memory service.
     </p>
   </div>
   <PinnedScene
@@ -117,7 +117,7 @@ layers = [
     <div class="in">
       <h2>Nine modules, all the same shape.</h2>
       <p class="lead">
-        Core is one program divided into modules. The ones marked Planned aren’t built yet. A module can only use another through its
+        Core is one program divided into modules. The one marked Planned isn’t built yet. A module can only use another through its
         public package, and what it needs from outside, it asks for through a port.
       </p>
       <ul class="mods">
@@ -128,7 +128,7 @@ layers = [
         <li><b>grounding</b><span>Evidence, topic maps and questions</span></li>
         <li><b>runs</b><span>Agent runs and their keys <i class="planned">Planned</i></span></li>
         <li><b>practice</b><span>Tests, answers and mastery</span></li>
-        <li><b>sharing</b><span>Export and import <i class="planned">Planned</i></span></li>
+        <li><b>sharing</b><span>Export and import</span></li>
         <li><b>system</b><span>Status, models and idle services</span></li>
       </ul>
       <div class="inside">

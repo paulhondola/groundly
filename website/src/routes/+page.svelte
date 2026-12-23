@@ -102,7 +102,7 @@
       </p>
     </Step>
     <Step>
-      <h2><i class="planned mb-[16px]">Planned</i> <br />Index once, share with the course.</h2>
+      <h2>Index once, share with the course.</h2>
       <p class="lead">
         One file carries the lectures, the topic map and the questions, so classmates can study
         without indexing anything themselves. Your answers and mastery never go in it.
@@ -146,12 +146,12 @@
           <tr>
             <td>Lectures and notes</td>
             <td data-l="Kept">Your own folder, untouched</td>
-            <td data-l="Leaves?"><span>The passages your agent looks up, if it uses a cloud model. <i class="planned">Planned</i> Any course file you share and any backup you make</span></td>
+            <td data-l="Leaves?"><span>The passages your agent looks up, if it uses a cloud model, and any course file you share. <i class="planned">Planned</i> Any backup you make</span></td>
           </tr>
           <tr>
             <td>Index, topic map, questions</td>
             <td data-l="Kept">Groundly’s folder on your disk</td>
-            <td data-l="Leaves?"><span>What your agent asks to read. <i class="planned">Planned</i> Any course file you share and any backup you make</span></td>
+            <td data-l="Leaves?"><span>What your agent asks to read, and any course file you share. <i class="planned">Planned</i> Any backup you make</span></td>
           </tr>
           <tr>
             <td>Answers and mastery</td>

@@ -315,19 +315,18 @@ async def test_what_is_planned_and_what_leaves_the_computer(study):
         [
             "Planned Start it with one button.",
             "Planned Practise away from your desk.",
-            "Planned Index once, share with the course.",
         ]
     )
     leaves = study.locator("td[data-l='Leaves?']")
     await expect(leaves).to_have_text(
         [
             (
-                "The passages your agent looks up, if it uses a cloud model. "
-                "Planned Any course file you share and any backup you make"
+                "The passages your agent looks up, if it uses a cloud model, and any course file "
+                "you share. Planned Any backup you make"
             ),
             (
-                "What your agent asks to read. "
-                "Planned Any course file you share and any backup you make"
+                "What your agent asks to read, and any course file you share. "
+                "Planned Any backup you make"
             ),
             (
                 "What your agent reads when you ask it to grade or report on them. "
