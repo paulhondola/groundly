@@ -75,7 +75,7 @@ No module is added. Each addition stays where its data is owned.
 
 - `SubjectOutline` gains `failed: [{source, path, error}]`, one entry for each material of a listed source with status `failed` that its source's last scan still found. A file deleted since leaves the list at the next reading, and a file on an unplugged source stays. The tree's nodes don't change, and the MCP tool `outline` doesn't return the list.
 - `SourceInfo` gains `mode: linked | copied`.
-- `GET /api/subjects` puts a course it can't read under `broken` and returns the rest. Named causes keep their text. Any other error is logged by its type and reported as "This course's data can't be read". The reply never holds the text of an unexpected error, because a database error quotes SQL. A course removed during the read is left out.
+- `GET /api/subjects` puts a course it can't read under `broken` and returns the rest. Named causes keep their text. Any other error is logged by its type and reported as "This course's data can't be read". The reply never holds the text of an unexpected error, because a database error quotes SQL. A `manifest.json` that names another course is a fault of its own. A course removed during the read is left out.
 
 ### Practice
 
@@ -174,7 +174,7 @@ A button named Groundly between the courses and Settings opens the group in plac
 ### When Groundly isn't running
 
 - One alert at the top of the page: "Groundly isn't running. Start it in a terminal, and this page carries on by itself.", with `groundly start` to copy.
-- It shows when a status read can't reach Core. A dropped event stream alone doesn't show it. Status is read when the stream drops, each time it fails to reopen, and when it returns.
+- It shows when a status read can't reach Core. A dropped event stream alone doesn't show it. Status is read on every error of the stream, also before it first opened, when it returns, and when any other request can't reach Core.
 - While it shows, the page hides its other "isn't reachable" messages. When Core returns, those left by an action are dropped, and a test that couldn't be drawn is drawn again.
 - What was read stays readable, and a student can keep typing in a test. The page is neither dimmed nor blocked.
 - When Core returns, the stream reopens and everything is read again. The alert goes without a reload.
@@ -187,8 +187,8 @@ A button named Groundly between the courses and Settings opens the group in plac
 - **With no topic to suggest** the card isn't shown.
 - The topics, the filter, the mastery label, the question count, "source changed" and the topic panel stay as they are. So do the test length, the links to PDF pages and Write questions.
 - The panel stands beside the map when the content, not the window, is at least 760 px wide. Otherwise it is a sheet from the bottom.
-- **Create topic map** is on this tab only. With no file read yet and no topic, the tab says what comes first.
-- **An ended run** shows its strip if it finished after the time kept before this opening, or on this visit. A change of tab keeps it. A run for a topic that isn't selected shows its strip above the topics, so a failure named in the sidebar can always be found.
+- **Create topic map** is on this tab only. With no file read yet and no topic, the tab says what comes first. When the course list can't be read, it shows that error and offers no run.
+- **An ended run** shows its strip if it finished after the time kept before this opening, or on this visit. A change of tab keeps it. A run for a topic that isn't selected shows its strip above the topics, with the topic's name, so a failure named in the sidebar can always be found.
 
 ### Practice
 
