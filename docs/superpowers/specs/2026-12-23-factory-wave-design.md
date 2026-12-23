@@ -150,7 +150,7 @@ A plan may name phases that must be merged first, in one header line:
 **Lands after:** `8d`
 ```
 
-`/phase` writes it when the approved spec or the wave's order asks for it. The coordinator gives a phase its landing turn only when every phase named there is merged. If a named phase isn't in this wave, or its lead has stopped or its PR was closed, and it isn't merged, the coordinator asks Paul.
+`/phase` writes it when the approved spec or the wave's order asks for it. The coordinator gives a phase its landing turn only when every phase named there is merged. If a named phase isn't in this wave, or its lead has stopped or its PR was closed, and it isn't merged, the coordinator asks Paul. A single `/deliver` checks the line before it lands and asks Paul too.
 
 **One phase lands at a time.** The turn starts when the coordinator gives it and ends with that lead's next return, whatever it is. A phase that asks Paul something while landing gives up its turn and gets another with the answer. This isn't needed for safety, because the script already handles races. It saves the CI runs that racing PRs would repeat. When several phases may land, the one that became ready first goes first. So a PR waiting for Paul doesn't block the wave, except for phases that must land after it.
 
@@ -162,7 +162,7 @@ Today only a landing PR can take `main` in by itself. In a wave `main` moves whi
 
 | Case | Today | In this design |
 | --- | --- | --- |
-| A plan starts after another phase has merged | `deliver start` refuses, because the branch lacks the current `main` | The lead has a `merge-resolver` merge `origin/main` before `start`. The run hasn't begun, so the branch holds only documents Paul approved. If the merge had a conflict, the lead shows Paul the resolved text in a `question` before it starts. The PR isn't held for it |
+| A plan starts after another phase has merged | `deliver start` refuses, because the branch lacks the current `main` | The lead has a `merge-resolver` merge `origin/main` before `start`. The run hasn't begun, so the branch holds only documents Paul approved. If the merge had a conflict, the lead shows Paul the resolved text in a `question` before it starts. `deliver start` refuses such a branch without `--accept`, so a session that takes over can't skip the question. The PR isn't held for it |
 | A plan reaches a gate, or `deliver ci` reports `conflicted` before landing | Paul merges and accepts with `--accept` | The lead runs `deliver update` |
 | The PR conflicts with `main` after its review, with CI green, or `main` also changed one of its databases | `deliver ready` refuses, and Paul is asked | `deliver ready` passes. Landing already knows how to resolve both, have the result reviewed and hold it |
 

@@ -74,6 +74,8 @@ On 24 December 2026 Paul decided to merge before the rehearsal was finished. Cla
 | 10 | The issue for a Later item was created with its label. No review blocker was deferred yet |
 | 2, 4, 5, 6, 7, 9 | Not reached |
 
+Also not done: that `/wave` starts nothing from a worktree or an unclean main checkout, that the workers ran on their own models, and one `/deliver` from start to landing (acceptance 1, 2 and 4 of the design).
+
 Until steps 2, 3, 6 and 8 have passed, here or in the first wave, treat `/wave` as unproven. `/deliver` in each phase's worktree is the fallback.
 
 ## Verification coverage

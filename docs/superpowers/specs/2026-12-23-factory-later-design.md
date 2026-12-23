@@ -54,7 +54,7 @@ Specs that are already approved, 8d, 5b1 and 5b2, get their split when their pla
 - **If two reviewers describe the same problem and one names a break,** it blocks.
 - **Anything else** goes on as today, including Paul's waivers, which still leave the merge to them.
 
-**Gaps found while building.** An agent's `Differs from the spec:` line also says what it breaks. With `none`, the orchestrator defers it and saves the decision, without asking Paul. The requirements reviewer still gets every note and can disagree. Any other gap goes to Paul before the review, as today.
+**Gaps found while building.** An agent's `Differs from the spec:` line also says what it breaks. With `none`, the orchestrator defers it and saves the decision, without asking Paul. The script refuses to defer any other. The requirements reviewer still gets every note and can disagree. Any other gap goes to Paul before the review, as today.
 
 **Late rounds.** What breaks nothing is deferred without a question. The rest stays as agreed: study data and citations are fixed, and other blockers go to Paul once.
 

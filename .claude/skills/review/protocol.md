@@ -24,8 +24,8 @@ Name one or more of these for each blocker, or `none`. A blocker that breaks not
 | `privacy` | Private data can leave, or reach a log, trace or export |
 | `security` | A control doesn't hold, or nothing proves that it does |
 
-- Something that reports success although nothing happened, or hangs Groundly, breaks the `main path`. What can wait fails with a plain error or is cosmetic. A correct refusal whose text is vague or incomplete is cosmetic.
-- A violation of `.claude/rules/architecture.md` or `.claude/rules/grounding-and-privacy.md` breaks the `main path`. One of `conventions.md` doesn't by itself.
+- Something that reports success although nothing happened, or hangs Groundly, breaks the `main path`. What can wait fails with a plain error or is cosmetic. A correct refusal whose text is vague or incomplete is cosmetic, but a gate's missing or wrong machine-readable reason isn't.
+- A violation of `.claude/rules/architecture.md` or `.claude/rules/grounding-and-privacy.md` breaks the `main path`. One of `conventions.md` doesn't by itself, except when Core trusts what a worker returns without validating it.
 - A criterion that fails in normal use breaks the `main path`. One that fails only in a rare case is judged by what that case does.
 - When in doubt, name the break.
 

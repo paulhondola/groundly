@@ -230,7 +230,7 @@ Phase numbers are names, not positions. The remaining phases are built in four w
 | 3 | 5c, 5d, 9b | 5c and 5d for 5b2; 9b for 5b2 and 8d. 5e follows 5d when time allows. |
 | 4 | 9c, then 10 | 9c for every other page and API change, because its security review covers the final routes; 10 for everything |
 
-A phase starts when what it waits for has merged, not when its wave does. The thesis experiments (5b1, 5b2, 5c, 5d, 5e) start on **1 March 2027 at the latest**, and never wait for 8b, 8c, 9b, 9c or 9d.
+A phase starts when what it waits for has merged, not when its wave does. The thesis experiments (5b1, 5b2, 5c, 5d, 5e) start on **1 March 2027 at the latest**, and never wait for 8b, 8c, 9b, 9c or 9d. If 8d is late, 5b1 puts its controls on the current page instead of waiting, and moving them later is the cost.
 
 - **Why.** One index with standard Docling and its default settings is enough for the study loop. Finishing the page, the map, tests and agent runs first gives the thesis a complete system to show, and the experiments a system to run in. The date protects the experiments, which are the research result.
 - **Cost.** Until 5b, passages of changed and deleted files stay in search results, labelled, and a folder cannot exclude files. 5b will have to add several indexes to subjects that already hold maps and questions. Evidence records its representation from 6a, so that migration has what it needs.
@@ -243,14 +243,16 @@ A phase starts when what it waits for has merged, not when its wave does. The th
 | 8c | Run agents on Linux | Add the Linux sandbox (bubblewrap with an egress proxy). |
 | 8d | Study from a new page | Replace the home page with a sidebar of courses, give each course the tabs Map, Practice and Material, and show Groundly's own state. |
 | 5b1 | Search only current files | Search, page reads and both gates use only text that matches the file as last scanned, and count what is waiting or failed. Add ignore rules in `.groundly/ignore`. |
-| 5b2 | Keep several indexes per subject | Build, list, switch and delete indexes made with built-in presets, one of them active. Expose chunker selection. Plain indexing stays on standard Docling. |
-| 5c | Compare search fusion strategies on one index | Make fusion selectable, retain RRF, add a second algorithm and explain how each ranks the same candidates. Add retrieval profiles. |
+| 5b2 | Keep several indexes per subject | Build, list, switch and delete indexes made with built-in presets, one of them active. Expose chunker selection. Plain indexing updates the active index. |
+| 5c | Compare search fusion strategies on one index | Make fusion selectable, retain RRF, add a second algorithm and explain how each ranks the same candidates. Add retrieval profiles, with both gates fixing their own channels, fusion and depth. |
 | 5d | Index with Granite-Docling and optional MinerU2.5 | Add both OCR adapters, offline model management and platform checks. Keep Docling + RapidOCR as default. Package MinerU in `groundly[research]`. Read OCR languages from `.groundly/config.toml`. |
 | 5e | Split passages by topic changes using local BGE-M3 | Add experimental semantic chunking and compare its boundaries, cost and retrieval quality with structural and fixed-size chunking on identical extractions. |
 | 9b | Back up and restore | Back up every subject with its test history to a folder, on a timer, and restore, on the bundle's reader and writer. Add `groundly config`, the Share dialog and the page controls for bundles and backups. |
 | 9c | Pair remote devices | Serve the page on the Tailscale socket to paired devices, pair and revoke them, limit request bodies there, and review its security. |
 | 9d | Inspect activity and traces | Log what hosts and jobs are doing, show it with a minimal trace view, and add the header status pill. |
 | 10 | Validate and release Groundly 2.0 | Close the parity matrix, review security, compare performance against Phase 0, smoke-test supported platform installs and publish release documentation. Every item in a `later` issue is fixed or dropped by Paul. |
+
+Where §5 or the Phase 5 overview still describes 5b differently (refusing searches on an outdated index, plain indexing on standard Docling, profiles and OCR languages in 5b), the 5b1 and 5b2 designs replace it when they land.
 
 The [Phase 5 overview](2026-12-14-v2-phase-5-extension-proofs-design.md) covers its PRs. Each records the adapter and registration diffs for a new strategy and runs benchmarks through the product pipeline. Every phase gets its own design, plan and acceptance record.
 

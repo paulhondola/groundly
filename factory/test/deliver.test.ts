@@ -824,6 +824,7 @@ test("a blocker says what it breaks, and only one that breaks nothing can be def
   await refuses("an unknown word", /what it breaks/, { ...blocker, breaks: ["speed"] });
   await refuses("none beside a break", /what it breaks/, { ...blocker, breaks: ["none", "privacy"] });
   await refuses("deferred without an issue", /issue/, { ...minor, deferred: "later" });
+  await refuses("deferred to another repository", /issue/, { ...minor, deferred: "https://github.com/x/y/issues/9" });
   await refuses("deferred with a break", /can't wait/, { ...deferred, breaks: ["citations"] });
 });
 
@@ -841,6 +842,17 @@ test("a deferred blocker needs no fix, stays in later reviews and doesn't hold t
   assert.deepEqual((await ready(f.root, noWait)).deferred, [deferred]);
   merges(f);
   assert.equal(land(f.root).next.step, "done");
+});
+
+test("a review recorded before blockers said what they break still loads", (t) => {
+  const f = published(t);
+  const { breaks: _, ...old } = blocker;
+  const waived = { ...old, problem: "noise", waived: "by design" };
+  save(f.root, { ...recorded(f.root), ci: { head: f.head(), result: "passed", runId: 5, attempt: 1 },
+    review: reviewReport(f, { findings: [old, waived] }) });
+  assert.deepEqual(nextStep(f.root), { step: "fix-review", blockers: [old] });
+  review(f.root, reviewReport(f));
+  assert.deepEqual(recorded(f.root).review?.findings, [waived]);
 });
 
 test("a deferred blocker reported again with a break is open again", (t) => {
@@ -1265,6 +1277,25 @@ test("a database version main also changed goes to a resolver before landing", a
   assert.equal(update(f.root).next.step, "publish");
 });
 
+test("a database clash settled in a second commit still leaves the merge to Paul", async (t) => {
+  for (const landing of [false, true]) {
+    const f = await migrated(t);
+    if (landing) await ready(f.root, noWait);
+    f.pushMain({ [DB]: schema(4, "b") });
+    const step = () => (landing ? land(f.root) : update(f.root));
+    assert.equal(step().next.step, "resolve");
+    f.git("merge", "--no-edit", "origin/main");
+    const merge = f.head();
+    f.commit("Renumber", { [DB]: schema(5, "b") });
+    assert.throws(step, /isn't the expected merge/);
+    start(f.root, PLAN_PATH, { accept: true });
+    const run = recorded(f.root);
+    assert.deepEqual(run.resolved, [merge]);
+    assert.equal(run.landing?.resolving, undefined);
+    assert.equal(run.landing?.hold, landing ? "conflict resolved by an agent" : undefined);
+  }
+});
+
 test("update refuses", async (t) => {
   const refuses = (name: string, pattern: RegExp, make: (t: TestContext) => Fixture | Promise<Fixture>) =>
     t.test(name, async (t) => {
@@ -1311,6 +1342,16 @@ test("a conflict resolved outside the script still leaves the merge to Paul", (t
   assert.throws(() => update(f.root), /differs from Git's own merge/);
   start(f.root, PLAN_PATH, { accept: true });
   assert.deepEqual(recorded(f.root).resolved, [f.head()]);
+});
+
+test("a conflict resolved before the run starts needs Paul's yes", (t) => {
+  const f = fixture(t);
+  f.commit("Notes", { "shared file.txt": "branch\n" });
+  f.pushMain({ "shared file.txt": "main\n" });
+  finishedByHand(f);
+  assert.throws(() => start(f.root, PLAN_PATH), /resolved a conflict with main.*remerge-diff/s);
+  assert.equal(load(f.root), null);
+  assert.equal(start(f.root, PLAN_PATH, { accept: true }).resolved, undefined);
 });
 
 test("accepting Git's own merge doesn't count as a resolved conflict", (t) => {
@@ -1598,6 +1639,18 @@ test("a difference from the spec waits for Paul's decision before the review", a
   note(f.root, "Decided 2: accepted. Differs from the spec: yes, on purpose");
   assert.throws(() => note(f.root, "Decided 2: again"), /no open difference/);
   assert.equal(nextStep(f.root)?.step, "review");
+});
+
+test("only a difference that breaks nothing can be deferred", (t) => {
+  const f = published(t);
+  save(f.root, { ...recorded(f.root), ci: { head: f.head(), result: "passed", runId: 5, attempt: 1 } });
+  note(f.root, "Task 1: Differs from the spec: the Host check is missing. Breaks: security");
+  note(f.root, "Task 1: Differs from the spec: the label is wrong. Breaks: none");
+  const issue = "deferred, https://github.com/o/r/issues/9";
+  assert.throws(() => note(f.root, `Decided 1: ${issue}`), /doesn't end with "Breaks: none"/);
+  note(f.root, `Decided 2: ${issue}`);
+  const next = nextStep(f.root);
+  assert.match(next?.step === "ask" ? next.reason : "", /^1: Task 1: .*security$/m);
 });
 
 test("ready refuses an undecided difference from the spec", async (t) => {

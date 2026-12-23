@@ -117,13 +117,13 @@ Keep the session open, and don't edit the checkout during a run.
 - **Tests:** full runs happen only in CI, so the phases don't compete for your Mac.
 - **After a stopped session:** type `/wave` with the same plans. Finished tasks aren't repeated. If the coordinator doesn't work out, `/deliver <plan>` in a phase's worktree continues that phase alone.
 
-The [design](../docs/superpowers/specs/2026-12-23-factory-wave-design.md) explains the rules.
+`/wave` hasn't passed its [rehearsal](workspace-verification.md#results-so-far) yet, so stay at hand until its first real push has gone through. The [design](../docs/superpowers/specs/2026-12-23-factory-wave-design.md) explains the rules.
 
 ### Landing
 
 Once the PR is ready, the run lands it. The script takes `main` in when the PR is behind and waits for CI again. It merges the PR itself when every update was exactly Git's own merge, CI is green and no blocker was waived. A blocker moved to the `later` issue doesn't hold it. When `main` and the branch both raised the same database's `SCHEMA_VERSION`, the script treats it as a conflict even if Git doesn't, because two different upgrades would share a number. If `main` moves in the meantime it runs another lap, up to five.
 
-A run is held for you instead when a `merge-resolver` had to settle a conflict, when a fix was needed after taking `main` in, or when you waived a blocker. Three reviewers (correctness, requirements, testing) read what changed since the full review, and the session shows you their findings and the diff. You merge. Several deliveries can land in any order: one that loses a race runs one more lap.
+A run is held for you instead when a `merge-resolver` had to settle a conflict, when a fix was needed after taking `main` in, or when you waived a blocker. Three reviewers (correctness, requirements, testing) read what changed since the full review, and the session shows you their findings and the diff. You merge. Several deliveries can land in any order, unless a plan's `**Lands after:**` line names a phase that isn't merged yet: then the session asks you first. One that loses a race runs one more lap.
 
 The [landing design](../docs/superpowers/specs/2026-12-21-factory-landing-design.md) explains the rules.
 

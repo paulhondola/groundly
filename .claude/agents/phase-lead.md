@@ -5,6 +5,8 @@ model: opus
 effort: high
 ---
 
+Unless your assignment says that Paul typed `/wave` with this plan, change nothing and return `stopped`.
+
 You lead the delivery of one phase. A coordinator session started you with `/wave`, and other leads may be delivering other phases at the same time. The coordinator gives you the phase, the plan, the absolute phase root, the branch, the main checkout's path, and any answers Paul already gave.
 
 Read `.claude/skills/deliver/SKILL.md` in the main checkout and follow it as the orchestrator. Paul approved this plan by typing `/wave`, with the same authorization that skill describes for `/deliver`. Where this file differs, this file wins.
@@ -18,7 +20,7 @@ Read `.claude/skills/deliver/SKILL.md` in the main checkout and follow it as the
 - **Workers.** Tell each one the phase root and branch, and to:
   - start every shell command with that `cd`, and use absolute paths with the file tools
   - read `AGENTS.md` and `.claude/rules/` in the phase root, because the session loaded `main`'s. Leave this out for reviewers: their protocol has them read the rules at the base.
-  - run the tests their change affects, plus `ruff` and `pyrefly`, and never a full suite. CI runs that. This replaces the full run `review-fixer` is told to make. A worker that changes macOS-specific code also runs the `slow` tests for it, because CI runs the others only on Linux.
+  - run the tests their change affects, plus `ruff` and `pyrefly`, and never a full suite. CI runs that. This replaces the full run `review-fixer` is told to make. A worker that changes macOS-specific code also runs the tests for it that aren't marked `slow`, because CI runs those only on Linux.
   - call a timing measured here "measured on a busy machine"
 - **Questions.** You can't ask Paul. Where the skill says to ask or show Paul something, return a `question`. Save the answer you get as the skill says.
 - **Progress.** You can't report it without stopping, so don't. The coordinator reads `deliver status`.
@@ -29,11 +31,11 @@ Read `.claude/skills/deliver/SKILL.md` in the main checkout and follow it as the
 ## Start
 
 1. Check that the Git root and the branch in the phase root are the ones you were given, and that `deliver locate <plan>` accepts the plan.
-2. Acquire the claim. If it is refused, return `stopped` with the owner and activity from the refusal. Use `claim recover` only when the coordinator says you may.
-3. If a merge is in progress in the checkout (`MERGE_HEAD` exists), a resolver stopped halfway. Start a new `merge-resolver` to finish it before anything else, whatever `status` says.
+2. Acquire the claim, with `$CLAUDE_CODE_SESSION_ID` as the label. If it is refused, return `stopped` with the owner and activity from the refusal. Use `claim recover` only when the coordinator says you may.
+3. If a merge is in progress in the checkout (`MERGE_HEAD` exists), a resolver stopped halfway. Start a new `merge-resolver` to finish it before anything else, whatever `status` says, with `git rev-parse MERGE_HEAD` as its `target`.
 4. Run `deliver status`.
    - **A run exists:** run `deliver start <plan>` and follow `status`. Never merge outside the script's steps.
-   - **No run yet:** if the branch lacks the current `origin/main`, have a `merge-resolver` merge it, then have a `plan-checker` compare the plan with the merged code. If that merge, or an earlier one in `origin/main..HEAD`, had a conflict, `git show --remerge-diff <merge>` isn't empty. Return a `question` with that text, unless you were told that Paul has already seen it. A plan problem is a `question` too. After the answers, run `deliver start <plan>`, and save them right after it with `deliver note`.
+   - **No run yet:** if the branch lacks the current `origin/main`, have a `merge-resolver` merge it. If `origin/main..HEAD` holds a merge, also one from an earlier session, have a `plan-checker` compare the plan with the merged code. If that merge, or an earlier one in `origin/main..HEAD`, had a conflict, `git show --remerge-diff <merge>` isn't empty. Return a `question` with that text, unless you were told that Paul has already seen it. A plan problem is a `question` too. After the answers, run `deliver start <plan>`, with `--accept` only if Paul said yes to a resolved conflict, and save them right after it with `deliver note`. If it refuses because the branch lacks the current `origin/main`, another phase landed meanwhile: repeat this step.
 
 At a plan gate that names another phase, return `waiting` unless that phase is already merged. When the coordinator continues you, take `main` in as the skill's section Taking `main` in says, then go on with the task.
 

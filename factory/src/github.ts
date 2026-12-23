@@ -147,7 +147,7 @@ function requiredRoles(run: Run, open: Set<string>): string[] | null {
 
 // Records the review of the current commit.
 export function review(root: string, report: Review) {
-  const { run } = publishedRun(root);
+  const { run, pr } = publishedRun(root);
   requireCondition(Array.isArray(report?.coverage) && Array.isArray(report?.findings), "Not a review report");
   requireCondition(report.head === run.head, "The review is stale: it covers another commit");
   requireCondition(report.mergeBase === mergeBase(root), "The review used another merge base");
@@ -172,7 +172,9 @@ export function review(root: string, report: Review) {
     requireCondition(nothing || (breaks.length && breaks.every((word) => BREAKS.includes(word))),
       `A blocker says what it breaks: ${BREAKS.join(", ")} or none`);
     if (finding.deferred === undefined) continue;
-    requireCondition(/^https:\/\/\S+\/issues\/\d+$/.test(finding.deferred), "A deferred blocker needs the URL of its issue");
+    const issues = pr.url.replace(/pull\/\d+$/, "issues/");
+    requireCondition(finding.deferred.startsWith(issues) && /^\d+$/.test(finding.deferred.slice(issues.length)),
+      `A deferred blocker needs the URL of its issue: ${issues}<number>`);
     requireCondition(nothing, `Only a blocker that breaks nothing can be deferred: ${breaks.join(", ")} can't wait`);
   }
   // A later review reads only the fix, so earlier advice and waivers it doesn't mention still count.

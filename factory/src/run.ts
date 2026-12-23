@@ -5,7 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { branch, fetchMain, git, head, isAncestor, isClean, ownMerge, requireCondition } from "./git.ts";
 import { findPr, type PullRequest } from "./github.ts";
 import { parsePlan, type Plan } from "./plan.ts";
-import { requireRenumbered } from "./schema.ts";
+import { requireRenumbered, schemaClashes } from "./schema.ts";
 
 export interface CiRecord {
   head: string;
@@ -275,6 +275,14 @@ function onlyDeclaresRules(root: string, since: string, planPath: string): boole
   return rest(since) === rest("HEAD");
 }
 
+// This branch's merges since a commit that someone had to settle: Git's own merge would differ, or
+// would have kept two versions of one database under the same number.
+function resolvedMerges(root: string, from: string): string[] {
+  return git(root, "rev-list", "--merges", `${from}..HEAD`, "^origin/main").split("\n").filter(Boolean)
+    .filter((merge) => ownMerge(root, `${merge}^1`, `${merge}^2`) !== git(root, "rev-parse", `${merge}^{tree}`)
+      || schemaClashes(root, `${merge}^1`, `${merge}^2`).length > 0);
+}
+
 export function start(root: string, planPath: string, { accept = false } = {}): Run {
   const current = load(root);
   const workBranch = branch(root);
@@ -313,9 +321,7 @@ export function start(root: string, planPath: string, { accept = false } = {}): 
     // The findings stay, because a waiver must still hold the PR.
     const review = current.landing || onlyDeclaresRules(root, current.head, planPath) ? current.review : current.review && { ...current.review, head: "" };
     const { update, landing: before, ...rest } = current;
-    // A merge that differs from Git's own had a conflict someone resolved, so Paul merges.
-    const settled = git(root, "rev-list", "--merges", `${current.head}..HEAD`, "^origin/main").split("\n").filter(Boolean)
-      .filter((merge) => ownMerge(root, `${merge}^1`, `${merge}^2`) !== git(root, "rev-parse", `${merge}^{tree}`));
+    const settled = resolvedMerges(root, current.head);
     const landing = before && settled.length
       ? { ...before, resolving: undefined, hold: before.hold ?? "conflict resolved by an agent" } : before;
     return save(root, { ...rest, base, planBlob, head: head(root), review, ...(landing ? { landing } : {}),
@@ -325,6 +331,9 @@ export function start(root: string, planPath: string, { accept = false } = {}): 
   requireCondition(plan.tasks.some((task) => task.marks.includes(false)), "The plan has nothing left to do");
   const base = git(root, "rev-parse", "origin/main");
   requireCondition(isAncestor(root, base, "HEAD"), "The branch doesn't contain the current origin/main");
+  const resolved = accept ? [] : resolvedMerges(root, base);
+  requireCondition(!resolved.length, `Someone resolved a conflict with main before this run. Paul reads it first: ${
+    resolved.map((merge) => `git show --remerge-diff ${merge}`).join(", ")}`);
   checkFiles(root, base, plan.body);
   return save(root, {
     plan: planPath,
@@ -414,6 +423,8 @@ export function note(root: string, text: string): Run {
   const run = loadActive(root);
   const decided = DECIDED.exec(text.trim())?.[1];
   requireCondition(!decided || openDifferences(run).includes(Number(decided)), `Note ${decided} has no open difference from the spec`);
+  requireCondition(!/^Decided \d+:\s*deferred\b/i.test(text.trim()) || /\bBreaks: none\.?$/.test(run.notes[Number(decided) - 1] ?? ""),
+    `Note ${decided} doesn't end with "Breaks: none", so Paul decides it`);
   return save(root, { ...run, notes: [...run.notes, text.trim()] });
 }
 
