@@ -4,6 +4,7 @@
 | --- | --- | --- |
 | `/phase <phase or idea>` | A phase you want to build | An approved spec and a committed plan |
 | `/deliver <plan>` | That plan | A merged PR, or one held for you to merge |
+| `/wave <plan> [<plan> ...]` | Several such plans | The same for each, from one session |
 | `/retro <plan>` | The merged run | What worked, what didn't, and the changes to approve |
 
 ## The pipeline
@@ -101,13 +102,26 @@ Keep the session open, and don't edit the checkout during a run.
 - **Status:** invoke the delivery skill with no plan in the phase workspace. Status is read-only and available to another session.
 - **Resume:** after a stopped session, reopen the same workspace and invoke delivery with the same plan. Finished tasks aren't repeated.
 - **Recover a writer:** if a stopped session left a claim, confirm that its orchestrator, agents and post-ready monitor are stopped. Use the owner ID in the refusal with `node factory/src/cli.ts claim recover <owner> <activity> <new-session-label>` in the same workspace. Pass the new token when invoking the skill again and to guarded commands via `GROUNDLY_FACTORY_CLAIM`. Keep that token local. A normal handoff releases the claim with `claim release`. A finished delivery needs no recovery: `/retro` takes its claim over once the PR is merged.
-- **Change the plan or incorporate `main`:** commit the approved change, then resume delivery. The script asks for acceptance when the plan has changed or a merge has been added.
+- **Change the plan:** commit the approved change, then resume delivery. The script asks for acceptance when the plan has changed, or when another branch was merged.
+- **Take in `main` before landing:** `deliver update` does it when CI can't run because of a conflict, or when a task needs another phase's code. A conflict goes to a `merge-resolver`, and you merge that PR.
 
 - **Differences from the spec:** an agent that leaves a gap says so in a note containing `Differs from the spec:`. The script won't go on to the review until each one is decided, saved as `Decided <note number>: ...`. You decide, except on one that breaks nothing: that goes into the phase's `later` issue. The [design](../docs/superpowers/specs/2026-12-23-factory-later-design.md) draws the line.
 
+### Several phases at once
+
+`/wave <plan> [<plan> ...]` delivers up to three plans at the same time. Type it in a session started in the main checkout, on a clean `main`. It approves each plan you name. The session coordinates: it starts one `phase-lead` agent per phase, brings you their questions and decides which PR lands next. Each lead follows `/deliver` in its phase's worktree.
+
+- **Leave the main checkout alone until the wave ends.** Other work needs its own worktree.
+- **Order:** a plan names the phases that must be merged first in its header, as ``**Lands after:** `<phase>` ``.
+- **Status:** `/wave` without a plan shows where each phase stands. Typed again with a plan, it adds that plan.
+- **Tests:** full runs happen only in CI, so the phases don't compete for your Mac.
+- **After a stopped session:** type `/wave` with the same plans. Finished tasks aren't repeated. If the coordinator doesn't work out, `/deliver <plan>` in a phase's worktree continues that phase alone.
+
+The [design](../docs/superpowers/specs/2026-12-23-factory-wave-design.md) explains the rules.
+
 ### Landing
 
-Once the PR is ready, the run lands it. The script takes `main` in when the PR is behind and waits for CI again. It merges the PR itself when that update was exactly Git's own merge, CI is green and no blocker was waived. A blocker moved to the `later` issue doesn't hold it. When `main` and the branch both raised the same database's `SCHEMA_VERSION`, the script treats it as a conflict even if Git doesn't, because two different upgrades would share a number. If `main` moves in the meantime it runs another lap, up to five.
+Once the PR is ready, the run lands it. The script takes `main` in when the PR is behind and waits for CI again. It merges the PR itself when every update was exactly Git's own merge, CI is green and no blocker was waived. A blocker moved to the `later` issue doesn't hold it. When `main` and the branch both raised the same database's `SCHEMA_VERSION`, the script treats it as a conflict even if Git doesn't, because two different upgrades would share a number. If `main` moves in the meantime it runs another lap, up to five.
 
 A run is held for you instead when a `merge-resolver` had to settle a conflict, when a fix was needed after taking `main` in, or when you waived a blocker. Three reviewers (correctness, requirements, testing) read what changed since the full review, and the session shows you their findings and the diff. You merge. Several deliveries can land in any order: one that loses a race runs one more lap.
 
@@ -138,9 +152,9 @@ pnpm test
 | `src/plan.ts` | Splits a plan into tasks and boxes |
 | `src/run.ts` | The run record and history, the task and fix checks, and the next step |
 | `src/github.ts` | The PR, CI, the review and readiness |
-| `src/land.ts` | Taking `main` in, holding a run and merging the PR |
+| `src/land.ts` | Taking `main` in, before landing too, holding a run and merging the PR |
 | `src/schema.ts` | Finds a database version that `main` or another open phase also changed |
 | `src/session.ts` | Finds the worktree a Claude Code session was started in |
 | `src/git.ts` | Runs `git` and `gh` |
 
-The instructions are in `.claude/skills/phase/` and `.claude/skills/deliver/`, and the agents in `.claude/agents/`. Claude Code only loads them from there. CI runs the type check and the tests.
+The instructions are in `.claude/skills/phase/`, `.claude/skills/deliver/` and `.claude/skills/wave/`, and the agents in `.claude/agents/`. Claude Code only loads them from there. CI runs the type check and the tests.

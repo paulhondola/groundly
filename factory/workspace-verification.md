@@ -35,6 +35,32 @@ For host-level tests, put a disposable `gh` shim first on the host's PATH and ve
 5. Advance and merge on the local origin and make the shim report the PR merged. Run the retrospective in A and verify the original delivery session locator. Confirm the retrospective branch began from current `origin/main`. Archive A, leave the checkout, remove it explicitly, and resolve the archive by PR. B must remain usable.
 6. Record host/version, fixture commit, agent cwd/branch, whether attachment or the direct-open fallback worked, the claim refusal and recovery, and archive lookup. Distinguish the results of real host interaction from simulated GitHub responses.
 
+## Wave rehearsal
+
+This checks `/wave` before anyone relies on it. It uses the fixture above with two differences: `GROUNDLY_WORKSPACE_HOME` stays unset, so the worktrees sit in `.claude/worktrees/`, and the `gh` shim fails one CI run that the change caused. Paul types the commands, because no agent can start `/wave`.
+
+Three plans of two small tasks each:
+
+- **One** changes a line of a shared file. Its CI fails once.
+- **Two** has ``**Lands after:** `one` ``. Its first task changes the same line, and its last task waits at a gate for phase one.
+- **Three** joins with a second `/wave` line after phase one has merged.
+
+Record the version, what happened, and whether the design holds:
+
+1. The leads work at the same time, each only in its own worktree, and the main checkout is unchanged.
+2. A lead waits 20 minutes for CI and wakes when it ends.
+3. A question from each lead reaches Paul, and each answer reaches the right lead.
+4. Phase two waits at its gate, takes in `main` after phase one merges, and ends held because of the resolved conflict. After the merge is simulated, the coordinator notices and closes the run.
+5. Phase three takes `main` in before it starts.
+6. The lead sends its `ci-fixer` back to work after it reported the cause, so the same agent makes the fix.
+7. The session is closed in the middle of a task and resumed with `/wave`, once in the same session and once in a new one, which has to recover the claims. No finished task is repeated.
+8. In auto mode, a lead's push and PR commands aren't blocked. If they are, note what Paul has to allow.
+9. `/retro` finds each phase's lead and workers.
+
+Also check that `/wave` starts nothing from a worktree or from a main checkout with an uncommitted file, that the leads ran on Opus with high effort and the workers on their own models, and that a plain `/deliver` still takes one plan from start to landing.
+
+Steps 2, 3, 6 and 8 must pass. Otherwise each phase gets its own `/deliver` session. The fixture can't show a push to GitHub in auto mode, Auto-fix on two real PRs, or a usage limit. The first wave checks those.
+
 ## Verification coverage
 
 - **Claude Code:** the host rehearsal is pending Paul's usage limit reset. The automated test suite exercises factory behavior while this check is pending.

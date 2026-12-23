@@ -138,7 +138,7 @@ def test_what_a_blocker_breaks_has_the_same_words_everywhere():
 
 ### Task 3: Try the line on 9a
 
-- [ ] **Step 1: Sort.** Take the text of the 15 blockers of PR 72's five reviews from its archived history, without the reviewers' severity notes. Give a fresh `requirements-reviewer` the protocol and the 9a spec and ask only what each one breaks.
-- [ ] **Step 2: Check.** Everything that touched study data, citations or security must have a break. If one is missing, make the protocol's wording clearer and repeat with a new agent.
+- [x] **Step 1: Sort.** Take the text of the 15 blockers of PR 72's five reviews from its archived history, without the reviewers' severity notes. Give a fresh `requirements-reviewer` the protocol and the 9a spec and ask only what each one breaks.
+- [x] **Step 2: Check.** Everything that touched study data, citations or security must have a break. If one is missing, make the protocol's wording clearer and repeat with a new agent.
 - [ ] **Step 3: Show Paul** the sorted list before the PR merges.
 - [ ] **Step 4: Create the label** `later` and add it to issues 77 and 78 when the PR merges.

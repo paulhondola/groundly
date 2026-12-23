@@ -35,7 +35,7 @@ Read these before changing code. Claude Code loads them automatically; other age
 | `tests` | Cross-package architecture, contract, integration and security tests |
 | `bench` | Benchmark inputs |
 | `tooling` | Development tooling (fixture generator) |
-| `factory` | Standalone TypeScript project behind `/phase` (plan a phase), `/deliver` (take an approved plan to a reviewed PR) and `/retro` (learn from a finished run) |
+| `factory` | Standalone TypeScript project behind `/phase` (plan a phase), `/deliver` (take an approved plan to a reviewed PR), `/wave` (deliver several plans at once) and `/retro` (learn from a finished run) |
 
 Checks, from the repository root:
 

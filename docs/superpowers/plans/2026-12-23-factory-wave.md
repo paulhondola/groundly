@@ -39,11 +39,11 @@
 **Interfaces:**
 - Produces: `requireSessionHere(root, session?, projects?)`, signature unchanged. It accepts a session whose first recorded folder is in the main checkout. Otherwise it judges the last recorded folder, as before.
 
-- [ ] **Step 1: Prepare the branch**
+- [x] **Step 1: Prepare the branch**
 
 The other plan's tasks are committed. Merge `origin/main` if it moved. Compare what changed since this plan was written (`git diff f7d991de HEAD -- factory/src .claude/skills .claude/agents`) and correct the plan first where it no longer fits.
 
-- [ ] **Step 2: Write the failing test**
+- [x] **Step 2: Write the failing test**
 
 In that test, after `session("main", main);` add the coordinator, whose shell went into another phase, and include it in the accepted list:
 
@@ -56,13 +56,13 @@ In that test, after `session("main", main);` add the coordinator, whose shell we
 
 `"wrong"` (started in `phase`, now in `other`) must still be refused. Correct the comment above `session`: the last folder counts, except for a session that started in the main checkout.
 
-- [ ] **Step 3: Run it.** `node --test test/claim.test.ts` in `factory`. Expected: FAIL with "This session was started in …/other".
+- [x] **Step 3: Run it.** `node --test test/claim.test.ts` in `factory`. Expected: FAIL with "This session was started in …/other".
 
-- [ ] **Step 4: Implement.** Return the first and the last recorded `cwd` from the transcript, skipping lines that don't parse. Map each to its worktree with the existing deepest-match rule. A folder in no registered worktree still passes.
+- [x] **Step 4: Implement.** Return the first and the last recorded `cwd` from the transcript, skipping lines that don't parse. Map each to its worktree with the existing deepest-match rule. A folder in no registered worktree still passes.
 
-- [ ] **Step 5: Run it again.** Expected: PASS. Then `pnpm check`.
+- [x] **Step 5: Run it again.** Expected: PASS. Then `pnpm check`.
 
-- [ ] **Step 6: Commit** as `fix(factory): judge a session in the main checkout by where it started`.
+- [x] **Step 6: Commit** as `fix(factory): judge a session in the main checkout by where it started`.
 
 ### Task 2: `deliver update` takes `main` in before landing
 
@@ -88,7 +88,7 @@ In that test, after `session("main", main);` add the coordinator, whose shell we
 | `HEAD` merges a commit of `origin/main` onto the run's head | `update` | Accepts or refuses it by the landing's rules, and refuses a merge that changes the plan or its boxes |
 | Any other new merge | `ask`, as today | Refuses |
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 After `resolve` and before the landing's conflict tests, add a helper and these tests. Import `update` from `../src/land.ts`. `resolve(f, ref)`, `migrated`, `reviewed`, `readied`, `schema` and `DB` exist.
 
@@ -240,9 +240,9 @@ test("update refuses", async (t) => {
 
 Change the existing test "merging main needs acceptance" to the new rule. It merges a side branch instead of `main` (`git switch -c side main`, one commit, back, `git merge --no-edit side`) and keeps its assertions that `start` refuses with `/merge/i` and that `--accept` works. Rename it "merging another branch needs acceptance".
 
-- [ ] **Step 2: Run them.** `node --test test/deliver.test.ts`. Expected: FAIL, `update` isn't exported.
+- [x] **Step 2: Run them.** `node --test test/deliver.test.ts`. Expected: FAIL, `update` isn't exported.
 
-- [ ] **Step 3: Implement in `run.ts`**
+- [x] **Step 3: Implement in `run.ts`**
 
 - One exported helper returns the commit of `origin/main` that `HEAD` merges onto the run's head (exactly two parents), or null.
 - `needsAcceptance` compares the plan first, as today, then ignores such a merge.
@@ -250,15 +250,15 @@ Change the existing test "merging main needs acceptance" to the new rule. It mer
 - `status`, with no `landing` and after `needsAcceptance`: such a merge gives `update`, and a saved `update` at the run's head gives `resolve`. Both come before the task steps.
 - `start --accept` clears a saved `update`. If one was saved and the accepted commits include a merge, it adds that merge to `resolved`.
 
-- [ ] **Step 4: Implement in `land.ts` and `cli.ts`**
+- [x] **Step 4: Implement in `land.ts` and `cli.ts`**
 
 - Split what `land` has, without changing its behavior or messages: one function checks the merge at `HEAD` against a given target and returns the new `head` and `base`. `land` passes `resolving` or the fetched commit. `update` passes its saved target, or else the commit `HEAD` merges, or else the fetched commit. Another tries the merge and returns the conflicted paths, or null after a clean one.
 - `update` uses both. On acceptance it saves the new `head` and `base`, removes `update`, adds the merge to `resolved` if an agent resolved a conflict, and sets an existing review's `head` to `""`, the mark `start --accept` uses for "full review due".
 - The refusal while landing says to use `deliver land`.
 
-- [ ] **Step 5: Run the tests.** The new tests and every landing test pass, the latter unchanged. Then `pnpm check` and `pnpm test`.
+- [x] **Step 5: Run the tests.** The new tests and every landing test pass, the latter unchanged. Then `pnpm check` and `pnpm test`.
 
-- [ ] **Step 6: Commit** as `feat(factory): take main in before landing`.
+- [x] **Step 6: Commit** as `feat(factory): take main in before landing`.
 
 ### Task 3: `ready` leaves conflicts to landing
 
@@ -270,7 +270,7 @@ Change the existing test "merging main needs acceptance" to the new rule. It mer
 - Consumes: `run.resolved` from Task 2.
 - Produces: `ready` accepts `mergeable` `MERGEABLE` and `CONFLICTING`, and still refuses `UNKNOWN`. With a non-empty `run.resolved` the new `landing` has `hold: "conflict resolved by an agent"`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 - In "ready refuses", remove the row `"conflict"`.
 - Replace "ready refuses a database version main also changed" with "ready leaves a database version main also changed to landing": the same setup, then `await ready(f.root, noWait)` and `assert.deepEqual(land(f.root).next, { step: "resolve", target: f.git("rev-parse", "origin/main"), conflicts: [DB] })`.
@@ -304,13 +304,13 @@ test("a conflict an agent resolved before landing leaves the merge to Paul", asy
 });
 ```
 
-- [ ] **Step 2: Run them.** Expected: FAIL with "The PR conflicts with main", "main also changed the database", and `land` instead of `held`.
+- [x] **Step 2: Run them.** Expected: FAIL with "The PR conflicts with main", "main also changed the database", and `land` instead of `held`.
 
-- [ ] **Step 3: Implement.** Refuse only `UNKNOWN`, with its message. Set `hold` when `run.resolved` has entries. Remove the refusal for a clash with `main` and its unused import. `openPhaseClashes` stays.
+- [x] **Step 3: Implement.** Refuse only `UNKNOWN`, with its message. Set `hold` when `run.resolved` has entries. Remove the refusal for a clash with `main` and its unused import. `openPhaseClashes` stays.
 
-- [ ] **Step 4: Run** `pnpm check` and `pnpm test`. Expected: PASS.
+- [x] **Step 4: Run** `pnpm check` and `pnpm test`. Expected: PASS.
 
-- [ ] **Step 5: Commit** as `feat(factory): let landing settle a conflict that appears after the review`.
+- [x] **Step 5: Commit** as `feat(factory): let landing settle a conflict that appears after the review`.
 
 ### Task 4: The existing instructions know about waves
 
@@ -323,7 +323,7 @@ test("a conflict an agent resolved before landing leaves the merge to Paul", asy
 - Consumes: the steps `update` and `resolve` from Task 2.
 - Produces: the plan header line ``**Lands after:** `<phase>`, `<phase>` ``, which Task 5's coordinator reads.
 
-- [ ] **Step 1: Write the failing tests.** Add `"update"` to `STEPS`. Add:
+- [x] **Step 1: Write the failing tests.** Add `"update"` to `STEPS`. Add:
 
 ```python
 def test_taking_main_in_before_landing_is_the_scripts_step():
@@ -341,9 +341,9 @@ def test_a_plan_can_name_the_phases_it_lands_after():
     assert "`/wave <plan>`" in phase
 ```
 
-- [ ] **Step 2: Run** `uv run --locked pytest tests/architecture/test_delivery_agents.py -q`. Expected: FAIL.
+- [x] **Step 2: Run** `uv run --locked pytest tests/architecture/test_delivery_agents.py -q`. Expected: FAIL.
 
-- [ ] **Step 3: Edit the deliver skill**
+- [x] **Step 3: Edit the deliver skill**
 
 - After "A session started in the main checkout is yours to catch": the one exception is a `phase-lead` agent that a `/wave` started. It works from there and follows its own file where the two differ.
 - `ci` row: on `conflicted`, run `deliver update`, or `deliver land` when `status` shows a `landing`. `missing` and `pending` still go to Paul.
@@ -354,16 +354,16 @@ def test_a_plan_can_name_the_phases_it_lands_after():
 - Late rounds: they apply once `rounds.review.heads` in `status` has two entries, instead of "from the third review on". A full review caused by taking `main` in doesn't count.
 - The rule "Never edit … the plan beyond that one line" also allows a plan change Paul agreed to there.
 
-- [ ] **Step 4: Edit the others**
+- [x] **Step 4: Edit the others**
 
 - `phase`: the header line and its meaning. A task that needs another phase's code comes last, behind a gate that names the phase and says that `main` is taken in there. That phase is also on the header line. The handover offers `/wave <plan>`, typed in the main checkout, beside `/deliver <plan>`.
 - `merge-resolver`: it may be started before landing, and before a run begins with a `target` and no conflicts. It then merges and commits in the same way. If `MERGE_HEAD` already is `target`, it skips the merge command and finishes that merge. If it is another commit, it returns `blocked`.
 - `plan-checker`: when it gets a commit and a first open task, it checks only the remaining tasks against the code at that commit.
 - `retro`: in a wave the recorded session is shared. Open `~/.claude/projects/*/<session>/subagents/`, take the agents whose `.meta.json` has `agentType` `phase-lead` and the description `Deliver <phase>`, then those whose `parentAgentId` is one of these. A phase can have had several leads. The phase's lead and workers must have stopped, not the whole session. Report the coordinator's own tokens once, for the wave.
 
-- [ ] **Step 5: Run the architecture tests.** `uv run --locked pytest tests/architecture -q`. Expected: PASS.
+- [x] **Step 5: Run the architecture tests.** `uv run --locked pytest tests/architecture -q`. Expected: PASS.
 
-- [ ] **Step 6: Commit** as `docs(factory): prepare the delivery instructions for waves`.
+- [x] **Step 6: Commit** as `docs(factory): prepare the delivery instructions for waves`.
 
 ### Task 5: The coordinator and the lead
 
@@ -376,7 +376,7 @@ def test_a_plan_can_name_the_phases_it_lands_after():
 - Consumes: `deliver locate`, `status`, `update`, `land`, and the `**Lands after:**` line.
 - Produces: the returns `question`, `waiting`, `ready-to-land`, `held`, `done`, `stopped`, spelled the same in both files.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```python
 RETURNS = ("question", "waiting", "ready-to-land", "held", "done", "stopped")
@@ -396,9 +396,9 @@ def test_a_wave_is_started_by_a_person_and_its_leads_run_on_opus():
     assert "git push origin <branch>" in lead
 ```
 
-- [ ] **Step 2: Run it.** Expected: FAIL, the files don't exist.
+- [x] **Step 2: Run it.** Expected: FAIL, the files don't exist.
 
-- [ ] **Step 3: Write `phase-lead.md`** from the spec's sections "The lead", "What a lead returns", "Taking `main` in before landing" and "Tests". Also state:
+- [x] **Step 3: Write `phase-lead.md`** from the spec's sections "The lead", "What a lead returns", "Taking `main` in before landing" and "Tests". Also state:
 
 - Its input: plan, absolute phase root, branch, main checkout path, and any answers already given.
 - It runs the script as `cd <phase root> && node <main checkout>/factory/src/cli.ts <command>`, so an older phase branch works and every lead uses the same version.
@@ -409,7 +409,7 @@ def test_a_wave_is_started_by_a_person_and_its_leads_run_on_opus():
 - A `git merge` in progress in the checkout (`MERGE_HEAD` exists) belongs to a resolver that stopped. A new `merge-resolver` finishes it.
 - One return per reply, first line `<phase>: <word>`. Waiting for its own background command is not a return.
 
-- [ ] **Step 4: Write the `/wave` skill** from the spec's sections "`/wave`", "What a lead returns", "Held phases", "Updates", "Order" and "When something goes wrong". Also state:
+- [x] **Step 4: Write the `/wave` skill** from the spec's sections "`/wave`", "What a lead returns", "Held phases", "Updates", "Order" and "When something goes wrong". Also state:
 
 - Every command for a phase runs in a subshell, `(cd <phase root> && …)`, so the coordinator's own folder never moves.
 - The workspaces come from `git worktree list --porcelain`. The phase's own name is in `workspace current`.
@@ -418,9 +418,9 @@ def test_a_wave_is_started_by_a_person_and_its_leads_run_on_opus():
 - After each return, the main checkout is still on the noted commit and clean.
 - Every return ends that lead's turn to land.
 
-- [ ] **Step 5: Run the architecture tests.** Expected: PASS.
+- [x] **Step 5: Run the architecture tests.** Expected: PASS.
 
-- [ ] **Step 6: Commit** as `feat(factory): coordinate several deliveries from one session`.
+- [x] **Step 6: Commit** as `feat(factory): coordinate several deliveries from one session`.
 
 ### Task 6: Documentation
 
@@ -428,9 +428,9 @@ def test_a_wave_is_started_by_a_person_and_its_leads_run_on_opus():
 - Modify: `factory/README.md`, `AGENTS.md`, `factory/workspace-verification.md`
 - Modify: `docs/superpowers/specs/2026-12-21-factory-landing-design.md`, `docs/superpowers/specs/2026-12-16-deliver-orchestrator-design.md`
 
-- [ ] **Step 1: Edit.** README: a `/wave <plan> [<plan> ...]` row, a short "Several phases at once" section (start it in the main checkout, leave that checkout alone meanwhile, `/deliver` is the fallback), and `deliver update` under "During a run" and in the `src/land.ts` row. `AGENTS.md`: `/wave` in the `factory` row. The two designs: one line each that points to the wave design, and in the landing design that it reverses the decision against a coordinator. Runbook: a "Wave rehearsal" section with the fixture, the three plans and the nine steps from the spec.
-- [ ] **Step 2: Run** `uv run --locked pytest tests/architecture -q` and `uv run --locked ruff format --check .`. Expected: PASS.
-- [ ] **Step 3: Commit** as `docs(factory): describe waves`.
+- [x] **Step 1: Edit.** README: a `/wave <plan> [<plan> ...]` row, a short "Several phases at once" section (start it in the main checkout, leave that checkout alone meanwhile, `/deliver` is the fallback), and `deliver update` under "During a run" and in the `src/land.ts` row. `AGENTS.md`: `/wave` in the `factory` row. The two designs: one line each that points to the wave design, and in the landing design that it reverses the decision against a coordinator. Runbook: a "Wave rehearsal" section with the fixture, the three plans and the nine steps from the spec.
+- [x] **Step 2: Run** `uv run --locked pytest tests/architecture -q` and `uv run --locked ruff format --check .`. Expected: PASS.
+- [x] **Step 3: Commit** as `docs(factory): describe waves`.
 
 ### Task 7: Rehearsal
 

@@ -1,6 +1,6 @@
 # Deliver orchestrator
 
-> The [phase workspaces design](2026-12-17-factory-phase-workspaces-design.md) supersedes this document's shared-checkout assumption. Each delivery retains this orchestrator and task order inside its own phase worktree.
+> The [phase workspaces design](2026-12-17-factory-phase-workspaces-design.md) supersedes this document's shared-checkout assumption. Each delivery retains this orchestrator and task order inside its own phase worktree. The [factory waves design](2026-12-23-factory-wave-design.md) lets one session run several of these orchestrators as agents.
 
 Approved by Paul on 16 December 2026. Development tooling only. Nothing here ships with Groundly.
 

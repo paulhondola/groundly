@@ -1,6 +1,6 @@
 # Factory waves
 
-**Status:** approved by Paul on 23 December 2026, before [PR 79](https://github.com/paulhondola/groundly/pull/79) existed. The changes under [After PR 79](#after-pr-79) were made later that day and wait for Paul's approval together with the plan. Development tooling only. Nothing here ships with Groundly.
+**Status:** approved by Paul on 23 December 2026, before [PR 79](https://github.com/paulhondola/groundly/pull/79) existed. Paul approved the changes under [After PR 79](#after-pr-79) later that day, together with the plan. Development tooling only. Nothing here ships with Groundly.
 
 One Claude Code session coordinates the deliveries of a wave. It starts one lead agent per phase, and each lead runs today's `/deliver` steps in that phase's worktree.
 

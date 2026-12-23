@@ -2,6 +2,8 @@
 
 **Status:** approved by Paul on 21 December 2026.
 
+> The [factory waves design](2026-12-23-factory-wave-design.md) of 23 December reverses the decision below against a coordinator session.
+
 `/deliver` continues past "ready" and merges its own PR when that is provably safe. It supersedes "Paul merges" in the [deliver orchestrator design](2026-12-16-deliver-orchestrator-design.md) for those PRs only.
 
 ## Why
