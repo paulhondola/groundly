@@ -75,6 +75,8 @@ Every v1 capability at `d4cc0fb`, the v2 phase that ports, redesigns or retires 
 | Run queue | page | web/src | 8 | redesigned | group 3: run lane, 5 running and 10 waiting, one running job per subject; 8a spec: the run strip beside each button and runs in the jobs panel | `tests/server/test_run_lane.py::test_a_sixth_run_waits_while_five_work`, `tests/server/test_run_lane.py::test_an_eleventh_waiting_run_is_refused`, `tests/server/test_run_lane.py::test_two_runs_of_one_subject_never_work_together`, `tests/server/test_run_lane.py::test_a_waiting_run_behind_a_blocked_one_starts_first`, `tests/browser/test_runs.py::test_write_questions_shows_waiting_working_a_step_and_the_counts`, `tests/browser/test_runs.py::test_stop_and_remove_work_by_keyboard` |
 | Share dialog | page | web/src | 9 | pending | | |
 | Header status pill | page | web/src | 8 | pending | 8d spec: a live line under each course in the sidebar, and a group with Groundly's own state | |
+| Appearance: dark, light or the computer's setting | page | web/src | 8 | pending | 8d spec: a choice in Settings, applied before the first paint | |
+| Course list filter | page | web/src | 8 | retired | 8d spec: a sidebar of about ten courses doesn't need one | |
 | Devices popover | page | web/src | 9 | pending | 8d spec: a row in Settings, built in 9c | |
 | Backup settings | page | web/src | 9 | pending | | |
 | `start.json forwarding` | background | groundly/core/startfile.py, groundly/mcp/forward.py | 1 | redesigned | group 1: no local fallback; the relay forwards everything | `tests/contracts/test_runtime.py::test_untrusted_or_stale_file_reads_as_not_running` |
