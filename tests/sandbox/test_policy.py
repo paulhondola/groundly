@@ -43,6 +43,7 @@ def test_an_allowance_that_opens_the_home_is_refused(home, tmp_path, kind, allow
         policy.check(launch(**{kind: [path]}), home, [home / ".groundly", outside])
 
 
+@pytest.mark.slow
 @pytest.mark.skipif(sys.platform != "darwin", reason="F_GETPATH is macOS only")
 @pytest.mark.parametrize("kind", ["read", "write"])
 @pytest.mark.parametrize("folder", ["", ".groundly"])
