@@ -122,6 +122,7 @@ Every request is also refused, naming the cause, when:
 
 - the same chore is already waiting or working: same flow, subject and topic (`409`, with that job's id)
 - ten runs are already waiting (`409`)
+- the subject has a queued or running import, or a job under another spelling of its name (`409`, with that job's id)
 - no agent can run: the platform has no sandbox, Claude or its adapter is missing, or a check failed (`503`)
 - Groundly is stopping
 
@@ -150,7 +151,7 @@ A run is a job of kind `run`. It uses the job states and the job routes.
 
 Gate writes that were committed stay in every case. A stop that arrives while a gate is committing does not undo the commit, and the run still ends once.
 
-`jobs.db` goes to schema 4, upgraded in place. A run's row adds its flow, topic id, agent, gate writes and isolation result. Gate writes are four counts: maps stored, questions stored, questions rejected (a call refused as a whole counts none), reviews recorded. The isolation result is `held`, or `violated` with one of the codes below. The agent's text is never stored.
+`jobs.db` goes to schema 5, upgraded in place from 3 or from either 4 (Phase 9a and this phase each had builds that used 4), adding what is missing. A run's row adds its flow, topic id, agent, gate writes and isolation result. Gate writes are four counts: maps stored, questions stored, questions rejected (a call refused as a whole counts none), reviews recorded. The isolation result is `held`, or `violated` with one of the codes below. The agent's text is never stored.
 
 ## The run token
 
@@ -282,7 +283,7 @@ Core keeps the steps (the last 50) and the summary of every unfinished run and o
 | `GET /api/runs/agents` | New. Each agent with `available`, cause and install command. It starts the two services when needed, so the page asks only where a button would show. |
 | `GET /api/events` | New |
 | `GET /api/subjects`, `list_subjects` | Each subject says whether it has indexed material and whether it has a map, so the subject list can offer **Create topic map**. The tool's parameters don't change. |
-| `GET /api/jobs`, `GET /api/jobs/{id}` | `kind` is `index` or `run`. A run carries `run`: flow, topic id, agent, gate writes, isolation and, on the detail, steps and summary. |
+| `GET /api/jobs`, `GET /api/jobs/{id}` | `kind` is `index`, `import` or `run`. A run carries `run`: flow, topic id, agent, gate writes, isolation and, on the detail, steps and summary. |
 | `POST /api/jobs/{id}/cancel`, `/retry` | As under [The run lane](#the-run-lane) |
 | `GET /api/status`, `groundly status` | The bridge and the sandbox appear with state, cause and memory; the agents' memory is counted under the sandbox. On a platform with no sandbox, the sandbox's cause says so. Asking never starts them. Job counts cover both lanes. |
 | `groundly jobs` | Lists runs with their flow. `cancel` works on them. `retry` prints the refusal. |
@@ -324,7 +325,7 @@ Automated tests use a fake agent: a small ACP v2 program whose script the test w
 9. Stopping Core records unfinished runs `interrupted` and leaves no agent process. The next start resumes nothing.
 10. A run whose checks no longer pass at start fails with the cause and starts no agent.
 11. `retry` on a run is refused with its sentence, over HTTP and in the CLI.
-12. A `jobs.db` at schema 3 is upgraded in place and keeps its jobs.
+12. A `jobs.db` at schema 3, at Phase 9a's 4 or at this phase's 4 is upgraded in place to 5 and keeps its jobs.
 
 **Token and scope**
 
