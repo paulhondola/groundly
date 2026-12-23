@@ -99,7 +99,10 @@
   <section class="band pt-0">
     <div class="in">
       <h3 class="sub mt-0">What can be swapped</h3>
-      <p class="text-mute">Together that will make 36 setups, from only three readings and nine indexes.</p>
+      <p class="text-mute">
+        That will make 36 setups: 3 readings × 3 ways to split × 2 ways to combine × reranking on or
+        off. Only 3 readings and 9 indexes have to be built.
+      </p>
       <table class="stack">
         <thead>
           <tr>
