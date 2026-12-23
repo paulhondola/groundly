@@ -605,3 +605,65 @@ async def test_cancelling_a_run_whose_end_was_not_recorded_stops_no_other_job():
     await runner.cancel(run.id)
     assert not index.cancels["db"].is_set()
     await runner.shutdown()
+
+
+class FailingCancel(InMemoryJobStore):
+    """Refuses the save that would record a cancel, as a full disk does."""
+
+    broken = True
+
+    async def save(self, job: Job) -> None:
+        if self.broken and job.state in ("cancelling", "cancelled"):
+            raise OSError("disk full")
+        await super().save(job)
+
+
+async def test_a_run_is_told_to_stop_though_the_cancel_cannot_be_saved():
+    runner, store, _, runs = await make(FailingCancel())
+    run = await write(runner, "os")
+    handle = await runs.next()
+    with pytest.raises(OSError):
+        await runner.cancel(run.id)
+    assert handle.cancel.is_set()
+    assert (await runner.cancel(run.id)).state == "cancelling"
+    store.broken = False
+    handle.finish("cancelled")
+    assert (await done(store, run.id)).state == "cancelled"
+
+
+async def test_an_index_job_is_told_to_stop_though_the_cancel_cannot_be_saved():
+    runner, store, index, _ = await make(FailingCancel())
+    job = await runner.enqueue_index("os", None)
+    await index.next()
+    with pytest.raises(OSError):
+        await runner.cancel(job.id)
+    assert index.cancels["os"].is_set()
+    assert (await runner.cancel(job.id)).state == "cancelling"
+    store.broken = False
+    index.done("os")
+    await done(store, job.id)
+
+
+async def test_a_queued_index_job_stays_held_until_its_cancel_is_saved():
+    runner, store, index, runs = await make(FailingCancel())
+    first = await write(runner, "os", 1)
+    handle = await runs.next()
+    job = await runner.enqueue_index("os", None)
+    with pytest.raises(OSError):
+        await runner.cancel(job.id)
+    assert (await store.get(job.id)).state == "queued"
+    assert runner.active("os") is not None and runner.queued() == 1
+    second = await write(runner, "os", 2)
+    # A run elsewhere wakes whatever waits on the lane.
+    await write(runner, "db")
+    assert (await runs.next()).job.subject == "db"
+    await asyncio.sleep(0.05)
+    assert index.entered.empty()
+    handle.finish()
+    await done(store, first.id)
+    assert await index.next() == "os"
+    await runs.none_starts()  # the index job goes first
+    assert (await store.get(second.id)).state == "queued"
+    index.done("os")
+    await done(store, job.id)
+    assert (await runs.next()).job.id == second.id

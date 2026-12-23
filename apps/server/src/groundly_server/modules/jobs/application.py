@@ -302,18 +302,20 @@ class JobRunner:
                 job = await self._get(job_id)
             before = job.state
             stop = job.request_cancel(self._now())
-            if job.state != before:
-                if before == "queued":
-                    if job.kind != "run":
-                        self._queued.pop(job.subject.casefold(), None)
-                    self._links.pop(job_id, None)
-                await self._save(job)
-                self._waiting.pop(job_id, None)
-            # A row left running by a failed save belongs to neither lane: stop nothing.
+            # Told to stop before the save: a store that refuses it must not leave the job
+            # working. A row left running by a failed save belongs to neither lane: stop nothing.
             if stop and run is not None:
                 run.cancel.set()
             elif stop and job is current:
                 self._cancel.set()
+            if job.state != before:
+                await self._save(job)
+                # A queued job holds its place until its cancel is recorded.
+                if before == "queued":
+                    if job.kind != "run":
+                        self._queued.pop(job.subject.casefold(), None)
+                    self._links.pop(job_id, None)
+                self._waiting.pop(job_id, None)
             await self._advance()
             return job
 
