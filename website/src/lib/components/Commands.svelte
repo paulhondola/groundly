@@ -27,7 +27,7 @@
   }
 </script>
 
-<ol class="cmds">
+<ol class="cmds" id="cmds">
   {#each COMMANDS as command, index (command)}
     <li>
       <code>{command}</code><button

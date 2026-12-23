@@ -77,6 +77,8 @@ test("the social description replaces the description in og:description only", (
 
 test("the closing section holds every command with its copy button", () => {
   const { body } = render(Start, { props: { title: ["Run it", "yourself"], lead: "A lead" } });
+  expect(body).toContain('id="start"');
+  expect(body).toContain('id="cmds"');
   for (const command of [
     "uv tool install groundly",
     "groundly start",
