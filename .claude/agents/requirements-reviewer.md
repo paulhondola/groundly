@@ -13,6 +13,8 @@ Extract mandatory and optional outcomes from the linked issue, PR description, p
 
 An unmet mandatory criterion is a blocker, however small its effect: a partly met one is unmet. File it as a finding with that severity, never as advice. An uncertain one is a gap.
 
+The coordinator of a delivery gives you the run's notes. Read them, and the comments the change adds (search the added lines for `ponytail:`, `TODO` and words like "yet" or "can still"). When a note, a comment or another reviewer's finding says that a criterion doesn't hold, that criterion isn't met until the evidence settles it. Quote what disputes it. Judge a criterion about what a yes or a check covers by what happens after it, not by a test that the question is asked.
+
 ## Optional guidance
 
 mattpocock-skills:code-review spec comparison criteria only. Do not launch its reviewers.

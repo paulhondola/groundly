@@ -53,12 +53,12 @@ uv run --locked ruff format --check .
 - Develop on phase branches and merge main phases directly into `main`. Commit finished, tested work.
 - A delivery merges its own PR when its update from `main` needed no conflict resolution, CI is green and no blocker was waived. Otherwise Paul merges.
 - A decision change updates the v2 architecture spec in the same commit.
-- At PR completion run the [project review skill](.claude/skills/review/SKILL.md) once (Codex `$review`, Claude Code `/review`). Dispatch all ten independent reviewers. If a built-in command takes precedence, ask the host to follow `.claude/skills/review/SKILL.md` and dispatch all ten. Skip per-task reviews.
+- At PR completion run the [project review skill](.claude/skills/review/SKILL.md) once (`/review`). Dispatch all ten independent reviewers. If a built-in command takes precedence, ask the host to follow `.claude/skills/review/SKILL.md` and dispatch all ten. Inside a delivery, a round after a fix runs fewer reviewers, as the skill says. Skip per-task reviews.
 - Never commit `docs/refactoring-draft.md`, `bench/results/`, `bench/reference/` or course material.
 
 ## Skills and agents
 
-`.claude/` is the only place to edit them. `.agents/skills/` links to the skills Codex also uses, and `.codex/agents/` registers the canonical agent briefs in `.claude/agents/`.
+Skills and agents live in `.claude/`.
 
 ## Issue tracker
 

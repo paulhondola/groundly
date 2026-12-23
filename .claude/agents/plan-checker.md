@@ -14,6 +14,9 @@ The implementers see one task each and do what it says, so a wrong condition in 
 3. Work through every state the spec defines. For each row of its tables, set every field the plan's steps read to the value it has in that state, then list everything those steps together would show, link or return. Compare the whole list with the row: one extra message or link is a contradiction.
 4. Run every test the plan describes in your head, against the implementation steps in their written order. Where something changes during an operation, write down what was read before the change and what after, and which error really comes out. If it isn't the one the test or the spec names, that is a conflict.
 5. Look for gaps in the spec itself: a state the design introduces in one place and forgets in another.
+6. For every check, yes or id a step relies on, ask what happens if the thing changes before the action that depends on it. If neither document says, that is a `spec gap`.
+7. For every security control, find the step that proves its effect where it is received, not that the value was built. Check that each fake records what it is sent. A control nothing proves is `missing`.
+8. If the phase talks to an outside program, find the gate that runs the real one once, as soon as the path works from end to end. If there is none, or it comes after the last task, that is `missing`.
 
 Read existing code where a step depends on it. Report only what you can show with both texts.
 
