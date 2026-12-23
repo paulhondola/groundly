@@ -19,6 +19,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 
 - SvelteKit + Svelte 5 static SPA, feature-organized; TanStack Query for server state, runes for client state; Tailwind + shadcn-svelte. The build is committed into the server package: no Node at install or test time.
 - Add a specialized library only with the feature that needs it.
+- `website/` is the public website: a standalone, pre-rendered SvelteKit project on the same toolchain, with its own theme and lockfile. It shares no code with `apps/web`, its build is not committed, and nothing from it ships in a Python package.
 
 ## Observability, enforcement, tests
 

@@ -26,6 +26,7 @@ Read these before changing code. Claude Code loads them automatically; other age
 | `apps/cli` | Terminal commands, an HTTP client of Core |
 | `apps/mcp` | Stdio relay to Core's `/mcp` |
 | `apps/web` | SvelteKit static SPA, built output committed into the server package |
+| `website` | Public website: a standalone, pre-rendered SvelteKit project, never part of the install |
 | `services/rag` | Extraction, indexing, embeddings, retrieval, reranking |
 | `packages/contracts` | Core-owned public and worker transport models |
 | `packages/client` | Handwritten Python HTTP client |

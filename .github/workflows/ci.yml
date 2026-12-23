@@ -81,6 +81,37 @@ jobs:
           git add -N ../server/src/groundly_server/static
           git diff --exit-code ../server/src/groundly_server/static
 
+  website:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: pnpm
+          cache-dependency-path: website/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vp lint
+      - run: pnpm exec vp fmt --check
+      - run: pnpm run check
+      - run: pnpm run test
+      - run: pnpm run build:test
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+        working-directory: .
+      - run: uv run --locked playwright install --with-deps --only-shell chromium
+        working-directory: .
+      - run: uv run --locked pytest tests/website -q
+        working-directory: .
+
   factory:
     runs-on: ubuntu-latest
     defaults:
