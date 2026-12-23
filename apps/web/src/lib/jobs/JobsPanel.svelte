@@ -67,7 +67,7 @@
               <Button size="sm" variant="outline" onclick={() => act(j.id, "cancel")}>
                 {j.kind !== "run" ? "Cancel" : j.state === "queued" ? "Remove" : "Stop"}
               </Button>
-            {:else if j.kind === "index" && RETRYABLE.has(j.state)}
+            {:else if j.kind !== "run" && RETRYABLE.has(j.state)}
               <Button size="sm" variant="outline" onclick={() => act(j.id, "retry")}>Retry</Button>
             {/if}
           </div>

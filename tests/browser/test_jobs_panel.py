@@ -9,6 +9,8 @@ import pytest
 from groundly_contracts.api import JobEvent, RunEvent
 from groundly_rag.embedder import HashEmbedder
 from groundly_server.infra.events import EventHub
+from groundly_server.modules.jobs import Job
+from groundly_server.modules.jobs.ports import JobStore
 from playwright.async_api import Page, expect
 
 from tests.browser.course import LEDGER, MARKUP, UNREACHABLE, index
@@ -163,6 +165,14 @@ async def test_a_finished_index_job_refreshes_the_subjects_files(site, page):
     (site.folder / "later.md").write_text("# Later\n")
     await wait_job(site.client, await start_index(site))
     await expect(files.get_by_text("later.md")).to_be_visible()
+
+
+async def test_a_failed_import_job_offers_retry(site, page):
+    store = await site.app.state.dishka_container.get(JobStore)
+    params = {"path": "/gone.groundly", "replace": False}
+    await store.add(Job("import", "demo", None, state="failed", created_at="t", params=params))
+    await page.goto(site.url)
+    await expect(row(page, "demo", "failed").get_by_role("button", name="Retry")).to_be_visible()
 
 
 async def test_what_finished_while_the_stream_was_down_is_read_when_it_returns(site, page):

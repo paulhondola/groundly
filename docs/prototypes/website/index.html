@@ -1,0 +1,255 @@
+<!DOCTYPE html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Groundly · Study from your own notes</title>
+<style>
+@font-face{font-family:G;src:url(../../../apps/web/static/fonts/Geist-Variable.woff2)}@font-face{font-family:M;src:url(../../../apps/web/static/fonts/GeistMono-Variable.woff2)}
+*{box-sizing:border-box}body{margin:0;background:#0b0d10;color:#e7eaee;font:16px G,Arial,sans-serif;--muted:#a6aeba;--line:#232830}header,footer,.logo,nav{display:flex;align-items:center;justify-content:space-between}header,footer{width:90%;margin:auto;height:clamp(54px,9svh,86px)}header{border-bottom:1px solid var(--line)}.logo{font-size:21px;font-weight:630;letter-spacing:-.04em;gap:8px}img{width:33px}button{background:none;color:var(--muted);font:500 14px G,Arial;cursor:pointer;border:none;padding:10px}button:hover,button[aria-current=true]{color:white}#track{height:640svh}main{position:sticky;top:0;height:100svh;display:grid;grid-template-rows:auto 1fr auto;text-align:center;overflow:hidden}section{display:flex;align-items:center;flex-direction:column;justify-content:center;min-height:0}canvas{width:min(94vw,51svh,590px);aspect-ratio:1;min-height:0;object-fit:contain}h1{font-size:min(6.1vw,8svh,94px);font-weight:550;line-height:1.04;letter-spacing:-.065em;margin:1.6svh 0}p{font-size:clamp(15px,2.1svh,21px);line-height:1.5;color:var(--muted);width:min(89%,590px);margin:0;text-wrap:balance;min-height:3em}small,code{font:12px M,monospace;color:#9da7b7}small{text-transform:uppercase;letter-spacing:.09em}footer{border-top:1px solid var(--line)}nav{gap:1vw}nav button{display:flex;gap:8px;align-items:center}nav button:before{content:'';border:1px solid #59616f;border-radius:50%;width:6px;height:6px}nav button[aria-current=true]:before{background:white;border-color:white}#progress{height:1px;background:white;position:absolute;left:5%;bottom:clamp(54px,9svh,86px)}article{max-width:660px;width:90%;margin:0 auto;padding:12svh 0 25svh}h2{font-size:clamp(24px,4vw,36px);font-weight:550;letter-spacing:-.04em}article button{display:block;width:100%;text-align:left;background:#12151a;padding:20px;margin:10px 0;border-radius:12px;border:1px solid var(--line);font-size:16px}article button:hover{border-color:#a6aeba}#result{line-height:1.65;margin-top:24px}#result code{background:#1a1e25;padding:4px 8px}#down{color:white}
+@media(max-width:760px){h1{font-size:min(11vw,6svh);max-width:94%;text-wrap:balance}canvas{width:min(91vw,42svh)}footer{height:96px;flex-direction:column;justify-content:center}#progress{bottom:96px}nav{gap:0;width:100%;justify-content:space-evenly}nav button{font-size:12px;padding:10px 4px}nav button:before{display:none}small{font-size:10px}p{font-size:15px;min-height:4.5em}}
+@media(max-height:550px){canvas{width:34svh}p{font-size:13px}h1{font-size:6svh}header,footer{height:42px}#progress{bottom:42px}}
+@media(max-width:600px){#compare{position:absolute;right:5%;top:9svh;background:#12151a;border-radius:8px;font-size:12px}}
+#colors{display:flex;align-items:center;gap:4px}#colors button{display:flex;align-items:center;gap:7px;font-size:13px;border:1px solid transparent;border-radius:20px;padding:7px 10px}#colors i{width:11px;height:11px;border-radius:50%;background:var(--swatch)}#colors [aria-pressed=true]{border-color:#3a414c;color:#e7eaee;background:#15191f}#tag,#down,nav button[aria-current=true]{color:var(--accent)}#progress{background:var(--accent)}header{position:relative}
+@media(max-width:850px){#colors{position:absolute;top:100%;left:50%;transform:translateX(-50%);white-space:nowrap}#colors button{padding:6px;font-size:12px}section{padding-top:32px}}
+.rest{max-width:1180px;width:88%;margin:auto}.block{padding:clamp(70px,12vh,160px) 0;border-top:1px solid var(--line)}.split{display:grid;grid-template-columns:1fr 1.15fr;gap:7%;align-items:start}.rest h2{font-size:clamp(36px,4.2vw,64px);line-height:1.04;letter-spacing:-.055em;margin:20px 0}.rest p{width:100%;margin:0;text-wrap:pretty;max-width:38em;font-size:18px;line-height:1.6}.sheet{background:#12151a;padding:clamp(20px,3vw,40px);border:1px solid #272e38;border-radius:20px}h3{font-size:clamp(21px,2vw,27px);letter-spacing:-.035em;font-weight:550;margin:16px 0 24px}code{color:#e7eaee;font-size:.86em}.choice,summary{display:block;width:100%;border:1px solid #303741;border-radius:10px;padding:15px;background:#1a1e25;text-align:left;color:#e7eaee;margin:8px 0;font-size:16px;cursor:pointer}.choice:hover{border-color:silver}#response,.slide{line-height:1.55;color:#a6aeba;margin-top:22px;font-size:15px}summary{display:list-item;background:#0b0d10;font:14px M,monospace}.slide{padding:18px;border-left:2px solid #8994a2}.roles{margin-top:42px}.roles>div{border-top:1px solid #303741;padding-top:12px}.end a,.back{display:inline-block;margin-top:28px;color:#e7eaee;padding:0;text-decoration:none}.end a{background:#e7eaee;color:#0b0d10;padding:14px 20px;border-radius:10px;font-weight:550}#colors,#depth{display:none}@media(max-width:800px){.split{grid-template-columns:1fr;gap:30px}.rest p{font-size:16px}}
+#session{width:91%;max-width:1510px}.tour{min-height:96svh;display:grid;grid-template-columns:29% 67%;gap:4%;align-items:center;padding:6vh 0;border-top:1px solid #252b34}.rail h2{font-size:clamp(34px,3.8vw,60px);text-wrap:balance}.rail p{font-size:clamp(16px,1.22vw,19px)}#steps{display:flex;gap:15px;margin:32px 0}#steps button{border-bottom:2px solid #232830;padding:8px 0;color:#939eae}#steps [aria-current=true]{border-color:white;color:white}#advance{background:#e7eaee;color:#0b0d10;padding:14px 18px;border-radius:10px;margin-top:24px}#window{border:1px solid #343943;border-radius:16px;overflow:hidden;background:#0b0d10;aspect-ratio:1.3846;position:relative;box-shadow:0 20px 70px #0005}#stageImage{position:relative;width:100%}#screen{display:block;width:100%}#window.quiz #stageImage{width:174%;left:-37%;top:-19%}.spot{position:absolute;border-radius:7px;outline:1px solid #e7eaeeaa;outline-offset:2px;padding:0}.spot:hover,.spot:focus-visible{background:#fff1;outline:2px solid white}.spot.picked{outline:2px solid var(--tone);background:color-mix(in srgb,var(--tone) 10%,transparent)}.hint{display:flex;justify-content:space-between;font-size:13px;color:#a6aeba;padding:15px 3px;gap:10px}.hint a{white-space:nowrap;color:#e7eaee;text-decoration:none}.block{max-width:1180px;margin:auto}#response:empty{display:none}
+@media(max-width:950px){.tour{display:block;padding:36px 0}#steps{margin:12px 0}.rail{margin-bottom:24px}.rail h2{margin:10px 0}.hint{font-size:12px}#advance{margin-top:16px}}
+html{overflow-anchor:none}#session{width:92%;max-width:1550px}.tour{grid-template-columns:29% 67%;gap:4%;padding:0;align-items:start;position:relative}.viewer{position:sticky;top:0;height:100svh;grid-column:2;grid-row:1;display:flex;flex-direction:column;justify-content:center;align-items:center;background:#0b0d10;z-index:2}.rail{grid-row:1;grid-column:1;margin:0}.story{min-height:110svh;display:flex;flex-direction:column;justify-content:center;align-items:start;padding:7vh 0;opacity:.38}.story.active{opacity:1}.story h2{margin:18px 0}.story .jump{margin-top:24px;padding:12px 0;color:#e7eaee;border-bottom:1px solid #525866}.viewer :is(#steps,#window,.hint){width:min(100%,108svh)}#steps{margin:0 0 16px;justify-content:space-between;gap:8px}#steps button{flex:1;text-align:left;position:relative;border:0;padding:12px 0;color:#8992a1}#steps button:after{content:'';position:absolute;inset:auto 0 0;height:2px;background:linear-gradient(to right,#e7eaee var(--done),#252a32 var(--done))}#steps button[aria-current=true]{color:white}#window{flex-shrink:0;isolation:isolate}.frame{width:100%;position:absolute;top:0;left:0;transform-origin:0 0;opacity:0;pointer-events:none}.frame img{width:100%;height:auto;display:block}.frame.live{pointer-events:auto}.frame .spot{border-radius:4px;outline-offset:0;outline-color:#e7eaee99}.frame .spot.picked{outline:2px solid var(--tone)}.story details{width:100%}.story summary{font-size:13px}.story .slide{margin:8px 0;padding:12px}.story .slide h3{margin:8px 0;font-size:19px}
+@media(max-width:950px){.tour{display:block}.viewer{height:auto;padding:8px 0 0}.viewer :is(#steps,#window,.hint){width:min(100%,54svh)}.viewer .hint{padding:9px 0}#steps{margin:0 0 6px}#steps button{font-size:12px;padding:7px 0}.story{min-height:75svh;padding:9vh 0 5vh;justify-content:flex-start}.story h2{font-size:32px}.rail{padding-bottom:12vh}}
+@media(max-height:540px) and (orientation:landscape){.viewer{position:relative}.story{min-height:0;padding:22px 0;opacity:1}.tour{display:flex;flex-direction:column}.viewer{width:100%;position:sticky}.viewer :is(#steps,#window,.hint){width:min(100%,54svh)}.rail{width:100%}}
+</style><link rel="stylesheet" href="showcase.css">
+<link rel="stylesheet" href="student.css"><div id=track><main><header><div class=logo><img src=mark.svg alt="">Groundly</div><div class="links homeLinks"><a href="#session">Tour</a><a href="research.html">Research</a><a href="engineering.html">Engineering</a></div><button id=pause>Pause</button></header>
+<section><canvas width=720 height=720 aria-hidden=true></canvas>
+<small>Your local study workspace</small>
+<h1>Pick up where you left off.</h1>
+<p>Turn your lectures into a topic map and practice questions linked to the exact slide. Study with local models and the AI subscription you already use.</p>
+<div class="actions"><button onclick="jump(2)">Try a question →</button><button onclick="jump(0)">See how it works ↓</button></div></section>
+<footer aria-label="Explore the study steps"><button>Overview</button><button><b>01</b>Library</button><button><b>02</b>Topic map</button><button><b>03</b>Practice</button></footer></main></div>
+<div class="rest" id="session">
+<div class="tour">
+<div class="viewer"><div id="steps"><canvas width="720" height="720" aria-hidden="true"></canvas></div><div id="window"></div><div class="hint"><span id="hint"></span><a id="zoom" target="_blank" rel="noopener">Full image ↗</a></div></div>
+<div class="rail"><div id="stories"></div></div></div>
+<div id="practice">
+<div>
+<canvas width="720" height="720" aria-hidden="true"></canvas>
+<small>03　/　Practice · OpenMP</small>
+<h2>Can you explain it?</h2>
+<p>Try a question from Lecture 6, then check your reasoning against the slide.</p>
+<details class="history" hidden><summary>Demo attempts</summary><ol></ol></details>
+<button class="jump" onclick="jump(1)">↑ Back to the topic map</button>
+</div>
+<div class="sheet">
+<div class="formats"><button>Single choice</button><button>Multi-select</button><button>Written</button></div>
+<form><fieldset></fieldset><button type="submit">Check answer</button></form>
+<div id="response" role="status"></div>
+<details id="source" hidden><summary>View source · OpenMP.pdf · p. 35</summary>
+<div class="slide"><small>Example lecture · Slide 35</small><h3>Dynamic scheduling</h3>
+When a thread finishes a chunk, it requests another. With <code>schedule(dynamic, 4)</code>, each chunk contains four iterations, except possibly the last.</div></details>
+</div></div>
+<div class="block"><small>Behind the question　/　02</small><h2>One workspace. Two roles.</h2><div class="split roles"><div><h3>On your computer</h3><p>Groundly uses local models to find relevant passages in your files. Your questions, citations and study progress stay together on your machine.</p></div><div><h3>With your AI subscription</h3><p>Connect an agent like Claude Code or Codex. It can read selected passages, map topics and draft questions. It can also review written answers after you submit. Groundly needs no model API key. If your agent uses a cloud model, those passages may leave your computer.</p></div></div></div>
+<div id="explore" class="extra"><div><small>Research　/　Try a search</small><h2>Why did this slide come up?</h2><p>The same question can lead to different pages. Switch from keywords to combined search and see which passage rises to the top.</p><a href="research.html">Explore the research →</a></div><div class="demo" data-kind="research"></div></div>
+<div class="extra"><div><small>Engineering　/　On your laptop</small><h2>What runs while you study?</h2><p>Try opening your library, indexing a lecture or searching for a passage. Watch when the model worker starts and when it can shut down.</p><a href="engineering.html">Explore the engineering →</a></div><div class="demo" data-kind="engineering"></div></div>
+<div class="block end"><small>Get started　/　03</small><h2>Start with one course.</h2><p>Choose the folder you’re already studying from. Connect your agent and ask it to map the topics before your next study session.</p><a href="https://github.com/paulhondola/groundly" target="_blank" rel="noopener">Explore Groundly on GitHub ↗</a></div></div>
+<script>
+const $=s=>document.querySelector(s),ctx=$('canvas').getContext('2d',{willReadFrequently:true}),pi=Math.PI,{sin,cos,sqrt,exp}=Math,N=1056
+let paused=matchMedia('(prefers-reduced-motion: reduce)').matches,t=0,last=0,pos=0
+function label(){$('#pause').textContent=paused?'▷　Play':'Ⅱ　Pause'}
+$('#pause').onclick=()=>{cancelFlight();paused=!paused;label()};label()
+const chapters=[
+['Library','Where did I leave off?','You have ten minutes before class. Your slides are in one folder and yesterday’s explanation is buried in a chat. Open your course to see where you stopped.','Open parallel algorithms','library','Choose the outlined course.','Subjects library with progress rings and recent tests'],
+['Topic map','What needs practice?','Your agent grouped the lectures into topics. OpenMP still has six subtopics to practise. Start with scheduling and see which slide backs up the answer.','Try an OpenMP question','map','Choose Start test in the topic panel.','OpenMP topic with a question bank and citations to lecture slides']]
+const reduced=matchMedia('(prefers-reduced-motion: reduce)')
+const stories=[],frames=[],tabs=[]
+for(const [n,[label,title,copy,action,file,hint,alt]] of chapters.entries()){
+const step=document.createElement('button');step.textContent='0'+(n+1)+'　'+label;step.onclick=()=>jump(n);$('#steps').append(step);tabs.push(step)
+const story=document.createElement('div');story.className='story'
+story.innerHTML='<small>0'+(n+1)+'　/　'+ label+'</small><h2>'+title+'</h2><p>'+copy+'</p>'+'<button class="jump">'+action+' ↓</button>'
+story.querySelector('.jump').onclick=()=>jump(n+1);$('#stories').append(story);stories.push(story)
+const frame=document.createElement('div');frame.className='frame'
+const image=new Image();image.src=''+file+'.png';image.alt=alt;frame.append(image);$('#window').append(frame);frames.push(frame)
+function hotspot(x,y,w,h,name,fn){let b=document.createElement('button');b.className='spot';b.setAttribute('aria-label',name);b.style.cssText='left:'+x+'%;top:'+y+'%;width:'+w+'%;height:'+h+'%';b.onclick=()=>fn(b);frame.append(b)}
+if(n===0)hotspot(5.56,24.5,21.4,16.2,'Open Algoritmi Paraleli si Distribuiti',()=>jump(1))
+if(n===1)hotspot(79.4,38.2,13.4,4.2,'Start test',()=>jump(2))
+}
+const quizTab=document.createElement('button')
+quizTab.textContent='03　Practice'
+quizTab.onclick=()=>jump(2)
+$('#steps').append(quizTab)
+const progressNote=document.createElement('div')
+progressNote.className='progressNote'
+progressNote.hidden=true
+stories[1].querySelector('.jump').before(progressNote)
+const viewer=$('.viewer')
+function mobile(){return innerWidth<=950}
+function jump(n){
+cancelFlight()
+if(n===2){
+  $('#practice').scrollIntoView({behavior:'instant'})
+  $('#practice .formats [aria-pressed=true]').focus({preventScroll:true})
+  return
+}
+const rect=stories[n].getBoundingClientRect()
+const offset=mobile()?viewer.offsetHeight+(innerHeight-viewer.offsetHeight)*.43-Math.min(rect.height,innerHeight*.75)*.36:innerHeight*.5-rect.height*.5
+tabs[n].focus({preventScroll:true})
+scrollTo({top:scrollY+rect.top-offset,behavior:paused||reduced.matches?'instant':'smooth'})}
+let active=-1
+function tourScroll(){
+const pivot=mobile()?viewer.offsetHeight+(innerHeight-viewer.offsetHeight)*.43:innerHeight*.5
+const rects=stories.map(el=>el.getBoundingClientRect())
+const ratios=rects.map((r,i)=>(pivot-r.top)/r.height)
+const selected=ratios[1]>=0?1:0
+const still=paused||reduced.matches
+for(let i=0;i<chapters.length;i++){
+const r=ratios[i],focus=selected===i,frame=frames[i]
+const amount=still?1:smooth((r-(i===0 ? (mobile() ? .29 : .46) : .08))/(i===0 ? .27 : (mobile() ? .28 : .42)))
+const scale=1+amount*[1.78,1.22][i]
+const x=[.094,1.16][i],y=[.398,.302][i]
+frame.style.transform='translate('+(-100*x*amount)+'%,'+(-100*y*amount)+'%) scale('+scale+')'
+frame.style.opacity=still?Number(focus):(i?smooth((r+.09)/.18):1)*(i===1?1:1-smooth((r-.91)/.18))
+tabs[i].style.setProperty('--done',Math.max(0,Math.min(100,r*100))+'%')
+if(active!==selected){frame.inert=!focus;frame.classList.toggle('live',focus);stories[i].classList.toggle('active',focus);tabs[i].setAttribute('aria-current',focus)}
+}
+if(active!==selected){active=selected;$('#hint').textContent=chapters[active][5];$('#zoom').href=frames[active].firstChild.src}
+}
+addEventListener('scroll',tourScroll,{passive:true});addEventListener('resize',tourScroll);$('#pause').addEventListener('click',tourScroll);new ResizeObserver(tourScroll).observe($('#stories'))
+tourScroll()
+function smooth(x){x=Math.max(0,Math.min(1,x));return x*x*(3-2*x)}
+const mix=(a,b,f)=>a+(b-a)*f
+function sphere(i,n){let y=1-2*(i+.5)/n,a=i*2.39996323,r=sqrt(1-y*y);return [r*cos(a),y,r*sin(a)]}
+const points=Array.from({length:N},(_,i)=>sphere(i,N))
+const models=[null,[],[],[],[]]
+function sample(arr,n,fn){for(let j=0;j<n;j++)arr.push(fn(j/n,j))}
+function page(side,u,v,level){
+const ridge=sin(u*pi),lift=.21*ridge+.10*u
+return [side*(.91*u+.014),v*1.14-.57+.12-.13*ridge-.07*u+.042*level,lift-.12*level+.025*cos(v*pi),level?.55:.98,level?.78:1]}
+for(let side of [-1,1]){
+const arr=models[1]
+for(let l=0;l<3;l++){
+const n=l?34:52
+sample(arr,n,u=>page(side,u,1,l))
+sample(arr,n,v=>page(side,1,v,l))
+sample(arr,n,u=>page(side,u,0,l))}
+sample(arr,42,v=>page(side,0,v,0))
+for(let row=0;row<8;row++)sample(arr,row===7?14:16,u=>{
+let p=page(side,.14+u*(row===7?.44:.75),.15+.095*row,0)
+p[3]=.64;p[4]=.76;return p})
+}
+const balls=[[0,-.67,.05,.255],[-.54,-.01,-.24,.19],[.54,-.01,.22,.19],[-.83,.64,.19,.14],[-.28,.64,-.25,.14],[.28,.64,.32,.14],[.83,.64,-.17,.14]]
+balls.forEach(([x,y,z,r],j)=>{
+let n=[220,132,132,80,80,80,80][j]
+sample(models[2],n,(_,i)=>{let [a,b,c]=sphere(i,n);return [x+r*a,y+r*b,z+r*c,.58+.41*c,1+.28*c]})
+if(j){const parent=balls[Math.floor((j-1)/2)]
+sample(models[2],42,(u,i)=>{let v=.16+.64*u;return [mix(parent[0],x,v)+.023*sin(i*.64),mix(parent[1],y,v),mix(parent[2],z,v)+.023*cos(i*.64),.75,.8]})}})
+const cloud=[],anchors=[],links=[],tree3=models[2]
+let constellation=true,seed=172
+function random(){seed=seed*16807%2147483647;return seed/2147483647}
+for(let j=0;j<18;j++){
+const center=sphere(j,18).map(x=>x*(.72+.18*random())+.076*(random()-.5))
+const count=[95,39,62,47,83,26][j%6],radius=.10+.00145*count
+anchors.push(cloud.length)
+cloud.push([...center,1,1.9+random()*.72])
+let tilt=random()*pi
+for(let k=1;k<count;k++){
+const [x,y,z]=sphere(k,count),r=radius*Math.pow(random(),.57)
+cloud.push([center[0]+r*(x*cos(tilt)-.68*y*sin(tilt)),center[1]+r*(x*sin(tilt)+.68*y*cos(tilt)),center[2]+r*z*.84,.31+.57*random(),.47+.47*random()])
+}}
+for(let a of anchors){
+let near=anchors.filter(b=>a!==b).sort((b,c)=>distance(a,b)-distance(a,c))
+for(let b of near.slice(0,3))if(!links.some(([i,j])=>i===b&&j===a))links.push([a,b])
+}
+function distance(i,j){return Math.hypot(...[0,1,2].map(n=>cloud[i][n]-cloud[j][n]))}
+models[2]=cloud
+
+function tube(arr,d,steps,around,r){
+let path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',d)
+let len=path.getTotalLength()
+sample(arr,steps*around,(_,i)=>{
+let u=Math.floor(i/around)/(steps-1),a=2*pi*(i%around)/around+u*1.6,p=path.getPointAtLength(u*len),q=path.getPointAtLength(u*len-.25),w=path.getPointAtLength(u*len+.25),b=Math.atan2(w.y-q.y,w.x-q.x)
+return [p.x/100-r*cos(a)*sin(b),p.y/100+r*cos(a)*cos(b),r*sin(a)+.11*sin(u*pi*2),.55+.41*sin(a),.92+.19*sin(a)]})}
+tube(models[3],'M-46 -38 C-46 -98 46 -99 46 -40 C46 3 0 -7 0 34',76,12,.126)
+sample(models[3],144,(_,i)=>{let [x,y,z]=sphere(i,144);return [.145*x,.74+.145*y,.145*z,.58+.4*z,1+.24*z]})
+sample(models[4],576,(_,i)=>{let a=2*pi*Math.floor(i/6)/96,b=i*pi/3,r=.87+.055*cos(b);return [r*cos(a),r*sin(a),.055*sin(b)-.13,.46+.28*sin(b),.83]})
+tube(models[4],'M-45 -3 L-15 28 Q-12 31 -9 28 L45 -31',48,10,.085)
+models[4].slice(576).forEach(p=>p[2]+=.19)
+function target(s,i){
+
+if(s){
+let [x,y,z,alpha,r]=models[s][i],yaw=s===2&&constellation?t*.083+.27:.38*sin(t*.35+.75),pitch=s===1?.44+.09*cos(t*.31):.16*cos(t*.29),roll=.045*sin(t*.25)
+let xx=x*cos(yaw)+z*sin(yaw),zz=z*cos(yaw)-x*sin(yaw),yy=y*cos(pitch)-zz*sin(pitch),depth=y*sin(pitch)+zz*cos(pitch),scale=1/(1-.24*depth)
+return [(xx*cos(roll)-yy*sin(roll))*scale,(xx*sin(roll)+yy*cos(roll))*scale,depth,Math.min(1,alpha*(.89+depth*.55)),r*scale]}
+
+let [x,y,z]=points[i],a=t*.071,b=.98+.017*sin(2.5*y+t*.62)+.019*cos(4*x-2*z+t*.4),depth=z*cos(a)-x*sin(a)
+return [(x*cos(a)+z*sin(a))*b,y*b,depth,.54+.44*depth,1]}
+const accent='#e7eaee'
+const mirrors=[...document.querySelectorAll('.rest canvas')].map(c=>c.getContext('2d'))
+const hero=$('main'), track=$('#track')
+const captions=[$('section small'),$('h1'),$('section p')]
+const scenes=[
+ captions.map(el=>el.textContent),
+ ['01　/　Course library','Start with your notes.','Choose a folder of slides and readings. Groundly indexes them on your computer so you can find the right page again.'],
+ ['02　/　Topic map','See what connects.','Your agent maps the topics in your lectures. Follow the links from parallel loops to scheduling and see what still needs practice.'],
+ ['03　/　Practice & review','Put it to the test.','Answer a question from Lecture 6, then check your reasoning against the exact slide. Your next session starts with what you missed.']
+]
+const stops=[...hero.querySelectorAll('footer button')]
+let scene=-1,flight=0
+function cancelFlight(){cancelAnimationFrame(flight)}
+for(const event of ['pointerdown','wheel','touchstart','keydown'])addEventListener(event,cancelFlight,{passive:true})
+function runway(){return track.offsetHeight-hero.offsetHeight}
+stops.forEach((button,index)=>button.onclick=()=>{
+ cancelFlight()
+ const start=scrollY,end=runway()*index/3,begin=performance.now()
+ if(paused||reduced.matches){scrollTo(0,end);return}
+ const duration=Math.min(5200,2600*Math.max(1,Math.abs(index-3*start/runway())))
+ function move(now){
+   const u=Math.min(1,(now-begin)/duration)
+   scrollTo(0,mix(start,end,u-.55*sin(2*pi*u)/(2*pi)))
+   if(u<1)flight=requestAnimationFrame(move)
+ }
+ flight=requestAnimationFrame(move)
+})
+function syncStage(){
+ const value=Math.min(3,Math.max(0,3*scrollY/runway()))
+ const current=Math.round(value)
+ if(current!==scene){
+   scene=current
+   captions.forEach((el,i)=>el.textContent=scenes[current][i])
+   stops.forEach((button,i)=>button.setAttribute('aria-current',i===current))
+ }
+ hero.style.setProperty('--progress',value/3*100+'%')
+ return paused?current:value
+}
+function draw(now){
+ if(!paused)t+=Math.min(.04,(now-last)/1000)
+ last=now
+ const landing=syncStage()
+ const remaining=track.getBoundingClientRect().bottom
+ if(remaining>=innerHeight)paint(landing)
+ if(remaining<innerHeight){
+   const distance=smooth(1-$('#practice').getBoundingClientRect().top/innerHeight)
+   const tour=1+smooth(.95-stories[1].getBoundingClientRect().top/innerHeight)+distance*($('#practice').classList.contains('solved')?2:1)
+   paint(paused?Math.round(tour):tour)
+   for(const mirror of mirrors){
+     mirror.clearRect(0,0,720,720)
+     mirror.drawImage(ctx.canvas,0,0)
+   }
+   if(remaining>0)paint(landing)
+ }
+ if(!paused&&$('#practice').getBoundingClientRect().bottom>0)requestAnimationFrame(loop)
+ else running=false
+}
+function paint(position){
+ pos=position
+ const s=Math.min(3,Math.floor(pos)),f=pos-s
+ctx.setTransform(295,0,0,295,360,360);ctx.clearRect(-2,-2,4,4);ctx.fillStyle='#e7eaee';ctx.strokeStyle=accent
+if(constellation&&Math.abs(pos-2)<.35){
+const fade=smooth(1-(Math.abs(pos-2)-.08)/.27)
+for(let j=0;j<links.length;j++){
+const [a,b]=links[j],v=target(2,a),w=target(2,b),z=(v[2]+w[2])/2
+const pulse=Math.pow(.5+.5*cos(t*.62+j*2.4),10)
+ctx.globalAlpha=fade*(.22+.16*z+.26*pulse);ctx.lineWidth=.0043+.0018*z
+ctx.beginPath();ctx.moveTo(v[0],v[1]);ctx.lineTo(w[0],w[1]);ctx.stroke()
+}}
+let batches=Array.from({length:16},()=>new Path2D());for(let i=0;i<N;i++){let a=target(s,i),b=target(s+1,i),k=i*.035+sin(i*.18)*.25,g=smooth((f-.095-.19*(.5+.5*sin(k+i*.011)))/.62),drift=sin(pi*g),angle=k+3.1*g+.36*sin(t*.46+k),r=drift*(.29+.12*sin(2*k+t*.35)+.06*cos(i*2.4)),x=mix(a[0],b[0],g)+r*cos(angle),y=mix(a[1],b[1],g)+r*sin(angle)+.07*drift*sin(5*k+t*.52),z=mix(a[2],b[2],g)+.23*drift*cos(angle)
+let path=batches[Math.round(15*Math.min(1,mix(a[3],b[3],g)+.16*drift))],radius=.0105*(1+z*.37)*mix(a[4],b[4],g);path.moveTo(x+radius,y);path.arc(x,y,radius,0,2*pi)} batches.forEach((path,j)=>{ctx.globalAlpha=j/15;ctx.fillStyle=j>=12?accent:"#e7eaee";ctx.fill(path)})
+}
+let running=false
+function loop(now){running=true;draw(now)}
+function wake(){if(!running){running=true;requestAnimationFrame(loop)}}
+addEventListener('scroll',wake);addEventListener('resize',wake);$('#pause').addEventListener('click',wake);history.scrollRestoration='manual';if(location.hash==='#explore'||location.hash==='#session')$(location.hash).scrollIntoView();else scrollTo(0,0);tourScroll();wake()
+</script><script src="student.js"></script><script>present(0)</script><script src="showcase.js"></script></html>

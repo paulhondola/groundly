@@ -18,10 +18,16 @@ class _Strict(BaseModel):
 
 
 class IndexBody(_Strict):
-    """With a path, link that folder (if new) and index it; without, re-index every source."""
+    """With a path, link that folder (if new) and index it; without, re-index every source.
+    With `copy`, the folder is copied into the subject instead of linked."""
+
+    # A field named `copy` would shadow BaseModel.copy, so it travels under that alias only.
+    model_config = ConfigDict(extra="forbid", validate_by_name=True)
 
     path: str | None = None
     name: str | None = None
+    # A factory puts no default in the schema, so the generated types keep `copy` optional.
+    as_copy: bool = Field(default_factory=bool, alias="copy")
 
 
 CacheWarning = Literal[
@@ -118,7 +124,7 @@ class JobInfo(_Strict):
     request created, on that request's answer only."""
 
     id: int
-    kind: Literal["index", "run"]
+    kind: Literal["index", "import", "run"]
     subject: str
     sources: list[str] | None
     state: JobState
@@ -154,7 +160,7 @@ class JobList(_Strict):
 
 class JobEvent(_Strict):
     id: int
-    kind: Literal["index", "run"]
+    kind: Literal["index", "import", "run"]
     subject: str
     state: JobState
 
@@ -306,6 +312,45 @@ class Empty(_Strict):
 
 class Removed(_Strict):
     subject: str
+
+
+class ExportPart(_Strict):
+    name: str
+    size: int
+    count: int
+
+
+class ExportInfo(_Strict):
+    file_name: str
+    subject: str
+    parts: list[ExportPart]
+    sentence: str
+
+
+class ImportInfoBody(_Strict):
+    path: str
+    name: str | None = None
+
+
+class ImportBody(_Strict):
+    path: str
+    name: str | None = None
+    replace: bool = False
+
+
+class ImportInfo(_Strict):
+    subject: str
+    title: str | None
+    target: str
+    parts: list[str]
+    files: int
+    passages: int
+    topics: int
+    questions: int
+    written_at: str
+    groundly_version: str
+    exists: bool
+    existing_questions: int
 
 
 class OutlineNode(_Strict):

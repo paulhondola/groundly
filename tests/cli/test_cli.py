@@ -2,17 +2,21 @@ import asyncio
 import re
 import shutil
 import threading
+from pathlib import Path
 from typing import ClassVar
 
 import httpx
 import pytest
 from groundly_cli import app as cli
 from groundly_cli.app import app
-from groundly_client import Client, NotRunning
+from groundly_client import Client, GroundlyError, NotRunning
 from groundly_contracts.api import (
     BrokenSubject,
+    ExportInfo,
+    ExportPart,
     FileOutcome,
     HitExplain,
+    ImportInfo,
     JobDetail,
     JobInfo,
     JobList,
@@ -48,6 +52,7 @@ def test_every_verb_names_the_missing_server(tmp_path, monkeypatch):
         ["search", "demo", "q"],
         ["index", "demo", str(tmp_path)],
         ["subjects"],
+        ["export", "demo"],
         ["title", "demo", "OS"],
         ["remove", "demo", "-y"],
         ["jobs"],
@@ -108,8 +113,8 @@ class FakeClient:
     def __init__(self, base_url: str | None = None) -> None:
         self.base_url = base_url
 
-    def index(self, subject, path=None, name=None):
-        self.calls.append(("index", subject, path, name))
+    def index(self, subject, path=None, name=None, copy=False):
+        self.calls.append(("index", subject, path, name, *(["copy"] if copy else [])))
         return _job(linked="corpus" if path is not None else None)
 
     def job(self, job_id):
@@ -123,7 +128,9 @@ class FakeClient:
         return SubjectList(subjects=[], broken=[])
 
     def jobs(self):
-        return JobList(jobs=[_job(8, "running"), _job(7, "failed", error="RAG down")])
+        return JobList(
+            jobs=[_job(8, "running", kind="import"), _job(7, "failed", error="RAG down")]
+        )
 
     def cancel_job(self, job_id):
         self.calls.append(("cancel", job_id))
@@ -173,6 +180,15 @@ def test_index_prints_each_item_once_then_the_summary_and_the_state(tmp_path, fa
     assert "unchanged corpus/a.md" in r.output.splitlines()
 
 
+def test_index_copy_says_what_it_copies(tmp_path, fake):
+    fake.script += [_job(state="succeeded", items=[A])]
+    r = CliRunner().invoke(app, ["index", "os", str(tmp_path), "--copy"])
+    assert r.exit_code == 0, r.output
+    assert fake.calls[0] == ("index", "os", tmp_path, None, "copy")
+    assert r.output.splitlines()[:2] == ["job 7 queued", f"copying {tmp_path.resolve()} into os"]
+    assert "linked" not in r.output
+
+
 def test_a_job_that_did_not_succeed_exits_non_zero_with_its_cause(fake):
     fake.script += [_job(state="failed", items=[B], error="the RAG service is not running")]
     r = CliRunner().invoke(app, ["index", "os"])
@@ -206,8 +222,8 @@ def test_jobs_lists_cancels_and_retries(fake):
     r = CliRunner().invoke(app, ["jobs"])
     assert r.exit_code == 0, r.output
     assert r.output.splitlines() == [
-        "8  os  running  1 indexed, 0 unchanged, 0 missing, 0 failed",
-        "7  os  failed  1 indexed, 0 unchanged, 0 missing, 1 failed  — RAG down",
+        "8  import  os  running  1 indexed, 0 unchanged, 0 missing, 0 failed",
+        "7  index  os  failed  1 indexed, 0 unchanged, 0 missing, 1 failed  — RAG down",
     ]
     r = CliRunner().invoke(app, ["jobs", "cancel", "8"])
     assert r.exit_code == 0 and r.output.splitlines() == ["job 8 cancelling"]
@@ -474,9 +490,11 @@ def test_title_and_remove_ask_before_deleting(monkeypatch):
     FakeSubjects.calls.clear()
     r = CliRunner().invoke(app, ["remove", "os"], input="n\n")
     prompt = (
-        "Remove os? Its index, topic map, questions and test history are deleted; "
+        "Remove os? Its index, topic map, questions, test history and copied files are deleted; "
         "linked folders are not touched. [y/N]"
     )
+    help_text = " ".join(CliRunner().invoke(app, ["remove", "--help"]).output.split())
+    assert "copied files" in help_text and "Linked folders are not touched" in help_text
     assert prompt in r.output and r.exit_code == 1 and FakeSubjects.calls == []
     r = CliRunner().invoke(app, ["remove", "os"], input="y\n")
     assert r.exit_code == 0 and FakeSubjects.calls == [("remove", "os")]
@@ -1113,7 +1131,7 @@ def test_index_prints_job_cache_warnings(fake, monkeypatch):
     monkeypatch.setattr(
         fake,
         "index",
-        lambda self, subject, path=None, name=None: JobInfo(
+        lambda self, subject, path=None, name=None, copy=False: JobInfo(
             id=1,
             kind="index",
             subject=subject,
@@ -1201,27 +1219,27 @@ def test_jobs_lists_a_run_with_its_flow_and_counts(fake, monkeypatch):
     r = CliRunner().invoke(app, ["jobs"])
     assert r.exit_code == 0, r.output
     assert r.output.splitlines() == [
-        "9  os  queued  map run",
-        "8  os  running  write run  topic 3",
-        "7  os  succeeded  write run  topic 3  8 questions, 2 rejected",
-        "6  os  succeeded  map run  1 map",
-        "5  os  succeeded  grade run  5 reviews",
-        "4  os  cancelled  grade run  1 review",
+        "9  run  os  queued  map run",
+        "8  run  os  running  write run  topic 3",
+        "7  run  os  succeeded  write run  topic 3  8 questions, 2 rejected",
+        "6  run  os  succeeded  map run  1 map",
+        "5  run  os  succeeded  grade run  5 reviews",
+        "4  run  os  cancelled  grade run  1 review",
         (
-            "3  os  failed  write run  topic 3  1 question, 0 rejected  — the agent left its sandbox"
+            "3  run  os  failed  write run  topic 3  1 question, 0 rejected  — the agent left its sandbox"
             " rules; the agent reached outside the run's subject or tools"
         ),
         (
-            "2  os  failed  map run  0 maps  — the agent left its sandbox rules; the agent used a"
+            "2  run  os  failed  map run  0 maps  — the agent left its sandbox rules; the agent used a"
             " tool outside the run's list"
         ),
-        "1  os  interrupted  map run  — Core exited unexpectedly",
+        "1  run  os  interrupted  map run  — Core exited unexpectedly",
         (
-            "11  os  interrupted  map run  0 maps  — server stopped; the agent used a tool outside the"
+            "11  run  os  interrupted  map run  0 maps  — server stopped; the agent used a tool outside the"
             " run's list"
         ),
         (
-            "10  os  failed  map run  0 maps  — stopped after 20 minutes; the agent reached outside the"
+            "10  run  os  failed  map run  0 maps  — stopped after 20 minutes; the agent reached outside the"
             " run's subject or tools"
         ),
     ]
@@ -1335,11 +1353,247 @@ async def test_a_real_core_names_how_each_run_ended(tmp_path, monkeypatch, cache
 
         r = await run("jobs")
         lines = {int(line.split()[0]): line for line in r.output.splitlines()}
-        left = "demo  failed  map run  0 maps  — the agent left its sandbox rules; the agent "
+        left = "run  demo  failed  map run  0 maps  — the agent left its sandbox rules; the agent "
         assert lines[foreign] == f"{foreign}  {left}used a tool outside the run's list"
         assert lines[outside] == f"{outside}  {left}reached outside the run's subject or tools"
-        failed = "demo  failed  map run  0 maps  — "
+        failed = "run  demo  failed  map run  0 maps  — "
         assert lines[crashed] == f"{crashed}  {failed}the agent stopped unexpectedly"
         assert lines[refused] == f"{refused}  {failed}the agent refused the task"
-        assert lines[working] == f"{working}  demo  cancelled  map run  0 maps"
-        assert lines[done] == f"{done}  demo  succeeded  map run  0 maps"
+        assert lines[working] == f"{working}  run  demo  cancelled  map run  0 maps"
+        assert lines[done] == f"{done}  run  demo  succeeded  map run  0 maps"
+
+
+class FakeExporter:
+    calls: ClassVar[list] = []
+    refusal: ClassVar[str | None] = None
+
+    def __init__(self, base_url: str | None = None) -> None:
+        pass
+
+    def export_info(self, subject, parts=None):
+        if self.refusal:
+            raise GroundlyError(self.refusal)
+        return ExportInfo(
+            file_name=f"{subject}.groundly",
+            subject=subject,
+            parts=[ExportPart(name="materials", size=2_500_000, count=12)],
+            sentence=f"this bundle contains only the files indexed in {subject}",
+        )
+
+    def export(self, subject, to, parts=None):
+        self.calls.append((subject, to, parts))
+        to.write_bytes(b"new")
+
+
+@pytest.fixture
+def exporter(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "Client", FakeExporter)
+    monkeypatch.chdir(tmp_path)
+    FakeExporter.calls.clear()
+    FakeExporter.refusal = None
+    return FakeExporter
+
+
+def test_export_prints_what_the_bundle_holds_and_writes_it_here(exporter):
+    r = CliRunner().invoke(app, ["export", "apd", "--parts", "materials"])
+    assert r.exit_code == 0, r.output
+    assert "this bundle contains only the files indexed in apd" in r.output
+    assert re.search(r"materials\s+2\.5 MB\s+12 files", r.output)
+    assert exporter.calls == [("apd", Path("apd.groundly"), "materials")]
+
+
+def test_an_existing_file_is_replaced_only_after_a_yes(exporter, tmp_path):
+    target = tmp_path / "apd.groundly"
+    target.write_bytes(b"old")
+    r = CliRunner().invoke(app, ["export", "apd"], input="n\n")
+    assert r.exit_code == 1 and target.read_bytes() == b"old" and exporter.calls == []
+    r = CliRunner().invoke(app, ["export", "apd"], input="y\n")
+    assert r.exit_code == 0 and target.read_bytes() == b"new"
+    target.write_bytes(b"old")
+    r = CliRunner().invoke(app, ["export", "apd", "-y"])
+    assert r.exit_code == 0 and "[y/N]" not in r.output and target.read_bytes() == b"new"
+
+
+def test_to_a_folder_writes_the_bundle_inside_it(exporter, tmp_path):
+    folder = tmp_path / "out"
+    folder.mkdir()
+    r = CliRunner().invoke(app, ["export", "apd", "--to", str(folder)])
+    assert r.exit_code == 0 and exporter.calls == [("apd", folder / "apd.groundly", None)]
+    r = CliRunner().invoke(app, ["export", "apd", "--to", str(folder)], input="n\n")
+    assert r.exit_code == 1 and len(exporter.calls) == 1
+
+
+def test_a_refused_export_writes_nothing_and_says_why(exporter, tmp_path):
+    exporter.refusal = "apd has a queued job (3)"
+    r = CliRunner().invoke(app, ["export", "apd"])
+    assert r.exit_code == 1 and "apd has a queued job (3)" in r.output
+    assert list(tmp_path.iterdir()) == []
+
+
+class FakeImporter(FakeClient):
+    """What the bundle holds, and a job that follows the script."""
+
+    found: ClassVar[dict] = {}
+    refusal: ClassVar[str | None] = None
+
+    def import_info(self, path, name=None):
+        self.calls.append(("info", path, name))
+        fields = {
+            "subject": "apd",
+            "title": "Algorithms",
+            "target": name or "apd",
+            "parts": ["materials", "index", "map", "questions"],
+            "files": 12,
+            "passages": 30,
+            "topics": 4,
+            "questions": 5,
+            "written_at": "2026-12-01T10:00:00+00:00",
+            "groundly_version": "2.0.0",
+            "exists": False,
+            "existing_questions": 0,
+        }
+        return ImportInfo(**fields | self.found)
+
+    def import_bundle(self, path, name=None, replace=False):
+        self.calls.append(("import", path, name, replace))
+        if self.refusal and not replace:
+            raise GroundlyError(self.refusal)
+        return _job(kind="import")
+
+
+@pytest.fixture
+def importer(monkeypatch, fake, tmp_path):
+    monkeypatch.setattr(cli, "Client", FakeImporter)
+    monkeypatch.chdir(tmp_path)
+    FakeImporter.found, FakeImporter.refusal = {}, None
+    return FakeImporter
+
+
+def test_import_prints_what_the_bundle_holds_and_follows_the_job(importer, tmp_path):
+    importer.script += [_job(state="succeeded", items=[A])]
+    r = CliRunner().invoke(app, ["import", "apd.groundly"])
+    assert r.exit_code == 0, r.output
+    path = tmp_path.resolve() / "apd.groundly"
+    assert importer.calls[:2] == [("info", path, None), ("import", path, "apd", False)]
+    for text in ("apd", "Algorithms", "12 files", "30 passages", "4 topics", "5 questions"):
+        assert text in r.output
+    assert "job 7 queued" in r.output and r.output.splitlines()[-1] == "job 7 succeeded"
+    assert "groundly index" not in r.output
+
+
+def test_a_materials_only_import_ends_by_naming_the_index_command(importer):
+    importer.found = {"parts": ["materials"]}
+    importer.script += [_job(state="succeeded", items=[A])]
+    r = CliRunner().invoke(app, ["import", "apd.groundly", "--as", "apd2"])
+    assert r.exit_code == 0, r.output
+    assert r.output.splitlines()[-1] == "run `groundly index apd2` to index its 12 files"
+    assert importer.calls[1][2] == "apd2"
+
+
+def test_replace_asks_first_and_minus_y_does_not(importer):
+    importer.found = {"exists": True, "existing_questions": 42}
+    question = (
+        "replace apd? Its 42 questions, its test history and any copied files on this computer "
+        "are deleted"
+    )
+    r = CliRunner().invoke(app, ["import", "apd.groundly", "--replace"], input="n\n")
+    assert r.exit_code == 1 and question in r.output
+    assert [c[0] for c in importer.calls] == ["info"]
+    importer.script += [_job(state="succeeded", items=[A])]
+    r = CliRunner().invoke(app, ["import", "apd.groundly", "--replace", "-y"])
+    assert r.exit_code == 0 and question not in r.output
+    assert importer.calls[-2][3] is True
+
+
+def test_replace_of_a_subject_that_was_not_there_is_sent_without_replace(importer, tmp_path):
+    """Nothing was asked, so a subject made meanwhile must be refused."""
+    importer.script += [_job(state="succeeded", items=[A])]
+    r = CliRunner().invoke(app, ["import", "apd.groundly", "--replace"])
+    assert r.exit_code == 0, r.output
+    assert importer.calls[1] == ("import", tmp_path.resolve() / "apd.groundly", "apd", False)
+
+
+def test_without_replace_an_existing_name_prints_the_refusal(importer):
+    importer.found = {"exists": True}
+    importer.refusal = "apd already exists — import it under another name"
+    r = CliRunner().invoke(app, ["import", "apd.groundly"])
+    assert r.exit_code == 1 and r.output.splitlines()[-1] == importer.refusal
+
+
+HOSTILE = "bad\x1b[31m\rnews\nhere"
+INERT = "bad[31m news here"
+
+
+def test_text_from_the_server_is_printed_without_control_characters(importer, monkeypatch):
+    def clean(result):
+        assert result.output.count(INERT) >= 1, result.output
+        assert "\x1b" not in result.output and "\r" not in result.output
+
+    importer.found = {"title": HOSTILE}
+    importer.script += [_job(state="failed", items=[], error=HOSTILE)]
+    r = CliRunner().invoke(app, ["import", "apd.groundly"])
+    clean(r)
+    assert r.output.splitlines()[-1] == f"job 7 failed — {INERT}"
+
+    monkeypatch.setattr(
+        FakeImporter,
+        "subjects",
+        lambda self: SubjectList(
+            subjects=[
+                SubjectInfo(
+                    name="apd",
+                    title=HOSTILE,
+                    materials=1,
+                    sources=[],
+                    indexed=True,
+                    mapped=False,
+                )
+            ],
+            broken=[],
+        ),
+    )
+    clean(CliRunner().invoke(app, ["subjects"]))
+
+    hit = SearchHit(
+        uri="groundly://apd/lectures/a.pdf#page=1",
+        source="lectures",
+        relative_path="a.pdf",
+        page=1,
+        heading_path=HOSTILE,
+        text=HOSTILE,
+        score=1.0,
+        available=True,
+        stale=False,
+        handle="0" * 16,
+    )
+    monkeypatch.setattr(
+        FakeImporter,
+        "search",
+        lambda self, *a, **k: SearchResult(subject="apd", query="q", hits=[hit]),
+        raising=False,
+    )
+    r = CliRunner().invoke(app, ["search", "apd", "q"])
+    clean(r)
+    assert r.output.count(INERT) == 2
+
+    monkeypatch.setattr(
+        FakeImporter, "jobs", lambda self: JobList(jobs=[_job(7, "failed", error=HOSTILE)])
+    )
+    importer.script += [_job(7, "failed", items=[])]
+    clean(CliRunner().invoke(app, ["jobs"]))
+
+
+def test_no_direction_override_reaches_the_terminal():
+    """Joiners are part of ordinary text and stay."""
+    overrides = "".join(map(chr, [*range(0x202A, 0x202F), *range(0x2066, 0x206A)]))
+    assert cli._inert(f"a{overrides}b\u200c\u200dc") == "ab\u200c\u200dc"
+
+
+def test_export_to_a_folder_that_is_not_there_is_refused_before_core_is_asked(
+    exporter, monkeypatch, tmp_path
+):
+    asked = []
+    monkeypatch.setattr(exporter, "export_info", lambda *a: asked.append(a))
+    r = CliRunner().invoke(app, ["export", "apd", "--to", str(tmp_path / "gone" / "x.groundly")])
+    assert r.exit_code == 1 and f"no folder at {tmp_path / 'gone'}" in r.output, r.output
+    assert asked == [] and exporter.calls == []

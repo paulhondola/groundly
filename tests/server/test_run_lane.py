@@ -17,6 +17,7 @@ from groundly_server.modules.jobs import (
     RunQueueFull,
 )
 from groundly_server.modules.jobs.application import JobRunner, RetryJobHandler
+from groundly_server.modules.subjects import SubjectBusy
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
 from tests.server.fakes import InMemoryJobStore
@@ -65,7 +66,7 @@ class FakeIndex:
         self.release: dict[str, asyncio.Event] = {}
         self.cancels: dict[str, asyncio.Event] = {}
 
-    async def run(self, subject, sources, on_outcome=None, cancel=None) -> IndexRun:
+    async def run(self, subject, sources, on_outcome=None, cancel=None, mirror=None) -> IndexRun:
         from tests.server.test_job_runner import outcome, result
 
         self.cancels[subject] = cancel
@@ -112,6 +113,88 @@ async def done(store, job_id: int) -> Job:
 
 def write(runner, subject: str, topic: int = 1):
     return runner.enqueue_run(subject, "write", topic, "claude")
+
+
+class FakeImports:
+    """Imports that run until the test releases them."""
+
+    def __init__(self) -> None:
+        self.entered, self.release = asyncio.Event(), asyncio.Event()
+
+    async def run(self, subject, path, replace, on_outcome, cancel) -> bool:
+        self.entered.set()
+        await self.release.wait()
+        return False
+
+
+@pytest.mark.parametrize("waiting", [False, True], ids=["working run", "waiting run"])
+@pytest.mark.parametrize("replace", [False, True])
+async def test_an_import_is_refused_beside_a_run(waiting, replace):
+    runner, store, _, runs = await make(importer=FakeImports())
+    first = await write(runner, "os", 1)
+    handle = await runs.next()
+    run = first
+    if waiting:
+        run = await write(runner, "os", 2)
+        await runner.cancel(first.id)  # still cancelling: it holds the subject
+    for name in ("os", "OS"):
+        with pytest.raises(SubjectBusy, match=f"os has job {first.id}"):
+            await runner.enqueue_import(name, "/b", replace)
+    if waiting:
+        # With the first run gone and no free slot taken by the second yet, it still counts.
+        handle.finish("cancelled")
+        assert (await runs.next()).job.id == run.id
+        with pytest.raises(SubjectBusy, match=f"os has job {run.id} running"):
+            await runner.enqueue_import("os", "/b", replace)
+    assert {j.kind for j in store.jobs.values()} == {"run"}
+    await runner.shutdown()
+
+
+async def test_an_import_is_refused_beside_a_run_that_only_waits():
+    runner, _, _, runs = await make(importer=FakeImports())
+    for i in range(5):
+        await write(runner, f"s{i}")
+        await runs.next()
+    waiting = await write(runner, "os")
+    with pytest.raises(SubjectBusy, match=f"os has job {waiting.id} queued"):
+        await runner.enqueue_import("os", "/b", True)
+    await runner.shutdown()
+
+
+async def test_a_run_is_refused_beside_a_queued_or_running_import():
+    imports = FakeImports()
+    runner, store, index, runs = await make(importer=imports)
+    await runner.enqueue_index("db", None)  # holds the index lane
+    await index.next()
+    importing = await runner.enqueue_import("os", "/b", True)
+    for name in ("os", "OS"):
+        with pytest.raises(SubjectBusy, match=f"os has job {importing.id} queued"):
+            await write(runner, name)
+    index.done("db")
+    await asyncio.wait_for(imports.entered.wait(), 2)
+    with pytest.raises(SubjectBusy, match=f"os has job {importing.id} running"):
+        await write(runner, "os")
+    imports.release.set()
+    assert (await done(store, importing.id)).state == "succeeded"
+    run = await write(runner, "os")
+    assert (await runs.next()).job.id == run.id
+    await runner.shutdown()
+
+
+async def test_cancelling_frees_only_the_cancelled_jobs_place():
+    runner, store, index, runs = await make(importer=FakeImports())
+    await runner.enqueue_index("db", None)
+    await index.next()
+    importing = await runner.enqueue_import("os", "/b", False)
+    await runner.cancel(importing.id)
+    first = await write(runner, "os")
+    assert (await runs.next()).job.id == first.id
+    second = await write(runner, "os", 2)
+    indexing = await runner.enqueue_index("os", None)
+    await runner.cancel(second.id)
+    assert runner.queued() == 1
+    assert (await store.get(indexing.id)).state == "queued"
+    await runner.shutdown()
 
 
 async def test_a_sixth_run_waits_while_five_work():
@@ -170,7 +253,7 @@ async def test_two_runs_of_one_subject_never_work_together():
     second = await write(runner, "os", 2)
     handle = await runs.next()
     await runs.none_starts()
-    assert runner.active("os") == (first.id, "running")
+    assert runner.active("os") == ("os", first.id, "running")
     handle.finish()
     assert (await runs.next()).job.id == second.id
     assert (await done(store, first.id)).state == "succeeded"
@@ -188,7 +271,7 @@ async def test_a_run_waits_for_its_subjects_index_job(queued):
         await index.next()
     run = await write(runner, "os")
     await runs.none_starts()
-    assert runner.active("os")[0] == indexing.id
+    assert runner.active("os")[1] == indexing.id
     index.done("db")
     index.done("os")
     assert (await runs.next()).job.id == run.id
@@ -196,18 +279,22 @@ async def test_a_run_waits_for_its_subjects_index_job(queued):
     await runner.shutdown()
 
 
-async def test_an_index_job_waits_for_its_subjects_run():
+@pytest.mark.parametrize(
+    ("subject", "mirror"), [("os", None), ("Os", None), ("os", {"notes": "/x"})]
+)
+async def test_an_index_job_waits_for_its_subjects_run(subject, mirror):
+    """A copy is an index job too, and a name's case never splits the lanes."""
     runner, store, index, runs = await make()
-    run = await write(runner, "os")
+    run = await write(runner, subject)
     handle = await runs.next()
-    indexing = await runner.enqueue_index("os", None)
+    indexing = await runner.enqueue_index(subject, None, mirror=mirror)
     await asyncio.sleep(0.05)
     assert index.entered.empty()
     assert (await store.get(indexing.id)).state == "queued"
-    assert runner.active("os") == (run.id, "running")
+    assert runner.active(subject) == (subject, run.id, "running")
     handle.finish()
-    assert await index.next() == "os"
-    index.done("os")
+    assert await index.next() == subject
+    index.done(subject)
     assert (await done(store, indexing.id)).state == "succeeded"
     await runner.shutdown()
 
@@ -271,7 +358,7 @@ async def test_cancelling_a_working_run_sets_its_event_and_records_cancelled():
     handle = await runs.next()
     assert (await runner.cancel(run.id)).state == "cancelling"
     assert handle.cancel.is_set() and not index.cancels["db"].is_set()
-    assert runner.active("os") == (run.id, "cancelling")
+    assert runner.active("os") == ("os", run.id, "cancelling")
     handle.finish("cancelled", writes=SOME)
     got = await done(store, run.id)
     assert (got.state, got.gate_writes) == ("cancelled", SOME)

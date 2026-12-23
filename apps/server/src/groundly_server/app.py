@@ -25,6 +25,7 @@ from groundly_server.hosts.perimeter import Perimeter
 from groundly_server.infra.rag import ManagedWorker
 from groundly_server.infra.supervisor import ManagedService
 from groundly_server.modules.jobs.application import JobRunner
+from groundly_server.modules.subjects.ports import SubjectRegistry
 from groundly_server.modules.system.application import StopIdleWorker
 from groundly_server.settings import Settings
 
@@ -53,6 +54,9 @@ def build_app(
         worker.on_idle = partial(_stop_idle, "rag")
         bridge.on_idle = partial(_stop_idle, "bridge")
         sandbox.on_idle = partial(_stop_idle, "sandbox")
+        registry = await container.get(SubjectRegistry)
+        # Before any job: it puts back what a stopped server left set aside.
+        await asyncio.to_thread(registry.recover)
         runner = await container.get(JobRunner)
         await runner.start()
         first_done = asyncio.Event()

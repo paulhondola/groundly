@@ -155,7 +155,7 @@ async def test_remove_is_refused_while_the_subject_has_a_job(tmp_path, state):
     registry, rag = FileRegistry(tmp_path / "home"), FakeRag()
     subject(registry, tmp_path)
     with pytest.raises(SubjectBusy) as info:
-        await RemoveSubjectHandler(registry, rag, FakeJobs((7, state))).handle(
+        await RemoveSubjectHandler(registry, rag, FakeJobs(("demo", 7, state))).handle(
             RemoveSubject("demo")
         )
     assert str(info.value) == (

@@ -49,9 +49,12 @@ _OUTDATED = (
 
 
 class MapChanged(RuntimeError):
-    def __init__(self) -> None:
+    def __init__(self, *, replaced: bool = False) -> None:
         super().__init__(
-            "the map changed while this one was being checked — call outline and submit again"
+            "the subject was replaced while this map was being checked — nothing was stored, "
+            "call outline and submit again"
+            if replaced
+            else "the map changed while this one was being checked — call outline and submit again"
         )
 
 

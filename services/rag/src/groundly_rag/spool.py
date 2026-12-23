@@ -7,7 +7,7 @@ import errno
 import json
 import os
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import numpy as np
@@ -152,14 +152,9 @@ def _flush_batch(
     return start_seq + len(batch)
 
 
-def stage_vectors(
-    pages: Iterable[Page],
-    chunker: Chunker,
-    embedder: Embedder,
-    path: Path,
-) -> int:
-    """Chunk `pages`, encode `ranking_text` in bounded batches of at most 32, and write an ordered
-    private SQLite spool at `path`. Closes the spool writer before returning the staged count."""
+@contextlib.contextmanager
+def _new_spool(path: Path) -> Iterator[sqlite3.Connection]:
+    """A new private spool at `path`, closed on exit and removed if writing it failed."""
     if is_link(path.parent) or is_link(path):
         raise StagingWriteError(errno.ELOOP, f"{path} is a link — spool refuses links", str(path))
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -174,7 +169,6 @@ def stage_vectors(
     os.close(fd)
 
     conn: sqlite3.Connection | None = None
-    seq = 0
     try:
         conn = sqlite3.connect(path, check_same_thread=False)
         conn.execute("PRAGMA busy_timeout=5000")
@@ -188,18 +182,7 @@ def stage_vectors(
                 ("embedding_dim", str(EMBEDDING_DIM)),
             )
             conn.execute(f"PRAGMA user_version = {SPOOL_SCHEMA_VERSION}")
-
-        batch: list[Passage] = []
-        for page in pages:
-            for passage in chunker.chunks(page):
-                batch.append(passage)
-                if len(batch) >= EMBED_BATCH_SIZE:
-                    seq = _flush_batch(conn, batch, embedder, seq)
-                    batch.clear()
-        if batch:
-            seq = _flush_batch(conn, batch, embedder, seq)
-            batch.clear()
-        return seq
+        yield conn
     except BaseException:
         if conn is not None:
             with contextlib.suppress(sqlite3.Error):
@@ -211,3 +194,48 @@ def stage_vectors(
     finally:
         if conn is not None:
             conn.close()
+
+
+def stage_vectors(
+    pages: Iterable[Page],
+    chunker: Chunker,
+    embedder: Embedder,
+    path: Path,
+) -> int:
+    """Chunk `pages`, encode `ranking_text` in bounded batches of at most 32, and write an ordered
+    private SQLite spool at `path`. Closes the spool writer before returning the staged count."""
+    with _new_spool(path) as conn:
+        seq = 0
+        batch: list[Passage] = []
+        for page in pages:
+            for passage in chunker.chunks(page):
+                batch.append(passage)
+                if len(batch) >= EMBED_BATCH_SIZE:
+                    seq = _flush_batch(conn, batch, embedder, seq)
+                    batch.clear()
+        if batch:
+            seq = _flush_batch(conn, batch, embedder, seq)
+            batch.clear()
+        return seq
+
+
+def stage_rows(rows: Iterable[tuple], path: Path) -> None:
+    """Write a spool of passages that are already chunked and embedded. A row is (page,
+    heading_path, text, ranking_text, source_spans, token_count, dense_blob, sparse_weights)."""
+    with _new_spool(path) as conn, conn:
+        conn.executemany(
+            """INSERT INTO staged_chunks (
+                page, heading_path, text, ranking_text, source_spans,
+                token_count, dense_blob, sparse_json
+            ) VALUES (?,?,?,?,?,?,?,?)""",
+            (
+                (
+                    *row[:4],
+                    serialize_source_spans(row[4]),
+                    row[5],
+                    row[6],
+                    serialize_sparse_weights(row[7]),
+                )
+                for row in rows
+            ),
+        )

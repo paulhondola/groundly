@@ -42,11 +42,14 @@ _OPTION_COUNTS = {"single": (2, 6), "multiple": (3, 8)}
 
 
 class TopicChanged(RuntimeError):
-    def __init__(self, topic_id: int) -> None:
-        super().__init__(
-            f"topic {topic_id} was removed or given subtopics while its questions were being "
-            "checked — nothing was stored, call outline"
+    def __init__(self, topic_id: int, *, replaced: bool = False) -> None:
+        what = (
+            "the subject was replaced while these questions were being checked"
+            if replaced
+            else f"topic {topic_id} was removed or given subtopics while its questions were "
+            "being checked"
         )
+        super().__init__(f"{what} — nothing was stored, call outline")
 
 
 class UnknownQuestions(LookupError):

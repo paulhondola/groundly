@@ -1,5 +1,7 @@
+import asyncio
 import concurrent.futures
 import contextlib
+import hashlib
 import os
 import signal
 import socket
@@ -13,6 +15,9 @@ import psutil
 import pytest
 from groundly_client import Client, GroundlyError
 from groundly_contracts import runtime
+from groundly_server.infra.subject_db import SubjectDatabase
+from groundly_server.modules.subjects import Manifest, Material, Source
+from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 
 pytestmark = pytest.mark.slow
 
@@ -387,3 +392,82 @@ def test_stop_is_not_held_up_by_an_open_event_stream(slow_core):
         assert stopped.returncode == 0, stopped.stdout + stopped.stderr
         reading.result(timeout=10)
     assert took < 4, f"the stop waited {took:.1f} s for the open stream"
+
+
+def test_a_start_clears_transfers_and_restores_a_subject_and_a_copy_moved_aside(
+    tmp_path, monkeypatch
+):
+    port = _free_port()
+    env = {
+        **os.environ,
+        "GROUNDLY_HOME": str(tmp_path),
+        "GROUNDLY_PORT": str(port),
+        "GROUNDLY_RAG_EMBEDDER": "hash",
+    }
+    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path))
+    registry = FileRegistry(tmp_path)
+    registry.write_manifest(Manifest("apd", "Algorithms", "t"))
+    registry.write_manifest(Manifest("os", None, "t"))
+    transfers = tmp_path / "transfers"
+    (transfers / "replaced").mkdir(parents=True)
+    os.rename(tmp_path / "subjects" / "apd", transfers / "replaced" / "apd")
+    copy = transfers / "replaced-copies" / "os" / "lab"
+    copy.mkdir(parents=True)
+    (copy / "a.pdf").write_text("a")
+    (transfers / "import-1").mkdir()
+    core = subprocess.Popen([sys.executable, "-m", "groundly_server"], env=env)
+    try:
+        _until(runtime.read_start, "Core to start")
+        assert registry.manifest("apd").title == "Algorithms"
+        assert (tmp_path / "subjects/os/materials/lab/a.pdf").read_text() == "a"
+        assert sorted(p.name for p in transfers.iterdir()) == ["replaced", "replaced-copies"]
+        assert not list((transfers / "replaced").iterdir())
+    finally:
+        core.send_signal(signal.SIGTERM)
+        core.wait(20)
+
+
+def test_a_client_gone_before_the_first_byte_leaves_no_staging_folder(tmp_path, monkeypatch):
+    course = tmp_path / "course"
+    course.mkdir()
+    content = os.urandom(32 * 1024 * 1024)  # long enough to compress for the folder to be seen
+    (course / "big.pdf").write_bytes(content)
+    home = tmp_path / "home"
+    registry = FileRegistry(home)
+    registry.write_manifest(Manifest("apd", None, "t"))
+    registry.write_sources("apd", [Source("course", course)])
+    row = Material(
+        "course",
+        "big.pdf",
+        hashlib.sha256(content).hexdigest(),
+        len(content),
+        1,
+        "indexed",
+        True,
+        1,
+        1,
+        None,
+        "t",
+    )
+    asyncio.run(SqlSubjectStore(SubjectDatabase(home)).save("apd", [row]))
+    port = _free_port()
+    env = {
+        **os.environ,
+        "GROUNDLY_HOME": str(home),
+        "GROUNDLY_PORT": str(port),
+        "GROUNDLY_RAG_EMBEDDER": "hash",
+    }
+    monkeypatch.setenv("GROUNDLY_HOME", str(home))
+    core = subprocess.Popen([sys.executable, "-m", "groundly_server"], env=env)
+    try:
+        _until(runtime.read_start, "start.json")
+        with socket.create_connection(("127.0.0.1", port)) as connection:
+            connection.sendall(
+                b"GET /api/subjects/apd/export?parts=materials HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+            )
+        transfers = home / "transfers"
+        _until(lambda: transfers.is_dir() and any(transfers.iterdir()), "the export to start")
+        _until(lambda: not any(transfers.iterdir()), "the staging folder to be removed")
+    finally:
+        core.send_signal(signal.SIGTERM)
+        core.wait(20)

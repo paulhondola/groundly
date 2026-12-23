@@ -18,14 +18,24 @@ from groundly_server.modules.jobs import (
     EnqueueIndex,
     GetJob,
     Job,
+    JobFailed,
     JobNotFound,
     ListJobs,
     NotRetryable,
+    ReplaceRetryRefused,
     RetryJob,
     RetryRefused,
+    StaleCopyRetry,
 )
 from groundly_server.modules.jobs.application import JobRunner
-from groundly_server.modules.subjects import Manifest, SubjectNotFound
+from groundly_server.modules.subjects import (
+    CopyFromElsewhere,
+    LinkResult,
+    Manifest,
+    SubjectBusy,
+    SubjectExists,
+    SubjectNotFound,
+)
 from groundly_server.modules.subjects.adapters import FileRegistry
 from groundly_server.modules.subjects.application import SubjectCatalog
 from groundly_telemetry import setup_tracing, shutdown_tracing
@@ -41,6 +51,7 @@ class Call:
     on_outcome: object
     cancel: asyncio.Event | None
     started: asyncio.Event
+    mirror: object = None
 
 
 class ScriptedExecutor:
@@ -51,14 +62,28 @@ class ScriptedExecutor:
         self.calls: list[Call] = []
         self.entered = asyncio.Queue()
 
-    async def run(self, subject, sources, on_outcome=None, cancel=None) -> IndexRun:
-        call = Call(subject, sources, on_outcome, cancel, asyncio.Event())
+    async def run(self, subject, sources, on_outcome=None, cancel=None, mirror=None) -> IndexRun:
+        call = Call(subject, sources, on_outcome, cancel, asyncio.Event(), mirror)
         self.calls.append(call)
         self.entered.put_nowait(call)
         return await self.steps[len(self.calls) - 1](call)
 
     async def next_call(self) -> Call:
         return await asyncio.wait_for(self.entered.get(), 2)
+
+
+class ScriptedImporter:
+    """Records each import; `step` decides how it ends."""
+
+    def __init__(self, step=None):
+        self.step = step
+        self.calls: list[tuple] = []
+        self.entered = asyncio.Event()
+
+    async def run(self, subject, path, replace, on_outcome, cancel) -> bool:
+        self.calls.append((subject, path, replace))
+        self.entered.set()
+        return False if self.step is None else await self.step(cancel)
 
 
 def result(subject: str, stopped: bool = False) -> IndexRun:
@@ -110,10 +135,10 @@ async def finished(store: InMemoryJobStore, job_id: int) -> Job:
     raise AssertionError(f"job {job_id} did not finish: {await store.get(job_id)}")
 
 
-async def make(*steps, store: InMemoryJobStore | None = None):
+async def make(*steps, store: InMemoryJobStore | None = None, importer=None):
     store = store or InMemoryJobStore()
     executor = ScriptedExecutor(*steps)
-    runner = JobRunner(store, executor, now=lambda: "t")
+    runner = JobRunner(store, executor, importer, now=lambda: "t")
     await runner.start()
     return runner, store, executor
 
@@ -124,7 +149,7 @@ async def test_one_running_one_queued_and_a_third_request_joins_the_queue():
     running = await runner.enqueue_index("os", ["a"])
     await executor.next_call()
     assert (await store.get(running.id)).state == "running"
-    assert runner.active("os") == (running.id, "running")
+    assert runner.active("os") == ("os", running.id, "running")
 
     queued = await runner.enqueue_index("os", ["b"])
     assert queued.id != running.id and queued.state == "queued"
@@ -168,7 +193,7 @@ async def test_cancel_after_a_commit_keeps_it_and_records_cancelled():
     job = await runner.enqueue_index("os", None)
     await asyncio.wait_for(committed.wait(), 2)
     assert (await runner.cancel(job.id)).state == "cancelling"
-    assert runner.active("os") == (job.id, "cancelling")
+    assert runner.active("os") == ("os", job.id, "cancelling")
     assert (await finished(store, job.id)).state == "cancelled"
     assert [o.relative_path for o in await store.items(job.id)] == ["one.pdf"]
     await runner.shutdown()
@@ -196,7 +221,7 @@ async def test_cancel_is_idempotent_and_never_touches_a_finished_job():
 
     assert (await runner.cancel(queued.id)).state == "cancelled"
     assert (await runner.cancel(queued.id)).state == "cancelled"
-    assert runner.active("os") == (running.id, "running")
+    assert runner.active("os") == ("os", running.id, "running")
     assert (await runner.cancel(running.id)).state == "cancelling"
     assert (await runner.cancel(running.id)).state == "cancelling"
     assert call.cancel.is_set()
@@ -371,7 +396,7 @@ async def test_active_sees_a_job_while_the_worker_starts_it():
     runner, _, _ = await make(done(), store=store)
     job = await runner.enqueue_index("os", None)
     await finished(store, job.id)
-    assert seen == [(job.id, "running")]
+    assert seen == [("os", job.id, "running")]
     await runner.shutdown()
 
 
@@ -434,7 +459,7 @@ async def test_a_start_that_cannot_be_recorded_leaves_the_job_queued_and_runnabl
         await asyncio.sleep(0.01)
     # jobs.db and the runner agree: still queued, so a request joins it and remove refuses.
     assert (await store.get(first.id)).state == "queued"
-    assert runner.active("os") == (first.id, "queued")
+    assert runner.active("os") == ("os", first.id, "queued")
     assert (await runner.enqueue_index("os", ["a"])).id == first.id
     second = await runner.enqueue_index("db", None)
     await executor.next_call()
@@ -562,7 +587,6 @@ async def test_shutdown_propagating_cancelled_error_clears_current_and_marks_spa
 
 async def test_clear_cache_and_job_start_serialize_via_admission(tmp_path):
     from groundly_contracts.api import CacheClearResult, CacheUsage
-    from groundly_server.modules.subjects.domain import SubjectBusy
     from groundly_server.modules.system import ClearCache
     from groundly_server.modules.system.application import ClearCacheHandler
 
@@ -616,4 +640,579 @@ async def test_clear_cache_and_job_start_serialize_via_admission(tmp_path):
 
     gate.set()
     assert (await finished(store, job_db.id)).state == "succeeded"
+    await runner.shutdown()
+
+
+async def test_an_import_job_runs_through_the_importer_with_its_path_and_replace():
+    importer = ScriptedImporter()
+    runner, store, executor = await make(importer=importer)
+    job = await runner.enqueue_import("os", "/b/os.zip", True)
+    assert (job.kind, job.sources) == ("import", None)
+    assert job.params == {"path": "/b/os.zip", "replace": True}
+    assert (await finished(store, job.id)).state == "succeeded"
+    assert importer.calls == [("os", "/b/os.zip", True)] and executor.calls == []
+    await runner.shutdown()
+
+
+async def test_an_import_on_a_runner_without_an_importer_fails():
+    runner, store, _ = await make()
+    job = await runner.enqueue_import("os", "/b/os.zip", False)
+    assert (await finished(store, job.id)).error == "import is not available"
+    await runner.shutdown()
+
+
+async def test_an_import_is_never_merged():
+    gate = asyncio.Event()
+
+    async def step(_cancel):
+        await gate.wait()
+        return False
+
+    runner, store, executor = await make(blocked(gate), importer=ScriptedImporter(step))
+    await runner.enqueue_index("db", None)
+    await executor.next_call()
+    queued = await runner.enqueue_index("os", None)
+    with pytest.raises(SubjectBusy, match=f"os has job {queued.id} queued"):
+        await runner.enqueue_import("os", "/b", False)
+    waiting = await runner.enqueue_import("ml", "/b", False)
+    with pytest.raises(SubjectBusy, match=f"ml has job {waiting.id} queued"):
+        await runner.enqueue_import("ml", "/b", False)
+    assert len(store.jobs) == 3
+    gate.set()
+    await finished(store, waiting.id)
+    await runner.shutdown()
+
+
+async def test_an_index_request_is_refused_while_an_import_is_queued_or_running(tmp_path):
+    from groundly_server.modules.jobs.application import EnqueueIndexHandler, RetryJobHandler
+
+    home = tmp_path / "home"
+    registry = FileRegistry(home)
+    registry.write_manifest(Manifest("os", None, "t"))
+    folder = tmp_path / "notes"
+    folder.mkdir()
+    gate = asyncio.Event()
+
+    async def step(_cancel):
+        await gate.wait()
+        return False
+
+    importer = ScriptedImporter(step)
+    runner, store, _ = await make(raising(RagUnavailable()), blocked(gate), importer=importer)
+    subjects = SubjectCatalog(registry, InMemorySubjectStore())
+    enqueue = EnqueueIndexHandler(runner, subjects)
+    old = await runner.enqueue_index("os", None)
+    await finished(store, old.id)
+    await runner.enqueue_index("db", None)  # holds the lane, so the imports stay queued
+
+    async def refused(subject: str, job_id: int, state: str) -> None:
+        for command in (EnqueueIndex(subject), EnqueueIndex(subject, folder=str(folder))):
+            with pytest.raises(SubjectBusy, match=f"{subject} has job {job_id} {state}"):
+                await enqueue.handle(command)
+
+    new = await runner.enqueue_import("new", "/b", False)
+    queued = await runner.enqueue_import("os", "/b", True)
+    await refused("new", new.id, "queued")
+    await refused("os", queued.id, "queued")
+    with pytest.raises(SubjectBusy, match=f"job {queued.id} queued"):
+        await RetryJobHandler(runner, store, subjects).handle(RetryJob(old.id))
+    with pytest.raises(SubjectBusy):
+        await runner.retry(old.id)
+    gate.set()
+    await finished(store, queued.id)
+    assert not (home / "subjects/new").exists()
+    assert not (home / "subjects/os/sources.toml").exists()
+
+    gate.clear()
+    importer.entered.clear()
+    running = await runner.enqueue_import("os", "/b", True)
+    await asyncio.wait_for(importer.entered.wait(), 2)
+    await refused("os", running.id, "running")
+    assert not (home / "subjects/os/sources.toml").exists()
+    gate.set()
+    await finished(store, running.id)
+    await runner.shutdown()
+
+
+async def test_index_requests_still_merge_and_so_do_their_folders():
+    gate = asyncio.Event()
+    runner, store, executor = await make(blocked(gate), done())
+    await runner.enqueue_index("os", None)
+    await executor.next_call()
+    queued = await runner.enqueue_index("os", ["a"], mirror={"a": "/x"})
+    await runner.enqueue_index("os", ["b"], mirror={"b": "/y"})
+    await runner.enqueue_index("os", ["c"])
+    await runner.enqueue_index("os", ["a"], mirror={"a": "/z"})
+    assert (await store.get(queued.id)).params == {"mirror": {"a": "/z", "b": "/y"}}
+    gate.set()
+    await finished(store, queued.id)
+    assert executor.calls[0].mirror is None
+    assert executor.calls[1].mirror == {"a": "/z", "b": "/y"}
+    await runner.shutdown()
+
+
+async def test_a_retry_keeps_the_kind_and_the_parameters():
+    async def broken(_cancel):
+        raise JobFailed("no")
+
+    importer = ScriptedImporter(broken)
+    runner, store, executor = await make(raising(RagUnavailable()), done(), importer=importer)
+    for job in (
+        await runner.enqueue_index("os", ["a"], mirror={"a": "/x"}),
+        await runner.enqueue_import("db", "/b", True),
+    ):
+        await finished(store, job.id)
+        again = await runner.retry(job.id)
+        assert (again.kind, again.sources, again.params, again.retry_of) == (
+            job.kind,
+            job.sources,
+            job.params,
+            job.id,
+        )
+        await finished(store, again.id)
+    assert [c.mirror for c in executor.calls] == [{"a": "/x"}] * 2
+    assert importer.calls == [("db", "/b", True)] * 2
+    await runner.shutdown()
+
+
+async def test_an_import_retry_needs_no_existing_subject_and_refuses_an_existing_one(tmp_path):
+    from groundly_server.modules.jobs.application import RetryJobHandler
+
+    async def broken(_cancel):
+        raise JobFailed("no")
+
+    registry = FileRegistry(tmp_path / "home")
+    runner, store, _ = await make(importer=ScriptedImporter(broken))
+    handler = RetryJobHandler(runner, store, SubjectCatalog(registry, InMemorySubjectStore()))
+    keeping = await runner.enqueue_import("os", "/b", False)
+    replacing = await runner.enqueue_import("db", "/b", True)
+    await finished(store, replacing.id)
+
+    again = await handler.handle(RetryJob(keeping.id))
+    assert (again.kind, again.retry_of) == ("import", keeping.id)
+    await finished(store, again.id)
+
+    registry.write_manifest(Manifest("os", None, "t"))
+    registry.write_manifest(Manifest("db", None, "t"))
+    before = len(store.jobs)
+    with pytest.raises(SubjectExists) as refused:
+        await handler.handle(RetryJob(keeping.id))
+    assert str(refused.value) == (
+        "os already exists — import it under another name with `--as`, "
+        "or replace it with `--replace`"
+    )
+    assert len(store.jobs) == before
+    with pytest.raises(ReplaceRetryRefused) as refused:
+        await handler.handle(RetryJob(replacing.id))
+    assert str(refused.value) == (
+        f"db exists, and retrying job {replacing.id} would replace it and delete its test "
+        "history — run `groundly import <file> --as db --replace`"
+    )
+    assert len(store.jobs) == before
+
+    registry.remove("db")  # with no subject there is nothing to delete
+    again = await handler.handle(RetryJob(replacing.id))
+    assert again.params == {"path": "/b", "replace": True}
+    await finished(store, again.id)
+    await runner.shutdown()
+
+
+async def test_an_import_retry_refusal_never_names_a_damaged_manifest_name(tmp_path):
+    from groundly_server.modules.jobs.application import RetryJobHandler
+
+    async def broken(_cancel):
+        raise JobFailed("no")
+
+    registry = FileRegistry(tmp_path / "home")
+    runner, store, _ = await make(importer=ScriptedImporter(broken))
+    handler = RetryJobHandler(runner, store, SubjectCatalog(registry, InMemorySubjectStore()))
+    keeping = await runner.enqueue_import("os", "/b", False)
+    replacing = await runner.enqueue_import("db", "/b", True)
+    await finished(store, replacing.id)
+    for name in ("os", "db"):
+        registry.write_manifest(Manifest(name, None, "t"))
+        manifest = tmp_path / "home/subjects" / name / "manifest.json"
+        manifest.write_text(manifest.read_text().replace(f'"{name}"', '"other"'))
+
+    with pytest.raises(SubjectExists, match="^os already exists — "):
+        await handler.handle(RetryJob(keeping.id))
+    with pytest.raises(ReplaceRetryRefused, match="^db exists.*--as db --replace`$"):
+        await handler.handle(RetryJob(replacing.id))
+    await runner.shutdown()
+
+
+async def test_an_import_retry_for_a_busy_subject_is_refused_as_busy(tmp_path):
+    from groundly_server.modules.jobs.application import RetryJobHandler
+
+    async def broken(_cancel):
+        raise JobFailed("no")
+
+    gate = asyncio.Event()
+    registry = FileRegistry(tmp_path / "home")
+    registry.write_manifest(Manifest("os", None, "t"))
+    runner, store, _ = await make(blocked(gate), done(), importer=ScriptedImporter(broken))
+    handler = RetryJobHandler(runner, store, SubjectCatalog(registry, InMemorySubjectStore()))
+    failed = await runner.enqueue_import("os", "/b", False)
+    await finished(store, failed.id)
+    await runner.enqueue_index("db", None)
+    queued = await runner.enqueue_index("os", None)
+    with pytest.raises(SubjectBusy, match=f"job {queued.id} queued"):
+        await runner.retry(failed.id)
+    with pytest.raises(SubjectBusy):
+        await handler.handle(RetryJob(failed.id))
+    with pytest.raises(NotRetryable):  # not "busy": a queued job was never retryable
+        await handler.handle(RetryJob(queued.id))
+    gate.set()
+    await finished(store, queued.id)
+    await runner.shutdown()
+
+
+async def test_a_job_failed_is_recorded_with_its_cause():
+    async def broken(_cancel):
+        raise JobFailed("the bundle is gone")
+
+    runner, store, _ = await make(importer=ScriptedImporter(broken))
+    job = await runner.enqueue_import("os", "/b", False)
+    got = await finished(store, job.id)
+    assert (got.state, got.error) == ("failed", "the bundle is gone")
+    await runner.shutdown()
+
+
+async def test_an_import_cancelled_while_running_reads_cancelled():
+    async def step(cancel):
+        await cancel.wait()
+        return True
+
+    importer = ScriptedImporter(step)
+    runner, store, _ = await make(importer=importer)
+    job = await runner.enqueue_import("os", "/b", False)
+    await asyncio.wait_for(importer.entered.wait(), 2)
+    await runner.cancel(job.id)
+    assert (await finished(store, job.id)).state == "cancelled"
+    await runner.shutdown()
+
+
+async def test_a_stopped_core_leaves_a_running_import_interrupted():
+    async def step(_cancel):
+        await asyncio.Event().wait()
+        return False
+
+    importer = ScriptedImporter(step)
+    runner, store, _ = await make(importer=importer)
+    job = await runner.enqueue_import("os", "/b", False)
+    await asyncio.wait_for(importer.entered.wait(), 2)
+    await runner.shutdown()
+    got = await store.get(job.id)
+    assert (got.state, got.reason) == ("interrupted", SERVER_STOPPED)
+
+
+# A disk that ignores case holds apd and APD in one folder, so the jobs hold them as one subject.
+
+
+@pytest.mark.parametrize("state", ["queued", "running"])
+async def test_a_subject_is_busy_under_any_spelling_and_is_named_as_it_exists(state):
+    gate = asyncio.Event()
+    runner, store, executor = await make(blocked(gate), blocked(gate), importer=ScriptedImporter())
+    if state == "queued":
+        await runner.enqueue_index("db", None)  # holds the lane
+    job = await runner.enqueue_index("apd", None)
+    if state == "running":
+        await executor.next_call()
+    before = len(store.jobs)
+    for request in (
+        runner.enqueue_index("APD", None),
+        runner.enqueue_import("APD", "/b", True),
+    ):
+        with pytest.raises(SubjectBusy, match=f"^apd has job {job.id} {state}"):
+            await request
+    assert runner.active("Apd") == ("apd", job.id, state)
+    assert runner.admission("APD") is runner.admission("apd")
+    assert len(store.jobs) == before
+    gate.set()
+    await finished(store, job.id)
+    assert runner.active("APD") is None and runner.queued() == 0
+    await runner.shutdown()
+
+
+async def test_two_first_imports_differing_only_in_case_do_not_both_run():
+    importer = ScriptedImporter()
+    runner, store, _ = await make(importer=importer)
+    first = await runner.enqueue_import("apd", "/b", False)
+    with pytest.raises(SubjectBusy, match=f"^apd has job {first.id}"):
+        await runner.enqueue_import("APD", "/b", False)
+    await finished(store, first.id)
+    assert importer.calls == [("apd", "/b", False)]
+    await runner.shutdown()
+
+
+async def test_a_cancelled_queued_job_frees_every_spelling():
+    gate = asyncio.Event()
+    runner, store, _ = await make(blocked(gate), done())
+    await runner.enqueue_index("db", None)
+    queued = await runner.enqueue_index("apd", None)
+    await runner.cancel(queued.id)
+    assert runner.active("APD") is None
+    again = await runner.enqueue_index("APD", None)
+    gate.set()
+    assert (await finished(store, again.id)).state == "succeeded"
+    await runner.shutdown()
+
+
+async def test_clearing_every_cache_takes_one_admission_for_two_spellings():
+    """A disk that tells case apart can hold both; their one lock must not be taken twice."""
+    from groundly_server.modules.system import ClearCache
+    from groundly_server.modules.system.application import ClearCacheHandler
+
+    class Subjects:
+        def names(self):
+            return ["APD", "apd"]
+
+    class Cache:
+        async def clear_cache(self, targets):
+            return list(targets)
+
+    runner, _, _ = await make()
+    handler = ClearCacheHandler(Cache(), Subjects(), runner)
+    cleared = await asyncio.wait_for(handler.handle(ClearCache(all_subjects=True)), 2)
+    assert cleared == ["APD", "apd"]
+    await runner.shutdown()
+
+
+# `index --copy` without --name refreshes a copy only from the folder it was last made from.
+
+
+class _Copies:
+    """`index --copy` of folders named `notes` into the subject os."""
+
+    def __init__(self, tmp_path, runner, store):
+        self.registry = FileRegistry(tmp_path / "home")
+        self.store, self.runner = store, runner
+        self.a, self.b = tmp_path / "year1/notes", tmp_path / "year2/notes"
+        for folder in (self.a, self.b):
+            folder.mkdir(parents=True)
+
+    async def copy(self, folder, name=None, runner=None):
+        from groundly_server.modules.jobs.application import EnqueueIndexHandler
+
+        subjects = SubjectCatalog(self.registry, InMemorySubjectStore())
+        command = EnqueueIndex("os", folder=str(folder), name=name, copy=True)
+        return (await EnqueueIndexHandler(runner or self.runner, subjects).handle(command)).job
+
+    async def run(self, folder, name=None):
+        return await finished(self.store, (await self.copy(folder, name)).id)
+
+    async def refused(self, folder, runner=None):
+        sources = self.registry.home / "subjects/os/sources.toml"
+        before = sources.read_bytes(), len(self.store.jobs)
+        with pytest.raises(CopyFromElsewhere) as refused:
+            await self.copy(folder, runner=runner)
+        assert "`--name notes`" in str(refused.value)
+        assert "`--name <other>`" in str(refused.value)
+        assert (sources.read_bytes(), len(self.store.jobs)) == before
+
+
+async def _fails(_call):
+    raise RagUnavailable()
+
+
+async def test_a_copy_is_refreshed_from_its_own_folder_only_also_after_a_restart(tmp_path):
+    runner, store, _ = await make(done(), done())
+    copies = _Copies(tmp_path, runner, store)
+    await copies.run(copies.a)
+    await copies.refused(copies.b)
+    await runner.shutdown()
+
+    restarted, _, _ = await make(done(), store=store)
+    copies.runner = restarted
+    await copies.refused(copies.b)
+    assert (await copies.run(copies.a)).state == "succeeded"
+    await restarted.shutdown()
+
+
+async def test_a_queued_copy_is_refreshed_from_its_own_folder_only(tmp_path):
+    gate = asyncio.Event()
+    runner, store, _ = await make(blocked(gate), done())
+    copies = _Copies(tmp_path, runner, store)
+    await runner.enqueue_index("db", None)  # holds the lane
+    queued = await copies.copy(copies.a)
+    await copies.refused(copies.b)
+    assert (await copies.copy(copies.a)).id == queued.id
+    gate.set()
+    await finished(store, queued.id)
+    await runner.shutdown()
+
+
+async def test_a_failed_first_copy_is_run_again_from_its_own_folder_only(tmp_path):
+    runner, store, _ = await make(_fails, done())
+    copies = _Copies(tmp_path, runner, store)
+    assert (await copies.run(copies.a)).state == "failed"
+    await copies.refused(copies.b)
+    assert (await copies.run(copies.a)).state == "succeeded"
+    await runner.shutdown()
+
+
+async def test_a_name_asked_for_replaces_the_copy_and_its_folder_becomes_the_origin(tmp_path):
+    runner, store, _ = await make(done(), done(), done())
+    copies = _Copies(tmp_path, runner, store)
+    await copies.run(copies.a)
+    await copies.run(copies.b, "notes")
+    await copies.refused(copies.a)
+    assert (await copies.run(copies.b)).state == "succeeded"
+    await runner.shutdown()
+
+
+async def test_after_a_failed_copy_from_another_folder_the_copy_may_hold_either(tmp_path):
+    """The mirror runs before the steps that can fail, so neither folder is taken for granted."""
+    runner, store, _ = await make(done(), _fails, done())
+    copies = _Copies(tmp_path, runner, store)
+    await copies.run(copies.a)
+    await copies.run(copies.b, "notes")
+    await copies.refused(copies.a)
+    await copies.refused(copies.b)
+    assert (await copies.run(copies.a, "notes")).state == "succeeded"
+    await runner.shutdown()
+
+
+async def test_a_record_older_than_the_subject_is_not_the_copys_origin(tmp_path):
+    """A subject removed or replaced since starts with no record of where its copies are from."""
+    runner, store, _ = await make(done())
+    copies = _Copies(tmp_path, runner, store)
+    await copies.run(copies.a)  # recorded at "t"
+    copies.registry.write_manifest(Manifest("os", None, "u"))
+    await copies.refused(copies.a)
+    await runner.shutdown()
+
+
+class CaseTellingGate:
+    """Two subjects whose names differ only in case, as a disk that tells case apart holds them."""
+
+    def __init__(self, *names: str) -> None:
+        self.manifests = {name: Manifest(name, None, "") for name in names}
+
+    def manifest(self, subject: str) -> Manifest | None:
+        return self.manifests.get(subject)
+
+    def exists(self, subject: str) -> bool:
+        return subject in self.manifests
+
+    def link(self, subject, folder, name, copy=False) -> LinkResult:
+        return LinkResult("lectures", created=False)
+
+
+async def test_a_copy_origin_counts_no_job_of_a_subject_spelled_in_another_case(tmp_path):
+    from groundly_server.modules.jobs.application import EnqueueIndexHandler
+
+    mine, other = tmp_path / "mine", tmp_path / "other"
+    mine.mkdir()
+    other.mkdir()
+    runner, store, _ = await make(done(), done(), done())
+    for subject, folder in (("apd", mine), ("APD", other)):
+        job = await runner.enqueue_index(
+            subject, ["lectures"], mirror={"lectures": str(folder.resolve())}
+        )
+        await finished(store, job.id)
+    enqueue = EnqueueIndexHandler(runner, CaseTellingGate("apd", "APD"))
+    with pytest.raises(CopyFromElsewhere):
+        await enqueue.handle(EnqueueIndex("apd", folder=str(other), copy=True))
+    refreshed = await enqueue.handle(EnqueueIndex("apd", folder=str(mine), copy=True))
+    await finished(store, refreshed.job.id)
+    await runner.shutdown()
+
+
+def _copy_case(registry: FileRegistry, created_at: str = "") -> None:
+    registry.write_manifest(Manifest("os", None, created_at))
+
+
+async def _retry_rig(tmp_path, *steps):
+    from groundly_server.modules.jobs.application import RetryJobHandler
+
+    registry = FileRegistry(tmp_path / "home")
+    _copy_case(registry)
+    runner, store, _ = await make(*steps)
+    handler = RetryJobHandler(runner, store, SubjectCatalog(registry, InMemorySubjectStore()))
+
+    async def copied(folder: str, source: str = "lectures") -> Job:
+        job = await runner.enqueue_index("os", [source], mirror={source: str(tmp_path / folder)})
+        return await finished(store, job.id)
+
+    return registry, runner, store, handler, copied
+
+
+async def test_a_retry_never_puts_an_older_folder_over_a_copy(tmp_path):
+    failed = raising(RagUnavailable())
+    _, runner, store, handler, copied = await _retry_rig(tmp_path, failed, done())
+    old = await copied("a")
+    await copied("b")
+    with pytest.raises(StaleCopyRetry) as refused:
+        await handler.handle(RetryJob(old.id))
+    assert "`groundly index os <folder> --copy --name lectures`" in str(refused.value)
+    assert str(tmp_path) not in str(refused.value)
+    assert len(store.jobs) == 2
+    await runner.shutdown()
+
+
+async def test_a_retry_of_a_copy_job_older_than_the_subject_is_refused(tmp_path):
+    """No later job asks another folder: the subject's creation time alone refuses it."""
+    registry, runner, store, handler, copied = await _retry_rig(tmp_path, raising(RagUnavailable()))
+    old = await copied("a")
+    _copy_case(registry, "u")  # an import replaced the subject after the job, made at "t"
+    with pytest.raises(StaleCopyRetry):
+        await handler.handle(RetryJob(old.id))
+    assert len(store.jobs) == 1
+    await runner.shutdown()
+
+
+async def test_an_honest_retry_of_a_copy_job_still_runs(tmp_path):
+    failed = raising(RagUnavailable())
+    steps = (failed, done(), done(), failed, done(), failed, done())
+    _, runner, store, handler, copied = await _retry_rig(tmp_path, *steps)
+
+    async def retried(job: Job) -> None:
+        again = await handler.handle(RetryJob(job.id))
+        assert (again.retry_of, again.params) == (job.id, job.params)
+        await finished(store, again.id)
+
+    await retried(await copied("a"))  # the first copy failed
+    await copied("a")
+    await retried(await copied("a"))  # a failure after a success from the same folder
+    await retried(await copied("b"))  # the copy's --name with another folder
+    await runner.shutdown()
+
+
+async def test_a_retry_behind_a_queued_job_without_its_folder_says_to_retry_later():
+    gate = asyncio.Event()
+    runner, store, executor = await make(raising(RagUnavailable()), blocked(gate), done())
+    failed = await runner.enqueue_index("os", ["a"], mirror={"a": "/x"})
+    await finished(store, failed.id)
+    running = await runner.enqueue_index("os", None)
+    for _ in range(2):
+        await executor.next_call()
+    queued = await runner.enqueue_index("os", None)
+    with pytest.raises(RetryRefused) as refused:
+        await runner.retry(failed.id)
+    assert str(refused.value) == (
+        f"job {queued.id} is already queued for os — retry job {failed.id} once it finishes"
+    )
+    gate.set()
+    await finished(store, running.id)
+    await finished(store, queued.id)
+    await runner.shutdown()
+
+
+@pytest.mark.parametrize("damaged", [7, "os"])
+async def test_a_damaged_manifest_name_neither_breaks_nor_miscounts_a_copys_origin(
+    tmp_path, damaged
+):
+    from groundly_server.modules.jobs.application import EnqueueIndexHandler
+
+    mine = tmp_path / "mine"
+    mine.mkdir()
+    runner, store, _ = await make(done(), done())
+    job = await runner.enqueue_index("apd", ["lectures"], mirror={"lectures": str(mine.resolve())})
+    await finished(store, job.id)
+    gate = CaseTellingGate("apd")
+    gate.manifests["apd"] = Manifest(damaged, None, "")
+    enqueue = EnqueueIndexHandler(runner, gate)
+    refreshed = await enqueue.handle(EnqueueIndex("apd", folder=str(mine), copy=True))
+    await finished(store, refreshed.job.id)
     await runner.shutdown()

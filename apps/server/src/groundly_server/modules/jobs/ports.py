@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Protocol
 
@@ -7,7 +7,7 @@ from groundly_contracts.api import FileOutcome
 
 from groundly_server.modules.indexing import IndexRun
 from groundly_server.modules.jobs.domain import Job, RunOutcome
-from groundly_server.modules.subjects import LinkResult
+from groundly_server.modules.subjects import LinkResult, Manifest
 
 
 class JobStore(Protocol):
@@ -21,6 +21,10 @@ class JobStore(Protocol):
 
     async def recent(self, limit: int = 50) -> list[Job]:
         """Newest first."""
+        ...
+
+    async def since(self, created_at: str) -> list[Job]:
+        """Every job created at or after `created_at`, newest first."""
         ...
 
     async def unfinished(self) -> list[Job]:
@@ -41,9 +45,24 @@ class IndexExecutor(Protocol):
         sources: list[str] | None,
         on_outcome: Callable[[FileOutcome], Awaitable[None]] | None = None,
         cancel: asyncio.Event | None = None,
+        mirror: Mapping[str, str] | None = None,
     ) -> IndexRun:
         """Index the subject's sources (all when None), reporting each outcome as it is
-        recorded; setting `cancel` stops it after the current file."""
+        recorded; setting `cancel` stops it after the current file. `mirror` names the folder
+        to copy into each of those copied sources first."""
+        ...
+
+
+class ImportExecutor(Protocol):
+    async def run(
+        self,
+        subject: str,
+        path: str,
+        replace: bool,
+        on_outcome: Callable[[FileOutcome], Awaitable[None]] | None,
+        cancel: asyncio.Event,
+    ) -> bool:
+        """True when it stopped on the cancel. Raises JobFailed with the cause."""
         ...
 
 
@@ -64,4 +83,8 @@ class JobEvents(Protocol):
 class SubjectGate(Protocol):
     def exists(self, subject: str) -> bool: ...
 
-    def link(self, subject: str, folder: Path, name: str | None) -> LinkResult: ...
+    def manifest(self, subject: str) -> Manifest | None: ...
+
+    def link(
+        self, subject: str, folder: Path, name: str | None, copy: bool = False
+    ) -> LinkResult: ...

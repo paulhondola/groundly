@@ -12,9 +12,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TypeVar
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from groundly_contracts.api import ModelList
 from groundly_contracts.rag import (
     RagBatchSearchRequest,
@@ -41,6 +41,11 @@ from groundly_contracts.rag import (
     RagPassagesResponse,
     RagSearchRequest,
     RagSearchResponse,
+    RagStagedPassagesRequest,
+    RagTransferBuild,
+    RagTransferBuildRequest,
+    RagTransferExport,
+    RagTransferExportRequest,
     RagUninstallResponse,
     WorkerHealth,
 )
@@ -69,6 +74,13 @@ from groundly_rag.models.paths import is_link
 from groundly_rag.models.store import ModelFetchError, ModelMissing, ModelStore, default_store
 from groundly_rag.pipeline import IndexPipeline, default_chunker
 from groundly_rag.reranker import BgeReranker, Reranker
+from groundly_rag.transfer import (
+    TransferRefused,
+    build_index,
+    export_passages,
+    named_failures,
+    transfer_folder,
+)
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _Encoded = TypeVar("_Encoded")
@@ -414,6 +426,62 @@ def create_app(
     @app.post("/headings")
     async def headings(req: RagHeadingsRequest) -> RagHeadingsResponse:
         return await run_in_threadpool(_headings, req)
+
+    @contextmanager
+    def _operation(operation: str) -> Iterator[threading.Event]:
+        stop = threading.Event()
+        with in_flight_lock:
+            if operation in operations:
+                raise HTTPException(409, f"operation {operation} is already running")
+            operations[operation] = stop
+        try:
+            yield stop
+        finally:
+            with in_flight_lock:
+                del operations[operation]
+
+    # An export's and a build's reservations belong to the worker thread, so they are held,
+    # and shown as work, until it ends, whatever happens to the request.
+    def _export(req: RagTransferExportRequest) -> RagTransferExport:
+        folder = transfer_folder(home, req.folder)
+        path = _index_path(home, req.subject, req.representation)
+        with _reserve_maintenance([req.subject], "exporting"), named_failures("export the index"):
+            store = _open_readonly(path, req.subject)
+            try:
+                return export_passages(store, folder, req)
+            finally:
+                store.close()
+
+    def _build(req: RagTransferBuildRequest) -> RagTransferBuild:
+        staged = transfer_folder(home, req.home, direct=True)
+        folder = transfer_folder(home, req.folder)
+        path = _index_path(staged, req.subject, req.representation)
+        with _reserve_maintenance([req.subject], "importing"), _operation(req.operation) as stop:
+            return build_index(path, folder, home / "staging", req, stop)
+
+    def _staged_passages(req: RagStagedPassagesRequest) -> RagPassagesResponse:
+        staged = transfer_folder(home, req.home, direct=True)
+        store = _open_readonly(_index_path(staged, req.subject, req.representation), req.subject)
+        try:
+            return RagPassagesResponse(passages=store.passages(req.handles))
+        finally:
+            store.close()
+
+    @app.exception_handler(TransferRefused)
+    async def refused(request: Request, exc: TransferRefused) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=409)
+
+    @app.post("/transfer/export")
+    async def transfer_export(req: RagTransferExportRequest) -> RagTransferExport:
+        return await run_in_threadpool(_export, req)
+
+    @app.post("/transfer/build")
+    async def transfer_build(req: RagTransferBuildRequest) -> RagTransferBuild:
+        return await run_in_threadpool(_build, req)
+
+    @app.post("/transfer/passages")
+    async def transfer_passages(req: RagStagedPassagesRequest) -> RagPassagesResponse:
+        return await run_in_threadpool(_staged_passages, req)
 
     def _prune_cache(req: RagCachePruneRequest) -> RagCachePruneResponse:
         if not _NAME.fullmatch(req.subject):

@@ -37,7 +37,7 @@ from groundly_server.modules.grounding.domain import (
     PlannedTopic,
     shape,
 )
-from groundly_server.modules.subjects import Material, SubjectNotFound
+from groundly_server.modules.subjects import Manifest, Material, SubjectNotFound
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.modules.subjects.application import SubjectCatalog, link_source
 
@@ -501,3 +501,26 @@ async def test_without_the_flag_a_second_tree_replaces_the_map(demo):
     await demo.stored_elsewhere("Old")
     assert (await demo.submit(_draft("New"))).accepted
     assert [t.title for t in await demo.topics()] == ["New"]
+
+
+@pytest.mark.parametrize("mapped", [False, True], ids=["no map", "an equal map"])
+async def test_a_subject_replaced_during_the_search_gets_no_map(demo, mapped):
+    """An import with replace: another subject at the name, whose map reads the same."""
+    if mapped:
+        await demo.stored_elsewhere("Kept")
+
+    async def swap():
+        demo.search.during = None
+        shutil.rmtree(demo.home / "subjects" / "os")
+        demo.registry.write_manifest(Manifest("os", None, "a later time"))
+        link_source(demo.registry, "os", demo.folder, None)
+        await demo.file()
+        if mapped:
+            await demo.stored_elsewhere("Kept")
+
+    demo.search.during = swap
+    with pytest.raises(MapChanged, match="the subject was replaced"):
+        await demo.submit(_draft("Processes"))
+    assert [t.title for t in await demo.topics()] == (["Kept"] if mapped else [])
+    # The next submission is for the subject that is there now.
+    assert (await demo.submit(_draft("Processes"))).accepted

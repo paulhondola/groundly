@@ -32,6 +32,7 @@ from groundly_server.modules.grounding.domain import (
     POOL,
     REPRESENTATION,
     FileState,
+    MapChanged,
     MapExists,
     Passage,
     Rejection,
@@ -133,8 +134,10 @@ class SubmitTreeHandler:
 
     async def handle(self, cmd: SubmitTree) -> TreeResult:
         """The search holds no admission and no transaction. The map and the files are read before
-        it, and `replace` refuses to store if either has moved since."""
+        it, and `replace` refuses to store if either has moved since. Another subject put at the
+        name meanwhile can read the same, so it is told apart by when it was made."""
         subject = known_subject(self._files, cmd.subject)
+        created = self._files.created(subject)
         tree = clean(cmd.tree)
         stored = await self._maps.read(subject)
         if cmd.first_map and stored:
@@ -185,9 +188,12 @@ class SubmitTreeHandler:
                     ]
             return _rejected(subject, rejections)
         async with self._admissions.admission(subject):
-            # A removal holds this admission too, so the subject cannot go from here on.
-            if not self._files.exists(subject):
+            # A removal and an import's placing hold this admission too, so the subject cannot
+            # change from here on.
+            if (now := self._files.created(subject)) is None:
                 raise SubjectNotFound(subject)
+            if now != created:
+                raise MapChanged(replaced=True)
             try:
                 await self._maps.replace(subject, topics, shape(stored), cmd.first_map)
             except MapExists:

@@ -13,6 +13,10 @@ class UnknownSource(LookupError):
         super().__init__(f"no source named {name} in {subject} — its sources: {listed}")
 
 
+class CopyFailed(RuntimeError):
+    """A folder could not be copied into its subject; the previous copy is kept."""
+
+
 @dataclass(frozen=True)
 class DiskFile:
     relative_path: str

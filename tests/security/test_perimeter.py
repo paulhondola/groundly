@@ -3,6 +3,7 @@ from tests.worker import no_agents
 """Ports v1's test_foreign_host_header_is_rejected and
 test_start_app_mcp_refuses_foreign_host_and_origin."""
 
+import json
 import sys
 from pathlib import Path
 
@@ -13,7 +14,8 @@ from groundly_server.infra.rag import RAG_PROTOCOL
 from groundly_server.infra.supervisor import Supervisor
 from groundly_server.settings import Settings
 
-from tests.conftest import running
+from tests.conftest import running, wait_job
+from tests.server.bundles import sound_bundle
 
 
 async def test_foreign_host_header_is_rejected(core):
@@ -158,3 +160,34 @@ async def test_the_clis_writes_need_no_origin(core):
     _app, client = core
     r = await client.post("/api/subjects/demo/title", json={"title": "x"})
     assert r.status_code == 404 and r.json()["detail"] != "this route is for the page"
+
+
+@pytest.mark.parametrize("route", ["export", "export/info"])
+async def test_the_export_routes_refuse_a_cross_site_get_and_a_foreign_host(core, route):
+    _app, client = core
+    path = f"/api/subjects/demo/{route}"
+    r = await client.get(path, headers={"Sec-Fetch-Site": "cross-site"})
+    assert (r.status_code, r.json()["detail"]) == (403, "cross-site request")
+    r = await client.get(path, headers={"Host": "evil.example:8765"})
+    assert r.status_code == 400
+    # Both refusals come before routing, so also show that the route is there to be guarded.
+    r = await client.get(path)
+    assert r.status_code == 404 and r.json()["detail"].startswith("no subject named demo")
+
+
+@pytest.mark.parametrize("route", ["/api/import/info", "/api/import"])
+async def test_the_import_routes_refuse_a_foreign_origin_and_a_form_body(core, tmp_path, route):
+    _app, client = core
+    body = {"path": str(sound_bundle(tmp_path))}
+    for origin in ("http://evil.example", "null"):
+        r = await client.post(route, json=body, headers={"Origin": origin})
+        assert (r.status_code, r.json()["detail"]) == (403, "foreign origin")
+    for ctype in ("application/x-www-form-urlencoded", "multipart/form-data", "text/plain"):
+        r = await client.post(route, content=json.dumps(body), headers={"Content-Type": ctype})
+        assert r.status_code == 415, ctype
+    assert (await client.get("/api/jobs")).json()["jobs"] == []
+    # The same body as the CLI sends it, with no Origin, is served: the route is there to guard.
+    r = await client.post(route, json=body)
+    assert r.status_code in (200, 202), r.text
+    if route == "/api/import":
+        await wait_job(client, r.json()["id"])

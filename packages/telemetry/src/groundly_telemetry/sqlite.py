@@ -23,6 +23,7 @@ ATTRIBUTES: frozenset[str] = frozenset(
                 "pages",
                 "chunks",
                 "count",
+                "bytes",
                 "outcome",
                 "engine",
                 "model",

@@ -759,6 +759,62 @@
         "title": "Empty",
         "type": "object"
       },
+      "ExportInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "file_name": {
+            "title": "File Name",
+            "type": "string"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/ExportPart"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "sentence": {
+            "title": "Sentence",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_name",
+          "subject",
+          "parts",
+          "sentence"
+        ],
+        "title": "ExportInfo",
+        "type": "object"
+      },
+      "ExportPart": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "size",
+          "count"
+        ],
+        "title": "ExportPart",
+        "type": "object"
+      },
       "FileOutcome": {
         "additionalProperties": false,
         "properties": {
@@ -924,10 +980,148 @@
         "title": "HitExplain",
         "type": "object"
       },
+      "ImportBody": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "replace": {
+            "default": false,
+            "title": "Replace",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "ImportBody",
+        "type": "object"
+      },
+      "ImportInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "existing_questions": {
+            "title": "Existing Questions",
+            "type": "integer"
+          },
+          "exists": {
+            "title": "Exists",
+            "type": "boolean"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "groundly_version": {
+            "title": "Groundly Version",
+            "type": "string"
+          },
+          "parts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "passages": {
+            "title": "Passages",
+            "type": "integer"
+          },
+          "questions": {
+            "title": "Questions",
+            "type": "integer"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "topics": {
+            "title": "Topics",
+            "type": "integer"
+          },
+          "written_at": {
+            "title": "Written At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "title",
+          "target",
+          "parts",
+          "files",
+          "passages",
+          "topics",
+          "questions",
+          "written_at",
+          "groundly_version",
+          "exists",
+          "existing_questions"
+        ],
+        "title": "ImportInfo",
+        "type": "object"
+      },
+      "ImportInfoBody": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "ImportInfoBody",
+        "type": "object"
+      },
       "IndexBody": {
         "additionalProperties": false,
-        "description": "With a path, link that folder (if new) and index it; without, re-index every source.",
+        "description": "With a path, link that folder (if new) and index it; without, re-index every source.\nWith `copy`, the folder is copied into the subject instead of linked.",
         "properties": {
+          "copy": {
+            "title": "Copy",
+            "type": "boolean"
+          },
           "name": {
             "anyOf": [
               {
@@ -1034,6 +1228,7 @@
           "kind": {
             "enum": [
               "index",
+              "import",
               "run"
             ],
             "title": "Kind",
@@ -1167,6 +1362,7 @@
           "kind": {
             "enum": [
               "index",
+              "import",
               "run"
             ],
             "title": "Kind",
@@ -1236,6 +1432,7 @@
           "kind": {
             "enum": [
               "index",
+              "import",
               "run"
             ],
             "title": "Kind",
@@ -2759,6 +2956,84 @@
         "summary": "Events"
       }
     },
+    "/api/import": {
+      "post": {
+        "description": "Queue the import of a bundle on this computer; nothing is uploaded.",
+        "operationId": "import_bundle_api_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Bundle"
+      }
+    },
+    "/api/import/info": {
+      "post": {
+        "description": "What a bundle on this computer holds and what importing it would replace.",
+        "operationId": "import_info_api_import_info_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportInfoBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Info"
+      }
+    },
     "/api/jobs": {
       "get": {
         "operationId": "jobs_api_jobs_get",
@@ -3276,9 +3551,117 @@
         "summary": "Attempt"
       }
     },
+    "/api/subjects/{subject}/export": {
+      "get": {
+        "description": "The subject as one bundle, complete on disk before the first byte is sent.",
+        "operationId": "export_api_subjects__subject__export_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subject",
+            "required": true,
+            "schema": {
+              "title": "Subject",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parts",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Parts"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export"
+      }
+    },
+    "/api/subjects/{subject}/export/info": {
+      "get": {
+        "description": "What a bundle of these parts would hold, with each part's size and count.",
+        "operationId": "export_info_api_subjects__subject__export_info_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subject",
+            "required": true,
+            "schema": {
+              "title": "Subject",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parts",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Parts"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Info"
+      }
+    },
     "/api/subjects/{subject}/index": {
       "post": {
-        "description": "Queue indexing; the work runs in the job, never in the request. With a path: link the\nfolder if it is new, then index that source only. Without: re-index every source.",
+        "description": "Queue indexing; the work runs in the job, never in the request. With a path: link the\nfolder if it is new, then index that source only. Without: re-index every source. With\n`copy`, the job copies the folder into the subject instead of linking it.",
         "operationId": "index_api_subjects__subject__index_post",
         "parameters": [
           {

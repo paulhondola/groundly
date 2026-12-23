@@ -288,19 +288,20 @@ class ClearCacheHandler:
             subject = SubjectName.parse(cmd.subject)
             async with self._jobs.admission(subject):
                 if (active := self._jobs.active(subject)) is not None:
-                    raise SubjectBusy(subject, *active)
+                    raise SubjectBusy(*active)
                 if not await asyncio.to_thread(self._subjects.exists, subject):
                     raise SubjectNotFound(subject)
                 return await self._cache.clear_cache([subject])
         while True:
             targets = sorted(await asyncio.to_thread(self._subjects.names))
             async with AsyncExitStack() as stack:
-                for target in targets:
-                    await stack.enter_async_context(self._jobs.admission(target))
+                # Two spellings can share a lock, which must not be taken twice.
+                for lock in dict.fromkeys(self._jobs.admission(t) for t in targets):
+                    await stack.enter_async_context(lock)
                 latest = sorted(await asyncio.to_thread(self._subjects.names))
                 if latest != targets:
                     continue
                 for target in targets:
                     if (active := self._jobs.active(target)) is not None:
-                        raise SubjectBusy(target, *active)
+                        raise SubjectBusy(*active)
                 return await self._cache.clear_cache(targets)
