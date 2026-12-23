@@ -12,7 +12,7 @@ Run with `/deliver`.
 
 **Rule files changed:** none.
 
-**Before this plan is handed over** (not tasks): Phases 8a and 9a are merged, the decision changes the spec lists are committed on this branch, and the plan is checked again against the merged code. It was written against `v2-phase-8a` at `59e5bb9` and `v2-phase-9a` at `2cf08a0`, so names below that one of them changes in the merge need correcting then.
+**Built on** `main` at `46a0ac2`, with Phases 8a and 9a. The decision changes the spec lists are committed with it.
 
 Paul's check before the merge (spec acceptance 34) needs a real study session. It is not a task.
 
@@ -101,7 +101,7 @@ async def file_counts(self, job_ids: Sequence[int]) -> dict[int, tuple[int, int]
 - `listed(limit)` is the union, by id and in descending id order, of: the newest `limit` jobs; every job whose state isn't in `FINISHED`; and, for each group of subject, kind and flow, the job with the latest `finished_at`, then the higher id, among those `succeeded`, `failed` or `interrupted`. Use one statement with a `row_number()` window. `recent()` stays as it is, because `test_jobs_store.py` pins `recent(limit=1)`.
 - `file_counts` is one grouped query on `job_items`: `read` counts `indexed`, `failed` counts `failed`. An index job without items has `(0, 0)`. Kinds other than index get None.
 - The handlers call `live_counts()` before they read the store, and set `gate_writes` from it only on rows still `running` or `cancelling`. They build a changed copy with `dataclasses.replace` or a plain `Job`, never a mutation of a mapped object. `isolation` stays as stored.
-- `_job_info` keeps dropping `cache_warnings` and, after the merge with 9a, `params`.
+- `_job_info` keeps dropping `cache_warnings` and `params`.
 - `groundly jobs` prints no counts for a working run whose counts are all zero.
 
 - [ ] **Step 1: Write the failing tests**

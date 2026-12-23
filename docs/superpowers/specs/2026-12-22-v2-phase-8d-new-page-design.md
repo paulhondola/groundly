@@ -1,10 +1,10 @@
 # Groundly v2 Phase 8d — The new page
 
-**Design approved · 22 December 2026** · [Architecture](2026-12-09-v2-architecture-design.md) · [Phase 7](2026-12-18-v2-phase-7-tests-and-mastery-design.md) · Phase 8a and Phase 9a (specs on their branches until they merge) · [Approved draft](https://claude.ai/artifact/1stksosfTsrQZoBqPzfSJJ) · [Sketches](https://claude.ai/artifact/KQzZuXfRx4LaeKhPFX5jCU) · [Parity matrix](../../v2/parity.md)
+**Design approved · 22 December 2026** · [Architecture](2026-12-09-v2-architecture-design.md) · [Phase 7](2026-12-18-v2-phase-7-tests-and-mastery-design.md) · [Phase 8a](2026-12-21-v2-phase-8a-agent-runs-design.md) · [Phase 9a](2026-12-21-v2-phase-9a-bundles-design.md) · [Approved draft](https://claude.ai/artifact/1stksosfTsrQZoBqPzfSJJ) · [Sketches](https://claude.ai/artifact/KQzZuXfRx4LaeKhPFX5jCU) · [Parity matrix](../../v2/parity.md)
 
 Paul approved the design in the draft. The details it left open are listed under [Filled in while writing this spec](#filled-in-while-writing-this-spec) and wait for his yes.
 
-**This phase starts once 8a and 9a are both on `main`.** It was written against `v2-phase-8a` at `59e5bb9` and `v2-phase-9a` at `2cf08a0`, and describes their union.
+8a and 9a are both on `main`, at `46a0ac2`, and this phase builds on them.
 
 ## Intent and scope
 
@@ -22,7 +22,7 @@ A student opens Groundly and sees every course with what is happening in it, wit
 
 ## What was checked first
 
-Read from the code of both branches. The costs were measured on Linux, 4 cores, with ten synthetic courses of 150 topics, 750 passages, 800 questions and 2,000 answers each.
+Read from the code of 8a and 9a, before they merged. The costs were measured on Linux, 4 cores, with ten synthetic courses of 150 topics, 750 passages, 800 questions and 2,000 answers each.
 
 | Doubt | Result | Consequence |
 | --- | --- | --- |
@@ -349,19 +349,18 @@ The draft left these open. Each can be changed before the build starts.
 
 ## Decision changes recorded with this spec
 
-8a and 9a both edit the lines below and conflict with each other there. These edits are made on this branch once both have merged, before the plan is handed over.
-
 **Architecture spec**
 
-- §5 group 7: the page is a sidebar of courses with a live line each, three tabs for a course, and Settings. Reason, cost and alternative as under [Approaches](#approaches).
+- §5 group 7: the page is a sidebar of courses with a live line each, three tabs for a course, and Settings, with its reason, cost and alternative.
 - §6: the header status pill becomes the live lines and the status group, in 8d. The devices popover becomes a Settings row, in 9c. The activity log stays in 9d.
 - §7: the order becomes 6a, 6b, 7, 8a beside 9a, 8d, 8b, 8c, 9b, 5b, 5c, 5d, 5e, 9c, 9d, 10. 5f, the research lab, follows 5b when time allows, and 5c to 5e don't wait for it. The experiments still start by 1 March 2027, even if 8b, 8c or 9b is unfinished. Rows for 8d and 5f are added, and the pill leaves row 9d.
 
 **Other documents**
 
-- `docs/v2/parity.md`: the pill and popover row becomes two. The pill is phase 8. The rows `/`, `/s/{subject}`, Run queue, `progress` and `GET /api/subjects` get their new decisions and tests.
-- `docs/v2/architecture-map.md`: the order, `GET /api/progress`, and the status group in place of the page header.
-- Phase 9a's spec: the scope of 9c and 9d in its table of later parts.
+- `docs/v2/parity.md`: the pill and popover row becomes two. The pill is phase 8. The rows `/`, `/s/{subject}`, Run queue, `progress` and `GET /api/subjects` get their new decisions with their tests, when those exist.
+- `docs/v2/architecture-map.md`: the order, the rows for 8d and 5f, and the status group.
+
+Phase 9a's spec keeps its table of later parts, because a finished phase's spec records what was true then. The architecture spec holds the current scope of 9c and 9d.
 
 No rule in `.claude/rules/` changes.
 

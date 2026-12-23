@@ -177,7 +177,8 @@ flowchart LR
     classDef built fill:#dcfce7,stroke:#16a34a
     classDef planned fill:#f3f4f6,stroke:#9ca3af,stroke-dasharray:4 3
 
-    ST[groundly status · page header]:::built --> GS[GetStatus]:::built
+    ST[groundly status]:::built --> GS[GetStatus]:::built
+    SG[status group on the page]:::planned --> GS
     GS --> SYS[system module]:::built
     SYS --> RAG[RAG]:::built
     RAG --> KIDS[extraction · models]:::built
@@ -510,7 +511,7 @@ Traces serve debugging. Every process writes its own spans to the one file; no c
 
 ## What this changes in the phases
 
-See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-design.md#7-phases) for all phases and delivery status. After 5a the order is 6a, 6b, 7, 8 beside 9a, then 9b, 5b–5e, 9c, 9d and 10.
+See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-design.md#7-phases) for all phases and delivery status. After 5a the order is 6a, 6b, 7, 8a beside 9a, 8d, 8b, 8c, 9b, 5b–5e, 9c, 9d and 10. 5f follows 5b when time allows.
 
 | Phase | Added by these decisions |
 | --- | --- |
@@ -521,10 +522,12 @@ See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-d
 | 5c | Select and explain an alternative to RRF on a compatible index. |
 | 5d | Add Granite-Docling and optional MinerU2.5 indexing and model management. |
 | 5e | Compare experimental semantic splitting against structural and fixed-size chunks. |
+| 5f | The research lab, a page that compares experiments in one table. |
 | [6a](../superpowers/specs/2026-12-17-v2-phase-6a-topic-map-design.md) | `grounding` module, evidence snapshots and revalidation, topic gate with batched search, one owner for `subject.db`, map on the page. |
 | 6b | Question gate on passage handles, question bank. |
 | [7](../superpowers/specs/2026-12-18-v2-phase-7-tests-and-mastery-design.md) | `practice` module and `progress.db`: tests on the page, attempts, mastery, `progress`, `answers_to_review` and `review_answers`, the `groundly-grade` skill. |
 | [8a](../superpowers/specs/2026-12-21-v2-phase-8a-agent-runs-design.md) | ACP bridge (ACP v2, Claude) and Sandbox service (macOS), with v1's permission seam and its isolation tests kept inside the sandbox; the run token held by the bridge, never the agent; runs as jobs; one running job per subject; `/api/events`; runs unavailable on Linux until 8c and on Windows, recorded as a deliberate parity change. |
+| [8d](../superpowers/specs/2026-12-22-v2-phase-8d-new-page-design.md) | A sidebar of courses with a live line each, three tabs for a course, the topic to study next, Groundly's state on the page, Settings, dark and light; `GET /api/progress` for every course's mastery. |
 | 8b | Codex, the agent switcher, usage and the quota check; Antigravity when it speaks ACP v2. |
 | 8c | The Linux sandbox. |
 | [9a](../superpowers/specs/2026-12-21-v2-phase-9a-bundles-design.md) | Delivered: `sharing` module, bundles of data files in parts, export and import, import as a job, copied sources with `index --copy`. No page change. |

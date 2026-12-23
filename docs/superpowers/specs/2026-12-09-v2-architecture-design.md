@@ -150,6 +150,7 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 - **Python client** handwritten and typed (`packages/client`). **TypeScript types** generated from the OpenAPI document, consumed with `openapi-fetch`. **Live progress** is one multiplexed `GET /api/events` SSE stream (Phase 8) fed by Mediary notifications, tagged by job; clients open the stream, then read the state each time it opens, so no change falls between the two. One stream, because a browser opens at most 6 HTTP/1.1 connections per origin and HTTP/2 would need TLS on loopback. Each visible page window holds one, so five work and a sixth stalls ordinary requests; a hidden tab closes its own. CI fails when the committed OpenAPI or generated types drift.
 - **MCP tools** dispatch Mediary operations directly inside the server.
 - **Frontend:** SvelteKit + Svelte 5 as a static SPA served by Core, organized by feature with enforced boundaries; TanStack Query for server state, runes for client state; Tailwind + shadcn-svelte foundation with custom domain components. Specialized libraries are added only with the feature that needs them (TanStack Table/Virtual, LayerChart, CodeMirror 6, Highlight.js, Svelte Flow, Cytoscape.js, PDF.js later). No additional state library; no form framework. The public website (`website/`) is a standalone, pre-rendered SvelteKit project on the same toolchain, published to GitHub Pages from `main`. It shares no code with the page, and nothing from it reaches the student install.
+- **The page is a sidebar of courses, three tabs for a course, and Settings** ([8d](2026-12-22-v2-phase-8d-new-page-design.md)). Each course has one line that says what is happening in it, and a folded group shows what `groundly status` reports. A course opens on Map, with Practice and Material beside it. *Why:* a subject has one running job at a time, so one line can say it, and work in another course stays in view while the student studies. *Cost:* a line shows one fact at a time, and every open page reads each course's mastery. *Alternative:* a home page with a block for activity, as in v1, where every look at another course leaves the current one.
 
 ### Group 8 — Observability, enforcement, testing
 
@@ -169,7 +170,9 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 | Backup/restore | Keep, on the bundle's reader and writer (9b) |
 | Tailscale pairing | Keep, last, with its own security review (9c) |
 | Provider quota display | Keep (8b, with the bridge's quota probes) |
-| Devices popover, activity log, header status pill | Keep, late (9c for devices, 9d for the rest) |
+| Header status pill | Replaced in 8d by a line under each course and a group with Groundly's own state |
+| Devices popover | Keep, as a row in Settings (9c) |
+| Activity log | Keep, late (9d) |
 | Trace inspector (new) | Traces stored from Phase 1; minimal view in 9d |
 | Agent sandbox (new) | Phase 8, the Sandbox service: macOS in 8a, Linux in 8c; page runs unavailable on Windows until a Windows sandbox exists |
 | Code runs, MeMo (new) | Interfaces only |
@@ -209,7 +212,7 @@ Each phase leaves a running system. Check each increment end to end against v1 w
 
 ### Order of the remaining phases
 
-**6a, 6b, 7, 8a–8c beside 9a, 9b, 5b, 5c, 5d, 5e, 9c, 9d, 10.** Phase numbers are names, not positions. 9a touches no page file, so it is built beside Phase 8; 9c and 9d wait for 8, because the Tailscale socket gates its routes and the status pill shows its runs. The thesis experiments (5b–5e) start on **1 March 2027 at the latest**, even if Phase 8 is unfinished.
+**6a, 6b, 7, 8a beside 9a, 8d, 8b, 8c, 9b, 5b, 5c, 5d, 5e, 9c, 9d, 10.** Phase numbers are names, not positions. 9a touches no page file, so it was built beside 8a. 8d comes before 8b and 9b, so their page controls are built once, in the new page. 9c and 9d wait for 8, because the Tailscale socket gates its routes and the activity log shows its runs. 5f, the research lab, follows 5b when time allows, and 5c to 5e don't wait for it. The thesis experiments (5b–5e) start on **1 March 2027 at the latest**, even if 8b, 8c or 9b is unfinished.
 
 - **Why.** One index with standard Docling and its default settings is enough for the study loop. Finishing the page, the map, tests and agent runs first gives the thesis a complete system to show, and the experiments a system to run in. The date protects the experiments, which are the research result.
 - **Cost.** Until 5b, passages of changed and deleted files stay in search results, labelled, and a folder cannot exclude files. 5b will have to add several indexes to subjects that already hold maps and questions. Evidence records its representation from 6a, so that migration has what it needs.
@@ -219,19 +222,21 @@ Each phase leaves a running system. Check each increment end to end against v1 w
 | Phase | Feature | Planned behavior |
 | --- | --- | --- |
 | 7 | Take tests, review attempts and track mastery | Serve tests, answer checks, results and past tests on the page ([design](2026-12-18-v2-phase-7-tests-and-mastery-design.md)). Add grading of written answers through `answers_to_review` and `review_answers`, mastery through `progress`, and the grading skill. |
+| 8d | Study from one page | Put the courses in a sidebar with a live line each, split a course into Map, Practice and Material, suggest the topic to study next, show Groundly's own state, and add Settings with dark and light ([design](2026-12-22-v2-phase-8d-new-page-design.md)). |
 | 8b | Choose an agent and see its quota | Add Codex, the agent switcher with model and effort, usage, the quota check before each start and live agent text. Add Antigravity when it speaks ACP v2. |
 | 8c | Run agents on Linux | Add the Linux sandbox (bubblewrap with an egress proxy). |
 | 5b | Select indexes and retrieval profiles per subject | Choose named presets and query profiles, activate persistent representations, enforce freshness and validate folder OCR languages and ignore rules. Expose chunker selection. Plain indexing stays on standard Docling. Its scope is [reviewed before its design](2026-12-14-v2-phase-5-extension-proofs-design.md#to-settle-before-5b). |
 | 5c | Compare search fusion strategies on one index | Make fusion selectable, retain RRF, add a second algorithm and explain how each ranks the same candidates. |
 | 5d | Index with Granite-Docling and optional MinerU2.5 | Add both OCR adapters, offline model management and platform checks. Keep Docling + RapidOCR as default. Package MinerU in `groundly[research]`. |
 | 5e | Split passages by topic changes using local BGE-M3 | Add experimental semantic chunking and compare its boundaries, cost and retrieval quality with structural and fixed-size chunking on identical extractions. |
+| 5f | Compare experiments on a page of their own | Add the research lab: every build and search choice above one table of results, each run compared with the others. Hidden until it is turned on in Settings. |
 | 9a | Share subjects as bundles and keep managed copies | Export and import bundles of data files in parts ([design](2026-12-21-v2-phase-9a-bundles-design.md)), import as a job, and index managed copies with `--copy`. No page change. |
 | 9b | Back up and restore | Back up every subject with its test history to a folder, on a timer, and restore, on the bundle's reader and writer. Add `groundly config`, the Share dialog and the page controls for bundles and backups. |
 | 9c | Pair remote devices | Serve the page on the Tailscale socket to paired devices, pair and revoke them, limit request bodies there, and review its security. |
-| 9d | Inspect activity and traces | Log what hosts and jobs are doing, show it with a minimal trace view, and add the header status pill. |
+| 9d | Inspect activity and traces | Log what hosts and jobs are doing, and show it with a minimal trace view. |
 | 10 | Validate and release Groundly 2.0 | Close the parity matrix, review security, compare performance against Phase 0, smoke-test supported platform installs and publish release documentation. |
 
-The [Phase 5 overview](2026-12-14-v2-phase-5-extension-proofs-design.md) covers its five PRs. Each records the adapter and registration diffs for a new strategy and runs benchmarks through the product pipeline. Every phase gets its own design, plan and acceptance record.
+The [Phase 5 overview](2026-12-14-v2-phase-5-extension-proofs-design.md) covers 5a to 5e. Each records the adapter and registration diffs for a new strategy and runs benchmarks through the product pipeline. Every phase gets its own design, plan and acceptance record.
 
 ## 8. Calls made while writing this down
 
