@@ -1,6 +1,6 @@
 # Factory waves
 
-**Status:** approved by Paul on 23 December 2026, before [PR 79](https://github.com/paulhondola/groundly/pull/79) existed. Paul approved the changes under [After PR 79](#after-pr-79) later that day, together with the plan. Development tooling only. Nothing here ships with Groundly.
+**Status:** approved by Paul on 23 December 2026, before [PR 79](https://github.com/paulhondola/groundly/pull/79) existed. Paul approved the changes under [After PR 79](#after-pr-79) later that day, together with the plan. Merged before its [rehearsal](#rehearsal) was finished. Development tooling only. Nothing here ships with Groundly.
 
 One Claude Code session coordinates the deliveries of a wave. It starts one lead agent per phase, and each lead runs today's `/deliver` steps in that phase's worktree.
 
@@ -232,7 +232,7 @@ While a wave runs, Paul doesn't edit or switch the main checkout, and nobody cha
 
 ## Rehearsal
 
-Before the PR merges, on the disposable fixture from the [verification runbook](../../../factory/workspace-verification.md), with its fake `gh` and local `origin`. Paul starts it, because only they can type `/wave`. Leave `GROUNDLY_WORKSPACE_HOME` unset, so the worktrees sit in `.claude/worktrees/` as they do for real. Three plans of two tasks each: the second lands after the first, changes the same lines in its first task and has a gated last task, and the third is added with a second `/wave` line after the first has merged. The fake `gh` fails one CI run that the change caused.
+On the disposable fixture from the [verification runbook](../../../factory/workspace-verification.md), with its fake `gh` and local `origin`. Paul starts it, because only they can type `/wave`. Leave `GROUNDLY_WORKSPACE_HOME` unset, so the worktrees sit in `.claude/worktrees/` as they do for real. Three plans of two tasks each: the second lands after the first, changes the same lines in its first task and has a gated last task, and the third is added with a second `/wave` line after the first has merged. The fake `gh` fails one CI run that the change caused.
 
 Record for each: the version, what happened, and whether the design holds.
 
@@ -255,7 +255,7 @@ If 2, 3, 6 or 8 fails with no small fix, waves wait and Paul uses one `/deliver`
 
 1. `/wave` from a worktree, or from a main checkout that isn't clean and on `main`, starts nothing and names the right folder.
 2. The agent file sets the lead's model to Opus and its effort to high. The rehearsal transcripts show it, with workers on their own models.
-3. Rehearsal steps 1 to 10 are recorded, and steps 2, 3, 6 and 8 passed.
+3. Rehearsal steps 1 to 10 are recorded, and steps 2, 3, 6 and 8 passed. Open: on 24 December Paul decided to merge before the rehearsal was finished. The [runbook](../../../factory/workspace-verification.md) has the results so far.
 4. A single `/deliver <plan>` in a phase worktree still works from start to landing, on the same fixture.
 5. A session started in the main checkout can claim a phase after its shell was in another phase's worktree. A session started in another worktree can't, as long as its shell is still there.
 6. Factory tests for `deliver update`: a clean merge moves the run's head and base. A merge whose tree differs from Git's own is refused. A conflict leaves the checkout as it was and `status` reports `resolve`, also in a new session. A resolver commit that merges another commit is refused. A database version both sides changed reports `resolve` although Git merges it cleanly, and is refused until it is above `main`'s. It refuses while landing, with uncommitted changes or with unaccepted commits. An earlier review no longer counts, and its waivers stay.

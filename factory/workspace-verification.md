@@ -62,6 +62,20 @@ Also check that `/wave` starts nothing from a worktree or from a main checkout w
 
 Steps 2, 3, 6 and 8 must pass. Otherwise each phase gets its own `/deliver` session. The fixture can't show a push to GitHub in auto mode, Auto-fix on two real PRs, or a usage limit. The first wave checks those.
 
+### Results so far
+
+On 24 December 2026 Paul decided to merge before the rehearsal was finished. Claude Code 2.1.353 in a terminal, auto mode, two of the three plans started. The leads ran on Opus 5.5 with high effort, because `opus` still meant 5.5 in that version. From 2.1.357 it means 5.6.
+
+| Step | Result |
+| --- | --- |
+| 1 | Held for two leads: each wrote only in its own worktree, and the main checkout stayed as it was |
+| 3 | Held for two leads: a season, a colour and two questions about the plan reached Paul, and the answers reached the right lead |
+| 8 | A lead's push and its PR, label and issue commands weren't blocked. No merge yet |
+| 10 | The issue for a Later item was created with its label. No review blocker was deferred yet |
+| 2, 4, 5, 6, 7, 9 | Not reached |
+
+Until steps 2, 3, 6 and 8 have passed, here or in the first wave, treat `/wave` as unproven. `/deliver` in each phase's worktree is the fallback.
+
 ## Verification coverage
 
 - **Claude Code:** the host rehearsal is pending Paul's usage limit reset. The automated test suite exercises factory behavior while this check is pending.
