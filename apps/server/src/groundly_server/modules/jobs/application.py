@@ -289,8 +289,8 @@ class JobRunner:
 
     async def cancel(self, job_id: int) -> Job:
         """A queued job is cancelled at once; a running index job is asked to stop after its
-        current file, a working run to stop its agent. Cancelling a cancelling or finished job
-        changes nothing."""
+        current file, a working run to stop its agent. Cancelling a working job again records
+        the cancel again, in case the first save failed; a finished job is left as it is."""
         async with self._lock:
             current = self._current
             run = self._working.get(job_id)
@@ -308,7 +308,8 @@ class JobRunner:
                 run.cancel.set()
             elif stop and job is current:
                 self._cancel.set()
-            if job.state != before:
+            live = run is not None or job is current
+            if job.state != before or (live and job.state == "cancelling"):
                 await self._save(job)
                 # A queued job holds its place until its cancel is recorded.
                 if before == "queued":
@@ -566,6 +567,11 @@ class JobRunner:
             # However the index job ended, its subject's runs may start now.
             await self._advance_locked()
 
+    def _forget_queued(self, job_id: int) -> None:
+        """A job that is not to run holds no place. A cancel cut off after its save leaves one."""
+        self._queued = {k: v for k, v in self._queued.items() if v[1] != job_id}
+        self._links.pop(job_id, None)
+
     async def _run(self, job_id: int) -> None:
         async with self._lock:
             try:
@@ -575,7 +581,7 @@ class JobRunner:
                 asyncio.get_running_loop().call_later(_START_RETRY_SECONDS, self._requeue, job_id)
                 return
             if self._stopped or job is None or job.state != "queued":
-                self._links.pop(job_id, None)
+                self._forget_queued(job_id)
                 return  # cancelled while it waited
             subject = job.subject
             # Wait out the subject's run before taking its admission, which the run's own gate
@@ -595,7 +601,7 @@ class JobRunner:
                 asyncio.get_running_loop().call_later(_START_RETRY_SECONDS, self._requeue, job_id)
                 return
             if self._stopped or job is None or job.state != "queued":
-                self._links.pop(job_id, None)
+                self._forget_queued(job_id)
                 return  # cancelled while it waited for admission
             # The job becomes the current one before it leaves the queue, so active() sees it
             # as queued or running throughout, the save included.

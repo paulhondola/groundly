@@ -625,8 +625,11 @@ async def test_a_run_is_told_to_stop_though_the_cancel_cannot_be_saved():
     with pytest.raises(OSError):
         await runner.cancel(run.id)
     assert handle.cancel.is_set()
-    assert (await runner.cancel(run.id)).state == "cancelling"
+    with pytest.raises(OSError):
+        await runner.cancel(run.id)
     store.broken = False
+    assert (await runner.cancel(run.id)).state == "cancelling"
+    assert (await store.get(run.id)).state == "cancelling"
     handle.finish("cancelled")
     assert (await done(store, run.id)).state == "cancelled"
 
@@ -638,8 +641,11 @@ async def test_an_index_job_is_told_to_stop_though_the_cancel_cannot_be_saved():
     with pytest.raises(OSError):
         await runner.cancel(job.id)
     assert index.cancels["os"].is_set()
-    assert (await runner.cancel(job.id)).state == "cancelling"
+    with pytest.raises(OSError):
+        await runner.cancel(job.id)
     store.broken = False
+    assert (await runner.cancel(job.id)).state == "cancelling"
+    assert (await store.get(job.id)).state == "cancelling"
     index.done("os")
     await done(store, job.id)
 
@@ -667,3 +673,25 @@ async def test_a_queued_index_job_stays_held_until_its_cancel_is_saved():
     index.done("os")
     await done(store, job.id)
     assert (await runs.next()).job.id == second.id
+
+
+async def test_a_cancel_cut_off_after_its_save_leaves_no_place_held():
+    class CutOff(InMemoryJobStore):
+        async def save(self, job: Job) -> None:
+            await super().save(job)
+            if job.state == "cancelled":
+                raise asyncio.CancelledError
+
+    runner, store, index, runs = await make(CutOff())
+    first = await write(runner, "os", 1)
+    handle = await runs.next()
+    job = await runner.enqueue_index("os", None)
+    await asyncio.sleep(0.05)  # the index worker now waits for the run
+    with pytest.raises(asyncio.CancelledError):
+        await runner.cancel(job.id)
+    handle.finish()
+    await done(store, first.id)
+    second = await write(runner, "os", 2)
+    assert (await runs.next()).job.id == second.id
+    assert runner.queued() == 0
+    assert index.entered.empty()
