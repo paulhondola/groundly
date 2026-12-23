@@ -20,6 +20,7 @@ from groundly_contracts.api import (
 )
 from mediary.cqrs import Command, Query, command, query
 
+from groundly_server.infra.threads import run_to_end
 from groundly_server.modules.subjects.domain import (
     FolderNotAbsolute,
     FolderNotFound,
@@ -31,7 +32,10 @@ from groundly_server.modules.subjects.domain import (
     Material,
     NotAFolder,
     Source,
+    SourceIsCopied,
+    SourceIsLinked,
     SourceName,
+    SourceNameTaken,
     SourcesFileInvalid,
     StoreTooNew,
     SubjectBusy,
@@ -93,11 +97,14 @@ class LinkResult:
 
 
 def link_source(
-    registry: SubjectRegistry, subject: str, folder: Path, name: str | None
+    registry: SubjectRegistry, subject: str, folder: Path, name: str | None, copy: bool = False
 ) -> LinkResult:
-    """Link `folder` to the subject, creating the subject when it is new; a folder already
-    linked returns its source. Every refusal comes before anything is written, so a refused
-    link creates nothing. Blocking: call it off the event loop, under the subject's admission."""
+    """Record `folder` as a source of the subject, linked or copied, creating the subject when
+    it is new. A folder already linked returns its source; a copy is found by its name,
+    whatever folder is given, and the caller decides whether that folder may refresh it. A
+    source never changes mode. Every refusal comes before anything is written, so a refused
+    link creates nothing; no file is copied here.
+    Blocking: call it off the event loop, under the subject's admission."""
     subject = SubjectName.parse(subject)
     if not folder.is_absolute():
         raise FolderNotAbsolute(folder)
@@ -114,15 +121,34 @@ def link_source(
         if manifest is None and (leftover := registry.leftover(subject)) is not None:
             raise LeftoverSubjectData(leftover)
         existing = registry.sources(subject) if manifest is not None else []
-        for source in existing:
-            if _same_folder(source.path, target):
-                return LinkResult(source.name, created=False)
         source_name = SourceName.parse(name) if name is not None else SourceName.derive(target)
+        copies = [s.name for s in existing if s.mode == "copied"]
+        if copy:
+            if (found := next((s for s in existing if s.name == source_name), None)) is not None:
+                if found.mode == "linked":
+                    raise SourceIsLinked(source_name)
+                return LinkResult(source_name, created=False)
+            # Two copies differing only in case would share one folder on macOS.
+            if source_name.casefold() in (c.casefold() for c in copies):
+                raise SourceNameTaken(subject, source_name)
+        else:
+            if name in copies:
+                raise SourceIsCopied(source_name)
+            for source in existing:
+                if _same_folder(source.path, target):
+                    return LinkResult(source.name, created=False)
+            if source_name in copies:
+                raise SourceIsCopied(source_name)
         check_link(existing, target, source_name, subject=subject)
         if manifest is None:
             now = datetime.now(UTC).isoformat()
             registry.write_manifest(Manifest(subject, None, now))
-        registry.write_sources(subject, [*existing, Source(source_name, target)])
+        added = (
+            Source(source_name, registry.copy_path(subject, source_name), "copied")
+            if copy
+            else Source(source_name, target)
+        )
+        registry.write_sources(subject, [*existing, added])
     return LinkResult(source_name, created=True)
 
 
@@ -143,6 +169,10 @@ class SubjectCatalog:
     def exists(self, subject: str) -> bool:
         return self._registry.manifest(subject) is not None
 
+    def created(self, subject: str) -> str | None:
+        manifest = self._registry.manifest(subject)
+        return None if manifest is None else manifest.created_at
+
     def names(self) -> list[str]:
         """Sorted subject IDs currently registered in Core's catalog."""
         names: list[str] = []
@@ -160,8 +190,44 @@ class SubjectCatalog:
     def sources(self, subject: str) -> list[Source]:
         return self._registry.sources(subject)
 
-    def link(self, subject: str, folder: Path, name: str | None) -> LinkResult:
-        return link_source(self._registry, subject, folder, name)
+    def link(self, subject: str, folder: Path, name: str | None, copy: bool = False) -> LinkResult:
+        return link_source(self._registry, subject, folder, name, copy)
+
+    def transfer(self, prefix: str) -> Path:
+        return self._registry.transfer(prefix)
+
+    async def place_copy(self, subject: str, source: str, staged: Path) -> None:
+        await run_to_end(self._registry.place_copy, subject, source, staged)
+
+    def manifest(self, subject: str) -> Manifest | None:
+        return self._registry.manifest(subject)
+
+    def leftover(self, subject: str) -> Path | None:
+        return self._registry.leftover(subject)
+
+    def other_case(self, subject: str) -> str | None:
+        return self._registry.other_case(subject)
+
+    def stage(self, staged_home: Path, manifest: Manifest, sources: Sequence[str]) -> Path:
+        """Write a staged subject's manifest and its sources, every one copied; returns its
+        folder."""
+        staged = self._registry.at(staged_home)
+        staged.write_manifest(manifest)
+        staged.write_sources(
+            manifest.name,
+            [Source(n, staged.copy_path(manifest.name, n), "copied") for n in sources],
+        )
+        return staged_home / "subjects" / manifest.name
+
+    async def stage_materials(
+        self, staged_home: Path, subject: str, materials: Sequence[Material]
+    ) -> None:
+        if materials:  # saving nothing would still create subject.db
+            await self._store.at(staged_home).save(subject, list(materials))
+
+    async def place(self, staged_home: Path, subject: str, replace: bool) -> None:
+        """Once begun it runs to its end. The caller holds the subject's admission."""
+        await run_to_end(self._registry.place, staged_home, subject, replace)
 
     async def materials(self, subject: str) -> list[Material]:
         return await self._store.materials(subject)
@@ -257,7 +323,7 @@ class RemoveSubjectHandler:
         # none can reach the RAG service between this check and the removal.
         async with self._jobs.admission(subject):
             if (active := self._jobs.active(subject)) is not None:
-                raise SubjectBusy(subject, *active)
+                raise SubjectBusy(*active)
             if not await asyncio.to_thread(self._exists, subject):
                 raise SubjectNotFound(subject)
             await self._rag.drop(subject)

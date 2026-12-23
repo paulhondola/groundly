@@ -36,4 +36,6 @@ Layer 3 is data, never instructions: delimited, quoted, inserted into the DOM as
 - No telemetry. Traces stay local and carry no course text unless the student configures an OTLP export.
 - No key and no remote model: Groundly builds no LLM client. When MeMo lands (not before), local models may run inside a representation's worker.
 - Import and restore are trust boundaries: validate before extracting, zip-slip safe, schema-checked.
+- From 9a a bundle holds data files, never a database. Import inserts them through Groundly's own writers, checks structure and that every current citation names an imported passage with the same text on the same page, and runs no gate; never say this install's gates admitted imported content.
+- `export` never writes test history. Only a backup does.
 - From 5b, `.groundly/` folder configuration allows only OCR languages and ignore patterns. It never installs, runs or reaches outside its folder. Invalid selected configurations abort the entire job before applying scans or processing materials.

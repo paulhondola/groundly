@@ -23,6 +23,7 @@ from groundly_server.hosts.mcp import build_mcp
 from groundly_server.hosts.perimeter import Perimeter
 from groundly_server.infra.rag import ManagedWorker
 from groundly_server.modules.jobs.application import JobRunner
+from groundly_server.modules.subjects.ports import SubjectRegistry
 from groundly_server.modules.system.application import StopIdleWorker
 from groundly_server.settings import Settings
 
@@ -44,6 +45,9 @@ def build_app(settings: Settings, worker: ManagedWorker) -> FastAPI:
                 await mediator.send(StopIdleWorker())
 
         worker.on_idle = _stop_idle
+        registry = await container.get(SubjectRegistry)
+        # Before any job: it puts back what a stopped server left set aside.
+        await asyncio.to_thread(registry.recover)
         runner = await container.get(JobRunner)
         await runner.start()
         first_done = asyncio.Event()

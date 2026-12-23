@@ -2,7 +2,7 @@
 
 The architecture as decided, one diagram per concern, each part marked with the phase that builds it. After a phase merges, update the marks here; the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) stays the source of truth for decisions and their reasons.
 
-**Legend.** Green marks features built through Phase 7. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
+**Legend.** Green marks features built through Phase 7 and in 9a. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
 
 **Principle.** Core holds the business state and rules and routes every operation through Mediary. Everything that computes, loads a model or runs an untrusted process is an isolated service: a child process of Core on loopback with its own token, started on demand, reached only from a handler Mediary dispatched.
 
@@ -50,7 +50,7 @@ flowchart TB
 | Mediary, handlers, domain, business storage | 1–2 |
 | RAG service, extraction child | 1; started on demand from 4 |
 | Supervisor (on-demand start, idle stop, restart on next use after a crash, unload) | 4 |
-| Remote device over Tailscale | 9 |
+| Remote device over Tailscale | 9c |
 | ACP bridge, Sandbox service, agent runs | 8 |
 | MeMo service, AST service | future |
 
@@ -63,7 +63,7 @@ flowchart TB
     classDef built fill:#dcfce7,stroke:#16a34a
     classDef planned fill:#f3f4f6,stroke:#9ca3af,stroke-dasharray:4 3
 
-    MED[Mediary]:::built --> SUB & RET & IDX & JOB & SYS & GRD & PRA
+    MED[Mediary]:::built --> SUB & RET & IDX & JOB & SYS & GRD & PRA & SHR
     MED --> LATER
 
     subgraph Modules["modules: reached only through their package API"]
@@ -74,7 +74,8 @@ flowchart TB
         SYS[system]:::built
         GRD[grounding]:::built
         PRA[practice]:::built
-        LATER[runs · sharing]:::planned
+        SHR[sharing]:::built
+        LATER[runs]:::planned
     end
 
     RET --> MC[MaterialCatalog]:::built
@@ -91,6 +92,16 @@ flowchart TB
     GRD -. implements .-> QB
     SUB -. implements .-> SJ
     JOB -. implements .-> AD
+    JOB --> IMP[ImportExecutor]:::built
+    SHR -. implements .-> IMP
+    SHR --> SF[SubjectFiles]:::built
+    SHR --> MD[MapData]:::built
+    SHR --> PS[Passages]:::built
+    SHR --> SA["Admissions (sharing)"]:::built
+    SUB -. implements .-> SF
+    GRD -. implements .-> MD
+    RC[RAG client in infra]:::built -. implements .-> PS
+    JOB -. implements .-> SA
 ```
 
 | Part | Phase |
@@ -101,7 +112,8 @@ flowchart TB
 | `grounding` (evidence, topic gate and map) | 6a |
 | `grounding` questions (question gate and bank) | 6b |
 | `practice` (tests, attempts, mastery, reviews; reads the bank through `QuestionBank`, the subject's existence through `Subjects` and holds a subject's admission through `Admissions`) | 7 |
-| runs 8 · sharing 9 | as listed |
+| `sharing` (the bundle format, export and import; holds no SQL: `subjects`, `grounding` and RAG read and write their own rows as data files, and its own zip adapter reads and writes the file) | 9a |
+| runs | 8 |
 
 A module reaches another only through its `__init__` (messages, results, errors, domain values). What it needs from another module it declares as its own port; the provider implements it structurally and the composition root wires it.
 
@@ -133,6 +145,7 @@ sequenceDiagram
 | --- | --- |
 | Endpoint dispatch, tracing behavior, isolated notifications | 1 |
 | `RunIndexJob` (internal command, linked spans), `StopIdleWorker`, `UnloadModels` | 4, where on-demand services need every call inside a dispatch |
+| `RunImportJob` (internal command of an import job) | 9a |
 | `StartRun` (internal), run-authorization behavior, notifications feeding SSE | 8 |
 
 Rule: Core contacts a service only from a handler Mediary dispatched. An endpoint starts a dispatch; Core's own triggers (job runner, idle timer) send internal commands that no host can send because they are not exported. Only Core's own process lifetime is outside Mediary; services die with Core.
@@ -193,6 +206,7 @@ flowchart TB
         I["/index · cancel · drop"]:::built
         S["/search"]:::built
         G["/page"]:::built
+        T["/transfer: export · build · passages"]:::built
     end
 
     I --> RUN[Index run]:::built
@@ -210,6 +224,7 @@ flowchart TB
 
     DEN & SPA & BM --> IDB[(index.db)]:::built
     G --> IDB
+    T --> IDB
 ```
 
 | Part | Phase |
@@ -218,6 +233,7 @@ flowchart TB
 | Channel protocol, sparse, BM25, RRF, reranker, `explain`, `/page` | 3 |
 | Health with loaded models and work in progress, the fetch process, model list, install and uninstall | 4 |
 | Verified snapshots, RAG-owned chunking, cache and index orchestration outside `app.py` | 5a |
+| Passages and vectors as data files: export of the listed files, build of a staged index through the indexing writer, passage lookup in it; folders under `transfers/` only | 9a |
 | Named profiles, representation compatibility and activation | 5b |
 | Fusion protocol, OCR extensions, experimental semantic chunker | 5c–5e |
 
@@ -279,6 +295,8 @@ flowchart LR
     classDef planned fill:#f3f4f6,stroke:#9ca3af,stroke-dasharray:4 3
 
     EI[EnqueueIndex]:::built --> IL[Index lane]:::built
+    EM[EnqueueImport]:::built --> IL
+    IL --> IMP[sharing]:::built
     SR[StartRun]:::planned --> RL[Run lane]:::planned
     IL --> RAG[RAG]:::built
     RL --> ACP[ACP bridge]:::planned
@@ -288,6 +306,7 @@ flowchart LR
 | Part | Phase |
 | --- | --- |
 | Job states, index lane (1 running, 1 waiting per subject, sources merge), retry links attempts | 2 |
+| Kinds `index` and `import` share the index lane; parameters (the bundle's path and `replace`, or the folders to mirror) in `jobs.db`. An import never merges, and an index request for a subject with an import queued or running is refused. | 9a |
 | Model installation is a request, not a job. No shared memory permit. | 4 |
 | Run lane: kind `run`, 5 running, 10 waiting, a blocked head is skipped, quota checked before each start, 20-minute limit (v1 ran one at a time) | 8 |
 | One running job per subject across index and run lanes; a queued index job goes first | 8 |
@@ -306,21 +325,25 @@ flowchart TB
         CFG[config.toml]:::built
         OPS[remote.db · activity.db]:::planned
         MOD[models]:::built
+        TR[transfers]:::built
         subgraph Subject["subjects/name"]
             MAN[manifest.json · sources.toml]:::built
             SDB[(subject.db)]:::built
             PDB[(progress.db)]:::built
             IDB[(representations/id/index.db)]:::built
             CACHE[extraction-cache]:::built
+            COPY[materials, the copies]:::built
         end
     end
     LINK[Linked folders]:::built
 
-    CORE[Core] --> RT & MAN & SDB
+    CORE[Core] --> RT & MAN & SDB & TR & COPY
     CORE --> CFG
     RAGS[RAG] --> IDB & MOD
     RAGS -.-> CACHE
     RAGS -. reads .-> LINK
+    RAGS -. reads .-> COPY
+    RAGS --> TR
 ```
 
 | Part | Phase |
@@ -332,9 +355,12 @@ flowchart TB
 | Evidence and topics in `subject.db` (schema 2, upgraded in place) | 6a |
 | Questions in `subject.db` | 6b |
 | `progress.db` (attempts and answers, owned by `infra/progress_db.py`, used only by `practice`) | 7 |
-| General configuration commands, `remote.db`, `activity.db`, managed copies | 9 |
+| Copied sources under the subject's `materials/`, staging for bundles and copies under `transfers/` (cleared at the next start; what a stopped replace set aside is put back first; a set-aside subject whose name was taken again is deleted only when an import took it) | 9a |
+| General configuration commands | 9b |
+| `remote.db` | 9c |
+| `activity.db` | 9d |
 
-The index stays in the home, never in a linked folder: an unplugged source stays searchable, SQLite never runs on a synced or network filesystem, and Groundly never writes into the student's folders. Linked files are indexed in place, never copied. v2 assumes a v2-only home (no users of v1 data).
+The index stays in the home, never in a linked folder: an unplugged source stays searchable, SQLite never runs on a synced or network filesystem, and Groundly never writes into the student's folders. A source is linked or copied: a linked folder is indexed in place; `--copy` and import give the subject its own files under `materials/`, and never modify the folder they came from. v2 assumes a v2-only home (no users of v1 data).
 
 ```mermaid
 erDiagram
@@ -361,7 +387,7 @@ erDiagram
 
 `MATERIALS`, `EVIDENCE`, `QUESTIONS` and `TOPICS` live in `subject.db` (Core); the rest in `index.db` (RAG). The file tree is `(source, relative_path)`; no folder table. Both sides record the revision: Core's is what it scanned, RAG's is what the chunks came from, and a mismatch flags a hit `stale` until 5b. In 5b search requires a current active representation.
 
-`vectors` carries no partition column until filtered search arrives; `index.db` rebuilds cleanly on a schema bump when it does. Open: the contents of a knowledge-only bundle (Phase 9).
+`vectors` carries no partition column until filtered search arrives; `index.db` rebuilds cleanly on a schema bump when it does. A knowledge-only bundle holds the `index` part without `materials` ([9a](../superpowers/specs/2026-12-21-v2-phase-9a-bundles-design.md#parts)).
 
 ## 10. Source to evidence
 
@@ -370,7 +396,7 @@ flowchart LR
     classDef built fill:#dcfce7,stroke:#16a34a
     classDef planned fill:#f3f4f6,stroke:#9ca3af,stroke-dasharray:4 3
 
-    F[Linked file]:::built --> SCAN[Scan plan]:::built
+    F[Linked or copied file]:::built --> SCAN[Scan plan]:::built
     SCAN --> IDX[Index per revision]:::built
     IDX --> HIT[Hit + revision]:::built
     HIT --> FLAG[stale · available]:::built
@@ -439,14 +465,17 @@ flowchart LR
         CODE[Code run]:::planned
     end
     SVC --> Sandbox
-    IMP[Import · restore]:::planned --> CORE
+    IMP[Import]:::built --> CORE
+    RST[Restore]:::planned --> CORE
 ```
 
 | Part | Phase |
 | --- | --- |
 | Perimeter (Host allowlist, foreign Origin refused, JSON on API writes), service tokens, `trust_env=False`, symlink refusal, course text as data | 1–2 |
 | Run token, permission seam, sandbox | 8 |
-| Tailscale socket, import and restore trust boundary | 9 |
+| Import trust boundary | 9a |
+| Restore trust boundary | 9b |
+| Tailscale socket | 9c |
 
 Local processes running as the student are trusted. The sandbox is what keeps an agent out of that zone; the run token scopes it and attributes its writes.
 
@@ -478,7 +507,7 @@ Traces serve debugging. Every process writes its own spans to the one file; no c
 
 ## What this changes in the phases
 
-See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-design.md#7-phases) for all phases and delivery status. After 5a the order is 6a, 6b, 7, 8, then 5b–5e, 9 and 10.
+See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-design.md#7-phases) for all phases and delivery status. After 5a the order is 6a, 6b, 7, 8 beside 9a, then 9b, 5b–5e, 9c, 9d and 10.
 
 | Phase | Added by these decisions |
 | --- | --- |
@@ -493,3 +522,4 @@ See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-d
 | 6b | Question gate on passage handles, question bank. |
 | [7](../superpowers/specs/2026-12-18-v2-phase-7-tests-and-mastery-design.md) | `practice` module and `progress.db`: tests on the page, attempts, mastery, `progress`, `answers_to_review` and `review_answers`, the `groundly-grade` skill. |
 | 8 | ACP bridge and Sandbox services, with v1's permission seam and its isolation tests kept inside the sandbox; the run token held by the bridge, never the agent; runs as jobs; one running job per subject; `/api/events`; runs unavailable on Windows, recorded as a deliberate parity change. |
+| [9a](../superpowers/specs/2026-12-21-v2-phase-9a-bundles-design.md) | Delivered: `sharing` module, bundles of data files in parts, export and import, import as a job, copied sources with `index --copy`. No page change. |

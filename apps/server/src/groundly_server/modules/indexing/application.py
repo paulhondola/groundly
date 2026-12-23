@@ -2,10 +2,12 @@
 RAG service in one streamed run, and record every outcome."""
 
 import asyncio
+import errno
 import hashlib
 import logging
 import os
-from collections.abc import Awaitable, Callable
+import shutil
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import aclosing
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -24,8 +26,10 @@ from groundly_contracts.rag import (
 )
 from mediary.cqrs import Command, command
 
+from groundly_server.infra.threads import run_to_end
 from groundly_server.infra.workers import RagFailed, RagUnavailable
 from groundly_server.modules.indexing.domain import (
+    CopyFailed,
     DiskFile,
     FileClass,
     PlannedFile,
@@ -39,7 +43,13 @@ from groundly_server.modules.indexing.ports import (
     RagIndexer,
     SourceCatalog,
 )
-from groundly_server.modules.subjects import Material, Source, SubjectName, SubjectNotFound
+from groundly_server.modules.subjects import (
+    Material,
+    ReplacedCopySetAside,
+    Source,
+    SubjectName,
+    SubjectNotFound,
+)
 
 log = logging.getLogger(__name__)
 
@@ -78,6 +88,10 @@ def walk_source(root: Path) -> Walk | None:
 
     for dirpath, dirnames, filenames in os.walk(root, onerror=on_error, followlinks=False):
         here = Path(dirpath)
+        if not os.access(here, os.X_OK):
+            unlisted.append(here.relative_to(root).as_posix())
+            dirnames[:] = []
+            continue
         kept = []
         for d in sorted(dirnames):
             if d.startswith(".") or d in IGNORED_DIRS:
@@ -105,6 +119,14 @@ def walk_source(root: Path) -> Walk | None:
     if "." in unlisted:  # the root itself cannot be listed: the source is unreachable
         return None
     return Walk(dict(sorted(files.items())), symlinks, outside, sorted(unlisted))
+
+
+def _copy(source: Path, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # A file swapped for a link since the walk is copied as a link, never followed.
+    shutil.copy2(source, target, follow_symlinks=False)
+    if hasattr(os, "chflags"):  # a locked file would make a copy that cannot be deleted
+        os.chflags(target, 0, follow_symlinks=False)
 
 
 def digest(f: DiskFile) -> str:
@@ -281,8 +303,11 @@ class SourceIndexer:
         sources: list[str] | None,
         on_outcome: OnOutcome | None = None,
         cancel: asyncio.Event | None = None,
+        mirror: Mapping[str, str] | None = None,
     ) -> IndexRun:
-        """Every outcome is recorded in subject.db before it is reported to `on_outcome`; each
+        """`mirror` names, by source, the folders to copy into copied sources before the scan.
+
+        Every outcome is recorded in subject.db before it is reported to `on_outcome`; each
         file the RAG service commits is its own unit of work, so a run that stops keeps every
         file recorded so far. Setting `cancel` asks the RAG service to stop after its current
         file; the stream is still read to its end."""
@@ -315,6 +340,23 @@ class SourceIndexer:
         }
         wanted = by_name if sources is None else dict.fromkeys([*sources, *sorted(lost)])
         chosen = [by_name[n] for n in wanted if n in by_name]
+        for source in chosen:
+            folder = (mirror or {}).get(source.name)
+            if folder is None or source.mode != "copied":
+                continue
+            # A mirrored file can keep its size and time and hold other content. The times are
+            # forgotten before the swap, so this run's scan or a later one reads every file.
+            stale = [replace(m, mtime_ns=-1) for m in rows.values() if m.source == source.name]
+            await self._catalog.save(subject, stale)
+            for m in stale:
+                rows[m.source, m.relative_path] = m
+                known = recorded[m.source]
+                known[m.relative_path] = replace(known[m.relative_path], mtime_ns=-1)
+            if await self._mirror(subject, source, Path(folder), cancel):
+                nothing = IndexResult(
+                    subject=subject, linked=None, files=[], unavailable_sources=[]
+                )
+                return IndexRun(nothing, stopped_on_cancel=True)
         # Walking and hashing a course folder can take minutes: never on the event loop.
         plans, early = await asyncio.to_thread(_scan, chosen, recorded, indexed)
         planned = [f for plan in plans for f in plan.files]
@@ -397,6 +439,52 @@ class SourceIndexer:
             unavailable_sources=[p.source for p in plans if not p.available],
         )
         return IndexRun(result, stopped, cache_warnings)
+
+    async def _mirror(
+        self, subject: str, source: Source, folder: Path, cancel: asyncio.Event | None
+    ) -> bool:
+        """Copy the files a scan of `folder` would read and swap them in as the source's copy.
+        True when cancel stopped it first. Raises CopyFailed; either way the copy stays."""
+
+        def cancelled() -> bool:
+            return cancel is not None and cancel.is_set()
+
+        kept = "the copy is unchanged"
+        try:
+            walk = await asyncio.to_thread(walk_source, folder)
+            if walk is None:
+                raise CopyFailed(f"cannot reach {folder} — is its drive plugged in? {kept}")
+            if walk.unlisted:
+                unlisted = folder / walk.unlisted[0]
+                raise CopyFailed(f"cannot list {unlisted} — check its permissions; {kept}")
+            if not walk.files:
+                # An unplugged drive often leaves an empty folder behind.
+                held = await asyncio.to_thread(walk_source, source.path)
+                if held is not None and held.files:
+                    raise CopyFailed(f"{folder} holds no file to index — {kept}")
+            if cancelled():
+                return True
+            staged = self._catalog.transfer("copy")
+            swapping = False
+            try:
+                for relative_path, f in walk.files.items():
+                    if cancelled():
+                        break
+                    await run_to_end(_copy, f.path, staged / relative_path)
+                if cancelled():
+                    return True
+                swapping = True
+                await self._catalog.place_copy(subject, source.name, staged)
+            finally:
+                if not swapping:  # once started, the swap owns the staging folder
+                    await asyncio.to_thread(shutil.rmtree, staged, ignore_errors=True)
+        except ReplacedCopySetAside as exc:
+            raise CopyFailed(str(exc)) from exc
+        except OSError as exc:
+            if exc.errno == errno.ENOSPC:
+                raise CopyFailed(f"the disk is full — could not copy {folder}; {kept}") from exc
+            raise CopyFailed(f"could not copy {folder}: {exc}; {kept}") from exc
+        return False
 
     async def _prepare(self, cancel: asyncio.Event | None) -> bool:
         """Fetch missing indexing models before sending files; True when cancel wins the wait."""
@@ -520,6 +608,7 @@ class RunIndexJob(Command[IndexRun]):
     sources: tuple[str, ...] | None
     on_outcome: OnOutcome | None = None
     cancel: asyncio.Event | None = None
+    mirror: Mapping[str, str] | None = None
 
 
 class RunIndexJobHandler:
@@ -528,4 +617,4 @@ class RunIndexJobHandler:
 
     async def handle(self, cmd: RunIndexJob) -> IndexRun:
         sources = None if cmd.sources is None else list(cmd.sources)
-        return await self._indexer.run(cmd.subject, sources, cmd.on_outcome, cmd.cancel)
+        return await self._indexer.run(cmd.subject, sources, cmd.on_outcome, cmd.cancel, cmd.mirror)

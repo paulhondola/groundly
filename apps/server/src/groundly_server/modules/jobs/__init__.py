@@ -13,10 +13,13 @@ from groundly_server.modules.jobs.domain import (
     CoreStopping,
     InvalidTransition,
     Job,
+    JobFailed,
     JobNotFound,
     JobState,
     NotRetryable,
+    ReplaceRetryRefused,
     RetryRefused,
+    StaleCopyRetry,
     merge_sources,
 )
 
@@ -31,11 +34,14 @@ __all__ = [
     "GetJob",
     "InvalidTransition",
     "Job",
+    "JobFailed",
     "JobNotFound",
     "JobState",
     "ListJobs",
     "NotRetryable",
+    "ReplaceRetryRefused",
     "RetryJob",
     "RetryRefused",
+    "StaleCopyRetry",
     "merge_sources",
 ]

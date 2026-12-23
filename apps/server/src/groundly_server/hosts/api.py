@@ -5,7 +5,7 @@ from typing import Annotated
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from groundly_contracts.api import (
     AttemptBody,
     AttemptCreated,
@@ -19,6 +19,10 @@ from groundly_contracts.api import (
     CheckResult,
     DrawnTest,
     Empty,
+    ExportInfo,
+    ImportBody,
+    ImportInfo,
+    ImportInfoBody,
     IndexBody,
     JobDetail,
     JobInfo,
@@ -38,6 +42,7 @@ from groundly_contracts.api import (
     Unloaded,
 )
 from mediary import Mediator
+from starlette.types import Receive, Scope, Send
 
 from groundly_server.infra.workers import IndexNotBuilt, RagFailed, RagUnavailable, WorkerBusy
 from groundly_server.modules.grounding import GetTree, MapChanged, MaterialChanged
@@ -51,8 +56,10 @@ from groundly_server.modules.jobs import (
     JobNotFound,
     ListJobs,
     NotRetryable,
+    ReplaceRetryRefused,
     RetryJob,
     RetryRefused,
+    StaleCopyRetry,
 )
 from groundly_server.modules.practice import (
     BankReplaced,
@@ -76,7 +83,21 @@ from groundly_server.modules.retrieval import (
     Search,
     UnknownMaterial,
 )
+from groundly_server.modules.sharing import (
+    BundleNotFound,
+    EnqueueImport,
+    ExportBundle,
+    Exported,
+    GetExportInfo,
+    GetImportInfo,
+    InvalidBundle,
+    InvalidParts,
+    MaterialsUnavailable,
+    NotExportable,
+    SubjectStale,
+)
 from groundly_server.modules.subjects import (
+    CopyFromElsewhere,
     FolderNotAbsolute,
     FolderNotFound,
     FolderOverlapsHome,
@@ -88,12 +109,15 @@ from groundly_server.modules.subjects import (
     Outline,
     RemoveSubject,
     SetTitle,
+    SourceIsCopied,
+    SourceIsLinked,
     SourceNameTaken,
     SourceNested,
     SourcesFileInvalid,
     StoreTooNew,
     SubjectBeingIndexed,
     SubjectBusy,
+    SubjectExists,
     SubjectNotFound,
 )
 from groundly_server.modules.system import (
@@ -189,16 +213,22 @@ async def attempt(subject: str, attempt_id: int, mediator: FromDishka[Mediator])
 def _job_info(job: Job, linked: str | None = None) -> JobInfo:
     data = asdict(job)
     data.pop("cache_warnings", None)
+    data.pop("params")  # holds folders and bundle paths; no reply carries them
     return JobInfo.model_validate({**data, "linked": linked})
 
 
 @router.post("/subjects/{subject}/index", status_code=202)
 async def index(subject: str, body: IndexBody, mediator: FromDishka[Mediator]) -> JobInfo:
     """Queue indexing; the work runs in the job, never in the request. With a path: link the
-    folder if it is new, then index that source only. Without: re-index every source."""
+    folder if it is new, then index that source only. Without: re-index every source. With
+    `copy`, the job copies the folder into the subject instead of linking it."""
     if body.path is None and body.name is not None:
         raise HTTPException(422, "a source name needs its folder — pass the folder to link")
-    queued = await mediator.send(EnqueueIndex(subject, folder=body.path, name=body.name))
+    if body.path is None and body.as_copy:
+        raise HTTPException(422, "a copy needs its folder — pass the folder to copy")
+    queued = await mediator.send(
+        EnqueueIndex(subject, folder=body.path, name=body.name, copy=body.as_copy)
+    )
     return _job_info(queued.job, queued.linked)
 
 
@@ -216,9 +246,11 @@ async def job(job_id: int, mediator: FromDishka[Mediator]) -> JobDetail:
         corrupt=sum(i.cache.corrupt for i in items),
         write_failures=sum(i.cache.write_failures for i in items),
     )
+    data = asdict(found)
+    data.pop("params")
     return JobDetail.model_validate(
         {
-            **asdict(found),
+            **data,
             "items": items,
             "cache": cache,
             "cache_warnings": found.cache_warnings or [],
@@ -290,6 +322,54 @@ async def clear_cache(body: CacheClearBody, mediator: FromDishka[Mediator]) -> C
     return await mediator.send(ClearCache(subject=body.subject, all_subjects=body.all_subjects))
 
 
+@router.get("/subjects/{subject}/export/info")
+async def export_info(
+    subject: str, mediator: FromDishka[Mediator], parts: str | None = None
+) -> ExportInfo:
+    """What a bundle of these parts would hold, with each part's size and count."""
+    found = await mediator.send(GetExportInfo(subject, parts))
+    return ExportInfo.model_validate(asdict(found))
+
+
+class _BundleResponse(FileResponse):
+    """Removes the staged bundle once the reply is over, however it ended."""
+
+    def __init__(self, exported: Exported) -> None:
+        super().__init__(exported.path, media_type="application/zip", filename=exported.file_name)
+        self._release = exported.close
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._release()
+
+
+@router.get(
+    "/subjects/{subject}/export",
+    response_class=FileResponse,
+    responses={200: {"content": {"application/zip": {}}}},
+)
+async def export(
+    subject: str, mediator: FromDishka[Mediator], parts: str | None = None
+) -> FileResponse:
+    """The subject as one bundle, complete on disk before the first byte is sent."""
+    return _BundleResponse(await mediator.send(ExportBundle(subject, parts)))
+
+
+@router.post("/import/info")
+async def import_info(body: ImportInfoBody, mediator: FromDishka[Mediator]) -> ImportInfo:
+    """What a bundle on this computer holds and what importing it would replace."""
+    found = await mediator.send(GetImportInfo(body.path, body.name))
+    return ImportInfo.model_validate({**asdict(found), "parts": list(found.parts)})
+
+
+@router.post("/import", status_code=202)
+async def import_bundle(body: ImportBody, mediator: FromDishka[Mediator]) -> JobInfo:
+    """Queue the import of a bundle on this computer; nothing is uploaded."""
+    return _job_info(await mediator.send(EnqueueImport(body.path, body.name, body.replace)))
+
+
 @router.api_route(
     "/{rest:path}",
     methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
@@ -307,6 +387,9 @@ _STATUS: dict[type[Exception], int] = {
     InvalidCitation: 422,
     InvalidCacheClearTarget: 422,
     SourceNameTaken: 422,
+    CopyFromElsewhere: 422,
+    SourceIsCopied: 422,
+    SourceIsLinked: 422,
     SourceNested: 422,
     NotAFolder: 422,
     FolderNotAbsolute: 422,
@@ -314,9 +397,12 @@ _STATUS: dict[type[Exception], int] = {
     LeftoverSubjectData: 409,
     SubjectBeingIndexed: 409,
     SubjectBusy: 409,
+    SubjectExists: 409,
     IndexNotBuilt: 409,
     NotRetryable: 409,
+    ReplaceRetryRefused: 409,
     RetryRefused: 409,
+    StaleCopyRetry: 409,
     MapChanged: 409,
     MaterialChanged: 409,
     SourcesFileInvalid: 409,
@@ -337,6 +423,12 @@ _STATUS: dict[type[Exception], int] = {
     NothingLeft: 409,
     ProgressUnreadable: 409,
     InvalidTest: 422,
+    InvalidParts: 422,
+    SubjectStale: 409,
+    MaterialsUnavailable: 409,
+    NotExportable: 409,
+    BundleNotFound: 404,
+    InvalidBundle: 422,
 }
 
 

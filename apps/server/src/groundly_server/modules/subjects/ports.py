@@ -35,6 +35,10 @@ class SubjectStore(Protocol):
         """Flip availability of (source, relative_path) rows; outcomes stay untouched."""
         ...
 
+    def at(self, home: Path) -> "SubjectStore":
+        """The same store over another home, such as a staged one."""
+        ...
+
 
 class SubjectRegistry(Protocol):
     """Which subjects exist and which folders they link; files under the Groundly home."""
@@ -58,11 +62,46 @@ class SubjectRegistry(Protocol):
 
     def write_sources(self, subject: str, sources: list[Source]) -> None: ...
 
+    def copy_path(self, subject: str, source: str) -> Path:
+        """Where a copied source's files live, under the subject. Creates nothing."""
+        ...
+
+    def transfer(self, prefix: str) -> Path:
+        """A new empty private folder under the home's `transfers/`."""
+        ...
+
+    def place_copy(self, subject: str, source: str, staged: Path) -> None:
+        """Replace the source's copy with `staged`, which is gone on return. The present copy
+        waits in `transfers/replaced-copies/<subject>/<source>` until the new one is in place,
+        and comes back when that fails."""
+        ...
+
+    def other_case(self, subject: str) -> str | None:
+        """The registered subject that differs from this name only in case, when none has
+        exactly it."""
+        ...
+
     def leftover(self, subject: str) -> Path | None:
         """The subject's folder when it exists but holds no manifest."""
         ...
 
     def remove(self, subject: str) -> None: ...
+
+    def at(self, home: Path) -> "SubjectRegistry":
+        """The same registry over another home, such as a staged one."""
+        ...
+
+    def place(self, staged_home: Path, subject: str, replace: bool) -> None:
+        """Rename the staged home's subject into place. Raises SubjectExists without
+        `replace`, LeftoverSubjectData for a folder there without a manifest. With `replace`
+        the present subject waits in `transfers/replaced/<subject>` until the new one is in
+        place, and comes back when that fails."""
+        ...
+
+    def recover(self) -> None:
+        """At start: put back what a stopped server left set aside and clear the rest of
+        `transfers/`. Never raises and never follows a link."""
+        ...
 
 
 class RagAdmin(Protocol):
@@ -72,9 +111,9 @@ class RagAdmin(Protocol):
 
 
 class ActiveJobs(Protocol):
-    def active(self, subject: str) -> tuple[int, str] | None:
-        """The subject's queued, running or cancelling job as (id, state); None when it has
-        none."""
+    def active(self, subject: str) -> tuple[str, int, str] | None:
+        """The subject's queued, running or cancelling job as (subject as the job names it, id,
+        state); None when it has none."""
         ...
 
     def admission(self, subject: str) -> AbstractAsyncContextManager[object]:

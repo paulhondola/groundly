@@ -213,6 +213,64 @@ class RelativeFile(_Strict):
     relative_path: RelativePath
 
 
+class RagTransferExportRequest(_Strict):
+    """`folder` is under the home's `transfers/`. Only the passages of `files` are written."""
+
+    subject: str
+    representation: str
+    folder: str
+    files: list[RagIndexedFile]
+
+
+class RagTransferExport(_Strict):
+    """`stale` lists the files the index doesn't hold at that revision; with any, nothing was
+    written."""
+
+    passages: int = Field(ge=0)
+    stale: list[RagIndexedFile]
+    model: str
+    revision: str
+    dimensions: int
+    representation: str
+    kind: str
+
+
+class RagBuiltFile(_Strict):
+    source: SourceName
+    relative_path: RelativePath
+    chunks: int = Field(ge=0)
+
+
+class RagTransferBuildRequest(_Strict):
+    """`home` is a staged home, directly under `transfers/`; `folder` holds the data files;
+    `files` is the bundle's file list; the rest is the pin its vectors were built with."""
+
+    operation: str = Field(pattern=r"^[A-Za-z0-9-]{8,64}$")
+    home: str
+    subject: str
+    representation: str
+    folder: str
+    files: list[RagIndexedFile]
+    model: str
+    revision: str
+    dimensions: int
+    kind: str
+
+
+class RagTransferBuild(_Strict):
+    """`files` follows the request's order; a cancelled build has none."""
+
+    cancelled: bool
+    files: list[RagBuiltFile]
+
+
+class RagStagedPassagesRequest(_Strict):
+    home: str
+    subject: str
+    representation: str
+    handles: list[Handle] = Field(max_length=500)
+
+
 class RagCachePruneRequest(_Strict):
     subject: str
     current: list[RagIndexedFile]

@@ -1,8 +1,9 @@
 """What grounding needs from the outside."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
-from typing import Protocol
+from pathlib import Path
+from typing import Any, Literal, Protocol, TypeAlias, TypeVar
 
 from groundly_contracts.rag import (
     RagBatchSearchRequest,
@@ -26,9 +27,20 @@ from groundly_server.modules.grounding.domain import (
 )
 from groundly_server.modules.subjects import Material, Source
 
+_T = TypeVar("_T")
+
+# A line of a data file as the store gives or takes it.
+Row: TypeAlias = Mapping[str, Any]
+Numbered = Literal["topics", "questions"]  # the tables whose ids are never reused
+
 
 class CourseFiles(Protocol):
     def exists(self, subject: str) -> bool: ...
+
+    def created(self, subject: str) -> str | None:
+        """When the subject now at the name was made; None when there is none. An import that
+        replaces it, or a removal and a new one, changes it."""
+        ...
 
     async def materials(self, subject: str) -> list[Material]: ...
 
@@ -117,4 +129,56 @@ class BankStore(Protocol):
         self, subject: str, ids: Sequence[int], *, include_sources: bool
     ) -> tuple[str | None, dict[int, StoredQuestion]]:
         """The marker and each question that exists, with passages only when requested."""
+        ...
+
+
+class TransferSnapshot(Protocol):
+    """One subject.db in one read transaction, as data-file rows in id order."""
+
+    def highest_id(self, table: Numbered) -> int:
+        """The highest id ever given, 0 when none was."""
+        ...
+
+    def topics(self) -> Iterable[Row]: ...
+
+    def questions(self) -> Iterable[Row]: ...
+
+    def evidence(self, cited_by: Numbered) -> Iterable[Row]:
+        """What topics cite, or what questions cite and no topic does."""
+        ...
+
+
+class TransferWriter(Protocol):
+    """One write transaction on a staged subject.db. Parents before their subtopics."""
+
+    def topic(self, row: Row) -> None: ...
+
+    def question(self, row: Row) -> None: ...
+
+    def evidence(self, row: Row) -> int:
+        """The stored row's id."""
+        ...
+
+    def cite_topic(self, topic_id: int, evidence_id: int, position: int, score: float) -> None: ...
+
+    def cite_question(self, question_id: int, evidence_id: int, position: int) -> None: ...
+
+    def highest_id(self, table: Numbered, value: int) -> None: ...
+
+
+class TransferStore(Protocol):
+    def at(self, home: Path) -> "TransferStore":
+        """A twin on another home's subject.db."""
+        ...
+
+    async def dump(self, subject: str, work: Callable[[TransferSnapshot | None], _T]) -> _T:
+        """`work` gets None for a subject without a subject.db, and none is created."""
+        ...
+
+    async def load(self, subject: str, work: Callable[[TransferWriter], _T]) -> _T:
+        """Commits what `work` wrote, or nothing when it raises."""
+        ...
+
+    async def evidence_after(self, subject: str, after: int, limit: int) -> list[tuple[int, Row]]:
+        """Up to `limit` evidence rows with their row ids above `after`, in id order."""
         ...
