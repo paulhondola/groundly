@@ -102,6 +102,7 @@
   .rewind {
     height: var(--tall);
     position: relative;
+    scroll-margin-top: -84px; /* Undoes the page's scroll padding: the pin leaves room for the top bar itself. */
   }
   .pin {
     position: sticky;
@@ -163,8 +164,9 @@
       position: static;
       width: auto;
       height: auto;
+      overflow: visible;
       clip-path: none;
-      padding-left: 1.3em;
+      padding-left: 2em;
       color: var(--color-mute);
       display: grid;
       gap: 6px;
