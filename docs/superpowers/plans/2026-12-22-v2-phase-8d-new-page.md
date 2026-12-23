@@ -153,7 +153,7 @@ class SourceInfo(_Strict):
 - `broken()` returns None for `SubjectNotFound`. The named errors keep their text. Any other `Exception`, every other `ValueError` included, because JSON and Pydantic errors are `ValueError`s, is logged with its type name only, no message, and gives `UNREADABLE`. `asyncio.CancelledError` isn't an `Exception` and passes through.
 - `ListSubjectsHandler` uses it for each course. Reading a removed course raises nothing: its files are missing and the reads return empty. So after each read, failed or not, the handler checks that the course's `manifest.json` is still there, and leaves the course out if it isn't.
 - `FileRegistry` looks for a course's `manifest.json` with `os.stat`, in `manifest()`, in `manifests()` and in the check after a read, which is a new port method `present(subject: str) -> bool`. Only `FileNotFoundError` and `NotADirectoryError` mean that the course is gone. `Path.is_file()` can't be used: from Python 3.14 it also says False when permission is denied.
-- A manifest whose recorded name isn't text, or isn't its folder's name apart from case, is a `SourcesFileInvalid`.
+- In `manifests()` only, a manifest whose recorded name isn't text, or isn't its folder's name apart from case, becomes a `SourcesFileInvalid`. `manifest()` still returns it, because an import replaces such a course under its folder's own name.
 - `FileRegistry.manifests()` turns any other `OSError` on one course's `manifest.json`, `sources.toml` or folder into an entry of its own, a frozen `Unreadable(name, error)`. The handler passes its error to `broken()`, so the reply says exactly `UNREADABLE` and holds neither the path nor the system's message. `SubjectCatalog.names()` still returns that course.
 - `OutlineHandler` fills `failed`. The MCP tool `outline` builds its own reply and isn't changed. The test that compares the two drops the new key.
 - `mode` comes from 9a's `Source.mode`.
@@ -168,7 +168,7 @@ class SourceInfo(_Strict):
 
 - [ ] **Step 3: Implement, then regenerate the OpenAPI files**
 
-- [ ] **Step 4: Run the three files, `tests/cli`, `tests/contracts` and `tests/architecture` and see them pass**
+- [ ] **Step 4: Run the three files, `tests/server/test_subject_registry.py`, `tests/server/test_subject_catalog.py`, `tests/server/test_import.py`, `tests/integration/test_import_http.py`, `tests/cli`, `tests/contracts` and `tests/architecture` and see them pass**
 
 - [ ] **Step 5: Commit**
 
@@ -501,7 +501,7 @@ export function lineOf(facts: Facts): Line | null;
 - Below 768 px the sidebar isn't rendered. `/` shows the same rows, the status group and Settings. A course and Settings get a "Courses" link at the top.
 - `/` from 768 px reads the course list first, then goes to `groundly:last` if it can be opened, or else to the first course that can, with `replaceState`. With only broken courses it lists them with their causes. With none it shows `AddCourse`, which gives `groundly index <name> <folder>` to copy and one line on what it does. The plus opens the same component in a dialog.
 - A course is stored as `groundly:last` when its page is shown.
-- Once the course list has been read, each name that an import job has and that is in neither `subjects` nor `broken`, whatever other jobs carry it, gets one row that links to `/settings`. It gets all imports of that name, and `lineOf` picks the line. The row is there while one is queued, running or cancelling, or when the newest ended one failed or was interrupted and finished after `seenAt`. A cancelled or succeeded import alone gives no row. Showing Settings calls `markSeen` for such failed imports only.
+- Once the course list has been read, each name that an import job has and that is in neither `subjects` nor `broken`, also apart from case, whatever other jobs carry it, gets one row that links to `/settings`. It gets all imports of that name, and `lineOf` picks the line. The row is there while one is queued, running or cancelling, or when the newest ended one failed or was interrupted and finished after `seenAt`. A cancelled or succeeded import alone gives no row. Showing Settings calls `markSeen` for such failed imports only.
 - The root layout, at every width, refetches the course list, the standings and the jobs on window focus. `stream.ts` rereads `["subjects"]` once for each unfinished index job whose course the list doesn't hold.
 - Marks: a ring for mastery, moving dots for work, a clock for waiting, a disc with "!" for trouble, a dot for news. They stand still with `prefers-reduced-motion`, and on a test page, where the strip also hides news and trouble.
 
