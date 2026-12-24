@@ -393,7 +393,7 @@ erDiagram
 
 `MATERIALS`, `EVIDENCE`, `QUESTIONS` and `TOPICS` live in `subject.db` (Core); the rest in `index.db` (RAG). The file tree is `(source, relative_path)`; no folder table. Both sides record the revision: Core's is what it scanned, RAG's is what the chunks came from, and a mismatch flags a hit `stale` until 5b1, which leaves the file out of search instead.
 
-`vectors` carries no partition column until filtered search arrives; `index.db` rebuilds cleanly on a schema bump when it does. A knowledge-only bundle holds the `index` part without `materials` ([9a](../superpowers/specs/2026-12-21-v2-phase-9a-bundles-design.md#parts)).
+`vectors` carries no partition column: from 5b1 search leaves files out by passage id, without a rebuild. A knowledge-only bundle holds the `index` part without `materials` ([9a](../superpowers/specs/2026-12-21-v2-phase-9a-bundles-design.md#parts)).
 
 ## 10. Source to evidence
 

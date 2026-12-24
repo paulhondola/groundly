@@ -69,14 +69,14 @@ A preset is a name, a title, a chunker and the chunker's settings, registered in
 - Each index records the chunker, its settings and its version. An index from before 5b2 records none and counts as `default` with today's settings, so it isn't rebuilt.
 - **When a later Groundly changes what a preset means,** the index built before is outdated, and only its own next run rebuilds it:
   - Until then it stays searchable, can be switched to, and answers lookups. This differs from an index of another schema or embedding model, which can't be searched.
-  - The cleanup after another index's run removes deleted and ignored files from it and changes nothing else.
+  - The cleanup after another index's run removes the same files from it and changes nothing else.
   - When its own run starts, RAG reports that it holds no file. All its files then count as waiting and are indexed again from the cached extractions. Files on an unplugged source wait until the source is connected.
 
 ## Building, switching, deleting
 
 | Command | Effect |
 | --- | --- |
-| `groundly index apd [folder]` | Updates the active index, and only that one. So does Re-index on the page. A subject without an active index gets `default`. |
+| `groundly index apd [folder]` | Updates the active index, and only that one. So does "Read the folder again" on Material. A subject without an active index gets `default`. |
 | `groundly index apd [folder] --index fixed` | Builds or updates `fixed`. The active index stays active. |
 | `groundly indexes apd` | Lists the subject's indexes: name, title, which one is active, files searchable, waiting and failed, size. Then the presets it could still build. A subject called `use` or `delete` is named with `--subject`, as in `groundly cache`. |
 | `groundly indexes use apd fixed` | Makes `fixed` active. |
@@ -87,7 +87,7 @@ A preset is a name, a title, a chunker and the chunker's settings, registered in
 - The index a job works on is settled when the job is requested, and a retry keeps it. An unknown name is refused before anything is queued, listing the known ones. Job lines name the index once a subject has two.
 - The index is recorded together with the job's scan. A job that fails before that leaves no index behind.
 - The job runs as [5b1 describes](2026-12-22-v2-phase-5b1-current-files-design.md#scanning-and-indexing), for its own index. The scan belongs to the subject, so files it finds changed become waiting in every other index too. If the active index has files waiting afterwards, the CLI says so: "the active index (Standard) now has 3 files waiting — run `groundly index apd`".
-- The cleanup after a completed run removes deleted and ignored files from **every** index of the subject.
+- The cleanup after a completed run removes the files that [5b1's cleanup](2026-12-22-v2-phase-5b1-current-files-design.md#scanning-and-indexing) removes from **every** index of the subject, and spares the ones it spares.
 - While a subject has no active index, the first file that becomes searchable makes its index active, in the same transaction. No later build changes the active one. A failed or cancelled build leaves the active index as it was.
 
 **Switching**
@@ -122,11 +122,11 @@ It runs at the end of each completed run, for every valid or changed citation wi
 
 Writing a file's outcome deletes the handles of that file in that index. A handle found by a lookup or a gate is stored only if that outcome is still the one read before asking RAG. So an index rebuilt with other settings never answers with the handles of its earlier passages, although the files are unchanged.
 
-A handle an agent read before a switch may be unknown afterwards. The question gate then answers `unknown_passage`, as today, and its detail says that the course's index may have changed. A handle never means a different passage in another index, because it is a digest of the file, revision, position, page and text.
+A handle an agent read before a switch may be unknown afterwards. The question gate then answers `unknown_passage`, or `index_incomplete` while files are waiting, as in 5b1, and its detail says that the course's index may have changed. A handle never means a different passage in another index, because it is a digest of the file, revision, position, page and text.
 
 ## The page and the agent
 
-- **Files drawer:** once a second index exists, the drawer starts with a choice of index: each one's title, with its waiting files. Choosing one switches. A refusal shows its cause and leaves the choice as it was. With a single index, nothing is shown.
+- **Material tab:** once a second index exists, Files starts with a choice of index: each one's title, with its waiting files. Choosing one switches. A refusal shows its cause and leaves the choice as it was. With a single index, nothing is shown.
 - The choice comes from `subject.db`, so showing it starts no service.
 - The file statuses, counts and search results on the page follow the active index.
 - **MCP:** no tool is added and none takes an index. Agents always work on the active one.
@@ -164,7 +164,7 @@ A handle an agent read before a switch may be unknown afterwards. The question g
 3. The first index becomes active with its first searchable file, for either preset. A second build that succeeds, fails or is cancelled never changes the active index.
 4. Refused with their cause, changing nothing: an unknown preset, a switch to an index that is missing or has nothing searchable, deleting the active index, and deleting during a job. A deletion that stops after any of its steps leaves an index nobody can switch to, and repeating it finishes the work. When a switch and a deletion of the same index race, one of them is refused.
 5. A switch while a search, a gate check and an index job are under way: each finishes on the index it started with, and nothing stored mixes two indexes.
-6. After a completed run, no index of the subject holds text of a deleted or ignored file.
+6. After a completed run, no index of the subject holds text of a file that 5b1's cleanup removes.
 7. An index whose recorded settings differ from its preset's stays searchable until its next run, which rebuilds it without extracting anything again. Afterwards no citation has a handle of an earlier passage. A completed run of another index leaves it searchable. An index from before 5b2 isn't rebuilt.
 
 **Citations**
@@ -194,7 +194,7 @@ A handle an agent read before a switch may be unknown afterwards. The question g
 **Upgrade, page and hosts**
 
 20. A `subject.db` of each earlier version upgrades in place, with its map, questions, citations and handles reading back equal. A failed upgrade leaves the old file usable.
-21. Browser tests: no choice with one index, the choice with two, a switch that updates statuses and counts, a refused switch, and keyboard use. The drawer works at 375 px.
+21. Browser tests: no choice with one index, the choice with two, a switch that updates statuses and counts, a refused switch, and keyboard use. Material works at 375 px.
 22. The OpenAPI document, the types, the client and the committed page build match. The MCP tools and their inputs are unchanged.
 
 **Paul, before the merge**
@@ -220,4 +220,4 @@ A handle an agent read before a switch may be unknown afterwards. The question g
 
 - Names of tables, columns, routes, messages and functions, within the module rules.
 - Whether the lookup and the page read share the code that rebuilds a page.
-- The control used in the drawer, as long as it has a label and works by keyboard.
+- The control used on Material, as long as it has a label and works by keyboard.

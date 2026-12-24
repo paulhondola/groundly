@@ -83,7 +83,7 @@ questions/evidence.jsonl
 
 - `--parts` takes a comma-separated list and defaults to `materials,index,map,questions`. A part named without the one it rests on is refused, naming it.
 - Ids travel, and so does the highest id ever given, because ids are never reused and 9b's `progress` part refers to them.
-- Failed and skipped materials are in no part, and neither is a file the last scan no longer found. Evidence that cites such a file travels, and reads as removed after the import.
+- Failed and skipped materials are in no part, and neither is a file the last scan no longer found. From 5b1 a file waiting to be indexed isn't either. Evidence that cites such a file travels, and reads as removed after the import.
 - A bundle never holds `progress.db`, `remote.db`, `activity.db`, `jobs.db`, `traces.db`, an extraction cache, staging, an absolute path or a source's folder.
 
 ## Structure
@@ -113,7 +113,7 @@ Staging lives in `~/.groundly/transfers/`, a folder of Core's own: one subfolder
 `GET /api/subjects/{subject}/export?parts=` returns the bundle.
 
 1. **Admission.** Holding the subject's admission, export is refused while the subject has a queued or running job, naming it.
-2. **Freshness.** With `index` chosen, every file in the list must be held by the index at the revision `subject.db` records. Otherwise export is refused: "3 files changed since they were indexed — run `groundly index apd`", naming up to 10. Without `index`, RAG is not started and this check is skipped: the materials step compares each file's digest.
+2. **Freshness.** With `index` chosen, every file in the list must be held by the index at the revision `subject.db` records. Otherwise export is refused: "3 files changed since they were indexed — run `groundly index apd`", naming up to 10. From [5b1](2026-12-22-v2-phase-5b1-current-files-design.md) it says "the index no longer holds 3 files of apd", because a change a scan recorded is left out of the list and reported, not refused. Without `index`, RAG is not started and this check is skipped: the materials step compares each file's digest.
 3. **Data.** `grounding` and RAG write their rows into staging, each from one consistent read. RAG writes the passages of the listed files only. The manifest must pass the checks import applies: a subject with a file name those refuse, such as one with a backslash or two that differ only in case, is refused, naming the files. The admission is released.
 4. **Materials**, when chosen. Each file is copied into the bundle while its sha256 is computed. A file that is missing, on an unplugged source, or no longer the listed revision refuses the export, naming up to 10, each with its cause, and pointing to `groundly index` or to `--parts` without `materials`.
 5. **Reply.** The bundle is complete in staging before the first byte is sent, so a refusal is always a status and a cause. The staged file is deleted after the reply.
@@ -185,7 +185,7 @@ An imported map and bank were admitted by another Groundly. This install checks 
 - A source's mode is `linked` or `copied`. A copied source has no path in `sources.toml`: its files are in `materials/<source>/` under the subject.
 - The request records the source and queues an index job that remembers the folder. Before scanning, the job mirrors the folder into staging and swaps it into `materials/<source>/`. The scan that follows reports each file, as for a linked folder.
 - Only files the scan would read are copied: hidden files, ignored folders and links are left out, as when a linked folder is scanned.
-- If the folder cannot be reached when the job runs, holds no file the scan would read while the copy holds some, or has a folder that cannot be listed or a file that cannot be read, the job fails naming the cause and the copy stays. An unplugged drive often leaves an empty folder behind. When the swap fails and the old copy can't be put back either, the job says the copy is set aside and how the next start brings it back.
+- If the folder cannot be reached when the job runs, holds no file the scan would read while the copy holds some, or has a folder that cannot be listed or a file that cannot be read, the job fails naming the cause and the copy stays. An unplugged drive often leaves an empty folder behind. When the swap fails and the old copy can't be put back either, the job says the copy is set aside and how the next start brings it back. From [5b1](2026-12-22-v2-phase-5b1-current-files-design.md#ignore-rules), rules that leave out every file empty the copy instead of failing the job, and the folder's `.groundly/ignore` is written into the copy.
 - Running the command again for the same source mirrors again, so added, changed and removed files follow. Without a folder, `groundly index <subject>` scans the copy as it is. A mirrored source's files are compared by content at the next scan.
 - Without `--name`, `--copy` refreshes an existing copy only from the folder it was last mirrored from, which Groundly reads from `jobs.db`, counting this subject's jobs created since it was (on a disk that ignores case, under any spelling of its name): every folder asked for since the last job that succeeded, that job's included, must be this one, because a job that failed or was stopped may have swapped its folder in first. From another folder, or with no such record, as for an imported copy, it is refused before anything is written or queued, offering the copy's `--name` to replace it and another `--name` to keep both. With `--name`, the named copy is mirrored from whatever folder is given.
 - A retry of a job with a folder to mirror is refused when the job is older than the subject, or a later job of the subject asked another folder for one of the same sources, whatever its state. The refusal names the command to run instead.
@@ -240,7 +240,7 @@ The import routes take a JSON body and refuse a foreign `Origin`, like the CLI's
 **Parts and refusals**
 
 6. `--parts questions` and `--parts map` without what they rest on are refused, naming it. So is an unknown part.
-7. Export is refused, with its cause, for an unknown subject, a subject with a queued or running job, a file changed since it was indexed, a missing file and an unplugged source with `materials` chosen. The last three name the files.
+7. Export is refused, with its cause, for an unknown subject, a subject with a queued or running job, a file changed since it was indexed (from 5b1: since the last scan, with `materials` chosen), a missing file and an unplugged source with `materials` chosen. The last three name the files.
 8. An export that is refused or cut off leaves nothing in staging. A stopped server's leftovers are gone after the next start.
 
 **Trust boundary**
