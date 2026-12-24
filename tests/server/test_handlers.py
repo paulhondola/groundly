@@ -1360,3 +1360,10 @@ async def test_a_failed_cleanup_is_tried_again_by_the_next_run(tmp_path):
     w.rag.failing = False
     await w.index("os")
     assert ("corpus", "a.md") not in w.rag.held
+
+
+async def test_a_subject_with_neither_rows_nor_files_gets_no_db(tmp_path):
+    (tmp_path / "corpus").mkdir()
+    w = _sql_world(tmp_path)
+    await w.link_and_index("os", tmp_path / "corpus")
+    assert not (tmp_path / "home" / "subjects" / "os" / "subject.db").exists()
