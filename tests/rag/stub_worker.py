@@ -138,6 +138,9 @@ for line in parent_requests(sys.stdin):
                 text = (
                     os.environ.get("GROUNDLY_MAX_PAGES", "")
                     if name.startswith("env")
+                    # The file's own words, for a run that has to read them.
+                    else Path(req["in"]).read_text()
+                    if name.startswith("echo")
                     else str(os.getpid())
                 )
                 doc_pages = [

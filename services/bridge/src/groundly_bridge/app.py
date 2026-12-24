@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import os
 import sys
+import time
 from collections.abc import Callable, Sequence
 
 import httpx
@@ -22,9 +23,11 @@ from groundly_telemetry.service import BearerToken
 
 from groundly_bridge.profiles import Profile, claude_profile, installed, provider
 from groundly_bridge.session import Run
+from groundly_bridge.signin import Checks
 
 _WAIT = 25.0  # how long one events request waits for something new
 _KEEP = 60.0  # how long an ended run's events stay readable
+_STOP_SECONDS = 4.0  # from the stop's beginning; Core kills the service after 5
 
 
 def _sandbox_client(address: Address) -> httpx.AsyncClient:
@@ -43,10 +46,12 @@ def create_app(
     sandbox: Callable[[Address], httpx.AsyncClient] | None = None,
     relay_argv: Sequence[str] | None = None,
     stop_grace: float = 5.0,
+    checks: Checks | None = None,
 ) -> FastAPI:
     known = {p.id: p for p in (profiles if profiles is not None else (claude_profile(),))}
     connect = sandbox or _sandbox_client
     relay = relay_argv or (sys.executable, "-m", "groundly_mcp")
+    sign_ins = checks or Checks()
     runs: dict[int, Run] = {}
     tasks: set[asyncio.Task[None]] = set()
     refused: dict[tuple[str, str], str] = {}  # an installed adapter to why it is not offered
@@ -65,11 +70,24 @@ def create_app(
         try:
             yield
         finally:
+            stopped = app.state.stopped_at
+            until = (time.monotonic() if stopped is None else stopped) + _STOP_SECONDS
             for run in runs.values():
                 run.kill()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            # Together: a run still in a slow launch must not use up the check's time.
+            await asyncio.gather(end_runs(until), sign_ins.close(until))
+
+    async def end_runs(until: float) -> None:
+        if not (ending := list(tasks)):
+            return
+        _, late = await asyncio.wait(ending, timeout=max(0.0, until - time.monotonic()))
+        for task in late:
+            task.cancel()
+        await asyncio.gather(*ending, return_exceptions=True)
 
     app = FastAPI(lifespan=lifespan, telemetry=FASTAPI_TELEMETRY_OFF)
+    app.state.stopped_at = None  # when a signal began the stop
+    app.state.checks = sign_ins
 
     def found(run_id: int) -> Run:
         if (run := runs.get(run_id)) is None:
@@ -110,7 +128,8 @@ def create_app(
 
         refuse_taken(request.run_id)  # again: another request may have come while this one waited
 
-        run = Run(request, profile, launch, connect(request.sandbox), relay, stop_grace, refuse)
+        sandbox_client = connect(request.sandbox)
+        run = Run(request, profile, launch, sandbox_client, relay, stop_grace, refuse, sign_ins)
         runs[request.run_id] = run
         task = asyncio.create_task(run.drive())
         tasks.add(task)
