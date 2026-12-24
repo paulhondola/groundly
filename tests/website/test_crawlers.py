@@ -107,8 +107,8 @@ def test_llms_txt_has_the_commands_of_the_page(home):
         for code in re.findall(r"<code[^>]*>(.*?)</code>", shown[0], re.DOTALL)
     ]
 
-    # Two words each: what follows may be the reader's own, such as a course and its folder.
-    def begin(lines: list[str]) -> list[list[str]]:
-        return [line.split()[:2] for line in lines]
+    # The course and its folder are the reader's own, so the two may show different ones.
+    def same(lines: list[str]) -> list[str]:
+        return [re.sub(r"^(groundly index) .*", r"\1", line) for line in lines]
 
-    assert commands and begin(listed[1].splitlines()) == begin(commands)
+    assert commands and same(listed[1].splitlines()) == same(commands)

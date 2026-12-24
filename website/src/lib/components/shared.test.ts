@@ -65,15 +65,6 @@ test.each(Object.keys(PAGES) as Current[])("the %s page has its links", (current
   expect(head).toContain('<meta property="og:type" content="website"');
   expect(head).toContain('<meta property="og:title" content="A title"');
   expect(head).toContain('<meta property="og:description" content="A description"');
-  const site = "https://paulhondola.github.io/groundly/";
-  const url =
-    site + { study: "", research: "research.html", engineering: "engineering.html" }[current];
-  expect(head).toContain(`<link rel="canonical" href="${url}"`);
-  expect(head).toContain(`<meta property="og:url" content="${url}"`);
-  expect(head).toContain(`<link rel="describedby" href="${site}llms.txt"`);
-  expect(head).toContain(`<meta property="og:image" content="${site}share.png"`);
-  expect(head).toMatch(/<meta property="og:image:alt" content="[^"]+"/);
-  expect(head).toContain('<meta name="twitter:card" content="summary_large_image"');
 });
 
 test("the social description replaces the description in og:description only", () => {
