@@ -190,6 +190,21 @@ async def test_a_subject_with_an_unreadable_manifest_can_still_be_removed(tmp_pa
     assert not (tmp_path / "home/subjects/demo").exists()
 
 
+async def test_a_subject_whose_manifest_is_refused_can_still_be_removed(tmp_path, monkeypatch):
+    registry, rag = FileRegistry(tmp_path / "home"), FakeRag()
+    subject(registry, tmp_path)
+    read_text = Path.read_text
+
+    def refused(self, *args, **kwargs):
+        if self.name == "manifest.json":
+            raise PermissionError(13, "Permission denied", str(self))
+        return read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", refused)
+    await RemoveSubjectHandler(registry, rag, FakeJobs()).handle(RemoveSubject("demo"))
+    assert rag.dropped == ["demo"] and not (tmp_path / "home/subjects/demo").exists()
+
+
 async def test_the_outline_names_the_subject_and_its_title(tmp_path):
     registry, store = FileRegistry(tmp_path / "home"), InMemorySubjectStore()
     subject(registry, tmp_path)
@@ -302,7 +317,8 @@ async def test_a_manifest_with_another_name_costs_only_its_own_course(tmp_path, 
     result = await _listed(registry, InMemorySubjectStore())
     assert [s.name for s in result.subjects] == ["apd"]
     (broken,) = result.broken
-    assert broken.name == folder and "name" in broken.error and broken.error != UNREADABLE
+    cause = "invalid source name" if " " in folder else "is not the name of this folder"
+    assert broken.name == folder and cause in broken.error
 
 
 async def test_a_manifest_name_that_is_not_text_costs_only_its_own_course(tmp_path):
@@ -312,7 +328,8 @@ async def test_a_manifest_name_that_is_not_text_costs_only_its_own_course(tmp_pa
     )
     result = await _listed(registry, InMemorySubjectStore())
     assert [s.name for s in result.subjects] == ["demo"]
-    assert [b.name for b in result.broken] == ["other"] and "name" in result.broken[0].error
+    assert [b.name for b in result.broken] == ["other"]
+    assert "is not the name of this folder" in result.broken[0].error
 
 
 async def test_a_value_error_without_a_name_keeps_its_text_out_of_the_reply(tmp_path):

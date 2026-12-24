@@ -300,7 +300,7 @@ class FileRegistry:
         cannot be deleted whole is never restored."""
         try:
             manifest = self.manifest(subject)
-        except SourcesFileInvalid:
+        except (SourcesFileInvalid, OSError):
             return
         name = own_spelling(subject, manifest and manifest.name)
         transfers = self.home / "transfers"
