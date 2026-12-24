@@ -120,6 +120,68 @@ async def test_two_requests_for_one_run_start_it_once(tmp_path):
         assert len(await b.sandboxes()) == 1
 
 
+def held(fake: Fake) -> tuple[threading.Event, threading.Event]:
+    """Holds every lookup of the agent: set when one has begun, and what releases them."""
+    looking, release = threading.Event(), threading.Event()
+    resolving(fake, lambda: (looking.set(), release.wait(10)))
+    return looking, release
+
+
+@pytest.mark.parametrize("stopped", [True, False], ids=["stopped", "not-stopped"])
+async def test_a_stop_while_the_agent_is_looked_for_launches_nothing(tmp_path, stopped):
+    fake = Fake(tmp_path, steps=SLOW)
+    looking, release = held(fake)
+    async with bridge(fake) as b:
+        start = asyncio.create_task(b.start())
+        assert await asyncio.to_thread(looking.wait, 10)
+        stop = await b.client.post("/runs/1/stop") if stopped else None
+        release.set()
+        r = await start
+        if not stopped:  # the control
+            assert r.status_code == 202, r.text
+            await b.until(lambda e: e.type == "started")
+            assert len(b.launched) == 1
+            return
+        await asyncio.sleep(0.5)  # a run that was started would have launched by now
+        assert b.launched == []
+        assert (stop.status_code, r.status_code) == (204, 409)
+        assert r.json() == {"detail": "run 1 was stopped"}
+        assert (await b.client.get("/runs/1/events")).status_code == 404
+
+
+@pytest.mark.parametrize("how", ["stopped", "failed", "cancelled"])
+async def test_a_lookup_that_starts_no_run_leaves_its_id_free(tmp_path, how):
+    fake = Fake(tmp_path, steps=SLOW)
+    looking, release = threading.Event(), threading.Event()
+    broken = [how == "failed"]
+
+    def look() -> None:
+        looking.set()
+        if broken.pop() if broken else False:
+            raise RuntimeError("the lookup failed")
+        release.wait(10)
+
+    resolving(fake, look)
+    async with bridge(fake) as b:
+        start = asyncio.create_task(b.start())
+        assert await asyncio.to_thread(looking.wait, 10)
+        if how == "stopped":
+            await b.client.post("/runs/1/stop")
+            release.set()
+            await start
+        elif how == "cancelled":
+            start.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await start
+            release.set()
+        else:
+            release.set()
+            with pytest.raises(RuntimeError, match="the lookup failed"):
+                await start
+        assert (await b.client.post("/runs/1/stop")).status_code == 404
+        assert (await b.start()).status_code == 202
+
+
 @pytest.mark.parametrize("method, path", [("GET", "/providers"), ("POST", "/runs")])
 async def test_looking_for_an_agent_leaves_the_service_answering(tmp_path, method, path):
     """Finding an agent can start a program, which must not hold up the other runs."""

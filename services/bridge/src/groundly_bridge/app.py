@@ -53,6 +53,7 @@ def create_app(
     relay = relay_argv or (sys.executable, "-m", "groundly_mcp")
     sign_ins = checks or Checks()
     runs: dict[int, Run] = {}
+    starting: dict[int, bool] = {}  # ids whose agent is being looked for: was one stopped?
     tasks: set[asyncio.Task[None]] = set()
     refused: dict[tuple[str, str], str] = {}  # an installed adapter to why it is not offered
 
@@ -95,7 +96,7 @@ def create_app(
         return run
 
     def refuse_taken(run_id: int) -> None:
-        if run_id in runs:
+        if run_id in runs or run_id in starting:
             raise HTTPException(409, f"run {run_id} is already here")
 
     def finished(run_id: int, task: asyncio.Task[None]) -> None:
@@ -116,17 +117,23 @@ def create_app(
         refuse_taken(request.run_id)
         if (profile := known.get(request.agent)) is None:
             raise HTTPException(503, f"there is no agent named {request.agent}")
-        # Finding an agent can start a program, so the loop is left to the other runs.
-        listed = await asyncio.to_thread(offered, profile)
-        if not listed.available:
-            raise HTTPException(503, listed.cause)
-        launch = await asyncio.to_thread(profile.resolve, path_env())
+        # Held from before the first wait: a second request is refused, and a stop is kept.
+        starting[request.run_id] = False
+        try:
+            # Finding an agent can start a program, so the loop is left to the other runs.
+            listed = await asyncio.to_thread(offered, profile)
+            if not listed.available:
+                raise HTTPException(503, listed.cause)
+            launch = await asyncio.to_thread(profile.resolve, path_env())
+        finally:
+            stopped = starting.pop(request.run_id)
+        # Core has given up on a stopped run and revoked its token: nothing is launched.
+        if stopped:
+            raise HTTPException(409, f"run {request.run_id} was stopped")
         started = installed(launch)  # an update during the run is not what answered
 
         def refuse(cause: str) -> None:
             refused[started] = cause
-
-        refuse_taken(request.run_id)  # again: another request may have come while this one waited
 
         sandbox_client = connect(request.sandbox)
         run = Run(request, profile, launch, sandbox_client, relay, stop_grace, refuse, sign_ins)
@@ -146,7 +153,10 @@ def create_app(
 
     @app.post("/runs/{run_id}/stop", status_code=204)
     async def stop(run_id: int) -> None:
-        found(run_id).stop()
+        if run_id in starting:
+            starting[run_id] = True
+        else:
+            found(run_id).stop()
 
     app.add_middleware(BearerToken, token=token, name="Bridge")
     app.add_middleware(TracingMiddleware)
