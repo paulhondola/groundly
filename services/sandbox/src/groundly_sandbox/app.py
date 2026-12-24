@@ -25,7 +25,6 @@ from groundly_contracts.sandbox import (
     SandboxHealth,
     SandboxSupport,
     Stdin,
-    platform_support,
 )
 from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware, traced
 from groundly_telemetry.service import BearerToken
@@ -35,6 +34,7 @@ from groundly_sandbox.apart import apart
 from groundly_sandbox.bubblewrap import Bubble
 from groundly_sandbox.proxy import Connect, Proxy, Resolve, Unreachable, lookup
 from groundly_sandbox.proxy import connect as dial
+from groundly_sandbox.support import Support, trial
 
 Confine = Callable[[LaunchRequest, Path], list[str]]
 
@@ -176,8 +176,9 @@ def create_app(
     resolve: Resolve | None = None,
     connect: Connect | None = None,
 ) -> FastAPI:
-    support = supported or platform_support()
     bubbled = confine is None and sys.platform == "linux"
+    # Only the Linux sandbox is tried out; elsewhere the quick check is the answer.
+    trying = Support(trial if bubbled else None)
     user_home = home or Path.home()
     sandboxes: dict[str, _Sandbox] = {}
     stopping = False
@@ -206,9 +207,12 @@ def create_app(
     async def lifespan(app: FastAPI):
         nonlocal stopping
         try:
+            if not supported:
+                await trying.begin()
             yield
         finally:
             stopping = True
+            await trying.close()
             ending = [sandboxes.pop(key) for key in list(sandboxes)]
             # One failing cleanup must not cut short the others: the loop closes after this.
             for result in await asyncio.gather(
@@ -231,6 +235,9 @@ def create_app(
                 return
             await asyncio.sleep(min(1.0, unread_limit / 4))
 
+    async def support() -> SandboxSupport:
+        return supported or await trying.now()
+
     def found(sandbox_id: str) -> _Sandbox:
         if (sandbox := sandboxes.get(sandbox_id)) is None:
             raise HTTPException(404, f"no sandbox {sandbox_id}")
@@ -238,13 +245,15 @@ def create_app(
 
     @app.get("/health")
     async def health() -> SandboxHealth:
+        known = await support()
         working = [key for key, sandbox in sandboxes.items() if sandbox.exit_code is None]
-        return SandboxHealth(working=working, support=support)
+        return SandboxHealth(working=working, support=known)
 
     @app.post("/sandboxes", status_code=201)
     async def launch(request: LaunchRequest) -> Launched:
-        if not support.supported:
-            raise HTTPException(503, support.cause)
+        known = await support()
+        if not known.supported:
+            raise HTTPException(503, known.cause)
         hung[:] = [check for check in hung if not check.returned]
         if hung:
             raise HTTPException(503, hung[0].cause(path_limit))

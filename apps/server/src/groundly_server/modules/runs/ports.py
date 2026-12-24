@@ -68,8 +68,9 @@ class Agents(Protocol):
 
 
 class SandboxSupport(Protocol):
-    async def support(self) -> tuple[bool, str | None]:
-        """Whether this platform has a sandbox, and the cause when it has none."""
+    async def support(self) -> tuple[bool, str | None, str | None]:
+        """Whether this computer has a sandbox; if not, the cause and, where one command fixes
+        it, that command."""
         ...
 
 

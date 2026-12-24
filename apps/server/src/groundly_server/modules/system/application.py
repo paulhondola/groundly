@@ -19,7 +19,7 @@ from groundly_contracts.api import (
 )
 from groundly_contracts.rag import WorkerHealth
 from groundly_contracts.runtime import VERSION
-from groundly_contracts.sandbox import platform_support
+from groundly_contracts.sandbox import SandboxHealth, platform_support
 from mediary.cqrs import (
     Command,
     Query,
@@ -117,6 +117,9 @@ class GetStatusHandler:
 
     async def _service(self, service: ServiceControl, cause: str | None = None) -> ServiceStatus:
         seen = await self._see(service)
+        # The Sandbox service tries its sandbox out, and knows more than the quick check.
+        if cause is None and isinstance(seen.health, SandboxHealth):
+            cause = seen.health.support.cause
         return ServiceStatus(
             state=seen.state,
             cause=cause or seen.cause,

@@ -111,7 +111,7 @@ async def run_core(
     script: dict | None = None,
     confined: bool = False,
     read: Sequence[str] = (),
-    no_sandbox: str | None = None,
+    no_sandbox: SandboxSupport | None = None,
     missing: Unavailable | None = None,
 ) -> AsyncIterator[RunCore]:
     home, courses, agent = tmp_path / "home", tmp_path / "courses", tmp_path / "agent"
@@ -135,7 +135,7 @@ async def run_core(
     if confined:
         box = create_sandbox(token="s", closed=[home])
     else:
-        support = SandboxSupport(supported=no_sandbox is None, cause=no_sandbox)
+        support = no_sandbox or SandboxSupport(supported=True, cause=None)
         box = create_sandbox(
             token="s", confine=lambda request, folder: request.argv, supported=support
         )
