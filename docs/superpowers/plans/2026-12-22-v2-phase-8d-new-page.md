@@ -371,21 +371,21 @@ export function stripOf(runs: JobInfo[], opened: string | null | undefined): Job
 - Above the topics the course page shows a `RunStrip` for the `stripOf` of each topic with a write run, except the selected topic, whose strip is in the panel. Its title is the topic's, or "Removed topic" when the map was read and no longer has it. Until the map was read, also while its read fails, the strip has no title.
 - `stream.ts` also rereads `["jobs"]` on a `run` event, through its existing once-a-second limit. When a job ends, it compares the job's course with the one in a query's key without regard to case.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_a_run_that_failed_during_a_test_is_found_on_the_map`, above the topics and, once its topic is selected, in the panel; `test_a_run_for_another_topic_shows_above_the_map`; `test_strips_above_the_map_name_their_topics`; `test_a_strip_has_no_title_until_the_map_was_read` (the tree's read is held back, then fails, then succeeds without the topic); `test_a_refused_stop_shows_on_a_strip_above_the_map`; `test_a_job_under_another_case_refreshes_the_map`; `test_an_ended_strip_goes_when_the_course_is_opened_again`; `test_a_change_of_query_string_keeps_an_ended_strip` (navigate with a link to the same path); `test_a_failure_shows_when_nothing_was_stored`, with refused storage too; `test_a_failed_map_run_is_found_after_a_test`; `test_a_removed_run_never_hides_a_failure`; `test_a_run_under_another_case_shows_and_is_seen`; `test_a_working_run_without_results_shows_no_counts`, with rejected questions too, in the strip and in Activity; `test_every_chore_that_stored_nothing_says_so`, for each of the three chores and for a write run whose questions were all rejected; `test_a_succeeded_run_without_counts_says_done` (stub `/api/jobs`); `test_a_failure_goes_once_a_later_run_ended_well`; `test_a_stopped_run_keeps_its_strip_on_this_visit`; `test_an_earlier_courses_runs_do_not_count` (a failed run, the course removed and made again); `test_a_summary_is_named_as_the_agents`, in the strip and in Activity; `test_each_run_button_says_what_it_uses_and_sends`, as the button's accessible description, for the three buttons, and no sentence where no agent is available; `test_a_working_runs_counts_reach_the_list` (watch the replies of `/api/jobs` while the fake agent stores a question).
 
 `test_an_ended_strip_survives_closing_and_reopening_the_topic_panel` now expects the strip above the topics once the panel closes, and exactly one strip once it is open again. An existing test whose fake agent stores nothing and that expects "Done" now expects "Finished, but stored nothing". `test_a_run_that_stored_nothing_says_so` stays and keeps its counts.
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 `uv run --locked pytest tests/browser/test_runs.py tests/browser/test_jobs_panel.py -q`
 
-- [ ] **Step 3: Implement and build**
+- [x] **Step 3: Implement and build**
 
-- [ ] **Step 4: Run `tests/browser` and see it pass**
+- [x] **Step 4: Run `tests/browser` and see it pass**
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `feat(web): keep an ended run in sight until the course was opened`
 

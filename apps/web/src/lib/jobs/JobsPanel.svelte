@@ -87,7 +87,8 @@
               {@const step = FINISHED.has(job.data.state) ? undefined : job.data.run.steps.at(-1)}
               {#if step}<p class="mt-2 text-xs">{runWords(step.tool, step.state)}</p>{/if}
               {#if job.data.run.summary}
-                <p class="mt-2 text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{job.data.run.summary}</p>
+                <p class="mt-2 text-xs text-muted-foreground">Your agent wrote:</p>
+                <p class="text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{job.data.run.summary}</p>
               {:else if FINISHED.has(job.data.state)}
                 <p class="mt-2 text-xs text-muted-foreground">No summary is kept for this run.</p>
               {/if}

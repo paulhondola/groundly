@@ -17,9 +17,11 @@
     wide: boolean;
     onclose: () => void;
     returnFocus: () => void;
+    /** What `openCourse` returned, for the run strip. */
+    opened?: string | null;
   }
 
-  let { subject, topic, progress, wide, onclose, returnFocus }: Props = $props();
+  let { subject, topic, progress, wide, onclose, returnFocus, opened }: Props = $props();
 
   // Usable questions are the ones a test can draw; those from changed sources are left out.
   const usable = $derived(topic ? topic.question_count - topic.changed_question_count : 0);
@@ -82,6 +84,7 @@
   {#key `${subject}/${shown.id}`}
     <RunButton
       {subject}
+      {opened}
       flow="write"
       topicId={shown.id}
       offer

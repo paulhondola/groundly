@@ -4,6 +4,7 @@ import { message } from "#lib/api/errors.js";
 import type { components } from "#lib/api/schema.js";
 
 export type RunInfo = components["schemas"]["RunInfo"];
+export type JobInfo = components["schemas"]["JobInfo"];
 
 /** The states a job never leaves. */
 export const FINISHED = new Set<string>(["succeeded", "failed", "interrupted", "cancelled"]);
@@ -41,4 +42,16 @@ export function countWords(run: RunInfo, state?: string): string | null {
   const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
   if (run.flow === "grade") return `Reviewed ${count(writes.reviews, "answer")}`;
   return `Stored ${count(writes.questions, "question")}, ${writes.rejected} rejected`;
+}
+
+/** A run that succeeded and stored no map, no question or no review for its chore. */
+export function storedNothing(job: JobInfo): boolean {
+  const writes = job.run?.gate_writes;
+  if (job.state !== "succeeded" || !job.run || !writes) return false;
+  return !{ map: writes.maps, write: writes.questions, grade: writes.reviews }[job.run.flow];
+}
+
+/** Failed, interrupted, or stored nothing. The one rule for lines, strips and tab marks. */
+export function endedBadly(job: JobInfo): boolean {
+  return job.state === "failed" || job.state === "interrupted" || storedNothing(job);
 }

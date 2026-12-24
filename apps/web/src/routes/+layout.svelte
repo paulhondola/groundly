@@ -18,7 +18,10 @@
   onMount(() => theme.follow());
   onMount(() => followEvents(queryClient));
   enter();
-  beforeNavigate(enter);
+  // A change of the query string alone is the same visit.
+  beforeNavigate(({ from, to }) => {
+    if (from?.url.pathname !== to?.url.pathname) enter();
+  });
 </script>
 
 <QueryClientProvider client={queryClient}>

@@ -65,8 +65,11 @@ export function followEvents(client: QueryClient): () => void {
     read(["jobs", job.id]);
     // A finished job changed its subject's files, map, questions or reviews.
     if (FINISHED.has(job.state)) {
+      // A job may name its course in another case than the page does.
+      const course = job.subject.toLowerCase();
       void reread({
-        predicate: ({ queryKey }) => queryKey[0] === "subjects" || queryKey[1] === job.subject,
+        predicate: ({ queryKey: [kind, name] }) =>
+          kind === "subjects" || (typeof name === "string" && name.toLowerCase() === course),
       });
     }
   }
@@ -81,7 +84,9 @@ export function followEvents(client: QueryClient): () => void {
           : { ...job.run, summary: summary ?? job.run.summary };
       return { ...job, run };
     });
-    // Core's own list wins over one a read in flight may have overwritten or doubled.
+    // Core's own list wins over one a read in flight may have overwritten or doubled. The list
+    // holds a working run's counts.
+    read(["jobs"]);
     read(["jobs", id]);
   }
 

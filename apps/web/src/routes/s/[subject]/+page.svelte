@@ -1,15 +1,20 @@
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { api } from "#lib/api/client.js";
   import { message } from "#lib/api/errors.js";
   import { Button } from "#lib/components/ui/button/index.js";
+  import { jobsOf } from "#lib/courses/line.js";
+  import { markSeen, openCourse } from "#lib/courses/seen.svelte.js";
+  import { jobsQuery } from "#lib/jobs/queries.js";
   import TopicMap from "#lib/map/TopicMap.svelte";
   import TopicPanel from "#lib/map/TopicPanel.svelte";
   import PastTests from "#lib/practice/PastTests.svelte";
   import { progressQuery, attemptsQuery, treeQuery } from "#lib/practice/queries.js";
   import RunButton from "#lib/runs/RunButton.svelte";
+  import RunStrip from "#lib/runs/RunStrip.svelte";
+  import { stripOf } from "#lib/runs/visit.svelte.js";
   import FilesDrawer from "#lib/subjects/FilesDrawer.svelte";
   import { subjectsQuery } from "#lib/subjects/queries.js";
   import type { PageProps } from "./$types.js";
@@ -35,6 +40,24 @@
     !subjects.isError &&
       subjects.data?.subjects.find((s) => s.name === params.subject)?.indexed === true,
   );
+
+  const jobs = createQuery(() => jobsQuery());
+  const courseJobs = $derived(jobsOf(params.subject, subjects.data, jobs.data?.jobs ?? []));
+  // The time kept before this opening. It changes only with the course, not as jobs are marked.
+  const course = $derived(params.subject);
+  const opened = $derived.by(() => {
+    const name = course;
+    return untrack(() => openCourse(name));
+  });
+  $effect(() => {
+    void opened; // read before anything is marked
+    const name = course;
+    const latest = courseJobs
+      .flatMap((j) => j.finished_at ?? [])
+      .sort()
+      .at(-1);
+    if (latest) untrack(() => markSeen(name, latest));
+  });
 
   // The drawer sits beside the map from 768px. The panel needs room of its own beside the map,
   // so with the drawer open it waits for a wider window and is a sheet until then.
@@ -81,6 +104,24 @@
   }
 
   const panelBeside = $derived(wide.current && (!filesOpen || roomy.current));
+
+  // A write run of a topic that isn't open shows above the topics, so it can always be found.
+  const strips = $derived.by(() => {
+    const byTopic = new Map<number, typeof courseJobs>();
+    for (const job of courseJobs) {
+      const id = job.run?.flow === "write" ? job.run.topic_id : null;
+      if (id === null || id === selected?.id) continue;
+      byTopic.set(id, [...(byTopic.get(id) ?? []), job]);
+    }
+    return [...byTopic].flatMap(([id, runs]) => {
+      const run = stripOf(runs, opened);
+      return run ? [{ id, run }] : [];
+    });
+  });
+  // No title until the map was read: only then can a topic be said to be gone.
+  const titleOf = (id: number) =>
+    tree.data &&
+    (topics.flatMap((t) => [t, ...t.subtopics]).find((t) => t.id === id)?.title ?? "Removed topic");
 
   async function select(id: number) {
     selectedId = lastId = id;
@@ -219,12 +260,25 @@
         {#key params.subject}
           <RunButton
             subject={params.subject}
+            {opened}
             flow="map"
             offer={indexed && !tree.isError && tree.data !== undefined && topics.length === 0}
             label="Create topic map"
             sentence={`map my ${params.subject} course`}
           />
         {/key}
+        {#each strips as strip (`${params.subject}/${strip.id}`)}
+          <div
+            tabindex="-1"
+            data-run-host
+            role="status"
+            aria-live="polite"
+            aria-label={`Question run for ${params.subject}`}
+            class="rounded-md text-sm [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground"
+          >
+            <RunStrip subject={params.subject} run={strip.run} title={titleOf(strip.id)} />
+          </div>
+        {/each}
         {#if tree.isPending}
           <p class="text-muted-foreground">Loading…</p>
         {:else if tree.data && topics.length === 0 && !indexed}
@@ -245,6 +299,7 @@
       </div>
       <TopicPanel
         subject={params.subject}
+        {opened}
         topic={selected}
         progress={selected ? mastery.get(selected.id) : undefined}
         wide={panelBeside}
