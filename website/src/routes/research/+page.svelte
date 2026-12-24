@@ -42,9 +42,11 @@
   const SEARCHING = [pipeline, scan, rows];
   const REMEMBERING = [rows, memory];
 
-  const [meaning] = VERSIONS;
   // The comparison card: the last two versions, splitting before and after.
-  const [unranked, before, after] = VERSIONS.slice(-3);
+  const [before, after] = VERSIONS.slice(-2);
+  // The short answer: the first version, and the last one without the reranker.
+  const meaning = VERSIONS[0];
+  const unranked = VERSIONS.at(-3)!;
   const moved = SPLITTER.moves.length;
   const better = SPLITTER.moves.filter(improved).length;
   const { questions, topics } = GATES;
@@ -103,7 +105,7 @@
         <h3>So far</h3>
         <ul>
           <li>
-            <a href="#results">The reranker</a> moved the right page higher. MRR, which rises as that page
+            <a href="#results">The reranker</a> moved the right page higher: MRR, which rises as it or a neighbour
             nears first place, went from {unranked.mrr.toFixed(3)} to {before.mrr.toFixed(3)}.
           </li>
           <li>
@@ -111,12 +113,12 @@
             {after.mrr.toFixed(3)} after, on {QUERIES} queries.
           </li>
           <li>
-            Meaning alone had the exact page in the top eight for {meaning.hits} of {QUERIES} queries, the
-            full search for {after.hits}.
+            Meaning alone tied with the full search: {meaning.hits} and {after.hits} exact pages in the top
+            eight.
           </li>
           <li>
-            After <a href="#pipeline">swapping the splitter</a>, indexing {FILES} files took
-            {REBUILD.seconds} seconds, not {SPLITTER.seconds[1]}.
+            <a href="#pipeline">Swapping the splitter</a> keeps the text already read: indexing {FILES}
+            files again took {REBUILD.seconds} seconds, not {SPLITTER.seconds[1]}.
           </li>
         </ul>
         <p class="text-mute">{COURSE_NOTE}</p>
@@ -671,6 +673,7 @@
   .bar :is(ol, ul) {
     margin: 0;
     padding-left: 22px;
+    max-width: 52ch;
     display: grid;
     gap: 8px;
   }

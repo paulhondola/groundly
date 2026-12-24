@@ -146,6 +146,25 @@ async def test_submitting_brings_the_verdict_into_view(open_page, site, size, mo
         await expect(page.locator("#slide h3")).to_be_in_viewport(ratio=0.9)
 
 
+@pytest.mark.parametrize("size", [(1440, 900), (720, 450), (375, 553), (320, 256)])
+async def test_a_retry_shows_the_question_again(open_page, site, size):
+    page = await open_page(viewport={"width": size[0], "height": size[1]}, reduced_motion="reduce")
+    await page.goto(site + "index.html")
+    await page.evaluate("document.fonts.ready.then(() => true)")
+    await page.get_by_text(RIGHT).click()
+    check = check_button(page)
+    await check.evaluate("(node) => node.scrollIntoView({ block: 'end', behavior: 'instant' })")
+    bar = (await page.locator("header").first.bounding_box())["height"]
+    await check.press("Enter")
+    await expect(check).to_have_text("Try again")
+    assert (await check.bounding_box())["y"] >= bar
+    await check.press("Enter")
+    await expect(page.locator("#o0")).to_be_focused()
+    for part in ("legend", "#o0"):
+        box = await page.locator(part).bounding_box()
+        assert bar <= box["y"] and box["y"] + box["height"] <= size[1], part
+
+
 async def test_the_slide_follows_the_verdict_on_a_narrow_screen(open_page, site):
     page = await open_page(viewport={"width": 900, "height": 900})
     await page.goto(site + "index.html")
@@ -472,7 +491,7 @@ async def test_the_page_reads_without_javascript(open_page, site):
     slide = page.locator("#slide")
     await expect(slide).to_be_hidden()
     assert "it requests the next one" in (await slide.text_content())
-    await expect(page.get_by_text("Answering needs JavaScript")).to_be_visible()
+    await expect(page.locator("noscript p")).to_be_visible()
     copies = page.locator("#cmds button")
     await expect(copies).to_have_count(len(COMMANDS))
     for copy in await copies.all():
@@ -480,7 +499,7 @@ async def test_the_page_reads_without_javascript(open_page, site):
 
 
 async def test_the_note_about_javascript_is_only_for_those_without(study):
-    await expect(study.get_by_text("Answering needs JavaScript")).to_be_hidden()
+    await expect(study.locator("noscript p")).to_be_hidden()
 
 
 async def test_what_is_planned_and_what_leaves_the_computer(study):
@@ -506,7 +525,7 @@ async def test_what_is_planned_and_what_leaves_the_computer(study):
                 "Planned Any backup you make"
             ),
             (
-                "What your agent reads when you ask it to grade or report on them. "
+                "What your agent reads when you ask it for questions, a test, grading or a report. "
                 "Planned Any backup you make"
             ),
             "Groundly never asks for a key or an account",
@@ -523,7 +542,8 @@ async def test_the_start_block_says_what_is_needed_and_what_comes_next(study):
     for text in (
         "a terminal",
         "2.7 GB",
-        "5 GB",
+        "2.3 GB",
+        "letters without accents, digits, - and _",
         "“map my-course”",
         "http://127.0.0.1:8765/",
     ):

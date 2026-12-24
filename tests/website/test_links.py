@@ -88,7 +88,9 @@ async def test_the_top_bar_leads_to_the_commands(page, site, name):
     await expect(page.locator("#cmds")).to_be_in_viewport()
 
 
-@pytest.mark.parametrize("width", [320, 390, 480, 481, 600, 601, 760, 761, 768, 900, 1000, 1440])
+@pytest.mark.parametrize(
+    "width", [320, 390, 480, 481, 600, 601, 680, 681, 768, 800, 801, 900, 1000, 1440]
+)
 async def test_the_top_bar_fits(open_page, site, width):
     page = await open_page(viewport={"width": width, "height": 800})
     await page.goto(site + "index.html")
@@ -104,7 +106,7 @@ async def test_the_top_bar_fits(open_page, site, width):
     assert all(44 <= box["height"] <= 64 for box in boxes), "a link wraps or is small"
     squeezed = "(all) => all.filter((a) => a.scrollWidth > a.clientWidth + 2).length"
     assert await page.eval_on_selector_all("header a", squeezed) == 0
-    await expect(page.locator("header .install")).to_be_visible(visible=width > 760)
+    await expect(page.locator("header .install")).to_be_visible(visible=width > 800)
     for sides in (boxes[0], boxes[-1]):  # the logo and the GitHub icon
         assert sides["right"] - sides["left"] >= 44
     assert await page.locator("header").evaluate("(bar) => bar.offsetHeight") == 65

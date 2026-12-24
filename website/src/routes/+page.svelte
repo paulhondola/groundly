@@ -159,7 +159,7 @@
           <tr>
             <td>Answers and mastery</td>
             <td data-l="Kept">A separate private file per course</td>
-            <td data-l="Leaves?"><span>What your agent reads when you ask it to grade or report on them. <i class="planned">Planned</i> Any backup you make</span></td>
+            <td data-l="Leaves?"><span>What your agent reads when you ask it for questions, a test, grading or a report. <i class="planned">Planned</i> Any backup you make</span></td>
           </tr>
           <tr>
             <td>API key</td>

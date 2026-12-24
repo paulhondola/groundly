@@ -34,7 +34,7 @@ Extend the notebook to OCR comparisons and chunking experiments as results becom
 
 Open on the system overview. Play the same search, then let visitors pan and zoom into connected particle orbs. Selecting a stage reveals its input, output, caller and source link. Show why the boundaries matter by swapping an OCR adapter inside RAG while Core’s contract stays stable.
 
-Distinguish the [experimental v1 ACP driver](superpowers/specs/2026-12-05-acp-agent-driver-design.md) from planned v2 agent controls and sandboxed runs. Running student code is a separate future extension. Code snippets in choice questions work today.
+Agent runs in the sandbox are built for Claude Code on macOS. Codex and the Linux sandbox are planned. Running student code is a separate future extension. Code snippets in choice questions work today.
 
 ## Publication checks
 

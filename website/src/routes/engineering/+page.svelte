@@ -151,7 +151,7 @@ layers = [
           <p class="text-mute">
             One import in the wrong direction fails the build. Shortened from
             <a
-              href="https://github.com/paulhondola/groundly/blob/3d0557e9502ef197970af347ccc2c2fd591a583d/pyproject.toml"
+              href="https://github.com/paulhondola/groundly/blob/d89539b5ad5e61ee558d8f5f6a79fa4b021417c1/pyproject.toml"
               >pyproject.toml</a
             >, where the rule also lists the modules built by then.
           </p>
@@ -234,12 +234,12 @@ layers = [
       </table>
       <p class="src">
         <a
-          href="https://github.com/paulhondola/groundly/blob/3d0557e9502ef197970af347ccc2c2fd591a583d/docs/v2/architecture-map.md"
+          href="https://github.com/paulhondola/groundly/blob/d89539b5ad5e61ee558d8f5f6a79fa4b021417c1/docs/v2/architecture-map.md"
           >Architecture map</a
         >
         &nbsp;
         <a
-          href="https://github.com/paulhondola/groundly/blob/3d0557e9502ef197970af347ccc2c2fd591a583d/docs/superpowers/specs/2026-12-09-v2-architecture-design.md"
+          href="https://github.com/paulhondola/groundly/blob/d89539b5ad5e61ee558d8f5f6a79fa4b021417c1/docs/superpowers/specs/2026-12-09-v2-architecture-design.md"
           >Decisions and reasons</a
         >
       </p>

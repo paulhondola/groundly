@@ -50,6 +50,7 @@
       ask(current);
       await tick(); // the fieldset is disabled until now
       field.querySelector<HTMLElement>("input, textarea")!.focus({ preventScroll: true });
+      field.querySelector("legend")!.scrollIntoView({ block: "nearest" });
       return;
     }
     if (question.type === "written") {
@@ -106,7 +107,9 @@
       <button class="solid mt-[24px]" id="check" type="submit" disabled={!submitted && !given}>
         {submitted ? "Try again" : "Submit answer"}
       </button>
-      <p class="noscript small mt-[16px]">Answering needs JavaScript, which is turned off here.</p>
+      <noscript>
+        <p class="small mt-[16px]">Answering needs JavaScript, which is turned off here.</p>
+      </noscript>
     </form>
     <p class="mt-[20px] min-h-[3.2em]" id="say" role="status" bind:this={say}>
       {#if verdict}<b class="font-semibold">{verdict + " "}</b>{detail}{/if}
@@ -155,14 +158,6 @@
     column-gap: clamp(28px, 5vw, 80px);
     align-items: start;
     margin-top: clamp(32px, 4vw, 56px);
-  }
-  .noscript {
-    display: none;
-  }
-  @media (scripting: none) {
-    .noscript {
-      display: block;
-    }
   }
   #say {
     scroll-margin-bottom: 24px;
@@ -340,9 +335,10 @@
       grid-area: auto;
       margin-top: 28px;
     }
-    /* Leaves room for the top of the slide, less of it on a short screen. */
+    /* Leaves room for the top of the slide, and less on a low screen, so that the button that was
+       pressed isn't pushed behind the top bar. */
     #say {
-      scroll-margin-bottom: min(170px, 32vh);
+      scroll-margin-bottom: clamp(0px, 100vh - 264px, 170px);
     }
   }
   @media (max-width: 480px) {

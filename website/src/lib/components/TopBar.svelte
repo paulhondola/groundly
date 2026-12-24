@@ -213,12 +213,13 @@
     display: block;
   }
   /* Narrower, the bar has no room for it beside the pages. */
-  @media (max-width: 760px) {
+  @media (max-width: 800px) {
     .top nav .install {
       display: none;
     }
   }
-  @media (max-width: 600px) {
+  /* With the spacing between letters a reader may set, the name takes this much sooner. */
+  @media (max-width: 680px) {
     .brand span {
       display: none;
     }

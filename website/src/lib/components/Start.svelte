@@ -24,16 +24,16 @@
       <p class="mt-[22px]">
         You need a terminal, <a href="https://docs.astral.sh/uv/">uv</a>, which installs Python
         programs, and an AI agent such as Claude Code or Codex. The connect command shown is for
-        Claude Code. The first index downloads the models: about 2.7 GB on a Mac with Apple silicon,
-        about 5 GB elsewhere.
+        Claude Code. The first index downloads about 2.7 GB of models, and the first search another 2.3
+        GB.
       </p>
     </div>
     <div>
       <Commands />
       <p class="mt-[22px]">
         Change two parts of the third command: <code class="whitespace-nowrap">my-course</code> is
-        what you call the course from then on, without spaces, and <code>~/path/to/folder</code> is
-        where its files are.
+        what you call the course from then on, in letters without accents, digits, <code>-</code> and
+        <code>_</code>, and <code>~/path/to/folder</code> is where its files are.
       </p>
       <p class="mt-[14px]">
         Then, in your agent, say <code class="whitespace-nowrap">“map my-course”</code>. Once the map
