@@ -1,6 +1,6 @@
 # Use the GPU on NVIDIA machines
 
-Date: 2026-12-24 · Status: design, awaiting Paul's approval · Size: a small change, one PR
+Date: 2026-12-24 · Status: design, approved by Paul on 2026-12-24 · Size: a small change, one PR
 
 ## Why
 
