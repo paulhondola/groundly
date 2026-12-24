@@ -1,0 +1,8 @@
+.fail {
+  margin-top: 40px;
+  border-left: 2px solid var(--color-ink);
+  padding: 4px 0 4px 22px;
+}
+.fail p {
+  margin-top: 8px;
+}
