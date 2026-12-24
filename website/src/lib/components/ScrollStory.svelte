@@ -1,6 +1,7 @@
 <!-- Scrolling morphs one swarm from each object to the next, behind the steps that are its children. -->
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
+  import { prefersReducedMotion } from "svelte/motion";
 
   import SwarmCanvas from "#lib/components/SwarmCanvas.svelte";
   import { chase, storyAt } from "#lib/story.ts";
@@ -33,7 +34,7 @@
     if (!swarm) return;
     steps ||= story.querySelectorAll(".step").length;
     const { top } = story.getBoundingClientRect();
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const still = prefersReducedMotion.current;
     const now = performance.now();
     place =
       still || paused || place === undefined
@@ -48,8 +49,9 @@
 
   $effect(() => () => cancelAnimationFrame(frame));
 
-  // The first frame, once the canvas has made its swarm: nobody has scrolled yet.
+  // The first frame, once the canvas has made its swarm, and a change of the setting: nobody has scrolled.
   $effect(() => {
+    void prefersReducedMotion.current;
     if (swarm) untrack(follow);
   });
 </script>
@@ -67,7 +69,13 @@
         frame={view}
         {paused}
         bind:swarm
-      /><button class="pause" type="button" onclick={() => (paused = !paused)}>
+      />
+    </div>
+  </div>
+  <!-- In a layer of its own above the steps, so that no text is ever in front of it. -->
+  <div class="track front">
+    <div class="stage">
+      <button class="pause" type="button" onclick={() => (paused = !paused)}>
         {paused ? "Play motion" : "Pause motion"}
       </button>
     </div>
@@ -92,6 +100,9 @@
     inset: 0;
     pointer-events: none;
   }
+  .front {
+    z-index: 1;
+  }
   .stage {
     position: sticky;
     top: 0;
@@ -99,7 +110,7 @@
     height: 100svh;
     overflow: hidden;
   }
-  .stage::before {
+  .track:not(.front) .stage::before {
     content: "";
     position: absolute;
     inset: 0;
@@ -143,7 +154,7 @@
       padding: 5px 10px;
     }
   }
-  @media (prefers-reduced-motion: reduce) {
+  @media (prefers-reduced-motion: reduce), (scripting: none) {
     .pause {
       display: none;
     }

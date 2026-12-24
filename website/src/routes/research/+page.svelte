@@ -22,6 +22,7 @@
     MAPS_NOTE,
     QUERIES,
     QUERIES_NOTE,
+    REBUILD,
     SOURCES,
     SPLITTER,
     TERMS_NOTE,
@@ -43,6 +44,9 @@
 
   // The comparison card: the last two versions, splitting before and after.
   const [before, after] = VERSIONS.slice(-2);
+  // The short answer: the first version, and the last one without the reranker.
+  const meaning = VERSIONS[0];
+  const unranked = VERSIONS.at(-3)!;
   const moved = SPLITTER.moves.length;
   const better = SPLITTER.moves.filter(improved).length;
   const { questions, topics } = GATES;
@@ -87,6 +91,49 @@
     </Step>
   </ScrollStory>
 
+  <section class="band" id="short">
+    <div class="in">
+      <h2>In short.</h2>
+      <div class="bar">
+        <h3>The question</h3>
+        <p>
+          How much of Groundly has to change to compare two OCR engines, or two ways of combining
+          rankings? The claim is that its core and the shared pipeline stay as they are.
+        </p>
+      </div>
+      <div class="bar">
+        <h3>So far</h3>
+        <ul>
+          <li>
+            <a href="#results">The reranker</a> moved the right page higher: MRR, which rises as it or a neighbour
+            nears first place, went from {unranked.mrr.toFixed(3)} to {before.mrr.toFixed(3)}.
+          </li>
+          <li>
+            Splitting by structure <a href="#compare">was a tie</a>: MRR {before.mrr.toFixed(3)} before,
+            {after.mrr.toFixed(3)} after, on {QUERIES} queries.
+          </li>
+          <li>
+            Meaning alone found the exact page about as often as the full search: {meaning.hits} and
+            {after.hits} times.
+          </li>
+          <li>
+            <a href="#pipeline">Swapping the splitter</a> keeps the text already read: indexing {FILES}
+            files again took {REBUILD.seconds} seconds, not {SPLITTER.seconds[1]}.
+          </li>
+        </ul>
+        <p class="text-mute">{COURSE_NOTE}</p>
+      </div>
+      <div class="bar">
+        <h3>Still open</h3>
+        <p>
+          The question itself. <a href="#ocr">Two more OCR engines</a> and
+          <a href="#ranking">a second way to combine rankings</a> are planned, so what they change
+          hasn’t been counted.
+        </p>
+      </div>
+    </div>
+  </section>
+
   <PinnedScene
     id="pipeline"
     title="Swap a part. Only what follows runs again."
@@ -99,7 +146,10 @@
   <section class="band pt-0">
     <div class="in">
       <h3 class="sub mt-0">What can be swapped</h3>
-      <p class="text-mute">Together that will make 36 setups, from only three readings and nine indexes.</p>
+      <p class="text-mute">
+        That will make 36 setups: 3 readings × 3 ways to split × 2 ways to combine × reranking on or
+        off. Only 3 readings and 9 indexes have to be built.
+      </p>
       <table class="stack">
         <thead>
           <tr>
@@ -293,13 +343,16 @@
           </div>
           <div
             class="eq"
+            role="img"
             aria-label="One over 60 plus 2, plus one over 60 plus 1, plus one over 60 plus 2, equals 0.0487"
           >
-            <span class="fr"><span>1</span><span>60 + <b>2</b></span></span><i>+</i><span class="fr"
-              ><span>1</span><span>60 + <b>1</b></span></span
-            ><i>+</i><span class="fr"><span>1</span><span>60 + <b>2</b></span></span><i>=</i><strong
-              >0.0487</strong
-            >
+            <span class="contents" aria-hidden="true">
+              <span class="fr"><span>1</span><span>60 + <b>2</b></span></span><i>+</i><span class="fr"
+                ><span>1</span><span>60 + <b>1</b></span></span
+              ><i>+</i><span class="fr"><span>1</span><span>60 + <b>2</b></span></span><i>=</i><strong
+                >0.0487</strong
+              >
+            </span>
           </div>
         </div>
         <div class="join">
@@ -617,9 +670,10 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
     gap: 16px clamp(24px, 5vw, 80px);
   }
-  .bar ol {
+  .bar :is(ol, ul) {
     margin: 0;
     padding-left: 22px;
+    max-width: 52ch;
     display: grid;
     gap: 8px;
   }

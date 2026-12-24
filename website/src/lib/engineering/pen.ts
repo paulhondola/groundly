@@ -57,7 +57,8 @@ export function pen({ c, W, H, small }: SceneView) {
       for (let k = 0; k < n; k++) dot(mix(p[0], q[0], k / n), mix(p[1], q[1], k / n), 1.3, a);
     }
   }
-  /* A named part, with the technology behind it on the second line. */
+  /* A named part, with the technology behind it on the second line. dim fades the box and never the
+     words, which stay readable while a part sleeps. */
   function part(
     at: Point,
     w: number,
@@ -69,8 +70,8 @@ export function pen({ c, W, H, small }: SceneView) {
     dim = 1,
   ) {
     box(at, w, h, a * dim, light);
-    word(name, at[0], at[1] + (tech ? -3 : 5), small ? 13 : 16, a * dim, 600);
-    word(tech, at[0], at[1] + (small ? 13 : 17), small ? 11.5 : 13.5, a * dim * 0.72, 450);
+    word(name, at[0], at[1] + (tech ? -3 : 5), small ? 13 : 16, a, 600);
+    word(tech, at[0], at[1] + (small ? 13 : 17), small ? 11.5 : 13.5, a * 0.72, 450);
   }
   const along = (p: Point, q: Point, u: number): Point => {
     const e = ease(u);

@@ -3,7 +3,7 @@
   import { CENSUS, CENSUS_NOTE } from "./results.ts";
 
   const [WIDTH, GAP, R] = [400, 20, 6.4];
-  const GREY = "#4c5562";
+  const GREY = "var(--color-dim)";
   const { picture, mixed, text, blank, pages, files, source } = CENSUS;
 
   const dots = (
@@ -88,17 +88,25 @@
     background: #fff;
   }
   .b {
-    background: linear-gradient(90deg, #fff 50%, #4c5562 50%);
+    background: linear-gradient(90deg, #fff 50%, var(--color-dim) 50%);
   }
   .c {
-    background: #4c5562;
+    background: var(--color-dim);
   }
   .d {
-    border: 1.5px solid #4c5562;
+    border: 1.5px solid var(--color-dim);
   }
   @media (max-width: 900px) {
     .census {
       grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (forced-colors: active) {
+    /* As the drawing it explains. */
+    .key {
+      forced-color-adjust: none;
+      background: var(--color-bg);
+      color: var(--color-ink);
     }
   }
 </style>

@@ -5,38 +5,64 @@
   const [LOW, HIGH] = [0.6, 0.9]; // the ends of the MRR scale
 </script>
 
-<div class="steps" id="steps">
-  <div class="st h">
-    <span>Version</span><span>Exact page in the top 8</span><span>MRR</span><span>Median search</span>
-  </div>
-  {#each VERSIONS as { name, hits, mrr, ms, note } (name)}
-    <div class={["st", note && "k"]}>
-      <span
-        >{name}{#if note}<small>{note}</small>{/if}</span
-      ><span class="hits" data-l="Top 8"
-        ><span aria-hidden="true"
-          >{#each { length: QUERIES }, i (i)}<i class={[i >= hits && "o"]}></i>{/each}</span
-        ><b>{hits} of {QUERIES}</b></span
-      ><span class="mrr" data-l="MRR"
-        ><span aria-hidden="true"><i style="left: {((mrr - LOW) / (HIGH - LOW)) * 100}%"></i></span
-        ><b>{mrr.toFixed(3)}</b></span
-      ><span data-l="Median search">{ms} ms</span>
-    </div>
-  {/each}
-  <div class="st axis" aria-hidden="true">
-    <span></span><span></span><span class="mrr"
-      ><span
-        ><em style="left: 0">{LOW}</em><em style="left: 50%">{(LOW + HIGH) / 2}</em><em
-          style="left: 100%">{HIGH}</em
-        ></span
+<!-- The roles are written out because browsers drop them from table parts that are laid out as a grid. -->
+<!-- svelte-ignore a11y_no_redundant_roles -->
+<table class="steps" id="steps" role="table">
+  <thead role="rowgroup">
+    <tr class="st h" role="row">
+      <th role="columnheader" scope="col">Version</th>
+      <th role="columnheader" scope="col">Exact page in the top 8</th>
+      <th role="columnheader" scope="col">MRR</th>
+      <th role="columnheader" scope="col">Median search</th>
+    </tr>
+  </thead>
+  <tbody role="rowgroup">
+    {#each VERSIONS as { name, hits, mrr, ms, note } (name)}
+      <tr class={["st", note && "k"]} role="row">
+        <th role="rowheader" scope="row"
+          >{name}{#if note}<small>{note}</small>{/if}</th
+        >
+        <td class="hits" role="cell"
+          ><span aria-hidden="true"
+            >{#each { length: QUERIES }, i (i)}<i class={[i >= hits && "o"]}></i>{/each}</span
+          ><b>{hits} of {QUERIES}</b></td
+        >
+        <td class="mrr" data-l="MRR" role="cell"
+          ><span aria-hidden="true"><i style="left: {((mrr - LOW) / (HIGH - LOW)) * 100}%"></i></span
+          ><b>{mrr.toFixed(3)}</b></td
+        >
+        <td data-l="Median search" role="cell">{ms} ms</td>
+      </tr>
+    {/each}
+  </tbody>
+</table>
+<div class="st axis" aria-hidden="true">
+  <span></span><span></span><span class="mrr"
+    ><span
+      ><em style="left: 0">{LOW}</em><em style="left: 50%">{(LOW + HIGH) / 2}</em><em
+        style="left: 100%">{HIGH}</em
       ></span
-    ><span></span>
-  </div>
+    ></span
+  ><span></span>
 </div>
 
 <style>
   .steps {
+    display: block;
+    font-size: inherit;
     margin-top: clamp(28px, 3.4vw, 44px);
+  }
+  thead,
+  tbody {
+    display: block;
+  }
+  th,
+  td {
+    border: 0;
+    padding: 0;
+    color: inherit;
+    font-size: inherit;
+    font-weight: inherit;
   }
   .st {
     display: grid;
@@ -125,19 +151,34 @@
       grid-template-columns: minmax(0, 1fr);
       gap: 10px;
     }
-    .st.h,
     .axis {
       display: none;
+    }
+    /* Out of sight, but still each column's name to a screen reader. */
+    .st.h {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
     }
     .st > :last-child {
       text-align: left;
     }
-    .st > [data-l="Median search"]::before,
-    .st > .mrr::before {
+    [data-l]::before {
       content: attr(data-l) " ";
       color: var(--color-mute);
       font-weight: 400;
       font-size: 14px;
+    }
+  }
+  @media (forced-colors: active) {
+    .steps .mrr > span {
+      forced-color-adjust: none; /* or the line goes */
+    }
+    .hits i:not(.o),
+    .mrr i {
+      background: CanvasText;
     }
   }
 </style>
