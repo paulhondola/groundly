@@ -313,12 +313,20 @@ class LazyModel:
                     mlx_core.clear_cache()
 
 
-# Inputs per forward pass: texts when embedding, query-passage pairs when reranking. A batch is
-# padded to its longest input, and on Apple's MPS that padding costs more than batching saves:
-# one input per pass is the fastest there.
-# ponytail: one value for every device; CUDA likely prefers larger batches — make it
-# per-device once one is measured.
-FORWARD_BATCH = 1
+def cuda_available() -> bool:
+    """Whether torch sees a CUDA device. Only looks at a torch that is already loaded: on Apple
+    Silicon no long-running process imports it."""
+    torch = sys.modules.get("torch")
+    return torch is not None and torch.cuda.is_available()
+
+
+def forward_batch() -> int:
+    """Inputs per forward pass: texts when embedding, query-passage pairs when reranking. A batch
+    is padded to its longest input, and on Apple's MPS that padding costs more than batching
+    saves: one input per pass is the fastest there. On CUDA (measured on a T4) four is fastest
+    for reranking and as fast as eight for embedding. Larger batches lose again: they pad more,
+    and FlagEmbedding runs the longest batch twice to check that it fits in memory."""
+    return 4 if cuda_available() else 1
 
 
 class BgeM3Embedder(LazyModel):
@@ -345,7 +353,7 @@ class BgeM3Embedder(LazyModel):
     def encode(self, texts: list[str]) -> tuple[list[list[float]], list[SparseWeights]]:
         with self._use() as model:
             out = model.encode(
-                texts, batch_size=FORWARD_BATCH, return_dense=True, return_sparse=True
+                texts, batch_size=forward_batch(), return_dense=True, return_sparse=True
             )
         dense_vecs, lexical_weights = _extract_batch_outputs(out, len(texts))
         dense: list[list[float]] = [
@@ -362,7 +370,7 @@ class BgeM3Embedder(LazyModel):
     ) -> Iterator[tuple[np.ndarray, SparseWeights]]:
         """Memory-bounded index path: yield (dense_row, sparse) per text, encoding batch_size
         texts at a time. FlagEmbedding accumulates results for whatever list it is handed,
-        so slicing caps peak RAM at one batch. Within a slice the model runs FORWARD_BATCH
+        so slicing caps peak RAM at one batch. Within a slice the model runs forward_batch()
         texts per pass. Dense rows stay numpy fp32, never boxed into list[float];
         sqlite_vec.serialize_float32 takes them directly."""
         if batch_size <= 0:
@@ -371,7 +379,7 @@ class BgeM3Embedder(LazyModel):
             for start in range(0, len(texts), batch_size):
                 batch = texts[start : start + batch_size]
                 out = model.encode(
-                    batch, batch_size=FORWARD_BATCH, return_dense=True, return_sparse=True
+                    batch, batch_size=forward_batch(), return_dense=True, return_sparse=True
                 )
                 dense_vecs, lexical_weights = _extract_batch_outputs(out, len(batch))
                 for vec, weights in zip(dense_vecs, lexical_weights, strict=True):
