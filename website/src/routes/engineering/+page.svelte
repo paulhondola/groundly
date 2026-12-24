@@ -4,23 +4,14 @@
   import SitePage from "#lib/components/SitePage.svelte";
   import Start from "#lib/components/Start.svelte";
   import Step from "#lib/components/Step.svelte";
+  import Modules from "#lib/engineering/Modules.svelte";
   import { board } from "#lib/engineering/board.ts";
   import { run } from "#lib/engineering/run.ts";
   import { boxes } from "#lib/swarm/objects/boxes.ts";
   import { orb } from "#lib/swarm/objects/orb.ts";
+  import { SOURCE } from "#lib/source.ts";
 
   const OBJECTS = [orb, boxes];
-
-  // The excerpt is shown as it is written: the formatter would rewrap it in the markup.
-  const CONTRACT = `[[tool.importlinter.contracts]]
-name = "Core module layers"
-type = "layers"
-layers = [
-    "(adapters)",
-    "(application)",
-    "(ports)",
-    "(domain)",
-]`;
 
   let paused = $state(false);
 </script>
@@ -112,53 +103,7 @@ layers = [
     </div>
   </section>
 
-  <section class="band pt-0" id="modules">
-    <div class="in">
-      <h2>Nine modules, all the same shape.</h2>
-      <p class="lead">
-        Core is one program divided into modules. A module can only use another through its public
-        package, and what it needs from outside, it asks for through a port.
-      </p>
-      <ul class="mods">
-        <li><b>subjects</b><span>Courses and their folders</span></li>
-        <li><b>indexing</b><span>What needs reading again</span></li>
-        <li><b>retrieval</b><span>Search and page lookups</span></li>
-        <li><b>jobs</b><span>The queue and its history</span></li>
-        <li><b>grounding</b><span>Evidence, topic maps and questions</span></li>
-        <li><b>runs</b><span>Agent runs, each with its own run key</span></li>
-        <li><b>practice</b><span>Tests, answers and mastery</span></li>
-        <li><b>sharing</b><span>Export and import</span></li>
-        <li><b>system</b><span>Status, models and idle services</span></li>
-      </ul>
-      <div class="inside">
-        <div>
-          <h3>Inside every module</h3>
-          <ol class="layers">
-            <li><b>Adapters</b><span>Databases and services</span></li>
-            <li><b>Application</b><span>What can be asked for</span></li>
-            <li><b>Ports</b><span>What it needs from outside</span></li>
-            <li><b>Domain</b><span>The rules, in plain Python</span></li>
-          </ol>
-          <p class="text-mute">
-            Each layer may use only the ones below it. The rules at the bottom know nothing
-            about FastAPI, SQLite or any model.
-          </p>
-        </div>
-        <div>
-          <h3>And the build enforces it</h3>
-          <!-- svelte-ignore a11y_no_noninteractive_tabindex (a long line scrolls from the keyboard) -->
-          <pre tabindex="0"><code>{CONTRACT}</code></pre>
-          <p class="text-mute">
-            One import in the wrong direction fails the build. Shortened from
-            <a
-              href="https://github.com/paulhondola/groundly/blob/d89539b5ad5e61ee558d8f5f6a79fa4b021417c1/pyproject.toml"
-              >pyproject.toml</a
-            >, where the rule also lists the modules built by then.
-          </p>
-        </div>
-      </div>
-    </div>
-  </section>
+  <Modules />
 
   <section class="band light" id="stack">
     <div class="in">
@@ -234,12 +179,12 @@ layers = [
       </table>
       <p class="src">
         <a
-          href="https://github.com/paulhondola/groundly/blob/d89539b5ad5e61ee558d8f5f6a79fa4b021417c1/docs/v2/architecture-map.md"
+          href="{SOURCE}docs/v2/architecture-map.md"
           >Architecture map</a
         >
         &nbsp;
         <a
-          href="https://github.com/paulhondola/groundly/blob/d89539b5ad5e61ee558d8f5f6a79fa4b021417c1/docs/superpowers/specs/2026-12-09-v2-architecture-design.md"
+          href="{SOURCE}docs/superpowers/specs/2026-12-09-v2-architecture-design.md"
           >Decisions and reasons</a
         >
       </p>
@@ -247,7 +192,7 @@ layers = [
   </section>
 
   <section class="band" id="paul">
-    <div class="in about">
+    <div class="in beside">
       <h2>Designed and built by Paul Hondola.</h2>
       <div>
         <p class="lead mt-0">
@@ -269,106 +214,3 @@ layers = [
     flush
   />
 </SitePage>
-
-<style>
-  .mods {
-    list-style: none;
-    margin: clamp(28px, 3.4vw, 44px) 0 0;
-    padding: 0;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    border-top: 1px solid var(--color-line);
-  }
-  .mods li {
-    padding: 16px 18px 16px 0;
-    border-bottom: 1px solid var(--color-line);
-    display: grid;
-    gap: 2px;
-  }
-  .mods b {
-    font: 500 16px/1.5 var(--font-mono);
-  }
-  .mods span {
-    color: var(--color-mute);
-    font-size: 16px;
-  }
-  .inside {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: clamp(32px, 5vw, 80px);
-    margin-top: clamp(40px, 5vw, 68px);
-  }
-  .inside p {
-    margin-top: 16px;
-    font-size: 16px;
-  }
-  .layers {
-    list-style: none;
-    margin: 18px 0 0;
-    padding: 0;
-    display: grid;
-    gap: 6px;
-  }
-  .layers li {
-    display: flex;
-    justify-content: space-between;
-    gap: 16px;
-    align-items: center;
-    border: 1px solid var(--color-line);
-    border-radius: 10px;
-    background: var(--color-panel);
-    padding: 13px 18px;
-  }
-  .layers b {
-    font-weight: 560;
-  }
-  .layers span {
-    color: var(--color-mute);
-    font-size: 15px;
-    text-align: right;
-  }
-  .layers li:last-child {
-    background: var(--color-ink);
-    color: #101318;
-    border-color: var(--color-ink);
-  }
-  .layers li:last-child span {
-    color: #3c4450;
-  }
-  pre {
-    margin: 18px 0 0;
-    background: var(--color-panel);
-    border: 1px solid var(--color-line);
-    border-radius: 12px;
-    padding: 20px 22px;
-    overflow-x: auto;
-    font-size: 15px;
-    line-height: 1.62;
-  }
-  .about {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
-    gap: clamp(28px, 5vw, 80px);
-    align-items: start;
-  }
-  @media (max-width: 900px) {
-    .inside,
-    .about {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .mods {
-      grid-template-columns: 1fr 1fr;
-    }
-  }
-  @media (max-width: 480px) {
-    .mods {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .mods li {
-      padding-block: 12px;
-    }
-    .layers li {
-      padding-inline: 14px;
-    }
-  }
-</style>

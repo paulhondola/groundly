@@ -92,8 +92,8 @@ export const ring =
         ? [c[0] + u, c[1] + spread(w), c[2] + v, l]
         : [c[0] + u, c[1] + v, c[2] + spread(w), l];
   };
-export const loop = (pts: Vec[], l?: number, w?: number, s?: number): Still => {
-  const f = pts.map((p, k) => line(p, pts[(k + 1) % pts.length], l, w, s));
+export const loop = (pts: Vec[], l?: number): Still => {
+  const f = pts.map((p, k) => line(p, pts[(k + 1) % pts.length], l));
   return (i, n) => f[i % f.length](i, n);
 };
 /** Fills n dots from weighted parts; the last part takes the remainder. */

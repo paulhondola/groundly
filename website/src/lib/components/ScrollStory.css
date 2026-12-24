@@ -1,0 +1,75 @@
+.story {
+  position: relative;
+  --x: 73%;
+  --y: 52%;
+  --near: 180px;
+  --far: 470px;
+}
+/* The first story of a page starts under the top bar. */
+#story {
+  margin-top: -65px;
+}
+.track {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.front {
+  z-index: 1;
+}
+.stage {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100svh;
+  overflow: hidden;
+}
+.track:not(.front) .stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  -webkit-mask: linear-gradient(transparent, #000 26%, #000 78%, transparent);
+  mask: linear-gradient(transparent, #000 26%, #000 78%, transparent);
+  background:
+    url(/grain.png),
+    radial-gradient(
+      circle at var(--x) var(--y),
+      color-mix(in srgb, var(--color-glow) 20%, transparent) 0,
+      color-mix(in srgb, var(--color-glow) 10%, transparent) 230px,
+      color-mix(in srgb, var(--color-glow) 3%, transparent) 440px,
+      transparent 680px
+    ),
+    radial-gradient(
+      circle at var(--x) var(--y),
+      var(--color-bg) var(--near),
+      transparent var(--far)
+    );
+}
+.pause {
+  position: absolute;
+  right: max(5vw, 16px);
+  bottom: 22px;
+  pointer-events: auto;
+  background: var(--color-bg);
+  font-size: 14px;
+  padding: 8px 14px;
+}
+@media (max-width: 900px) {
+  .story {
+    --x: 50%;
+    --y: 32.5%;
+    --near: 110px;
+    --far: 280px;
+  }
+  .pause {
+    bottom: auto;
+    top: 72px;
+    font-size: 12px;
+    padding: 5px 10px;
+  }
+}
+@media (prefers-reduced-motion: reduce), (scripting: none) {
+  .pause {
+    display: none;
+  }
+}

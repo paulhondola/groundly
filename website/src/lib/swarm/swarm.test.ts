@@ -45,6 +45,7 @@ beforeEach(() => {
   vi.stubGlobal("document", {
     createElement: () => ({ getContext: () => ({ arc() {}, fill() {} }) }),
   });
+  vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: () => "#e7eaee" }));
   vi.stubGlobal(
     "ResizeObserver",
     class {

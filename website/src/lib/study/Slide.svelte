@@ -40,18 +40,18 @@
         width={w}
         height="28"
         rx="4"
-        fill={first ? "#aeb7c3" : "#14171c"}
+        fill={first ? "#aeb7c3" : "var(--color-on-light)"}
       /><text
         x={x + w / 2}
         y={25 + chunk.thread * LANE}
         text-anchor="middle"
-        fill={first ? "#14171c" : "#fff"}
+        fill={first ? "var(--color-on-light)" : "var(--color-bright)"}
         font-size="14"
         font-weight="500">{i + 1}</text
       >
     {/each}
     {#each { length: THREADS }, t (t)}
-      <text x="0" y={25 + t * LANE} font-size="14" fill="#4b5461"
+      <text x="0" y={25 + t * LANE} font-size="14" fill="var(--color-mute-on-light)"
         >{(narrow ? "T" : "Thread ") + t}</text
       >
     {/each}
@@ -60,47 +60,4 @@
   <figcaption><span>OpenMP.pdf</span><span>p. 35</span></figcaption>
 </figure>
 
-<style>
-  .slide {
-    margin: 0;
-    background: #f3f4f6;
-    color: #14171c;
-    border-radius: 16px;
-    padding: clamp(22px, 3vw, 40px);
-    display: flex;
-    flex-direction: column;
-  }
-  h3 {
-    font-size: clamp(24px, 2.3vw, 32px);
-  }
-  mark {
-    background: #cbd2dc;
-    color: inherit;
-    padding: 0.12em 0.2em;
-    box-decoration-break: clone;
-    -webkit-box-decoration-break: clone;
-  }
-  p {
-    margin-top: 14px;
-    font-size: 17px;
-    line-height: 1.65;
-  }
-  svg {
-    display: block;
-    width: 100%;
-    height: 148px;
-    font-family: var(--font-sans);
-    margin: 26px 0 14px;
-  }
-  small {
-    color: #4b5461;
-  }
-  figcaption {
-    margin-top: auto;
-    padding-top: 22px;
-    font-size: 14px;
-    color: #4b5461;
-    display: flex;
-    justify-content: space-between;
-  }
-</style>
+<style src="./Slide.css"></style>

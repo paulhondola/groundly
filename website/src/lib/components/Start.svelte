@@ -1,6 +1,7 @@
 <!-- The section that closes a page. -->
 <script lang="ts">
   import Commands from "./Commands.svelte";
+  import { REPO } from "#lib/source.ts";
 
   type Props = {
     title: readonly [string, string];
@@ -12,7 +13,7 @@
 </script>
 
 <section class={["band", flush && "pt-0"]} id="start">
-  <div class="in start">
+  <div class="in beside">
     <div>
       <h2 class="dune">{title[0]}<br />{title[1]}</h2>
       <p class="lead">{lead}</p>
@@ -41,22 +42,8 @@
         <code>http://127.0.0.1:8765/</code>, the address <code>groundly start</code> prints.
       </p>
       <p class="mt-[14px]">
-        Stuck? <a href="https://github.com/paulhondola/groundly/issues">Ask on GitHub</a>.
+        Stuck? <a href="{REPO}/issues">Ask on GitHub</a>.
       </p>
     </div>
   </div>
 </section>
-
-<style>
-  .start {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
-    gap: clamp(28px, 5vw, 80px);
-    align-items: start;
-  }
-  @media (max-width: 900px) {
-    .start {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-</style>
