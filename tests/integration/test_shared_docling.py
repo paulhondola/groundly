@@ -7,9 +7,12 @@ from groundly_rag.extraction.extract import SubprocessExtractor
 from tests.conftest import indexed
 
 
-async def _index(client, folder, name: str) -> dict:
+async def _index(client, folder, name: str) -> None:
     (folder / f"{name}.md").write_text(f"# {name}\n\nA circular wait is a condition of deadlock.\n")
-    return await indexed(client, "demo", path=str(folder))
+    job = await indexed(client, "demo", path=str(folder))
+    # A job succeeds even when every file in it fails.
+    files = {f["relative_path"]: f["status"] for f in job["items"]}
+    assert files[f"{name}.md"] == "indexed", job
 
 
 async def test_two_index_runs_share_a_process_and_a_dead_one_is_replaced(
@@ -18,15 +21,15 @@ async def test_two_index_runs_share_a_process_and_a_dead_one_is_replaced(
     _, client = core
     folder = tmp_path / "course"
     folder.mkdir()
-    assert (await _index(client, folder, "first"))["state"] == "succeeded"
+    await _index(client, folder, "first")
     (shared,) = shared_extractors.values()
     first = shared._proc
-    assert (await _index(client, folder, "second"))["state"] == "succeeded"
+    await _index(client, folder, "second")
     assert shared._proc is first and first.poll() is None
 
     first.kill()
     first.wait()
-    assert (await _index(client, folder, "third"))["state"] == "succeeded"
+    await _index(client, folder, "third")
     assert shared._proc is not first and shared._proc.poll() is None
 
 
