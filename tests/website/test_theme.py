@@ -1,4 +1,4 @@
-"""The colour names in the theme."""
+"""The colour names in the theme, and the components' CSS files."""
 
 import re
 
@@ -18,3 +18,12 @@ def test_every_colour_name_in_use_is_in_the_theme():
     used |= set(re.findall(r'\bcolour\("([\w-]+)"\)', text))
     assert {"ink", "bg", "bright"} <= used
     assert used <= known
+
+
+def test_every_css_file_is_loaded_by_its_component():
+    """A misspelt or missing style tag drops the file without a warning."""
+    files = list((WEBSITE / "src" / "lib").rglob("*.css"))
+    assert len(files) > 20
+    for file in files:
+        tag = f'<style src="./{file.name}"></style>'
+        assert tag in file.with_suffix(".svelte").read_text(), file.name

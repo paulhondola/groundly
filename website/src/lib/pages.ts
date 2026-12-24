@@ -4,7 +4,7 @@
 /** Where the site is published, whatever address this copy is served from. */
 export const SITE = "https://paulhondola.github.io/groundly/";
 
-/** In the order the links stand. An address is relative, so it works under any folder. */
+/** In the footer's order; the top bar places its own links. An address is relative, so it works under any folder. */
 export const PAGES = {
   study: { href: "index.html", name: "Study" },
   research: { href: "research.html", name: "Research" },
