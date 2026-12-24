@@ -54,7 +54,7 @@ async def _run_true(folder: Path) -> str | None:
     work.mkdir()
     mounts = await apart(partial(bubblewrap.mounts, request, folder), _TRIAL_SECONDS)
     env = policy.environment(request, work)
-    bubble = await bubblewrap.start(mounts, request.argv, folder, env, limit=_TRIAL_SECONDS)
+    bubble = await bubblewrap.start(mounts, request.argv, folder, env, limit=0.9 * _TRIAL_SECONDS)
     try:
         bubble.listener.close()  # nothing to reach, so nothing serves it
         bubble.answer()
@@ -73,8 +73,8 @@ async def trial() -> SandboxSupport:
     try:
         made = tempfile.mkdtemp(prefix="groundly-run-", dir="/var/tmp")
         folder = Path(os.path.realpath(made))
-        # Half a second over, so that the start's own limit answers first, with bubblewrap's line.
-        async with asyncio.timeout(_TRIAL_SECONDS + 0.5):
+        # The start's own limit is shorter, so that it answers first, with bubblewrap's line.
+        async with asyncio.timeout(_TRIAL_SECONDS):
             line = await _run_true(folder)
     except bubblewrap.Failed as exc:
         line = str(exc)
