@@ -174,15 +174,9 @@ class Renewal:
         print(f"  the stored time moved forward: {'yes' if self._renewed() else 'no'}")
 
 
-def _agents_of(core_pid: int) -> list[psutil.Process]:
-    found = []
-    for process in psutil.Process(core_pid).children(recursive=True):
-        try:
-            if process.name() in ("bwrap", "node", "claude"):
-                found.append(process)
-        except psutil.NoSuchProcess:
-            pass
-    return found
+def _under_core(core: Core) -> list[psutil.Process]:
+    pid = json.loads((core.home / "start.json").read_text())["pid"]
+    return psutil.Process(pid).children(recursive=True)
 
 
 def _refusals(core: Core) -> int:
@@ -197,6 +191,10 @@ def run(core: Core, flow: str, expired: bool) -> None:
     if expired:
         _ok(core.client.get("/api/runs/agents"))  # the sandbox's trial has made its folder
         renewal = Renewal()
+    services: list[psutil.Process] = []
+    if flow == "stop":  # what stays between runs, so that the rest is the run's own
+        _ok(core.client.get("/api/runs/agents"))
+        services = _under_core(core)
     refused, folders = _refusals(core), _run_folders()
     started = time.monotonic()
     queued = core.client.post(
@@ -214,8 +212,7 @@ def run(core: Core, flow: str, expired: bool) -> None:
         while (job := core.job(job_id))["state"] not in FINISHED:
             steps = (job["run"] or {}).get("steps", [])
             if any(step["state"] == "finished" for step in steps):
-                core_pid = json.loads((core.home / "start.json").read_text())["pid"]
-                agents = _agents_of(core_pid)
+                agents = [p for p in _under_core(core) if p not in services]
                 _ok(core.client.post(f"/api/jobs/{job_id}/cancel", json={}))
                 break
             time.sleep(0.2)

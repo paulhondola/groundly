@@ -10,6 +10,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -88,6 +89,21 @@ def folders_left(entries: list[dict]) -> list[str]:
     return [e["env"]["TMPDIR"] for e in entries if os.path.exists(e["env"]["TMPDIR"])]
 
 
+def check_folders(monkeypatch) -> list[str]:
+    """Each folder a check makes, a program that never started included."""
+    made: list[str] = []
+    real = tempfile.mkdtemp
+
+    def recording(*args, **kwargs) -> str:
+        path = real(*args, **kwargs)
+        if kwargs.get("prefix") == "groundly-check-":
+            made.append(path)
+        return path
+
+    monkeypatch.setattr(tempfile, "mkdtemp", recording)
+    return made
+
+
 async def test_what_the_check_gives_the_program(tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-canary")
     monkeypatch.setenv("HTTPS_PROXY", "http://canary:1")
@@ -136,7 +152,8 @@ async def test_what_the_check_gives_the_program(tmp_path, monkeypatch):
         "slow",
     ],
 )
-async def test_each_answer_ends_or_starts_the_run(tmp_path, answer, code, cause):
+async def test_each_answer_ends_or_starts_the_run(tmp_path, monkeypatch, answer, code, cause):
+    made = check_folders(monkeypatch)
     slow = answer == "slow"
     claude = StandIn(tmp_path / "claude", OK if slow else answer or "", code, 2 if slow else 0)
     if answer is None:
@@ -147,7 +164,7 @@ async def test_each_answer_ends_or_starts_the_run(tmp_path, answer, code, cause)
         launched = len(b.launched)
     expected = ("completed", None, 1) if cause is None else ("failed", cause, 0)
     assert (ended.outcome, ended.cause, launched) == expected
-    assert not folders_left(claude.entries())
+    assert len(made) == 1 and not os.path.exists(made[0])
 
 
 @pytest.mark.parametrize("how", ["stop", "killed", "service-stop"])
