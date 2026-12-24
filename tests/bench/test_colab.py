@@ -1,5 +1,8 @@
 """The Colab script against a git repository in a folder and a fake `colab` command."""
 
+import contextlib
+import hashlib
+import importlib.metadata
 import io
 import json
 import os
@@ -9,11 +12,13 @@ import sys
 import tarfile
 import textwrap
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from bench import colab
+from bench.retrieval import run as retrieval
 
 REPO = Path(__file__).resolve().parents[2]
 FAKE = """\
@@ -54,12 +59,25 @@ elif command == "stop":
     del machines[found[0]]
 elif command == "upload":
     shutil.copy(args[2], home / "sent" / Path(args[3]).name)
+elif command == "exec" and "job.poll" in stdin:
+    replies = json.loads((home / "replies.json").read_text())
+    reply = replies.pop(0)
+    (home / "replies.json").write_text(json.dumps(replies or [reply and {{**reply, "log": ""}}]))
+    if reply is None:
+        sys.exit("[colab] connection lost")
+    print("@@" + json.dumps({{"log": "", "offset": 0, "files": [], "exit": None, **reply}}))
+    print("[colab] A new version is available")
 elif command == "download":
     shutil.copy(home / "out" / Path(args[2]).name, args[3])
 if command == faults.get("lose_name_after"):
     machines = {{endpoint: "?" for endpoint in machines}}
 keep()
 """
+
+
+CUDA = json.dumps(["CUDAExecutionProvider", "CPUExecutionProvider"]) + "\n"
+CPU = json.dumps(["CPUExecutionProvider"]) + "\n"
+GPU_OCR = '"worker"\n' + CUDA * 3
 
 
 class FakeColab:
@@ -75,6 +93,22 @@ class FakeColab:
         program.chmod(0o755)
         (home / "machines.json").write_text("{}")
         self.faults()
+
+    def replies(self, *replies: dict | None) -> None:
+        """What the polls get, in order. The last one is repeated without its log."""
+        (self.home / "replies.json").write_text(json.dumps(replies))
+
+    def finished(self, run: int, files: dict[str, str]) -> str:
+        """A finished run in the machine's out folder, as the job hands it over."""
+        name = f"run-{run}.tgz"
+        files = {"gpu.txt": "Tesla T4, 580.1\n", "cpu.txt": "Xeon\n", **files}
+        files = {"memory.txt": "10\n4361\n300\n", "ocr.txt": GPU_OCR, **files}
+        with tarfile.open(self.home / "out" / name, "w:gz") as archive:
+            for path, text in files.items():
+                member = tarfile.TarInfo(f"./{path}")
+                member.size = len(text.encode())
+                archive.addfile(member, io.BytesIO(text.encode()))
+        return name
 
     def faults(self, **faults: object) -> None:
         (self.home / "faults.json").write_text(json.dumps(faults))
@@ -94,6 +128,7 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeColab:
     fake = FakeColab(tmp_path / "fake")
     monkeypatch.setenv("PATH", f"{fake.home / 'bin'}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(colab, "RETRY_S", 0)
+    monkeypatch.setattr(colab, "POLL_S", 0)
     return fake
 
 
@@ -110,16 +145,18 @@ def _git(folder: Path, *args: str) -> str:
 
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A repository whose only commit is on its `origin`."""
+    """A repository whose only commit is on its `origin`, and an empty results folder."""
     root = tmp_path / "repo"
     subprocess.run(["git", "init", "-q", "--bare", str(tmp_path / "origin.git")], check=True)
     subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
     (root / "code.py").write_text("one\n")
+    (root / "uv.lock").write_text('[[package]]\nname = "onnxruntime"\nversion = "9.8.7"\n')
     _git(root, "add", ".")
     _git(root, "commit", "-qm", "one")
     _git(root, "remote", "add", "origin", str(tmp_path / "origin.git"))
     _git(root, "push", "-q", "origin", "main")
     monkeypatch.setattr(colab, "ROOT", root)
+    monkeypatch.setattr(colab, "RESULTS_DIR", tmp_path / "results")
     return root
 
 
@@ -359,3 +396,220 @@ def test_a_failed_creation_names_the_machine_it_may_have_left(fake: FakeColab) -
     with pytest.raises(SystemExit, match="colab stop -s gpu-t4-orphan"), colab.rented("m1"):
         pytest.fail("the body ran without a machine")
     assert "stop" not in [name for name, _, _ in fake.calls]
+
+
+@pytest.fixture
+def bench(
+    repo: Path, course: Path, fake: FakeColab, monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., None]:
+    """Runs `bench` on the small course, with a yes."""
+    monkeypatch.setattr(colab, "CORPUS", course)
+    monkeypatch.setattr(retrieval, "EXPECTED_APD_DIGEST", retrieval.corpus_digest(course))
+    _answer(monkeypatch, "y\n")
+    return lambda *args: colab.main(["bench", *args])
+
+
+@pytest.fixture
+def index(
+    repo: Path, course: Path, fake: FakeColab, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[], None]:
+    """Indexes the small course as `algo`, with a yes."""
+    _answer(monkeypatch, "y\n")
+    return lambda: colab.main(["index", str(course), "--name", "algo"])
+
+
+def _result(run: int, **more: object) -> dict[str, str]:
+    payload = {"label": f"r{run}", "index_s": 90.5, "p50_ms": 190.0, **more}
+    return {f"results/2026-r{run}.json": json.dumps(payload)}
+
+
+def _results() -> dict[str, dict]:
+    return {p.name: json.loads(p.read_text()) for p in colab.RESULTS_DIR.glob("*.json")}
+
+
+def test_the_lock_names_the_onnxruntime_version() -> None:
+    assert colab.onnxruntime_version(REPO) == importlib.metadata.version("onnxruntime")
+
+
+def test_a_course_is_sent_in_parts(
+    bench: Callable[..., None], repo: Path, fake: FakeColab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(colab, "PART_BYTES", 10)
+    fake.replies({"files": [fake.finished(1, _result(1))], "exit": 0})
+    bench("--runs", "1", "--", "--no-rerank")
+    sent = sorted(p for p in (fake.home / "sent").iterdir() if p.name.startswith("course.tgz."))
+    assert len(sent) > 1
+    archive = b"".join(p.read_bytes() for p in sent)
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        assert sorted(tar.getnames()) == ["os/.x/b.md", "os/a.pdf"]
+    digest = hashlib.sha256(archive).hexdigest()
+    assert (fake.home / "sent" / "course.sha256").read_text() == f"{digest}  course.tgz\n"
+    assert (fake.home / "sent" / "colab_job.sh").read_text() == colab.JOB.read_text()
+    started = next(code for name, _, code in fake.calls if name == "exec" and "Popen" in code)
+    commit = _git(repo, "rev-parse", "HEAD")
+    assert started == colab.start_code([commit, "9.8.7", "bench", "1", "--no-rerank"])
+
+
+def test_the_job_is_started_and_followed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(colab, "CONTENT", str(tmp_path))
+    script = 'mkdir out; touch out/run-1.tgz; printf "%s\\n" "$1" "ș"; printf last; exit 3'
+    (tmp_path / "colab_job.sh").write_text(script)
+    argument = f"a b; $(touch {tmp_path}/x) 'q'"
+    machine: dict[str, object] = {}
+    exec(colab.start_code([argument]), machine)  # noqa: S102 — the script's own code
+    machine["job"].wait(timeout=10)
+    log, offset = "", 0
+    for _ in range(4):
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            exec(colab.poll_code(offset), machine)  # noqa: S102
+        state = json.loads(printed.getvalue().removeprefix("@@"))
+        log, offset = log + state["log"], state["offset"]
+        assert (state["files"], state["exit"]) == (["run-1.tgz"], 3)
+    assert log == f"{argument}\nș\nlast"
+    assert not (tmp_path / "x").exists()
+
+
+def test_each_run_is_saved_with_its_machine(
+    bench: Callable[..., None], repo: Path, fake: FakeColab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first, second = (fake.finished(n, _result(n)) for n in (1, 2))
+    fake.replies(
+        {"log": "## install: 100 s\n"},
+        {"files": [first]},
+        None,
+        {"files": [first, second], "exit": 0},
+    )
+    bench("--runs", "2")
+    machine = {
+        "commit": _git(repo, "rev-parse", "HEAD"),
+        "gpu": "Tesla T4",
+        "driver": "580.1",
+        "cpu": "Xeon",
+        "gpu_peak_mib": 4361,
+        "ocr": "3 of 3 sessions on CUDA",
+    }
+    assert _results() == {
+        f"2026-r{n}.json": {"label": f"r{n}", "index_s": 90.5, "p50_ms": 190.0, "colab": machine}
+        for n in (1, 2)
+    }
+    out = capsys.readouterr().out
+    assert out.count("## install: 100 s") == 1
+    assert "90.5" in out and "4361" in out
+    assert fake.machines == {}
+
+
+def test_a_failed_second_run_keeps_the_first(bench: Callable[..., None], fake: FakeColab) -> None:
+    first = fake.finished(1, _result(1))
+    fake.replies({"files": [first], "log": "one\n"}, {"files": [first], "log": "two\n", "exit": 1})
+    with pytest.raises(SystemExit) as failed:
+        bench("--runs", "2")
+    assert list(_results()) == ["2026-r1.json"]
+    (log,) = colab.RESULTS_DIR.glob("*-colab-failed.log")
+    assert log.read_text() == "one\ntwo\n"
+    assert str(log) in str(failed.value)
+    assert fake.machines == {}
+
+
+def test_a_missing_run_is_not_a_success(bench: Callable[..., None], fake: FakeColab) -> None:
+    fake.replies({"files": [fake.finished(1, _result(1))], "exit": 0})
+    with pytest.raises(SystemExit, match="1 of 2"):
+        bench("--runs", "2")
+
+
+def test_ocr_on_the_cpu_is_refused(bench: Callable[..., None], fake: FakeColab) -> None:
+    record = '"worker"\n' + CUDA * 2 + CPU
+    fake.replies({"files": [fake.finished(1, {**_result(1), "ocr.txt": record})]})
+    with pytest.raises(SystemExit, match="CPU"):
+        bench("--runs", "2")
+    assert _results() == {}
+    assert fake.machines == {}
+
+
+def test_ocr_providers() -> None:
+    assert colab.ocr_providers(GPU_OCR) == "3 of 3 sessions on CUDA"
+    assert colab.ocr_providers('"worker"\n') == "no page needed OCR"
+    for record in ("", CUDA):
+        with pytest.raises(SystemExit, match="recorded"):
+            colab.ocr_providers(record)
+
+
+def _bundle(fake: FakeColab, content: str) -> list[str]:
+    """`content` in two parts, with the digest of the untouched bundle."""
+    (fake.home / "out" / "bundle.000").write_text(content[:4])
+    (fake.home / "out" / "bundle.001").write_text(content[4:])
+    digest = hashlib.sha256(b"a course").hexdigest()
+    run = fake.finished(1, {"bundle.sha256": f"{digest}  bundle\n"})
+    return ["bundle.000", "bundle.001", run]
+
+
+def test_the_bundle_is_brought_back(
+    index: Callable[[], None], fake: FakeColab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.replies({"files": _bundle(fake, "a course"), "exit": 0})
+    index()
+    bundle = colab.RESULTS_DIR / "algo.groundly"
+    assert bundle.read_text() == "a course"
+    out = capsys.readouterr().out
+    assert f"groundly import {bundle}" in out
+    assert "3 of 3 sessions on CUDA" in out
+    started = next(code for name, _, code in fake.calls if name == "exec" and "Popen" in code)
+    assert "'index', 'algo', 'os'" in started
+
+
+def test_the_bundle_is_checked(index: Callable[[], None], fake: FakeColab) -> None:
+    fake.replies({"files": _bundle(fake, "a cxurse"), "exit": 0})
+    with pytest.raises(SystemExit, match="SHA-256"):
+        index()
+    assert not (colab.RESULTS_DIR / "algo.groundly").exists()
+
+
+def test_a_course_with_a_broken_file_comes_back(index: Callable[[], None], fake: FakeColab) -> None:
+    log = "failed   os/a.pdf  — broken\n1 indexed, 0 unchanged, 0 missing, 1 failed\n"
+    fake.replies({"files": _bundle(fake, "a course"), "log": log, "exit": 0})
+    with pytest.raises(SystemExit, match=r"os/a\.pdf  — broken"):
+        index()
+    assert (colab.RESULTS_DIR / "algo.groundly").read_text() == "a course"
+
+
+def test_an_existing_bundle_is_not_replaced(index: Callable[[], None], fake: FakeColab) -> None:
+    colab.RESULTS_DIR.mkdir()
+    (colab.RESULTS_DIR / "algo.groundly").write_text("old")
+    with pytest.raises(SystemExit, match="exists"):
+        index()
+    assert (colab.RESULTS_DIR / "algo.groundly").read_text() == "old"
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize(
+    ("limit", "reply", "cause"),
+    [("QUIET_S", None, "answer"), ("LIMIT_S", {}, "hours")],
+)
+def test_a_job_without_an_end_is_given_up(
+    bench: Callable[..., None],
+    fake: FakeColab,
+    monkeypatch: pytest.MonkeyPatch,
+    limit: str,
+    reply: dict | None,
+    cause: str,
+) -> None:
+    monkeypatch.setattr(colab, limit, 0)
+    fake.replies(reply)
+    with pytest.raises(SystemExit, match=cause):
+        bench()
+    assert fake.machines == {}
+
+
+def test_a_failed_download_ends_the_run(
+    bench: Callable[..., None], fake: FakeColab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(colab, "QUIET_S", 0)
+    fake.faults(fail=["download"])
+    fake.replies({"files": [fake.finished(1, _result(1))], "exit": 0})
+    with pytest.raises(SystemExit, match="download failed"):
+        bench("--runs", "1")
+    assert fake.machines == {}
+
+
+def test_the_job_script_parses() -> None:
+    subprocess.run(["bash", "-n", str(colab.JOB)], check=True)

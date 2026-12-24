@@ -8,25 +8,36 @@ The machine runs the commit checked out here, which must be on GitHub, and is al
 
 import argparse
 import contextlib
+import hashlib
+import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
-from collections.abc import Iterator
+import tomllib
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from groundly_contracts.rag import SubjectName
 from pydantic import TypeAdapter, ValidationError
 
-from bench.retrieval.run import ROOT, validate_corpus
+from bench.retrieval.run import RESULTS_DIR, ROOT, validate_corpus
 
 CORPUS = ROOT / "bench" / "reference" / "apd-materials"
+JOB = Path(__file__).with_name("colab_job.sh")
+CONTENT = "/content"
+# `colab` puts a whole file in one request, so a large one travels in parts.
+PART_BYTES = 32 * 1024 * 1024
 RETRY_S = 5
+POLL_S = 5
+QUIET_S = 600
+LIMIT_S = 3 * 3600
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
@@ -56,6 +67,11 @@ def commit_to_run(root: Path) -> str:
     if not _git(root, "branch", "-r", "--contains", commit):
         raise SystemExit(f"commit {commit[:8]} isn't on GitHub, where the machine gets it: push it")
     return commit
+
+
+def onnxruntime_version(root: Path) -> str:
+    packages = tomllib.loads((root / "uv.lock").read_text())["package"]
+    return next(p["version"] for p in packages if p["name"] == "onnxruntime")
 
 
 def pack(folder: Path, archive: Path) -> Packed:
@@ -222,6 +238,204 @@ def rented(name: str) -> Iterator[Machine]:
                 signal.signal(number, handler)
 
 
+def start_code(args: list[str]) -> str:
+    """Starts the job. Its handle stays in the machine's Python, which answers the polls."""
+    return f"""
+import subprocess
+job = subprocess.Popen(
+    ["bash", {CONTENT + "/colab_job.sh"!r}, *{args!r}],
+    cwd={CONTENT!r},
+    stdin=subprocess.DEVNULL,
+    stdout=open({CONTENT + "/job.log"!r}, "wb"),
+    stderr=subprocess.STDOUT,
+    start_new_session=True,
+)
+"""
+
+
+def poll_code(offset: int) -> str:
+    """Prints the job's state. The exit code is read first: once it is there, the rest is final."""
+    return f"""
+import json, os
+state = {{"exit": job.poll()}}
+state["files"] = sorted(os.listdir("{CONTENT}/out")) if os.path.isdir("{CONTENT}/out") else []
+with open("{CONTENT}/job.log", "rb") as log:
+    log.seek({offset})
+    part = log.read(65536)
+part = part[: part.rfind(b"\\n") + 1] or part
+state["log"], state["offset"] = part.decode(errors="replace"), {offset} + len(part)
+print("@@" + json.dumps(state))
+"""
+
+
+def send_course(machine: Machine, archive: Path) -> None:
+    with archive.open("rb") as course:
+        for number, part in enumerate(iter(lambda: course.read(PART_BYTES), b"")):
+            piece = archive.with_name(f"course.tgz.{number:03}")
+            piece.write_bytes(part)
+            machine.send(piece, f"{CONTENT}/{piece.name}")
+            piece.unlink()
+    digest = archive.with_name("course.sha256")
+    digest.write_text(f"{_sha256(archive)}  course.tgz\n")
+    machine.send(digest, f"{CONTENT}/course.sha256")
+
+
+def _sha256(path: Path) -> str:
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def follow(machine: Machine, log: list[str], receive: Callable[[str, list[str]], None]) -> int:
+    """Prints the job's log until it ends and hands each finished run to `receive` once.
+    A poll or a download that fails is tried again until nothing has worked for QUIET_S."""
+    start = good = time.time()  # not monotonic, which stands still while a Mac sleeps
+    offset = 0
+    received: set[str] = set()
+    while True:
+        try:
+            answer = machine.run(poll_code(offset))
+            state = json.loads(answer.partition("@@")[2].partition("\n")[0])
+            offset = state["offset"]
+            log.append(state["log"])
+            print(state["log"], end="", flush=True)
+            for name in state["files"]:
+                if name.startswith("run-") and name not in received:
+                    receive(name, state["files"])
+                    received.add(name)
+            if state["exit"] is not None and not state["log"]:
+                return state["exit"]
+            good = time.time()
+        except (ColabError, json.JSONDecodeError) as exc:
+            if time.time() - good >= QUIET_S:
+                raise ColabError(f"the machine gave no usable answer: {exc}") from None
+        if time.time() - start >= LIMIT_S:
+            raise ColabError(f"the job wasn't done after {LIMIT_S / 3600:g} hours")
+        time.sleep(POLL_S)
+
+
+def ocr_providers(record: str) -> str:
+    """What the result says about OCR. Refuses one that isn't known to have used the GPU."""
+    lines = [json.loads(line) for line in record.splitlines()]
+    if "worker" not in lines:
+        raise SystemExit("nothing recorded where OCR ran, so it may have been the CPU")
+    sessions = [line for line in lines if line != "worker"]
+    if not sessions:
+        return "no page needed OCR"
+    on_gpu = sum(providers[0] == "CUDAExecutionProvider" for providers in sessions)
+    if on_gpu < len(sessions):
+        raise SystemExit(
+            f"{len(sessions) - on_gpu} of {len(sessions)} OCR sessions ran on the CPU, "
+            "so this isn't a GPU result"
+        )
+    return f"{on_gpu} of {len(sessions)} sessions on CUDA"
+
+
+def read_run(archive: Path, commit: str) -> tuple[dict[str, bytes], dict[str, object]]:
+    """A finished run's files, and the machine it ran on. Nothing is unpacked to disk."""
+    with tarfile.open(archive) as tar:
+        files = {
+            PurePosixPath(member.name).as_posix(): file.read()
+            for member in tar
+            if (file := tar.extractfile(member)) is not None
+        }
+
+    def text(name: str) -> str:
+        return files.get(name, b"").decode(errors="replace").strip()
+
+    ocr = ocr_providers(text("ocr.txt"))
+    gpu, _, driver = text("gpu.txt").partition(", ")
+    return files, {
+        "commit": commit,
+        "gpu": gpu,
+        "driver": driver,
+        "cpu": text("cpu.txt"),
+        "gpu_peak_mib": max(int(n) for n in text("memory.txt").split() if n.isdigit()),
+        "ocr": ocr,
+    }
+
+
+def _print_table(rows: list[dict]) -> None:
+    line = "{:<4} {:>8} {:>8} {:>12} {:>14}  {}"
+    print("\n" + line.format("Run", "index s", "p50 ms", "hit_exact@8", "GPU peak MiB", "OCR"))
+    for number, row in enumerate(rows, 1):
+        numbers = (row.get("index_s"), row.get("p50_ms"), row.get("metrics", {}).get("hit_exact@8"))
+        shown = ["-" if n is None else f"{n:.{d}f}" for n, d in zip(numbers, (1, 1, 2))]
+        print(line.format(number, *shown, row["colab"]["gpu_peak_mib"], row["colab"]["ocr"]))
+
+
+def _run_job(archive: Path, args: list[str], receive: Callable[..., None]) -> str:
+    """Rents a machine, runs the job on the course in `archive`, and returns the job's log."""
+    log: list[str] = []
+    try:
+        with rented(time.strftime("groundly-bench-%m%d-%H%M")) as machine:
+            send_course(machine, archive)
+            machine.send(JOB, f"{CONTENT}/colab_job.sh")
+            machine.run(start_code(args))
+            code = follow(machine, log, lambda *found: receive(machine, *found))
+            if code != 0:
+                raise ColabError(f"the job on the machine failed with exit code {code}")
+    except (ColabError, SystemExit) as exc:
+        if not log:
+            raise SystemExit(str(exc)) from None
+        RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+        saved = RESULTS_DIR / time.strftime("%Y%m%dT%H%M%S-colab-failed.log")
+        saved.write_text("".join(log))
+        raise SystemExit(f"{exc}\nThe job's log: {saved}") from None
+    except KeyboardInterrupt:
+        raise SystemExit(130) from None
+    return "".join(log)
+
+
+def run_bench(archive: Path, commit: str, runs: int, extra: list[str]) -> None:
+    rows: list[dict] = []
+
+    def receive(machine: Machine, name: str, _: list[str]) -> None:
+        local = archive.with_name(name)
+        machine.fetch(f"{CONTENT}/out/{name}", local)
+        files, ran_on = read_run(local, commit)
+        for path, content in files.items():
+            if path.startswith("results/"):
+                result = {**json.loads(content), "colab": ran_on}
+                RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+                saved = RESULTS_DIR / PurePosixPath(path).name
+                saved.write_text(json.dumps(result, indent=2) + "\n")
+                print(f"Saved {saved}", flush=True)
+                rows.append(result)
+
+    _run_job(archive, [commit, onnxruntime_version(ROOT), "bench", str(runs), *extra], receive)
+    if len(rows) < runs:
+        raise SystemExit(f"only {len(rows)} of {runs} results arrived")
+    _print_table(rows)
+
+
+def run_index(archive: Path, commit: str, subject: str, folder: str, bundle: Path) -> None:
+    ran_on: dict[str, object] = {}
+
+    def receive(machine: Machine, name: str, listed: list[str]) -> None:
+        local = archive.with_name(name)
+        machine.fetch(f"{CONTENT}/out/{name}", local)
+        files, facts = read_run(local, commit)
+        whole = archive.with_name("bundle")
+        with whole.open("wb") as joined:
+            for part in (n for n in listed if n.startswith("bundle.")):
+                machine.fetch(f"{CONTENT}/out/{part}", local)
+                joined.write(local.read_bytes())
+        if _sha256(whole) != files["bundle.sha256"].decode().split()[0]:
+            raise SystemExit("the bundle's SHA-256 changed on the way, so it wasn't kept")
+        RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+        shutil.move(whole, bundle)
+        ran_on.update(facts)
+
+    args = [commit, onnxruntime_version(ROOT), "index", subject, folder]
+    log = _run_job(archive, args, receive)
+    if not ran_on:
+        raise SystemExit("the job ended without a bundle")
+    print("\n" + "\n".join(f"{key}: {value}" for key, value in ran_on.items()))
+    print(f"Course: {bundle}\nImport it with: groundly import {bundle}")
+    if failed := re.findall(r"^failed +(.+)$", log, re.MULTILINE):
+        raise SystemExit("These files are not in it:\n" + "\n".join(failed))
+
+
 def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     extra: list[str] = []
@@ -253,11 +467,18 @@ def main(argv: list[str] | None = None) -> None:
         folder = args.folder.expanduser().resolve()
         if not folder.is_dir():
             raise SystemExit(f"no folder at {folder}")
+        bundle = RESULTS_DIR / f"{args.name}.groundly"
+        if bundle.exists():
+            raise SystemExit(f"{bundle} exists: move it, or choose another --name")
     with tempfile.TemporaryDirectory(prefix="groundly-colab-") as tmp:
         archive = Path(tmp) / "course.tgz"
         packed = pack(folder, archive)
         print(f"Commit {commit[:8]}, Tesla T4.")
         ask(folder, packed)
+        if args.command == "bench":
+            run_bench(archive, commit, args.runs, extra)
+        else:
+            run_index(archive, commit, args.name, folder.name, bundle)
 
 
 if __name__ == "__main__":
