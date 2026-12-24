@@ -113,8 +113,8 @@
             {after.mrr.toFixed(3)} after, on {QUERIES} queries.
           </li>
           <li>
-            Meaning alone tied with the full search: {meaning.hits} and {after.hits} exact pages in the top
-            eight.
+            Meaning alone found the exact page about as often as the full search: {meaning.hits} and
+            {after.hits} times.
           </li>
           <li>
             <a href="#pipeline">Swapping the splitter</a> keeps the text already read: indexing {FILES}

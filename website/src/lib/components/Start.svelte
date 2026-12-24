@@ -32,7 +32,7 @@
       <Commands />
       <p class="mt-[22px]">
         Change two parts of the third command: <code class="whitespace-nowrap">my-course</code> is
-        what you call the course from then on, in letters without accents, digits, <code>-</code> and
+        what you call the course from then on, in plain letters, digits, <code>-</code> and
         <code>_</code>, and <code>~/path/to/folder</code> is where its files are.
       </p>
       <p class="mt-[14px]">

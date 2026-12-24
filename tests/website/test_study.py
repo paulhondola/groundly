@@ -543,7 +543,7 @@ async def test_the_start_block_says_what_is_needed_and_what_comes_next(study):
         "a terminal",
         "2.7 GB",
         "2.3 GB",
-        "letters without accents, digits, - and _",
+        "in plain letters, digits, - and _",
         "“map my-course”",
         "http://127.0.0.1:8765/",
     ):
