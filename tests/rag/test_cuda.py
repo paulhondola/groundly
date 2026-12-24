@@ -138,7 +138,8 @@ def _read_scan(monkeypatch, *, stage, status="partial_success", cuda=True):
     error = ErrorItem(
         component_type=DoclingComponentType.MODEL,
         module_name=stage,
-        error_message="Failed to allocate memory\nfor requested buffer",
+        # RapidOCR hands on a whole traceback
+        error_message="Traceback (most recent call last):\n  File x\nFail: Failed to allocate memory\n",
         page_no=2,
     )
     monkeypatch.setattr(_FakeConverter, "errors", [error])
@@ -185,7 +186,9 @@ def test_a_page_the_gpu_failed_on_fails_the_file(monkeypatch, fresh_worker, caps
         _read_scan(monkeypatch, stage=stage, status=status)
     assert exit_info.value.code == extract_worker.EXIT_MODEL_UNAVAILABLE
     cause = capsys.readouterr().err.strip().splitlines()[-1]
-    assert "page 2" in cause and "Failed to allocate memory for requested buffer" in cause
+    assert cause == (
+        f"the GPU failed while reading page 2 ({stage}): Fail: Failed to allocate memory"
+    )
 
 
 @pytest.mark.parametrize(("stage", "cuda"), [("preprocess", True), ("ocr", False)])

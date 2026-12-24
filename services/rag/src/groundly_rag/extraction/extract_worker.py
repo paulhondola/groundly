@@ -236,7 +236,8 @@ def _exit_on_gpu_failure(errors: "Iterable[ErrorItem]") -> None:
     file isn't at fault, so it exits like a model that can't load."""
     for error in errors:
         if error.module_name in _GPU_STAGES:
-            cause = " ".join(error.error_message.split())
+            # RapidOCR hands on a whole traceback; its last line names the cause
+            cause = error.error_message.strip().splitlines()[-1]
             print(
                 f"the GPU failed while reading page {error.page_no} ({error.module_name}): {cause}",
                 file=sys.stderr,
