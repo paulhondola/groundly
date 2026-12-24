@@ -96,14 +96,14 @@
         <g data-page={page} onclick={() => (followed = page)}>
           <title>p. {page}, {TITLES[page]}: {places}</title>
           <path {d} fill="none" stroke="transparent" stroke-width="22" />
-          <path {d} fill="none" stroke={on ? "#fff" : "#3d4652"} stroke-width={on ? 3 : 2} />
+          <path {d} fill="none" stroke={on ? "#fff" : "var(--color-dim)"} stroke-width={on ? 3 : 2} />
           {#each points as [px, py], i (i)}
             <circle
               cx={px}
               cy={py}
               r={on ? 19 : 16}
               fill={on ? "#e7eaee" : "#1a1e25"}
-              stroke={on ? "#12151a" : "#4a5462"}
+              stroke={on ? "#12151a" : "var(--color-dim)"}
               stroke-width={on ? 3 : 1.5}
             /><text
               x={px}
@@ -120,7 +120,7 @@
     <div class="read">
       <h3 id="won" aria-live="polite">{headline(ranking)}</h3>
       <p id="why">{explain(ranking)}</p>
-      <ol id="order">
+      <ol id="order" class={[!rerank && "sums"]}>
         {#each ranking.final as page, i (page)}
           <li>
             <button
@@ -219,12 +219,15 @@
     }
   }
   @media (max-width: 480px) {
-    li button {
+    /* A sum is too long for the title's line. It goes below, in line with the title. */
+    .sums button {
       flex-wrap: wrap;
+      row-gap: 4px;
     }
-    li span:nth-child(3) {
+    .sums span:nth-child(3) {
       flex-basis: 100%;
-      padding-left: 1.6em;
+      padding-left: calc(1.6 * 15px + 8px);
+      white-space: normal;
     }
   }
 </style>

@@ -1,6 +1,6 @@
 <!-- The catalogue of swarm objects, for us. No page links to it. -->
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { prefersReducedMotion } from "svelte/motion";
 
   import SwarmCanvas from "#lib/components/SwarmCanvas.svelte";
   import { AGENTS, OBJECTS } from "#lib/swarm/catalogue.ts";
@@ -110,8 +110,8 @@
   const pairs = $state<Record<string, Swarm>>({});
   const object = $derived(OBJECTS[id]);
 
-  onMount(() => {
-    paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  $effect(() => {
+    paused = prefersReducedMotion.current;
   });
 
   // A change of state is shown by the canvas itself. Pressing what is already pressed plays it again.

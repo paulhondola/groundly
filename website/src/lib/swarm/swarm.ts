@@ -14,6 +14,7 @@ export type SwarmOptions = {
 type Shape = { object: SwarmObject; dots: Dot[] };
 
 const DOT = "#e7eaee";
+const IDLE = 30; // ms between two pictures while nothing happens but the dots' own motion
 
 export class Swarm {
   private canvas: HTMLCanvasElement;
@@ -25,6 +26,7 @@ export class Swarm {
   private p = 1;
   private last = 0;
   private request = 0; // the pending frame, or 0
+  private due = false; // whether the next frame draws however soon it comes
   private seen = true;
   private gone = false;
   private held = false;
@@ -91,6 +93,13 @@ export class Swarm {
 
   pause(on: boolean): void {
     this.paused = on;
+    this.wake();
+  }
+
+  /** Follows the reduced motion setting. While it is on, a change of object happens at once. */
+  calm(on: boolean): void {
+    this.still = on;
+    if (on && !this.held) this.p = 1;
     this.wake();
   }
 
@@ -166,17 +175,28 @@ export class Swarm {
   }
 
   private wake(): void {
+    this.due = true;
+    this.next();
+  }
+
+  private next(): void {
     if (this.request || !this.seen || this.gone) return;
     this.request = requestAnimationFrame((now) => {
       this.request = 0;
       if (this.gone) return;
+      // A skipped frame leaves the time alone, so that pausing redraws the picture last shown.
+      if (!this.due && now - this.last < IDLE) return this.next();
+      this.due = false;
       const dt = Math.min(0.05, (now - this.last) / 1000);
       this.last = now;
       if (!this.paused) this.t += dt;
       const morph = !this.held && this.p < 1;
-      if (morph) this.p = Math.min(1, this.p + dt / 1.3);
+      if (morph) {
+        this.p = Math.min(1, this.p + dt / 1.3);
+        this.due = true;
+      }
       this.draw();
-      if (!this.paused || morph) this.wake();
+      if (!this.paused || morph) this.next();
     });
   }
 }
