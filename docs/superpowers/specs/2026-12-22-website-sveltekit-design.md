@@ -50,7 +50,7 @@ It shares no code with `apps/web`. It has its own dark theme.
 | `src/routes/+page.svelte` | The study page |
 | `src/routes/research/`, `src/routes/engineering/` | The other two pages |
 | `src/routes/swarm/` | The object catalogue, for us |
-| `static/` | Mark, grain, the fonts with their licences and, until they are ported, the old pages |
+| `static/` | Mark, grain, the home-screen icon, the picture for shared links, `sitemap.xml`, `llms.txt`, the fonts with their licences and, until they are ported, the old pages |
 
 Every route is pre-rendered. The build goes to `website/build` and is not committed, because nobody installs it. A `BASE_PATH` environment variable sets the base path, so that the site also works under a sub-folder such as GitHub Pages uses. All internal links and assets respect it. A `404.html` is built. It says that the page wasn't found and links to Study. It also does so without JavaScript.
 
