@@ -203,7 +203,7 @@ In `test_retrieval.py`, on a store of 80 files of one passage where the 60 best 
 
 **Files:**
 - Modify: `C/rag.py` (`RagCachePruneRequest`), `R/index_store.py`, `R/app.py` (`_prune_cache`), `R/extraction/formats.py` (`skip_reason`), `S/infra/rag.py` (`prune_cache`), `S/modules/indexing/ports.py` (its docstring)
-- Test: `tests/rag/test_index_store.py`, `tests/rag/test_app.py`, `tests/contracts/test_http_rag.py`, `tests/security/test_linked_folders.py` (line 472 expects the text "not a regular file" for a pipe: it becomes an `OSError` with that `strerror`)
+- Test: `tests/rag/test_index_store.py`, `tests/rag/test_app.py`, `tests/contracts/test_http_rag.py`, `tests/security/test_linked_folders.py` (line 472 expects the text "not a regular file" for a pipe: it becomes an `OSError` with that `strerror`), `tests/e2e/test_acceptance.py`
 
 **Interfaces:**
 - Produces in `C/rag.py`: `representation: str = "default"` on `RagCachePruneRequest`.
@@ -218,7 +218,7 @@ In `test_retrieval.py`, on a store of 80 files of one passage where the 60 best 
 
 - [ ] **Step 1: Write the failing tests**
 
-`test_removed_files_leave_no_word_behind`: after `remove_files`, `chunks`, `files`, `vectors` and `sparse_terms` hold nothing of the file, no `block` of `chunks_fts_data` holds a word only that file had, and another file's search results are unchanged. Read the raw blocks: an `fts5vocab` table no longer lists the word even without `optimize`. FTS5 shortens words that share a beginning, so look for the bytes of the word without its first letter, and assert that they are there before the removal. Run it also for a file that was indexed, then failed (`replace_file(..., None, [], [])`), then removed. `test_a_search_that_is_reading_keeps_its_snapshot`. In `test_app.py`: `test_prune_deletes_passages_of_removed_files`; `test_prune_without_an_index_creates_none`; `test_prune_works_when_the_cache_is_unavailable`; `test_a_failed_deletion_is_a_warning_and_the_cache_is_still_pruned` (hold a write lock on `index.db`, and once with a manifest of another representation); `test_a_file_gone_before_rag_opens_it_fails`, for `.pdf` and `.txt`, one without read permission, a text file that opens but whose read raises `OSError`, and one with a folder in its place. In `test_http_rag.py`: `test_the_cleanup_waits_as_long_as_it_takes` reads the timeout of the request it receives.
+`test_removed_files_leave_no_word_behind`: after `remove_files`, `chunks`, `files`, `vectors` and `sparse_terms` hold nothing of the file, no `block` of `chunks_fts_data` holds a word only that file had, and another file's search results are unchanged. Read the raw blocks: an `fts5vocab` table no longer lists the word even without `optimize`. FTS5 shortens words that share a beginning, so look for the bytes of the word without its first letter, and assert that they are there before the removal. Run it also for a file that was indexed, then failed (`replace_file(..., None, [], [])`), then removed. `test_a_search_that_is_reading_keeps_its_snapshot`. In `test_app.py`: `test_prune_deletes_passages_of_removed_files`; `test_prune_without_an_index_creates_none`; `test_prune_works_when_the_cache_is_unavailable`; `test_a_failed_deletion_is_a_warning_and_the_cache_is_still_pruned` (hold a write lock on `index.db`, and once with a manifest of another representation); `test_a_file_gone_before_rag_opens_it_fails`, for `.pdf` and `.txt`, one without read permission, a text file that opens but whose read raises `OSError`, and one with a folder in its place. In `test_http_rag.py`: `test_the_cleanup_waits_as_long_as_it_takes` reads the timeout of the request it receives. Core already sends every missing file as `removed`, so in `tests/e2e/test_acceptance.py` `test_4_a_deleted_file_is_unavailable_but_searchable` becomes `test_4_a_deleted_file_leaves_search`: no hit names the deleted PDF.
 
 - [ ] **Step 2: Run them and watch them fail**
 
@@ -226,7 +226,7 @@ In `test_retrieval.py`, on a store of 80 files of one passage where the 60 best 
 
 - [ ] **Step 3: Implement**
 
-- [ ] **Step 4: Run `tests/rag`, `tests/contracts`, `tests/security/test_linked_folders.py` and `tests/integration/test_jobs_http.py` and see them pass**
+- [ ] **Step 4: Run `tests/rag`, `tests/contracts`, `tests/security/test_linked_folders.py`, `tests/integration/test_jobs_http.py` and `tests/e2e/test_acceptance.py` and see them pass**
 
 - [ ] **Step 5: Commit**
 
@@ -449,7 +449,7 @@ def parse_rules(raw: bytes) -> tuple[IgnoreRules | None, list[str]]:
 
 **Files:**
 - Modify: `S/modules/indexing/domain.py` (`Recorded`, `plan_source`, `SourcePlan`), `S/modules/indexing/application.py` (`SourceIndexer.run`, `_reconciliation_targets`), `S/modules/indexing/ports.py`, `S/modules/subjects/ports.py`, `S/modules/subjects/application.py` (`SubjectCatalog`), `S/modules/subjects/adapters/sql.py`, `tests/server/fakes.py`
-- Test: `tests/server/test_handlers.py`, `tests/server/test_scan.py`, `tests/server/test_subjects_store.py`, `tests/server/test_subject_catalog.py`, `tests/integration/test_jobs_http.py`, `tests/e2e/test_acceptance.py`
+- Test: `tests/server/test_handlers.py`, `tests/server/test_scan.py`, `tests/server/test_subjects_store.py`, `tests/server/test_subject_catalog.py`, `tests/integration/test_jobs_http.py`
 
 **Interfaces:**
 - Consumes: `Material.searchable`, `.waiting`, `.failed`, `save` with `status=None` (Task 1), a `prune_cache` that also deletes passages (Task 3).
@@ -494,7 +494,7 @@ In `test_subjects_store.py`, parametrized over `SqlSubjectStore` and `InMemorySu
 
 In `test_handlers.py`, on `SqlSubjectStore`: `test_the_scan_is_recorded_before_anything_is_sent` (the fake reads the rows when `index` is called); `test_a_run_that_dies_on_its_first_file_leaves_the_rest_waiting`, once with `RagUnavailable` and once with a cancel, for a new, a changed and a lost file; the next run sends exactly those and rechecks the evidence; `test_an_edit_that_was_undone_is_searchable_without_being_sent`; `test_a_touched_waiting_file_is_still_sent`, and a failed one; `test_a_waiting_file_of_a_source_that_returns_is_sent`; `test_a_known_file_that_cannot_be_read_fails_and_is_read_again`, its stored cause without the folder's path (edit the file, then lock it: locking alone changes neither size nor time, so the scan never opens it); `test_a_new_file_that_cannot_be_read_gets_no_row`; `test_a_lost_index_leaves_every_file_waiting`, a source on an unplugged drive included, while failed and skipped files keep their outcome; `test_an_empty_folder_deletes_no_passages`: the source's folder is swapped for an empty one and a run completes, another source is run, the files come back, and the last run reports `returned` and sends nothing; `test_a_deleted_file_does_not_bring_its_source_into_other_runs`; `test_files_of_a_source_removed_from_the_list_are_not_found`; `test_a_failed_cleanup_is_tried_again_by_the_next_run`.
 
-Change what now differs: `test_a_cancelled_run_reports_only_the_files_it_processed`, `test_a_cancel_during_the_scan_stops_before_the_rag_run` and the cancel tests near them find waiting rows where there were none; `test_a_committed_but_unrecorded_file_is_reprocessed_next_time` fails a later save, because the first is the scan's; `test_a_deleted_file_is_missing_and_kept_then_returns` sees the file indexed again after a clean-up; in `tests/e2e/test_acceptance.py`, `test_4_a_deleted_file_is_unavailable_but_searchable` becomes `test_4_a_deleted_file_leaves_search`.
+Change what now differs: `test_a_cancelled_run_reports_only_the_files_it_processed`, `test_a_cancel_during_the_scan_stops_before_the_rag_run` and the cancel tests near them find waiting rows where there were none; `test_a_committed_but_unrecorded_file_is_reprocessed_next_time` fails a later save, because the first is the scan's; `test_a_deleted_file_is_missing_and_kept_then_returns` sees the file indexed again after a clean-up.
 
 In `test_jobs_http.py`: `test_a_deleted_files_words_leave_the_index`, through a real run and then `index.db`. The end of `test_prune_warning_survives_empty_job_restart` changes: a scan that finds no file deletes nothing, so add a second file before the last run, and assert that the entries on disk before it are gone after it.
 
