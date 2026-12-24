@@ -43,7 +43,7 @@ logs/
 # Local v2 development environments and web output
 .venv-*/
 .svelte-kit/
-/apps/web/build/
+/apps/ui/build/
 
 # Local planning transcript
 /docs/refactoring-draft.md

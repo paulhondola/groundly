@@ -2,7 +2,7 @@
 
 A standalone, pre-rendered SvelteKit project that builds to static files any static host can serve. It needs Node and pnpm; the tests also need uv.
 
-In `website/`:
+In `web/`:
 
 ```bash
 pnpm install
@@ -17,7 +17,7 @@ The behavior tests use those two builds. From the repository root:
 
 ```bash
 uv run --locked playwright install --only-shell chromium
-uv run --locked pytest tests/website -q
+uv run --locked pytest tests/web -q
 ```
 
 | Folder                 | What it holds                                                                                                                                                                                                                                                                                                                                                                                            |
@@ -35,7 +35,7 @@ uv run --locked pytest tests/website -q
 
 ## Publishing
 
-A push to `main` that changes `website/` publishes the site to GitHub Pages, through `.github/workflows/website.yml`. It can also be started by hand from the Actions tab. The repository's Pages source must be set to GitHub Actions.
+A push to `main` that changes `web/` publishes the site to GitHub Pages, through `.github/workflows/web.yml`. It can also be started by hand from the Actions tab. The repository's Pages source must be set to GitHub Actions.
 
 ## Changing things
 
@@ -49,10 +49,10 @@ A push to `main` that changes `website/` publishes the site to GitHub Pages, thr
 | How a component looks                                                            | The `.css` file beside it. `<style src>` in the component loads it through a step in `vite.config.ts`, and its rules apply to that component only, except inside `:global`                                                                                                                    |
 | A colour                                                                         | `@theme` in `src/app.css`. A colour used in more than one place has a name there; canvas drawings read it through `src/lib/theme.ts`. `src/app.html` repeats `bg` for the browser's own bar                                                                                                   |
 | A dot object                                                                     | `src/lib/swarm/objects/`, one file each. [docs/design/swarm](../docs/design/swarm/README.md) says how to add one                                                                                                                                                                              |
-| A page's address, or the list of pages                                           | `src/lib/pages.ts`, the links in `src/lib/components/TopBar.svelte`, `static/sitemap.xml` and `static/llms.txt`; `tests/website/test_crawlers.py` compares them                                                                                                                               |
+| A page's address, or the list of pages                                           | `src/lib/pages.ts`, the links in `src/lib/components/TopBar.svelte`, `static/sitemap.xml` and `static/llms.txt`; `tests/web/test_crawlers.py` compares them                                                                                                                                   |
 | What AI agents read about Groundly                                               | `static/llms.txt`. Update it with the Planned labels and the commands                                                                                                                                                                                                                         |
 | The picture shown for a shared link                                              | `static/share.png`, and `IMAGE` in `src/lib/components/SitePage.svelte`, which describes it. It is a screenshot, at twice the size, of a 600 by 315 page with the name in Dune Rise, one line in Geist and the book from `src/lib/swarm/objects/book.ts`, drawn by `Swarm` with `still: true` |
 
-Some tests hold what the site says and draws today, so a deliberate change fails them. The tests in `tests/website/` repeat some text, the commands among them. Tests also compare the dot objects (their shapes, names and order), the pinned scenes, and the OCR and ranking demos with `recorded/`. When you change a pinned scene on purpose, look at it, run `node recorded/update.js`, and commit the new recording with it. The hand-written site is gone, so nothing records the rest again: change the matching entry or expectation by hand, or remove it, in the same commit.
+Some tests hold what the site says and draws today, so a deliberate change fails them. The tests in `tests/web/` repeat some text, the commands among them. Tests also compare the dot objects (their shapes, names and order), the pinned scenes, and the OCR and ranking demos with `recorded/`. When you change a pinned scene on purpose, look at it, run `node recorded/update.js`, and commit the new recording with it. The hand-written site is gone, so nothing records the rest again: change the matching entry or expectation by hand, or remove it, in the same commit.
 
 The course, slide and past answers in the practice question are invented, and so are the slide and the ranked pages in the research demos.

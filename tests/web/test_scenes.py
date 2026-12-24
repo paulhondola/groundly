@@ -5,7 +5,7 @@ from itertools import pairwise
 import pytest
 from playwright.async_api import expect
 
-from tests.website.scenes import (
+from tests.web.scenes import (
     DRAWN,
     FRAMES,
     NOTE_LABELS,

@@ -3,7 +3,7 @@
 import pytest
 from playwright.async_api import expect
 
-from tests.website.scenes import DRAWN
+from tests.web.scenes import DRAWN
 
 NAMES = [
     "Orb",
