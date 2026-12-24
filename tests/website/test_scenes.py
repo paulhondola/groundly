@@ -15,7 +15,7 @@ from tests.website.scenes import (
 
 SCENES = {"engineering.html": ["board", "run"], "research.html": ["pipeline"]}
 # A phone held upright with its toolbar showing, a laptop's low window, and a phone held sideways.
-PINNED = [(360, 560), (375, 553), (390, 664), (1280, 600)]
+PINNED = [(360, 512), (360, 560), (375, 553), (390, 664), (1280, 600)]
 UNPINNED = [(320, 256), (320, 568), (844, 390)]
 
 
@@ -71,6 +71,9 @@ async def test_a_low_phone_tells_every_line_beside_a_steady_drawing(open_page, s
             assert await is_pinned(page, scene)
             listed = await page.locator(f"#{scene} .beats li").all_text_contents()
             assert await lines_while_scrolling(page, scene) == listed
+            # A screen reader gets the whole list, though only one line shows.
+            items = page.locator(f"#{scene}").get_by_role("listitem")
+            await expect(items).to_have_count(len(listed))
             frames = await labels_while_scrolling(page, scene)
             assert len({frame["height"] for frame in frames}) == 1
 
@@ -88,12 +91,48 @@ async def test_a_screen_too_small_for_a_scene_lists_it(open_page, site, screen):
             assert min(box["width"], box["height"]) > 200
             await expect(page.locator(f"#{scene} .beat")).to_be_hidden()
             await expect(page.locator(f"#{scene} .way")).to_be_hidden()
+            assert await is_still(page, scene)
+
+
+async def is_still(page, scene):
+    """Whether the canvas shows one picture wherever the page is scrolled to."""
+    start = (await page.evaluate(SPAN, scene))[0]
+    pictures = set()
+    for y in (start - 100, start + 100, start + 250):
+        await page.evaluate("(y) => scrollTo({ top: y, behavior: 'instant' })", y)
+        await page.evaluate(FRAMES)
+        pictures.add(await page.locator(f"#{scene} canvas").evaluate("(c) => c.toDataURL()"))
+    return len(pictures) == 1
+
+
+async def test_reduced_motion_stops_a_scene_while_the_page_is_open(open_page, site):
+    page = await open_page(viewport=size(1440, 900))
+    await page.goto(site + "research.html")
+    start, end = await page.evaluate(SPAN, "pipeline")
+    playing = start + (end - start) * 0.2
+    await page.evaluate("(y) => scrollTo({ top: y, behavior: 'instant' })", playing)
+    await page.evaluate(FRAMES)
+    canvas = page.locator("#pipeline canvas")
+    played = await canvas.evaluate("(c) => c.toDataURL()")
+    await page.emulate_media(reduced_motion="reduce")
+    await page.evaluate(FRAMES)
+    stopped = await canvas.evaluate("(c) => c.toDataURL()")
+    assert stopped != played
+    assert await is_still(page, "pipeline")
+    assert await canvas.evaluate("(c) => c.toDataURL()") == stopped
 
 
 # The heights a phone has with its toolbar showing and hidden.
 @pytest.mark.parametrize(
     "width,low,high",
-    [(360, 560, 660), (375, 553, 650), (390, 664, 764), (320, 460, 548), (844, 340, 390)],
+    [
+        (360, 512, 568),
+        (360, 560, 660),
+        (375, 553, 650),
+        (390, 664, 764),
+        (320, 460, 548),
+        (844, 340, 390),
+    ],
 )
 @pytest.mark.parametrize("scene", ["board", "run"])
 async def test_a_phones_toolbar_leaves_the_visitor_in_the_scene(
@@ -119,6 +158,9 @@ async def test_a_scene_shows_its_place_and_a_way_past(open_page, site, screen):
     await page.goto(site + "engineering.html#board")
     place = page.locator("#board .way span[aria-hidden=true]")
     await expect(place).to_have_text("1 of 9")
+    # The link lands where the scene is pinned, or its line would hang below the screen.
+    assert abs(await page.locator("#board").evaluate("(s) => s.getBoundingClientRect().top")) <= 1
+    await expect(page.locator("#board .beat")).to_be_in_viewport(ratio=1)
     start, end = await page.evaluate(SPAN, "board")
     middle = start + (end - start) * 0.5
     await page.evaluate("(y) => scrollTo({ top: y, behavior: 'instant' })", middle)
@@ -127,7 +169,7 @@ async def test_a_scene_shows_its_place_and_a_way_past(open_page, site, screen):
     skip = page.get_by_role("link", name="Skip the scene “Four ways in, one core.”")
     await expect(skip).to_be_in_viewport(ratio=1)
     box = await skip.bounding_box()
-    assert box["height"] >= 24
+    assert min(box["width"], box["height"]) >= 44
     await skip.press("Enter")
     # The scene has gone behind the top bar, but for a little of its empty edge.
     bar = (await page.locator("header").first.bounding_box())["height"]

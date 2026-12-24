@@ -132,10 +132,7 @@ export const board: Scene = {
     modules.forEach((p, i) => {
       wire(hub, p, 0.16);
       dot(...p, mr, 0.5 + 0.5 * busy(i));
-      /* The wires meet a dot from the sides, or from above and below on phones. */
-      if (!small) word(MODULES[i], p[0], p[1] - mr - 4, 12.5, busy(i), 600);
-      else if (i < 8) word(MODULES[i], p[0] + 6, p[1] + 16, 12.5, busy(i), 600, "left");
-      else word(MODULES[i], p[0] - 6, p[1] + 16, 12.5, busy(i), 600, "right");
+      word(MODULES[i], p[0], p[1] + (small ? 19 : -mr - 4), 12.5, busy(i), 600);
     });
     const data = place(0.43, 0.945);
     const guarded = 0.6 + 0.4 * during(t, 0.33, 0.44);

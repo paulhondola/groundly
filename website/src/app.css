@@ -207,13 +207,19 @@
   /* High contrast themes replace colours, so what only a colour said is said in theirs. Important
      here outranks a component's own rules, which are in no layer. */
   @media (forced-colors: active) {
-    button[aria-pressed="true"],
-    a[aria-current] {
+    button[aria-pressed="true"] {
       forced-color-adjust: none;
       background: Highlight !important;
       border-color: Highlight !important;
       color: HighlightText !important;
       outline-color: CanvasText;
+    }
+    /* A transparent border shows in these themes, so the other pages would look current too. */
+    a[aria-current] {
+      border-color: Highlight !important;
+    }
+    nav a:not([aria-current]) {
+      border-color: Canvas !important;
     }
     /* A drawing keeps its own colours, on the dark it was drawn for. The slide has its own paper. */
     :is(svg, canvas)[role="img"] {

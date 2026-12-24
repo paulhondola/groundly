@@ -3,6 +3,7 @@
      pinned: one still drawing, and every line is listed. -->
 <script lang="ts">
   import { untrack } from "svelte";
+  import { prefersReducedMotion } from "svelte/motion";
 
   import { clamp } from "#lib/maths.ts";
   import { beatAt, type Scene } from "#lib/scene.ts";
@@ -72,6 +73,12 @@
       };
     });
   }
+
+  // Turning reduced motion on or off changes the layout, but not always the canvas's size.
+  $effect(() => {
+    void prefersReducedMotion.current;
+    repaint?.();
+  });
 </script>
 
 <svelte:window onscroll={() => repaint?.()} />
@@ -163,14 +170,17 @@
     grid-area: 1 / 1;
   }
   .way {
+    max-width: none;
     display: flex;
     align-items: baseline;
     gap: 16px;
     color: var(--color-mute);
     font-variant-numeric: tabular-nums;
   }
+  /* A thumb's size, without moving anything. */
   .way a {
-    padding-block: 4px;
+    padding: 12px;
+    margin: -12px;
   }
   .end {
     position: absolute;
@@ -201,10 +211,12 @@
       justify-content: space-between;
     }
   }
-  /* No phone crosses these limits when its toolbar hides or shows, which would throw a visitor in the
-     middle of a scene several screens along the page: the height lies above every phone held sideways
-     and below every phone held upright, and a toolbar never changes the width. */
-  @media (prefers-reduced-motion: reduce), (scripting: none), (max-height: 540px), (max-width: 340px) {
+  /* A phone must not cross these limits when its toolbar hides or shows, which would throw a visitor
+     in the middle of a scene several screens along the page. The limits lie above the phones held
+     sideways and below the ones held upright (512 px on a 640 px screen with navigation keys). A
+     toolbar never changes the width. */
+  @media (prefers-reduced-motion: reduce), (scripting: none), (max-height: 500px),
+    (max-height: 540px) and (orientation: landscape), (max-width: 340px) {
     .rewind {
       height: auto;
     }

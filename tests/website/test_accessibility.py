@@ -252,10 +252,13 @@ async def test_high_contrast_themes_keep_states_and_data(open_page, site, scheme
         return colours[0]
 
     canvas = await painted("body")
-    marked = await painted('nav [aria-current="page"]')
+    border = "(all) => all.map((link) => getComputedStyle(link).borderBottomColor)"
+    [current] = await page.locator('nav [aria-current="page"]').evaluate_all(border)
+    assert current != canvas
+    others = await page.locator("nav a:not([aria-current])").evaluate_all(border)
+    assert set(others) == {canvas}
+    marked = await painted('#faults [aria-pressed="true"]')
     assert marked != canvas
-    assert await painted("nav a:not([aria-current])") != marked
-    assert await painted('#faults [aria-pressed="true"]') == marked
     assert await painted('#faults [aria-pressed="false"]') != marked
     assert await painted('#order [aria-pressed="true"]') == marked
     for data in (".hits i:not(.o)", ".mrr i"):

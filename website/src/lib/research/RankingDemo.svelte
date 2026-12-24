@@ -227,6 +227,7 @@
     .sums span:nth-child(3) {
       flex-basis: 100%;
       padding-left: calc(1.6 * 15px + 8px);
+      white-space: normal;
     }
   }
 </style>
