@@ -56,12 +56,14 @@ Use `uv add --package <member> <dependency>` for runtime dependencies. The CLI a
 Embedding, reranking and page layout use an NVIDIA card without any setup. OCR stays on the CPU until you replace `onnxruntime` with its GPU package, at the version in `uv.lock`:
 
 ```sh
-uv pip uninstall --python .venv/bin/python onnxruntime
+uv pip uninstall --python .venv/bin/python onnxruntime onnxruntime-gpu
 uv pip install --python .venv/bin/python onnxruntime-gpu==1.32.0
 .venv/bin/python -c "import onnxruntime; print(onnxruntime.get_available_providers())"
 ```
 
-The last command must list `CUDAExecutionProvider`. Keep `--python`: without it, uv can change another environment, and OCR stays on the CPU without an error. `uv sync` puts the CPU package back, and so does `uv run` without `--no-sync`. Pages that were already read on the CPU aren't read again.
+The last command must list `CUDAExecutionProvider`. That shows the right package is installed, not that the card works: if ONNX Runtime can't use the card, OCR runs on the CPU. Indexing a small test course peaked at 4.4 GB of GPU memory on a Tesla T4, and smaller cards haven't been tested.
+
+Keep `--python`: without it, uv can change another environment, and OCR stays on the CPU without an error. `uv sync` puts the CPU package back, and so does `uv run` without `--no-sync`. Run the three commands again after either. Pages that were already read on the CPU aren't read again.
 
 ## Planning and migration
 

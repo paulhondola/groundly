@@ -323,9 +323,10 @@ def cuda_available() -> bool:
 def forward_batch() -> int:
     """Inputs per forward pass: texts when embedding, query-passage pairs when reranking. A batch
     is padded to its longest input, and on Apple's MPS that padding costs more than batching
-    saves: one input per pass is the fastest there. On CUDA (measured on a T4) four is fastest
-    for reranking and as fast as eight for embedding. Larger batches lose again: they pad more,
-    and FlagEmbedding runs the longest batch twice to check that it fits in memory."""
+    saves: one input per pass is the fastest there. On CUDA (measured on a T4) four was
+    the fastest of 1, 4 and 12 for reranking and as fast as eight for embedding. Larger batches
+    lose again: they pad more, and FlagEmbedding runs the longest batch twice to check that it
+    fits in memory."""
     return 4 if cuda_available() else 1
 
 

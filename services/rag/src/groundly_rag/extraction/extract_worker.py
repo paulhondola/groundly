@@ -190,7 +190,7 @@ def _converter(ocr_lang: str | None):
     # (decision 15) is also passed as Rec.lang_type, because docling maps ISO codes to a
     # "latin" model group that rapidocr's default multilingual rec model rejects. Any model
     # fetch is sha256-pinned and happens in initialize_pipeline (EXIT_MODEL_UNAVAILABLE).
-    cuda_params = _cuda_ocr_params()
+    cuda_params = _model_step(_cuda_ocr_params)
     ocr_options = (
         RapidOcrOptions(
             backend="onnxruntime",

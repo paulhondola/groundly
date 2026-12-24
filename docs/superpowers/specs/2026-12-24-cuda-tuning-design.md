@@ -49,7 +49,7 @@ One Colab Tesla T4 with 2 CPU cores, synthetic input only: 384 texts, 20 searche
 **Embedder and reranker** (`embedding/embeddings.py`, `reranker.py`)
 
 - One helper says whether PyTorch is loaded and sees a CUDA device. It never imports PyTorch, so Apple Silicon's long-running process stays free of it.
-- `FORWARD_BATCH` becomes 4 when the helper says yes and 1 otherwise. One value serves both models: on the T4, 4 and 8 embed equally fast, and 4 is the fastest for reranking.
+- `FORWARD_BATCH` becomes 4 when the helper says yes and 1 otherwise. One value serves both models: on the T4, 4 and 8 embed equally fast, and 4 was the fastest of 1, 4 and 12 for reranking.
 - The reranker is built with fp16 when the helper says yes. MLX already runs it in 16-bit, so CUDA moves closer to the Mac.
 - MLX ignores the batch size, as it does today.
 

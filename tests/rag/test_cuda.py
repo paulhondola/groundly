@@ -98,3 +98,17 @@ def test_ocr_uses_cuda_only_when_onnxruntime_offers_it(monkeypatch, lang, cuda):
         options = converter.format_to_options[fmt].pipeline_options.ocr_options
         assert options.rapidocr_params == expected
     assert len(preloaded) == cuda
+
+
+def test_a_broken_onnxruntime_is_the_environments_failure_not_the_files(monkeypatch):
+    """The indexer drops a bad file's earlier passages and keeps them when a model can't load."""
+    import onnxruntime
+
+    def broken():
+        raise RuntimeError("libcudart.so: cannot open shared object file")
+
+    monkeypatch.setattr(onnxruntime, "get_available_providers", broken)
+    extract_worker._converter.cache_clear()
+    with pytest.raises(SystemExit) as exit_info:
+        extract_worker._converter(None)
+    assert exit_info.value.code == extract_worker.EXIT_MODEL_UNAVAILABLE
