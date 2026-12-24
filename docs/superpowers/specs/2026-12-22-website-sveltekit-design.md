@@ -75,7 +75,7 @@ One page at a time: Study first, because it sets up everything shared, then Rese
 
 **The catalogue.** `docs/design/swarm/index.html` loads the old `swarm.js`, so it moves to the `/swarm` route with everything it does now. No page links to it, and it is marked `noindex`. `docs/design/swarm/README.md` stays the written list, with its links and its "add an object" steps corrected.
 
-**Pinned scenes.** Research has one and Engineering has two: a canvas stays in place while scrolling plays a drawing, with one line of text at a time. They are not part of the swarm. One component replaces `scenes.js`. It takes the lines, the drawing function and the moment to show when nothing moves. With reduced motion, or on a screen too low or narrow for the drawing, nothing is pinned: one still drawing, with every line listed. A pinned scene shows which line it has reached and a link past its end. The drawing functions depend only on the canvas, its size and the time from 0 to 1.
+**Pinned scenes.** Research has one and Engineering has two: a canvas stays in place while scrolling plays a drawing, with one line of text at a time. They are not part of the swarm. One component replaces `scenes.js`. It takes the lines, the drawing function and the moment to show when nothing moves. With reduced motion, or on a screen too low or narrow for the drawing, nothing is pinned: one still drawing, with every line listed. A pinned scene shows which line it has reached and a link past its end. The drawing functions depend only on what they are given: the canvas, its size, the ink and background colours, and the time from 0 to 1.
 
 ## The pages
 
@@ -110,7 +110,7 @@ Accessibility stays at least as good as today: keyboard use of the question, the
 
 ## Layout and CSS
 
-Decided on 2026-12-24, after the port, for [issue 86](https://github.com/paulhondola/groundly/issues/86). The folders above stay. Visitors see no difference.
+Decided on 2026-12-24, after the port, for [issue 86](https://github.com/paulhondola/groundly/issues/86). The folders above stay. Visitors see no difference. So far only the colours are done: until its pull request lands, a component keeps its CSS in its own `<style>` block, and `src` on a `<style>` drops the CSS without a word.
 
 - **A long page is split by section.** Each section of Research becomes a component in `src/lib/research/sections/`, and the page keeps its scroll stories, its pinned scene and the order of its sections. On Engineering only "Nine modules" moves, because it holds most of that page's CSS. Study's page stays in one file.
 - **A component's CSS is in a file beside it.** `Versions.svelte` loads `Versions.css` with `<style src="./Versions.css"></style>`, and the CSS still applies to that component only. Svelte ignores `src`, so a small preprocess step in `vite.config.ts` reads the file. Pages have no CSS file: what they share is in `src/app.css`.
@@ -120,18 +120,19 @@ Decided on 2026-12-24, after the port, for [issue 86](https://github.com/paulhon
 - **The recorded drawings stay.** They caught wrong drawings that the browser tests missed.
 - **Rejected dot objects go.** Six objects appear only on `/swarm`. The five marked "Not used" in the [object list](../../design/swarm/README.md) are deleted. The dome is marked "Agreed" but is on no page, so whether it stays is still open.
 
-Three layouts were compared with leaving Research as it was, by adding the same second comparison card to each. The change took about as many new lines in all four, so the split is for finding things, not for smaller changes.
+Three layouts were compared with leaving Research as it was, by adding the same second comparison card to each: sections as components, the same with CSS modules, and everything beside the route. The change took about as many new lines in all four, so the split is for finding things, not for smaller changes.
 
 | Option | Why not |
 | --- | --- |
 | Everything for one page beside its route | Moves 16 more files, and Study, at the root of `src/routes/`, has no folder of its own |
 | Research in one file | 924 lines, 265 of them CSS that doesn't show which section it belongs to, and it grows with every comparison |
+| Sections with `<style>` blocks | The fallback if the preprocess step is ever dropped. It needs no build step, but the CSS stays in the `.svelte` files, where it is most of `Practice` and `Versions` |
 | CSS modules | Nothing reports a misspelt class, rules on plain elements apply to the whole page, and tests can't select by class |
 | Tailwind for everything | Tried on `Versions`: fewer lines, but mostly one-off values in brackets, a heavier page, and misspelt classes go unnoticed |
 
 The combination was tried on a copy before it was chosen: every element kept its size, text and style at 1440, 768 and 375 px, and all tests passed. If the preprocess step ever stops working, the build and the type check still pass, but the browser tests fail.
 
-The work goes in this order, one pull request each: colours, the CSS files of every component there is now, the Research split, the Engineering split, then the shared data and the rejected dot objects.
+The work goes in this order, one pull request each: colours, the CSS files of every component there is now (with the preprocess step and the stricter type check), the Research split, the Engineering split, then the shared data and the rejected dot objects.
 
 ## Checks
 
