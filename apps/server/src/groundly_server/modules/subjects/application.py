@@ -404,6 +404,9 @@ class OpenMaterialHandler:
             materials = await self._store.materials(subject)
         except (SubjectNotFound, SourcesFileInvalid, StoreTooNew) as exc:
             raise MaterialUnreadable("unknown material") from exc
-        if not any((m.source, m.relative_path) == (source, q.relative_path) for m in materials):
+        if not any(
+            m.available and (m.source, m.relative_path) == (source, q.relative_path)
+            for m in materials
+        ):
             raise MaterialUnreadable("unknown material")
         return await asyncio.to_thread(self._files.open_pdf, root, q.relative_path)

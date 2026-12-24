@@ -643,21 +643,21 @@ class NotSearchable(RuntimeError):
 - An index that doesn't exist yet, or needs rebuilding, is still refused by name, as today, by search and by both gates.
 - The three `stale` fields stay in the contract until Task 9. Pass `False`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `test_handlers.py`, with a fake RAG that runs a callback before it answers: `test_a_search_names_the_files_to_leave_out`; `test_a_hit_whose_file_changed_during_the_search_is_dropped`, with `explain` still aligned; `test_a_page_read_is_refused_with_its_cause` for a changed, a new, a failed and a skipped file, after which RAG wasn't asked; `test_a_page_read_is_refused_when_the_scan_moved_meanwhile`, with passages returned and with none; `test_a_deleted_files_page_is_unknown`; `test_past_the_last_page_is_empty`. In `test_headings.py`: `test_found_files_without_text_are_named`, a new one included; `test_a_path_whose_files_all_wait_never_asks_rag`; `test_headings_of_a_file_that_changed_meanwhile_are_not_returned`; `test_a_path_without_a_found_file_is_unknown`.
 
 In `test_core_paths.py`: `test_a_refused_page_says_why_on_every_host` (409, the tool and the resource give the same text). The test that writes a wrong revision by SQL and expects `stale: true` now expects no hit. In `test_material_route.py`, `test_known_pdf_is_served_regardless_of_status_or_availability` becomes `test_a_pdf_is_served_while_the_last_scan_found_it`: waiting, failed and indexed are 200, a file not found is 404.
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 `uv run --locked pytest tests/server/test_handlers.py tests/server/test_headings.py tests/security/test_material_route.py -q`
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
-- [ ] **Step 4: Run `tests/server`, `tests/integration/test_core_paths.py`, `tests/integration/test_topic_map.py`, `tests/security`, `tests/relay` and `tests/architecture` and see them pass**
+- [x] **Step 4: Run `tests/server`, `tests/integration/test_core_paths.py`, `tests/integration/test_topic_map.py`, `tests/security`, `tests/relay` and `tests/architecture` and see them pass**
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `feat(retrieval): read only files that match their last scan`
 

@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import sqlite3
+from dataclasses import replace
 
 import pytest
 from groundly_contracts.api import HitExplain
@@ -26,6 +27,7 @@ from groundly_server.modules.jobs.ports import JobStore
 from groundly_server.modules.retrieval import (
     GetPage,
     InvalidCitation,
+    NotSearchable,
     Search,
     UnknownMaterial,
     citation_uri,
@@ -62,6 +64,9 @@ class FakeRag:
         self.fail = set(fail)
         self.events = events
         self.held = {}  # (source, relative_path) -> the revision the index holds
+        self.during = None  # awaited while a read waits for this reply
+        self.search_requests = []
+        self.page_requests = []
 
     async def index(self, request, accepted=None):
         self.requests.append(request)
@@ -110,6 +115,9 @@ class FakeRag:
         return []
 
     async def search(self, request):
+        self.search_requests.append(request)
+        if self.during:
+            await self.during()
         return RagSearchResponse(
             hits=[
                 RagHit(
@@ -126,7 +134,9 @@ class FakeRag:
         )
 
     async def page(self, request):
-        self.page_requests = [*getattr(self, "page_requests", []), request]
+        self.page_requests.append(request)
+        if self.during:
+            await self.during()
         return RagPageResponse(
             chunks=[
                 RagChunk(
@@ -736,11 +746,11 @@ def test_citation_omits_the_fragment_without_a_page():
     )
 
 
-async def test_hits_from_a_missing_file_are_unavailable(tmp_path):
+async def test_a_missing_files_passages_are_dropped(tmp_path):
     w, corpus = await _indexed_demo(tmp_path)
     (corpus / "Lectures" / "01 processes.pdf").unlink()
     await w.index("demo")
-    assert (await _search(w)).hits[0].available is False
+    assert (await _search(w)).hits == []
 
 
 async def test_hits_from_an_unplugged_source_are_unavailable(tmp_path):
@@ -795,13 +805,11 @@ async def test_an_outcome_at_another_revision_than_sent_is_refused(tmp_path):
         await World(tmp_path, rag).link_and_index("os", _two_files(tmp_path))
 
 
-async def test_a_passage_from_an_earlier_revision_is_marked_stale(tmp_path):
+async def test_a_passage_from_an_earlier_revision_is_dropped(tmp_path):
     w, _ = await _indexed_demo(tmp_path)
-    hit = (
-        await SearchHandler(w.catalog, FakeRag(hit_sha="0" * 64)).handle(Search("demo", "deadlock"))
-    ).hits[0]
-    assert (hit.available, hit.stale) == (True, True)
-    assert (await _search(w)).hits[0].stale is False
+    search = SearchHandler(w.catalog, FakeRag(hit_sha="0" * 64))
+    assert (await search.handle(Search("demo", "deadlock"))).hits == []
+    assert len((await _search(w)).hits) == 1
 
 
 async def test_a_passage_of_a_file_core_does_not_know_is_never_returned(tmp_path, caplog):
@@ -826,20 +834,13 @@ async def test_a_rebuilt_index_brings_back_the_sources_that_were_not_chosen(tmp_
     assert sent == {("labs", "l.md"), ("corpus", "a.md"), ("corpus", "b.md")}
 
 
-async def test_get_page_tracks_availability_staleness_and_unknowns(tmp_path):
+async def test_get_page_tracks_availability_and_unknowns(tmp_path):
     w, corpus = await _indexed_demo(tmp_path)
     uri = citation_uri("demo", "corpus", "Lectures/01 processes.pdf", 3)
 
     page = await GetPageHandler(w.catalog, FakeRag()).handle(GetPage(uri))
     assert (page.uri, len(page.chunks)) == (uri, 1)
-    assert (page.chunks[0].uri, page.chunks[0].available, page.chunks[0].stale) == (
-        uri,
-        True,
-        False,
-    )
-
-    stale = await GetPageHandler(w.catalog, FakeRag(hit_sha="0" * 64)).handle(GetPage(uri))
-    assert (stale.chunks[0].available, stale.chunks[0].stale) == (True, True)
+    assert (page.chunks[0].uri, page.chunks[0].available) == (uri, True)
 
     shutil.rmtree(corpus)
     unavailable = await GetPageHandler(w.catalog, FakeRag()).handle(GetPage(uri))
@@ -859,6 +860,144 @@ async def test_get_page_tracks_availability_staleness_and_unknowns(tmp_path):
         await GetPageHandler(w.catalog, FakeRag()).handle(
             GetPage("groundly://demo/corpus/%2e%2e/x.pdf")
         )
+
+
+LECTURE = "Lectures/01 processes.pdf"
+NEW_SHA = "f" * 64
+THEN_INDEX = " — connect its source if it is unplugged, then run `groundly index demo`"
+
+
+async def _set(w, path=LECTURE, **values):
+    """Change what `subject.db` says of one file of the demo course, adding it if unknown."""
+    row = next(iter(await w.store.materials("demo")))
+    known = {m.relative_path: m for m in await w.store.materials("demo")}
+    await w.store.save("demo", [replace(known.get(path, row), relative_path=path, **values)])
+
+
+def _page_uri(path=LECTURE):
+    return citation_uri("demo", "corpus", path, 3)
+
+
+async def test_a_search_names_the_files_to_leave_out(tmp_path):
+    w, _ = await _indexed_demo(tmp_path)
+    await _set(w, "new.md", status=None)
+    await _set(w, "broken.md", status="failed", error="broken")
+    await _set(w, "gone.md", available=False)
+    rag = FakeRag()
+
+    await SearchHandler(w.catalog, rag).handle(Search("demo", "deadlock"))
+
+    assert [(f.source, f.relative_path) for f in rag.search_requests[0].leave_out] == [
+        ("corpus", "broken.md"),
+        ("corpus", "gone.md"),
+        ("corpus", "new.md"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "change", [{"sha256": NEW_SHA, "status": None}, {"sha256": NEW_SHA}, {"available": False}]
+)
+async def test_a_hit_whose_file_changed_during_the_search_is_dropped(tmp_path, change):
+    w, _ = await _indexed_demo(tmp_path)
+    await _set(w, "other.md")
+
+    def hit(path, rank):
+        return RagHit(
+            source="corpus",
+            relative_path=path,
+            sha256=X_SHA,
+            page=1,
+            heading_path=None,
+            text=path,
+            handle="a1" * 8,
+            score=1 / (60 + rank),
+            explain=RagHitExplain(
+                channels={"dense": rank}, fused_score=1 / (60 + rank), fused_rank=rank
+            ),
+        )
+
+    class TwoHits(FakeRag):
+        async def search(self, request):
+            await _set(w, **change)
+            return RagSearchResponse(hits=[hit(LECTURE, 1), hit("other.md", 2)])
+
+    result = await SearchHandler(w.catalog, TwoHits()).handle(
+        Search("demo", "deadlock", explain=True)
+    )
+
+    assert [h.relative_path for h in result.hits] == ["other.md"]
+    assert result.explain is not None
+    assert [e.fused_rank for e in result.explain] == [2]
+
+
+@pytest.mark.parametrize(
+    ("path", "values", "cause"),
+    [
+        (LECTURE, {"sha256": NEW_SHA, "status": None}, "changed since it was indexed" + THEN_INDEX),
+        ("new.md", {"status": None}, "isn't indexed yet" + THEN_INDEX),
+        (LECTURE, {"status": "failed", "error": "broken"}, "couldn't be read: broken"),
+        (LECTURE, {"status": "skipped", "error": "too big"}, "isn't read: too big"),
+    ],
+    ids=["changed", "new", "failed", "skipped"],
+)
+async def test_a_page_read_is_refused_with_its_cause(tmp_path, path, values, cause):
+    w, _ = await _indexed_demo(tmp_path)
+    await _set(w, path, **values)
+    rag = FakeRag()
+
+    with pytest.raises(NotSearchable) as exc:
+        await GetPageHandler(w.catalog, rag).handle(GetPage(_page_uri(path)))
+
+    assert str(exc.value) == f"corpus/{path} {cause}"
+    assert rag.page_requests == []
+
+
+@pytest.mark.parametrize("passages", [True, False], ids=["passages", "none"])
+@pytest.mark.parametrize(
+    "change",
+    [{"sha256": NEW_SHA, "status": None}, {"sha256": NEW_SHA}],
+    ids=["waiting", "indexed again"],
+)
+async def test_a_page_read_is_refused_when_the_scan_moved_meanwhile(tmp_path, change, passages):
+    w, _ = await _indexed_demo(tmp_path)
+
+    class Moved(FakeRag):
+        async def page(self, request):
+            await _set(w, **change)
+            return await super().page(request) if passages else RagPageResponse(chunks=[])
+
+    with pytest.raises(NotSearchable) as exc:
+        await GetPageHandler(w.catalog, Moved()).handle(GetPage(_page_uri()))
+
+    assert str(exc.value) == f"corpus/{LECTURE} changed since it was indexed{THEN_INDEX}"
+
+
+async def test_a_page_of_another_revision_is_refused(tmp_path):
+    w, _ = await _indexed_demo(tmp_path)
+    with pytest.raises(NotSearchable, match="changed since it was indexed"):
+        await GetPageHandler(w.catalog, FakeRag(hit_sha="0" * 64)).handle(GetPage(_page_uri()))
+
+
+async def test_a_deleted_files_page_is_unknown(tmp_path):
+    w, corpus = await _indexed_demo(tmp_path)
+    (corpus / "Lectures" / "01 processes.pdf").unlink()
+    await w.index("demo")
+    rag = FakeRag()
+
+    with pytest.raises(UnknownMaterial):
+        await GetPageHandler(w.catalog, rag).handle(GetPage(_page_uri()))
+
+    assert rag.page_requests == []
+
+
+async def test_past_the_last_page_is_empty(tmp_path):
+    w, _ = await _indexed_demo(tmp_path)
+
+    class Ended(FakeRag):
+        async def page(self, request):
+            return RagPageResponse(chunks=[])
+
+    assert (await GetPageHandler(w.catalog, Ended()).handle(GetPage(_page_uri()))).chunks == []
 
 
 async def test_search_drops_unknown_file_together_with_its_explain_entry(tmp_path, caplog):

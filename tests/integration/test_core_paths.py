@@ -494,5 +494,28 @@ async def test_a_passage_has_one_handle_wherever_it_is_read(core, tmp_path):
 
     with sqlite3.connect(tmp_path / "home/subjects" / "demo" / "subject.db") as c:
         c.execute("update materials set sha256 = ?", ("0" * 64,))
-    again = (await client.get("/api/subjects/demo/search", params={"q": QUERY})).json()["hits"][0]
-    assert again["stale"] is True and again["handle"] == hit["handle"]
+    again = await client.get("/api/subjects/demo/search", params={"q": QUERY})
+    assert again.json()["hits"] == []
+
+
+async def test_a_refused_page_says_why_on_every_host(core, tmp_path):
+    app, client = core
+    await indexed(client, "demo", path=str(corpus(tmp_path)))
+    uri = "groundly://demo/corpus/Lectures/01-processes.pdf"
+    with sqlite3.connect(tmp_path / "home/subjects" / "demo" / "subject.db") as c:
+        c.execute("update materials set sha256 = ?", ("0" * 64,))
+
+    refused = await client.get("/api/page", params={"uri": uri})
+    assert refused.status_code == 409
+    detail = refused.json()["detail"]
+    assert detail.startswith(
+        "corpus/Lectures/01-processes.pdf changed since it was indexed"
+    ) and detail.endswith("`groundly index demo`")
+
+    async with Client(app.state.mcp) as mcp:
+        with pytest.raises(ToolError) as tool:
+            await mcp.call_tool("get_page", {"uri": uri})
+        with pytest.raises(MCPError) as resource:
+            await mcp.read_resource(uri)
+    assert str(tool.value) == detail
+    assert detail in str(resource.value)

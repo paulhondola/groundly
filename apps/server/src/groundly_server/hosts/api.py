@@ -99,6 +99,7 @@ from groundly_server.modules.practice import (
 from groundly_server.modules.retrieval import (
     GetPage,
     InvalidCitation,
+    NotSearchable,
     Search,
     UnknownMaterial,
 )
@@ -503,6 +504,7 @@ _STATUS: dict[type[Exception], int] = {
     StaleCopyRetry: 409,
     MapChanged: 409,
     MaterialChanged: 409,
+    NotSearchable: 409,
     SourcesFileInvalid: 409,
     SubjectNotFound: 404,
     UnknownSource: 404,

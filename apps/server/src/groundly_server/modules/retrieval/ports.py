@@ -17,6 +17,13 @@ class UnknownMaterial(LookupError):
         super().__init__(f"{subject} has no material {source}/{relative_path}")
 
 
+class NotSearchable(RuntimeError):
+    """A file of the course whose text can't be read now; the message says why."""
+
+    def __init__(self, source: str, relative_path: str, cause: str) -> None:
+        super().__init__(f"{source}/{relative_path} {cause}")
+
+
 class MaterialCatalog(Protocol):
     def exists(self, subject: str) -> bool: ...
 

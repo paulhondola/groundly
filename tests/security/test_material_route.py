@@ -29,7 +29,7 @@ def _material(
     source: str,
     relative_path: str,
     *,
-    status: str = "indexed",
+    status: str | None = "indexed",
     available: bool = True,
 ) -> Material:
     return Material(
@@ -182,11 +182,18 @@ async def test_the_material_route_checks_the_host(core, corpus: CorpusFixture) -
 
 
 @pytest.mark.parametrize(
-    ("status", "available"),
-    [("failed", True), ("skipped", True), ("indexed", False), ("failed", False)],
+    ("status", "available", "served"),
+    [
+        (None, True, True),
+        ("failed", True, True),
+        ("skipped", True, True),
+        ("indexed", True, True),
+        ("indexed", False, False),
+        ("failed", False, False),
+    ],
 )
-async def test_known_pdf_is_served_regardless_of_status_or_availability(
-    core, corpus: CorpusFixture, status: str, available: bool
+async def test_a_pdf_is_served_while_the_last_scan_found_it(
+    core, corpus: CorpusFixture, status: str | None, available: bool, served: bool
 ) -> None:
     _app, client = core
     payload = b"%PDF-1.4\n%valid body\n%%EOF\n"
@@ -195,8 +202,8 @@ async def test_known_pdf_is_served_regardless_of_status_or_availability(
         "demo", [_material("corpus", "Lectures/extra.pdf", status=status, available=available)]
     )
     r = await client.get("/s/demo/materials/corpus/Lectures/extra.pdf")
-    assert r.status_code == 200
-    assert r.content == payload
+    assert r.status_code == (200 if served else 404)
+    assert r.content == (payload if served else b"unknown material")
 
 
 async def test_unrecorded_pdf_and_unlisted_source_are_refused(core, corpus: CorpusFixture) -> None:
