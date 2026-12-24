@@ -78,7 +78,8 @@ def _kill_inside(folder: Path) -> None:
     # ponytail: two limits (issue 78). A process that left the group and its parent escapes,
     # still confined by its profile, if it also changed folder or works at a very long path.
     # And the run's folder, removed after this, can stay on disk or be slow to remove: locked,
-    # unchangeable or deeply nested folders. The bubblewrap sandbox uses neither path.
+    # unchangeable or deeply nested folders. The bubblewrap sandbox on Linux doesn't use this
+    # function.
     for process in psutil.process_iter():
         with contextlib.suppress(psutil.Error, OSError):
             if Path(process.cwd()).is_relative_to(folder):

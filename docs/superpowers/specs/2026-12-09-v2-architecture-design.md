@@ -171,7 +171,7 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 | Provider quota display | Keep (8b, with the bridge's quota probes) |
 | Devices popover, activity log, header status pill | Keep, late (9c for devices, 9d for the rest) |
 | Trace inspector (new) | Traces stored from Phase 1; minimal view in 9d |
-| Agent sandbox (new) | Phase 8, the Sandbox service: macOS built in 8a, Linux built in 8c; page runs unavailable on Windows and WSL until a Windows sandbox exists |
+| Agent sandbox (new) | Phase 8, the Sandbox service: macOS built in 8a, Linux built in 8c; page runs unavailable on Windows until a Windows sandbox exists, and on WSL, which is refused with its cause |
 | Code runs, MeMo (new) | Interfaces only |
 
 ## 7. Phases

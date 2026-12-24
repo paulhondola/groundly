@@ -272,7 +272,8 @@ sequenceDiagram
 | Sandbox service on macOS (Seatbelt; home and temp folders closed) | 8a |
 | Sandbox service on Linux (bubblewrap, egress proxy): Ubuntu 26.04, Debian 12 and 13, and Ubuntu 24.04 once its own bubblewrap profile is loaded, on x86-64 and arm64; not WSL | [8c](../superpowers/specs/2026-12-24-v2-phase-8c-linux-sandbox-design.md) |
 | Code runs through the sandbox (code questions stay refused until then) | future |
-| Runs on Windows and WSL | unavailable until a Windows sandbox exists |
+| Runs on Windows | unavailable until a Windows sandbox exists |
+| Runs on WSL | refused with its cause |
 
 Bridge endpoints: `GET /providers`, `POST /runs`, `GET /runs/{id}/events`, `POST /runs/{id}/stop`, and from 8b `GET /providers/{id}/usage`. Core imports no ACP SDK. The agent never holds the run token: the bridge adds it outside the sandbox. Core attributes every gate write to its run from the token, so bridge tool events are display only. The bridge writes its own spans; it receives none from agents.
 
