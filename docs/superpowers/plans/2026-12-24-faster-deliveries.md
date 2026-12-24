@@ -8,10 +8,11 @@
 
 **Tech Stack:** Python 3.11+ with pytest, TypeScript run directly by Node 26 (`node:test`), GitHub Actions, Markdown skills.
 
-**Spec:** [2026-12-24-faster-deliveries-design.md](../specs/2026-12-24-faster-deliveries-design.md)
+**Spec:** [2026-12-24-faster-deliveries-design.md](../specs/2026-12-24-faster-deliveries-design.md), and for Task 7 [2026-12-24-agent-run-checks-design.md](../specs/2026-12-24-agent-run-checks-design.md)
 
 ## Global Constraints
 
+- Paul approved Tasks 3 to 7 on 24 December 2026, to be built by one session with superpowers:executing-plans and a single review at the end.
 - Two PRs. Tasks 1 and 2 are the first, on branch `faster-tests`, and can start now. Tasks 3 to 7 are the second, on `faster-deliveries`.
 - **Tasks 3 to 7 start only when 8c, 8d and 5b1 are merged and no delivery is running.** The second PR merges before `factory-component-cards` ([issue 96](https://github.com/paulhondola/groundly/issues/96)) starts. `/deliver` can't build it, so Paul merges it.
 - Work in the main checkout, not in a new worktree. Before switching branches, check that no other session is using it: `git status` and `git reflog -5`. Leave the untracked `.github/hooks/` alone.
@@ -28,6 +29,7 @@
 - A job was rerun: the recorded failure of attempt 1 must not lead back to `fix-ci` while attempt 2 runs, and a second failure must carry attempt 2, so that Paul is asked (Task 3).
 - A blocker is waived when CI has failed on the same commit: the waiver must be in the record before a fix is committed, or the PR could merge without Paul (Task 5).
 - The review finds blockers while CI still runs, and CI then fails: both are fixed before the next push (Tasks 4 and 5).
+- A live check used up its runs in an earlier session: the count comes from the commit messages and notes, and when it can't be known, Paul is asked (Task 7).
 
 ---
 
@@ -232,28 +234,43 @@ def shared_docling(request, shared_extractors):
 - [ ] **Step 4: Run** the test file and `tests/architecture/test_agent_rules.py`. Expected: pass.
 - [ ] **Step 5: Commit**, `docs(factory): leave the full test suite to CI`.
 
-### Task 7: Stops and shared code, decided when planning
+### Task 7: Agents run the checks, and plans name shared code
+
+**Spec:** [Checks that agents run themselves](../specs/2026-12-24-agent-run-checks-design.md) for everything about checks, and "Code shared with other work" in this plan's own spec.
 
 **Files:**
-- Modify: `.claude/skills/phase/SKILL.md` (steps 5 and 6), `.claude/skills/deliver/SKILL.md` (Rules), `.claude/agents/implementer.md` (step 2), `.claude/agents/plan-checker.md`, `factory/README.md` (Plan), the newest file in `factory/retros/` on `main`
+- Modify: `.claude/skills/phase/SKILL.md` (steps 4, 5 and 6), `.claude/skills/deliver/SKILL.md` (rows `task`, `publish`, `review` and `done`, and Rules), `.claude/agents/implementer.md`, `review-fixer.md`, `requirements-reviewer.md`, `plan-checker.md`, `factory/README.md` (Plan and Deliver), the newest file in `factory/retros/` on `main`
 - Test: `tests/architecture/test_delivery_agents.py`
 
 **Interfaces:**
 - Produces: two optional lines in a plan's header.
-  - ``**Approved runs:** Task 8: `<command>`, at most 2 runs``
+  - ``**Approved runs:** Task 8: Create topic map, at most 2 runs``
   - ``**Shared code:** `<path>` `<function>` with `<phase>`; `<phase>` lands second``, where the second can be this phase
+- Produces: the heading `## Live checks` in `implementer.md`. `review-fixer.md` points to it.
 
-- [ ] **Step 1: Write the failing test** `test_a_plan_names_its_approved_runs_and_shared_code`: `**Approved runs:**` is in the phase skill, the deliver skill, the implementer and the plan-checker. `**Shared code:**` is in the phase skill and the plan-checker.
-- [ ] **Step 2: Run it.** Expected: it fails.
-- [ ] **Step 3: Edit the text.**
-  - **`phase`, before the two plan-checkers start:** list every stop that needs Paul, with its task. For one that needs only permission, ask now, and record a yes on `**Approved runs:**` with the exact command and the most runs. If Paul doesn't approve it now, the gate says that they decide it then. One that needs Paul's hands or eyes stays a gate. Ask again before the last check if a correction added a stop. It is asked here because a plan edited after its last check can't be handed over.
-  - **`phase`, same place:** compare the plan's files with every other open plan and phase branch (`git worktree list`, `gh pr list`, `git diff origin/main...<branch>`). Name each function both change, and which phase lands second, on `**Shared code:**`. Generated files don't count.
-  - **`phase`, handover:** show Paul the remaining stops with their task numbers, the approved runs and the shared code.
-  - **`deliver`, Rules:** a gate covered by `**Approved runs:**` doesn't stop the run. The limit is for the whole task, across agents and sessions: give a new implementer only what is left, and ask Paul when it isn't known how many runs were used. Anything beyond the line is a question for Paul. It never allows paid usage.
-  - **`implementer`, step 2:** a gate covered by that line isn't a reason to return `blocked`. Say in the note how many runs were used, so that the count is in the commit message too. Commit it before returning, also when the task isn't finished.
-  - **`plan-checker`, a new check:** every gate that needs Paul is covered by the line, needs their hands or eyes, or says that they decide it then. The line gives a command and a limit. A function that another open plan or phase branch also changes and `**Shared code:**` doesn't name is `missing`.
-  - **README:** one sentence for each line.
-  - **Newest retrospective:** a "Check next time" line: compare CI failures and test time with 8a and 9a. If failures that a local run would have caught cost more than the rules save, change the rules.
-- [ ] **Step 4: Run** `tests/architecture/test_delivery_agents.py`. Expected: pass.
-- [ ] **Step 5: Commit**, `docs(factory): settle stops and shared code when planning`.
-- [ ] **Step 6: Run the project review** (`/review`), fix confirmed blockers, and ask Paul to push and open the PR. Paul merges it.
+- [ ] **Step 1: Write the failing tests:**
+  - `test_agents_run_every_check_they_can`: the phase skill contains `**Judgment:**`, `**Access:**`, `**Consequences:**` and `Check it for real`. `**Approved runs:**` is in the phase skill, the deliver skill, the implementer, the `review-fixer` and the plan-checker. `## Live checks` is in the implementer, and `Live checks` in the `review-fixer`. No `.md` file in `.claude/agents` or `.claude/skills` contains "needs Paul when it uses an account or quota" or "A gate that needs Paul, or inputs".
+  - `test_a_plan_names_its_shared_code`: `**Shared code:**` is in the phase skill and the plan-checker.
+- [ ] **Step 2: Run them.** `uv run --locked pytest tests/architecture/test_delivery_agents.py -q`. Expected: both fail.
+- [ ] **Step 3: Edit `phase`.**
+  - **Step 4, Spec:** an agent runs every check, unless it is one of the three kinds in the design's "Who runs a check", copied with their bold names. Using the page, using the real Claude or being manual isn't a reason. A check an agent can run is an ordinary criterion. Only the others stand under "Paul", each with its reason beside it.
+  - **Step 5, the rule about outside programs:** the first real run is the first step of the next task, as soon as the path works from end to end. "and that it needs Paul when it uses an account or quota" goes. The sentence about fakes stays.
+  - **Step 5, a new rule:** the remaining agent checks form the last task, "Check it for real". Each check step says what to prepare, what to do, what to look for and the most real runs it may use. A behavior that a test can cover still gets its test.
+  - **Step 5, a new rule:** `/phase` sets the limit on `**Approved runs:**` without asking: what the check needs, plus one repeat.
+  - **Step 5, before the two plan-checkers start:** compare the plan's files with every other open plan and phase branch (`git worktree list`, `gh pr list`, `git diff origin/main...<branch>`). Name each function both change, and which phase lands second, on `**Shared code:**`. Generated files don't count.
+  - **Step 6:** show Paul the approved runs, the checks left to them with each reason, and the shared code. Typing `/deliver` or `/wave` approves the runs with the plan.
+- [ ] **Step 4: Edit the delivery texts.**
+  - **`implementer`, step 2:** "A gate that needs Paul, or inputs you don't have" becomes: a gate that only Paul can pass, or inputs you don't have. A live check within `**Approved runs:**` isn't a reason to return `blocked`.
+  - **`implementer`, new section `## Live checks`:** the design's "How an agent runs one", in full. Add that every started run counts, also a failed or stopped one, that the number used goes into the commit message and the note, also when the task isn't finished, and that a used-up limit, an unknown count or a failed sign-in is `blocked`.
+  - **`review-fixer`:** a fix that can change what a live check covered repeats that check as `## Live checks` in `.claude/agents/implementer.md` says, within what is left of `**Approved runs:**`.
+  - **`requirements-reviewer`:** evidence of a live check in a commit message counts for its criterion. The criterion is uncertain if a later commit changed what was checked, and unmet if something the step lists wasn't seen.
+  - **`deliver`, Rules:** `**Approved runs:**` is Paul's standing permission. The limit covers the whole delivery, across agents and sessions: tell each new `implementer` or `review-fixer` what is left. Ask Paul when it is used up, when it isn't known how many runs were used, or when sign-in fails. It never allows paid usage, and a usage limit is waited out as below.
+  - **`deliver`, `publish` row:** right after creating the PR, and only then, ask for the checks left to Paul, all in one dialog, each with its number and reason, so CI runs meanwhile. In Rules, the sentence about pending manual criteria then covers only these. Paul never confirms a check an agent ran.
+  - **`deliver`, `task` row:** pass on the runs that are left. **`review` row:** `requirements-reviewer` also gets the commits that hold the evidence. **`done` row:** one line for each agent check, with the runs used.
+  - **`plan-checker`, new checks:** a check left to Paul without one of the three reasons, or that an agent could run, is a `conflict`. A real run without a limit on `**Approved runs:**`, or a check step that doesn't say what to look for, is `missing`. So is a function that another open plan or phase branch also changes and `**Shared code:**` doesn't name. Check 8 stays, with "gate" replaced by "step".
+  - **README:** Plan gets one sentence each for the approved runs, the checks left to Paul and the shared code. Deliver says that agents run the live checks and record what they saw.
+  - **Newest retrospective**, two "Check next time" lines. First: compare CI failures and test time with 8a and 9a. If failures that a local run would have caught cost more than the rules save, change the rules. Second: list every question Paul was asked that an agent could have settled, and every fault Paul found that an agent's check had passed. Any of the second kind reopens the idea of a separate checker agent.
+- [ ] **Step 5: Run** `uv run --locked pytest tests/architecture/test_delivery_agents.py -q`. Expected: pass.
+- [ ] **Step 6: Try the new `plan-checker`** on `docs/superpowers/plans/2026-12-22-v2-phase-8d-new-page.md`, on `main` by then. A session keeps the agent files it started with, so start a `plan-checker` that is told to read the changed `.claude/agents/plan-checker.md` first and follow it. Expected: it reports the gate of Task 10 as a check an agent can run, and accepts criterion 41, the real study session, as Paul's. If not, correct its text and try once more. The 8d plan stays as it is.
+- [ ] **Step 7: Commit**, `docs(factory): let agents run every check they can`.
+- [ ] **Step 8: Run the project review** (`/review`), fix confirmed blockers, and ask Paul to push and open the PR. Paul merges it.
