@@ -22,6 +22,8 @@
   let { name, title, line, mastered, current, folded, still, refused, onstop }: Props = $props();
 
   const label = $derived(title || name);
+  // A broken folder's name may hold spaces, which would read as two ids.
+  const lineId = $derived(`line-${encodeURIComponent(name)}`);
   const href = $derived(`/s/${encodeURIComponent(name)}`);
   const initials = $derived.by(() => {
     const words = label.split(/[\s_-]+/).filter(Boolean);
@@ -76,10 +78,10 @@
         <a
           {href}
           aria-current={current ? "page" : undefined}
-          aria-describedby={`line-${name}`}
+          aria-describedby={lineId}
           class="block text-sm leading-5 font-medium after:absolute after:inset-0 after:rounded-md focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring"
         >{label}</a>
-        <p id={`line-${name}`} class="text-xs text-muted-foreground">{line?.text}</p>
+        <p id={lineId} class="text-xs text-muted-foreground">{line?.text}</p>
       </div>
       {#if action}
         <!-- Hidden by opacity, so the keyboard still reaches it. -->

@@ -169,23 +169,22 @@
 <svelte:window onfocus={refresh} />
 
 <main class="mx-auto flex max-w-6xl flex-col gap-6 p-4 md:p-8">
-  <header class="flex items-center justify-between gap-3">
-    <a href="/" class="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground md:hidden">
-      Courses
-    </a>
+  <a href="/" class="self-start text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground md:hidden">
+    Courses
+  </a>
+  <header class="flex flex-wrap items-start justify-between gap-3">
+    <div class="flex min-w-0 flex-col gap-1 [overflow-wrap:anywhere]">
+      <h1 class="text-xl font-semibold">{outline.data?.title || params.subject}</h1>
+      {#if outline.data?.title}
+        <p class="font-mono text-xs text-muted-foreground">{params.subject}</p>
+      {/if}
+    </div>
     {#if usableAnywhere && !broken && !gone}
-      <Button href={`/s/${encodeURIComponent(params.subject)}/test?n=10`} size="sm" class="ml-auto">
+      <Button href={`/s/${encodeURIComponent(params.subject)}/test?n=10`} size="sm">
         Test the whole course
       </Button>
     {/if}
   </header>
-
-  <div class="flex flex-col gap-1 [overflow-wrap:anywhere]">
-    <h1 class="text-xl font-semibold">{outline.data?.title || params.subject}</h1>
-    {#if outline.data?.title}
-      <p class="font-mono text-xs text-muted-foreground">{params.subject}</p>
-    {/if}
-  </div>
 
   {#if broken}
     <p class="text-destructive [overflow-wrap:anywhere]">{broken.error}</p>

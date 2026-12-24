@@ -228,6 +228,34 @@ async def test_each_line_shows_under_its_condition_and_beats_those_below(site, p
         await expect(line(page), f"{higher} over {lower}").to_have_text(text)
 
 
+async def test_each_other_wording_of_a_line(site, page):
+    world = await World().serve(page)
+    cases = {
+        "Import failed": index_job(1, "failed", kind="import"),
+        "Grading answers, 2 graded": job(2, flow="grade", state="running", reviews=2),
+        "Waiting to make the map": job(3, flow="map", state="queued"),
+        "Waiting to write questions": job(4, state="queued"),
+        "Waiting to import": index_job(5, "queued", kind="import"),
+        "Waiting to read files": index_job(6, "queued"),
+        "1 file couldn't be read": index_job(7, "succeeded", files={"read": 0, "failed": 1}),
+        "1 new question": job(8, state="succeeded", questions=1),
+    }
+    await page.goto(f"{site.url}/settings")
+    await keep(page, "localStorage", "groundly:seen:demo", PAST)
+    for text, found in cases.items():
+        world.jobs = [found]
+        await focus(page)
+        await expect(line(page)).to_have_text(text)
+
+
+async def test_a_name_with_a_space_is_still_described_by_its_line(site, page):
+    world = await World().serve(page)
+    world.subjects = []
+    world.broken = [{"name": "my folder", "error": "bad name"}]
+    await page.goto(f"{site.url}/settings")
+    await expect(row(page, "my folder")).to_have_accessible_description("Can't be opened")
+
+
 async def test_a_failure_shows_though_a_later_job_was_asked_for_first(site, page):
     world = await World().serve(page)
     # The run asked for first waited, and ended after the one asked for later had stored two.
@@ -340,6 +368,8 @@ async def test_a_refused_stop_shows_its_cause(site, page, state, kind, name):
     await page.goto(f"{site.url}/settings")
     await courses(page).get_by_role("button", name=name).click()
     cause = courses(page).get_by_text("that job has already finished")
+    await expect(cause).to_be_visible()
+    await page.wait_for_timeout(500)
     await expect(cause).to_be_visible()
     await expect(courses(page).get_by_role("alert")).to_have_count(0)
     await focus(page)  # reads the job list again
