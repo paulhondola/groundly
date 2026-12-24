@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import StudyNext from "#lib/course/StudyNext.svelte";
   import type { JobInfo } from "#lib/jobs/queries.js";
   import type { TopicNode } from "#lib/map/filter.js";
   import TopicMap from "#lib/map/TopicMap.svelte";
@@ -104,6 +105,7 @@
         <RunStrip {subject} {run} title={titleOf(run.run!.topic_id!)} />
       </div>
     {/each}
+    <StudyNext {subject} />
     {#if pending}
       <p class="text-muted-foreground">Loading…</p>
     {:else if topics?.length === 0 && indexed === false && !listFailed}

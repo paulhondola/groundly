@@ -483,19 +483,19 @@ export function unfinished(subject: string, bank: string | null | undefined): Un
 - A write to `sessionStorage` raises no event in its own tab. So `save` and `clear` raise a counter held in `$state`, which `unfinished()` reads, and whatever shows it follows at once.
 - After a submission the test page invalidates `["subjects"]`, `["progress", subject]` and `["attempts", subject]`. The standings live under `["subjects", "standings"]`, so the first covers them.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_study_next_names_the_topic_the_tool_names`; `test_study_next_starts_a_test_on_that_topic`; `test_no_card_when_every_topic_is_mastered_or_has_no_question`; `test_continue_opens_the_stored_test`, with a length of 5 and a topic, answers in place; `test_a_test_without_an_answer_is_not_unfinished`; `test_the_test_saved_last_is_offered`; `test_a_test_of_an_earlier_course_is_not_offered` (the course is removed and made again in the same tab: Map shows Study next or nothing, and "Test the whole course" shows the new course's questions; the same after a replacing import, with a test drawn while that import works; the same on a reload of the test page, with `/api/progress` held back until the event stream has opened); `test_a_stored_test_opens_when_the_standings_cannot_be_read`; `test_a_stored_test_opens_while_the_course_list_hangs` (`/api/subjects` is held back).
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 `uv run --locked pytest tests/browser/test_course_tabs.py tests/browser/test_taking_a_test.py -q`
 
-- [ ] **Step 3: Implement and build**
+- [x] **Step 3: Implement and build**
 
-- [ ] **Step 4: Run `tests/browser` and see it pass**
+- [x] **Step 4: Run `tests/browser` and see it pass**
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `feat(web): suggest the topic to study next`
 

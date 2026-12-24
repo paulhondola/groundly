@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Button } from "#lib/components/ui/button/index.js";
   import Passages from "#lib/map/Passages.svelte";
-  import { chars, MAX_TEXT, type Answer, type Check, type Drawn } from "./session.js";
+  import { chars, MAX_TEXT, type Answer, type Check, type Drawn } from "./session.svelte.js";
 
   interface Props {
     subject: string;

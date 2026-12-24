@@ -1,9 +1,11 @@
 """A course's three tabs, Map, Practice and Material, in Chromium against the committed build."""
 
+import asyncio
 import re
 from urllib.parse import urlsplit
 
 import pytest
+from fastmcp import Client
 from groundly_server.infra.workers import RagUnavailable
 from playwright.async_api import Page, expect
 
@@ -23,6 +25,7 @@ from tests.browser.course import (
     tab_of,
     take,
     title,
+    tree,
 )
 from tests.browser.test_jobs_panel import STREAM, drop_listeners, gate, listeners
 from tests.browser.test_runs import (
@@ -38,6 +41,7 @@ from tests.browser.test_runs import (
     strip,
 )
 from tests.conftest import wait_job
+from tests.integration.test_import_http import _export, _held_build, _post
 from tests.integration.test_runs import _mapped
 from tests.worker import FixedWorker
 
@@ -669,3 +673,197 @@ async def test_the_panel_moves_below_when_the_content_is_narrow(site, page):
     await page.set_viewport_size({"width": 800, "height": 800})
     await expect(page.get_by_role("dialog")).to_be_visible()
     await expect(page.locator('aside[aria-labelledby="topic-panel-title"]')).to_have_count(0)
+
+
+def card(page: Page, name: str):
+    return page.get_by_role("region", name=name, exact=True)
+
+
+def suggested(page: Page):
+    return card(page, "Study next")
+
+
+def unfinished(page: Page):
+    return card(page, "Unfinished test")
+
+
+async def two_topics(site) -> list[int]:
+    await index(site, **{"a.md": f"# A\n\n{LEDGER}\n", "b.md": f"# B\n\n{BEACON}\n"})
+    await map_course(site, "demo", draft(LEDGER), draft(BEACON))
+    return [t["id"] for t in await tree(site)]
+
+
+async def tool_names(site) -> str:
+    async with Client(site.app.state.mcp) as mcp:
+        reply = (await mcp.call_tool("progress", {"subject": "demo"})).structured_content
+    return reply["study_next"]["title"]
+
+
+async def back_to_map(page: Page) -> None:
+    await page.get_by_role("link", name="Back to demo").click()
+    await expect(tab_of(page, "Map")).to_have_attribute("aria-current", "page")
+
+
+async def drawn(site, page: Page, query: str = "n=10") -> None:
+    await page.goto(f"{site.url}/s/demo/test?{query}")
+    await expect(page.get_by_role("heading", name=re.compile("Question 1 of"))).to_be_visible()
+
+
+async def answer(page: Page) -> None:
+    await page.keyboard.press("1")
+    await expect(page.locator("input:checked")).to_have_count(1)
+
+
+async def test_study_next_names_the_topic_the_tool_names(site, page):
+    first, second = await two_topics(site)
+    await ask(site, LEDGER, first, count=2)
+    await ask(site, BEACON, second, count=3)
+    await page.goto(f"{site.url}/s/demo")
+    await expect(suggested(page)).to_contain_text(await tool_names(site))
+    await expect(suggested(page)).to_contain_text("2 questions, not practised yet")
+
+    await take(site, first, right=0)
+    await focus(page)
+    assert await tool_names(site) == title(BEACON)
+    await page.reload()
+    await expect(suggested(page)).to_contain_text(title(BEACON))
+    await expect(suggested(page)).to_contain_text("3 questions, not practised yet")
+
+    await take(site, second, right=0)
+    assert await tool_names(site) == title(LEDGER)
+    await page.reload()
+    await expect(suggested(page)).to_contain_text(title(LEDGER))
+    await expect(suggested(page)).to_contain_text("Last practised today")
+
+    async def older(route):
+        reply = await route.fetch()
+        body = await reply.json()
+        body["study_next"]["last_practised_at"] = now(-9 * 86400)
+        await route.fulfill(response=reply, json=body)
+
+    await page.route("**/api/subjects/demo/progress", older)
+    await page.reload()
+    await expect(suggested(page)).to_contain_text("Last practised 9 days ago")
+
+
+async def test_study_next_starts_a_test_on_that_topic(site, page):
+    first, _ = await two_topics(site)
+    await ask(site, LEDGER, first, count=2)
+    await page.goto(f"{site.url}/s/demo")
+    await suggested(page).get_by_role("link", name="Start a test").click()
+    await expect(page).to_have_url(f"{site.url}/s/demo/test?topic={first}&n=10")
+    await expect(page.get_by_role("heading", name="Question 1 of 2")).to_be_visible()
+
+
+async def test_no_card_when_every_topic_is_mastered_or_has_no_question(site, page):
+    topic = await mapped(site)
+    await page.goto(f"{site.url}/s/demo")
+    await expect(page.get_by_role("button", name=title(LEDGER))).to_be_visible()
+    await page.wait_for_load_state("networkidle")
+    await expect(suggested(page)).to_have_count(0)
+    await expect(unfinished(page)).to_have_count(0)
+
+    await ask(site, LEDGER, topic, count=10)
+    await page.reload()
+    await expect(suggested(page)).to_be_visible()
+    await take(site, topic)
+    await page.reload()
+    await expect(page.get_by_role("main")).to_contain_text("mastered")
+    await page.wait_for_load_state("networkidle")
+    await expect(suggested(page)).to_have_count(0)
+
+
+async def test_continue_opens_the_stored_test(site, page):
+    topic = await mapped(site)
+    await ask(site, LEDGER, topic, count=3)
+    await drawn(site, page, f"topic={topic}&n=5")
+    await answer(page)
+    await back_to_map(page)
+    await expect(unfinished(page)).to_contain_text("1 of 3 answered. Closing this tab ends it.")
+    await expect(suggested(page)).to_have_count(0)
+    await unfinished(page).get_by_role("link", name="Continue").click()
+    await expect(page).to_have_url(f"{site.url}/s/demo/test?n=5&topic={topic}")
+    await expect(page.locator("input:checked")).to_have_count(1)
+
+
+async def test_a_test_without_an_answer_is_not_unfinished(site, page):
+    topic = await mapped(site)
+    await ask(site, LEDGER, topic, count=2)
+    await drawn(site, page)
+    await back_to_map(page)
+    await expect(suggested(page)).to_be_visible()
+    await expect(unfinished(page)).to_have_count(0)
+
+
+async def test_the_test_saved_last_is_offered(site, page):
+    topic = await mapped(site)
+    await ask(site, LEDGER, topic, count=3)
+    await drawn(site, page, f"topic={topic}&n=5")
+    await answer(page)
+    await drawn(site, page, "n=10")
+    await answer(page)
+    # A damaged value beside them hides neither.
+    await page.evaluate("sessionStorage.setItem('groundly:test:demo:999', '{not json')")
+    await back_to_map(page)
+    link = unfinished(page).get_by_role("link", name="Continue")
+    await expect(link).to_have_attribute("href", "/s/demo/test?n=10")
+    await drawn(site, page, f"topic={topic}&n=5")
+    await answer(page)
+    await back_to_map(page)
+    await expect(link).to_have_attribute("href", f"/s/demo/test?n=5&topic={topic}")
+
+
+@pytest.mark.parametrize("how", ["removed", "replaced", "reloaded"])
+async def test_a_test_of_an_earlier_course_is_not_offered(site, page, tmp_path, monkeypatch, how):
+    topic = await mapped(site)
+    # The bundle that replaces the course holds none of its questions.
+    bundle = await _export(site.client, tmp_path)
+    await ask(site, LEDGER, topic, count=2, mark="old")
+    old = page.get_by_text(f"STEMMARK{topic}sold")
+
+    if how == "replaced":
+        async with _held_build(monkeypatch) as (started, release):
+            r = await _post(site.client, bundle, replace=True)
+            assert r.status_code == 202, r.text
+            await asyncio.wait_for(started.wait(), timeout=30)
+            await drawn(site, page)
+            await answer(page)
+            await back_to_map(page)
+            await expect(unfinished(page)).to_be_visible()
+            release.set()
+            assert (await wait_job(site.client, r.json()["id"]))["state"] == "succeeded"
+    else:
+        await drawn(site, page)
+        await answer(page)
+        await back_to_map(page)
+        await expect(unfinished(page)).to_be_visible()
+        removed = await site.client.post("/api/subjects/demo/remove", json={})
+        assert removed.status_code == 200, removed.text
+        topic = await mapped(site)
+    topic = (await tree(site))[0]["id"]
+    await ask(site, LEDGER, topic, count=2, mark="new")
+    new = page.get_by_text(f"STEMMARK{topic}snew").first
+
+    if how == "reloaded":
+        held = asyncio.Event()
+
+        async def hold(route):
+            await held.wait()
+            await route.continue_()
+
+        await page.route("**/api/progress", hold)
+        async with page.expect_response("**/api/events"):
+            await page.goto(f"{site.url}/s/demo/test?n=10")
+        await page.wait_for_timeout(500)
+        await expect(page.get_by_text("Drawing your test…")).to_be_visible()
+        held.set()
+        await expect(new).to_be_visible()
+        return
+    await focus(page)
+    await page.reload()
+    await expect(suggested(page)).to_be_visible()
+    await expect(unfinished(page)).to_have_count(0)
+    await page.get_by_role("link", name="Test the whole course").click()
+    await expect(new).to_be_visible()
+    await expect(old).to_have_count(0)
+    await expect(page.locator("input:checked")).to_have_count(0)

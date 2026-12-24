@@ -26,6 +26,8 @@ export interface StoredTest {
   checks: Record<string, Check>;
   current: number;
   submission?: Submission;
+  /** When `save` last wrote it, for comparing this browser's tests; one without it is oldest. */
+  savedAt?: number;
 }
 
 export const MAX_TEXT = 4000;
@@ -35,6 +37,12 @@ export const storageKey = (subject: string, topic: number | null) =>
 
 /** A written answer's length in characters, as Core counts them (not UTF-16 units). */
 export const chars = (text: string) => [...text].length;
+
+/** Open: text that isn't blank. Choice: a selection. */
+export function isAnswered(kind: Drawn["kind"], answer: Answer | undefined): boolean {
+  if (!answer) return false;
+  return kind === "open" ? answer.text.trim() !== "" : answer.selected.length > 0;
+}
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -208,9 +216,15 @@ function owns(key: string, token: string): boolean {
   return isRecord(stored) && stored.token === token;
 }
 
+// A write to sessionStorage raises no event in its own tab, so writes are counted here.
+let version = $state(0);
+
 export function save(key: string, test: StoredTest, replace = false): void {
   try {
-    if (replace || owns(key, test.token)) sessionStorage.setItem(key, JSON.stringify(test));
+    if (replace || owns(key, test.token)) {
+      sessionStorage.setItem(key, JSON.stringify({ ...test, savedAt: Date.now() }));
+      version++;
+    }
   } catch {
     // Storage is refused: the test goes on in memory and a reload draws a new one.
   }
@@ -218,10 +232,53 @@ export function save(key: string, test: StoredTest, replace = false): void {
 
 export function clear(key: string, token: string): void {
   try {
-    if (owns(key, token)) sessionStorage.removeItem(key);
+    if (owns(key, token)) {
+      sessionStorage.removeItem(key);
+      version++;
+    }
   } catch {
     // Nothing stored that could be removed.
   }
+}
+
+export interface Unfinished {
+  topic: number | null;
+  n: number;
+  answered: number;
+  asked: number;
+}
+
+/** The course's test with at least one answer that was saved last. One whose `bank` isn't the
+ * course's belongs to an earlier course of that name. With `bank` undefined nothing is compared. */
+export function unfinished(subject: string, bank: string | null | undefined): Unfinished | null {
+  void version; // whatever shows this follows `save` and `clear`
+  const prefix = `groundly:test:${subject}:`;
+  let keys: string[];
+  try {
+    keys = Object.keys(sessionStorage).filter((key) => key.startsWith(prefix));
+  } catch {
+    return null;
+  }
+  let found: Unfinished | null = null;
+  let newest = -1;
+  for (const key of keys) {
+    const scope = key.slice(prefix.length);
+    const topic = scope === "all" ? null : Number(scope);
+    let n: unknown;
+    try {
+      n = JSON.parse(sessionStorage.getItem(key)!)?.n;
+    } catch {
+      continue;
+    }
+    const test = typeof n === "number" ? load(key, n, topic) : null;
+    if (!test || (bank !== undefined && test.bank !== bank)) continue;
+    const answered = test.questions.filter((q) => isAnswered(q.kind, test.answers[q.id])).length;
+    const savedAt = typeof test.savedAt === "number" ? test.savedAt : 0;
+    if (answered === 0 || savedAt <= newest) continue;
+    newest = savedAt;
+    found = { topic, n: test.n, answered, asked: test.questions.length };
+  }
+  return found;
 }
 
 /** 16 random bytes as hex; getRandomValues works outside a secure context, randomUUID doesn't. */
