@@ -93,7 +93,7 @@ A PR closes its card with `Closes #<number>`. A component is closed by hand when
 
 **How a spec gets approved**
 
-- **A component with several cards:** `/phase <component>`, such as `/phase agents`, writes the spec in a worktree of its own. It opens a PR that holds only the spec. Paul approves the spec by approving that PR, and it merges before the component's first card is delivered. It takes no delivery slot and gets no ten-agent review, because it holds no code. This is an exception to the review rule in `AGENTS.md`.
+- **A component with several cards:** `/phase <component>`, such as `/phase agents`, writes the spec in a worktree of its own. It opens a PR that holds only the spec. Paul approves the spec in the session, and that yes covers merging the PR. It merges before the component's first card is delivered. It takes no delivery slot and gets no ten-agent review, because it holds no code. This is an exception to the review rule in `AGENTS.md`.
 - **A component with one card:** `/phase <card>` writes spec and plan together on the card's branch, as today.
 - A card's plan is still checked by two `plan-checker` agents, and Paul starts its delivery.
 
@@ -111,7 +111,7 @@ A PR closes its card with `Closes #<number>`. A component is closed by hand when
 
 ## The cards
 
-"Waits for" names cards, and the running phases in *italics*. A card of a component with several cards also waits for `factory-component-cards`. It is left out of the table where another card already implies it.
+"Waits for" names cards, and the running phases in *italics*. Every card waits for `factory-component-cards`, which is left out where another card already implies it.
 
 | Card | Component | Old | Waits for | Page | Priority | Size |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -119,7 +119,7 @@ A PR closes its card with `Closes #<number>`. A component is closed by hand when
 | `index-presets` | Indexes | 5b2 | `factory-component-cards`, *5b1* | | P0 | L |
 | `citations-by-text` | Indexes | 5b2 | `index-presets` | | P0 | L |
 | `index-switch` | Indexes | 5b2 | `citations-by-text`, *8d* | yes | P0 | M |
-| `search-fusion` | Search | 5c | *5b1* | | P0 | M |
+| `search-fusion` | Search | 5c | `factory-component-cards`, *5b1* | | P0 | M |
 | `granite-engine` | Extraction | 5d | `index-presets` | | P0 | L |
 | `mineru-engine` | Extraction | 5d | `granite-engine` | | P0 | M |
 | `engine-choice` | Extraction | 5d | `mineru-engine`, `index-switch` | | P0 | M |
@@ -135,8 +135,8 @@ A PR closes its card with `Closes #<number>`. A component is closed by hand when
 | `bundles-on-page` | Backup and sharing | 9b | `factory-component-cards`, *5b1, 8d* | yes | P1 | M |
 | `backup-restore` | Backup and sharing | 9b | `replace-safety` | | P1 | L |
 | `backup-hourly-page` | Backup and sharing | 9b | `backup-restore` | yes | P1 | M |
-| `remote-pairing` | Remote devices | 9c | *8d* | yes | P1 | L |
-| `activity` | Activity | 9d | *8d* | yes | P1 | M |
+| `remote-pairing` | Remote devices | 9c | `factory-component-cards`, *8d* | yes | P1 | L |
+| `activity` | Activity | 9d | `factory-component-cards`, *8d* | yes | P1 | M |
 | `install-any-platform` | Release | 10 | `factory-component-cards`, *8c, 8d* | | P1 | L |
 | `release-2-0` | Release | 10 | every other card except `semantic-chunking`, linked to the last card of each chain | | P1 | L |
 
@@ -146,7 +146,7 @@ A PR closes its card with `Closes #<number>`. A component is closed by hand when
 
 - Every **Must** and **Later** item of a component spec names its card. `/phase`, `/deliver`, `plan-checker` and `requirements-reviewer` plan, judge and defer only the items of the card at hand. `/phase <card>` skips writing a spec that already exists.
 - The plan's header names the card's issue. The PR says `Closes #<number>`. The skills set the board's status as [above](#the-board).
-- Section 7 of the architecture spec gets one table from old phase to card, in place of the wave table, with the date rule in card names. It drops OCR languages from the scope and corrects "their interfaces exist" for MeMo and code runs, because no such interface is in the code. The Phase 5 overview no longer says that 5c depends on 5b2.
+- Section 7 of the architecture spec gets one table from old phase to card, in place of the wave table, with the date rule in card names. It drops OCR languages from the scope, moves the review of the final routes from remote pairing (section 6, "last, with its own security review") to the release, and corrects "their interfaces exist" for MeMo and code runs, because no such interface is in the code. The Phase 5 overview no longer says that 5c depends on 5b2.
 - `.claude/rules/grounding-and-privacy.md` no longer allows OCR languages in `.groundly/`, and `AGENTS.md` names the exception for spec PRs.
 - `/deliver` keeps one issue for what a card put off, titled `<card>: later`, with the label `later`, under the card's component.
 - The `v2-phase-` branch prefix, the `/phase` command and the digits in the parity matrix stay. A pending parity row names its card in the Decision column.
@@ -186,6 +186,7 @@ The 5b2 spec, `2026-12-22-v2-phase-5b2-several-indexes-design.md`, is approved a
 - First commit: both gates send their own channels, fusion and depth. Today they inherit RAG's constants. Their results don't change.
 - Then the fusion interface with RRF, and the second method in a commit of its own, whose diff is thesis evidence. Channels hand over their scores if the method needs them.
 - The comparison on 50 queries, and both gate benchmarks unchanged under another profile.
+- **Needs Paul:** the benchmarks, whose course material is only on their Mac.
 - **Settle in the spec:** the second method, whether profiles are built in or editable, where one is chosen, whether it changes what agents get, and whether the resolved profile goes into the evidence record.
 
 ### Extraction
@@ -204,13 +205,15 @@ The 5b2 spec, `2026-12-22-v2-phase-5b2-several-indexes-design.md`, is approved a
 **`engine-choice`: Build and switch to an index made with another OCR engine.** A student installs an engine's model, builds an index with it, switches and switches back.
 
 - Presets for both engines, each offered only after both gate benchmarks pass on it. Installing one optional model by name.
-- It waits for `mineru-engine`, so that one card registers both engines and runs their gate benchmarks. It needs no page change, because the choice on Material lists whatever presets exist.
+- It waits for `mineru-engine`, so that one card registers both engines and runs their gate benchmarks. It needs no page change, because the choice on Material lists every index that was built.
 - **Settle in the spec:** whether an engine reads every page or only those that need OCR, what a valid citation is when another engine's text lacks it, and what happens when an engine fails the gate benchmarks.
 - **Needs Paul:** both gate benchmarks, and a check on a copy of a real course.
 
 ### Chunking
 
 **`semantic-chunking`: Split passages where the topic changes, as an experiment.** A third chunker uses the installed BGE-M3 model, and is compared with the other two on the same extractions. It is optional and never the default.
+
+- **Needs Paul:** deciding whether to build it at all, and the benchmarks on the local course.
 
 ### Agents
 
@@ -229,10 +232,12 @@ The 5b2 spec, `2026-12-22-v2-phase-5b2-several-indexes-design.md`, is approved a
 
 - **Try first:** whether Claude's limit can be read over ACP v2 without spending tokens. If not, this card shrinks to Codex and joins `codex-runs`.
 - Both cards need the same usage shape, so the component spec fixes it. Whichever lands second adds Codex's reader.
+- **Needs Paul:** comparing the numbers with Claude's own usage page.
 
 **`run-progress`: See what a run is doing, and why it waits or fails.** Mapping and grading runs show the agent's text. Runs that write questions don't, because it could give away answers.
 
 - **Takes over:** issue 87's missing counts, and the 8a retrospective's open points about runs, the page and cost. Check each against the code first, since 8c and 8d fixed some.
+- **Needs Paul:** watching one real mapping run.
 
 **`sandbox-leftovers`: Stop always ends a run and removes its files.** This is [issue 78](https://github.com/paulhondola/groundly/issues/78), retitled and kept as the card.
 
@@ -284,6 +289,7 @@ The 5b2 spec, `2026-12-22-v2-phase-5b2-several-indexes-design.md`, is approved a
 - It never adopts an `activity.db` that v1 left behind. The header status pill is gone, because 8d replaces it.
 - **Takes over:** from 8d's Later list, one message instead of several while Groundly isn't running, and the percentage of a model download.
 - **Settle in the spec:** whether the opt-in OTLP export is built or dropped.
+- **Needs Paul:** a check that a real agent appears under its own name, over HTTP and over `groundly mcp`.
 
 ### Release
 
@@ -342,7 +348,7 @@ Not a schedule. A free slot takes the next Ready card, highest priority first, a
 
 | Round | Cards |
 | --- | --- |
-| 1 | `factory-component-cards` alone. Meanwhile the specs of Indexes, Search, Activity and Agents are written. |
+| 1 | `factory-component-cards` alone. Meanwhile the specs of Indexes and Agents can be drafted. Their PRs merge after it. |
 | 2 | `index-presets`, `search-fusion`, `activity` |
 | 3 | `citations-by-text`, `granite-engine`, `agent-choice` |
 | 4 | `index-switch`, `mineru-engine`, `codex-runs` |
@@ -353,14 +359,15 @@ Not a schedule. A free slot takes the next Ready card, highest priority first, a
 
 `semantic-chunking` fits anywhere after round 2. The longest chain is six cards: `factory-component-cards`, `index-presets`, then either the other two index cards or the two OCR engines, `engine-choice` and `release-2-0`.
 
-`search-fusion`, `activity`, `remote-pairing` and `semantic-chunking` don't need the factory card, because each is its component's only card. They still start after it, so that no delivery is running when it merges.
+`search-fusion`, `activity` and `remote-pairing` would work with today's factory, because each is its component's only card. They wait all the same, because the factory card can't merge while a delivery runs. So when 8c, 8d and 5b1 have merged, only the factory card can start, and the session that merges it moves the next ones to Ready.
 
 ## Setting it up
 
 1. Create the labels `component` and `page`.
-2. Create the 10 component issues, 23 cards and 3 parked issues, with parents and "blocked by" links, and put them on the board with priority and size.
-3. Edit issues 77, 78 and 85 and move the two PRs.
-4. Compare the board with this document: every card present once, every link as in the table, nothing Ready.
+2. Create one card first and see what the board's own automation does to it, such as adding its PR as a second item or moving it. If that breaks the [status rules](#the-board), Paul changes the automation in the board's settings.
+3. Create the rest of the 10 component issues, 23 cards and 3 parked issues, with parents and "blocked by" links, and put them on the board with priority and size.
+4. Edit issues 77, 78 and 85 and move the two PRs.
+5. Compare the board with this document: every card present once, every link as in the table, nothing Ready.
 
 Creating is safe to repeat: an issue whose title already exists is reused. Paul's own additions to the board are never changed.
 
