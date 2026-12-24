@@ -74,7 +74,7 @@
           {#if j.reason}<p class="text-xs text-muted-foreground">{j.reason}</p>{/if}
           {#if j.error}<p class="text-xs text-destructive">{j.error}</p>{/if}
           {#if j.run}
-            {@const counts = countWords(j.run)}
+            {@const counts = countWords(j.run, j.state)}
             {#if counts}<p class="text-xs text-muted-foreground">{counts}</p>{/if}
             {#if j.run.isolation && BROKEN[j.run.isolation]}
               <p class="text-xs text-destructive">{BROKEN[j.run.isolation]}</p>

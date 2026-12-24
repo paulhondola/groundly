@@ -1246,6 +1246,22 @@ def test_jobs_lists_a_run_with_its_flow_and_counts(fake, monkeypatch):
     assert fake.calls == [], "a run needs no request of its own"
 
 
+def test_a_working_run_that_stored_nothing_shows_no_counts(fake, monkeypatch):
+    listed = [
+        _run(3, "running", "write", _writes(rejected=3), topic_id=3),
+        _run(2, "cancelling", "map", _writes()),
+        _run(1, "running", "grade", _writes(reviews=2)),
+    ]
+    monkeypatch.setattr(fake, "jobs", lambda self: JobList(jobs=listed))
+    r = CliRunner().invoke(app, ["jobs"])
+    assert r.exit_code == 0, r.output
+    assert r.output.splitlines() == [
+        "3  run  os  running  write run  topic 3",
+        "2  run  os  cancelling  map run",
+        "1  run  os  running  grade run  2 reviews",
+    ]
+
+
 def test_retrying_a_run_prints_the_refusal_and_exits_1(fake, monkeypatch):
     refusal = "job 7 is an agent run — start it again from the page"
 

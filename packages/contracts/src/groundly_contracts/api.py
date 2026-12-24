@@ -92,8 +92,9 @@ class RunStep(_Strict):
 
 
 class RunInfo(_Strict):
-    """`gate_writes` and `isolation` are None until the run ends, and for a run a crashed Core
-    left."""
+    """`gate_writes` holds a working run's counts so far in the job list and detail, and its
+    final counts once it ends. `isolation` is None until the run ends. Both are None for a run a
+    crashed Core left."""
 
     flow: RunFlow
     topic_id: int | None
@@ -119,6 +120,11 @@ class AgentList(_Strict):
     agents: list[AgentInfo]
 
 
+class FileCounts(_Strict):
+    read: int
+    failed: int
+
+
 class JobInfo(_Strict):
     """`sources` None means every source of the subject. `linked` names the source the index
     request created, on that request's answer only."""
@@ -141,6 +147,7 @@ class JobInfo(_Strict):
     )
     linked: str | None = None
     run: RunInfo | None = None
+    files: FileCounts | None = None  # index jobs, in the list and the detail
 
 
 class JobDetail(JobInfo):

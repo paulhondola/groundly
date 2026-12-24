@@ -30,10 +30,13 @@ export const jobQuery = (id: number) =>
     },
   });
 
-/** What Core counted under the run's token; null while it has counted nothing. */
-export function countWords(run: RunInfo): string | null {
+/** What Core counted under the run's token; null while it has counted nothing. `state` is the
+ * job's: a working run shows no counts until it has stored something. */
+export function countWords(run: RunInfo, state?: string): string | null {
   const writes = run.gate_writes;
   if (!writes) return null;
+  const stored = { map: writes.maps, write: writes.questions, grade: writes.reviews }[run.flow];
+  if (!stored && (state === "running" || state === "cancelling")) return null;
   if (run.flow === "map") return writes.maps ? "Stored the map" : "Stored no map";
   const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
   if (run.flow === "grade") return `Reviewed ${count(writes.reviews, "answer")}`;

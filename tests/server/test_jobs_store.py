@@ -1,4 +1,6 @@
+import logging
 import sqlite3
+from dataclasses import replace
 
 import pytest
 from groundly_contracts.api import FileOutcome
@@ -272,3 +274,101 @@ async def test_since_gives_the_jobs_from_that_time_on_newest_first(tmp_path):
     for created in (early, late, later):
         await store.add(Job("index", "os", None, created_at=created))
     assert [j.created_at for j in await store.since(late)] == [later, late]
+
+
+async def _ended(store, finished_at, state="succeeded", kind="index", sources=None, **fields):
+    job = Job(kind, "os", sources, state=state, created_at="t", finished_at=finished_at, **fields)
+    return (await store.add(job)).id
+
+
+async def _newer(store, count: int) -> list[int]:
+    """Newer jobs of another subject, which push the older ones past the limit."""
+    jobs = [Job("index", "db", None, state="succeeded", created_at="t", finished_at="t9")]
+    return [(await store.add(replace(jobs[0]))).id for _ in range(count)]
+
+
+async def _listed(store, limit: int = 2) -> list[int]:
+    return [j.id for j in await store.listed(limit)]
+
+
+async def test_the_list_keeps_unfinished_and_last_ended_jobs_beyond_the_limit(tmp_path):
+    store = SqlJobStore(tmp_path / "jobs.db")
+    imported = await _ended(store, "t1", kind="import")
+    await _ended(store, "t1", kind="run", flow="write")
+    written = await _ended(store, "t2", "interrupted", kind="run", flow="write")
+    graded = await _ended(store, "t1", "failed", kind="run", flow="grade")
+    queued = (await store.add(Job("index", "os", None, created_at="t"))).id
+    working = (await store.add(Job("run", "os", None, "running", "t", flow="map"))).id
+    stopping = (await store.add(Job("run", "os", None, "cancelling", "t", flow="map"))).id
+    newer = await _newer(store, 3)
+
+    expected = [*newer[:0:-1], stopping, working, queued, graded, written, imported]
+    assert await _listed(store) == expected
+
+
+async def test_the_newest_ended_job_is_the_one_that_finished_last(tmp_path):
+    store = SqlJobStore(tmp_path / "jobs.db")
+    waited = await _ended(store, "t3", "failed", kind="run", flow="write")
+    await _ended(store, "t1")
+    await _ended(store, "t2", "failed", kind="run", flow="write")
+    newer = await _newer(store, 2)
+
+    listed = await _listed(store)
+    assert listed == [newer[1], newer[0], 2, waited], "one reading, and the run that ended last"
+
+
+async def test_a_cancelled_run_never_replaces_one_that_failed(tmp_path):
+    store = SqlJobStore(tmp_path / "jobs.db")
+    failed = await _ended(store, "t1", "failed", kind="run", flow="write")
+    await _ended(store, "t2", "cancelled", kind="run", flow="write")
+    newer = await _newer(store, 2)
+
+    assert await _listed(store) == [newer[1], newer[0], failed]
+
+
+async def test_the_list_keeps_the_newest_reading_of_each_set_of_sources(tmp_path):
+    store = SqlJobStore(tmp_path / "jobs.db")
+    a = await _ended(store, "t1", "failed", sources=["a"])
+    b = await _ended(store, "t2", sources=["b"])
+    everything = await _ended(store, "t3")
+    newer = await _newer(store, 2)
+
+    assert await _listed(store) == [newer[1], newer[0], everything, b, a]
+
+
+async def test_a_failed_write_leaves_no_names_in_the_log(tmp_path, caplog):
+    store = SqlJobStore(tmp_path / "jobs.db")
+    job = await store.add(Job("index", "os", None, created_at="t"))
+    with sqlite3.connect(tmp_path / "jobs.db") as c:
+        c.execute(
+            "CREATE TRIGGER refuse BEFORE INSERT ON job_items"
+            " BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        )
+    secret = FileOutcome(
+        source="CANARY-SOURCE",
+        relative_path="CANARY-PATH.pdf",
+        status="indexed",
+        pages=1,
+        chunks=2,
+        error=None,
+    )
+    try:
+        await store.add_item(job.id, secret, "t")
+    except Exception:
+        logging.getLogger("test").exception("could not record")
+
+    assert "refused" in caplog.text
+    assert "CANARY" not in caplog.text
+
+
+async def test_file_counts_count_read_and_failed_only(tmp_path):
+    store = SqlJobStore(tmp_path / "jobs.db")
+    job = await store.add(Job("index", "os", None, created_at="t"))
+    empty = await store.add(Job("index", "os", None, created_at="t"))
+    statuses = ("indexed", "indexed", "unchanged", "skipped", "missing", "failed")
+    for number, status in enumerate(statuses):
+        item = outcome(f"{number}.pdf").model_copy(update={"status": status})
+        await store.add_item(job.id, item, "t")
+
+    assert await store.file_counts([job.id, empty.id]) == {job.id: (2, 1)}
+    assert await store.file_counts([]) == {}

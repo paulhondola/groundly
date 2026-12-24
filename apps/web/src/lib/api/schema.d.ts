@@ -850,6 +850,13 @@ export interface components {
       /** Size */
       size: number;
     };
+    /** FileCounts */
+    FileCounts: {
+      /** Failed */
+      failed: number;
+      /** Read */
+      read: number;
+    };
     /** FileOutcome */
     FileOutcome: {
       cache?: components["schemas"]["CacheStats"];
@@ -1005,6 +1012,7 @@ export interface components {
       created_at: string;
       /** Error */
       error: string | null;
+      files?: components["schemas"]["FileCounts"] | null;
       /** Finished At */
       finished_at: string | null;
       /** Id */
@@ -1081,6 +1089,7 @@ export interface components {
       created_at: string;
       /** Error */
       error: string | null;
+      files?: components["schemas"]["FileCounts"] | null;
       /** Finished At */
       finished_at: string | null;
       /** Id */
@@ -1264,8 +1273,9 @@ export interface components {
     };
     /**
      * RunInfo
-     * @description `gate_writes` and `isolation` are None until the run ends, and for a run a crashed Core
-     *     left.
+     * @description `gate_writes` holds a working run's counts so far in the job list and detail, and its
+     *     final counts once it ends. `isolation` is None until the run ends. Both are None for a run a
+     *     crashed Core left.
      */
     RunInfo: {
       /** Agent */

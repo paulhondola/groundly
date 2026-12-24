@@ -815,6 +815,25 @@
         "title": "ExportPart",
         "type": "object"
       },
+      "FileCounts": {
+        "additionalProperties": false,
+        "properties": {
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "read": {
+            "title": "Read",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "read",
+          "failed"
+        ],
+        "title": "FileCounts",
+        "type": "object"
+      },
       "FileOutcome": {
         "additionalProperties": false,
         "properties": {
@@ -1203,6 +1222,16 @@
             ],
             "title": "Error"
           },
+          "files": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "finished_at": {
             "anyOf": [
               {
@@ -1413,6 +1442,16 @@
               }
             ],
             "title": "Error"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "finished_at": {
             "anyOf": [
@@ -2020,7 +2059,7 @@
       },
       "RunInfo": {
         "additionalProperties": false,
-        "description": "`gate_writes` and `isolation` are None until the run ends, and for a run a crashed Core\nleft.",
+        "description": "`gate_writes` holds a working run's counts so far in the job list and detail, and its\nfinal counts once it ends. `isolation` is None until the run ends. Both are None for a run a\ncrashed Core left.",
         "properties": {
           "agent": {
             "title": "Agent",

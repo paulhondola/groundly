@@ -108,21 +108,21 @@ async def file_counts(self, job_ids: Sequence[int]) -> dict[int, tuple[int, int]
 - `_job_info` keeps dropping `cache_warnings` and `params`.
 - `groundly jobs` and `JobsPanel` show no counts for a working run that has stored nothing yet: its chore's own count (`maps`, `questions` or `reviews`) is 0, whatever `rejected` says. Without that rule in this task, `countWords` would say "Stored no map" beside a working run.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `test_jobs_store.py`: `test_the_list_keeps_unfinished_and_last_ended_jobs_beyond_the_limit`; `test_the_newest_ended_job_is_the_one_that_finished_last` (a run with id 1 that finishes after index job 2 and run 3); `test_a_cancelled_run_never_replaces_one_that_failed`; `test_the_list_keeps_the_newest_reading_of_each_set_of_sources` (a failed reading of `["a"]`, then one of `["b"]`, then one of everything, each kept beyond the limit); `test_a_failed_write_leaves_no_names_in_the_log` (a trigger that raises on an insert into `job_items`, the error logged with `logging.exception`; the captured text holds neither the source nor the path); `test_file_counts_count_read_and_failed_only` (items indexed, unchanged, skipped, missing, failed). In `test_job_runner.py`: `test_an_unexpected_index_error_keeps_only_its_kind` (an executor that raises a SQLAlchemy `OperationalError` with a statement and parameters; neither the job's error nor the captured log holds SQL or a file name), and `test_a_rag_failure_fails_the_job_with_its_cause` now expects `unexpected error (ValueError)`. In `test_run_lane.py`: `test_live_counts_are_given_only_while_a_run_works`; `test_a_run_that_ends_during_the_read_shows_its_stored_counts` (a store whose read finishes the run first). In `test_jobs_http.py`: `test_the_list_counts_files_while_an_index_job_works`, with the `gated` fixture, before and after the end; `test_an_unexpected_index_error_reaches_no_reply` (the same `OperationalError`: `error` in `GET /api/jobs` and `GET /api/jobs/{id}` is exactly `unexpected error (OperationalError)`). In `tests/integration/test_runs.py`: `test_the_list_shows_what_a_working_run_has_stored`, with a script that submits a question and then sleeps. In `tests/cli/test_cli.py`: `test_a_working_run_that_stored_nothing_shows_no_counts`, with 0 stored and 3 rejected.
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 `uv run --locked pytest tests/cli/test_cli.py tests/server/test_job_runner.py tests/server/test_jobs_store.py tests/server/test_run_lane.py tests/integration/test_jobs_http.py tests/integration/test_runs.py -q`. The new ones fail on the missing methods and field.
 
-- [ ] **Step 3: Implement the store, the runner, the handlers and the route, regenerate the OpenAPI files, then change `JobsPanel` and build**
+- [x] **Step 3: Implement the store, the runner, the handlers and the route, regenerate the OpenAPI files, then change `JobsPanel` and build**
 
-- [ ] **Step 4: Run those files, `tests/browser/test_jobs_panel.py`, `tests/cli`, `tests/client`, `tests/contracts` and `tests/architecture` and see them pass**
+- [x] **Step 4: Run those files, `tests/browser/test_jobs_panel.py`, `tests/cli`, `tests/client`, `tests/contracts` and `tests/architecture` and see them pass**
 
 Also change the exact `run` object in `test_jobs_http.py` only if its expected values changed.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `feat(jobs): count files and live run results in the job list`
 
