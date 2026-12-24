@@ -2,7 +2,7 @@
 
 The architecture as decided, one diagram per concern, each part marked with the phase that builds it. After a phase merges, update the marks here and the Planned labels on the website; the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) stays the source of truth for decisions and their reasons.
 
-**Legend.** Green marks features built through Phase 8a and in 9a. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
+**Legend.** Green marks features built through Phase 8a, in 8d and in 9a. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
 
 **Principle.** Core holds the business state and rules and routes every operation through Mediary. Everything that computes, loads a model or runs an untrusted process is an isolated service: a child process of Core on loopback with its own token, started on demand, reached only from a handler Mediary dispatched.
 
@@ -178,7 +178,7 @@ flowchart LR
     classDef planned fill:#f3f4f6,stroke:#9ca3af,stroke-dasharray:4 3
 
     ST[groundly status]:::built --> GS[GetStatus]:::built
-    SG[status group on the page]:::planned --> GS
+    SG[status group on the page]:::built --> GS
     GS --> SYS[system module]:::built
     SYS --> RAG[RAG]:::built
     RAG --> KIDS[extraction · models]:::built
@@ -193,6 +193,7 @@ flowchart LR
 | --- | --- |
 | `GetStatus` (version, RAG ready or down) | 1 |
 | Status tree with component state, cause, process memory, loaded models and job counts | 4 (bridge and sandbox 8a, remote 9, MeMo future) |
+| Status group in the page's sidebar; how a stopped service ended, `asleep` or `failed`; the three services asked at once | 8d |
 
 A probe never starts anything: a stopped service reports stopped. A running service reports its own children through `/health`. Memory is the physical footprint on macOS, where resident size misses MLX weights, and resident size through `psutil` elsewhere.
 
@@ -527,7 +528,7 @@ See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-d
 | 6b | Question gate on passage handles, question bank. |
 | [7](../superpowers/specs/2026-12-18-v2-phase-7-tests-and-mastery-design.md) | `practice` module and `progress.db`: tests on the page, attempts, mastery, `progress`, `answers_to_review` and `review_answers`, the `groundly-grade` skill. |
 | [8a](../superpowers/specs/2026-12-21-v2-phase-8a-agent-runs-design.md) | ACP bridge (ACP v2, Claude) and Sandbox service (macOS), with v1's permission seam and its isolation tests kept inside the sandbox; the run token held by the bridge, never the agent; runs as jobs; one running job per subject; `/api/events`; runs unavailable on Linux until 8c and on Windows, recorded as a deliberate parity change. |
-| [8d](../superpowers/specs/2026-12-22-v2-phase-8d-new-page-design.md) | A sidebar of courses with a live line each, three tabs for a course, the topic to study next, Groundly's state on the page, Settings, dark and light; `GET /api/progress` for every course's mastery. |
+| [8d](../superpowers/specs/2026-12-22-v2-phase-8d-new-page-design.md) | Delivered: a sidebar of courses with a live line each, three tabs for a course, the topic to study next, Groundly's state on the page, Settings, dark and light; `GET /api/progress` for every course's mastery. |
 | 8b | Codex, the agent switcher, usage and the quota check; Antigravity when it speaks ACP v2. |
 | 8c | The Linux sandbox. |
 | [9a](../superpowers/specs/2026-12-21-v2-phase-9a-bundles-design.md) | Delivered: `sharing` module, bundles of data files in parts, export and import, import as a job, copied sources with `index --copy`. No page change. |

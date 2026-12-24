@@ -396,6 +396,26 @@ async def test_opening_a_course_clears_its_failure_for_good(site, page):
     await expect(line(page)).to_have_text("No topic map yet")
 
 
+async def test_opening_a_course_clears_its_new_questions_for_good(site, page):
+    await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
+    written = job(90, state="succeeded", finished=now(), questions=8)
+
+    async def jobs(route):
+        await route.fulfill(json={"jobs": [written]})
+
+    await page.route("**/api/jobs", jobs)
+    await page.goto(f"{site.url}/settings")
+    await keep(page, "localStorage", "groundly:seen:demo", PAST)
+    await page.reload()
+    await expect(line(page)).to_have_text("8 new questions")
+    await row(page).click()
+    await page.wait_for_function(f"localStorage.getItem('groundly:seen:demo') !== '{PAST}'")
+    await courses(page).get_by_role("link", name="Settings").click()
+    await expect(line(page)).to_have_text("No topic map yet")
+    await page.reload()
+    await expect(line(page)).to_have_text("No topic map yet")
+
+
 @pytest.mark.parametrize("state", ["running", "failed"])
 async def test_a_first_import_shows_in_activity_until_its_course_exists(site, page, state):
     world = await World().serve(page)

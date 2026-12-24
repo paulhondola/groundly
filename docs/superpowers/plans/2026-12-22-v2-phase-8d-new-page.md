@@ -621,21 +621,21 @@ Create topic map is on the Map tab only.
 - The parity rows the spec names get their status, their decision and the tests that prove them. The rows for the pill and for the appearance choice are `redesigned`, phase `8`. The retired course filter stays as it is.
 - The architecture spec moves 8d to the delivered phases with one row, as 8a's delivery did.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 `test_phase_eight_d_capabilities_name_v2_tests` in `test_parity_matrix.py`, after `test_phase_eight_a_capabilities_name_v2_tests`: the rows `/`, `/s/{subject}`, "Header status pill", "Appearance: dark, light or the computer's setting", Run queue, `progress` and `GET /api/subjects` name tests of this phase. Run it and watch it fail.
 
-- [ ] **Step 2: Update the documents and see it pass**
+- [x] **Step 2: Update the documents and see it pass**
 
-- [ ] **Step 3: Search for what is left of the old page**
+- [x] **Step 3: Search for what is left of the old page**
 
 `git grep -nE "FilesDrawer|SubjectList|groundly:files|Breadcrumb|home page" -- apps packages tests README.md docs/v2` finds nothing that describes the page as it is now.
 
-- [ ] **Step 4: Check each acceptance item against its test in the table below, and run the whole suite once**
+- [x] **Step 4: Check each acceptance item against its test in the table below, and run the whole suite once**
 
 `uv run --locked pytest`, then the five checks in `AGENTS.md`, then lint, format, check and build in `apps/web` with no difference left in `git status`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `docs(8d): record the new page as delivered`. The message lists each acceptance item with its test.
 

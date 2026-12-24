@@ -240,6 +240,27 @@ async def test_material_shows_the_working_reading_and_not_the_waiting_one(site, 
     assert await state_of(site, waiting) == "queued"
 
 
+async def test_a_waiting_reading_can_be_cancelled_from_material_on_a_phone(site, page):
+    await mapped(site)
+    await listed(page, index_job(95, "queued"))
+    cancelled: list[str] = []
+
+    async def cancel(route):
+        cancelled.append(route.request.method)
+        await route.fulfill(status=409, json={"detail": "it just started"})
+
+    await page.route("**/api/jobs/95/cancel", cancel)
+    await page.set_viewport_size({"width": 375, "height": 800})
+    await page.goto(f"{site.url}/s/demo?tab=material")
+    await expect(page.locator("main").get_by_text("Waiting to read files")).to_be_visible()
+    await page.locator("main").get_by_role("button", name="Cancel", exact=True).click()
+    await expect(page.get_by_text("it just started")).to_be_visible()
+    assert cancelled == ["POST"]
+    assert await page.evaluate(
+        "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+    )
+
+
 async def test_a_refused_read_again_says_why_and_a_refused_stop_goes(site, page):
     await mapped(site)
     working = index_job(90, "running", files={"read": 41, "failed": 0})

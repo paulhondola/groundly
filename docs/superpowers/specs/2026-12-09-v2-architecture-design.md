@@ -215,6 +215,7 @@ Each phase leaves a running system. Check each increment end to end against v1 w
 | Phase | Feature | Delivered behavior |
 | --- | --- | --- |
 | [8a](2026-12-21-v2-phase-8a-agent-runs-design.md) | Run one sandboxed agent from the page | Added runs as jobs in their own lane, with stop and remove, the run token and the tools each chore may use, the Sandbox service on macOS, the ACP v2 bridge with the Claude profile, `GET /api/events` with the jobs panel on it, and the page's three run buttons. Tested with a fake agent; the real Claude is checked by hand (acceptance 44 and 45). |
+| [8d](2026-12-22-v2-phase-8d-new-page-design.md) | Study from a new page | Replaced the home page with a sidebar of courses with a live line each, split a course into Map, Practice and Material, added Study next on the page and in `progress`, `GET /api/progress`, Groundly's state on the page, and Settings with dark and light. Tested with a fake agent; a run of the real Claude and a study session are checked by hand (acceptance 40 and 41). |
 
 ### Merged from Phase 9
 
@@ -244,7 +245,6 @@ A phase starts when what it waits for has merged, not when its wave does. The th
 | --- | --- | --- |
 | 8b | Choose an agent and see its quota | Add Codex, the agent switcher with model and effort, usage, the quota check before each start and live agent text. Add Antigravity when it speaks ACP v2. |
 | 8c | Run agents on Linux | Add the Linux sandbox (bubblewrap with an egress proxy). |
-| 8d | Study from a new page | Replace the home page with a sidebar of courses with a live line each, split a course into Map, Practice and Material, suggest the topic to study next, show Groundly's own state, and add Settings with dark and light ([design](2026-12-22-v2-phase-8d-new-page-design.md)). |
 | 5b1 | Search only current files | Search, page reads and both gates use only text that matches the file as last scanned, and count what is waiting or failed. Add ignore rules in `.groundly/ignore`. |
 | 5b2 | Keep several indexes per subject | Build, list, switch and delete indexes made with built-in presets, one of them active. Expose chunker selection. Plain indexing updates the active index. |
 | 5c | Compare search fusion strategies on one index | Make fusion selectable, retain RRF, add a second algorithm and explain how each ranks the same candidates. Add retrieval profiles, with both gates fixing their own channels, fusion and depth. |
