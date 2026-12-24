@@ -83,16 +83,22 @@ def pack(folder: Path, archive: Path) -> Packed:
         member.uname = member.gname = ""
         return member
 
+    def refuse(exc: OSError) -> None:
+        raise SystemExit(f"can't read {exc.filename}: {exc.strerror}")
+
     files = size = links = 0
-    with tarfile.open(archive, "w:gz") as out:
-        for here, folders, names in os.walk(folder):
-            for path in sorted(Path(here, name) for name in [*folders, *names]):
-                if path.is_symlink():
-                    links += 1
-                elif path.is_file():
-                    out.add(path, Path(folder.name, path.relative_to(folder)), filter=anonymous)
-                    files += 1
-                    size += path.stat().st_size
+    try:
+        with tarfile.open(archive, "w:gz") as out:
+            for here, folders, names in os.walk(folder, onerror=refuse):
+                for path in sorted(Path(here, name) for name in [*folders, *names]):
+                    if path.is_symlink():
+                        links += 1
+                    elif path.is_file():
+                        out.add(path, Path(folder.name, path.relative_to(folder)), filter=anonymous)
+                        files += 1
+                        size += path.stat().st_size
+    except OSError as exc:
+        refuse(exc)
     return Packed(files, size, links)
 
 
@@ -162,8 +168,11 @@ def _uninterrupted() -> Iterator[None]:
 
 
 class Machine:
-    def __init__(self, name: str) -> None:
+    """`others` are the endpoints that were listed before this machine was created."""
+
+    def __init__(self, name: str, others: set[str]) -> None:
         self.name = name
+        self.others = others
         self.endpoint: str | None = None
 
     def run(self, code: str) -> str:
@@ -173,46 +182,60 @@ class Machine:
         _colab("upload", "-s", self.name, str(local), remote)
 
     def fetch(self, remote: str, local: Path) -> None:
-        _colab("download", "-s", self.name, remote, str(local))
+        for attempt in range(3):
+            try:
+                _colab("download", "-s", self.name, remote, str(local))
+                return
+            except ColabError:
+                if attempt == 2:
+                    raise
+                time.sleep(RETRY_S)
 
     def stop(self) -> None:
         """Stops the machine and checks that it is gone. An empty list alone proves nothing:
         `colab` also prints one when its sign-in has expired."""
+        unnamed: set[str] = set()
         for attempt in range(3):
             if attempt:
                 time.sleep(RETRY_S)
             with contextlib.suppress(ColabError):
-                if self._told_to_stop():
-                    listed = _machines()
-                    if self.endpoint not in listed and self.name not in listed.values():
-                        return
-        target = self.endpoint or self.name
+                told = self._told_to_stop()
+                listed = _machines()
+                unnamed = {e for e, name in listed.items() if name == "?"} - self.others
+                if told and self.endpoint not in listed and self.name not in listed.values():
+                    return
+        # Without an endpoint, a new machine that has lost its name is probably this one.
+        targets = [self.endpoint] if self.endpoint else sorted(unnamed) or [self.name]
         raise SystemExit(
-            f"The machine {self.name} ({target}) may still be running and costing compute units. "
-            f"Stop it with: colab stop -s {target}"
+            f"The machine {self.name} may still be running and costing compute units. "
+            f"Check with `colab sessions`, and stop it with: "
+            + " or ".join(f"colab stop -s {target}" for target in targets)
         )
 
     def _told_to_stop(self) -> bool:
-        unknown = False
+        """True once a stop worked, or `colab` knows neither the name nor the endpoint. An
+        unknown name alone doesn't count: it can be lost while the machine runs."""
         for target in filter(None, (self.name, self.endpoint)):
             try:
                 _colab("stop", "-s", target, timeout=60)
                 return True
             except ColabError as exc:
                 unknown = "not found" in str(exc)
-        return unknown
+        return unknown and self.endpoint is not None
 
 
-def _create(name: str) -> None:
-    before = _machines()
+def _create(name: str) -> Machine:
+    before = set(_machines())
     try:
         _colab("new", "-s", name, "--gpu", "T4")
     except ColabError as exc:
-        left = ""
-        with contextlib.suppress(ColabError):
-            for endpoint in _machines().keys() - before.keys():
-                left += f"\nA new machine is listed. If it is yours: colab stop -s {endpoint}"
-        raise SystemExit(f"No machine: {exc}{left}") from None
+        try:
+            new = _machines().keys() - before
+            left = [f"A new machine is listed. If it is yours: colab stop -s {e}" for e in new]
+        except ColabError:
+            left = ["A machine may have been left behind. Check with: colab sessions"]
+        raise SystemExit("\n".join([f"No machine: {exc}", *left])) from None
+    return Machine(name, before)
 
 
 @contextlib.contextmanager
@@ -221,17 +244,24 @@ def rented(name: str) -> Iterator[Machine]:
     before = {number: signal.signal(number, _interrupt) for number in STOP_SIGNALS}
     machine = None
     try:
+        print("Renting a T4. This can't be interrupted, and can take some minutes.", flush=True)
         with _uninterrupted():
-            _create(name)
-            machine = Machine(name)
-        print(f"Machine {name} is running. If this computer dies: colab stop -s {name}", flush=True)
-        machine.endpoint = next((e for e, n in _machines().items() if n == name), None)
+            machine = _create(name)
+            print(
+                f"Machine {name} is running. If this computer dies: colab stop -s {name}",
+                flush=True,
+            )
+            machine.endpoint = next((e for e, n in _machines().items() if n == name), None)
+        if machine.endpoint is None:
+            raise ColabError("colab doesn't list the new machine")
         yield machine
     finally:
+        # It is being stopped now, whatever else happens.
+        for number in STOP_SIGNALS:
+            signal.signal(number, signal.SIG_IGN)
         try:
             if machine is not None:
-                with _uninterrupted():
-                    machine.stop()
+                machine.stop()
                 print("Machine stopped.", flush=True)
         finally:
             for number, handler in before.items():
@@ -343,13 +373,16 @@ def read_run(archive: Path, commit: str) -> tuple[dict[str, bytes], dict[str, ob
         return files.get(name, b"").decode(errors="replace").strip()
 
     ocr = ocr_providers(text("ocr.txt"))
+    memory = [int(line) for line in text("memory.txt").split() if line.isdigit()]
+    if not memory:
+        raise SystemExit("the GPU's memory use wasn't recorded")
     gpu, _, driver = text("gpu.txt").partition(", ")
     return files, {
         "commit": commit,
         "gpu": gpu,
         "driver": driver,
         "cpu": text("cpu.txt"),
-        "gpu_peak_mib": max(int(n) for n in text("memory.txt").split() if n.isdigit()),
+        "gpu_peak_mib": max(memory),
         "ocr": ocr,
     }
 
@@ -367,7 +400,7 @@ def _run_job(archive: Path, args: list[str], receive: Callable[..., None]) -> st
     """Rents a machine, runs the job on the course in `archive`, and returns the job's log."""
     log: list[str] = []
     try:
-        with rented(time.strftime("groundly-bench-%m%d-%H%M")) as machine:
+        with rented(time.strftime("groundly-bench-%m%d-%H%M%S")) as machine:
             send_course(machine, archive)
             machine.send(JOB, f"{CONTENT}/colab_job.sh")
             machine.run(start_code(args))

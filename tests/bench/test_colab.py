@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import textwrap
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -43,6 +44,21 @@ time.sleep(faults.get("slow", {{}}).get(command, 0))
 if command == "new" and "orphan" in faults:
     machines["gpu-t4-orphan"] = "?"
     keep()
+left = faults.get("fail_times", {{}})
+if left.get(command, 0) > 0:
+    left[command] -= 1
+    (home / "faults.json").write_text(json.dumps(faults))
+    sys.exit("[colab] 503 Service Unavailable")
+if command in ("exec", "upload", "download") and args[1] not in machines.values():
+    sys.exit(f"[colab] Session '{{args[1]}}' not found.")
+if command == "sessions" and "unlisted" in faults and machines:
+    # The real one forgets a name whose machine the server doesn't list.
+    machines = {{endpoint: "?" for endpoint in machines}}
+    keep()
+    if faults["unlisted"] == "always":
+        machines = {{}}
+        print("[colab] No active sessions found on server.")
+        sys.exit()
 if command in faults.get("fail", []):
     sys.exit("[colab] 503 Service Unavailable")
 if command == "new":
@@ -377,6 +393,33 @@ def test_a_machine_that_will_not_stop_is_reported(fake: FakeColab) -> None:
         assert part in str(failed.value)
 
 
+@pytest.mark.parametrize(("unlisted", "named"), [("once", "gpu-t4-m1"), ("always", "m1")])
+def test_a_machine_without_a_known_endpoint_is_never_called_stopped(
+    fake: FakeColab, capsys: pytest.CaptureFixture[str], unlisted: str, named: str
+) -> None:
+    fake.faults(unlisted=unlisted)
+    with pytest.raises(SystemExit, match="may still be running") as failed, colab.rented("m1"):
+        pytest.fail("the body ran on a machine that can't be tracked")
+    assert f"colab stop -s {named}" in str(failed.value)
+    assert "Machine stopped" not in capsys.readouterr().out
+    assert fake.machines != {}
+
+
+def test_ctrl_c_just_after_the_work_still_stops(
+    fake: FakeColab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stop = colab.Machine.stop
+
+    def interrupted(machine: colab.Machine) -> None:
+        os.kill(os.getpid(), signal.SIGINT)
+        stop(machine)
+
+    monkeypatch.setattr(colab.Machine, "stop", interrupted)
+    with colab.rented("m1"):
+        pass
+    assert fake.machines == {}
+
+
 def test_an_expired_sign_in_is_not_taken_for_stopped(fake: FakeColab) -> None:
     with pytest.raises(SystemExit, match="may still be running"), colab.rented("m1"):
         fake.faults(fail=["stop"])
@@ -613,3 +656,40 @@ def test_a_failed_download_ends_the_run(
 
 def test_the_job_script_parses() -> None:
     subprocess.run(["bash", "-n", str(colab.JOB)], check=True)
+
+
+def test_a_creation_that_can_not_be_checked_says_so(fake: FakeColab) -> None:
+    fake.faults(fail=["new"], slow={"new": 0.5})
+    cut = threading.Timer(0.3, fake.faults, kwargs={"fail": ["new", "sessions"]})
+    with pytest.raises(SystemExit, match="may have been left.*colab sessions"):
+        cut.start()
+        with colab.rented("m1"):
+            pytest.fail("the body ran without a machine")
+
+
+def test_a_failed_download_is_tried_again(
+    index: Callable[[], None], fake: FakeColab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(colab, "QUIET_S", 0)
+    fake.faults(fail_times={"download": 2})
+    fake.replies({"files": _bundle(fake, "a course"), "exit": 0})
+    index()
+    assert (colab.RESULTS_DIR / "algo.groundly").read_text() == "a course"
+
+
+def test_a_run_without_a_memory_reading_is_refused(
+    bench: Callable[..., None], fake: FakeColab
+) -> None:
+    run = fake.finished(1, {**_result(1), "memory.txt": ""})
+    fake.replies({"files": [run], "log": "one\n", "exit": 0})
+    with pytest.raises(SystemExit, match="memory(.|\n)*colab-failed.log"):
+        bench("--runs", "1")
+
+
+def test_an_unreadable_folder_is_refused(course: Path, tmp_path: Path) -> None:
+    (course / ".x").chmod(0)
+    try:
+        with pytest.raises(SystemExit, match=r"can't read .*\.x"):
+            colab.pack(course, tmp_path / "course.tgz")
+    finally:
+        (course / ".x").chmod(0o755)

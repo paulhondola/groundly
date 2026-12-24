@@ -71,6 +71,7 @@ measured() { # FOLDER COMMAND...
         "$@"
     )
     kill "$watch"
+    wait "$watch" || true # it must have stopped writing before its file is packed
 }
 
 hand_over() { # FOLDER
