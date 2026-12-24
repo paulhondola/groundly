@@ -284,6 +284,7 @@ class Uninstalled(_Strict):
 class SourceInfo(_Strict):
     name: str
     available: bool
+    mode: Literal["linked", "copied"] = "linked"
 
 
 class SubjectInfo(_Strict):
@@ -293,10 +294,12 @@ class SubjectInfo(_Strict):
     sources: list[SourceInfo]
     indexed: bool
     mapped: bool
+    created_at: str  # from the manifest: tells a course from an earlier one of the same name
 
 
 class BrokenSubject(_Strict):
-    """A subject whose manifest.json or sources.toml cannot be read; `error` names the fault."""
+    """A subject that cannot be read. `error` names a known fault, and says only that the data
+    can't be read for any other."""
 
     name: str
     error: str
@@ -369,10 +372,17 @@ class OutlineNode(_Strict):
     children: list["OutlineNode"] = []
 
 
+class FailedFile(_Strict):
+    source: str
+    path: str
+    error: str | None
+
+
 class SubjectOutline(_Strict):
     subject: str
     title: str | None
     sources: list[OutlineNode]
+    failed: list[FailedFile] = []
 
 
 class PageHeading(_Strict):

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from groundly_contracts.api import (
-    BrokenSubject,
+    FailedFile,
     OutlineNode,
     Removed,
     SourceInfo,
@@ -41,8 +41,11 @@ from groundly_server.modules.subjects.domain import (
     SubjectBusy,
     SubjectName,
     SubjectNotFound,
+    Unreadable,
+    broken,
     build_outline,
     check_link,
+    failed_files,
     within,
 )
 from groundly_server.modules.subjects.ports import (
@@ -84,7 +87,7 @@ def _manifest(registry: SubjectRegistry, subject: str) -> Manifest:
 async def _info(
     registry: SubjectRegistry, store: SubjectStore, maps: MapPresence, manifest: Manifest
 ) -> SubjectInfo:
-    availability = await source_availability(registry, manifest.name)
+    presence = await _source_presence(registry.sources(manifest.name))
     materials = await store.materials(manifest.name)
     return SubjectInfo(
         name=manifest.name,
@@ -92,7 +95,8 @@ async def _info(
         materials=len(materials),
         indexed=any(m.status == "indexed" for m in materials),
         mapped=await maps.mapped(manifest.name),
-        sources=[SourceInfo(name=n, available=a) for n, a in availability.items()],
+        sources=[SourceInfo(name=s.name, available=a, mode=s.mode) for s, a in presence.items()],
+        created_at=manifest.created_at,
     )
 
 
@@ -183,14 +187,14 @@ class SubjectCatalog:
         """Sorted subject IDs currently registered in Core's catalog."""
         names: list[str] = []
         for entry in self._registry.manifests():
-            if isinstance(entry, SourcesFileInvalid):
-                candidate = entry.path.parent.name
-                try:
-                    names.append(SubjectName.parse(candidate))
-                except InvalidSubjectName:
-                    continue
-            else:
+            if isinstance(entry, Manifest):
                 names.append(entry.name)
+                continue
+            folder = entry.name if isinstance(entry, Unreadable) else entry.path.parent.name
+            try:
+                names.append(SubjectName.parse(folder))
+            except InvalidSubjectName:
+                continue
         return sorted(set(names))
 
     def sources(self, subject: str) -> list[Source]:
@@ -266,17 +270,29 @@ class ListSubjectsHandler:
         self._maps = maps
 
     async def handle(self, _query: ListSubjects) -> SubjectList:
-        """A subject that cannot be read is named in `broken`; it never hides the others."""
-        subjects, broken = [], []
+        """A subject that cannot be read is named in `broken`; it never hides the others. One
+        removed during the read is in neither list."""
+        subjects, unread = [], []
         for entry in await asyncio.to_thread(self._registry.manifests):
+            info, error = None, None
             if isinstance(entry, SourcesFileInvalid):
-                broken.append(BrokenSubject(name=entry.path.parent.name, error=str(entry)))
+                name, error = entry.path.parent.name, entry
+            elif isinstance(entry, Unreadable):
+                name, error = entry.name, entry.error
+            else:
+                name = entry.name
+                try:
+                    info = await _info(self._registry, self._store, self._maps, entry)
+                except Exception as failure:  # noqa: BLE001 - one course never hides the others
+                    error = failure
+            # A removed course's reads return empty rather than fail, so ask after every read.
+            if not await asyncio.to_thread(self._registry.present, name):
                 continue
-            try:
-                subjects.append(await _info(self._registry, self._store, self._maps, entry))
-            except (ValueError, StoreTooNew) as error:  # a bad name or sources.toml, a newer db
-                broken.append(BrokenSubject(name=entry.name, error=str(error)))
-        return SubjectList(subjects=subjects, broken=broken)
+            if info is not None:
+                subjects.append(info)
+            elif error is not None and (fault := broken(name, error)) is not None:
+                unread.append(fault)
+        return SubjectList(subjects=subjects, broken=unread)
 
 
 @command
@@ -318,7 +334,7 @@ class RemoveSubjectHandler:
     def _exists(self, subject: str) -> bool:
         try:
             manifest = self._registry.manifest(subject)
-        except (ValueError, TypeError):  # an unreadable manifest is still a subject to remove
+        except (ValueError, TypeError, OSError):  # an unreadable manifest is still to remove
             return True
         return manifest is not None or self._registry.leftover(subject) is not None
 
@@ -357,11 +373,16 @@ class OutlineHandler:
     async def handle(self, q: Outline) -> SubjectOutline:
         manifest = _manifest(self._registry, q.subject)
         availability = await source_availability(self._registry, manifest.name)
-        tree = build_outline(list(availability.items()), await self._store.materials(manifest.name))
+        materials = await self._store.materials(manifest.name)
+        tree = build_outline(list(availability.items()), materials)
         return SubjectOutline(
             subject=manifest.name,
             title=manifest.title,
             sources=[OutlineNode.model_validate(asdict(node)) for node in tree],
+            failed=[
+                FailedFile(source=m.source, path=m.relative_path, error=m.error)
+                for m in failed_files(list(availability), materials)
+            ],
         )
 
 
@@ -402,7 +423,7 @@ class OpenMaterialHandler:
         try:
             root = await asyncio.to_thread(self._resolve_source, subject, source)
             materials = await self._store.materials(subject)
-        except (SubjectNotFound, SourcesFileInvalid, StoreTooNew) as exc:
+        except (SubjectNotFound, SourcesFileInvalid, StoreTooNew, OSError) as exc:
             raise MaterialUnreadable("unknown material") from exc
         if not any((m.source, m.relative_path) == (source, q.relative_path) for m in materials):
             raise MaterialUnreadable("unknown material")

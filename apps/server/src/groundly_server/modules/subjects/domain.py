@@ -1,12 +1,20 @@
 """Subjects and their materials. A subject's name is its ID: strict, used in paths and URIs."""
 
 import errno
+import logging
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from groundly_contracts.api import BrokenSubject
+
+logger = logging.getLogger(__name__)
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+
+
+UNREADABLE = "This course's data can't be read"
 
 
 class InvalidSubjectName(ValueError):
@@ -190,6 +198,29 @@ class SourcesFileInvalid(ValueError):
         self.path, self.entry, self.fault = path, entry, fault
 
 
+# The faults whose own text a student may read. Any other error's text is never passed on: a
+# database error quotes SQL, and a file system error names paths.
+_NAMED_FAULTS = (InvalidSubjectName, SourcesFileInvalid, StoreTooNew)
+
+
+def broken(name: str, error: Exception) -> BrokenSubject | None:
+    """How a course that could not be read is reported; None when it no longer exists."""
+    if isinstance(error, SubjectNotFound):
+        return None
+    if isinstance(error, _NAMED_FAULTS):
+        return BrokenSubject(name=name, error=str(error))
+    logger.warning("reading a course failed: %s", type(error).__name__)
+    return BrokenSubject(name=name, error=UNREADABLE)
+
+
+@dataclass(frozen=True)
+class Unreadable:
+    """A course whose files could not be read at all; `broken()` says what may be told."""
+
+    name: str
+    error: Exception
+
+
 class SourceName:
     @staticmethod
     def parse(raw: str) -> str:
@@ -258,6 +289,17 @@ def check_link(
             raise SourceNested(folder, source, inside=False)
     if any(s.name == name for s in existing):
         raise SourceNameTaken(subject, name)
+
+
+def failed_files(sources: Sequence[str], materials: Sequence[Material]) -> list[Material]:
+    """The failed materials that a listed source's last scan still found, in source order,
+    then by path."""
+    return [
+        m
+        for name in sources
+        for m in sorted(materials, key=lambda m: m.relative_path)
+        if m.source == name and m.status == "failed" and m.available
+    ]
 
 
 @dataclass

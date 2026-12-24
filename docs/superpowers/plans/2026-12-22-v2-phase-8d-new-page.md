@@ -166,19 +166,19 @@ class SubjectInfo(_Strict):
 - `OutlineHandler` fills `failed`. The MCP tool `outline` builds its own reply and isn't changed. The test that compares the two drops the new key.
 - `mode` comes from 9a's `Source.mode`, and `created_at` from `Manifest.created_at`, in `_info`. It is required, so the literals in `tests/cli/test_cli.py` and `tests/client/test_client.py` gain it.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_a_damaged_database_costs_only_its_own_course`, parametrized over a `subject.db` with a broken header and one with a broken body, asserting the other course is listed, the reply holds neither "SELECT" nor "sqlite", and the captured log holds the error's type name and no SQL, path or message; `test_a_course_removed_during_the_list_is_left_out`; `test_an_unreadable_sources_file_costs_only_its_own_course` (make the read raise `PermissionError`, then `os.stat` on the manifest, and expect exactly `UNREADABLE` for both, and no path in the captured log); `test_a_manifest_with_another_name_costs_only_its_own_course`, with a folder `apd-copy` whose manifest names `apd` too, asserting that the cause is about the name, because a folder outside the charset is refused already; `test_a_folder_outside_the_charset_costs_only_its_own_course`, with `apd copy`, which passes before the change too; `test_a_value_error_without_a_name_keeps_its_text_out_of_the_reply`; `test_the_outline_names_failed_files_with_their_cause`; `test_a_deleted_failed_file_leaves_the_outline_and_one_on_an_unplugged_source_stays`; `test_sources_say_whether_they_are_linked_or_copied`; `test_the_list_says_when_a_course_was_created` (a title change keeps it, removing the course and making it again changes it); `test_the_mcp_outline_does_not_list_failures`.
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 `uv run --locked pytest tests/server/test_subject_commands.py tests/integration/test_core_paths.py tests/integration/test_topic_map.py -q`
 
-- [ ] **Step 3: Implement, then regenerate the OpenAPI files**
+- [x] **Step 3: Implement, then regenerate the OpenAPI files**
 
-- [ ] **Step 4: Run the three files, `tests/server/test_subject_registry.py`, `tests/server/test_subject_catalog.py`, `tests/server/test_import.py`, `tests/integration/test_import_http.py`, `tests/cli`, `tests/client`, `tests/contracts` and `tests/architecture` and see them pass**
+- [x] **Step 4: Run the three files, `tests/server/test_subject_registry.py`, `tests/server/test_subject_catalog.py`, `tests/server/test_import.py`, `tests/integration/test_import_http.py`, `tests/cli`, `tests/client`, `tests/contracts` and `tests/architecture` and see them pass**
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `feat(subjects): isolate unreadable courses and name failed files`
 

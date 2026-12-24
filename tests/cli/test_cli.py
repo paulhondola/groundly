@@ -440,13 +440,20 @@ class FakeSubjects:
                     materials=4,
                     indexed=True,
                     mapped=True,
+                    created_at="t",
                     sources=[
                         SourceInfo(name="corpus", available=False),
                         SourceInfo(name="labs", available=True),
                     ],
                 ),
                 SubjectInfo(
-                    name="db", title=None, materials=0, sources=[], indexed=False, mapped=False
+                    name="db",
+                    title=None,
+                    materials=0,
+                    sources=[],
+                    indexed=False,
+                    mapped=False,
+                    created_at="t",
                 ),
             ],
             broken=[BrokenSubject(name="ml", error="sources.toml: file: bad")],
@@ -455,7 +462,13 @@ class FakeSubjects:
     def title(self, subject, title):
         self.calls.append(("title", subject, title))
         return SubjectInfo(
-            name=subject, title=title, materials=0, sources=[], indexed=False, mapped=False
+            name=subject,
+            title=title,
+            materials=0,
+            sources=[],
+            indexed=False,
+            mapped=False,
+            created_at="t",
         )
 
     def remove(self, subject):
@@ -1563,6 +1576,7 @@ def test_text_from_the_server_is_printed_without_control_characters(importer, mo
                     sources=[],
                     indexed=True,
                     mapped=False,
+                    created_at="t",
                 )
             ],
             broken=[],

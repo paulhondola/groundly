@@ -698,7 +698,8 @@ export interface components {
     };
     /**
      * BrokenSubject
-     * @description A subject whose manifest.json or sources.toml cannot be read; `error` names the fault.
+     * @description A subject that cannot be read. `error` names a known fault, and says only that the data
+     *     can't be read for any other.
      */
     BrokenSubject: {
       /** Error */
@@ -849,6 +850,15 @@ export interface components {
       name: string;
       /** Size */
       size: number;
+    };
+    /** FailedFile */
+    FailedFile: {
+      /** Error */
+      error: string | null;
+      /** Path */
+      path: string;
+      /** Source */
+      source: string;
     };
     /** FileCounts */
     FileCounts: {
@@ -1378,6 +1388,12 @@ export interface components {
     SourceInfo: {
       /** Available */
       available: boolean;
+      /**
+       * Mode
+       * @default linked
+       * @enum {string}
+       */
+      mode: "linked" | "copied";
       /** Name */
       name: string;
     };
@@ -1393,6 +1409,8 @@ export interface components {
     };
     /** SubjectInfo */
     SubjectInfo: {
+      /** Created At */
+      created_at: string;
       /** Indexed */
       indexed: boolean;
       /** Mapped */
@@ -1415,6 +1433,11 @@ export interface components {
     };
     /** SubjectOutline */
     SubjectOutline: {
+      /**
+       * Failed
+       * @default []
+       */
+      failed: components["schemas"]["FailedFile"][];
       /** Sources */
       sources: components["schemas"]["OutlineNode"][];
       /** Subject */

@@ -434,7 +434,7 @@
       },
       "BrokenSubject": {
         "additionalProperties": false,
-        "description": "A subject whose manifest.json or sources.toml cannot be read; `error` names the fault.",
+        "description": "A subject that cannot be read. `error` names a known fault, and says only that the data\ncan't be read for any other.",
         "properties": {
           "error": {
             "title": "Error",
@@ -813,6 +813,37 @@
           "count"
         ],
         "title": "ExportPart",
+        "type": "object"
+      },
+      "FailedFile": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "path",
+          "error"
+        ],
+        "title": "FailedFile",
         "type": "object"
       },
       "FileCounts": {
@@ -2381,6 +2412,15 @@
             "title": "Available",
             "type": "boolean"
           },
+          "mode": {
+            "default": "linked",
+            "enum": [
+              "linked",
+              "copied"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -2430,6 +2470,10 @@
       "SubjectInfo": {
         "additionalProperties": false,
         "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
           "indexed": {
             "title": "Indexed",
             "type": "boolean"
@@ -2471,7 +2515,8 @@
           "materials",
           "sources",
           "indexed",
-          "mapped"
+          "mapped",
+          "created_at"
         ],
         "title": "SubjectInfo",
         "type": "object"
@@ -2504,6 +2549,14 @@
       "SubjectOutline": {
         "additionalProperties": false,
         "properties": {
+          "failed": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FailedFile"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
           "sources": {
             "items": {
               "$ref": "#/components/schemas/OutlineNode"
