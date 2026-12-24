@@ -112,8 +112,12 @@ async def test_a_stopped_core_leaves_one_alert(site, page, tab):
     await site.stop()
     await page.evaluate("window.dispatchEvent(new Event('focus'))")
 
-    await expect(page.get_by_role("alert")).to_have_text(UNREACHABLE)
-    await expect(page.get_by_role("alert")).to_have_count(1)
+    # The page says once that Groundly isn't running; the open tab keeps its own message.
+    stopped = page.get_by_role("alert").filter(has_text="Groundly isn't running.")
+    await expect(stopped).to_have_count(1)
+    await expect(stopped.get_by_role("textbox")).to_have_value("groundly start")
+    await expect(page.get_by_role("alert").filter(has_text=UNREACHABLE)).to_have_count(1)
+    await expect(page.get_by_role("alert")).to_have_count(2)
 
 
 async def test_course_text_is_shown_as_text(site, page):

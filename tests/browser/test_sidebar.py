@@ -841,3 +841,12 @@ async def test_states_differ_by_more_than_colour(site, page):
     bar = courses(page).locator("[data-current-bar]")
     await expect(bar).to_have_count(1)
     assert (await bar.bounding_box())["width"] == 3
+
+
+async def test_stop_shows_when_a_row_is_pointed_at(site, page):
+    await World(jobs=[index_job(2, "running")]).serve(page)
+    await page.goto(f"{site.url}/settings")
+    stop = courses(page).get_by_role("button", name="Stop reading files in demo")
+    await expect(stop).to_have_css("opacity", "0")
+    await row(page).hover()
+    await expect(stop).to_have_css("opacity", "1")

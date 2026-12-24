@@ -3,7 +3,7 @@
   import { tick, untrack } from "svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
-  import { api } from "#lib/api/client.js";
+  import { api, UNREACHABLE } from "#lib/api/client.js";
   import { errorCode, message } from "#lib/api/errors.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import Question from "#lib/practice/Question.svelte";
@@ -23,6 +23,7 @@
     type Drawn,
     type StoredTest,
   } from "#lib/practice/session.svelte.js";
+  import { down, statusQuery } from "#lib/status/queries.js";
   import type { PageProps } from "./$types.js";
 
   let { params }: PageProps = $props();
@@ -50,7 +51,8 @@
   let test = $state<StoredTest | null>(null);
   let loading = $state(true);
   let empty = $state(false);
-  let failure = $state<{ text: string; retry: boolean } | null>(null);
+  // `lost` is set when Core wasn't reached: how many status reads had ended by then.
+  let failure = $state<{ text: string; retry: boolean; lost: number | null } | null>(null);
   let over = $state<{ text: string; code: string } | null>(null);
   let submitting = $state(false);
   let submitError = $state<string | null>(null);
@@ -110,7 +112,7 @@
       });
       if (mine !== generation) return;
       if (error) {
-        failure = { text: message(error, "could not draw a test"), retry: false };
+        failure = { text: message(error, "could not draw a test"), retry: false, lost: null };
       } else if (!data.bank || data.questions.length === 0) {
         empty = true;
       } else {
@@ -126,7 +128,10 @@
         save(storage, $state.snapshot(test), true);
       }
     } catch (error) {
-      if (mine === generation) failure = { text: message(error, "could not draw a test"), retry: true };
+      if (mine === generation) {
+        const text = message(error, "could not draw a test");
+        failure = { text, retry: true, lost: text === UNREACHABLE ? statusReads() : null };
+      }
     }
     if (mine === generation) loading = false;
   }
@@ -138,8 +143,33 @@
     }
     const wanted = { n: scope.n, topic: scope.topic };
     const storage = key;
+    redrawn = false;
     untrack(() => void start(wanted, storage));
     return () => { generation++; };
+  });
+
+  const coreStatus = createQuery(() => statusQuery(false));
+  const statusReads = () => client.getQueryState(["status"])?.dataUpdateCount ?? 0;
+  let wasDown = false;
+  let redrawn = false;
+
+  // A test lost to a Core that was gone is drawn again: once when a status read made since then
+  // succeeds, which also covers a restart too quick to be seen, and whenever Core is back. A draw
+  // that keeps failing while Core answers isn't repeated without end.
+  $effect(() => {
+    void coreStatus.dataUpdatedAt;
+    const read = coreStatus.data;
+    untrack(() => {
+      const back = wasDown && !down(read);
+      wasDown = down(read);
+      const lost = failure?.lost;
+      if (lost === undefined || lost === null) return;
+      const answered = read?.reached && !read.error && statusReads() > lost;
+      if (back || (answered && !redrawn)) {
+        redrawn = true;
+        void start({ n: scope.n, topic: scope.topic }, key);
+      }
+    });
   });
 
   function persist() {
@@ -277,6 +307,7 @@
   }
 
   function again() {
+    redrawn = false;
     void start({ n: scope.n, topic: scope.topic }, key);
   }
 

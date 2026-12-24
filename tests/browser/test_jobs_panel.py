@@ -149,11 +149,15 @@ async def test_the_panel_recovers_after_core_restarts(site, page, gate):
 
     async with asyncio.timeout(20):
         await site.stop()  # an open stream does not hold Core up
-    await expect(panel(page).get_by_role("alert")).to_have_text(UNREACHABLE)
+    # The page's own alert, not the panel's: a stopping Core can end the stream while it still
+    # answers, and then the panel's one read for that loss succeeds.
+    stopped = page.get_by_role("alert").filter(has_text="Groundly isn't running.")
+    await expect(stopped).to_be_visible(timeout=15_000)
     gate.set()
     await site.start()
 
     await expect(row(page, "demo", "interrupted")).to_be_visible(timeout=15_000)
+    await expect(stopped).to_have_count(0, timeout=15_000)
     await expect(panel(page).get_by_role("alert")).to_have_count(0)
 
 

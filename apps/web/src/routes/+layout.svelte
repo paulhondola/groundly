@@ -4,9 +4,12 @@
   import { onMount } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { beforeNavigate } from "$app/navigation";
+  import { onUnreachable } from "#lib/api/client.js";
   import Sidebar from "#lib/courses/Sidebar.svelte";
   import { followEvents } from "#lib/events/stream.js";
   import { enter } from "#lib/runs/visit.svelte.js";
+  import NotRunning from "#lib/status/NotRunning.svelte";
+  import { readStatus } from "#lib/status/queries.js";
   import { theme } from "#lib/theme.svelte.js";
 
   let { children } = $props();
@@ -24,9 +27,12 @@
   function refresh() {
     void queryClient.invalidateQueries({ queryKey: ["subjects"] });
     void queryClient.invalidateQueries({ queryKey: ["jobs"], exact: true });
+    void readStatus(queryClient);
   }
   onMount(() => theme.follow());
   onMount(() => followEvents(queryClient));
+  // A failed action says Core is gone even while the stream still looks open.
+  onMount(() => onUnreachable(() => void readStatus(queryClient)));
   enter();
   // A change of the query string alone is the same visit.
   beforeNavigate(({ from, to }) => {
@@ -40,6 +46,9 @@
   <!-- The page keeps its place here whatever the sidebar does, so it is never remounted. -->
   <div class="flex items-start">
     {#if wide.current}<Sidebar />{/if}
-    <div class="min-w-0 flex-1">{@render children()}</div>
+    <div class="min-w-0 flex-1">
+      <NotRunning />
+      {@render children()}
+    </div>
   </div>
 </QueryClientProvider>

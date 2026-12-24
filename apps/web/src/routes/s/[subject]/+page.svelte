@@ -4,6 +4,7 @@
   import { untrack } from "svelte";
   import { page } from "$app/state";
   import { Button } from "#lib/components/ui/button/index.js";
+  import { UNREACHABLE } from "#lib/api/client.js";
   import { candidates, failedFiles } from "#lib/course/failed.js";
   import MapTab from "#lib/course/MapTab.svelte";
   import MaterialTab from "#lib/course/MaterialTab.svelte";
@@ -113,9 +114,13 @@
     for (const detail of details) void detail.refetch();
   }
 
-  // Mastery by topic id, for the map and the panel.
+  // Mastery by topic id, for the map and the panel. What was read stays while Core is gone.
   const mastery = $derived(
-    new Map((progress.isError ? [] : progress.data?.topics ?? []).flatMap((t) => [t, ...t.subtopics]).map((t) => [t.id, t])),
+    new Map(
+      (progress.isError && progress.error.message !== UNREACHABLE ? [] : (progress.data?.topics ?? []))
+        .flatMap((t) => [t, ...t.subtopics])
+        .map((t) => [t.id, t]),
+    ),
   );
 
   const attemptsNotFound = $derived(

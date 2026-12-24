@@ -2,6 +2,7 @@ import type { QueryClient, QueryFilters } from "@tanstack/svelte-query";
 import type { components } from "#lib/api/schema.js";
 import { UNREACHABLE } from "#lib/api/client.js";
 import { FINISHED } from "#lib/jobs/queries.js";
+import { readStatus } from "#lib/status/queries.js";
 
 type Schemas = components["schemas"];
 
@@ -113,6 +114,9 @@ export function followEvents(client: QueryClient): () => void {
       // Once per loss: if Core is gone, the read says so in place of states that may be old.
       if (connected) read(["jobs"]);
       connected = false;
+      // At every error, the browser's retries too: a stopping Core can end the stream while it
+      // still answers, and only a later read finds it gone.
+      void readStatus(client);
       // The browser retries a dropped stream itself, but never one the server refused.
       if (source?.readyState === EventSource.CLOSED) reopen = setTimeout(open, REOPEN_MS);
     };

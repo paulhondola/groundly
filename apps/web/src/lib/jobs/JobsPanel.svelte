@@ -19,20 +19,31 @@
   const client = useQueryClient();
   // ponytail: one job expanded at a time, so one detail query; per-row queries if several are wanted.
   let expanded = $state<number | null>(null);
-  let actionError = $state<string | null>(null);
+  let refused = $state<{ id: number; action: "cancel" | "retry"; text: string } | null>(null);
 
   // No polling: the event stream says when to read again.
   const jobs = createQuery(() => jobsQuery());
   const job = createQuery(() => ({ ...jobQuery(expanded ?? 0), enabled: expanded !== null }));
 
+  // A refused Stop or Cancel goes once its job has finished. A retry is of a finished job.
+  const actionError = $derived(
+    refused &&
+      !(
+        refused.action === "cancel" &&
+        jobs.data?.jobs.some((j) => j.id === refused?.id && FINISHED.has(j.state))
+      )
+      ? refused.text
+      : null,
+  );
+
   async function act(id: number, action: "cancel" | "retry") {
-    actionError = null;
+    refused = null;
     const path = action === "cancel" ? "/api/jobs/{job_id}/cancel" : "/api/jobs/{job_id}/retry";
     try {
       const { error } = await api.POST(path, { params: { path: { job_id: id } }, body: {} });
-      if (error) actionError = message(error, `could not ${action} job ${id}`);
+      if (error) refused = { id, action, text: message(error, `could not ${action} job ${id}`) };
     } catch {
-      actionError = UNREACHABLE;
+      refused = { id, action, text: UNREACHABLE };
     }
     await client.invalidateQueries({ queryKey: ["jobs"] });
   }
@@ -40,9 +51,9 @@
 
 <section class="flex flex-col gap-2" aria-label="Jobs">
   {#if actionError}<p class="text-sm text-destructive" role="alert">{actionError}</p>{/if}
-  {#if jobs.isError}
-    <p class="text-destructive" role="alert">{jobs.error.message}</p>
-  {:else if jobs.data}
+  <!-- A failed read stands above what was read last, which stays. -->
+  {#if jobs.isError}<p class="text-destructive" role="alert">{jobs.error.message}</p>{/if}
+  {#if jobs.data}
     <ul class="flex flex-col gap-2">
       {#each jobs.data.jobs as j (j.id)}
         <li class="rounded-md border bg-card p-3 text-sm">
@@ -83,7 +94,8 @@
           {#if expanded === j.id}
             {#if job.isError}
               <p class="text-xs text-destructive" role="alert">{job.error.message}</p>
-            {:else if job.data?.run}
+            {/if}
+            {#if job.data?.run}
               {@const step = FINISHED.has(job.data.state) ? undefined : job.data.run.steps.at(-1)}
               {#if step}<p class="mt-2 text-xs">{runWords(step.tool, step.state)}</p>{/if}
               {#if job.data.run.summary}

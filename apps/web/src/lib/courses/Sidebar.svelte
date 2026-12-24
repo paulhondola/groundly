@@ -17,6 +17,7 @@
   import { seenAt } from "#lib/courses/seen.svelte.js";
   import { standingsQuery } from "#lib/courses/standings.js";
   import { jobsQuery } from "#lib/jobs/queries.js";
+  import StatusGroup from "#lib/status/StatusGroup.svelte";
   import { unfinished } from "#lib/practice/session.svelte.js";
   import { read, write } from "#lib/storage.js";
   import { subjectsQuery } from "#lib/subjects/queries.js";
@@ -36,8 +37,8 @@
   const KEY = "groundly:sidebar";
   let choice = $state(read(KEY));
   let over = $state(false);
-  const folded = $derived(!list && (docked ? choice === "folded" : !over));
-  const overlaid = $derived(!list && !docked && over);
+  const folded = $derived(!list && !over && (!docked || choice === "folded"));
+  const overlaid = $derived(!list && over);
 
   // The overlay lasts until the student leaves the page; another tab is the same page.
   const path = $derived(page.url.pathname);
@@ -49,7 +50,7 @@
   let toggle = $state<HTMLElement | null>(null);
 
   async function fold(next: boolean) {
-    if (docked) {
+    if (docked && !over) {
       choice = next ? "folded" : "open";
       write(KEY, choice);
     } else {
@@ -197,19 +198,23 @@
     </ul>
   {/if}
 
-  <a
-    href="/settings"
-    aria-current={page.route.id === "/settings" ? "page" : undefined}
-    aria-label={folded ? "Settings" : undefined}
-    title={folded ? "Settings" : undefined}
-    class={[
-      "mt-auto flex shrink-0 items-center gap-2.5 rounded-md py-2 text-sm hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-[current=page]:bg-border",
-      folded ? "justify-center" : "px-3",
-    ]}
-  >
-    <Settings aria-hidden="true" class="size-4" />
-    {#if !folded}Settings{/if}
-  </a>
+  <div class="mt-auto flex shrink-0 flex-col gap-1">
+    <!-- Opened from the strip it lies over the page, for the moment: the choice stays. -->
+    <StatusGroup {folded} onunfold={() => (over = true)} />
+    <a
+      href="/settings"
+      aria-current={page.route.id === "/settings" ? "page" : undefined}
+      aria-label={folded ? "Settings" : undefined}
+      title={folded ? "Settings" : undefined}
+      class={[
+        "flex shrink-0 items-center gap-2.5 rounded-md py-2 text-sm hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-[current=page]:bg-border",
+        folded ? "justify-center" : "px-3",
+      ]}
+    >
+      <Settings aria-hidden="true" class="size-4" />
+      {#if !folded}Settings{/if}
+    </a>
+  </div>
 </nav>
 
 <Dialog.Root bind:open={adding}>

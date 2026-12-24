@@ -1,5 +1,6 @@
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
+  import { UNREACHABLE } from "#lib/api/client.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { standingsQuery } from "#lib/courses/standings.js";
   import { questionCount } from "#lib/map/questions.js";
@@ -13,8 +14,11 @@
 
   const bank = $derived(standings.data?.subjects.find((s) => s.subject === subject)?.bank);
   const left = $derived(standings.isFetched ? unfinished(subject, bank) : null);
+  // What was read stays while Core is gone; any other failure takes the card away.
   const next = $derived(
-    standings.isFetched && !progress.isError ? progress.data?.study_next : null,
+    standings.isFetched && (!progress.isError || progress.error.message === UNREACHABLE)
+      ? progress.data?.study_next
+      : null,
   );
   // A question whose source changed is left out of tests, so it doesn't wait.
   const count = $derived.by(() => {
