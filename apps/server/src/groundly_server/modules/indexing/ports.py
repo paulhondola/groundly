@@ -66,5 +66,6 @@ class RagIndexer(Protocol):
     async def prune_cache(
         self, subject: str, current: list[RagIndexedFile], removed: list[RelativeFile]
     ) -> list[CacheWarning]:
-        """Prune obsolete cache revisions and explicitly removed files for `subject`."""
+        """Delete the passages of the `removed` files of `subject`, then prune their cached
+        extractions and obsolete revisions. What fails comes back as a warning."""
         ...

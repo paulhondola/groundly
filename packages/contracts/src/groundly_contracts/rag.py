@@ -275,6 +275,7 @@ class RagStagedPassagesRequest(_Strict):
 
 class RagCachePruneRequest(_Strict):
     subject: str
+    representation: str = "default"
     current: list[RagIndexedFile]
     removed: list[RelativeFile]
 

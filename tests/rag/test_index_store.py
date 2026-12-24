@@ -522,3 +522,75 @@ def test_staged_swap_batched_delete_and_lost_index_rebuild(tmp_path):
     rebuilt.replace_staged(file_b, spool_b)
     assert [(f.relative_path, f.sha256) for f in rebuilt.indexed()] == [("big.pdf", B)]
     rebuilt.close()
+
+
+# A word whose first two letters nothing else in these tests shares, so FTS5's prefix
+# compression keeps everything after its first letter in one piece.
+_WORD = "zyzzogeton"
+
+
+def _blocks(store):
+    return b"".join(bytes(r[0]) for r in store.conn.execute("SELECT block FROM chunks_fts_data"))
+
+
+def _rows(store, key):
+    of_file = "IN (SELECT id FROM chunks WHERE source = ? AND relative_path = ?)"
+    where = "WHERE source = ? AND relative_path = ?"
+    return {
+        "chunks": store.conn.execute(f"SELECT COUNT(*) FROM chunks {where}", key).fetchone()[0],
+        "files": store.conn.execute(f"SELECT COUNT(*) FROM files {where}", key).fetchone()[0],
+        **{
+            table: store.conn.execute(
+                f"SELECT COUNT(*) FROM {table} WHERE chunk_id {of_file}", key
+            ).fetchone()[0]
+            for table in ("vectors", "sparse_terms")
+        },
+    }
+
+
+@pytest.mark.parametrize("failed_first", [False, True])
+def test_removed_files_leave_no_word_behind(tmp_path, failed_first):
+    store, emb = IndexStore(tmp_path / "index.db"), HashEmbedder()
+    for name, text in (("gone.md", f"{_WORD} scheduling"), ("kept.md", "deadlock circular wait")):
+        chunks = _chunks(text)
+        store.replace_file("lec", name, A, chunks, emb.encode([text]))
+
+    def kept():
+        return search(store, emb, OverlapReranker(), "deadlock circular wait", k=5)
+
+    before = [h for h in kept() if h.relative_path == "kept.md"]
+    ids = [r[0] for r in store.conn.execute("SELECT id FROM chunks WHERE relative_path='gone.md'")]
+    assert _WORD[1:].encode() in _blocks(store)
+    if failed_first:
+        store.replace_file("lec", "gone.md", None, [], [])
+
+    store.remove_files([("lec", "gone.md")])
+
+    assert _WORD[1:].encode() not in _blocks(store)
+    assert set(_rows(store, ("lec", "gone.md")).values()) == {0}
+    for table in ("vectors", "sparse_terms"):
+        marks = ",".join("?" for _ in ids)
+        sql = f"SELECT COUNT(*) FROM {table} WHERE chunk_id IN ({marks})"
+        assert store.conn.execute(sql, ids).fetchone()[0] == 0
+    assert [h.relative_path for h in kept()] == ["kept.md"]
+    assert [h.text for h in kept()] == [h.text for h in before]
+    assert [f.relative_path for f in store.indexed()] == ["kept.md"]
+    store.close()
+
+
+def test_a_search_that_is_reading_keeps_its_snapshot(tmp_path):
+    store, emb = IndexStore(tmp_path / "index.db"), HashEmbedder()
+    store.replace_file("lec", "a.md", A, _chunks(_WORD), emb.encode([_WORD]))
+    reader = IndexStore(tmp_path / "index.db", read_only=True)
+    reader.conn.execute("BEGIN")
+    match = f"SELECT COUNT(*) FROM chunks_fts WHERE chunks_fts MATCH '{_WORD}'"
+    assert reader.conn.execute(match).fetchone()[0] == 1
+
+    store.remove_files([("lec", "a.md")])
+
+    assert reader.conn.execute(match).fetchone()[0] == 1
+    assert reader.page_chunks("lec", "a.md", None)
+    reader.conn.execute("COMMIT")
+    assert reader.conn.execute(match).fetchone()[0] == 0
+    reader.close()
+    store.close()

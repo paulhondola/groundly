@@ -633,6 +633,13 @@ async def test_prune_cache_round_trips_and_validates_contract(tmp_path):
     assert warnings == []
 
 
+async def test_the_cleanup_waits_as_long_as_it_takes():
+    rag, seen = _replying(200, {"warnings": []})
+    await rag.prune_cache("s", [], [])
+    [(path, _sent, read)] = seen
+    assert (path, read) == ("/cache/prune", None)
+
+
 async def test_drop_removes_extraction_cache_as_well_as_representations(tmp_path):
     app = create_app(token="t", home=tmp_path, embedder=HashEmbedder(), reranker=OverlapReranker())
     client = httpx.AsyncClient(

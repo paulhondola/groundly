@@ -203,7 +203,7 @@ def test_3_editing_one_file_reprocesses_only_it(started, corpus):
     assert unchanged and int(unchanged[1]) > 0, out
 
 
-def test_4_a_deleted_file_is_unavailable_but_searchable(started, corpus):
+def test_4_a_deleted_file_leaves_search(started, corpus):
     _home, _env, groundly = started
     (corpus / "Lectures/01-processes.pdf").unlink()
     reindexed = groundly("index", "demo")
@@ -211,9 +211,7 @@ def test_4_a_deleted_file_is_unavailable_but_searchable(started, corpus):
     assert "missing  corpus/Lectures/01-processes.pdf" in reindexed.stdout
     searched = groundly("search", "demo", QUERY)
     assert searched.returncode == 0, searched.stdout + searched.stderr
-    hit = searched.stdout.splitlines()[0]
-    assert "groundly://demo/corpus/Lectures/01-processes.pdf#page=3" in hit
-    assert hit.endswith("[unavailable]")
+    assert "01-processes.pdf" not in searched.stdout
 
 
 # Enough notes that a cancel or a kill lands while the real model is still working, with

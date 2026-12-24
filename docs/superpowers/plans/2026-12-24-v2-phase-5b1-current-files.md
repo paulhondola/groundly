@@ -216,19 +216,19 @@ In `test_retrieval.py`, on a store of 80 files of one passage where the 60 best 
 - Core calls it without a timeout: deleting 900 files took 12 s.
 - `skip_reason` raises the `OSError` for every file it can't open or read, whatever its type and the cause, its later read of a plain-text file included, so the pipeline's existing branch records `failed` and "cannot read the file — No such file or directory". Today a file that vanished is `skipped` and never tried again. A folder, a pipe or a device in its place means the file is gone, so that raises `OSError(errno.EINVAL, "not a regular file", str(path))`, as `_sha256` in `pipeline.py` does. The scan sends regular files only, so nothing else reaches that branch.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_removed_files_leave_no_word_behind`: after `remove_files`, `chunks`, `files`, `vectors` and `sparse_terms` hold nothing of the file, no `block` of `chunks_fts_data` holds a word only that file had, and another file's search results are unchanged. Read the raw blocks: an `fts5vocab` table no longer lists the word even without `optimize`. FTS5 shortens words that share a beginning, so look for the bytes of the word without its first letter, and assert that they are there before the removal. Run it also for a file that was indexed, then failed (`replace_file(..., None, [], [])`), then removed. `test_a_search_that_is_reading_keeps_its_snapshot`. In `test_app.py`: `test_prune_deletes_passages_of_removed_files`; `test_prune_without_an_index_creates_none`; `test_prune_works_when_the_cache_is_unavailable`; `test_a_failed_deletion_is_a_warning_and_the_cache_is_still_pruned` (hold a write lock on `index.db`, and once with a manifest of another representation); `test_a_file_gone_before_rag_opens_it_fails`, for `.pdf` and `.txt`, one without read permission, a text file that opens but whose read raises `OSError`, and one with a folder in its place. In `test_http_rag.py`: `test_the_cleanup_waits_as_long_as_it_takes` reads the timeout of the request it receives. Core already sends every missing file as `removed`, so in `tests/e2e/test_acceptance.py` `test_4_a_deleted_file_is_unavailable_but_searchable` becomes `test_4_a_deleted_file_leaves_search`: no hit names the deleted PDF.
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 `uv run --locked pytest tests/rag/test_index_store.py tests/rag/test_app.py tests/contracts/test_http_rag.py -q`
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
-- [ ] **Step 4: Run `tests/rag`, `tests/contracts`, `tests/security/test_linked_folders.py`, `tests/integration/test_jobs_http.py` and `tests/e2e/test_acceptance.py` and see them pass**
+- [x] **Step 4: Run `tests/rag`, `tests/contracts`, `tests/security/test_linked_folders.py`, `tests/integration/test_jobs_http.py` and `tests/e2e/test_acceptance.py` and see them pass**
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `feat(rag): delete the passages of files that are gone`
 

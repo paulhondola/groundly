@@ -1,7 +1,12 @@
 import asyncio
+import contextlib
+import errno
 import hashlib
+import io
 import json
+import os
 import shutil
+import sqlite3
 import sys
 import threading
 from pathlib import Path
@@ -14,6 +19,7 @@ from groundly_rag import pins
 from groundly_rag.app import create_app
 from groundly_rag.embedder import BgeM3, HashEmbedder
 from groundly_rag.embedding.embeddings import ModelDownloadError, ModelOutputError
+from groundly_rag.extraction import formats
 from groundly_rag.extraction.extract import ChunkData
 from groundly_rag.extraction_cache import ExtractionCache
 from groundly_rag.index_store import IndexStore, IndexTooNew
@@ -1923,3 +1929,138 @@ async def test_searches_at_the_same_time_do_not_share_their_lists(tmp_path, cach
             )
             found = [sorted(h["relative_path"] for h in r.json()["hits"]) for r in replies]
             assert found == [["kept.md"], ["kept.md", "left.md"]]
+
+
+async def _indexed_note(client, home, subject="os"):
+    """One indexed note with a cached extraction of its own."""
+    note = home / "gone.txt"
+    note.write_text("round robin quantum")
+    body = _body(subject, [{"source": "x", "path": str(note), "relative_path": "gone.txt"}])
+    assert _outcomes(await client.post("/index", json=body))[0]["status"] == "indexed"
+
+
+def _prune(subject="os", removed=("gone.txt",)):
+    removed = [{"source": "x", "relative_path": n} for n in removed]
+    return {"subject": subject, "current": [], "removed": removed}
+
+
+def _stored(home, subject="os"):
+    path = home / "subjects" / subject / "representations" / "default" / "index.db"
+    with contextlib.closing(sqlite3.connect(path)) as conn:
+        return [r[0] for r in conn.execute("SELECT relative_path FROM chunks")]
+
+
+def _cache_entries(home, subject="os"):
+    return list((home / "subjects" / subject / "extraction-cache").rglob("*.zst"))
+
+
+def _stub_app(home):
+    return create_app(
+        token="t",
+        home=home,
+        embedder=HashEmbedder(),
+        reranker=OverlapReranker(),
+        extractor_argv=STUB,
+    )
+
+
+async def test_prune_deletes_passages_of_removed_files(tmp_path):
+    async with _client(_stub_app(tmp_path)) as c:
+        await _indexed_note(c, tmp_path)
+        assert _stored(tmp_path) == ["gone.txt"]
+        response = await c.post("/cache/prune", json=_prune())
+        assert response.json() == {"warnings": []}
+        hits = (await c.post("/search", json={"subject": "os", "query": "quantum"})).json()
+    assert _stored(tmp_path) == [] and hits["hits"] == []
+    assert _cache_entries(tmp_path) == []
+
+
+async def test_prune_without_an_index_creates_none(tmp_path):
+    async with _client(_stub_app(tmp_path)) as c:
+        response = await c.post("/cache/prune", json=_prune())
+        assert response.json() == {"warnings": []}
+    assert not list(tmp_path.rglob("index.db"))
+    assert not (tmp_path / "subjects/os/representations").exists()
+
+
+async def test_prune_works_when_the_cache_is_unavailable(tmp_path, monkeypatch):
+    monkeypatch.setattr(ExtractionCache, "available", False)
+    async with _client(_stub_app(tmp_path)) as c:
+        await _indexed_note(c, tmp_path)
+        response = await c.post("/cache/prune", json=_prune())
+        assert response.json() == {"warnings": []}
+    assert _stored(tmp_path) == []
+
+
+@pytest.mark.parametrize("why", ["locked", "another representation"])
+async def test_a_failed_deletion_is_a_warning_and_the_cache_is_still_pruned(tmp_path, why, caplog):
+    async with _client(_stub_app(tmp_path)) as c:
+        await _indexed_note(c, tmp_path)
+        folder = tmp_path / "subjects/os/representations/default"
+        assert _cache_entries(tmp_path)
+        lock = sqlite3.connect(folder / "index.db", isolation_level=None)
+        try:
+            if why == "locked":
+                lock.execute("BEGIN IMMEDIATE")
+            else:
+                manifest = json.loads((folder / "manifest.json").read_text())
+                manifest["id"] = "graph"
+                (folder / "manifest.json").write_text(json.dumps(manifest))
+            response = await c.post("/cache/prune", json=_prune())
+        finally:
+            lock.close()
+    assert response.status_code == 200
+    assert response.json() == {"warnings": ["prune_failed"]}
+    assert _stored(tmp_path) == ["gone.txt"]
+    assert _cache_entries(tmp_path) == []
+    assert "gone.txt" not in caplog.text
+
+
+@pytest.mark.parametrize("suffix", [".pdf", ".txt"])
+@pytest.mark.parametrize("fault", ["gone", "unreadable", "a folder"])
+async def test_a_file_gone_before_rag_opens_it_fails(tmp_path, suffix, fault):
+    if fault == "unreadable" and (sys.platform == "win32" or os.geteuid() == 0):
+        pytest.skip("cannot take read permission away here")
+    path = tmp_path / f"note{suffix}"
+    if fault == "unreadable":
+        path.write_text("round robin")
+    elif fault == "a folder":
+        path.mkdir()
+    cause = {
+        "gone": "No such file or directory",
+        "unreadable": "Permission denied",
+        "a folder": "not a regular file",
+    }[fault]
+    body = _body("os", [{"source": "x", "path": str(path), "relative_path": path.name}])
+    if fault == "unreadable":
+        path.chmod(0)  # after the scan's digest was taken
+    try:
+        async with _client(_stub_app(tmp_path)) as c:
+            [file] = _outcomes(await c.post("/index", json=body))
+    finally:
+        if fault == "unreadable":
+            path.chmod(0o600)
+    assert (file["status"], file["error"]) == ("failed", f"cannot read the file — {cause}")
+
+
+async def test_a_text_file_whose_read_fails_is_failed_not_skipped(tmp_path, monkeypatch):
+    class Broken(io.BytesIO):
+        def read(self, *args):
+            raise OSError(errno.EIO, "Input/output error")
+
+    class Os:
+        def __getattr__(self, name):
+            return getattr(os, name)
+
+        def fdopen(self, fd, *args):
+            os.close(fd)
+            return Broken()
+
+    monkeypatch.setattr(formats, "os", Os())
+    body = _body("os", _notes(tmp_path, "a.txt"))
+    async with _client(_stub_app(tmp_path)) as c:
+        [file] = _outcomes(await c.post("/index", json=body))
+    assert (file["status"], file["error"]) == (
+        "failed",
+        "cannot read the file — Input/output error",
+    )

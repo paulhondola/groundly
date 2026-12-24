@@ -3,6 +3,7 @@ Reached only by Core, over loopback, with the bearer token Core generated at spa
 
 import asyncio
 import contextvars
+import logging
 import re
 import shutil
 import stat
@@ -15,7 +16,7 @@ from typing import TypeVar
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
-from groundly_contracts.api import ModelList
+from groundly_contracts.api import CacheWarning, ModelList
 from groundly_contracts.rag import (
     RagBatchSearchRequest,
     RagBatchSearchResponse,
@@ -84,6 +85,8 @@ from groundly_rag.transfer import (
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _Encoded = TypeVar("_Encoded")
+
+_logger = logging.getLogger(__name__)
 
 
 class _EventStream(StreamingResponse):
@@ -491,15 +494,33 @@ def create_app(
     async def transfer_passages(req: RagStagedPassagesRequest) -> RagPassagesResponse:
         return await run_in_threadpool(_staged_passages, req)
 
+    def _remove_passages(req: RagCachePruneRequest) -> None:
+        path = _index_path(home, req.subject, req.representation)
+        if not path.is_file():
+            return  # opening would create one
+        store = IndexStore(path)
+        try:
+            store.remove_files((f.source, f.relative_path) for f in req.removed)
+        finally:
+            store.close()
+
     def _prune_cache(req: RagCachePruneRequest) -> RagCachePruneResponse:
         if not _NAME.fullmatch(req.subject):
             raise HTTPException(422, f"invalid name {req.subject!r}")
         cache = ExtractionCache(home / "subjects" / req.subject / "extraction-cache")
         # This synchronous reservation belongs to the worker thread and survives HTTP cancellation.
         with _reserve_maintenance([req.subject], "pruning cache"):
-            if not cache.available:
-                return RagCachePruneResponse()
-            return RagCachePruneResponse(warnings=cache.prune(req.current, req.removed))
+            warnings: list[CacheWarning] = []
+            if req.removed:
+                try:
+                    _remove_passages(req)
+                except Exception as exc:  # noqa: BLE001 - a warning; the cache is still pruned
+                    _logger.warning("deleting passages failed (%s)", type(exc).__name__)
+                    warnings.append("prune_failed")
+            if cache.available:
+                pruned = cache.prune(req.current, req.removed)
+                warnings += [w for w in pruned if w not in warnings]
+            return RagCachePruneResponse(warnings=warnings)
 
     @app.post("/cache/prune")
     async def prune_cache(req: RagCachePruneRequest) -> RagCachePruneResponse:
