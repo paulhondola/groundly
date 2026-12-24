@@ -522,12 +522,12 @@ Run `uv run --locked pytest tests/architecture -q`. The job itself first runs in
 
 Criterion 29. The approved spec's commit already changed `.claude/rules/architecture.md` (agents and bridge bullets), the architecture spec's paragraph on the two services, and 8a's criterion 31 and risks. Check these against what was built and correct only what differs.
 
-- [ ] **Step 1: Architecture spec and rule.** The platforms are named: Ubuntu 26.04, Debian 12 and 13, and Ubuntu 24.04 once its own bubblewrap profile is loaded, on x86-64 and arm64; not WSL. The mapping row "Agent sandbox (new)" says that Linux is built. The roadmap's text on Phase 8 in parts no longer says that runs are unavailable on Linux.
-- [ ] **Step 2: Architecture map.** The legend says that 8c is built, the two rows and the 8c line of the phase table link the spec, and the diagrams mark the Linux sandbox and the proxy as built. The sandbox row names the platforms of Step 1. If 8d has landed, keep its text.
-- [ ] **Step 3: Parity.** The row `POST /api/subjects/{subject}/runs` names the platforms of Step 1, says that runs are unavailable on Windows, WSL and a Linux computer where bubblewrap can't start, and names `tests/e2e/test_linux_run.py::test_the_fake_agent_completes_each_flow` with its other tests.
-- [ ] **Step 4: README.** One short paragraph: agent runs work on macOS and on the Linux systems above, need a claude.ai sign-in and Node.js 22 or later there, and are not available on Windows or WSL.
-- [ ] **Step 5: `_kill_inside`.** Its `ponytail:` comment names both limits of issue 78, as the 8a spec's risks give them, and says that Linux doesn't use it.
-- [ ] **Step 6: The whole suite.** `uv run --locked pytest -m "not slow" -q`, split by folder and run side by side, then the macOS sandbox tests, and all marked Linux tests on `ubuntu:26.04` and `debian:12`. `uv run --locked python -m tooling.export_openapi` leaves no change. Commit.
+- [x] **Step 1: Architecture spec and rule.** The platforms are named: Ubuntu 26.04, Debian 12 and 13, and Ubuntu 24.04 once its own bubblewrap profile is loaded, on x86-64 and arm64; not WSL. The mapping row "Agent sandbox (new)" says that Linux is built. The roadmap's text on Phase 8 in parts no longer says that runs are unavailable on Linux.
+- [x] **Step 2: Architecture map.** The legend says that 8c is built, the two rows and the 8c line of the phase table link the spec, and the diagrams mark the Linux sandbox and the proxy as built. The sandbox row names the platforms of Step 1. If 8d has landed, keep its text.
+- [x] **Step 3: Parity.** The row `POST /api/subjects/{subject}/runs` names the platforms of Step 1, says that runs are unavailable on Windows, WSL and a Linux computer where bubblewrap can't start, and names `tests/e2e/test_linux_run.py::test_the_fake_agent_completes_each_flow` with its other tests.
+- [x] **Step 4: README.** One short paragraph: agent runs work on macOS and on the Linux systems above, need a claude.ai sign-in and Node.js 22 or later there, and are not available on Windows or WSL.
+- [x] **Step 5: `_kill_inside`.** Its `ponytail:` comment names both limits of issue 78, as the 8a spec's risks give them, and says that Linux doesn't use it.
+- [x] **Step 6: The whole suite.** `uv run --locked pytest -m "not slow" -q`, split by folder and run side by side, then the macOS sandbox tests, and all marked Linux tests on `ubuntu:26.04` and `debian:12`. `uv run --locked python -m tooling.export_openapi` leaves no change. Commit.
 
 ---
 
