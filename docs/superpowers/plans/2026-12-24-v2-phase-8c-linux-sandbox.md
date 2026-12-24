@@ -242,12 +242,12 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
 - Until Task 4, the service answers the stub, closes its copy of the listener and serves nothing.
 - `Bubble.end()`: `signal.pidfd_send_signal(…, SIGKILL)`; wait until the pidfd is readable, which the kernel reports once the namespace is empty; wait for bwrap; close what is held; remove the folder in the default pool. It can be called twice. There is no `SIGTERM` first. `follow` calls it too when the agent exits by itself, before it reports the exit code. The unconfined stand-in keeps 8a's ending and layout on every platform.
 
-- [ ] **Step 1: Write the failing tests** in `tests/sandbox/test_bubblewrap.py`. A control is the same probe through `unconfined`, unless another is named.
+- [ ] **Step 1: Write the failing tests** in `tests/sandbox/test_bubblewrap.py`. A control is the same probe through `unconfined`, unless another is named. A test that makes bubblewrap fail (`BWRAP`, the core limit, a cancelled request) passes `supported=SandboxSupport(supported=True, cause=None)`: otherwise Task 5's trial fails first and the launch under test never starts.
 
 | Criterion | Test | Asserts |
 | --- | --- | --- |
 | 1 | `test_nothing_of_the_students_exists_inside` | A file in the closed home, in a linked folder, in the user's home and in the host's `/tmp`, another running sandbox's `mcp.sock` and work folder, and `/run`: each `FileNotFoundError` inside, readable outside |
-| 2 | `test_writes_go_only_to_memory_and_stop_at_their_size` | Writing in `/`, `/dev`, `/etc`, `/usr`, an opened folder and the run's folder fails. The three folders take 256, 64 and 64 MB, then `ENOSPC`. After the run neither the marker's name nor the run's folder is on the host |
+| 2 | `test_writes_go_only_to_memory_and_stop_at_their_size` | Writing in `/`, `/dev`, `/etc`, `/usr`, an opened folder and the run's folder fails. So do writing an opened file and replacing it by a rename, and the host's copy is unchanged: the student's sign-in is opened this way. The three folders take 256, 64 and 64 MB, then `ENOSPC`. After the run neither the marker's name nor the run's folder is on the host |
 | 3 (addresses) | `test_no_listener_of_this_computer_is_reached` | TCP listeners on `127.0.0.1`, `::1` and the computer's own address, tried also as `0.0.0.0`, `::ffff:127.0.0.1` and `::ffff:<own>`, and an abstract unix socket: each listener's record stays empty. The control appears in every record |
 | 4 | `test_nothing_outside_connects_to_a_port_inside` | The command listens on `0.0.0.0` and prints its port; `127.0.0.1` and the own address refuse it. Unconfined, both connect |
 | 7 | `test_the_runs_socket_is_reached_and_cannot_be_replaced` | A server bound at `Launched.socket` after the launch gets the command's bytes; unlink, rename and a new bind in its place fail; the server still answers |
@@ -294,9 +294,9 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
 - A request passes only as `CONNECT <host>:443 HTTP/1.x` with a host in `hosts`, compared exactly. Everything else, a malformed or over-long head included, gets `403` and is closed. A head that takes over 10 s is closed.
 - For a request that passes: look the name up once with `apart`, drop every address that isn't public, and try the rest in order, each for at most 3 s: an IPv6 address that never answers must leave time for IPv4. None left: `403`. Lookup failed or none connects, 10 s in all: `502`. Otherwise `200`, then bytes both ways; when either side ends, both close.
 - Connections count from the moment they are accepted. The 33rd is closed at once, without a reply.
-- The first `403` of a run logs one warning, `a run asked for an address it may not reach`, with no name. Later ones log nothing.
+- The first request of a run refused for its host, port or address logs one warning, `a run asked for an address it may not reach`, with no name. Later ones log nothing, and a malformed or over-long head never does.
 - `check()` connects once to each host by the same rules, 10 s for all of them, and closes. Its sentence is ``Groundly could not reach `<host>` from this computer``. If `HTTPS_PROXY` or `https_proxy` is set in the service's environment, add ` — it doesn't use the proxy set in HTTPS_PROXY yet`, with the variable that is set, and never its value, which can hold a password.
-- Order of a launch: support, folder, path check, `check()`, bwrap, `serve`, then the answer to the stub. The worst case is about 31 s, under the bridge's 40 s. An `Unreachable` answers `503` with its sentence.
+- Order of a launch: support, folder, path check, `check()`, bwrap, `serve`, then the answer to the stub. The worst case is about 31 s, under the bridge's 40 s. A stop during it still waits for the launch, as in 8a, so that the sandbox can be deleted: the job stays `cancelling` until then. An `Unreachable` answers `503` with its sentence.
 - Hosts are looked up, checked and served only for a bubblewrap launch. On macOS and with a test's stand-in, `hosts` has no effect.
 - `Bubble.end()` is followed by `Proxy.close()`, which closes the listener and every connection.
 
@@ -308,7 +308,7 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
   - `test_an_unreachable_host_is_a_bad_gateway`, `test_the_second_address_is_tried`: the first refuses, or never answers with its limit patched to 0.3 s; both for a request and for `check()`.
   - `test_long_and_slow_heads_are_refused` (criterion 6), with the time limit patched to 0.3 s.
   - `test_the_thirty_third_connection_is_closed` (criterion 6): and after one of the 32 ends, a new one is served.
-  - `test_a_refused_name_is_in_no_log` (criterion 6): two refusals of a canary name leave exactly one record, without it.
+  - `test_a_refused_name_is_in_no_log` (criterion 6): a malformed head, then two refusals of a canary name, leave exactly one record, without it.
   - `test_the_check_names_the_host`: lookup fails, connection refused, lookup never answers (0.3 s limit), private address only: each raises the sentence. With `https_proxy=http://user:SECRET@proxy` set, the sentence names the variable and holds neither `SECRET` nor `proxy.`. Nothing uses `asyncio.to_thread` (patch it to raise).
   - `test_hosts_have_no_effect_without_bubblewrap`: a stand-in launch that names a host answers `201`, and neither `resolve` nor `connect` was called.
 - [ ] **Step 2: Implement `proxy.py`.**
@@ -318,7 +318,7 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
   - `test_a_run_cannot_starve_the_service` (criterion 6): 32 silent connections, and a loop that keeps opening more. `/health` answers within 1 s and `DELETE` returns within 5 s.
   - `test_the_limits_hold_in_the_sandbox` (criterion 6): a head over 8 KB gets `403`; a head that never ends is closed, with the limit patched to 0.5 s; of 33 connections the last is closed at once; two refusals of a canary name leave one log record, without it.
   - `test_stop_closes_the_tunnel` (criterion 6): the stand-in sees its connection end after `DELETE`.
-  - `test_a_launch_whose_host_is_unreachable_leaves_nothing` (criterion 13): refused, and never answering with the limit patched to 0.5 s. `503` with the sentence, no process, no folder, and bwrap was never started.
+  - `test_a_launch_whose_host_is_unreachable_leaves_nothing` (criterion 13): refused, and never answering with the limit patched to 0.5 s. `503` with the sentence, no process, no folder, and bwrap was never started. It passes `supported=` as in Task 3, so no trial counts.
 - [ ] **Step 4: Wire it into `app.py`.**
 - [ ] **Step 5: Run** both files and `test_bubblewrap.py` on `ubuntu:26.04` and `debian:12`, and `uv run --locked pytest tests/sandbox -m "not slow" -q`. Commit.
 
@@ -382,13 +382,13 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
 - `read`, exactly: the adapter's package, the `node` file itself, `_relay_reads()`, and `<config>/.credentials.json`, where `<config>` is `CLAUDE_CONFIG_DIR` or `~/.claude`. Not the installed `claude`, nothing else of the config folder.
 - `env` as on macOS, but `CLAUDE_SECURESTORAGE_CONFIG_DIR` always names `<config>`, plus `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `ENABLE_CLAUDEAI_MCP_SERVERS=false`, `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1`.
 - `sign_in` is `claude` and `<config>`. The program is named as `shutil.which` found it, made absolute and not resolved: a version manager's link runs under its own name only.
-- Node is found by `_node`, whose missing case keeps its sentence. Then, with links followed: the file starts with `\x7fELF`; its name is `node` or `node-` and digits; it is not under `/nix` or `/home/linuxbrew`; `node --version` with `short_env`, no input and 5 s says major version 22 or more. Otherwise `Unavailable("Groundly can't use this Node.js — install version 22 or later with nvm or fnm")`. The version is remembered for a path, its modification time and its size.
+- Node is found by `_node`, whose missing case keeps its sentence. Then, with links followed: the file starts with `\x7fELF`; its name is `node`, or `node-` and digits if it lies under `/usr` (elsewhere the link named `node` would be missing inside); it is not under `/nix` or `/home/linuxbrew`; `node --version` with `short_env`, no input and 5 s says major version 22 or more. Otherwise `Unavailable("Groundly can't use this Node.js — install version 22 or later with nvm or fnm")`. The version is remembered for a path, its modification time and its size.
 
 - [ ] **Step 1: Pin macOS.** Give the existing calls in `test_profiles.py` `platform="darwin"`, since these tests also run on Linux. Change nothing they assert.
 - [ ] **Step 2: Failing tests** (criteria 18 and 19), with `platform="linux"`. The stand-in for Node needs an ELF start and must answer `--version`, so patch the module's function that runs it, and test that function by itself with a script that records its environment:
   - `test_the_linux_launch_opens_exactly_what_it_names`: `argv`, `read`, `write`, `env`, `hosts` and `sign_in`, compared whole, with and without `CLAUDE_CONFIG_DIR`, one that ends in `/` included.
-  - `test_these_nodes_are_accepted`: nvm's `versions/node/v22.1.0/bin/node`; fnm's multishell link to `node-versions/v24.0.0/installation/bin/node`; Debian's `/usr/bin/node`, as a plain file outside the adapter's prefix; Fedora's link to `node-22`.
-  - `test_these_nodes_are_refused`: a link to a program named `volta-shim`; a script named `node`; a path under `/nix` and one under `/home/linuxbrew` (patch the resolved path); versions `v20.19.0` and `nonsense`; a program that never answers. Each has the sentence, and no command.
+  - `test_these_nodes_are_accepted`: nvm's `versions/node/v22.1.0/bin/node`; fnm's multishell link to `node-versions/v24.0.0/installation/bin/node`; Debian's `/usr/bin/node`, as a plain file outside the adapter's prefix; Fedora's link to `node-22`, with the module's name for `/usr` patched to the test's folder.
+  - `test_these_nodes_are_refused`: a link to a program named `volta-shim`; a script named `node`; a link to `node-22` outside `/usr`; a path under `/nix` and one under `/home/linuxbrew` (patch the resolved path); versions `v20.19.0` and `nonsense`; a program that never answers. Each has the sentence, and no command.
   - `test_claude_is_run_under_the_name_it_was_found`: a `claude` that links to a program named `mise` gives the link's path in `sign_in`.
   - `test_the_version_is_asked_once_for_one_file`: two resolves ask once; a changed file asks again.
   - `test_node_is_asked_with_a_short_environment`: a canary and an API key in the bridge's environment are not in the record.
