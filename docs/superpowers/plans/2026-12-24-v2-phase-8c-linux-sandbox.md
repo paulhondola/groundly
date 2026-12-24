@@ -292,7 +292,7 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
 **Rules:**
 - `public`: `is_global`, not multicast, and the same for an IPv4 address embedded in an IPv4-mapped, 6to4 or NAT64 (`64:ff9b::/96`) one.
 - A request passes only as `CONNECT <host>:443 HTTP/1.x` with a host in `hosts`, compared exactly. Everything else, a malformed or over-long head included, gets `403` and is closed. A head that takes over 10 s is closed.
-- For a request that passes: look the name up once with `apart`, drop every address that isn't public, and try the rest in order. None left: `403`. Lookup failed or none connects, 10 s in all: `502`. Otherwise `200`, then bytes both ways; when either side ends, both close.
+- For a request that passes: look the name up once with `apart`, drop every address that isn't public, and try the rest in order, each for at most 3 s: an IPv6 address that never answers must leave time for IPv4. None left: `403`. Lookup failed or none connects, 10 s in all: `502`. Otherwise `200`, then bytes both ways; when either side ends, both close.
 - Connections count from the moment they are accepted. The 33rd is closed at once, without a reply.
 - The first `403` of a run logs one warning, `a run asked for an address it may not reach`, with no name. Later ones log nothing.
 - `check()` connects once to each host by the same rules, 10 s for all of them, and closes. Its sentence is ``Groundly could not reach `<host>` from this computer``. If `HTTPS_PROXY` or `https_proxy` is set in the service's environment, add ` — it doesn't use the proxy set in HTTPS_PROXY yet`, with the variable that is set, and never its value, which can hold a password.
@@ -305,7 +305,7 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
   - `test_the_allowed_host_is_connected`: bytes arrive both ways, and `connect` got the address the lookup gave.
   - `test_everything_else_is_refused` (criterion 5): another name, a trailing dot, another case, another port, an IP address, `GET http://…`, a lookup that gives a private address, one that gives a private and then a public one. All but the last get `403` and the stand-in's record stays empty; the last connects to the public address only.
   - `test_the_name_is_looked_up_once_for_each_connection`: a lookup that answers public first and private second gives `200`, then `403`.
-  - `test_an_unreachable_host_is_a_bad_gateway`, `test_the_second_address_is_tried`.
+  - `test_an_unreachable_host_is_a_bad_gateway`, `test_the_second_address_is_tried`: the first refuses, or never answers with its limit patched to 0.3 s; both for a request and for `check()`.
   - `test_long_and_slow_heads_are_refused` (criterion 6), with the time limit patched to 0.3 s.
   - `test_the_thirty_third_connection_is_closed` (criterion 6): and after one of the 32 ends, a new one is served.
   - `test_a_refused_name_is_in_no_log` (criterion 6): two refusals of a canary name leave exactly one record, without it.
@@ -381,7 +381,7 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
 - `argv` as on macOS. `write` is empty. `hosts` is `("api.anthropic.com",)`.
 - `read`, exactly: the adapter's package, the `node` file itself, `_relay_reads()`, and `<config>/.credentials.json`, where `<config>` is `CLAUDE_CONFIG_DIR` or `~/.claude`. Not the installed `claude`, nothing else of the config folder.
 - `env` as on macOS, but `CLAUDE_SECURESTORAGE_CONFIG_DIR` always names `<config>`, plus `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `ENABLE_CLAUDEAI_MCP_SERVERS=false`, `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1`.
-- `sign_in` is the found `claude` and `<config>`.
+- `sign_in` is `claude` and `<config>`. The program is named as `shutil.which` found it, made absolute and not resolved: a version manager's link runs under its own name only.
 - Node is found by `_node`, whose missing case keeps its sentence. Then, with links followed: the file starts with `\x7fELF`; its name is `node` or `node-` and digits; it is not under `/nix` or `/home/linuxbrew`; `node --version` with `short_env`, no input and 5 s says major version 22 or more. Otherwise `Unavailable("Groundly can't use this Node.js — install version 22 or later with nvm or fnm")`. The version is remembered for a path, its modification time and its size.
 
 - [ ] **Step 1: Pin macOS.** Give the existing calls in `test_profiles.py` `platform="darwin"`, since these tests also run on Linux. Change nothing they assert.
@@ -389,6 +389,7 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
   - `test_the_linux_launch_opens_exactly_what_it_names`: `argv`, `read`, `write`, `env`, `hosts` and `sign_in`, compared whole, with and without `CLAUDE_CONFIG_DIR`, one that ends in `/` included.
   - `test_these_nodes_are_accepted`: nvm's `versions/node/v22.1.0/bin/node`; fnm's multishell link to `node-versions/v24.0.0/installation/bin/node`; Debian's `/usr/bin/node`, as a plain file outside the adapter's prefix; Fedora's link to `node-22`.
   - `test_these_nodes_are_refused`: a link to a program named `volta-shim`; a script named `node`; a path under `/nix` and one under `/home/linuxbrew` (patch the resolved path); versions `v20.19.0` and `nonsense`; a program that never answers. Each has the sentence, and no command.
+  - `test_claude_is_run_under_the_name_it_was_found`: a `claude` that links to a program named `mise` gives the link's path in `sign_in`.
   - `test_the_version_is_asked_once_for_one_file`: two resolves ask once; a changed file asks again.
   - `test_node_is_asked_with_a_short_environment`: a canary and an API key in the bridge's environment are not in the record.
 - [ ] **Step 3: Implement** the Linux profile beside `_claude`, sharing the search for `claude` and the adapter.
