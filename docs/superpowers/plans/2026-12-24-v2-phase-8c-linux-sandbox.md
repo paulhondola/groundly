@@ -6,7 +6,7 @@ Run with `/deliver`.
 
 **Architecture:** The Sandbox service gains a second way to confine a launch. On Linux it starts `/usr/bin/bwrap` with an almost empty root, a system-call filter and a network namespace of the run's own. A stub inside hands its loopback listener to the service, which serves an egress proxy on it from outside. A trial launch decides whether this computer can sandbox, and its cause and command travel through Core to the page. The bridge's Claude profile learns Linux's paths and runs `claude auth status` before each launch.
 
-**Tech Stack:** Python ≥3.11 and <3.15 standard library (`socket.send_fds`, `os.memfd_create`, `os.pidfd_open`), bubblewrap ≥0.9 from the distribution, FastAPI, uvicorn, psutil, pytest, GitHub Actions, Apple `container` for Linux tests on a Mac. No new dependency.
+**Tech Stack:** Python ≥3.11 and <3.15 standard library (`socket.send_fds`, `os.memfd_create`, `os.pidfd_open`), the distribution's bubblewrap (0.8.0 to 0.12.0 were tried), FastAPI, uvicorn, psutil, pytest, GitHub Actions, Apple `container` for Linux tests on a Mac. No new dependency.
 
 **Spec:** [Phase 8c design](../specs/2026-12-24-v2-phase-8c-linux-sandbox-design.md) · [Phase 8a design](../specs/2026-12-21-v2-phase-8a-agent-runs-design.md) · [Architecture](../specs/2026-12-09-v2-architecture-design.md)
 
@@ -127,7 +127,7 @@ Run: `tooling/linux.sh ubuntu:26.04 pytest tests/sandbox -m "not slow" -q` and t
 | `test_linux_with_bubblewrap_passes_the_quick_check` | `x86_64`, `aarch64` | `True, None, None` |
 | `test_another_processor_is_named` | `riscv64` | cause `agent runs need an x86-64 or arm64 processor`, no command |
 | `test_wsl_is_refused` | release `5.15.167.4-microsoft-standard-WSL2`, and one spelled `Microsoft` | cause `agent runs aren't supported on WSL yet`, no command, also when bubblewrap is missing |
-| `test_missing_bubblewrap_names_its_command` | `ID=ubuntu`; `ID=debian`; `ID=linuxmint` with `ID_LIKE="ubuntu debian"`; `ID=fedora`; no os-release file | cause `agent runs need bubblewrap, which isn't installed`; command `sudo apt install bubblewrap` for the first three, else none |
+| `test_missing_bubblewrap_names_its_command` | `ID=ubuntu`; `ID=debian`; `ID=linuxmint` with `ID_LIKE="ubuntu debian"`; `ID=fedora`; no os-release file | cause `agent runs need bubblewrap, which isn't installed`; command `sudo apt install bubblewrap` for the first two, else none: only `ID` counts |
 | `test_the_quick_check_looks_again_each_time` | the path missing, then there | refused, then supported |
 
 Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts` has `[]`.
@@ -167,9 +167,10 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
 
 - [ ] **Step 2: Implement `policy.linux`** with `_real` and `_within`. `closing` still adds the closed folders to `deny`; on macOS an overlap stays allowed and denied last, as `test_a_denied_folder_inside_an_allowance_is_denied_and_not_refused` says.
 
-- [ ] **Step 3: Failing tests for a folder that hangs (criterion 25).** In `test_app.py`, with the unconfined stand-in, `path_limit=0.2` and `policy._real` patched to block on one denied folder until the test ends:
-  - `test_a_folder_that_hangs_fails_the_launch_and_names_it`: a run launched before the patch still works. Then make 40 launches that deny the folder, more than the default pool has threads. Each answers `503` with a detail that starts with the folder; the ones after the first take under 0.1 s each. `/health` answers within 0.5 s, `DELETE` of the working run returns `204` and its process is gone. No `groundly-run-` folder is left in a temp folder of the test's own (patch `tempfile.tempdir`).
+- [ ] **Step 3: Failing tests for a folder that hangs (criterion 25).** In `test_app.py`, with the unconfined stand-in, `path_limit=0.2` and `policy._real` patched to block on one folder until the test ends. The app gets that folder as `closed`, because `check` resolves those with the stand-in too:
+  - `test_a_folder_that_hangs_fails_the_launch_and_names_it`: a run launched before the patch still works. Then make 40 launches, more than the default pool has threads. Each answers `503` with a detail that starts with the folder; the ones after the first take under 0.1 s each. `/health` answers within 0.5 s, `DELETE` of the working run returns `204` and its process is gone. No `groundly-run-` folder is left in a temp folder of the test's own (patch `tempfile.tempdir`).
   - `test_launches_work_again_once_the_folder_answers`: after the block is released, a launch succeeds.
+  - In `test_policy.py`, `test_each_path_is_noted_before_it_is_looked_at`: with `_real` recording its calls, `check`, `linux` and `seatbelt_profile` note every closed, denied and read path before `_real` gets it. Linked folders reach the service as `deny`, which only the last two resolve.
 
 - [ ] **Step 4: Implement.** In `app.py`, `check`, `closing` and the building of the command run as one function inside `apart`. A small class keeps the noted path and whether its thread still hangs. While one does, a launch is refused at once with the same sentence, `{path}: this folder did not answer within 10 seconds, so no run can start`. Create the run's folder before the check and remove it on every failure. Nothing the thread does may change state, because it can finish long after its launch was refused.
 
@@ -190,7 +191,7 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
 - Produces:
   - `seccomp.program(machine: str) -> bytes`, for `"x86_64"` and `"aarch64"`.
   - `bubblewrap.BWRAP = "/usr/bin/bwrap"`; `bubblewrap.opened() -> list[str]`: what the sandbox opens whatever the launch asks (`/usr`, the `/bin`-like folders that are not links, the `/etc` parts, the stub's Python).
-  - `bubblewrap.OPTIONS: tuple[str, ...]`: part 1 below without its descriptor. `bubblewrap.mounts(request: LaunchRequest, folder: Path, note=…) -> list[str]`: parts 2 to 7 without `--seccomp`. It looks at the disk, so it runs in `apart`.
+  - `bubblewrap.OPTIONS: tuple[str, ...]`: part 1 below without its descriptor. `bubblewrap.mounts(request: LaunchRequest, folder: Path, note=…) -> list[str]`: parts 2 to 8 without `--seccomp`. It looks at the disk, so it runs in `apart`.
   - `bubblewrap.start(mounts: list[str], argv: list[str], folder: Path, env: dict[str, str], limit: float = 10.0) -> Bubble` (async) opens the descriptors and puts the whole command together. `Bubble.end()` is async; `Bubble` holds the bwrap process, the pidfd of the namespace's first process, the listener and the run's folder. `bubblewrap.Failed(RuntimeError)` carries bubblewrap's first error line without its `bwrap: `.
   - On Linux without `confine`, `POST /sandboxes` uses this path. `Launched.folder` is `<run folder>/work`; `Launched.socket` is `<run folder>/mcp.sock`. A `Failed` answers `503`: `the sandbox could not start: {line}`.
   - `tests/sandbox/linux.py`: `sandbox(**create_app arguments)`, `launch`, `finish`, `python(client, code, **launch fields)`, in the shape of `test_seatbelt.py`'s helpers, and `unconfined(code) -> str`, which runs the same code outside.
@@ -200,11 +201,12 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
 1. `--unshare-user --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try --unshare-net --die-with-parent --cap-drop ALL --disable-userns --json-status-fd N`
 2. `--ro-bind /usr /usr`; `/bin`, `/sbin`, `/lib`, `/lib64` as `--symlink` with the host's own target where the host has a link, else `--ro-bind` if the folder exists.
 3. `--ro-bind-try` for `/etc/ssl`, `/etc/pki`, `/etc/ca-certificates`, `/etc/passwd`, `/etc/group`, `/etc/nsswitch.conf`, `/etc/localtime`, `/etc/ld.so.cache`, `/etc/alternatives`, `/etc/claude-code`.
-4. `--proc /proc --dev /dev`, `--size 67108864 --tmpfs /dev/shm`, `--remount-ro /dev`, `--size 67108864 --tmpfs /tmp`. These come before the opened paths.
-5. The real path of each `read` entry and of the stub's Python, sorted, without those inside `/usr` or inside one already opened: `--ro-bind-try P P`. A missing file is no error.
-6. Each link that `policy._links` yields for `argv[0]` and every `read` entry, unless it lies in `/usr`, in an opened path, or was made in 2: `--symlink <its own target> <link>`.
-7. `--ro-bind <run folder> <run folder>`, `--size 268435456 --tmpfs <run folder>/work`, `--remount-ro /`, `--chdir <run folder>/work`, `--seccomp N`.
-8. `-- <stub's Python> -I -c <source of stub.py> <control descriptor> <argv…>`. The Python is `os.path.realpath(sys.executable)`, opened as `os.path.realpath(sys.base_prefix)`.
+4. `--proc /proc --dev /dev`, `--size 67108864 --tmpfs /dev/shm`, `--remount-ro /dev`, `--size 67108864 --tmpfs /tmp`. All in-memory folders come before the opened paths.
+5. `--ro-bind <run folder> <run folder>`, `--size 268435456 --tmpfs <run folder>/work`.
+6. The real path of each `read` entry and of the stub's Python, sorted, without those inside `/usr` or inside one already opened: `--ro-bind-try P P`. A missing file is no error.
+7. Each link that `policy._links` yields for `argv[0]` and every `read` entry, unless it lies in `/usr`, in an opened path, or was made in 2: `--symlink <its own target> <link>`.
+8. `--remount-ro /`, `--chdir <run folder>/work`, `--seccomp N`.
+9. `-- <stub's Python> -I -c <source of stub.py> <control descriptor> <argv…>`. The Python is `os.path.realpath(sys.executable)`, opened as `os.path.realpath(sys.base_prefix)`.
 
 **The filter**, classic BPF of `struct.pack("<HBBI", …)` instructions, handed over in a `memfd`:
 
@@ -228,10 +230,11 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
 
 `unshare` and `setns` are not in it: `--disable-userns` closes them, and criterion 10 tests that option.
 
-**The stub**, standard library only: open a listener on `127.0.0.1:0` with a backlog of 64; send it over the control socket; wait for one byte and exit if the socket closes first; set `RLIMIT_CORE` to `(1, 1)`, or to the hard limit if that is 0; set `HTTPS_PROXY=http://127.0.0.1:<port>`; point descriptor 2 at `/dev/null`; close every descriptor from 3 up; `os.execv` the agent.
+**The stub**, standard library only: open a listener on `127.0.0.1:0` with a backlog of 64; send it over the control socket; wait for one byte and exit if the socket closes first; set `RLIMIT_CORE` to exactly `(1, 1)`, and exit if that fails; set `HTTPS_PROXY=http://127.0.0.1:<port>`; point descriptor 2 at `/dev/null`; close every descriptor from 3 up; `os.execv` the agent.
 
 **A start and an end.**
 - The run's folder is `mkdtemp(prefix="groundly-run-", dir="/var/tmp")` with an empty `work` in it.
+- If the service's own hard core limit is 0, no run can set it to 1. `start` then raises `Failed("core dumps are limited to 0 here, and a run needs a limit of 1")` before it starts anything. It never runs with 0. The trial of Task 5 goes the same way, so the page names it.
 - Start bwrap with `asyncio.create_subprocess_exec` **on the loop's own thread**, never in another: `--die-with-parent` follows the thread that forked.
 - Its stderr is a pipe that is read only until the start ends and stays open until the run ends, so that nothing the agent writes can enter it.
 - `child-pid` in the status names the namespace's first process. Open its pidfd at once, then check that its parent is still this bwrap; otherwise the start failed.
@@ -251,12 +254,17 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
 | 8 | `test_each_refused_call_answers_not_implemented` | One case per number above, by `ctypes` `syscall`. The control is the same sandbox with `seccomp.program` patched to a filter that allows everything, and must answer something else. One that answers `ENOSYS` there too doesn't exist in this kernel: print it as not proven |
 | 8 | `test_each_refused_family_fails` | Families 38, 40, 17 and 31, through `socket` and `socketpair`: `EAFNOSUPPORT`. Family and type are chosen so that the control answers otherwise; a family this kernel lacks is printed as not proven. 1, 2, 10 and 16 open |
 | 8 | `test_other_calling_conventions_are_refused` | On x86-64: `getpid` through `int 0x80`, by the machine code `53 b8 14 00 00 00 cd 80 5b c3` in an executable mapping, and `syscall(0x40000000 + 39)`: both `-EPERM`. The control answers a pid and `ENOSYS`. On arm64: a minimal 32-bit ARM ELF, written by the test, that exits with `getpid`'s result; if it can't be run unconfined, print it as not run |
-| 9 | `test_a_crash_leaves_no_dump` | Skipped unless `/proc/sys/kernel/core_pattern` starts with `\|`. A Python child that aborts adds a file to `/var/lib/systemd/coredump` within 15 s when unconfined; confined, none for that process name after the same wait |
+| 9 | `test_a_crash_leaves_no_dump` | Skipped unless `/proc/sys/kernel/core_pattern` names `systemd-coredump`. A Python child that aborts adds a file to `/var/lib/systemd/coredump` within 15 s when unconfined; confined, none for that process name after the same wait |
+| 9 | `test_a_core_limit_of_zero_starts_nothing` | A process of the test's own sets its hard limit to 0 and asks for a launch: `503` with the sentence, no process, no folder. In a normal launch the command reads `(1, 1)` |
+| 10 | `test_a_run_has_namespaces_of_its_own` | The `user`, `pid`, `net`, `ipc` and `uts` links in `/proc/self/ns` differ from the host's, and a SysV shared memory segment made by the test isn't found by its key. Unconfined, the links are the same and the segment is found |
 | 10 | `test_a_command_holds_no_rights_and_no_descriptors` | `CapEff`, `CapPrm` and `CapBnd` are 0; `unshare(CLONE_NEWUSER)` fails, and works in the same sandbox without `--disable-userns` (patch `OPTIONS`); descriptors are exactly 0, 1, 2; `/proc` shows only the run's own processes; the environment's names are 8a's allowlist, the launch's own, `TMPDIR`, `HTTPS_PROXY`, `PWD` and `LC_CTYPE`, with canaries planted in the service's |
+| 11 | `test_a_launch_that_opens_too_much_is_refused` | `POST /sandboxes` with a write entry, with a read path inside a closed folder and with one that contains it: each refused with `policy.linux`'s sentence, no process, no folder |
 | 12 | `test_stop_ends_a_hidden_process` | A command starts a child that detaches, takes a new session, goes to `/` and closes its output. When `DELETE` has returned, no process of the run is left, seen from the host by the children of bwrap listed before, and the folder is gone |
 | 12 | `test_an_exit_ends_what_it_left_behind` | The same, when the command itself exits and nobody deletes |
 | 12 | `test_a_killed_service_leaves_no_process` | `python -m groundly_sandbox` as a process, one run, `SIGKILL`: within 5 s no process of the run is left |
 | 13 (start) | `test_a_bubblewrap_that_fails_gives_its_first_line` | `BWRAP` patched to a script that prints `bwrap: boom` and a second line, exit 1: `503` with `boom`, not the second line. A script that sleeps, with the limit patched to 0.5 s: `503`. A cancelled request. Each time no process and no folder is left |
+| — | `test_error_output_goes_nowhere` | A command writes 1 MB with a canary to its error output and then finishes. The canary is in no log record of the service |
+| 25 | `test_a_linked_folder_that_hangs_is_named` | `policy._real` patched to block on a folder in `deny`, `path_limit=0.2`: `503` that starts with the folder, no folder left |
 | Review 1 | `test_programs_behind_links_start` | The venv's `python` through uv's version link; a program behind an absolute and a relative link and a linked parent folder: each starts under the name given |
 | Review 3 | `test_a_missing_opened_file_is_no_error` | The launch succeeds and the file doesn't exist inside |
 | — | `test_the_socket_path_is_short` | `Launched.socket` is under 100 bytes and in the folder above `Launched.folder` |
@@ -289,6 +297,7 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
 - The first `403` of a run logs one warning, `a run asked for an address it may not reach`, with no name. Later ones log nothing.
 - `check()` connects once to each host by the same rules, 10 s for all of them, and closes. Its sentence is ``Groundly could not reach `<host>` from this computer``. If `HTTPS_PROXY` or `https_proxy` is set in the service's environment, add ` — it doesn't use the proxy set in HTTPS_PROXY yet`, with the variable that is set, and never its value, which can hold a password.
 - Order of a launch: support, folder, path check, `check()`, bwrap, `serve`, then the answer to the stub. The worst case is about 31 s, under the bridge's 40 s. An `Unreachable` answers `503` with its sentence.
+- Hosts are looked up, checked and served only for a bubblewrap launch. On macOS and with a test's stand-in, `hosts` has no effect.
 - `Bubble.end()` is followed by `Proxy.close()`, which closes the listener and every connection.
 
 - [ ] **Step 1: Failing tests on every platform**, `tests/sandbox/test_proxy.py`, on a loopback listener with a recording stand-in behind `connect`:
@@ -301,11 +310,13 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
   - `test_the_thirty_third_connection_is_closed` (criterion 6): and after one of the 32 ends, a new one is served.
   - `test_a_refused_name_is_in_no_log` (criterion 6): two refusals of a canary name leave exactly one record, without it.
   - `test_the_check_names_the_host`: lookup fails, connection refused, lookup never answers (0.3 s limit), private address only: each raises the sentence. With `https_proxy=http://user:SECRET@proxy` set, the sentence names the variable and holds neither `SECRET` nor `proxy.`. Nothing uses `asyncio.to_thread` (patch it to raise).
+  - `test_hosts_have_no_effect_without_bubblewrap`: a stand-in launch that names a host answers `201`, and neither `resolve` nor `connect` was called.
 - [ ] **Step 2: Implement `proxy.py`.**
 - [ ] **Step 3: Failing tests in the sandbox**, `tests/sandbox/test_egress.py`, marked for Linux, with `resolve` answering a public address and `connect` going to a stand-in on the host's loopback:
   - `test_a_run_reaches_only_its_host` (criterion 5): the command reads `HTTPS_PROXY` and tries the cases of `test_everything_else_is_refused`; the stand-in records the allowed one only. The lookup is public at launch and private later in one case.
   - `test_a_launch_that_names_no_host_reaches_none`: the same allowed name gets `403`.
   - `test_a_run_cannot_starve_the_service` (criterion 6): 32 silent connections, and a loop that keeps opening more. `/health` answers within 1 s and `DELETE` returns within 5 s.
+  - `test_the_limits_hold_in_the_sandbox` (criterion 6): a head over 8 KB gets `403`; a head that never ends is closed, with the limit patched to 0.5 s; of 33 connections the last is closed at once; two refusals of a canary name leave one log record, without it.
   - `test_stop_closes_the_tunnel` (criterion 6): the stand-in sees its connection end after `DELETE`.
   - `test_a_launch_whose_host_is_unreachable_leaves_nothing` (criterion 13): refused, and never answering with the limit patched to 0.5 s. `503` with the sentence, no process, no folder, and bwrap was never started.
 - [ ] **Step 4: Wire it into `app.py`.**
@@ -328,7 +339,7 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
   - `runs.ports.SandboxSupport.support() -> tuple[bool, str | None, str | None]`: supported, cause, install command.
 
 **Rules:**
-- `now()` asks `platform_support()` first, each time, and gives its answer if it is no. Otherwise it gives the last trial's. While that is no, or there was none yet, and at least 5 s have passed since the last one ended, it starts one and waits at most 0.3 s before it answers with what it knows: the new answer, or the last cause. One trial at a time. A yes is kept.
+- `now()` asks `platform_support()` first, each time, and gives its answer if it is no. Otherwise it gives the last trial's. While that is no, or there was none yet, and at least 5 s have passed since the last one ended, it starts one and waits at most 0.3 s before it answers with what it knows: the new answer, or the last answer it gave. That can be the quick check's no with its command, when no trial has ended yet. It never says yes before a trial has. One trial at a time. A yes is kept.
 - `begin()` is awaited in the lifespan before the service serves, so the first answer already knows; the supervisor allows a start 60 s. A trial is a launch of `/usr/bin/true` with the same policy, no reads and no hosts, ended after 10 s, and it leaves nothing. It says yes when the start is done and the command exits with 0.
 - `/health` and `POST /sandboxes` use `now()`. A `supported=` given by a test is always the answer.
 - `explained`, with the paths as module names that tests patch:
@@ -339,7 +350,7 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
 | the same with the profile there | `a security profile on this computer blocks bubblewrap` | none |
 | anything else, the 10 s included | `bubblewrap can't start here: <line>`, cut to 200 characters | none |
 
-- [ ] **Step 1: Failing tests**, `tests/sandbox/test_support.py`, on every platform with a fake `trial`: each row of `explained`; a yes is not tried again; a no is tried again only after `again`; two requests at once start one trial; a trial slower than `wait` answers with the last cause within 0.4 s, and the next request has the new answer; `test_installing_bubblewrap_counts_without_a_restart` (Review 5): the quick check says no at `begin()`, later yes, and `now()` then runs a trial; a cancelled `now()` doesn't cancel the trial. For Linux, marked: `test_the_trial_leaves_nothing`, and `test_a_failing_trial_is_the_answer_of_health_and_of_a_launch` with `BWRAP` patched to the script that prints `bwrap: boom`.
+- [ ] **Step 1: Failing tests**, `tests/sandbox/test_support.py`, on every platform with a fake `trial`: each row of `explained`; a yes is not tried again; a no is tried again only after `again`; two requests at once start one trial; a trial slower than `wait` answers with the last cause within 0.4 s, and the next request has the new answer; `test_installing_bubblewrap_counts_without_a_restart` (Review 5): the quick check says no at `begin()`, later yes, and `now()` then runs a trial. With a trial slower than `wait`, that answer is still the quick check's no with its command, and the next one is yes; a cancelled `now()` doesn't cancel the trial. For Linux, marked: `test_the_trial_leaves_nothing`, and `test_a_failing_trial_is_the_answer_of_health_and_of_a_launch` with `BWRAP` patched to the script that prints `bwrap: boom`.
 - [ ] **Step 2: Implement** `support.py` and its use in `app.py`.
 - [ ] **Step 3: Core, failing tests first.** `HttpSandbox.support()` returns three values, `_check_sandbox` raises `NoAgent(cause, install_command)`, `ListAgentsHandler` puts `exc.install_command` in the list.
   - In `test_run_handlers.py` the fake's answers become triples, and the list carries the command.
@@ -355,6 +366,7 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
 
 **Files:**
 - Modify: `services/bridge/src/groundly_bridge/profiles.py`, `services/bridge/src/groundly_bridge/app.py`, `services/bridge/src/groundly_bridge/session.py`
+- Modify: `tests/bridge/harness.py`: `Bridge.launched: list[LaunchRequest]`, which its sandbox's `confine` appends to
 - Test: `tests/bridge/test_profiles.py`, `tests/bridge/test_app.py`, `tests/bridge/test_session.py`
 
 **Interfaces:**
@@ -380,7 +392,7 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
   - `test_the_version_is_asked_once_for_one_file`: two resolves ask once; a changed file asks again.
   - `test_node_is_asked_with_a_short_environment`: a canary and an API key in the bridge's environment are not in the record.
 - [ ] **Step 3: Implement** the Linux profile beside `_claude`, sharing the search for `claude` and the adapter.
-- [ ] **Step 4: Off the loop.** `offered` and `profile.resolve` now start a program: call them in `asyncio.to_thread` from `GET /providers` and `POST /runs`. After the wait, `POST /runs` checks again that the run id is free. Test: `test_two_requests_for_one_run_start_it_once`, with a profile whose `resolve` takes 0.2 s: one `202`, one `409`, one sandbox. `session.py` sends `hosts`; test that the sandbox receives them.
+- [ ] **Step 4: Off the loop.** `offered` and `profile.resolve` now start a program: call them in `asyncio.to_thread` from `GET /providers` and `POST /runs`. After the wait, `POST /runs` checks again that the run id is free. Test: `test_two_requests_for_one_run_start_it_once`, with a profile whose `resolve` takes 0.2 s: one `202`, one `409`, one sandbox. `session.py` sends `hosts`; test it with `Bridge.launched`.
 - [ ] **Step 5: Run** `uv run --locked pytest tests/bridge -q -m "not slow"` on the Mac and `tooling/linux.sh ubuntu:26.04 pytest tests/bridge -q -m "not slow"`, and the macOS sandbox tests. Commit.
 
 ---
@@ -409,9 +421,9 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
 - One process at a time. A check that is still waiting when its run stops or times out never starts. One that has started is never cut short by a stop or by the 20 s: it runs on in a task of its own, the next check waits for it, and it is killed only 90 s after its start. The folder is removed when the process has ended, whatever the outcome.
 - `Run._run` checks before `_launch`, if `launch.sign_in` is set. A stop ends the run at once, while the check goes on. After the check, nothing is launched if the run was decided.
 - `_known(code, data)` answers -32000, when a check came before the launch, with ``Claude's sign-in was refused — start the run again; if that fails too, run `claude` in a terminal and sign in with /login``. Without one it keeps `_SIGNED_OUT`.
-- **At service stop** no further check starts, and the one under way may finish until 4 s after the stop **began**; then it is killed. The lifespan starts up to 1 s later (`timeout_graceful_shutdown=1`), and Core kills the bridge after 5 s. So in `__main__.py` a `uvicorn.Server` subclass notes `time.monotonic()` in `app.state` in `handle_exit`, and the lifespan calls `close(noted + 4)`, or counts from now if nothing was noted. Runs are ended first, as today.
+- **At service stop** no further check starts, and the one under way may finish until 4 s after the stop **began**; then it is killed. The lifespan starts up to 1 s later (`timeout_graceful_shutdown=1`), and Core kills the bridge after 5 s. So in `__main__.py` a `uvicorn.Server` subclass notes `time.monotonic()` in `app.state` in `handle_exit`, and the lifespan calls `close(noted + 4)`, or counts from now if nothing was noted. Runs are told to end first, as today. Then their tasks and `close` are awaited **together**: a run still in a slow launch must not use up the check's 4 s.
 
-- [ ] **Step 1: Failing tests**, `tests/bridge/test_signin.py`, on every platform. The stand-in `claude` is a script that appends its environment, folder listing, start and end to a record at a path written into it, sleeps as told and prints what it is told. The harness's sandbox records launches.
+- [ ] **Step 1: Failing tests**, `tests/bridge/test_signin.py`, on every platform. The stand-in `claude` is a script that appends its environment, folder listing, start and end to a record at a path written into it, sleeps as told and prints what it is told. `Bridge.launched` records launches.
   - `test_what_the_check_gives_the_program` (20): the config folder is empty and not the student's, the sign-in folder is theirs, `ANTHROPIC_API_KEY`, `HTTPS_PROXY` and a canary from the bridge's environment are absent, the three switches are set, the arguments are `auth status`.
   - `test_the_folder_is_gone_after_every_outcome` (20): each row of the table, a stop, a killed one (`limit=0.5`) and a service stop.
   - `test_each_answer_ends_or_starts_the_run` (21): each row, the signed-out one with exit code 1. The run's cause is the sentence, and only the first row launches. `answer=0.5` for the slow one.
@@ -419,14 +431,14 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
   - `test_two_runs_check_one_after_the_other` (22): the record's starts and ends don't overlap, and both launch.
   - `test_a_stop_during_the_check` (22): the run ends within 0.5 s as `stopped`, nothing is launched, and the record later holds the end.
   - `test_a_waiting_check_of_a_stopped_run_never_starts`.
-  - `test_the_check_finishes_when_the_service_stops` (22): the bridge as a process, started by a script of the test's own that runs `groundly_bridge.__main__.main` with `create_app` bound to a test profile whose launch has a `sign_in`, and a check that takes 3 s. It needs no sandbox: that address leads nowhere. While an events request is held open, close the service's stdin. The record holds the end, the folder is gone and the service exits within 5 s. A second case, with a check of 30 s, also exits within 5 s, and its process and folder are gone.
+  - `test_the_check_finishes_when_the_service_stops` (22): the bridge as a process, started by a script of the test's own that runs `groundly_bridge.__main__.main` with `create_app` bound to a test profile whose launch has a `sign_in`, and a check that takes 3 s. It needs no sandbox: that address leads nowhere. While an events request is held open, close the service's stdin. The record holds the end, the folder is gone and the service exits within 5 s. A second case, with a check of 30 s, also exits within 5 s, and its process and folder are gone. A third does so while another run's launch hangs: the sandbox address is then a listener that never answers.
   - `test_a_refused_sign_in_after_a_check` (23): `mode_error` and `prompt_error` with code -32000 give the new sentence with a check and 8a's without.
 - [ ] **Step 2: Implement.**
 - [ ] **Step 3: Write `tooling/real_run.py`**, for Linux only and never run by a test: it exits with a sentence on another system or without `claude`. `python tooling/real_run.py map write grade stop [--expired]`:
-  - It starts Core with `groundly start`, a temporary `GROUNDLY_HOME`, a free port, `GROUNDLY_RAG_EMBEDDER=hash` and `GROUNDLY_RAG_EXTRACTOR=tests/rag/stub_worker.py`, so that no model is downloaded, and stops it at the end.
+  - It starts Core with `groundly start`, a temporary `GROUNDLY_HOME`, a free port, `GROUNDLY_RAG_EMBEDDER=hash` and `GROUNDLY_RAG_EXTRACTOR` set to the absolute path of `tests/rag/stub_worker.py`, since extraction runs in a folder of its own, so that no model is downloaded, and stops it at the end.
   - Each flow gets a subject of its own with one short text file. For `write` and `grade` the script stores the topic, and for `grade` also a written question and an attempt, through `/mcp` and the page's routes, as `_mapped` and `_answered` in `tests/integration/test_runs.py` do. `stop` starts a map run and cancels it after its first finished tool call.
   - For each it prints the job's state, error, steps, gate writes and seconds, whether `sandbox.log` says that an address was refused, and for `stop` whether a process or a run folder is left.
-  - `--expired` first sets `claudeAiOauth.expiresAt` in the credentials file to a minute ago, keeping the file's mode. When the run's first step appears it prints whether the stored time moved forward. It prints no value of that file.
+  - `--expired` first sets `claudeAiOauth.expiresAt` in the credentials file to a minute ago, keeping the file's mode. It then watches the file and `/var/tmp`, and prints whether the stored time moved forward **before** the run's `groundly-run-` folder appeared. Only that proves the check renewed it. It prints no value of that file.
 - [ ] **Step 4: Run** `uv run --locked pytest tests/bridge -q -m "not slow"` on the Mac and on `ubuntu:26.04`. Commit.
 
 ---
@@ -452,7 +464,7 @@ Look for: `map`, `write` and `grade` each show at least one finished tool call a
 - [ ] **Step 1: The fake agent and `run_core` on Linux.** Add `report`. On Linux, `run_core(confined=True)` names no write path, opens the `agent` folder for reading and gives the agent only `FAKE_AGENT_SCRIPT`. The macOS launch stays as it is.
 - [ ] **Step 2: Failing tests with Core in the test's process**, `tests/e2e/test_linux_run.py`, marked for Linux:
   - `test_the_fake_agent_completes_each_flow` (14): map, write, grade; the map, the question and the review are stored.
-  - `test_an_agent_finds_nothing_of_the_students` (1): the reads and the listing of 8a's test, through `report`; the same script unconfined finds them.
+  - `test_an_agent_finds_nothing_of_the_students` (1): 8a's reads and a read of a file that the test puts in the user's home and removes, through `report`; the same script unconfined finds them. Leave out 8a's listing of the home: it exists inside as an empty parent of what is opened. Pass no `read=[courses]`, which Linux refuses.
   - `test_core_is_reached_only_through_the_socket` (3): the four spellings of loopback fail, and `outline` answers in the same run.
   - `test_a_linked_folder_inside_an_opened_one_is_refused_by_name` (11): `read=[courses]`; the job fails and its `error` holds the linked folder's path. Again with the read path a link to it.
   - `test_a_stopped_run_leaves_nothing` (12): cancel after the first finished step; none of the run's processes is left, and no new `/var/tmp/groundly-run-*`.
@@ -483,8 +495,8 @@ Look for: `map`, `write` and `grade` each show at least one finished tool call a
           key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
           restore-keys: |
             models-${{ runner.os }}-
-      # The crash test needs a crash handler, and is skipped without one.
-      - run: grep '^|' /proc/sys/kernel/core_pattern
+      # The crash test needs this crash handler, and is skipped without it.
+      - run: grep systemd-coredump /proc/sys/kernel/core_pattern
       - run: |
           echo 'APT::Get::Assume-Yes "true";' | sudo tee /etc/apt/apt.conf.d/90assume-yes
           sudo apt-get update -qq
@@ -510,8 +522,8 @@ Run `uv run --locked pytest tests/architecture -q`. The job itself first runs in
 Criterion 29. The approved spec's commit already changed `.claude/rules/architecture.md` (agents and bridge bullets), the architecture spec's paragraph on the two services, and 8a's criterion 31 and risks. Check these against what was built and correct only what differs.
 
 - [ ] **Step 1: Architecture spec and rule.** The platforms are named: Ubuntu 26.04, Debian 12 and 13, and Ubuntu 24.04 once its own bubblewrap profile is loaded, on x86-64 and arm64; not WSL. The mapping row "Agent sandbox (new)" says that Linux is built. The roadmap's text on Phase 8 in parts no longer says that runs are unavailable on Linux.
-- [ ] **Step 2: Architecture map.** The legend says that 8c is built, the two rows and the 8c line of the phase table link the spec, and the diagrams mark the Linux sandbox and the proxy as built. If 8d has landed, keep its text.
-- [ ] **Step 3: Parity.** The row `POST /api/subjects/{subject}/runs` says that runs are unavailable on Windows, WSL and a Linux computer where bubblewrap can't start, and names `tests/e2e/test_linux_run.py::test_the_fake_agent_completes_each_flow` with its other tests.
+- [ ] **Step 2: Architecture map.** The legend says that 8c is built, the two rows and the 8c line of the phase table link the spec, and the diagrams mark the Linux sandbox and the proxy as built. The sandbox row names the platforms of Step 1. If 8d has landed, keep its text.
+- [ ] **Step 3: Parity.** The row `POST /api/subjects/{subject}/runs` names the platforms of Step 1, says that runs are unavailable on Windows, WSL and a Linux computer where bubblewrap can't start, and names `tests/e2e/test_linux_run.py::test_the_fake_agent_completes_each_flow` with its other tests.
 - [ ] **Step 4: README.** One short paragraph: agent runs work on macOS and on the Linux systems above, need a claude.ai sign-in and Node.js 22 or later there, and are not available on Windows or WSL.
 - [ ] **Step 5: `_kill_inside`.** Its `ponytail:` comment names both limits of issue 78, as the 8a spec's risks give them, and says that Linux doesn't use it.
 - [ ] **Step 6: The whole suite.** `uv run --locked pytest -m "not slow" -q`, split by folder and run side by side, then the macOS sandbox tests, and all marked Linux tests on `ubuntu:26.04` and `debian:12`. `uv run --locked python -m tooling.export_openapi` leaves no change. Commit.
@@ -525,7 +537,7 @@ Criterion 29. The approved spec's commit already changed `.claude/rules/architec
 | 1, 2, 4, 7, 8, 9, 10 | 3 | `tests/sandbox/test_bubblewrap.py`; 1 and 10 again in 8 |
 | 3 | 3, 8 | `test_no_listener_of_this_computer_is_reached`, `test_core_is_reached_only_through_the_socket` |
 | 5, 6 | 4 | `tests/sandbox/test_proxy.py`, `tests/sandbox/test_egress.py` |
-| 11 | 2, 8 | `tests/sandbox/test_policy.py`, `test_a_linked_folder_inside_an_opened_one_is_refused_by_name` |
+| 11 | 2, 3, 8 | `tests/sandbox/test_policy.py`, `test_a_launch_that_opens_too_much_is_refused`, `test_a_linked_folder_inside_an_opened_one_is_refused_by_name` |
 | 12 | 3, 8 | the three `test_bubblewrap.py` tests, `test_a_core_that_ends_leaves_nothing_running` |
 | 13 | 3, 4 | `test_a_bubblewrap_that_fails_gives_its_first_line`, `test_a_launch_whose_host_is_unreachable_leaves_nothing` |
 | 14 | 8 | `test_the_fake_agent_completes_each_flow` |
@@ -533,7 +545,7 @@ Criterion 29. The approved spec's commit already changed `.claude/rules/architec
 | 16 | 5, 8 | `tests/sandbox/follow_commands.py` in the CI job, on 24.04 |
 | 18, 19 | 6 | `tests/bridge/test_profiles.py` |
 | 20–23 | 7 | `tests/bridge/test_signin.py` |
-| 24, 25 | 2 | `tests/sandbox/test_app.py` |
+| 24, 25 | 2, 3 | `tests/sandbox/test_app.py`, `test_a_linked_folder_that_hangs_is_named` |
 | 26, 27 | 1 | `tests/architecture/test_import_contracts.py`, `tests/integration/test_runs.py` |
 | 28 | 2, 3, 6, 8 | the unchanged macOS files |
 | 29 | 9 | the documents |
