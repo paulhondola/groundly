@@ -23,7 +23,7 @@ from groundly_server.infra.workers import (
     RagUnavailable,
     SandboxUnavailable,
 )
-from groundly_server.modules.indexing import CopyFailed, UnknownSource
+from groundly_server.modules.indexing import CopyFailed, IgnoreRulesFaulty, UnknownSource
 from groundly_server.modules.jobs.domain import (
     CORE_EXITED,
     MAX_WAITING_RUNS,
@@ -80,6 +80,7 @@ _NAMED_FAILURES = (
     SubjectNotFound,
     UnknownSource,
     CopyFailed,
+    IgnoreRulesFaulty,
     RagFailed,
     RagUnavailable,
     BridgeUnavailable,

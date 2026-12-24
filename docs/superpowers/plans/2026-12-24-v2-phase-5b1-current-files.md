@@ -427,21 +427,21 @@ def parse_rules(raw: bytes) -> tuple[IgnoreRules | None, list[str]]:
 
 - No message quotes a line of the file.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_rules_decide_as_git_does`: a table of rules, a path and whether it is left out, through `covers`. It holds at least: `*.pdf`; `/a.pdf` against `a.pdf` and `b/a.pdf`; `lab/` against a file and a folder of that name; `lab/notes` anchored; `**/tmp`, `a/**`, `a/**/b` with none and with two folders between; `*` with `!*/` and `!*.pdf` (every PDF stays, in subfolders too); `a/**` with `!a/a.pdf`; `lab[!1]` and `lab[^1]`; `[a-c]?.txt`; `\#x`, `\!x`, a trailing `\ `; a comment and a blank line; a pattern whose folder is ignored and a `!` for a file inside it, which stays out; `*.PDF` against `a.pdf`; `cărți/` and `ș*.pdf` against composed and decomposed names; a file with a byte order mark and CRLF lines.
 
 `test_a_hostile_pattern_answers_within_a_second`: `*a*a*a*a*a*a*b` and `**/a/**/a/**/a/**/a/**/a/x` against a name of 200 letters and a path of 100 folders. `test_each_pattern_fault_names_its_line_and_the_fix`: `[[:digit:]]`, `a[b`, `[z-a]`, `a//b`, `a\`, `!`, `/`, on line 2 of a file whose first line is good. The text holds `line 2` and none of the pattern's other words. `test_each_file_fault_names_the_file`: every row of the table above, exactly 64 KB (accepted) and one byte more, UTF-16. Skip the link, pipe and permission cases where the platform can't make them, and don't call `os.geteuid` at import: the file runs on Windows. `test_no_file_means_no_rules`. `test_an_unreadable_file_never_means_no_rules`. `test_faults_of_all_sources_are_in_one_line`: two sources, 12 faults: 10 named, `and 2 more`, no newline. `test_a_folder_that_cannot_be_reached_is_left_out`.
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 `uv run --locked pytest tests/server/test_ignore_rules.py -q`
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
-- [ ] **Step 4: Run them with `tests/server/test_job_runner.py`, `tests/server/test_scan.py` and `tests/architecture` and see them pass**
+- [x] **Step 4: Run them with `tests/server/test_job_runner.py`, `tests/server/test_scan.py` and `tests/architecture` and see them pass**
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `feat(indexing): read .groundly/ignore as Git would`
 

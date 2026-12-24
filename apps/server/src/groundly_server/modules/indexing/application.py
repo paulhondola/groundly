@@ -7,6 +7,7 @@ import hashlib
 import logging
 import os
 import shutil
+import stat
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import aclosing
 from dataclasses import dataclass, field, replace
@@ -29,13 +30,17 @@ from mediary.cqrs import Command, command
 from groundly_server.infra.threads import run_to_end
 from groundly_server.infra.workers import RagFailed, RagUnavailable
 from groundly_server.modules.indexing.domain import (
+    MAX_RULES_BYTES,
     CopyFailed,
     DiskFile,
     FileClass,
+    IgnoreRules,
+    IgnoreRulesFaulty,
     PlannedFile,
     Recorded,
     SourcePlan,
     UnknownSource,
+    parse_rules,
     plan_source,
 )
 from groundly_server.modules.indexing.ports import (
@@ -66,16 +71,93 @@ class Walk:
     unlisted: list[str]
 
 
+_JUNCTION = 0xA0000003  # st_reparse_tag of a Windows junction
+_RULES_FLAGS = (
+    os.O_RDONLY
+    | getattr(os, "O_NOFOLLOW", 0)
+    | getattr(os, "O_NONBLOCK", 0)
+    | getattr(os, "O_BINARY", 0)
+)
+
+
+def _reachable(root: Path) -> bool:
+    """Whether a source's folder is a directory that is itself and can be listed and entered."""
+    try:
+        if not root.is_dir() or root.resolve() != root:
+            return False
+        with os.scandir(root):
+            pass
+    except OSError:
+        return False
+    return os.access(root, os.X_OK)
+
+
+def _is_link(st: os.stat_result) -> bool:
+    return stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) == _JUNCTION
+
+
+def read_rules(root: Path) -> tuple[IgnoreRules | None, list[str]]:
+    """The rules of a source's folder, or None without a file. The second item is what is wrong
+    with the file, each entry with its path."""
+    folder = root / ".groundly"
+    path = folder / "ignore"
+    looked_at = folder
+    # Both are looked at before anything is opened, so a pipe or device never is.
+    try:
+        st = os.lstat(folder)
+        if _is_link(st):
+            return None, [f"{folder} is a link — replace it with a folder"]
+        if not stat.S_ISDIR(st.st_mode):
+            return None, [f"{folder} is not a folder — rename or remove it"]
+        looked_at = path
+        st = os.lstat(path)
+        if _is_link(st):
+            return None, [f"{path} is a link — replace it with a file"]
+        not_text = f"{path} is not a text file — replace it with one"
+        if not stat.S_ISREG(st.st_mode):
+            return None, [not_text]
+        fd = os.open(path, _RULES_FLAGS)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None, [not_text]
+            with os.fdopen(fd, "rb", closefd=False) as file:
+                raw = file.read(MAX_RULES_BYTES + 1)
+        finally:
+            os.close(fd)
+    except FileNotFoundError:
+        return None, []
+    except OSError as exc:
+        return None, [f"{looked_at} cannot be read: {exc.strerror} — check its permissions"]
+    rules, faults = parse_rules(raw)
+    return rules, [f"{path}, {f}" if f.startswith("line ") else f"{path} {f}" for f in faults]
+
+
+def check_rules(folders: Mapping[str, Path]) -> dict[str, IgnoreRules | None]:
+    """By source, the rules of each folder that can be reached: one that can't is left out.
+    Raises IgnoreRulesFaulty with the faults of all of them."""
+    checked: dict[str, IgnoreRules | None] = {}
+    faults: list[str] = []
+    for name, root in folders.items():
+        if not _reachable(root):
+            continue
+        rules, wrong = read_rules(root)
+        # A folder unplugged during the read would look like one without a file.
+        if not _reachable(root):
+            continue
+        checked[name] = rules
+        faults += wrong
+    if faults:
+        raise IgnoreRulesFaulty(faults)
+    return checked
+
+
 def walk_source(root: Path) -> Walk | None:
     """The regular, non-hidden files below a source folder, keyed by relative POSIX path. Hidden
     and IGNORED_DIRS folders are not entered and symlinks are listed, never followed. None when
     `root` is not a directory, resolves elsewhere or cannot be listed."""
-    if not root.is_dir():
-        return None
-    real_root = root.resolve()
     # ponytail: the root is resolved once and must be itself; a swap between this check and
     # os.walk is still followed. os.fwalk from an O_NOFOLLOW dir fd closes it if that matters.
-    if real_root != root:
+    if not _reachable(root):
         return None
     files: dict[str, DiskFile] = {}
     symlinks: list[str] = []
@@ -111,7 +193,7 @@ def walk_source(root: Path) -> Walk | None:
                 continue
             if not path.is_file():
                 continue
-            if not path.resolve().is_relative_to(real_root):
+            if not path.resolve().is_relative_to(root):
                 outside.append(rel)
                 continue
             st = path.stat()
