@@ -82,7 +82,7 @@ One page at a time: Study first, because it sets up everything shared, then Rese
 ### Shared
 
 - **Markup and copy** move over word for word from the branch as it stands when the work starts.
-- **Styling.** Tailwind holds the colours, fonts, spacing and layout. The stage glow and masks, the grain, the icon dot animation and the Dune Rise titles stay as CSS, scoped to their component where they belong to one.
+- **Styling.** Tailwind holds the colours, fonts, spacing and layout. The stage glow and masks, the grain, the icon dot animation and the Dune Rise titles stay as CSS, scoped to their component where they belong to one. [Layout and CSS](#layout-and-css) says which file that CSS is in.
 - **Command block.** The commands are in the built HTML. Copy keeps its fallback, which selects the text when the clipboard is refused.
 - **Scrolling.** Links inside a page still glide, and a reload, or Back from another page, still returns to the same place at once. Safari is the exception: on a reload it waits for the scripts, as today, and at an address that names a section it can show that section for a moment first. One more thing changes: opening an address that names a section, such as `research.html#results`, lands there at once instead of gliding down the whole page.
 - **Navigation.** The top bar and footer keep all their links and page icons. The current page is marked, as it is today.
@@ -107,6 +107,31 @@ One page at a time: Study first, because it sets up everything shared, then Rese
 ### Accessibility
 
 Accessibility stays at least as good as today: keyboard use of the question, the tabs and the Research demos, visible focus, status messages announced, the decorative canvases hidden from screen readers. With reduced motion, the dots hold still, each scene switches at its midpoint, and the pause buttons are hidden. The dots follow the setting while the page is open.
+
+## Layout and CSS
+
+Decided on 2026-12-24, after the port, for [issue 86](https://github.com/paulhondola/groundly/issues/86). The folders above stay. Visitors see no difference.
+
+- **A long page is split by section.** Each section of Research becomes a component in `src/lib/research/sections/`, and the page keeps its scroll stories, its pinned scene and the order of its sections. On Engineering only "Nine modules" moves, because it holds most of that page's CSS. Study's page stays in one file.
+- **A component's CSS is in a file beside it.** `Versions.svelte` loads `Versions.css` with `<style src="./Versions.css"></style>`, and the CSS still applies to that component only. Svelte ignores `src`, so a small preprocess step in `vite.config.ts` reads the file. Pages have no CSS file: what they share is in `src/app.css`.
+- **The type check fails on warnings,** so that a rule nothing uses, such as one left by a misspelt class, is noticed.
+- **Colours have names.** A colour used in more than one place is in the theme in `src/app.css`, named for what it is for. Canvas drawings and charts read the same names. A colour used once may stay where it is used.
+- **Shared data has one home:** the list of pages in one file, and the address and commit of the linked source in another. `sitemap.xml`, `llms.txt` and the lists in the tests stay separate, because the tests compare them.
+- **The recorded drawings stay.** They caught wrong drawings that the browser tests missed.
+- **Rejected dot objects go.** Six objects appear only on `/swarm`. The five marked "Not used" in the [object list](../../design/swarm/README.md) are deleted. The dome is marked "Agreed" but is on no page, so whether it stays is still open.
+
+Three layouts were compared with leaving Research as it was, by adding the same second comparison card to each. The change took about as many new lines in all four, so the split is for finding things, not for smaller changes.
+
+| Option | Why not |
+| --- | --- |
+| Everything for one page beside its route | Moves 16 more files, and Study, at the root of `src/routes/`, has no folder of its own |
+| Research in one file | 924 lines, 265 of them CSS that doesn't show which section it belongs to, and it grows with every comparison |
+| CSS modules | Nothing reports a misspelt class, rules on plain elements apply to the whole page, and tests can't select by class |
+| Tailwind for everything | Tried on `Versions`: fewer lines, but mostly one-off values in brackets, a heavier page, and misspelt classes go unnoticed |
+
+The combination was tried on a copy before it was chosen: every element kept its size, text and style at 1440, 768 and 375 px, and all tests passed. If the preprocess step ever stops working, the build and the type check still pass, but the browser tests fail.
+
+The work goes in this order, one pull request each: colours, the CSS files of every component there is now, the Research split, the Engineering split, then the shared data and the rejected dot objects.
 
 ## Checks
 
