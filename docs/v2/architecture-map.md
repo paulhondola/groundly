@@ -2,7 +2,7 @@
 
 The architecture as decided, one diagram per concern, each part marked with the phase that builds it. After a phase merges, update the marks here and the Planned labels on the website; the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) stays the source of truth for decisions and their reasons.
 
-**Legend.** Green marks features built through Phase 8a and in 9a. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
+**Legend.** Green marks features built through Phase 8a, in 8c, in 8d and in 9a. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
 
 **Principle.** Core holds the business state and rules and routes every operation through Mediary. Everything that computes, loads a model or runs an untrusted process is an isolated service: a child process of Core on loopback with its own token, started on demand, reached only from a handler Mediary dispatched.
 
@@ -41,6 +41,7 @@ flowchart TB
     P --> AST[AST service]:::planned
     ACP --> SB
     SB --> AGENT[Agent CLI]:::built
+    AGENT -. Linux .-> PROXY[Egress proxy in the Sandbox service]:::built
     RAG --> EXT[Extraction child]:::built
 ```
 
@@ -51,7 +52,7 @@ flowchart TB
 | RAG service, extraction child | 1; started on demand from 4 |
 | Supervisor (on-demand start, idle stop, restart on next use after a crash, unload) | 4 |
 | Remote device over Tailscale | 9c |
-| ACP bridge, Sandbox service, agent runs | 8a–8c |
+| ACP bridge, Sandbox service, agent runs | 8a–[8c](../superpowers/specs/2026-12-24-v2-phase-8c-linux-sandbox-design.md) (Linux) |
 | MeMo service, AST service | future |
 
 `recall` is MeMo's own tool, separate from `search`. Open: whether a combined-context pipeline is added; if so, the host agent combines the two, and Core never merges generated text into `search`.
@@ -177,7 +178,8 @@ flowchart LR
     classDef built fill:#dcfce7,stroke:#16a34a
     classDef planned fill:#f3f4f6,stroke:#9ca3af,stroke-dasharray:4 3
 
-    ST[groundly status · page header]:::built --> GS[GetStatus]:::built
+    ST[groundly status]:::built --> GS[GetStatus]:::built
+    SG[status group on the page]:::built --> GS
     GS --> SYS[system module]:::built
     SYS --> RAG[RAG]:::built
     RAG --> KIDS[extraction · models]:::built
@@ -192,6 +194,7 @@ flowchart LR
 | --- | --- |
 | `GetStatus` (version, RAG ready or down) | 1 |
 | Status tree with component state, cause, process memory, loaded models and job counts | 4 (bridge and sandbox 8a, remote 9, MeMo future) |
+| Status group in the page's sidebar; how a stopped service ended, `asleep` or `failed`; the three services asked at once | 8d |
 
 A probe never starts anything: a stopped service reports stopped. A running service reports its own children through `/health`. Memory is the physical footprint on macOS, where resident size misses MLX weights, and resident size through `psutil` elsewhere.
 
@@ -254,8 +257,10 @@ sequenceDiagram
     P->>C: POST /api/subjects/{subject}/runs (queued job)
     C->>C: the run lane sends StartRun
     C->>B: POST /runs + run token
+    B->>B: Linux: claude auth status, outside the sandbox
     B->>X: launch agent, confined
-    X->>A: spawn (no ~/.groundly, no loopback)
+    X->>A: spawn (no ~/.groundly, nothing of this computer's network)
+    A->>X: Linux: the provider, through the egress proxy
     A->>B: MCP over the run's socket
     B->>C: /mcp + run token
     B-->>C: events
@@ -269,9 +274,10 @@ sequenceDiagram
 | ACP bridge, speaking ACP v2 (Claude profile, binary checks, permission seam, the run's socket, neutral events) | 8a |
 | More profiles, model catalog, usage | 8b |
 | Sandbox service on macOS (Seatbelt; home and temp folders closed) | 8a |
-| Sandbox service on Linux (bubblewrap, egress proxy) | 8c |
+| Sandbox service on Linux (bubblewrap, egress proxy): Ubuntu 26.04, Debian 12 and 13, and Ubuntu 24.04 once its own bubblewrap profile is loaded, on x86-64 and arm64; not WSL | [8c](../superpowers/specs/2026-12-24-v2-phase-8c-linux-sandbox-design.md) |
 | Code runs through the sandbox (code questions stay refused until then) | future |
 | Runs on Windows | unavailable until a Windows sandbox exists |
+| Runs on WSL | refused with its cause |
 
 Bridge endpoints: `GET /providers`, `POST /runs`, `GET /runs/{id}/events`, `POST /runs/{id}/stop`, and from 8b `GET /providers/{id}/usage`. Core imports no ACP SDK. The agent never holds the run token: the bridge adds it outside the sandbox. Core attributes every gate write to its run from the token, so bridge tool events are display only. The bridge writes its own spans; it receives none from agents.
 
@@ -468,6 +474,10 @@ flowchart LR
     CORE --> SVC[Services: token, loopback]:::built
     subgraph Sandbox["Sandbox service"]
         AG[Agent]:::built
+        LS[Linux sandbox: bubblewrap]:::built
+        EP[Egress proxy, Linux]:::built
+        LS --> AG
+        AG --> EP
         CODE[Code run]:::planned
     end
     SVC --> Sandbox
@@ -479,6 +489,7 @@ flowchart LR
 | --- | --- |
 | Perimeter (Host allowlist, foreign Origin refused, JSON on API writes), service tokens, `trust_env=False`, symlink refusal, course text as data | 1–2 |
 | Run token, permission seam, sandbox | 8a |
+| Linux sandbox and egress proxy | 8c |
 | Import trust boundary | 9a |
 | Restore trust boundary | 9b |
 | Tailscale socket | 9c |
@@ -525,10 +536,12 @@ See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-d
 | 5c | Select and explain an alternative to RRF on a compatible index. |
 | 5d | Add Granite-Docling and optional MinerU2.5 indexing and model management. |
 | 5e | Compare experimental semantic splitting against structural and fixed-size chunks. |
+| 5f | The research lab, a page that compares experiments in one table. |
 | [6a](../superpowers/specs/2026-12-17-v2-phase-6a-topic-map-design.md) | `grounding` module, evidence snapshots and revalidation, topic gate with batched search, one owner for `subject.db`, map on the page. |
 | 6b | Question gate on passage handles, question bank. |
 | [7](../superpowers/specs/2026-12-18-v2-phase-7-tests-and-mastery-design.md) | `practice` module and `progress.db`: tests on the page, attempts, mastery, `progress`, `answers_to_review` and `review_answers`, the `groundly-grade` skill. |
 | [8a](../superpowers/specs/2026-12-21-v2-phase-8a-agent-runs-design.md) | ACP bridge (ACP v2, Claude) and Sandbox service (macOS), with v1's permission seam and its isolation tests kept inside the sandbox; the run token held by the bridge, never the agent; runs as jobs; one running job per subject; `/api/events`; runs unavailable on Linux until 8c and on Windows, recorded as a deliberate parity change. |
+| [8d](../superpowers/specs/2026-12-22-v2-phase-8d-new-page-design.md) | Delivered: a sidebar of courses with a live line each, three tabs for a course, the topic to study next, Groundly's state on the page, Settings, dark and light; `GET /api/progress` for every course's mastery. |
 | 8b | Codex, the agent switcher, usage and the quota check; Antigravity when it speaks ACP v2. |
-| 8c | The Linux sandbox. |
+| [8c](../superpowers/specs/2026-12-24-v2-phase-8c-linux-sandbox-design.md) | The Linux sandbox. |
 | [9a](../superpowers/specs/2026-12-21-v2-phase-9a-bundles-design.md) | Delivered: `sharing` module, bundles of data files in parts, export and import, import as a job, copied sources with `index --copy`. No page change. |

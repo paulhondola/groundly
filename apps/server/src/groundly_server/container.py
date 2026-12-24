@@ -106,6 +106,7 @@ from groundly_server.modules.practice import (
     GetAnswersToReview,
     GetAttempt,
     GetProgress,
+    GetStandings,
     ListAttempts,
     ReviewAnswers,
     SubmitAttempt,
@@ -118,6 +119,7 @@ from groundly_server.modules.practice.application import (
     GetAnswersToReviewHandler,
     GetAttemptHandler,
     GetProgressHandler,
+    GetStandingsHandler,
     ListAttemptsHandler,
     ReviewAnswersHandler,
     SubmitAttemptHandler,
@@ -653,6 +655,7 @@ def _register(m: Mediator) -> None:
     m.register(CheckAnswer, CheckAnswerHandler)
     m.register(SubmitAttempt, SubmitAttemptHandler)
     m.register(GetProgress, GetProgressHandler)
+    m.register(GetStandings, GetStandingsHandler)
     m.register(ListAttempts, ListAttemptsHandler)
     m.register(GetAttempt, GetAttemptHandler)
     m.register(GetAnswersToReview, GetAnswersToReviewHandler)

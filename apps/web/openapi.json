@@ -434,7 +434,7 @@
       },
       "BrokenSubject": {
         "additionalProperties": false,
-        "description": "A subject whose manifest.json or sources.toml cannot be read; `error` names the fault.",
+        "description": "A subject that cannot be read. `error` names a known fault, and says only that the data\ncan't be read for any other.",
         "properties": {
           "error": {
             "title": "Error",
@@ -813,6 +813,56 @@
           "count"
         ],
         "title": "ExportPart",
+        "type": "object"
+      },
+      "FailedFile": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "path",
+          "error"
+        ],
+        "title": "FailedFile",
+        "type": "object"
+      },
+      "FileCounts": {
+        "additionalProperties": false,
+        "properties": {
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "read": {
+            "title": "Read",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "read",
+          "failed"
+        ],
+        "title": "FileCounts",
         "type": "object"
       },
       "FileOutcome": {
@@ -1203,6 +1253,16 @@
             ],
             "title": "Error"
           },
+          "files": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "finished_at": {
             "anyOf": [
               {
@@ -1413,6 +1473,16 @@
               }
             ],
             "title": "Error"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "finished_at": {
             "anyOf": [
@@ -1805,6 +1875,21 @@
             ],
             "title": "Children Mb"
           },
+          "ended": {
+            "anyOf": [
+              {
+                "enum": [
+                  "asleep",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended"
+          },
           "memory_mb": {
             "anyOf": [
               {
@@ -2020,7 +2105,7 @@
       },
       "RunInfo": {
         "additionalProperties": false,
-        "description": "`gate_writes` and `isolation` are None until the run ends, and for a run a crashed Core\nleft.",
+        "description": "`gate_writes` holds a working run's counts so far in the job list and detail, and its\nfinal counts once it ends. `isolation` is None until the run ends. Both are None for a run a\ncrashed Core left.",
         "properties": {
           "agent": {
             "title": "Agent",
@@ -2304,6 +2389,21 @@
             ],
             "title": "Children Mb"
           },
+          "ended": {
+            "anyOf": [
+              {
+                "enum": [
+                  "asleep",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended"
+          },
           "memory_mb": {
             "anyOf": [
               {
@@ -2342,6 +2442,15 @@
             "title": "Available",
             "type": "boolean"
           },
+          "mode": {
+            "default": "linked",
+            "enum": [
+              "linked",
+              "copied"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -2352,6 +2461,73 @@
           "available"
         ],
         "title": "SourceInfo",
+        "type": "object"
+      },
+      "Standing": {
+        "additionalProperties": false,
+        "description": "One course's mastery at a glance. `topics` counts topics without subtopics, 0 without a\nmap; `bank` is the marker a drawn test carries, null before the course has a bank.",
+        "properties": {
+          "awaiting_review": {
+            "title": "Awaiting Review",
+            "type": "integer"
+          },
+          "bank": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank"
+          },
+          "mastered": {
+            "title": "Mastered",
+            "type": "integer"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "topics": {
+            "title": "Topics",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "subject",
+          "topics",
+          "mastered",
+          "awaiting_review",
+          "bank"
+        ],
+        "title": "Standing",
+        "type": "object"
+      },
+      "Standings": {
+        "additionalProperties": false,
+        "properties": {
+          "broken": {
+            "items": {
+              "$ref": "#/components/schemas/BrokenSubject"
+            },
+            "title": "Broken",
+            "type": "array"
+          },
+          "subjects": {
+            "items": {
+              "$ref": "#/components/schemas/Standing"
+            },
+            "title": "Subjects",
+            "type": "array"
+          }
+        },
+        "required": [
+          "subjects",
+          "broken"
+        ],
+        "title": "Standings",
         "type": "object"
       },
       "Status": {
@@ -2388,9 +2564,45 @@
         "title": "Status",
         "type": "object"
       },
+      "StudyNext": {
+        "additionalProperties": false,
+        "description": "A topic without subtopics; `last_practised_at` is null for one never practised.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "last_practised_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Practised At"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "last_practised_at"
+        ],
+        "title": "StudyNext",
+        "type": "object"
+      },
       "SubjectInfo": {
         "additionalProperties": false,
         "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
           "indexed": {
             "title": "Indexed",
             "type": "boolean"
@@ -2432,7 +2644,8 @@
           "materials",
           "sources",
           "indexed",
-          "mapped"
+          "mapped",
+          "created_at"
         ],
         "title": "SubjectInfo",
         "type": "object"
@@ -2465,6 +2678,14 @@
       "SubjectOutline": {
         "additionalProperties": false,
         "properties": {
+          "failed": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FailedFile"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
           "sources": {
             "items": {
               "$ref": "#/components/schemas/OutlineNode"
@@ -2502,6 +2723,16 @@
           "awaiting_review": {
             "title": "Awaiting Review",
             "type": "integer"
+          },
+          "study_next": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudyNext"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "subject": {
             "title": "Subject",
@@ -3360,6 +3591,24 @@
           }
         },
         "summary": "Page"
+      }
+    },
+    "/api/progress": {
+      "get": {
+        "operationId": "standings_api_progress_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Standings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Standings"
       }
     },
     "/api/runs/agents": {

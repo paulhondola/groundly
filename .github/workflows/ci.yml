@@ -30,6 +30,14 @@ jobs:
       - run: uv sync --locked
       # -c keeps the root config (the mlx.* ignore) when checking one member's files.
       - run: uv run --locked pyrefly check -c pyproject.toml ${{ matrix.src }}/src
+      - uses: actions/cache@v4
+        # Only the jobs that index. Another could save an old model under a new key.
+        if: contains(fromJSON('["cli", "mcp", "server", "contracts", "rag"]'), matrix.name)
+        with:
+          path: ~/.cache/groundly-tests
+          key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
+          restore-keys: |
+            models-${{ runner.os }}-
       - run: uv run --locked pytest ${{ matrix.tests }} -m "not slow" -q
 
   workspace:
@@ -43,6 +51,12 @@ jobs:
       - run: uv run --locked ruff check .
       - run: uv run --locked ruff format --check .
       - run: uv run --locked lint-imports
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/groundly-tests
+          key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
+          restore-keys: |
+            models-${{ runner.os }}-
       - run: uv run --locked pytest tests/architecture tests/bench tests/integration tests/e2e tests/security -m "not slow" -q
 
   browser:
@@ -54,6 +68,12 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: uv run --locked playwright install --with-deps --only-shell chromium
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/groundly-tests
+          key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
+          restore-keys: |
+            models-${{ runner.os }}-
       - run: uv run --locked pytest tests/browser -q
 
   web:
@@ -171,3 +191,37 @@ jobs:
           tests/rag/test_extraction_cache.py::test_windows_cache_maintenance_refuses_inherited_bucket_acl
           tests/rag/test_extraction_cache.py::test_hit_rebuild_does_not_parse
           tests/integration/test_cache.py::test_cache_clear_preserves_sources_index_and_models_and_unknown_subject_404
+
+  linux-sandbox:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, ubuntu-26.04-arm, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          # Its caches would push the other jobs' model cache out of the repository's limit.
+          enable-cache: false
+      - run: uv sync --locked
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/groundly-tests
+          key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
+          restore-keys: |
+            models-${{ runner.os }}-
+      # The crash test needs this crash handler, and is skipped without it.
+      - run: grep systemd-coredump /proc/sys/kernel/core_pattern
+      - run: |
+          echo 'APT::Get::Assume-Yes "true";' | sudo tee /etc/apt/apt.conf.d/90assume-yes
+          sudo apt-get update -qq
+      # Runs each command the page shows, on Ubuntu's stock security settings.
+      - run: uv run --locked python -m tests.sandbox.follow_commands ${{ startsWith(matrix.os, 'ubuntu-24.04') && '--expect-profile' || '' }}
+      - run: >-
+          uv run --locked pytest -m slow -q -rs
+          tests/sandbox/test_bubblewrap.py
+          tests/sandbox/test_egress.py
+          tests/sandbox/test_support.py
+          tests/e2e/test_linux_run.py

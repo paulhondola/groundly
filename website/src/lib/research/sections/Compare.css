@@ -1,0 +1,66 @@
+.card {
+  margin-top: clamp(28px, 3.4vw, 44px);
+  border: 1px solid var(--color-line);
+  border-radius: 18px;
+  background: var(--color-panel);
+  padding: clamp(20px, 3vw, 40px);
+}
+.verdict {
+  font-size: clamp(24px, 2.6vw, 34px);
+}
+.cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: clamp(28px, 5vw, 72px);
+  margin-top: 28px;
+}
+.cols h4 {
+  margin: 0 0 14px;
+  font-size: 16px;
+  font-weight: 560;
+}
+.cols h4.next {
+  margin-top: 26px;
+}
+.cols table {
+  margin-top: 20px;
+  font-size: 16px;
+}
+.cols td,
+.cols th {
+  padding-block: 10px;
+  font-size: 15px;
+}
+.cols td:last-child,
+.cols th:last-child {
+  padding-right: 0;
+}
+.cols .n {
+  white-space: nowrap;
+}
+.cols p {
+  font-size: 16px;
+  margin-top: 8px;
+}
+.cols p.places {
+  margin: -8px 0 14px;
+}
+.tally {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+  color: var(--color-mute);
+}
+.tally b {
+  display: block;
+  color: var(--color-ink);
+  font-size: clamp(32px, 3.4vw, 46px);
+  line-height: 1.05;
+  letter-spacing: -0.045em;
+  font-weight: 560;
+}
+@media (max-width: 900px) {
+  .cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

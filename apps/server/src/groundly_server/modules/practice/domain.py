@@ -1,6 +1,6 @@
 """What a student has answered, stored as they gave it: nothing here is derived."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import chain
 from typing import Literal
@@ -138,6 +138,17 @@ def _leaves(topic: Topic) -> list[Topic]:
     return [leaf for sub in topic.subtopics for leaf in _leaves(sub)] or [topic]
 
 
+def leaves(topics: Sequence[Topic]) -> list[Topic]:
+    """The topics without subtopics, in map order."""
+    return [leaf for topic in topics for leaf in _leaves(topic)]
+
+
+def in_turn(leaves: Sequence[Topic], history: Sequence[Answer]) -> list[Topic]:
+    """Never practised first, in map order, then practised longest ago."""
+    practised = {answer.topic_id: index for index, answer in enumerate(history)}
+    return sorted(leaves, key=lambda leaf: practised.get(leaf.id, -1))  # stable
+
+
 def _find(topics: Sequence[Topic], topic_id: int) -> Topic | None:
     for topic in topics:
         if topic.id == topic_id:
@@ -155,17 +166,12 @@ def draw(
     if n not in LENGTHS:
         raise InvalidTest(f"a test has {', '.join(map(str, LENGTHS))} questions, not {n}")
     if topic_id is None:
-        leaves = [leaf for topic in topics for leaf in _leaves(topic)]
+        scoped = leaves(topics)
     elif (scope := _find(topics, topic_id)) is None:
         raise UnknownScope(f"no topic has id {topic_id} in this subject")
     else:
-        leaves = _leaves(scope)
-    last: dict[int, tuple[int, bool | None]] = {}
-    practised: dict[int, int] = {}
-    for index, answer in enumerate(history):
-        last[answer.question_id] = (index, answer.correct)
-        practised[answer.topic_id] = index
-    leaves.sort(key=lambda leaf: practised.get(leaf.id, -1))  # stable: ties keep map order
+        scoped = _leaves(scope)
+    last = {a.question_id: (index, a.correct) for index, a in enumerate(history)}
 
     def priority(item: Item) -> tuple[int, int, int]:
         if item.id not in last:
@@ -175,7 +181,7 @@ def draw(
 
     queues = [
         sorted((i for i in leaf.questions if i.usable), key=priority, reverse=True)
-        for leaf in leaves
+        for leaf in in_turn(scoped, history)
     ]  # pop() takes the best from the end
     drawn: list[int] = []
     while len(drawn) < n and any(queues):
@@ -229,6 +235,20 @@ def mastery(topics: Sequence[Topic], history: Sequence[Answer]) -> dict[int, Mas
     for topic in topics:
         walk(topic)
     return out
+
+
+def study_next(
+    topics: Sequence[Topic], history: Sequence[Answer], known: Mapping[int, Mastery]
+) -> Topic | None:
+    """The first topic a whole-course test draws from that isn't mastered."""
+    return next(
+        (
+            leaf
+            for leaf in in_turn(leaves(topics), history)
+            if known[leaf.id].state != "mastered" and any(q.usable for q in leaf.questions)
+        ),
+        None,
+    )
 
 
 def check_id(name: str, value: int) -> None:

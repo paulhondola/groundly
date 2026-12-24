@@ -76,7 +76,7 @@
       </div>
     {/if}
     {#if data}
-      <section aria-labelledby="score" class="flex flex-col gap-2 rounded-xl border border-border p-4">
+      <section aria-labelledby="score" class="flex flex-col gap-2 rounded-xl border border-border bg-card p-4">
         <h2 id="score" class="text-sm font-semibold">Score</h2>
         <p class="text-2xl font-semibold">{data.score.correct} of {data.score.graded} correct</p>
         {#if data.score.awaiting > 0}
@@ -105,7 +105,7 @@
       {#if topics.length > 0}
         <section aria-labelledby="mastery" class="flex flex-col gap-2">
           <h2 id="mastery" class="text-sm font-semibold">Mastery of these topics</h2>
-          <ul class="flex flex-col divide-y divide-border rounded-xl border border-border" role="list">
+          <ul class="flex flex-col divide-y divide-border rounded-xl border border-border bg-card" role="list">
             {#each topics as topic (topic.id)}
               <li class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-3 text-sm [overflow-wrap:anywhere]">
                 <span class="font-medium">{topic.title}</span>

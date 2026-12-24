@@ -2,7 +2,7 @@
 
 Groundly is a local-first study app for indexing course materials, retrieving cited evidence and practising with questions.
 
-This branch is the starting point for the rebuild. It contains the Python workspace, design assets and benchmark inputs. There is no runnable v2 application yet.
+Version 2 is a rebuild in progress. It isn't released, but it runs from this checkout: after `uv sync --locked`, `uv run groundly start` starts it and prints the page's address. The [architecture spec](docs/superpowers/specs/2026-12-09-v2-architecture-design.md) lists what is built and what is left.
 
 ## Workspace
 
@@ -20,6 +20,10 @@ This branch is the starting point for the rebuild. It contains the Python worksp
 | `tests` | Cross-package architecture, contract, integration and security tests |
 | `bench` | Benchmark inputs retained for comparisons |
 | `tooling` | Development and release tooling |
+
+## Agent runs
+
+Agent runs from the page work on macOS and on Linux: Ubuntu 26.04, Debian 12 and 13, and Ubuntu 24.04 once its own bubblewrap profile is loaded, on x86-64 and arm64; not WSL. On Linux they also need a claude.ai sign-in and Node.js 22 or later. They are not available on Windows or WSL.
 
 ## Python development
 
@@ -46,6 +50,26 @@ UV_PROJECT_ENVIRONMENT=.venv-sandbox uv sync --locked --no-dev --package groundl
 ```
 
 Use `uv add --package <member> <dependency>` for runtime dependencies. The CLI and MCP adapter use the Python client. The CLI, client, server and the three services depend on the contracts package. The web app will use its own JavaScript toolchain.
+
+## NVIDIA GPU on Linux
+
+Embedding, reranking and page layout use an NVIDIA card without any setup. OCR stays on the CPU until you replace `onnxruntime` with its GPU package, at the version in `uv.lock`:
+
+```sh
+uv pip uninstall --python .venv/bin/python onnxruntime onnxruntime-gpu
+uv pip install --python .venv/bin/python onnxruntime-gpu==1.32.0
+ORT_DISABLE_TELEMETRY=1 .venv/bin/python -c "import onnxruntime; print(onnxruntime.get_available_providers())"
+```
+
+The last command must list `CUDAExecutionProvider`. That shows the right package is installed, not that the card works: if ONNX Runtime can't open the card, OCR runs on the CPU. Then start Groundly without letting uv put the CPU package back:
+
+```sh
+uv run --no-sync groundly start
+```
+
+Indexing a small test course peaked at 4.3 GiB of GPU memory on a Tesla T4, with no search running. A search at the same time also loads the reranker, about 1.1 GB more. Smaller cards haven't been tested. If the card fails while a page is being read, for example because its memory runs out, that file is reported as failed. Go back to the CPU package with `uv sync --locked` if that keeps happening.
+
+Keep `--python`: without it, uv can change another environment, and OCR stays on the CPU without an error. `uv sync` puts the CPU package back, and so does `uv run` without `--no-sync`. Run the first three commands again after either. Pages that were already read on the CPU aren't read again.
 
 ## Planning and migration
 

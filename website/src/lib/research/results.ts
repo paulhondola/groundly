@@ -1,8 +1,9 @@
 /** Every measured number on the Research page is written here once, with the record it comes from. */
+import { SOURCE } from "#lib/source.ts";
+
 export type Source = { label: string; href: string };
 
-const SPECS =
-  "https://github.com/paulhondola/groundly/blob/3d0557e9502ef197970af347ccc2c2fd591a583d/docs/superpowers/specs/";
+const SPECS = `${SOURCE}docs/superpowers/specs/`;
 const CENSUS_URL = `${SPECS}2026-11-20-pdf-page-router-design.md#intent`;
 
 export const SOURCES = {

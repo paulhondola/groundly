@@ -1,6 +1,6 @@
 """In-memory stand-ins for Core's outbound ports."""
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -92,6 +92,24 @@ class InMemoryJobStore:
 
     async def recent(self, limit: int = 50) -> list[Job]:
         return [replace(j) for j in sorted(self.jobs.values(), key=lambda j: -(j.id or 0))][:limit]
+
+    async def listed(self, limit: int) -> list[Job]:
+        jobs = await self.recent(len(self.jobs))
+        last: dict[tuple, Job] = {}
+        for job in sorted(jobs, key=lambda j: (j.finished_at or "", j.id or 0)):
+            if job.state in ("succeeded", "failed", "interrupted"):
+                sources = None if job.sources is None else tuple(job.sources)
+                last[job.subject, job.kind, job.flow, sources] = job
+        kept = {j.id for j in [*jobs[:limit], *last.values()]}
+        return [j for j in jobs if j.id in kept or j.state not in FINISHED]
+
+    async def file_counts(self, job_ids: Sequence[int]) -> dict[int, tuple[int, int]]:
+        counts = {}
+        for job_id in job_ids:
+            if items := self.outcomes.get(job_id):
+                statuses = [i.status for i in items]
+                counts[job_id] = (statuses.count("indexed"), statuses.count("failed"))
+        return counts
 
     async def since(self, created_at: str) -> list[Job]:
         return [j for j in await self.recent(len(self.jobs)) if j.created_at >= created_at]

@@ -3,34 +3,26 @@
 import pytest
 from playwright.async_api import expect
 
+from tests.website.scenes import DRAWN
+
 NAMES = [
     "Orb",
     "Book",
     "Ranked rows",
-    "Bridge",
     "Plug",
     "Topic map",
     "Question mark",
     "Check mark",
-    "Box",
     "Dome",
     "Joined boxes",
     "Play button",
-    "Speech bubbles",
-    "Phone",
     "Phone and orb",
-    "Paper plane",
     "One book, many",
     "Pipeline",
     "Scanned page",
     "Memory",
 ]
 PICTURE = "(canvas) => canvas.toDataURL()"
-DRAWN = """(canvas) => {
-  const { width, height } = canvas;
-  const pixels = canvas.getContext("2d").getImageData(0, 0, width, height).data;
-  return pixels.some((value) => value > 0);
-}"""
 
 
 async def picture(page, canvas):
@@ -62,15 +54,20 @@ async def test_every_object_can_be_picked(page, site):
 
 
 async def test_the_agent_can_be_changed(open_page, site):
-    page = await open_page(reduced_motion="reduce")  # so that only the agent changes the picture
+    page = await open_page(reduced_motion="reduce")  # so that only a choice changes the picture
     await page.goto(site + "swarm.html")
-    plug = page.get_by_role("img", name="A plug sliding towards a socket on the orb")
-    before = await picture(page, plug)
-    groups = page.get_by_role("group", name="Agent drawn as")
-    await groups.first.get_by_role("button", name="Helper").click()
-    for group in (groups.first, groups.last):
-        await expect(group.locator("[aria-pressed=true]")).to_have_text(["Helper"])
-    await changes(page, plug, before)
+    stage = page.locator("#stage")
+    objects = page.get_by_role("group", name="Object")
+    agents = page.get_by_role("group", name="Agent drawn as")
+    orb = await picture(page, stage)
+    await expect(agents).to_have_count(0)
+    await objects.get_by_role("button", name="Plug").click()
+    await changes(page, stage, orb)
+    plug = await stage.evaluate(PICTURE)
+    await agents.get_by_role("button", name="Helper").click()
+    await changes(page, stage, plug)
+    await objects.get_by_role("button", name="Dome").click()
+    await expect(agents.locator("[aria-pressed=true]")).to_have_text(["Helper"])
 
 
 async def test_reduced_motion_starts_paused(open_page, site):

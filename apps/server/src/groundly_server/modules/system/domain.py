@@ -3,15 +3,18 @@
 from dataclasses import dataclass
 from typing import Literal
 
+from groundly_contracts.api import Ended
+
 
 @dataclass(frozen=True)
 class WorkerState:
-    """Lifecycle state of a supervised worker process; cause is None before first start or while
-    running."""
+    """Lifecycle state of a supervised worker process. `cause` says why it last stopped and `ended`
+    of which kind that was; both are None before the first start and while running."""
 
     state: Literal["stopped", "starting", "running"]
     pid: int | None
     cause: str | None
+    ended: Ended | None = None
 
 
 class InvalidCacheClearTarget(ValueError):

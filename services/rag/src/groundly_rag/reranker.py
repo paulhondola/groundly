@@ -12,10 +12,11 @@ from typing import TYPE_CHECKING, Protocol
 import numpy as np
 
 from groundly_rag.embedding.embeddings import (
-    FORWARD_BATCH,
     LazyModel,
     ModelDownloadError,
     ModelOutputError,
+    cuda_available,
+    forward_batch,
     is_real_numeric_dtype,
     validate_real_float,
 )
@@ -98,7 +99,7 @@ class BgeReranker(LazyModel):
                 return MlxReranker(local, local / "tokenizer.json")
             from FlagEmbedding import FlagReranker
 
-            return FlagReranker(str(local), use_fp16=False)
+            return FlagReranker(str(local), use_fp16=cuda_available())
         except Exception as exc:
             raise ModelDownloadError(f"failed to load {RERANKER_MODEL}: {exc}") from exc
 
@@ -106,7 +107,7 @@ class BgeReranker(LazyModel):
         if not pairs:
             return []
         with self._use() as model, self._scoring:
-            scores = model.compute_score(pairs, batch_size=FORWARD_BATCH)
+            scores = model.compute_score(pairs, batch_size=forward_batch())
         return validate_scores(scores, len(pairs), allow_scalar=True)
 
 

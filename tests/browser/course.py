@@ -8,6 +8,7 @@ from pathlib import Path
 from fastmcp import Client
 from groundly_server.modules.grounding import SubmitTree, TopicDraft
 from mediary import Mediator
+from playwright.async_api import expect
 
 from tests.conftest import indexed
 
@@ -61,8 +62,17 @@ async def tree(site) -> list[dict]:
     return (await site.client.get("/api/subjects/demo/tree")).json()["topics"]
 
 
-def files_of(page):
-    return page.locator('aside[aria-label="Files"]')
+def tab_of(page, name: str):
+    """The link of a course's tab; a count or a mark may follow its name."""
+    links = page.get_by_role("navigation", name="Course", exact=True).get_by_role("link")
+    return links.filter(has_text=name)
+
+
+async def open_tab(page, name: str):
+    """Open a course's tab and return the place its content is in."""
+    await tab_of(page, name).click()
+    await expect(tab_of(page, name)).to_have_attribute("aria-current", "page")
+    return page.locator("main")
 
 
 def panel_of(page):

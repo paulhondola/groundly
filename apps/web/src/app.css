@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* The page's own choice decides, not the computer's setting: static/theme.js sets the class. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @font-face {
   font-family: "Geist";
   src: url("/fonts/Geist-Variable.woff2") format("woff2");
@@ -20,31 +23,78 @@
 }
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
+  color-scheme: light;
+  --background: #f6f7f9;
+  --sidebar: #eef0f3;
+  --card: #ffffff;
+  --muted: #eef0f3;
+  --accent: #eef0f3;
+  --secondary: #eef0f3;
+  --border: #dfe3e9;
+  --edge: #c3c9d3;
+  --track: #747d8b;
+  --input: #7f8794;
+  --ring: #5a6270;
+  --muted-foreground: #565e6b;
+  --foreground: #14171c;
+  --primary: #14171c;
+  --primary-foreground: #ffffff;
+  --destructive: #b42318;
   --radius: 0.5rem;
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #0b0d10;
+  --sidebar: #0e1014;
+  --card: #12151a;
+  --muted: #1a1e25;
+  --accent: #1a1e25;
+  --secondary: #1a1e25;
+  --border: #1f242c;
+  --edge: #343c48;
+  --track: #6b7482;
+  --input: #5f6469;
+  --ring: #8b93a1;
+  --muted-foreground: #a6adba;
+  --foreground: #e7eaee;
+  --primary: #e7eaee;
+  --primary-foreground: #101318;
+  --destructive: #f5a88e;
 }
 
 @theme inline {
   --color-background: var(--background);
-  --color-foreground: var(--foreground);
+  --color-sidebar: var(--sidebar);
+  --color-card: var(--card);
   --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-secondary: var(--secondary);
   --color-border: var(--border);
+  --color-edge: var(--edge);
+  --color-track: var(--track);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-foreground: var(--foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-destructive: var(--destructive);
+  --color-sidebar-foreground: var(--foreground);
+  --color-card-foreground: var(--foreground);
+  --color-accent-foreground: var(--foreground);
+  --color-secondary-foreground: var(--foreground);
   --radius-md: var(--radius);
+}
+
+@layer base {
+  *,
+  ::before,
+  ::after,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--border);
+  }
 }
 
 body {

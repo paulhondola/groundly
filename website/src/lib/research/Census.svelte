@@ -29,8 +29,8 @@
       {#if kind === "blank"}
         <circle cx={x} cy={y} r={R - 0.8} fill="none" stroke={GREY} stroke-width="1.6" />
       {:else}
-        <circle cx={x} cy={y} r={R} fill={kind === "picture" ? "#fff" : GREY} />
-        {#if kind === "mixed"}<path d="M{x} {y - R}a{R} {R} 0 0 0 0 {2 * R}z" fill="#fff" />{/if}
+        <circle cx={x} cy={y} r={R} fill={kind === "picture" ? "var(--color-bright)" : GREY} />
+        {#if kind === "mixed"}<path d="M{x} {y - R}a{R} {R} 0 0 0 0 {2 * R}z" fill="var(--color-bright)" />{/if}
       {/if}
     {/each}
   </svg>
@@ -52,61 +52,4 @@
   </div>
 </div>
 
-<style>
-  .census {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
-    gap: clamp(24px, 5vw, 80px);
-    align-items: center;
-    margin-top: clamp(24px, 3vw, 40px);
-  }
-  svg {
-    display: block;
-    width: 100%;
-  }
-  .key {
-    list-style: none;
-    padding: 0;
-    margin: 22px 0 0;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px 20px;
-    font-size: 15px;
-  }
-  li {
-    display: flex;
-    gap: 10px;
-    align-items: center;
-  }
-  i {
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    flex: none;
-  }
-  .a {
-    background: #fff;
-  }
-  .b {
-    background: linear-gradient(90deg, #fff 50%, var(--color-dim) 50%);
-  }
-  .c {
-    background: var(--color-dim);
-  }
-  .d {
-    border: 1.5px solid var(--color-dim);
-  }
-  @media (max-width: 900px) {
-    .census {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-  @media (forced-colors: active) {
-    /* As the drawing it explains. */
-    .key {
-      forced-color-adjust: none;
-      background: var(--color-bg);
-      color: var(--color-ink);
-    }
-  }
-</style>
+<style src="./Census.css"></style>

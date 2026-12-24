@@ -1,11 +1,13 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
 
+  import { PAGES, SITE, type PageId } from "#lib/pages.ts";
+
   import Footer from "./Footer.svelte";
   import TopBar from "./TopBar.svelte";
 
   type Props = {
-    current: "study" | "research" | "engineering";
+    current: PageId;
     title: string;
     description: string;
     social?: string; // og:description, where it isn't the description: only Study's differs
@@ -14,12 +16,10 @@
 
   let { current, title, description, social, children }: Props = $props();
 
-  // Where the site is published, whatever address this copy is served from.
-  const SITE = "https://paulhondola.github.io/groundly/";
   // What share.png shows, one picture for every page.
   const IMAGE =
     "Groundly: practice questions from your own lectures, each traceable to the exact slide. Beside it, an open book drawn in dots.";
-  const url = $derived(SITE + (current === "study" ? "" : `${current}.html`));
+  const url = $derived(SITE + (current === "study" ? "" : PAGES[current].href));
 </script>
 
 <svelte:head>

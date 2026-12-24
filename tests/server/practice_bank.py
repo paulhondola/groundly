@@ -22,6 +22,7 @@ from groundly_server.modules.practice import (
     DrawTest,
     GetAnswersToReview,
     GetAttempt,
+    GetStandings,
     Given,
     Review,
     ReviewAnswers,
@@ -34,12 +35,14 @@ from groundly_server.modules.practice.application import (
     GetAnswersToReviewHandler,
     GetAttemptHandler,
     GetProgressHandler,
+    GetStandingsHandler,
     ListAttemptsHandler,
     ReviewAnswersHandler,
     SubmitAttemptHandler,
 )
 from groundly_server.modules.subjects import Manifest, Source
 from groundly_server.modules.subjects.adapters import FileRegistry
+from groundly_server.modules.subjects.application import SubjectCatalog
 from sqlalchemy import text
 
 from tests.server.material_rows import change_material, insert_material
@@ -77,6 +80,12 @@ class Files:
     def sources(self, subject):
         return list(self.linked)
 
+    def names(self):
+        return SubjectCatalog(self._registry, None).names()  # pyrefly: ignore
+
+    def faults(self):
+        return SubjectCatalog(self._registry, None).faults()  # pyrefly: ignore
+
     async def source_presence(self, sources):
         present = await self.source_availability("os")
         return {s: present.get(s.name, False) for s in sources}
@@ -111,6 +120,7 @@ class Bank:
         self.draws = DrawTestHandler(self.files, self.reader, self.attempts, self.admissions)
         self.checks = CheckAnswerHandler(self.files, self.reader, self.admissions)
         self.progress = GetProgressHandler(self.files, self.reader, self.attempts, self.admissions)
+        self.standings_handler = GetStandingsHandler(self.files, self.reader, self.attempts)
         self.history = ListAttemptsHandler(self.files, self.reader, self.attempts, self.admissions)
         self.results = GetAttemptHandler(self.files, self.reader, self.attempts, self.admissions)
         self.waiting_handler = GetAnswersToReviewHandler(
@@ -156,6 +166,9 @@ class Bank:
 
     async def marker(self):
         return (await self.reader.overview("os")).marker
+
+    async def standings(self):
+        return await self.standings_handler.handle(GetStandings())
 
     async def draw(self, topic=None, n=20):
         return await self.draws.handle(DrawTest("os", topic, n))

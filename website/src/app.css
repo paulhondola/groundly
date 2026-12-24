@@ -14,6 +14,18 @@
   --color-ink: #e7eaee;
   --color-mute: #a6aeba;
   --color-dim: #5f6977;
+  --color-bright: #fff; /* what stands out: focus, the choice made, a lit mark */
+  --color-soft: #c6ccd5; /* text between ink and mute */
+  --color-quiet: #7d8794; /* a chart's lesser dots and lines */
+  --color-edge: #3a424e; /* around a button */
+  --color-field: #6b7685; /* around a form field: at least 3:1 on bg */
+  --color-frame: #1d232b; /* under the top bar and above the footer */
+  --color-glow: #becce0; /* behind the dots and the pinned scenes */
+  /* On ink and paper, the light surfaces. */
+  --color-paper: #f3f4f6; /* a slide or a scanned page */
+  --color-on-light: #14171c;
+  --color-mute-on-light: #4b5461;
+  --color-dim-on-light: #7a8492;
   --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, Menlo, monospace;
 }
@@ -77,7 +89,12 @@
     margin: 0;
     background:
       url(/grain.png),
-      radial-gradient(circle, #e7eaee2b 1px, #0000 1.4px) 0 0/24px 24px var(--color-bg);
+      radial-gradient(
+          circle,
+          color-mix(in srgb, var(--color-ink) 16.9%, transparent) 1px,
+          #0000 1.4px
+        )
+        0 0/24px 24px var(--color-bg);
     color: var(--color-ink);
     font: 17px/1.55 var(--font-sans);
     overflow-x: clip;
@@ -149,7 +166,7 @@
     font: 560 15px/1.2 var(--font-sans);
     color: var(--color-ink);
     background: transparent;
-    border: 1px solid #3a424e;
+    border: 1px solid var(--color-edge);
     border-radius: 10px;
     min-height: 44px;
     padding: 10px 18px;
@@ -166,15 +183,15 @@
   button[aria-pressed="true"] {
     background: var(--color-ink);
     border-color: var(--color-ink);
-    color: #101318;
+    color: var(--color-on-light);
   }
   button:disabled {
     opacity: 0.45;
     cursor: default;
-    border-color: #3a424e;
+    border-color: var(--color-edge);
   }
   :focus-visible {
-    outline: 2px solid #fff;
+    outline: 2px solid var(--color-bright);
     outline-offset: 3px;
   }
   table {
@@ -277,7 +294,7 @@
   font: 560 15px/1.2 var(--font-sans);
   color: var(--color-ink);
   background: transparent;
-  border: 1px solid #3a424e;
+  border: 1px solid var(--color-edge);
   border-radius: 10px;
   min-height: 44px;
   padding: 10px 18px;
@@ -301,13 +318,13 @@
   &:is(button, .btn) {
     background: var(--color-ink);
     border-color: var(--color-ink);
-    color: #101318;
+    color: var(--color-on-light);
   }
   &:is(button, .btn):hover {
-    background: #fff;
+    background: var(--color-bright);
   }
   &:is(button):disabled {
-    border-color: #3a424e;
+    border-color: var(--color-edge);
   }
 }
 @utility dune {
@@ -337,15 +354,15 @@
 }
 @utility light {
   background: var(--color-ink);
-  color: #14171c;
-  --color-mute: #4b5461;
+  color: var(--color-on-light);
+  --color-mute: var(--color-mute-on-light);
   --color-line: #c3c9d1;
   --color-raise: #d8dde3;
   & :focus-visible {
-    outline-color: #14171c;
+    outline-color: var(--color-on-light);
   }
   & a {
-    text-decoration-color: #7a8492;
+    text-decoration-color: var(--color-dim-on-light);
   }
 }
 @utility sub {
@@ -356,6 +373,16 @@
   }
   & + table {
     margin-top: 14px;
+  }
+}
+/* A heading beside what it introduces, in the wider column. On a narrow screen it goes above. */
+@utility beside {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: clamp(28px, 5vw, 80px);
+  align-items: start;
+  @media (max-width: 900px) {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 /* Marks what Groundly doesn't do yet. */
@@ -373,6 +400,29 @@
   margin-top: 28px;
   font-size: 15px;
   color: var(--color-mute);
+}
+/* A row of a section: its title on the left, what it says on the right. */
+@utility bar {
+  margin-top: clamp(28px, 3.4vw, 44px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 16px clamp(24px, 5vw, 80px);
+  & :is(ol, ul) {
+    margin: 0;
+    padding-left: 22px;
+    max-width: 52ch;
+    display: grid;
+    gap: 8px;
+  }
+  & p {
+    grid-column: 2;
+  }
+  @media (max-width: 900px) {
+    grid-template-columns: minmax(0, 1fr);
+    & p {
+      grid-column: 1;
+    }
+  }
 }
 /* The frame of a demo, and the bar of switches along its top. */
 @utility lab {

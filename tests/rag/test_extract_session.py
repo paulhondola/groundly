@@ -2,9 +2,11 @@
 driven by a stub worker that speaks the protocol without loading any model."""
 
 import json
+import os
 import sys
 from pathlib import Path
 
+import groundly_rag.app as rag_app
 import pytest
 from groundly_rag.document import DOCUMENT_SCHEMA_VERSION, DocumentKey
 from groundly_rag.document_io import read_document
@@ -30,6 +32,19 @@ def _extract_doc(ex, path: Path, out_dir: Path | None = None, *, fmt: str | None
 
 def _pid(pages):
     return pages[0].blocks[0].text
+
+
+def test_the_worker_starts_onnxruntime_without_its_telemetry(tmp_path, monkeypatch):
+    """ONNX Runtime writes a device ID and an upload queue under the home folder as it loads."""
+    for name in list(os.environ):
+        if name.startswith(("XDG_", "ORT_", "GITHUB_")) or name == "CI":
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    loads = "import onnxruntime; onnxruntime.get_available_providers()"
+    with SubprocessExtractor(argv=[sys.executable, "-c", loads]) as ex:
+        ex._start()
+        assert ex._proc.wait(timeout=60) == 0
+    assert [p.name for p in tmp_path.rglob("*") if "onnxruntime" in p.name] == []
 
 
 def test_one_worker_serves_the_whole_run(tmp_path):
@@ -347,3 +362,7 @@ def test_handle_document_uses_unfiltered_batches_for_real_docling_reader(tmp_pat
     assert [(b.text, b.locator) for b in pages[1].blocks] == [
         (shared[19:35], Locator(page=34, char_start=19, char_end=35)),
     ]
+
+
+def test_rag_tests_start_their_own_extractor():
+    assert rag_app.SubprocessExtractor is SubprocessExtractor

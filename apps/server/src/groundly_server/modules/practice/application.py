@@ -1,5 +1,6 @@
 """Practice's use cases: the student's answers, scored and summed on every read."""
 
+import asyncio
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ from groundly_contracts.api import (
     AttemptResult,
     AttemptSummary,
     AwaitingAnswer,
+    BrokenSubject,
     CheckResult,
     DrawnOption,
     DrawnQuestion,
@@ -21,6 +23,9 @@ from groundly_contracts.api import (
     ResultOption,
     ReviewsRecorded,
     Score,
+    Standing,
+    Standings,
+    StudyNext,
     SubjectProgress,
     TopicProgress,
 )
@@ -37,6 +42,7 @@ from groundly_server.modules.practice.domain import (
     Key,
     Mastery,
     NothingLeft,
+    ProgressUnreadable,
     QuestionGone,
     Review,
     ReviewRefused,
@@ -47,9 +53,11 @@ from groundly_server.modules.practice.domain import (
     check_id,
     draw,
     grade,
+    leaves,
     mastery,
     review_faults,
     score,
+    study_next,
 )
 from groundly_server.modules.practice.ports import (
     Admissions,
@@ -57,7 +65,7 @@ from groundly_server.modules.practice.ports import (
     QuestionBank,
     Subjects,
 )
-from groundly_server.modules.subjects import SubjectName, SubjectNotFound
+from groundly_server.modules.subjects import SubjectName, SubjectNotFound, broken
 
 
 def _require_subject(subjects: Subjects, subject: str) -> None:
@@ -308,16 +316,93 @@ class GetProgressHandler:
         async with self._admissions.admission(subject):
             _require_subject(self._subjects, subject)
             topics = tuple(_topic(t) for t in (await self._bank.overview(subject)).topics)
-            present = _question_ids(topics)
-            history = [a for attempt in await self._attempts.read(subject) for a in attempt.answers]
+            stored = await self._attempts.read(subject)
+            history = [a for attempt in stored for a in attempt.answers]
             known = mastery(topics, history)
             return SubjectProgress(
                 subject=subject,
-                awaiting_review=sum(
-                    answer_state(a, a.question_id in present) == "awaiting" for a in history
-                ),
+                awaiting_review=len(_awaiting(history, _question_ids(topics))),
                 topics=[_progress(t, known) for t in topics],
+                study_next=_next(topics, stored, history, known),
             )
+
+
+def _next(
+    topics: Sequence[Topic],
+    stored: Sequence[Attempt],
+    history: Sequence[Answer],
+    known: dict[int, Mastery],
+) -> StudyNext | None:
+    if (topic := study_next(topics, history, known)) is None:
+        return None
+    last = next(  # by stored order, never by the clock
+        (
+            a.submitted_at
+            for a in reversed(stored)
+            if any(x.topic_id == topic.id for x in a.answers)
+        ),
+        None,
+    )
+    return StudyNext(id=topic.id, title=topic.title, last_practised_at=last)
+
+
+@query
+@dataclass(frozen=True)
+class GetStandings(Query[Standings]):
+    pass
+
+
+class GetStandingsHandler:
+    """Every course's mastery, one after another. It takes no admission, so a course being
+    indexed or graded still answers."""
+
+    def __init__(self, subjects: Subjects, bank: QuestionBank, attempts: AttemptStore) -> None:
+        self._subjects = subjects
+        self._bank = bank
+        self._attempts = attempts
+
+    async def _standing(self, subject: str) -> Standing:
+        overview = await self._bank.overview(subject)
+        topics = tuple(_topic(t) for t in overview.topics)
+        history = [a for attempt in await self._attempts.read(subject) for a in attempt.answers]
+        known = mastery(topics, history)
+        own = leaves(topics)
+        return Standing(
+            subject=subject,
+            topics=len(own),
+            mastered=sum(known[t.id].state == "mastered" for t in own),
+            awaiting_review=len(_awaiting(history, _question_ids(topics))),
+            bank=overview.marker,
+        )
+
+    def _listed(self) -> tuple[set[str], dict[str, Exception]]:
+        """Every course the course list shows, a folder no course can be named after too, and
+        why it can't show one."""
+        faults = self._subjects.faults()
+        return {*self._subjects.names(), *faults}, faults
+
+    async def handle(self, _query: GetStandings) -> Standings:
+        names, faults = await asyncio.to_thread(self._listed)
+        standings: list[Standing] = []
+        unread: list[BrokenSubject] = []
+        for name in sorted(names):
+            error = faults.get(name)
+            if error is None:
+                try:
+                    standings.append(await self._standing(name))
+                    continue
+                except Exception as failure:  # noqa: BLE001 - one course never hides the others
+                    error = failure
+            if isinstance(error, ProgressUnreadable):
+                unread.append(BrokenSubject(name=name, error=str(error)))
+            elif (fault := broken(name, error)) is not None:
+                unread.append(fault)
+        # A removed course's reads return empty rather than fail, so ask after every read.
+        left, _ = await asyncio.to_thread(self._listed)
+        return Standings(
+            subjects=[s for s in standings if s.subject in left],
+            broken=[b for b in unread if b.name in left],
+        )
 
 
 @query

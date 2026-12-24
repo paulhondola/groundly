@@ -8,7 +8,10 @@ FAKE_AGENT_SCRIPT names a JSON file that says what it does:
                {"say": "Working on it."}, {"print": "not json"}, {"exit": 3},
                {"read": "/a/file"}, {"listdir": "/a/folder"}, {"connect": "127.0.0.1:80"},
                {"env": true}],
-     "stop_reason": "end_turn", "summary": "Stored 2 questions."}
+     "stop_reason": "end_turn", "summary": "Stored 2 questions.", "report": false}
+
+"report" makes the summary the JSON list of what `record_result` got, for a sandbox that lets the
+agent leave no file. A summary holds 2,000 characters, and Core keeps none of a write run's.
 
 `{"permission": null}` asks about a call it gives no name, and `{"tool_update": null}` reports
 one. Either takes an "id" to speak of one call again. `set_mode` reports the config options with
@@ -48,7 +51,11 @@ def die_with_the_turn(turn: asyncio.Task) -> None:
         os._exit(70)
 
 
+RECORDED: list[object] = []
+
+
 def record_result(answer: object) -> None:
+    RECORDED.append(answer)
     if path := os.environ.get("FAKE_AGENT_RESULTS"):
         with open(path, "a") as results:
             results.write(json.dumps(answer) + "\n")
@@ -167,6 +174,8 @@ class FakeAgent:
         for step in self.script.get("steps", []):
             await self._step(step)
         summary = self.script.get("summary", "")
+        if self.script.get("report"):
+            summary = json.dumps(RECORDED)
         half = len(summary) // 2
         for chunk in (summary[:half], summary[half:]):
             if chunk:

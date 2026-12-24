@@ -13,8 +13,10 @@ from groundly_rag.embedder import HashEmbedder
 from groundly_rag.reranker import OverlapReranker
 from groundly_server.app import build_app
 from groundly_server.modules.jobs import Job
+from groundly_server.modules.jobs.application import JobRunner
 from groundly_server.modules.jobs.ports import JobStore
 from groundly_server.settings import Settings
+from sqlalchemy.exc import OperationalError
 
 from tests.conftest import indexed, running, wait_job
 from tests.worker import FixedWorker, no_agents
@@ -119,6 +121,41 @@ async def test_concurrent_index_requests_make_one_running_and_one_queued(gated, 
     gate.set()
     for r in (first, second):
         assert (await wait_job(client, r.json()["id"]))["state"] == "succeeded"
+
+
+async def test_the_list_counts_files_while_an_index_job_works(gated, tmp_path):
+    client, gate = gated
+
+    async def files(job_id: int) -> tuple[dict, dict]:
+        (listed,) = (await client.get("/api/jobs")).json()["jobs"]
+        return listed["files"], (await client.get(f"/api/jobs/{job_id}")).json()["files"]
+
+    r = await client.post("/api/subjects/demo/index", json={"path": str(notes(tmp_path))})
+    assert r.json()["files"] is None
+    job_id = r.json()["id"]
+    await until_state(client, job_id, "running")
+    assert await files(job_id) == ({"read": 0, "failed": 0},) * 2
+    gate.set()
+    await wait_job(client, job_id)
+    assert await files(job_id) == ({"read": 2, "failed": 0},) * 2
+
+
+async def test_an_unexpected_index_error_reaches_no_reply(core, tmp_path):
+    app, client = core
+    broken = OperationalError(
+        "INSERT INTO chunks VALUES (?)", ("CANARY-NAME.pdf",), sqlite3.OperationalError("locked")
+    )
+
+    class Broken:
+        async def run(self, *args, **kwargs):
+            raise broken
+
+    runner = await app.state.dishka_container.get(JobRunner)
+    runner._executor = Broken()
+    r = await client.post("/api/subjects/demo/index", json={"path": str(notes(tmp_path))})
+    job = await wait_job(client, r.json()["id"])
+    (listed,) = (await client.get("/api/jobs")).json()["jobs"]
+    assert job["error"] == listed["error"] == "unexpected error (OperationalError)"
 
 
 async def test_remove_is_refused_while_a_job_runs(gated, tmp_path):

@@ -10,13 +10,20 @@ from groundly_server.modules.jobs import (
     SERVER_STOPPED,
     CoreStopping,
     DuplicateRun,
+    GetJob,
     Job,
+    ListJobs,
     RetryJob,
     RunNotRetryable,
     RunOutcome,
     RunQueueFull,
 )
-from groundly_server.modules.jobs.application import JobRunner, RetryJobHandler
+from groundly_server.modules.jobs.application import (
+    GetJobHandler,
+    JobRunner,
+    ListJobsHandler,
+    RetryJobHandler,
+)
 from groundly_server.modules.subjects import SubjectBusy
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
@@ -194,6 +201,55 @@ async def test_cancelling_frees_only_the_cancelled_jobs_place():
     await runner.cancel(second.id)
     assert runner.queued() == 1
     assert (await store.get(indexing.id)).state == "queued"
+    await runner.shutdown()
+
+
+async def test_live_counts_are_given_only_while_a_run_works():
+    runner, store, _, runs = await make()
+    assert runner.live_counts() == {}
+    first = await write(runner, "os", 1)
+    second = await write(runner, "os", 2)
+    handle = await runs.next()
+    runs.partial[first.id] = (SOME, "held")
+    assert runner.live_counts() == {first.id: SOME}, "none for the waiting run"
+    await runner.cancel(second.id)
+    handle.finish(writes=SOME)
+    await done(store, first.id)
+    assert runner.live_counts() == {}
+    await runner.shutdown()
+
+
+@pytest.mark.parametrize("detail", [False, True], ids=["list", "detail"])
+async def test_a_run_that_ends_during_the_read_shows_its_stored_counts(detail):
+    class EndsFirst(InMemoryJobStore):
+        """The working run ends, and is saved, between the request and the read's rows."""
+
+        handle: Handle | None = None
+
+        async def _end(self) -> None:
+            if self.handle is not None:
+                handle, self.handle = self.handle, None
+                handle.finish(writes=SOME)
+                while self.jobs[handle.job.id].state not in FINISHED:
+                    await asyncio.sleep(0.01)
+
+        async def listed(self, limit: int) -> list[Job]:
+            await self._end()
+            return await super().listed(limit)
+
+        async def get(self, job_id: int) -> Job | None:
+            await self._end()
+            return await super().get(job_id)
+
+    store = EndsFirst()
+    runner, _, _, runs = await make(store)
+    job = await write(runner, "os")
+    store.handle = await runs.next()
+    if detail:
+        found, _items = await GetJobHandler(store, runner).handle(GetJob(job.id))
+    else:
+        (found,) = await ListJobsHandler(store, runner).handle(ListJobs())
+    assert (found.job.state, found.job.gate_writes) == ("succeeded", SOME)
     await runner.shutdown()
 
 

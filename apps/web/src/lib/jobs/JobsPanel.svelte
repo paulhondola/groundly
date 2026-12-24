@@ -19,34 +19,44 @@
   const client = useQueryClient();
   // ponytail: one job expanded at a time, so one detail query; per-row queries if several are wanted.
   let expanded = $state<number | null>(null);
-  let actionError = $state<string | null>(null);
+  let refused = $state<{ id: number; action: "cancel" | "retry"; text: string } | null>(null);
 
   // No polling: the event stream says when to read again.
   const jobs = createQuery(() => jobsQuery());
   const job = createQuery(() => ({ ...jobQuery(expanded ?? 0), enabled: expanded !== null }));
 
+  // A refused Stop or Cancel goes once its job has finished. A retry is of a finished job.
+  const actionError = $derived(
+    refused &&
+      !(
+        refused.action === "cancel" &&
+        jobs.data?.jobs.some((j) => j.id === refused?.id && FINISHED.has(j.state))
+      )
+      ? refused.text
+      : null,
+  );
+
   async function act(id: number, action: "cancel" | "retry") {
-    actionError = null;
+    refused = null;
     const path = action === "cancel" ? "/api/jobs/{job_id}/cancel" : "/api/jobs/{job_id}/retry";
     try {
       const { error } = await api.POST(path, { params: { path: { job_id: id } }, body: {} });
-      if (error) actionError = message(error, `could not ${action} job ${id}`);
+      if (error) refused = { id, action, text: message(error, `could not ${action} job ${id}`) };
     } catch {
-      actionError = UNREACHABLE;
+      refused = { id, action, text: UNREACHABLE };
     }
     await client.invalidateQueries({ queryKey: ["jobs"] });
   }
 </script>
 
 <section class="flex flex-col gap-2" aria-label="Jobs">
-  <h2 class="text-sm font-semibold">Jobs</h2>
   {#if actionError}<p class="text-sm text-destructive" role="alert">{actionError}</p>{/if}
-  {#if jobs.isError}
-    <p class="text-destructive" role="alert">{jobs.error.message}</p>
-  {:else if jobs.data}
+  <!-- A failed read stands above what was read last, which stays. -->
+  {#if jobs.isError}<p class="text-destructive" role="alert">{jobs.error.message}</p>{/if}
+  {#if jobs.data}
     <ul class="flex flex-col gap-2">
       {#each jobs.data.jobs as j (j.id)}
-        <li class="rounded-md border p-3 text-sm">
+        <li class="rounded-md border bg-card p-3 text-sm">
           <div class="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -56,6 +66,7 @@
             >
               <span class="font-medium">{j.subject}</span>
               <span class="text-muted-foreground"> · #{j.id} · {j.state}</span>
+              {#if j.kind === "import"}<span class="text-xs text-muted-foreground"> · Import</span>{/if}
               {#if j.run}
                 <span class="text-xs text-muted-foreground">
                   · {FLOWS[j.run.flow]}{j.run.topic_id === null ? "" : ` · topic ${j.run.topic_id}`}
@@ -74,7 +85,7 @@
           {#if j.reason}<p class="text-xs text-muted-foreground">{j.reason}</p>{/if}
           {#if j.error}<p class="text-xs text-destructive">{j.error}</p>{/if}
           {#if j.run}
-            {@const counts = countWords(j.run)}
+            {@const counts = countWords(j.run, j.state)}
             {#if counts}<p class="text-xs text-muted-foreground">{counts}</p>{/if}
             {#if j.run.isolation && BROKEN[j.run.isolation]}
               <p class="text-xs text-destructive">{BROKEN[j.run.isolation]}</p>
@@ -83,11 +94,13 @@
           {#if expanded === j.id}
             {#if job.isError}
               <p class="text-xs text-destructive" role="alert">{job.error.message}</p>
-            {:else if job.data?.run}
+            {/if}
+            {#if job.data?.run}
               {@const step = FINISHED.has(job.data.state) ? undefined : job.data.run.steps.at(-1)}
               {#if step}<p class="mt-2 text-xs">{runWords(step.tool, step.state)}</p>{/if}
               {#if job.data.run.summary}
-                <p class="mt-2 text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{job.data.run.summary}</p>
+                <p class="mt-2 text-xs text-muted-foreground">Your agent wrote:</p>
+                <p class="text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{job.data.run.summary}</p>
               {:else if FINISHED.has(job.data.state)}
                 <p class="mt-2 text-xs text-muted-foreground">No summary is kept for this run.</p>
               {/if}

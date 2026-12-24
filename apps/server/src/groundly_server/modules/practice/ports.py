@@ -39,6 +39,10 @@ class QuestionBank(Protocol):
 class Subjects(Protocol):
     def exists(self, subject: str) -> bool: ...
 
+    def names(self) -> list[str]: ...  # every course, the unreadable ones too
+
+    def faults(self) -> dict[str, Exception]: ...  # why the course list can't show a course
+
 
 class Admissions(Protocol):
     def admission(self, subject: str) -> AbstractAsyncContextManager[object]: ...

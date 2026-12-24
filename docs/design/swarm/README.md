@@ -19,11 +19,6 @@ Every object the silver dots become on the website. Run the site and open `/swar
 | Scanned page | `scan` | Read a scan | On Research |
 | Memory | `memory` | Learn a course (MeMo) | On Research |
 | Joined boxes | `boxes` | Architecture, opens Engineering | Proposed |
-| Bridge | `connect-bridge` | Connect an agent | Not used, kept for reference |
-| Box | `sandbox-box` | Sandbox an agent | Not used, kept for reference |
-| Speech bubbles | `agent-talk` | Run the agent from Groundly | Not used, kept for reference |
-| Phone | `phone-screen` | Study from a phone | Not used, kept for reference |
-| Paper plane | `share-plane` | Share a course | Not used, kept for reference |
 
 The website draws the agent as `terminal`. The connect and sandbox objects can also draw it as `orb` or `helper`.
 

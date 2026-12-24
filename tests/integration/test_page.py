@@ -1,6 +1,6 @@
 async def test_the_page_and_its_deep_links_serve_the_spa(core):
     _app, client = core
-    for path in ("/", "/s/demo", "/s/demo/test", "/s/demo/attempts/1"):
+    for path in ("/", "/settings", "/s/demo", "/s/demo/test", "/s/demo/attempts/1"):
         r = await client.get(path)
         assert r.status_code == 200 and "<div" in r.text and "groundly" in r.text.lower()
     assert (await client.get("/api/nope")).status_code == 404
@@ -61,4 +61,15 @@ def test_the_committed_build_uses_the_tree_route():
     bundle = "\n".join(p.read_text() for p in static.rglob("*.js"))
     assert "/api/subjects/{subject}/tree" in bundle
     assert "groundly skill install" in bundle
-    assert "groundly:files:" in bundle
+    assert "?tab=material" in bundle
+
+
+def test_the_committed_build_has_the_sidebar():
+    from pathlib import Path
+
+    import groundly_server
+
+    static = Path(groundly_server.__file__).parent / "static" / "_app"
+    bundle = "\n".join(p.read_text() for p in static.rglob("*.js"))
+    assert "/api/progress" in bundle
+    assert "groundly index <name> <folder>" in bundle

@@ -70,7 +70,7 @@ class Facts:
 
 class Sandbox:
     def __init__(self):
-        self.answer = (True, None)
+        self.answer = (True, None, None)
 
     async def support(self):
         return self.answer
@@ -168,7 +168,7 @@ class World:
 
 
 def _unsupported(w):
-    w.sandbox.answer = (False, "no sandbox here")
+    w.sandbox.answer = (False, "no sandbox here", "sudo apt install x")
 
 
 REFUSALS = [
@@ -198,6 +198,8 @@ async def test_each_refusal_has_its_cause(flow, topic_id, change, error, cause):
     assert w.jobs.queued == []
     if error is NoAgent:
         expected = "npm i x" if w.agents.all == [MISSING] else None
+        if change is _unsupported:
+            expected = "sudo apt install x"
         assert refused.value.install_command == expected
 
 
@@ -475,7 +477,8 @@ async def test_agents_are_unavailable_with_the_sandboxes_cause_when_it_is_unsupp
     w.agents.all = [MISSING]
     _unsupported(w)
     (agent,) = await handler.handle(ListAgents())
-    assert (agent.available, agent.cause, agent.install_command) == (False, "no sandbox here", None)
+    assert (agent.available, agent.cause) == (False, "no sandbox here")
+    assert agent.install_command == "sudo apt install x"
 
 
 async def test_only_the_last_50_steps_and_the_last_10_runs_are_kept():

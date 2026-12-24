@@ -1,6 +1,8 @@
 import type { QueryClient, QueryFilters } from "@tanstack/svelte-query";
 import type { components } from "#lib/api/schema.js";
+import { UNREACHABLE } from "#lib/api/client.js";
 import { FINISHED } from "#lib/jobs/queries.js";
+import { readStatus } from "#lib/status/queries.js";
 
 type Schemas = components["schemas"];
 
@@ -65,8 +67,13 @@ export function followEvents(client: QueryClient): () => void {
     read(["jobs", job.id]);
     // A finished job changed its subject's files, map, questions or reviews.
     if (FINISHED.has(job.state)) {
+      // A job may name its course in another case than the page does.
+      const course = job.subject.toLowerCase();
       void reread({
-        predicate: ({ queryKey }) => queryKey[0] === "subjects" || queryKey[1] === job.subject,
+        // A search starts a service: the tab that shows one asks it again itself.
+        predicate: ({ queryKey: [kind, name] }) =>
+          kind === "subjects" ||
+          (kind !== "search" && typeof name === "string" && name.toLowerCase() === course),
       });
     }
   }
@@ -81,7 +88,9 @@ export function followEvents(client: QueryClient): () => void {
           : { ...job.run, summary: summary ?? job.run.summary };
       return { ...job, run };
     });
-    // Core's own list wins over one a read in flight may have overwritten or doubled.
+    // Core's own list wins over one a read in flight may have overwritten or doubled. The list
+    // holds a working run's counts.
+    read(["jobs"]);
     read(["jobs", id]);
   }
 
@@ -95,13 +104,19 @@ export function followEvents(client: QueryClient): () => void {
     source.addEventListener("run", onRun);
     source.onopen = () => {
       connected = true;
-      // A search changes only with the index, and its job's end already reads it again.
-      void reread({ predicate: ({ queryKey }) => queryKey[0] !== "search" });
+      // A search is asked again only if it never reached Core.
+      void reread({
+        predicate: ({ queryKey, state }) =>
+          queryKey[0] !== "search" || state.error?.message === UNREACHABLE,
+      });
     };
     source.onerror = () => {
       // Once per loss: if Core is gone, the read says so in place of states that may be old.
       if (connected) read(["jobs"]);
       connected = false;
+      // At every error, the browser's retries too: a stopping Core can end the stream while it
+      // still answers, and only a later read finds it gone.
+      void readStatus(client);
       // The browser retries a dropped stream itself, but never one the server refused.
       if (source?.readyState === EventSource.CLOSED) reopen = setTimeout(open, REOPEN_MS);
     };
@@ -118,9 +133,31 @@ export function followEvents(client: QueryClient): () => void {
     else if (!source) open();
   }
 
+  // A course made outside the page is in no list until its first reading ends: ask for the list
+  // once for each such job.
+  const askedFor = new Set<number>();
+  const unsubscribe = client.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "success") return;
+    const jobs = client.getQueryData<Schemas["JobList"]>(["jobs"])?.jobs;
+    const list = client.getQueryData<Schemas["SubjectList"]>(["subjects"]);
+    if (!jobs || !list) return;
+    const known = new Set([...list.subjects, ...list.broken].map((s) => s.name.toLowerCase()));
+    const fresh = jobs.filter(
+      (j) =>
+        j.kind === "index" &&
+        !FINISHED.has(j.state) &&
+        !askedFor.has(j.id) &&
+        !known.has(j.subject.toLowerCase()),
+    );
+    if (!fresh.length) return;
+    for (const job of fresh) askedFor.add(job.id);
+    void reread({ queryKey: ["subjects"] });
+  });
+
   document.addEventListener("visibilitychange", watch);
   watch();
   return () => {
+    unsubscribe();
     document.removeEventListener("visibilitychange", watch);
     waiting.forEach(clearTimeout);
     close();

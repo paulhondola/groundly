@@ -22,6 +22,12 @@ async def lines_while_scrolling(page, scene_id: str) -> list[str]:
     return lines
 
 
+# Whether a canvas shows something light. A canvas that finds no colour in the theme draws in black.
+DRAWN = """(canvas) => {
+  const { width, height } = canvas;
+  const pixels = canvas.getContext("2d").getImageData(0, 0, width, height).data;
+  return pixels.some((red, i) => i % 4 === 0 && red > 200 && pixels[i + 3] > 200);
+}"""
 # Notes each word a canvas draws since it was last cleared: its box in CSS pixels and its opacity.
 NOTE_LABELS = """(() => {
   const { clearRect, fillText } = CanvasRenderingContext2D.prototype;

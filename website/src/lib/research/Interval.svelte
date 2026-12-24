@@ -23,23 +23,16 @@
   viewBox="0 0 {width} 74"
   bind:clientWidth={null, (now) => now && (width = now)}
 >
-  <line x1={x(0)} x2={x(0)} y1="6" y2="48" stroke="#a6aeba" stroke-dasharray="3 4" />
+  <line x1={x(0)} x2={x(0)} y1="6" y2="48" stroke="var(--color-mute)" stroke-dasharray="3 4" />
   {#each bars as [x1, x2, y1, y2], i (i)}
-    <line {x1} {x2} {y1} {y2} stroke="#e7eaee" stroke-width="3" />
+    <line {x1} {x2} {y1} {y2} stroke="var(--color-ink)" stroke-width="3" />
   {/each}
-  <circle cx={x(middle)} cy="27" r="7" fill="#fff" />
+  <circle cx={x(middle)} cy="27" r="7" fill="var(--color-bright)" />
   {#each [low, 0, high] as value (value)}
-    <text x={x(value)} y="66" text-anchor="middle" font-size="14" fill="#a6aeba"
+    <text x={x(value)} y="66" text-anchor="middle" font-size="14" fill="var(--color-mute)"
       >{signed(value)}</text
     >
   {/each}
 </svg>
 
-<style>
-  svg {
-    display: block;
-    width: 100%;
-    height: 74px;
-    font-family: var(--font-sans);
-  }
-</style>
+<style src="./Interval.css"></style>

@@ -1,24 +1,26 @@
-<script lang="ts">
+<script module lang="ts">
   import type { components } from "#lib/api/schema.js";
 
-  type Summary = components["schemas"]["AttemptSummary"];
+  export type Summary = components["schemas"]["AttemptSummary"];
 
-  let { subject, attempts }: { subject: string; attempts: Summary[] } = $props();
-
-  function scope(attempt: Summary): string {
+  export function scope(attempt: Summary): string {
     if (attempt.scope_title !== null) return attempt.scope_title;
     return attempt.scope_topic_id === null ? "Whole course" : "Removed topic";
   }
 
-  function when(iso: string): string {
+  export function when(iso: string): string {
     return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   }
+</script>
+
+<script lang="ts">
+  let { subject, attempts }: { subject: string; attempts: Summary[] } = $props();
 </script>
 
 {#if attempts.length > 0}
   <section aria-labelledby="past-tests" class="flex flex-col gap-2">
     <h2 id="past-tests" class="text-sm font-semibold">Past tests</h2>
-    <ul class="flex flex-col divide-y divide-border rounded-xl border border-border" role="list">
+    <ul class="flex flex-col divide-y divide-border rounded-xl border border-border bg-card" role="list">
       {#each attempts as attempt (attempt.id)}
         <li>
           <a

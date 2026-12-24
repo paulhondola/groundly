@@ -8,6 +8,7 @@ from groundly_server.modules.subjects.domain import (
     Material,
     Source,
     SourcesFileInvalid,
+    Unreadable,
 )
 
 
@@ -49,13 +50,19 @@ class SubjectRegistry(Protocol):
 
     def manifest(self, subject: str) -> Manifest | None:
         """None when the subject does not exist; raises SourcesFileInvalid when its
-        manifest.json cannot be read."""
+        manifest.json is not a manifest, and OSError when it cannot be reached."""
         ...
 
     def write_manifest(self, manifest: Manifest) -> None: ...
 
-    def manifests(self) -> list[Manifest | SourcesFileInvalid]:
-        """Sorted by name; a subject whose files are broken comes back as its error."""
+    def manifests(self) -> list[Manifest | SourcesFileInvalid | Unreadable]:
+        """Sorted by folder; a subject whose files are broken or cannot be read comes back as
+        its error, and so does one whose manifest names another folder."""
+        ...
+
+    def present(self, subject: str) -> bool:
+        """False only when this folder name surely holds no manifest.json. Never raises for a
+        folder that cannot be reached, and takes names outside the subject charset."""
         ...
 
     def sources(self, subject: str) -> list[Source]:

@@ -1,0 +1,124 @@
+.top {
+  padding-left: max(5vw, 16px, env(safe-area-inset-left, 0px));
+  padding-right: max(5vw, 16px, env(safe-area-inset-right, 0px));
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+  z-index: 20;
+  view-transition-name: top-bar;
+  background: var(--color-bg);
+  border-bottom: 1px solid var(--color-frame);
+}
+.top .in {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 64px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 20px;
+  letter-spacing: -0.03em;
+  text-decoration: none;
+  /* A thumb's size, without moving anything. */
+  flex: none;
+  padding: 6px;
+  margin: -6px;
+}
+.brand img {
+  width: 32px;
+  height: 32px;
+}
+.brand span {
+  font:
+    400 19px/1 "Dune Rise",
+    var(--font-sans);
+  letter-spacing: 0.06em;
+  -webkit-text-stroke: 0.3px;
+}
+.top nav {
+  display: flex;
+  gap: clamp(12px, 2.4vw, 30px);
+}
+.top nav a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  color: var(--color-mute);
+  text-decoration: none;
+  padding: 12px 0;
+  border-bottom: 2px solid transparent;
+}
+.top nav a:hover,
+.top nav a[aria-current] {
+  color: var(--color-ink);
+}
+.top nav a[aria-current] {
+  border-color: var(--color-ink);
+}
+.top nav svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+  overflow: visible;
+  flex: none;
+}
+.top nav .gh {
+  flex: none;
+  padding-inline: 11px;
+  margin-inline: -11px;
+}
+.top nav .gh svg {
+  width: 22px;
+  height: 22px;
+  display: block;
+}
+/* Narrower, the bar has no room for it beside the pages. */
+@media (max-width: 800px) {
+  .top nav .install {
+    display: none;
+  }
+}
+/* With the spacing between letters a reader may set, the name takes this much sooner. */
+@media (max-width: 680px) {
+  .brand span {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  .top nav a:not(.gh) svg {
+    display: none;
+  }
+}
+/* At 320 px the page names don't fit otherwise, and some systems draw them wider than others. */
+@media (max-width: 350px) {
+  .top nav a {
+    font-size: 14px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes drift {
+    40% {
+      transform: translate(var(--x), var(--y));
+    }
+  }
+  .top nav a:is(:hover, :focus-visible) circle {
+    animation: drift 0.2s;
+  }
+  .top nav circle:nth-child(3n) {
+    --x: -1.6px;
+    --y: -1.2px;
+  }
+  .top nav circle:nth-child(3n + 1) {
+    --x: 1.5px;
+    --y: -1.4px;
+  }
+  .top nav circle:nth-child(3n + 2) {
+    --x: 0.4px;
+    --y: 1.8px;
+  }
+}
