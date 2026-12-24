@@ -30,6 +30,14 @@ jobs:
       - run: uv sync --locked
       # -c keeps the root config (the mlx.* ignore) when checking one member's files.
       - run: uv run --locked pyrefly check -c pyproject.toml ${{ matrix.src }}/src
+      - uses: actions/cache@v4
+        # Only the jobs that index. Another could save an old model under a new key.
+        if: contains(fromJSON('["cli", "mcp", "server", "contracts", "rag"]'), matrix.name)
+        with:
+          path: ~/.cache/groundly-tests
+          key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
+          restore-keys: |
+            models-${{ runner.os }}-
       - run: uv run --locked pytest ${{ matrix.tests }} -m "not slow" -q
 
   workspace:
@@ -43,6 +51,12 @@ jobs:
       - run: uv run --locked ruff check .
       - run: uv run --locked ruff format --check .
       - run: uv run --locked lint-imports
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/groundly-tests
+          key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
+          restore-keys: |
+            models-${{ runner.os }}-
       - run: uv run --locked pytest tests/architecture tests/bench tests/integration tests/e2e tests/security -m "not slow" -q
 
   browser:
@@ -54,6 +68,12 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: uv run --locked playwright install --with-deps --only-shell chromium
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/groundly-tests
+          key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
+          restore-keys: |
+            models-${{ runner.os }}-
       - run: uv run --locked pytest tests/browser -q
 
   web:

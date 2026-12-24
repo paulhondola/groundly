@@ -1,13 +1,16 @@
 import asyncio
 import shutil
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import groundly_rag.app as rag_app_module
 import httpx
 import pytest
 from groundly_rag.app import create_app as create_rag
 from groundly_rag.chunking import StructuralChunker
 from groundly_rag.embedder import HashEmbedder
+from groundly_rag.extraction.extract import SubprocessExtractor
 from groundly_rag.models.store import ModelStore, default_store
 from groundly_rag.pipeline import OfflineTokenizer
 from groundly_rag.reranker import OverlapReranker
@@ -15,6 +18,8 @@ from groundly_server.app import build_app
 from groundly_server.settings import Settings
 
 from tests.worker import FixedWorker, no_agents
+
+TESTS = Path(__file__).parent
 
 
 @pytest.fixture(scope="session")
@@ -28,6 +33,58 @@ def cached_models() -> ModelStore:
 @pytest.fixture(scope="session")
 def docling_models(cached_models) -> Path:
     return cached_models.path("docling")
+
+
+class SharedExtractor(SubprocessExtractor):
+    """One docling process for the whole test run. Starting it takes most of an index run."""
+
+    def __init__(self, *, docling: Path) -> None:
+        super().__init__(docling=docling)
+        self._one_file = threading.Lock()  # an index run can outlive its test
+
+    def __exit__(self, *exc: object) -> None:
+        """An index run ends here, but the process stays for the next one."""
+
+    def extract_document(self, *args, **kwargs) -> None:
+        with self._one_file:
+            super().extract_document(*args, **kwargs)
+
+    def end(self) -> None:
+        with self._one_file:
+            self.close()
+
+
+@pytest.fixture(scope="session")
+def shared_extractors():
+    """The shared process by model folder, started by the first test that indexes."""
+    found: dict[Path, SharedExtractor] = {}
+    yield found
+    for extractor in found.values():
+        extractor.end()
+
+
+def _starts_its_own_docling(item: pytest.Item) -> bool:
+    return item.path.is_relative_to(TESTS / "rag") or item.get_closest_marker("slow") is not None
+
+
+@pytest.fixture(autouse=True)
+def shared_docling(request, shared_extractors):
+    """Index runs of an in-process RAG app share a docling process. The patch has a context of
+    its own, so a test's `monkeypatch.undo()` keeps it."""
+    if _starts_its_own_docling(request.node):
+        yield
+        return
+
+    def extractor(*, argv=None, docling=None):
+        if argv is not None or docling is None:
+            return SubprocessExtractor(argv=argv, docling=docling)
+        if docling not in shared_extractors:
+            shared_extractors[docling] = SharedExtractor(docling=docling)
+        return shared_extractors[docling]
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(rag_app_module, "SubprocessExtractor", extractor)
+        yield
 
 
 @pytest.fixture
