@@ -188,7 +188,7 @@ async def test_the_folder_is_gone_after_every_outcome(tmp_path, how):
     assert bool(claude.entries("end")) == (how != "killed")
 
 
-async def test_the_email_address_goes_nowhere(tmp_path, caplog):
+async def test_the_email_address_goes_nowhere(tmp_path, caplog, capfd):
     caplog.set_level(logging.DEBUG)
     db = tmp_path / "traces.db"
     other = StandIn(
@@ -211,7 +211,8 @@ async def test_the_email_address_goes_nowhere(tmp_path, caplog):
             for row in conn.execute(f'SELECT * FROM "{table}"')
         ]
     assert spans and fine.entries() and other.entries()
-    seen = [e.model_dump_json() for e in events] + spans + [caplog.text]
+    printed = capfd.readouterr()  # a child that keeps the service's own stderr writes here
+    seen = [e.model_dump_json() for e in events] + spans + [caplog.text, printed.out, printed.err]
     assert not [text for text in seen if EMAIL in text]
 
 
