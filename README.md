@@ -58,12 +58,18 @@ Embedding, reranking and page layout use an NVIDIA card without any setup. OCR s
 ```sh
 uv pip uninstall --python .venv/bin/python onnxruntime onnxruntime-gpu
 uv pip install --python .venv/bin/python onnxruntime-gpu==1.32.0
-.venv/bin/python -c "import onnxruntime; print(onnxruntime.get_available_providers())"
+ORT_DISABLE_TELEMETRY=1 .venv/bin/python -c "import onnxruntime; print(onnxruntime.get_available_providers())"
 ```
 
-The last command must list `CUDAExecutionProvider`. That shows the right package is installed, not that the card works: if ONNX Runtime can't use the card, OCR runs on the CPU. Indexing a small test course peaked at 4.4 GB of GPU memory on a Tesla T4, and smaller cards haven't been tested.
+The last command must list `CUDAExecutionProvider`. That shows the right package is installed, not that the card works: if ONNX Runtime can't open the card, OCR runs on the CPU. Then start Groundly without letting uv put the CPU package back:
 
-Keep `--python`: without it, uv can change another environment, and OCR stays on the CPU without an error. `uv sync` puts the CPU package back, and so does `uv run` without `--no-sync`. Run the three commands again after either. Pages that were already read on the CPU aren't read again.
+```sh
+uv run --no-sync groundly start
+```
+
+Indexing a small test course peaked at 4.3 GiB of GPU memory on a Tesla T4, with no search running. A search at the same time also loads the reranker, about 1.1 GB more. Smaller cards haven't been tested. If the card fails while a page is being read, for example because its memory runs out, that file is reported as failed. Go back to the CPU package with `uv sync --locked` if that keeps happening.
+
+Keep `--python`: without it, uv can change another environment, and OCR stays on the CPU without an error. `uv sync` puts the CPU package back, and so does `uv run` without `--no-sync`. Run the first three commands again after either. Pages that were already read on the CPU aren't read again.
 
 ## Planning and migration
 

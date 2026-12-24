@@ -126,6 +126,8 @@ class SubprocessExtractor:
                 "GROUNDLY_MAX_IMAGE_PIXELS": str(int(self.max_image_pixels)),
                 "GROUNDLY_MAX_PAGES": str(int(self.max_pages)),
                 "HF_DEACTIVATE_ASYNC_LOAD": "1",
+                # on by default in its official builds: a device ID and uploads to Microsoft
+                "ORT_DISABLE_TELEMETRY": "1",
             }
             if self._docling is not None:
                 env["HF_HUB_CACHE"] = str(self._docling)

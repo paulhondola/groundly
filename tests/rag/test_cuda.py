@@ -1,7 +1,9 @@
 """The settings a CUDA device changes, checked where the model libraries receive them."""
 
 import sys
+from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
 
 import numpy as np
 import pytest
@@ -76,39 +78,146 @@ def test_the_cuda_check_never_imports_torch(monkeypatch):
     assert "torch" not in sys.modules
 
 
-@pytest.mark.parametrize("lang", [None, "latin"])
-@pytest.mark.parametrize("cuda", [True, False])
-def test_ocr_uses_cuda_only_when_onnxruntime_offers_it(monkeypatch, lang, cuda):
+def _onnxruntime(monkeypatch, *, cuda):
     import onnxruntime
-    from docling.datamodel.base_models import InputFormat
 
     providers = ["CUDAExecutionProvider"] * cuda + ["CPUExecutionProvider"]
     preloaded = []
     monkeypatch.setattr(onnxruntime, "get_available_providers", lambda: providers)
     monkeypatch.setattr(onnxruntime, "preload_dlls", lambda: preloaded.append(1))
-    extract_worker._converter.cache_clear()
-    try:
-        converter = extract_worker._converter(lang)
-    finally:
-        extract_worker._converter.cache_clear()
+    return preloaded
+
+
+@pytest.fixture
+def fresh_worker():
+    """The worker keeps its converter and its GPU check for the process."""
+    cached = (extract_worker._converter, extract_worker._cuda_ocr)
+    for fn in cached:
+        fn.cache_clear()
+    yield
+    for fn in cached:
+        fn.cache_clear()
+
+
+class _FakeConverter:
+    """Stands in for docling's DocumentConverter: two pages, and the errors a test asks for."""
+
+    errors: ClassVar[list] = []
+    status = None
+    options: ClassVar[dict] = {}
+
+    def __init__(self, format_options):
+        type(self).options = format_options
+
+    def initialize_pipeline(self, _format):
+        pass
+
+    def convert(self, _path, *, page_range, raises_on_error=True):
+        from docling.datamodel.base_models import ConversionStatus
+        from docling.exceptions import ConversionError
+        from docling_core.types.doc import DoclingDocument, PageItem, Size
+
+        if raises_on_error and self.status is ConversionStatus.FAILURE:
+            raise ConversionError("Conversion failed")
+        doc = DoclingDocument(name="scan")
+        for n in (1, 2):
+            doc.pages[n] = PageItem(page_no=n, size=Size(width=100, height=100))
+        return SimpleNamespace(
+            document=doc,
+            errors=self.errors,
+            status=self.status,
+            input=SimpleNamespace(page_count=2),
+        )
+
+
+def _read_scan(monkeypatch, *, stage, status="partial_success", cuda=True):
+    """The pages the worker reads when page 2 failed in one of docling's stages."""
+    from docling.datamodel.base_models import ConversionStatus, DoclingComponentType, ErrorItem
+
+    _onnxruntime(monkeypatch, cuda=cuda)
+    error = ErrorItem(
+        component_type=DoclingComponentType.MODEL,
+        module_name=stage,
+        error_message="Failed to allocate memory\nfor requested buffer",
+        page_no=2,
+    )
+    monkeypatch.setattr(_FakeConverter, "errors", [error])
+    monkeypatch.setattr(_FakeConverter, "status", ConversionStatus(status))
+    monkeypatch.setattr("docling.document_converter.DocumentConverter", _FakeConverter)
+    return [n for n, _ in extract_worker.docling_pages(Path("scan.pdf"), None, None)]
+
+
+@pytest.mark.parametrize("lang", [None, "latin"])
+@pytest.mark.parametrize("cuda", [True, False])
+def test_ocr_uses_cuda_only_when_onnxruntime_offers_it(monkeypatch, fresh_worker, lang, cuda):
+    from docling.datamodel.base_models import ConversionStatus, InputFormat
+
+    preloaded = _onnxruntime(monkeypatch, cuda=cuda)
+    monkeypatch.setattr(_FakeConverter, "status", ConversionStatus.SUCCESS)
+    monkeypatch.setattr("docling.document_converter.DocumentConverter", _FakeConverter)
+    assert len(list(extract_worker.docling_pages(Path("scan.pdf"), None, lang))) == 2
     expected = {"Rec.lang_type": lang} if lang else {}
     if cuda:
         expected["EngineConfig.onnxruntime.use_cuda"] = True
     for fmt in (InputFormat.PDF, InputFormat.IMAGE):
-        options = converter.format_to_options[fmt].pipeline_options.ocr_options
+        options = _FakeConverter.options[fmt].pipeline_options.ocr_options
         assert options.rapidocr_params == expected
     assert len(preloaded) == cuda
 
 
-def test_a_broken_onnxruntime_is_the_environments_failure_not_the_files(monkeypatch):
-    """The indexer drops a bad file's earlier passages and keeps them when a model can't load."""
+def test_rapidocr_has_the_option_that_turns_cuda_on():
+    """RapidOCR ignores an option it doesn't know, and OCR would stay on the CPU unnoticed."""
+    import rapidocr
+    import yaml
+
+    config = yaml.safe_load((Path(rapidocr.__file__).parent / "config.yaml").read_text("utf-8"))
+    assert config["EngineConfig"]["onnxruntime"]["use_cuda"] is False
+
+
+@pytest.mark.parametrize("status", ["partial_success", "failure"])
+@pytest.mark.parametrize("stage", ["ocr", "layout", "table"])
+def test_a_page_the_gpu_failed_on_fails_the_file(monkeypatch, fresh_worker, capsys, stage, status):
+    """docling returns such a page blank, so the file would count as indexed without it."""
+    from docling.pipeline.standard_pdf_pipeline import STAGE_FAILURE_CATEGORY
+
+    assert stage in STAGE_FAILURE_CATEGORY  # docling's own name for it
+    with pytest.raises(SystemExit) as exit_info:
+        _read_scan(monkeypatch, stage=stage, status=status)
+    assert exit_info.value.code == extract_worker.EXIT_MODEL_UNAVAILABLE
+    cause = capsys.readouterr().err.strip().splitlines()[-1]
+    assert "page 2" in cause and "Failed to allocate memory for requested buffer" in cause
+
+
+@pytest.mark.parametrize(("stage", "cuda"), [("preprocess", True), ("ocr", False)])
+def test_other_failed_pages_are_read_as_before(monkeypatch, fresh_worker, stage, cuda):
+    assert _read_scan(monkeypatch, stage=stage, cuda=cuda) == [1, 2]
+
+
+def test_an_unreadable_file_still_fails_as_a_file_with_cuda(monkeypatch, fresh_worker):
+    with pytest.raises(RuntimeError, match="Failed to allocate memory"):
+        _read_scan(monkeypatch, stage="preprocess", status="failure")
+
+
+def _break_onnxruntime(monkeypatch):
     import onnxruntime
 
     def broken():
         raise RuntimeError("libcudart.so: cannot open shared object file")
 
     monkeypatch.setattr(onnxruntime, "get_available_providers", broken)
-    extract_worker._converter.cache_clear()
+
+
+def test_a_broken_onnxruntime_is_the_environments_failure_not_the_files(monkeypatch, fresh_worker):
+    """The indexer drops a bad file's earlier passages and keeps them when a model can't load."""
+    _break_onnxruntime(monkeypatch)
     with pytest.raises(SystemExit) as exit_info:
-        extract_worker._converter(None)
+        list(extract_worker.docling_pages(Path("scan.pdf"), None, None))
     assert exit_info.value.code == extract_worker.EXIT_MODEL_UNAVAILABLE
+
+
+def test_a_file_that_needs_no_ocr_never_asks_onnxruntime(monkeypatch, fresh_worker, tmp_path):
+    _break_onnxruntime(monkeypatch)
+    notes = tmp_path / "notes.md"
+    notes.write_text("# Trees\n\nA tree has no cycles.\n")
+    (page,) = extract_worker._extract_docling_pages(notes)
+    assert "A tree has no cycles." in [block.text for block in page.blocks]
