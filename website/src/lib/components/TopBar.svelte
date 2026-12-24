@@ -229,6 +229,12 @@
       display: none;
     }
   }
+  /* At 320 px the page names don't fit otherwise, and some systems draw them wider than others. */
+  @media (max-width: 350px) {
+    .top nav a {
+      font-size: 14px;
+    }
+  }
   @media (prefers-reduced-motion: no-preference) {
     @keyframes drift {
       40% {

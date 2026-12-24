@@ -104,7 +104,7 @@ async def test_the_top_bar_fits(open_page, site, width):
     for one, next_one in itertools.pairwise(boxes):
         assert one["right"] <= next_one["left"]
     assert all(44 <= box["height"] <= 64 for box in boxes), "a link wraps or is small"
-    squeezed = "(all) => all.filter((a) => a.scrollWidth > a.clientWidth + 2).length"
+    squeezed = "(all) => all.filter((a) => a.scrollWidth > a.clientWidth + 1).length"
     assert await page.eval_on_selector_all("header a", squeezed) == 0
     await expect(page.locator("header .install")).to_be_visible(visible=width > 800)
     for sides in (boxes[0], boxes[-1]):  # the logo and the GitHub icon
