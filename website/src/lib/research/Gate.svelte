@@ -44,7 +44,7 @@
         cx={((i % perRow) + 0.5) * gap}
         cy={(Math.floor(i / perRow) + 0.5) * gap}
         r={gap * (lit.has(i) ? 0.36 : 0.2)}
-        fill={lit.has(i) ? "#fff" : "#56606e"}
+        fill={lit.has(i) ? "#fff" : "var(--color-dim)"}
       />
     {/each}
   </svg>

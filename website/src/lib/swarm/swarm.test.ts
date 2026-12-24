@@ -130,3 +130,61 @@ test("destroy stops everything", () => {
   expect(drawn).toEqual([]);
   expect(requested).toBe(before);
 });
+
+/** Runs a frame every 60th of a second from the given time, and says which of them drew. */
+function play(from: number, frames: number) {
+  return Array.from({ length: frames }, (_, i) => {
+    drawn = [];
+    tick(from + (i * 1000) / 60);
+    return drawn.length > 0;
+  });
+}
+
+test("idle dots are drawn every other frame, and anything that happens in the next one", () => {
+  const swarm = new Swarm(canvas(400, 300), { object: OBJECTS.orb, count: 50, still: false });
+  swarm.pause(false);
+  expect(play(1000, 6)).toEqual([true, false, true, false, true, false]);
+  const happens = [
+    () => swarm.scrub(OBJECTS.orb, OBJECTS.book, 0.5),
+    () => swarm.pause(false),
+    () => sight([{ isIntersecting: true }]),
+  ];
+  for (const [i, happen] of happens.entries()) {
+    expect(play(2000 + i * 1000, 1)).toEqual([true]);
+    happen();
+    expect(play(2010 + i * 1000, 2)).toEqual([true, false]);
+  }
+  swarm.show(OBJECTS.map);
+  expect(play(6000, 6)).toEqual(Array(6).fill(true));
+});
+
+test("pausing after a skipped frame draws the picture last shown", () => {
+  const swarm = new Swarm(canvas(400, 300), { object: OBJECTS.orb, count: 50, still: false });
+  swarm.pause(false);
+  tick(1000);
+  const shown = drawn;
+  drawn = [];
+  tick(1016);
+  expect(drawn).toEqual([]);
+  swarm.pause(true);
+  tick(1033);
+  expect(drawn).toEqual(shown);
+});
+
+test("reduced motion ends a change of object at once", () => {
+  const swarm = new Swarm(canvas(400, 300), { object: OBJECTS.orb, count: 50, still: true });
+  swarm.show(OBJECTS.book);
+  drawn = [];
+  tick(1000);
+  const book = drawn;
+  drawn = [];
+  swarm.calm(false);
+  swarm.show(OBJECTS.orb);
+  tick(1100);
+  swarm.show(OBJECTS.book);
+  drawn = [];
+  swarm.calm(true);
+  tick(1200);
+  expect(drawn).toEqual(book);
+  expect(pending.size).toBe(0);
+});

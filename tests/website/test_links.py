@@ -1,6 +1,7 @@
 """Every link between the three pages, at the root and under a sub-folder."""
 
 import asyncio
+import itertools
 import re
 
 import pytest
@@ -66,6 +67,8 @@ async def test_changing_pages_fades_around_the_top_bar(open_page, site, motion):
     "button, lands",
     [
         ("Try a question", "index.html#practice"),
+        ("Install Groundly", "index.html#start"),
+        ("Set it up for your own course", "index.html#start"),
         ("See the results", "research.html#results"),
         ("Follow a request", "engineering.html#board"),
     ],
@@ -74,6 +77,46 @@ async def test_the_main_buttons_answer_the_mouse(page, site, button, lands):
     await page.goto(site + lands.split(".")[0] + ".html")
     await page.get_by_role("link", name=button).click()
     await expect(page).to_have_url(site + lands)
+    await expect(page.locator("#" + lands.split("#")[1]).locator("h2").first).to_be_in_viewport()
+
+
+@pytest.mark.parametrize("name", PAGES)
+async def test_the_top_bar_leads_to_the_commands(page, site, name):
+    await page.goto(site + name)
+    await page.locator("header").get_by_role("link", name="Install", exact=True).click()
+    await expect(page).to_have_url(f"{site}{name}#start")
+    await expect(page.locator("#cmds")).to_be_in_viewport()
+
+
+@pytest.mark.parametrize(
+    "width", [320, 390, 480, 481, 600, 601, 680, 681, 768, 800, 801, 900, 1000, 1440]
+)
+async def test_the_top_bar_fits(open_page, site, width):
+    page = await open_page(viewport={"width": width, "height": 800})
+    await page.goto(site + "index.html")
+    await page.evaluate("document.fonts.ready.then(() => true)")
+    boxes = await page.eval_on_selector_all(
+        "header a",
+        """(all) => all.map((a) => a.getBoundingClientRect()).filter((box) => box.width)
+          .map(({ left, right, height }) => ({ left, right, height }))""",
+    )
+    assert boxes[0]["left"] >= 0 and boxes[-1]["right"] <= width
+    for one, next_one in itertools.pairwise(boxes):
+        assert one["right"] <= next_one["left"]
+    assert all(44 <= box["height"] <= 64 for box in boxes), "a link wraps or is small"
+    squeezed = "(all) => all.filter((a) => a.scrollWidth > a.clientWidth + 1).length"
+    assert await page.eval_on_selector_all("header a", squeezed) == 0
+    await expect(page.locator("header .install")).to_be_visible(visible=width > 800)
+    for sides in (boxes[0], boxes[-1]):  # the logo and the GitHub icon
+        assert sides["right"] - sides["left"] >= 44
+    assert await page.locator("header").evaluate("(bar) => bar.offsetHeight") == 65
+
+
+async def test_the_footer_links_suit_a_thumb(open_page, site):
+    page = await open_page(viewport={"width": 390, "height": 844})
+    await page.goto(site + "index.html")
+    for link in await page.locator("footer a").all():
+        assert (await link.bounding_box())["height"] >= 44
 
 
 @pytest.mark.parametrize("host", ["site", "subsite"])

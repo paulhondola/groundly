@@ -1,0 +1,38 @@
+# Groundly
+
+> Groundly is a local-first study app. It turns a folder of lectures into a topic map and practice questions, each one traceable to the exact page. It runs on the student's computer and works with the AI agent they already use, over MCP.
+
+- Who writes what: Groundly's search returns passages from the course, word for word, with their file and page. It never returns generated text. The student's own agent (Claude Code, Codex or another MCP agent) writes the answers, topic maps, questions and answer keys, and grades written answers.
+- What Groundly checks: it refuses a topic map if any topic has no passage behind it. It refuses a question if a citation doesn't resolve, or if searching with the question's own text doesn't find a cited passage. That ties a question to its passages. It doesn't show that an answer key is right.
+- Files: Groundly reads slides, notes and scans in the student's own folder, in Romanian, English or both. It never edits them.
+- Data: the course, the index, the questions and the student's answers are kept on their computer. Groundly needs no API key and no account. If the agent uses a cloud model, what it reads goes to that model's provider: the names of the courses and their files, the headings, topics, passages and questions it looks up, the student's written answers when they ask for grading, and their results on each topic when they ask for questions, a test or a report. A course file the student shares never contains their answers.
+- Starting the agent from Groundly's own page works with Claude Code on macOS. Planned: doing the same with Codex and on Linux, studying from a phone, and backups.
+- Groundly is Paul Hondola's bachelor thesis project at Universitatea Politehnica Timișoara. MIT licence.
+
+### Install
+
+Install [uv](https://docs.astral.sh/uv/) first, then run these in a terminal. `my-course` is the name the student gives the course, in plain letters, digits, `-` and `_`, and the path is the folder that holds it. `groundly start` keeps running in the background and prints the address of Groundly's page, `http://127.0.0.1:8765/`. The first `groundly index` also downloads about 2.7 GB of models, and the first search another 2.3 GB.
+
+```sh
+uv tool install groundly
+groundly start
+groundly index my-course ~/path/to/folder
+claude mcp add --scope user groundly -- groundly mcp
+groundly skill install
+```
+
+The connect command is for Claude Code. For Codex it is `codex mcp add groundly -- groundly mcp`.
+
+Then the student says "map my-course" to the agent. Once the map is stored, they ask for questions on a topic and take the test on Groundly's page.
+
+## Pages
+
+- [Study](https://paulhondola.github.io/groundly/): what Groundly does for a student, a practice question to try, and which data can leave the computer
+- [Research](https://paulhondola.github.io/groundly/research.html): how search works, what was measured and its limits, and which comparisons are still planned
+- [Engineering](https://paulhondola.github.io/groundly/engineering.html): the core, the services around it, the module rules and the technologies
+
+## Source and design
+
+- [Repository](https://github.com/paulhondola/groundly): the source code
+- [Architecture and decisions](https://raw.githubusercontent.com/paulhondola/groundly/main/docs/superpowers/specs/2026-12-09-v2-architecture-design.md): what was decided and why
+- [Architecture map](https://raw.githubusercontent.com/paulhondola/groundly/main/docs/v2/architecture-map.md): one diagram per concern, with what is built and what is planned

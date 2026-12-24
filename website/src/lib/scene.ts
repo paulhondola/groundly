@@ -9,11 +9,11 @@ export type SceneView = {
 
 export type Scene = {
   beats: readonly (readonly [start: number, text: string])[]; // in order, the first at 0
-  still: number; // the moment shown with reduced motion
+  still: number; // the moment shown where the scene isn't pinned
   draw: (view: SceneView) => void;
 };
 
-/** The last line that has started. */
-export function lineAt(beats: Scene["beats"], t: number): string {
-  return beats.findLast(([start]) => start <= t)![1];
+/** The place in the list of the last line that has started. */
+export function beatAt(beats: Scene["beats"], t: number): number {
+  return beats.findLastIndex(([start]) => start <= t);
 }

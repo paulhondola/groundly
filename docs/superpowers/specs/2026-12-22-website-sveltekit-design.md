@@ -50,9 +50,9 @@ It shares no code with `apps/web`. It has its own dark theme.
 | `src/routes/+page.svelte` | The study page |
 | `src/routes/research/`, `src/routes/engineering/` | The other two pages |
 | `src/routes/swarm/` | The object catalogue, for us |
-| `static/` | Mark, grain, the fonts with their licences and, until they are ported, the old pages |
+| `static/` | Mark, grain, the home-screen icon, the picture for shared links, `sitemap.xml`, `llms.txt`, the fonts with their licences and, until they are ported, the old pages |
 
-Every route is pre-rendered. The build goes to `website/build` and is not committed, because nobody installs it. A `BASE_PATH` environment variable sets the base path, so that the site also works under a sub-folder such as GitHub Pages uses. All internal links and assets respect it. A `404.html` is built. It says that the page wasn't found and links to Study. This page needs JavaScript; without it, it is empty.
+Every route is pre-rendered. The build goes to `website/build` and is not committed, because nobody installs it. A `BASE_PATH` environment variable sets the base path, so that the site also works under a sub-folder such as GitHub Pages uses. All internal links and assets respect it. A `404.html` is built. It says that the page wasn't found and links to Study. It also does so without JavaScript.
 
 ## Order of the move
 
@@ -67,15 +67,15 @@ One page at a time: Study first, because it sets up everything shared, then Rese
 
 **Shapes.** All 20 objects and three agent drawings move over with their numbers unchanged. A shape is still a function from a dot count and an agent to a list of dots. A dot is either still (position, brightness, size) or moving (a path function, a starting point, a speed, an offset, brightness, size). These two become a TypeScript union. The random seed is still reset before each object is built, so a shape is always the same. Shape code uses no browser API. All of them move with Study, including those only Research and Engineering use.
 
-**Renderer.** The `Swarm` class keeps its behaviour: `show`, `scrub` and `pause`, the morph timing, the resize and visibility observers, and drawing only while visible. It gains `destroy()`, which stops the frame loop and disconnects both observers. It is created only in the browser. There is no renderer interface: the module boundary is enough until a second renderer exists.
+**Renderer.** The `Swarm` class keeps its behaviour: `show`, `scrub` and `pause`, the morph timing, the resize and visibility observers, and drawing only while visible. While nothing happens but the dots' own motion, it draws about 30 times a second. It gains `destroy()`, which stops the frame loop and disconnects both observers. It is created only in the browser. There is no renderer interface: the module boundary is enough until a second renderer exists.
 
 **In Svelte.** One component owns a canvas and its `Swarm`, and destroys it on unmount. Dots, scroll position and frame state never enter Svelte's reactive state. The scroll handler calls `scrub` directly.
 
-**Scroll stories.** A story takes its list of objects and its steps. The rule for a story with one more object than steps, the easing, the 900 px switch between layouts, and the dot counts (3,000 wide, 2,200 narrow) stay as they are. "Pause motion" still pauses both stories together, and leaves the mastery badge alone.
+**Scroll stories.** A story takes its list of objects and its steps. The rule for a story with one more object than steps, the easing, the 900 px switch between layouts, and the dot counts (3,000 wide, 2,200 narrow) stay as they are. "Pause motion" pauses both stories and the mastery badge together. A paused badge still changes shape when an answer masters the topic.
 
 **The catalogue.** `docs/design/swarm/index.html` loads the old `swarm.js`, so it moves to the `/swarm` route with everything it does now. No page links to it, and it is marked `noindex`. `docs/design/swarm/README.md` stays the written list, with its links and its "add an object" steps corrected.
 
-**Pinned scenes.** Research has one and Engineering has two: a canvas stays in place while scrolling plays a drawing, with one line of text at a time. They are not part of the swarm. One component replaces `scenes.js`. It takes the lines, the drawing function and the moment to show with reduced motion. The drawing functions keep their numbers and depend only on the canvas, its size and the time from 0 to 1.
+**Pinned scenes.** Research has one and Engineering has two: a canvas stays in place while scrolling plays a drawing, with one line of text at a time. They are not part of the swarm. One component replaces `scenes.js`. It takes the lines, the drawing function and the moment to show when nothing moves. With reduced motion, or on a screen too low or narrow for the drawing, nothing is pinned: one still drawing, with every line listed. A pinned scene shows which line it has reached and a link past its end. The drawing functions depend only on the canvas, its size and the time from 0 to 1.
 
 ## The pages
 
@@ -106,13 +106,13 @@ One page at a time: Study first, because it sets up everything shared, then Rese
 
 ### Accessibility
 
-Accessibility stays at least as good as today: keyboard use of the question, the tabs and the Research demos, visible focus, status messages announced, the decorative canvases hidden from screen readers. With reduced motion, the dots hold still, each scene switches at its midpoint, and the pause buttons are hidden.
+Accessibility stays at least as good as today: keyboard use of the question, the tabs and the Research demos, visible focus, status messages announced, the decorative canvases hidden from screen readers. With reduced motion, the dots hold still, each scene switches at its midpoint, and the pause buttons are hidden. The dots follow the setting while the page is open.
 
 ## Checks
 
 - **Shapes:** before the old file is deleted, a one-off script records sample dots from it, for every object and every agent it can be drawn with, including moving dots at several moments. The recorded file is committed, and a test compares the new shapes with it within a small tolerance.
 - **Drawing:** the same recording holds the dot positions, sizes and brightness the old renderer draws for several morphs, part-way and complete. The new renderer must match.
-- **Pinned scenes:** the same script records what each old scene draws at several moments, wide and narrow, before its page is ported. The new scene must match.
+- **Pinned scenes:** the same script records what each old scene draws at several moments, wide and narrow, before its page is ported. The new scene must match. A later, deliberate change to a scene updates its recording in the same commit.
 - **OCR scores and ranks:** unit tests hold the scores of the five mistakes and the order for every combination of switches, taken from the old page.
 - **Behaviour:** `tests/website/` runs Playwright for Python on the built site, as `tests/browser` does for the product page. It covers the practice question, the tabs, copy, pause, reduced motion, each page's text with JavaScript off, every link between pages in both the finished build and each step on the way, the Research demos, and no console errors. Without a build, these tests skip on a developer's machine and fail in CI.
 - **CI:** a `website` job runs install, lint, format, types, unit tests and build, then `tests/website`.

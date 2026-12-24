@@ -137,4 +137,20 @@
       grid-template-columns: minmax(0, 1fr);
     }
   }
+  @media (forced-colors: active) {
+    .paper mark {
+      color: CanvasText;
+    }
+    .got mark {
+      forced-color-adjust: none;
+      background: Highlight;
+      color: HighlightText;
+    }
+    .met i {
+      outline: 1px solid;
+    }
+    .met i::before {
+      background: CanvasText;
+    }
+  }
 </style>

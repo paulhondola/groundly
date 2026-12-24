@@ -1,6 +1,7 @@
 """The Engineering page: its two pinned scenes, the modules, the code excerpt and the tables."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -33,17 +34,38 @@ async def engineering(page, site):
     return page
 
 
-async def test_the_parts_not_built_yet_are_marked_planned(engineering):
-    marked = engineering.locator("#modules .mods li").filter(has=engineering.locator(".planned"))
-    await expect(marked.locator("b")).to_have_text(["runs"])
+async def test_only_the_parts_not_built_yet_are_marked_planned(engineering):
+    await expect(engineering.locator(".planned")).to_have_count(3)
     await expect(engineering.locator("#board-planned")).to_have_text(
-        "Planned The phone, the runs module, the agent bridge, the sandbox and the memory service."
+        "Planned The phone and the memory service."
     )
+    for cell in ("The agent Planned", "Seatbelt on macOS. Planned bubblewrap on Linux"):
+        await expect(engineering.get_by_role("cell", name=cell, exact=True)).to_be_visible()
+    await expect(engineering.locator('meta[name="description"]')).to_have_attribute(
+        "content", re.compile("and agents that run sealed in a sandbox")
+    )
+
+
+async def test_the_page_says_which_key_the_agent_never_holds(engineering):
     await expect(engineering.locator("#run h2")).to_have_text(
-        "An agent that never holds the key. Planned"
+        "An agent that never holds the run key."
     )
-    for row in ("The agent Planned", "Sandbox Planned"):
-        await expect(engineering.get_by_role("cell", name=row, exact=True)).to_be_visible()
+    text = await engineering.locator("main").evaluate(
+        "(main) => [...main.children].filter((part) => !part.matches('#board, #run'))"
+        ".map((part) => part.innerText).join(' ')"
+    )
+    assert re.findall(r"(\w+) keys?\b", text) == ["run", "run"]
+
+
+@pytest.mark.parametrize(("width", "height", "pace"), [(1440, 900, 0.51), (390, 844, 0.42)])
+async def test_the_scenes_keep_the_pace_of_the_one_on_research(
+    open_page, site, width, height, pace
+):
+    page = await open_page(viewport={"width": width, "height": height})
+    await page.goto(site + "engineering.html")
+    for name, lines in LINES.items():
+        tall = await page.locator(f"#{name}").evaluate("(scene) => scene.offsetHeight")
+        assert (tall / height - 1) / len(lines) == pytest.approx(pace, abs=0.02)
 
 
 async def test_both_scenes_tell_their_lines(engineering):

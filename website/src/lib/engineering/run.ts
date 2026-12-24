@@ -28,11 +28,14 @@ export const run: Scene = {
     const page = place(small ? 0.07 : 0.08, 0.5);
     const core = place(small ? 0.26 : 0.3, 0.5);
     const bridge = place(small ? 0.46 : 0.53, 0.5);
-    const dome = place(small ? 0.785 : 0.84, 0.5);
     const bw = small ? 66 : W * 0.07;
     const cw = small ? 80 : W * 0.084;
-    const [ph, chh, brh] = small ? [23, 27, 27] : [32, 58, 54];
-    const R = small ? Math.min(W * 0.27, H * 0.135) : Math.min(W * 0.138, H * 0.36);
+    const [ph, chh, brh] = small
+      ? [Math.min(23, H * 0.065), Math.min(27, H * 0.068), Math.min(27, H * 0.068)]
+      : [32, 58, 54];
+    const R = small ? Math.min(W * 0.27, H * 0.135) : Math.min(W * 0.138, H * 0.36, H * 0.5 - 48);
+    /* The sandbox's name goes below the dome, so both keep clear of the canvas's edge. */
+    const dome = place(small ? Math.min(0.785, 1 - (R + 46) / H) : 0.84, 0.5);
     /* Two lanes between the parts: orders go out on one, requests come back on the other. */
     const out: Point = small ? [14, 0] : [0, -13];
     const back: Point = small ? [-14, 0] : [0, 13];
@@ -53,7 +56,7 @@ export const run: Scene = {
       "Page",
       "SvelteKit",
       1,
-      1 + 2 * press,
+      1 + 1.5 * press,
     );
     part(core, cw, chh, "Core", "FastAPI", 1, 1.2);
     part(
@@ -88,8 +91,8 @@ export const run: Scene = {
       }
     word("Sandbox", dome[0], dome[1] + R + 24, small ? 14 : 16, sealed, 600);
     word(
-      small ? "Seatbelt, bubblewrap" : "Seatbelt on macOS, bubblewrap on Linux",
-      dome[0],
+      small ? "Seatbelt" : "Seatbelt on macOS, bubblewrap planned",
+      small ? dome[0] : Math.min(dome[0], W - 132),
       dome[1] + R + (small ? 41 : 44),
       small ? 11.5 : 13.5,
       0.7 * sealed,
@@ -124,8 +127,8 @@ export const run: Scene = {
     const testing = during(t, 0.43, 0.555);
     const refused: [x: number, y: number, name: string][] = small
       ? [
-          [-R * 1.02, R * 0.9, "Home folder"],
-          [R * 1.02, R * 0.9, "Other files"],
+          [-Math.max(68, R * 1.02), R * 0.9, "Home folder"],
+          [Math.max(68, R * 1.02), R * 0.9, "Other files"],
         ]
       : [
           [-R * 0.3, -R * 1.2, "Home folder"],
@@ -148,7 +151,7 @@ export const run: Scene = {
         );
     });
     const online: Point = small
-      ? [Math.min(W - 42, dome[0] + R + 40), dome[1] - R * 0.6]
+      ? [Math.min(W - 42, dome[0] + Math.max(98, R + 40)), dome[1] - R * 0.6]
       : [Math.min(W - 48, dome[0] + R * 0.95), dome[1] - R * 1.12];
     const leaving: Point = [dome[0] + aw * 0.8, dome[1] - ah];
     wire(leaving, online, 0.5 * testing);
@@ -197,7 +200,8 @@ export const run: Scene = {
     travel(...toCore, 0.868, 0.02, true);
     travel(...toPage, 0.895, 0.025);
 
-    const noteAt: Point = small ? [core[0], core[1] - chh - 15] : [core[0], core[1] + chh + 32];
+    const above = Math.min(15, (core[1] - chh - page[1] - ph - 9) / 2); // midway to the page
+    const noteAt: Point = small ? [core[0], core[1] - chh - above] : [core[0], core[1] + chh + 32];
     const size = small ? 13 : 15;
     const checking = during(t, 0.68, 0.752);
     ["Key", "Course", "Tool"].forEach((name, i) =>

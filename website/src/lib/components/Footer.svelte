@@ -31,4 +31,8 @@
     gap: 12px 40px;
     justify-content: space-between;
   }
+  /* A thumb's height. Padding on inline text moves nothing around it. */
+  a {
+    padding-block: 13px;
+  }
 </style>
