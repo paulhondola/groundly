@@ -62,3 +62,14 @@ def test_the_committed_build_uses_the_tree_route():
     assert "/api/subjects/{subject}/tree" in bundle
     assert "groundly skill install" in bundle
     assert "?tab=material" in bundle
+
+
+def test_the_committed_build_has_the_sidebar():
+    from pathlib import Path
+
+    import groundly_server
+
+    static = Path(groundly_server.__file__).parent / "static" / "_app"
+    bundle = "\n".join(p.read_text() for p in static.rglob("*.js"))
+    assert "/api/progress" in bundle
+    assert "groundly index <name> <folder>" in bundle

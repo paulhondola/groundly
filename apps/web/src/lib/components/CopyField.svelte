@@ -27,6 +27,7 @@
 <div class="flex flex-wrap gap-2">
   <input
     bind:this={field}
+    type="text"
     readonly
     value={text}
     aria-label={label}

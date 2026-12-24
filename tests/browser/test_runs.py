@@ -167,9 +167,19 @@ async def bad_run(rc, flow: str = "map", **body) -> int:
     return job_id
 
 
+def courses(page: Page):
+    return page.get_by_role("navigation", name="Courses", exact=True)
+
+
+async def leave_and_return(page: Page) -> None:
+    """Leave the course for Settings and open it again from its row."""
+    await courses(page).get_by_role("link", name="Settings").click()
+    await courses(page).get_by_role("link", name="demo", exact=True).click()
+
+
 async def reopen(page: Page, site) -> None:
-    await page.goto(site.url)
-    await page.get_by_role("link", name="demo", exact=True).click()
+    await page.goto(f"{site.url}/settings")
+    await courses(page).get_by_role("link", name="demo", exact=True).click()
 
 
 def seen(page: Page):
@@ -296,8 +306,7 @@ async def test_an_ended_strip_goes_when_the_course_is_opened_again(run_site, pag
     await expect(strip(page)).to_contain_text(NOTHING, timeout=RAN)
     finished = (await rc.client.get("/api/jobs")).json()["jobs"][0]["finished_at"]
     await marked(page, finished)
-    await page.get_by_role("navigation", name="Breadcrumb").get_by_role("link").click()
-    await page.get_by_role("link", name="demo", exact=True).click()
+    await leave_and_return(page)
     await expect(create(page)).to_be_visible()
     await expect(strip(page)).to_have_text("")
 
@@ -666,16 +675,14 @@ async def test_the_strip_keeps_the_focus_in_a_phone_sheet(run_site, page):
     assert await page.evaluate("document.activeElement !== document.body")
 
 
-async def test_the_button_fits_its_card_on_a_phone(run_site, page):
+async def test_the_button_fits_a_phone(run_site, page):
     rc = run_site
     await rc.course()
     await page.set_viewport_size({"width": 390, "height": 844})
-    await page.goto(rc.url)
-    card = page.get_by_role("listitem").filter(has=create(page)).locator("div").first
+    await page.goto(f"{rc.url}/s/demo")
     await expect(create(page)).to_be_visible()
-    outer, inner = await card.bounding_box(), await create(page).bounding_box()
-    assert outer and inner
-    assert inner["x"] + inner["width"] < outer["x"] + outer["width"], (inner, outer)
+    inner = await create(page).bounding_box()
+    assert inner and inner["x"] >= 0 and inner["x"] + inner["width"] <= 390, inner
 
 
 async def test_a_second_click_is_refused_with_the_first_jobs_cause(run_site, page):
@@ -711,7 +718,7 @@ async def test_a_run_started_and_stopped_elsewhere_shows_in_every_tab(run_site, 
     rc.script(SLEEP)
     second = await page.context.new_page()
     await page.goto(f"{rc.url}/s/demo")
-    await second.goto(rc.url)
+    await second.goto(f"{rc.url}/s/demo")
     await expect(create(page)).to_be_visible()
     await expect(create(second)).to_be_visible()
     await listeners(rc.app, 2)
@@ -730,7 +737,7 @@ async def test_the_end_of_a_map_run_stays_beside_the_new_map(run_site, page):
     topic = await _topic(rc)
     rc.script(_submit_tree(topic), summary="Mapped it.")
     second = await page.context.new_page()
-    await second.goto(rc.url)
+    await second.goto(f"{rc.url}/s/demo")
     await page.goto(f"{rc.url}/s/demo")
     await create(page).click()
     await expect(page.get_by_role("button", name=topic["title"]).first).to_be_visible(timeout=RAN)
@@ -765,7 +772,8 @@ async def test_no_place_asks_for_agents_while_it_offers_nothing(run_site, page):
         await _tool(rc, "submit_tree", subject=subject, tree=[await _topic(rc, subject)])
     agents = asked(page)
     await page.goto(rc.url)
-    await expect(page.get_by_text("1 materials")).to_have_count(2)
+    await expect(courses(page).get_by_role("listitem")).to_have_count(2)
+    await expect(courses(page)).to_contain_text("mastered")
     await page.wait_for_timeout(1500)
     assert agents == []
 
@@ -812,8 +820,7 @@ async def test_an_ended_strip_survives_closing_and_reopening_the_topic_panel(run
     await expect(strip(page, "Question")).to_contain_text(NOTHING)
 
     # Leaving the page forgets it.
-    await page.get_by_role("navigation", name="Breadcrumb").get_by_role("link").click()
-    await page.get_by_role("link", name="demo", exact=True).click()
+    await leave_and_return(page)
     await open_topic(page, name)
     await expect(button(page, "Write questions")).to_be_visible()
     await expect(strip(page, "Question")).to_have_text("")
@@ -870,7 +877,7 @@ async def test_grade_now_shows_for_another_attempts_answers(run_site, page):
 async def test_a_refused_start_says_why(run_site, page, monkeypatch, why):
     rc = run_site
     await rc.course()
-    await page.goto(rc.url)
+    await page.goto(f"{rc.url}/s/demo")
     await expect(create(page)).to_be_visible()
     cause = {
         "queue_full": "runs are already waiting — try again when one starts",
@@ -910,8 +917,8 @@ async def test_where_runs_cant_start_the_sentence_and_the_cause_are_shown(site, 
     cause = "this test has no sandbox"
     await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
 
-    await page.goto(site.url)
-    await expect(page.get_by_text("1 materials")).to_be_visible()
+    await page.goto(f"{site.url}/settings")
+    await expect(courses(page).get_by_role("link", name="demo", exact=True)).to_be_visible()
     await page.wait_for_timeout(1000)
     await expect(page.get_by_text(cause)).to_have_count(0)
     await expect(page.get_by_text("map my demo course")).to_have_count(0)

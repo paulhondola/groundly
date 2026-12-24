@@ -129,9 +129,31 @@ export function followEvents(client: QueryClient): () => void {
     else if (!source) open();
   }
 
+  // A course made outside the page is in no list until its first reading ends: ask for the list
+  // once for each such job.
+  const askedFor = new Set<number>();
+  const unsubscribe = client.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "success") return;
+    const jobs = client.getQueryData<Schemas["JobList"]>(["jobs"])?.jobs;
+    const list = client.getQueryData<Schemas["SubjectList"]>(["subjects"]);
+    if (!jobs || !list) return;
+    const known = new Set([...list.subjects, ...list.broken].map((s) => s.name.toLowerCase()));
+    const fresh = jobs.filter(
+      (j) =>
+        j.kind === "index" &&
+        !FINISHED.has(j.state) &&
+        !askedFor.has(j.id) &&
+        !known.has(j.subject.toLowerCase()),
+    );
+    if (!fresh.length) return;
+    for (const job of fresh) askedFor.add(job.id);
+    void reread({ queryKey: ["subjects"] });
+  });
+
   document.addEventListener("visibilitychange", watch);
   watch();
   return () => {
+    unsubscribe();
     document.removeEventListener("visibilitychange", watch);
     waiting.forEach(clearTimeout);
     close();

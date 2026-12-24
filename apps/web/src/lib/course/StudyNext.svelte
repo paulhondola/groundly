@@ -33,9 +33,6 @@
   const test = $derived(`/s/${encodeURIComponent(subject)}/test`);
 </script>
 
-<!-- An agent can remove or rebuild the course from its own chat, which nothing announces. -->
-<svelte:window onfocus={() => void standings.refetch()} />
-
 {#snippet card(heading: string, title: string | null, line: string, href: string, action: string)}
   <section
     aria-labelledby="study-next-title"

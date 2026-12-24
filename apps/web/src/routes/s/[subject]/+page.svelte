@@ -13,6 +13,7 @@
   import { endedBadly, type JobInfo, jobQuery, jobsQuery } from "#lib/jobs/queries.js";
   import { progressQuery, attemptsQuery, treeQuery } from "#lib/practice/queries.js";
   import { stripOf } from "#lib/runs/visit.svelte.js";
+  import { write } from "#lib/storage.js";
   import { outlineQuery, subjectsQuery } from "#lib/subjects/queries.js";
   import type { PageProps } from "./$types.js";
 
@@ -35,6 +36,11 @@
   const broken = $derived(subjects.data?.broken.find((s) => s.name === params.subject));
   // A list read before this page was opened may predate the course.
   const gone = $derived(!!subjects.data && subjects.isFetchedAfterMount && !course && !broken);
+
+  // `/` comes back here. A mistyped address doesn't replace the course opened last.
+  $effect(() => {
+    if (course) write("groundly:last", course.name);
+  });
 
   const jobs = createQuery(() => jobsQuery());
   const courseJobs = $derived(jobsOf(params.subject, subjects.data, jobs.data?.jobs ?? []));
@@ -98,11 +104,11 @@
     void tree.refetch();
     void progress.refetch();
     void attempts.refetch();
-    void subjects.refetch();
   }
 
   function again() {
     refresh();
+    void subjects.refetch();
     void jobs.refetch();
     for (const detail of details) void detail.refetch();
   }
@@ -164,15 +170,11 @@
 
 <main class="mx-auto flex max-w-6xl flex-col gap-6 p-4 md:p-8">
   <header class="flex items-center justify-between gap-3">
-    <nav aria-label="Breadcrumb">
-      <a href="/" class="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
-        <img src="/groundly-mark-light.svg" alt="" class="size-6 dark:hidden" />
-        <img src="/groundly-mark-dark.svg" alt="" class="hidden size-6 dark:block" />
-        <span>Groundly</span>
-      </a>
-    </nav>
+    <a href="/" class="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground md:hidden">
+      Courses
+    </a>
     {#if usableAnywhere && !broken && !gone}
-      <Button href={`/s/${encodeURIComponent(params.subject)}/test?n=10`} size="sm">
+      <Button href={`/s/${encodeURIComponent(params.subject)}/test?n=10`} size="sm" class="ml-auto">
         Test the whole course
       </Button>
     {/if}

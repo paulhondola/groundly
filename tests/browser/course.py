@@ -64,7 +64,7 @@ async def tree(site) -> list[dict]:
 
 def tab_of(page, name: str):
     """The link of a course's tab; a count or a mark may follow its name."""
-    links = page.get_by_role("navigation", name="Course").get_by_role("link")
+    links = page.get_by_role("navigation", name="Course", exact=True).get_by_role("link")
     return links.filter(has_text=name)
 
 

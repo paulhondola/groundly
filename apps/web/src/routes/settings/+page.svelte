@@ -14,7 +14,7 @@
 
 <main class="mx-auto flex max-w-3xl flex-col gap-10 p-4 sm:p-8">
   <header class="flex flex-col gap-2">
-    <a href="/" class="self-start text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground">
+    <a href="/" class="self-start text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground md:hidden">
       Courses
     </a>
     <h1 class="text-xl font-semibold">Settings</h1>
