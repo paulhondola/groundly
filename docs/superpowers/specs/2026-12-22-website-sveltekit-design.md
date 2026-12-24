@@ -65,7 +65,7 @@ One page at a time: Study first, because it sets up everything shared, then Rese
 
 ## The swarm
 
-**Shapes.** All 20 objects and three agent drawings move over with their numbers unchanged. A shape is still a function from a dot count and an agent to a list of dots. A dot is either still (position, brightness, size) or moving (a path function, a starting point, a speed, an offset, brightness, size). These two become a TypeScript union. The random seed is still reset before each object is built, so a shape is always the same. Shape code uses no browser API. All of them move with Study, including those only Research and Engineering use.
+**Shapes.** All 20 objects and three agent drawings move over with their numbers unchanged. Five of them were [deleted later](#layout-and-css). A shape is still a function from a dot count and an agent to a list of dots. A dot is either still (position, brightness, size) or moving (a path function, a starting point, a speed, an offset, brightness, size). These two become a TypeScript union. The random seed is still reset before each object is built, so a shape is always the same. Shape code uses no browser API. All of them move with Study, including those only Research and Engineering use.
 
 **Renderer.** The `Swarm` class keeps its behaviour: `show`, `scrub` and `pause`, the morph timing, the resize and visibility observers, and drawing only while visible. While nothing happens but the dots' own motion, it draws about 30 times a second. It gains `destroy()`, which stops the frame loop and disconnects both observers. It is created only in the browser. There is no renderer interface: the module boundary is enough until a second renderer exists.
 
@@ -73,7 +73,7 @@ One page at a time: Study first, because it sets up everything shared, then Rese
 
 **Scroll stories.** A story takes its list of objects and its steps. The rule for a story with one more object than steps, the easing, the 900 px switch between layouts, and the dot counts (3,000 wide, 2,200 narrow) stay as they are. "Pause motion" pauses both stories and the mastery badge together. A paused badge still changes shape when an answer masters the topic.
 
-**The catalogue.** `docs/design/swarm/index.html` loads the old `swarm.js`, so it moves to the `/swarm` route with everything it does now. No page links to it, and it is marked `noindex`. `docs/design/swarm/README.md` stays the written list, with its links and its "add an object" steps corrected.
+**The catalogue.** `docs/design/swarm/index.html` loads the old `swarm.js`, so it moves to the `/swarm` route with everything it does now. Its comparisons were [deleted later](#layout-and-css). No page links to it, and it is marked `noindex`. `docs/design/swarm/README.md` stays the written list, with its links and its "add an object" steps corrected.
 
 **Pinned scenes.** Research has one and Engineering has two: a canvas stays in place while scrolling plays a drawing, with one line of text at a time. They are not part of the swarm. One component replaces `scenes.js`. It takes the lines, the drawing function and the moment to show when nothing moves. With reduced motion, or on a screen too low or narrow for the drawing, nothing is pinned: one still drawing, with every line listed. A pinned scene shows which line it has reached and a link past its end. The drawing functions depend only on what they are given: the canvas, its size, the ink and background colours, and the time from 0 to 1.
 
@@ -118,7 +118,7 @@ Decided on 2026-12-24, after the port, for [issue 86](https://github.com/paulhon
 - **Colours have names.** A colour used in more than one place is in the theme in `src/app.css`, named for what it is for. Canvas drawings and charts read the same names. A colour used once may stay where it is used.
 - **Shared data has one home:** the list of pages in one file, and the address and commit of the linked source in another. `sitemap.xml`, `llms.txt` and the lists in the tests stay separate, because the tests compare them.
 - **The recorded drawings stay.** They caught wrong drawings that the browser tests missed.
-- **Rejected dot objects go.** Six objects appear only on `/swarm`. The five marked "Not used" in the [object list](../../design/swarm/README.md) are deleted. The dome is marked "Agreed" but is on no page, so whether it stays is still open.
+- **Rejected dot objects go.** Five objects that were never used on a page are deleted, with the comparisons on `/swarm` that showed them. The dome in the [object list](../../design/swarm/README.md) is marked "Agreed" but is on no page except `/swarm`, so whether it stays is still open.
 
 Three layouts were compared with leaving Research as it was, by adding the same second comparison card to each: sections as components, the same with CSS modules, and everything beside the route. The change took about as many new lines in all four, so the split is for finding things, not for smaller changes.
 
