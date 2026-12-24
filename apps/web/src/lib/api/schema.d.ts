@@ -257,6 +257,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/progress": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Standings */
+    get: operations["standings_api_progress_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/runs/agents": {
     parameters: {
       query?: never;
@@ -698,7 +715,8 @@ export interface components {
     };
     /**
      * BrokenSubject
-     * @description A subject whose manifest.json or sources.toml cannot be read; `error` names the fault.
+     * @description A subject that cannot be read. `error` names a known fault, and says only that the data
+     *     can't be read for any other.
      */
     BrokenSubject: {
       /** Error */
@@ -849,6 +867,22 @@ export interface components {
       name: string;
       /** Size */
       size: number;
+    };
+    /** FailedFile */
+    FailedFile: {
+      /** Error */
+      error: string | null;
+      /** Path */
+      path: string;
+      /** Source */
+      source: string;
+    };
+    /** FileCounts */
+    FileCounts: {
+      /** Failed */
+      failed: number;
+      /** Read */
+      read: number;
     };
     /** FileOutcome */
     FileOutcome: {
@@ -1005,6 +1039,7 @@ export interface components {
       created_at: string;
       /** Error */
       error: string | null;
+      files?: components["schemas"]["FileCounts"] | null;
       /** Finished At */
       finished_at: string | null;
       /** Id */
@@ -1081,6 +1116,7 @@ export interface components {
       created_at: string;
       /** Error */
       error: string | null;
+      files?: components["schemas"]["FileCounts"] | null;
       /** Finished At */
       finished_at: string | null;
       /** Id */
@@ -1208,6 +1244,8 @@ export interface components {
       cause: string | null;
       /** Children Mb */
       children_mb: number | null;
+      /** Ended */
+      ended?: ("asleep" | "failed") | null;
       /** Memory Mb */
       memory_mb: number | null;
       /** Models */
@@ -1264,8 +1302,9 @@ export interface components {
     };
     /**
      * RunInfo
-     * @description `gate_writes` and `isolation` are None until the run ends, and for a run a crashed Core
-     *     left.
+     * @description `gate_writes` holds a working run's counts so far in the job list and detail, and its
+     *     final counts once it ends. `isolation` is None until the run ends. Both are None for a run a
+     *     crashed Core left.
      */
     RunInfo: {
       /** Agent */
@@ -1356,6 +1395,8 @@ export interface components {
       cause: string | null;
       /** Children Mb */
       children_mb: number | null;
+      /** Ended */
+      ended?: ("asleep" | "failed") | null;
       /** Memory Mb */
       memory_mb: number | null;
       /**
@@ -1368,8 +1409,38 @@ export interface components {
     SourceInfo: {
       /** Available */
       available: boolean;
+      /**
+       * Mode
+       * @default linked
+       * @enum {string}
+       */
+      mode: "linked" | "copied";
       /** Name */
       name: string;
+    };
+    /**
+     * Standing
+     * @description One course's mastery at a glance. `topics` counts topics without subtopics, 0 without a
+     *     map; `bank` is the marker a drawn test carries, null before the course has a bank.
+     */
+    Standing: {
+      /** Awaiting Review */
+      awaiting_review: number;
+      /** Bank */
+      bank: string | null;
+      /** Mastered */
+      mastered: number;
+      /** Subject */
+      subject: string;
+      /** Topics */
+      topics: number;
+    };
+    /** Standings */
+    Standings: {
+      /** Broken */
+      broken: components["schemas"]["BrokenSubject"][];
+      /** Subjects */
+      subjects: components["schemas"]["Standing"][];
     };
     /** Status */
     Status: {
@@ -1381,8 +1452,22 @@ export interface components {
       /** Version */
       version: string;
     };
+    /**
+     * StudyNext
+     * @description A topic without subtopics; `last_practised_at` is null for one never practised.
+     */
+    StudyNext: {
+      /** Id */
+      id: number;
+      /** Last Practised At */
+      last_practised_at: string | null;
+      /** Title */
+      title: string;
+    };
     /** SubjectInfo */
     SubjectInfo: {
+      /** Created At */
+      created_at: string;
       /** Indexed */
       indexed: boolean;
       /** Mapped */
@@ -1405,6 +1490,11 @@ export interface components {
     };
     /** SubjectOutline */
     SubjectOutline: {
+      /**
+       * Failed
+       * @default []
+       */
+      failed: components["schemas"]["FailedFile"][];
       /** Sources */
       sources: components["schemas"]["OutlineNode"][];
       /** Subject */
@@ -1416,6 +1506,7 @@ export interface components {
     SubjectProgress: {
       /** Awaiting Review */
       awaiting_review: number;
+      study_next?: components["schemas"]["StudyNext"] | null;
       /** Subject */
       subject: string;
       /** Topics */
@@ -1964,6 +2055,26 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  standings_api_progress_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Standings"];
         };
       };
     };

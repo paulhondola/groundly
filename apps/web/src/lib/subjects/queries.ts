@@ -11,3 +11,36 @@ export const subjectsQuery = () =>
       return data;
     },
   });
+
+export const outlineQuery = (subject: string) =>
+  queryOptions({
+    queryKey: ["outline", subject],
+    queryFn: async () => {
+      const { data, error } = await api.GET("/api/subjects/{subject}/outline", {
+        params: { path: { subject } },
+      });
+      if (error) throw new Error(message(error, `could not load ${subject}`));
+      return data;
+    },
+  });
+
+/**
+ * A search runs only when it is asked for, because it starts a service: no focus, reconnect or
+ * return to the tab repeats it, and it isn't kept once it leaves the screen.
+ */
+export const searchQuery = (subject: string, q: string | null) =>
+  queryOptions({
+    queryKey: ["search", subject, q],
+    enabled: q !== null,
+    queryFn: async () => {
+      const { data, error } = await api.GET("/api/subjects/{subject}/search", {
+        params: { path: { subject }, query: { q: q! } },
+      });
+      if (error) throw new Error(message(error, "search failed"));
+      return data;
+    },
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });

@@ -1,5 +1,8 @@
 """Results, past tests and progress, against a real question bank and progress.db."""
 
+import asyncio
+import sqlite3
+
 import pytest
 from groundly_server.modules.grounding.domain import PlannedTopic, shape
 from groundly_server.modules.practice import (
@@ -9,6 +12,7 @@ from groundly_server.modules.practice import (
     Review,
     UnknownAttempt,
 )
+from groundly_server.modules.subjects import Manifest
 
 from tests.server.practice_bank import Bank, passage
 
@@ -214,3 +218,64 @@ async def test_a_question_removed_between_the_two_reads_shows_as_removed(bank):
     result = await bank.result(made, reader=Stale())
     assert [a.removed for a in result.answers] == [True, False]
     assert result.answers[0].stem is None and result.answers[1].stem is not None
+
+
+async def test_last_practised_follows_attempts_not_clocks(bank):
+    one, two = bank.subs
+    assert (await _progress(bank)).study_next.model_dump() == {
+        "id": one,
+        "title": "One",
+        "last_practised_at": None,
+    }
+    await bank.submit(_all(bank, one))
+    await bank.submit(_all(bank, two), token="t2")
+    await bank.submit(_all(bank, one)[:1], token="t3")
+    with sqlite3.connect(bank.progress_file()) as conn:
+        for attempt_id, at in ((1, "2030-01-01"), (2, "2029-01-01"), (3, "2020-01-01")):
+            conn.execute("UPDATE attempts SET submitted_at = ? WHERE id = ?", (at, attempt_id))
+        conn.execute("UPDATE answers SET reviewed_at = '2031-01-01'")
+    # Two was practised longest ago; its attempt is the second
+    assert (await _progress(bank)).study_next.last_practised_at == "2029-01-01"
+    await bank.submit(_all(bank, two)[:1], token="t4")
+    with sqlite3.connect(bank.progress_file()) as conn:
+        conn.execute("UPDATE attempts SET submitted_at = '2019-01-01' WHERE id = 4")
+    shown = (await _progress(bank)).study_next
+    assert (shown.id, shown.last_practised_at) == (one, "2020-01-01")
+
+
+async def test_standings_count_leaves_only(bank):
+    one, _two = bank.subs
+    for token in ("a", "b", "c"):  # 12 graded right answers on One, 3 written ones waiting
+        await bank.submit(_all(bank, one), token=token)
+    reply = await bank.standings()
+    (standing,) = reply.subjects
+    assert reply.broken == []
+    assert (standing.subject, standing.topics, standing.mastered) == ("os", 2, 1)
+    assert standing.awaiting_review == (await _progress(bank)).awaiting_review == 3
+
+
+async def test_a_standing_holds_the_marker_a_drawn_test_has(bank, tmp_path):
+    async def marker():
+        return {s.subject: s.bank for s in (await bank.standings()).subjects}
+
+    first = (await bank.draw()).bank
+    assert first is not None and (await marker())["os"] == first
+    await bank.remove(*(q for ids in bank.ids.values() for q in ids))  # or a re-map is refused
+    await bank.maps.replace(
+        "os",
+        [PlannedTopic(None, "Other", "Other", (passage("t-other"),), ())],
+        shape(await bank.maps.read("os")),
+    )
+    assert [t.title for t in (await bank.maps.read("os"))] == ["Other"]
+    assert (await marker())["os"] == first
+    bank.registry.write_manifest(Manifest("bare", None, "t"))
+    assert (await marker())["bare"] is None
+    bank.forget()
+    again = await Bank(tmp_path).build()
+    assert (await marker())["os"] == (await again.draw()).bank != first
+
+
+async def test_standings_need_no_admission(bank):
+    async with bank.admissions.admission("os"):
+        reply = await asyncio.wait_for(bank.standings(), 5)
+    assert [s.subject for s in reply.subjects] == ["os"]

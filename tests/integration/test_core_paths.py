@@ -210,6 +210,7 @@ async def test_outline_keeps_the_folder_tree(core, tmp_path):
     }
     async with Client(app.state.mcp) as mcp:
         result = await mcp.call_tool("outline", {"subject": "demo"})
+    assert body.pop("failed") == []
     assert result.structured_content == {
         **body,
         "topics": [],

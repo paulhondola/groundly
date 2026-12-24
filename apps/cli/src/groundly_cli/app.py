@@ -194,9 +194,12 @@ def _run_line(job: JobInfo, run: RunInfo) -> list[str]:
     parts = [f"{run.flow} run"]
     if run.topic_id is not None:
         parts.append(f"topic {run.topic_id}")
-    # None until the run ends, and for one that a crashed Core left.
+    # Counts so far while it works; None for a queued run and one that a crashed Core left.
     if (writes := run.gate_writes) is not None:
-        if run.flow == "map":
+        stored = {"map": writes.maps, "write": writes.questions, "grade": writes.reviews}
+        if job.state in ("running", "cancelling") and not stored[run.flow]:
+            pass  # a working run that stored nothing yet shows no counts
+        elif run.flow == "map":
             parts.append(_count(writes.maps, "map"))
         elif run.flow == "write":
             parts.append(f"{_count(writes.questions, 'question')}, {writes.rejected} rejected")

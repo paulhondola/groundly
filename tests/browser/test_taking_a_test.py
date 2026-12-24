@@ -583,3 +583,54 @@ async def test_a_saved_check_is_validated_on_reload(site, page, damage):
     else:
         assert after["token"] != before["token"] and after["checks"] == {}
         await expect(page.locator("input").first).to_be_enabled()
+
+
+async def _answered(site, page) -> str:
+    """A whole-course test with one answer; its token."""
+    await _course(site, kinds=False, count=2)
+    await page.goto(_url(site))
+    await expect(page.get_by_text("Question 1 of 2")).to_be_visible()
+    await page.keyboard.press("1")
+    await expect(page.locator("input:checked")).to_have_count(1)
+    return (await _stored(page, None))["token"]
+
+
+async def _opens_the_stored_test(page, token: str) -> None:
+    await expect(page.get_by_text("Question 1 of 2")).to_be_visible()
+    await expect(page.locator("input:checked")).to_have_count(1)
+    assert (await _stored(page, None))["token"] == token
+
+
+@pytest.mark.parametrize("how", ["unreachable", "refused"])
+async def test_a_stored_test_opens_when_the_standings_cannot_be_read(site, page, how):
+    token = await _answered(site, page)
+
+    async def fail(route):
+        if how == "unreachable":
+            await route.abort()
+        else:
+            await route.fulfill(status=500, json={"detail": "no"})
+
+    await page.route("**/api/progress", fail)
+    await page.reload()
+    await _opens_the_stored_test(page, token)
+    # Nobody can tell whose it is, so Map offers it too.
+    await page.get_by_role("link", name="Back to demo").click()
+    card = page.get_by_role("region", name="Unfinished test")
+    await expect(card).to_contain_text("1 of 2 answered")
+
+
+async def test_a_stored_test_opens_while_the_course_list_hangs(site, page):
+    token = await _answered(site, page)
+    release = asyncio.Event()
+
+    async def hang(route):
+        await release.wait()
+        await route.continue_()
+
+    await page.route("**/api/subjects", hang)
+    await page.reload()
+    try:
+        await _opens_the_stored_test(page, token)
+    finally:
+        release.set()

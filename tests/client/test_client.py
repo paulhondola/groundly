@@ -128,7 +128,7 @@ def test_a_run_job_round_trips():
 def test_subject_calls_use_their_routes():
     sent = []
     info = {"name": "os", "title": "OS", "materials": 0, "sources": []}
-    info |= {"indexed": False, "mapped": False}
+    info |= {"indexed": False, "mapped": False, "created_at": "t"}
     replies = {
         "/api/subjects": {"subjects": [info], "broken": []},
         "/api/subjects/os/title": info,

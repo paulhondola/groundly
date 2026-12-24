@@ -4,7 +4,7 @@
   let { params, children }: LayoutProps = $props();
 </script>
 
-<!-- One subject's filter, selection and drawer never carry over to another. -->
+<!-- One subject's filter, selection and search never carry over to another. -->
 {#key params.subject}
   {@render children()}
 {/key}

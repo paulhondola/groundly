@@ -416,6 +416,10 @@ class JobRunner:
                 if pending:
                     log.warning("the job workers are still unwinding after shutdown")
 
+    def live_counts(self) -> dict[int, dict[str, int]]:
+        """What each working run has written so far, by job id."""
+        return {job_id: self._so_far(run)[0] for job_id, run in self._working.items()}
+
     def _so_far(self, run: _Run) -> tuple[dict[str, int], str]:
         """What a working run has written: its outcome once the executor returned it."""
         if run.outcome is not None:
@@ -667,9 +671,11 @@ class JobRunner:
                     if self._stopped:
                         span.set_attribute("groundly.outcome", "interrupted")
                     raise
-                except Exception as exc:
-                    log.exception("job %s failed unexpectedly", job_id)
-                    error = f"unexpected error: {exc}"
+                except Exception as exc:  # noqa: BLE001 - logged below, by kind only
+                    # Its text can quote SQL and file names: only its kind is kept or logged.
+                    kind = type(exc).__name__
+                    log.error("job %s failed unexpectedly: %s", job_id, kind)
+                    error = f"unexpected error ({kind})"
 
                 async with self._lock:
                     if self._stopped:
@@ -736,17 +742,27 @@ class RetryJob(Command[Job]):
     job_id: int
 
 
+@dataclass(frozen=True)
+class ListedJob:
+    """A job as it is read: a working run with its counts so far, an index job with the files
+    it read and failed."""
+
+    job: Job
+    files: tuple[int, int] | None
+
+
 @query
 @dataclass(frozen=True)
-class ListJobs(Query[list[Job]]):
-    """Newest first."""
+class ListJobs(Query[list[ListedJob]]):
+    """Newest first: the newest `limit` jobs, and each older one that is unfinished or is the
+    last to have ended of its kind."""
 
     limit: int = 50
 
 
 @query
 @dataclass(frozen=True)
-class GetJob(Query[tuple[Job, list[FileOutcome]]]):
+class GetJob(Query[tuple[ListedJob, list[FileOutcome]]]):
     """A job with its per-file outcomes in the order recorded."""
 
     job_id: int
@@ -889,20 +905,41 @@ class RetryJobHandler:
             return await self._runner.retry(cmd.job_id)
 
 
-class ListJobsHandler:
-    def __init__(self, store: JobStore) -> None:
-        self._store = store
+async def _listed(
+    store: JobStore, live: dict[int, dict[str, int]], jobs: list[Job]
+) -> list[ListedJob]:
+    """`live` must have been taken before `jobs` were read: a run that ended in between then
+    shows its stored counts, never none."""
+    files = await store.file_counts([j.id for j in jobs if j.kind == "index" and j.id])
+    listed = []
+    for job in jobs:
+        assert job.id is not None
+        if job.state in _ACTIVE and job.id in live:
+            job = replace(job, gate_writes=live[job.id])
+        counts = files.get(job.id or 0, (0, 0)) if job.kind == "index" else None
+        listed.append(ListedJob(job, counts))
+    return listed
 
-    async def handle(self, q: ListJobs) -> list[Job]:
-        return await self._store.recent(q.limit)
+
+class ListJobsHandler:
+    def __init__(self, store: JobStore, runner: JobRunner) -> None:
+        self._store = store
+        self._runner = runner
+
+    async def handle(self, q: ListJobs) -> list[ListedJob]:
+        live = self._runner.live_counts()
+        return await _listed(self._store, live, await self._store.listed(q.limit))
 
 
 class GetJobHandler:
-    def __init__(self, store: JobStore) -> None:
+    def __init__(self, store: JobStore, runner: JobRunner) -> None:
         self._store = store
+        self._runner = runner
 
-    async def handle(self, q: GetJob) -> tuple[Job, list[FileOutcome]]:
+    async def handle(self, q: GetJob) -> tuple[ListedJob, list[FileOutcome]]:
+        live = self._runner.live_counts()
         job = await self._store.get(q.job_id)
         if job is None:
             raise JobNotFound(q.job_id)
-        return job, await self._store.items(q.job_id)
+        (listed,) = await _listed(self._store, live, [job])
+        return listed, await self._store.items(q.job_id)

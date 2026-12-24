@@ -92,8 +92,9 @@ class RunStep(_Strict):
 
 
 class RunInfo(_Strict):
-    """`gate_writes` and `isolation` are None until the run ends, and for a run a crashed Core
-    left."""
+    """`gate_writes` holds a working run's counts so far in the job list and detail, and its
+    final counts once it ends. `isolation` is None until the run ends. Both are None for a run a
+    crashed Core left."""
 
     flow: RunFlow
     topic_id: int | None
@@ -119,6 +120,11 @@ class AgentList(_Strict):
     agents: list[AgentInfo]
 
 
+class FileCounts(_Strict):
+    read: int
+    failed: int
+
+
 class JobInfo(_Strict):
     """`sources` None means every source of the subject. `linked` names the source the index
     request created, on that request's answer only."""
@@ -141,6 +147,7 @@ class JobInfo(_Strict):
     )
     linked: str | None = None
     run: RunInfo | None = None
+    files: FileCounts | None = None  # index jobs, in the list and the detail
 
 
 class JobDetail(JobInfo):
@@ -223,12 +230,17 @@ class CoreStatus(_Strict):
     memory_mb: int | None
 
 
+# How a stopped service got there: put to sleep, or gone without being asked.
+Ended = Literal["asleep", "failed"]
+
+
 class RagStatus(_Strict):
     state: Literal["stopped", "starting", "running", "not_answering"]
     cause: Annotated[str, Field(max_length=200)] | None
     memory_mb: int | None
     children_mb: int | None
     models: list[str]
+    ended: Ended | None = None
 
 
 class ServiceStatus(_Strict):
@@ -236,6 +248,7 @@ class ServiceStatus(_Strict):
     cause: Annotated[str, Field(max_length=200)] | None
     memory_mb: int | None
     children_mb: int | None
+    ended: Ended | None = None
 
 
 class JobCounts(_Strict):
@@ -277,6 +290,7 @@ class Uninstalled(_Strict):
 class SourceInfo(_Strict):
     name: str
     available: bool
+    mode: Literal["linked", "copied"] = "linked"
 
 
 class SubjectInfo(_Strict):
@@ -286,10 +300,12 @@ class SubjectInfo(_Strict):
     sources: list[SourceInfo]
     indexed: bool
     mapped: bool
+    created_at: str  # from the manifest: tells a course from an earlier one of the same name
 
 
 class BrokenSubject(_Strict):
-    """A subject whose manifest.json or sources.toml cannot be read; `error` names the fault."""
+    """A subject that cannot be read. `error` names a known fault, and says only that the data
+    can't be read for any other."""
 
     name: str
     error: str
@@ -362,10 +378,17 @@ class OutlineNode(_Strict):
     children: list["OutlineNode"] = []
 
 
+class FailedFile(_Strict):
+    source: str
+    path: str
+    error: str | None
+
+
 class SubjectOutline(_Strict):
     subject: str
     title: str | None
     sources: list[OutlineNode]
+    failed: list[FailedFile] = []
 
 
 class PageHeading(_Strict):
@@ -548,10 +571,35 @@ class TopicProgress(_Strict):
     subtopics: list["TopicProgress"]
 
 
+class StudyNext(_Strict):
+    """A topic without subtopics; `last_practised_at` is null for one never practised."""
+
+    id: int
+    title: str
+    last_practised_at: str | None
+
+
 class SubjectProgress(_Strict):
     subject: str
     awaiting_review: int
     topics: list[TopicProgress]
+    study_next: StudyNext | None = None
+
+
+class Standing(_Strict):
+    """One course's mastery at a glance. `topics` counts topics without subtopics, 0 without a
+    map; `bank` is the marker a drawn test carries, null before the course has a bank."""
+
+    subject: str
+    topics: int
+    mastered: int
+    awaiting_review: int
+    bank: str | None
+
+
+class Standings(_Strict):
+    subjects: list[Standing]
+    broken: list[BrokenSubject]
 
 
 class Score(_Strict):

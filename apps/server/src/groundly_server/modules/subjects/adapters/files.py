@@ -22,11 +22,29 @@ from groundly_server.modules.subjects.domain import (
     SourceName,
     SourcesFileInvalid,
     SubjectExists,
+    Unreadable,
     own_spelling,
 )
 
 logger = logging.getLogger(__name__)
 _KEYS = {"name", "mode", "path"}
+
+
+def _exists(path: Path) -> bool:
+    """Raises when the path cannot be reached. `Path.is_file()` would call that absent from
+    Python 3.14 on."""
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
+def _is_folder(named: Path, folder: Path) -> bool:
+    try:
+        return os.path.samefile(named, folder)
+    except FileNotFoundError:
+        return False
 
 
 def _delete(path: Path) -> None:
@@ -112,7 +130,7 @@ class FileRegistry:
 
     def manifest(self, subject: str) -> Manifest | None:
         path = self._folder(subject) / "manifest.json"
-        if not path.is_file():
+        if not _exists(path):
             return None
         try:
             manifest = Manifest(**json.loads(path.read_text(encoding="utf-8")))
@@ -136,26 +154,43 @@ class FileRegistry:
         data = {k: v for k, v in asdict(manifest).items() if k != "imported" or v is not None}
         _atomic_write(folder / "manifest.json", json.dumps(data, ensure_ascii=False))
 
-    def manifests(self) -> list[Manifest | SourcesFileInvalid]:
-        found: list[Manifest | SourcesFileInvalid] = []
+    def manifests(self) -> list[Manifest | SourcesFileInvalid | Unreadable]:
+        found: list[Manifest | SourcesFileInvalid | Unreadable] = []
         for folder in sorted(self._root.glob("*")) if self._root.is_dir() else []:
-            if not (folder / "manifest.json").is_file():
+            if not self.present(folder.name):
                 continue
+            path = folder / "manifest.json"
             try:
                 manifest = self.manifest(folder.name)
                 self.sources(folder.name)
+                if manifest is None:  # removed since it was listed
+                    continue
+                name = manifest.name
+                if name != own_spelling(folder.name, name) or not _is_folder(
+                    self._root / name, folder
+                ):
+                    fault = f"{name!r} is not the name of this folder"
+                    found.append(SourcesFileInvalid(path, "name", fault))
+                    continue
             except SourcesFileInvalid as error:
                 found.append(error)
-            except (ValueError, TypeError, InvalidSourceName) as error:
-                found.append(SourcesFileInvalid(folder / "manifest.json", "manifest", str(error)))
+            except InvalidSourceName as error:  # the folder's name is outside the charset
+                found.append(SourcesFileInvalid(path, "manifest", str(error)))
+            except Exception as error:  # noqa: BLE001 - one course never hides the others
+                found.append(Unreadable(folder.name, error))
             else:
-                if manifest is not None:
-                    found.append(manifest)
+                found.append(manifest)
         return found
+
+    def present(self, subject: str) -> bool:
+        try:
+            return _exists(self._root / subject / "manifest.json")
+        except OSError:
+            return True
 
     def sources(self, subject: str) -> list[Source]:
         path = self._folder(subject) / "sources.toml"
-        if not path.is_file():
+        if not _exists(path):
             return []
         try:
             entries = tomllib.loads(path.read_text(encoding="utf-8")).get("sources", [])
@@ -265,7 +300,7 @@ class FileRegistry:
         cannot be deleted whole is never restored."""
         try:
             manifest = self.manifest(subject)
-        except SourcesFileInvalid:
+        except (SourcesFileInvalid, OSError):
             return
         name = own_spelling(subject, manifest and manifest.name)
         transfers = self.home / "transfers"

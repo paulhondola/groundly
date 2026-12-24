@@ -15,6 +15,7 @@ from groundly_server.modules.practice.domain import (
     draw,
     grade,
     mastery,
+    study_next,
 )
 
 
@@ -261,3 +262,46 @@ def test_an_answer_state_follows_its_review_and_its_question():
     a = _answers((1, 1, None), (1, 1, True), (1, 1, False))
     assert [answer_state(x, True) for x in a] == ["awaiting", "correct", "wrong"]
     assert answer_state(a[0], False) == "unreviewable" and answer_state(a[1], False) == "correct"
+
+
+def _next(topics, rows):
+    history = _answers(*rows)
+    found = study_next(topics, history, mastery(topics, history))
+    return None if found is None else found.id
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [],
+        [(21, 2, True)],
+        [(31, 3, False)],
+        [(31, 3, True), (21, 2, True)],
+        [(21, 2, True), (31, 3, True)],
+        [(21, 2, True), (31, 3, True), (22, 2, False)],
+    ],
+)
+def test_study_next_is_the_topic_a_whole_test_starts_with(rows):
+    topics = _course()
+    first = draw(topics, _answers(*rows), None, 5)[0]
+    assert _next(topics, rows) == (2 if first < 30 else 3)
+
+
+def test_study_next_skips_mastered_topics_and_topics_without_a_usable_question():
+    mastered = [(21 + i % 5, 2, True) for i in range(10)]
+    assert _next(_course(), [(31, 3, True), *mastered]) == 3  # 3 was practised longer ago
+    assert _next(_course(), mastered) == 3
+    assert _next(_course(), [*mastered, (31, 3, True)]) == 3  # 2 is first in turn, and mastered
+    topics = [
+        Topic(1, "No questions", ()),
+        Topic(2, "All changed", _items(21, 22, usable=False)),
+        Topic(3, "Usable", _items(31)),
+    ]
+    assert _next(topics, []) == 3
+
+
+def test_study_next_is_none_when_nothing_is_left():
+    mastered = [(q, t, True) for t in (2, 3) for q in [t * 10 + 1 + i % 5 for i in range(10)]]
+    assert _next(_course(), mastered) is None
+    assert _next([Topic(1, "All changed", _items(11, usable=False))], []) is None
+    assert _next([], []) is None

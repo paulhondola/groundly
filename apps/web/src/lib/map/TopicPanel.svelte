@@ -17,9 +17,13 @@
     wide: boolean;
     onclose: () => void;
     returnFocus: () => void;
+    /** What `openCourse` returned, for the run strip. */
+    opened?: string | null;
+    /** Whether a new run may be offered: not while the course list can't be read. */
+    offer: boolean;
   }
 
-  let { subject, topic, progress, wide, onclose, returnFocus }: Props = $props();
+  let { subject, topic, progress, wide, onclose, returnFocus, opened, offer }: Props = $props();
 
   // Usable questions are the ones a test can draw; those from changed sources are left out.
   const usable = $derived(topic ? topic.question_count - topic.changed_question_count : 0);
@@ -68,7 +72,7 @@
         id="test-length"
         value={length}
         onchange={(event) => (picked = Number(event.currentTarget.value))}
-        class="h-9 min-w-0 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground"
+        class="h-9 min-w-0 rounded-md border border-input bg-card px-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground"
       >
         {#each offered as n (n)}
           <option value={n}>{n >= usable ? `All ${usable}` : n}</option>
@@ -82,9 +86,10 @@
   {#key `${subject}/${shown.id}`}
     <RunButton
       {subject}
+      {opened}
       flow="write"
       topicId={shown.id}
-      offer
+      {offer}
       label={shown.question_count > 0 ? "Write more questions" : "Write questions"}
       sentence={usable > 0 ? undefined : `write questions on ${shown.title}`}
     />
@@ -101,7 +106,7 @@
     <aside
       aria-labelledby="topic-panel-title"
       onkeydown={(event) => event.key === "Escape" && onclose()}
-      class="sticky top-4 flex max-h-[calc(100dvh-2rem)] min-w-0 flex-[0_0_20rem] flex-col gap-3 overflow-y-auto rounded-xl border border-border p-4 [overflow-wrap:anywhere]"
+      class="sticky top-4 flex max-h-[calc(100dvh-2rem)] min-w-0 flex-[0_0_20rem] flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-4 [overflow-wrap:anywhere]"
     >
       {@render content(topic)}
     </aside>

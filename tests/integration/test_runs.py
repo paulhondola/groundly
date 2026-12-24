@@ -149,6 +149,31 @@ async def test_a_write_run_stores_questions_through_the_gate(served):
     assert len(topic["questions"]) == 1
 
 
+async def test_the_list_shows_what_a_working_run_has_stored(served):
+    rc = served
+    topic_id, question = await _mapped(rc)
+    rc.script(_submit_questions(topic_id, question), {"sleep": 60})
+    job_id = await rc.start("write", topic_id=topic_id)
+
+    async def listed() -> dict:
+        jobs = (await rc.client.get("/api/jobs")).json()["jobs"]
+        return next(j for j in jobs if j["id"] == job_id)
+
+    async def counted() -> bool:
+        writes = (await listed())["run"]["gate_writes"]
+        return bool(writes and writes["questions"])
+
+    await _until(counted)
+    job = await listed()
+    assert job["state"] == "running"
+    assert job["run"]["gate_writes"] == _writes(questions=1)
+    assert job["run"]["isolation"] is None
+    detail = (await rc.client.get(f"/api/jobs/{job_id}")).json()
+    assert detail["run"]["gate_writes"] == _writes(questions=1)
+    await rc.client.post(f"/api/jobs/{job_id}/cancel", json={})
+    assert (await rc.finished(job_id))["run"]["gate_writes"] == _writes(questions=1)
+
+
 async def test_a_grade_run_records_reviews(served):
     rc = served
     answer_id = await _answered(rc)

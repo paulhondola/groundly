@@ -1,8 +1,16 @@
 import asyncio
+import logging
+import os
+import shutil
+import sqlite3
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
+from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.infra.workers import RagUnavailable
 from groundly_server.modules.subjects import (
+    UNREADABLE,
     InvalidSubjectName,
     ListSubjects,
     Manifest,
@@ -16,12 +24,13 @@ from groundly_server.modules.subjects import (
     SubjectNotFound,
     build_outline,
 )
-from groundly_server.modules.subjects.adapters import FileRegistry
+from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.modules.subjects.application import (
     ListSubjectsHandler,
     OutlineHandler,
     RemoveSubjectHandler,
     SetTitleHandler,
+    SubjectCatalog,
 )
 
 from tests.server.fakes import InMemorySubjectStore
@@ -181,6 +190,21 @@ async def test_a_subject_with_an_unreadable_manifest_can_still_be_removed(tmp_pa
     assert not (tmp_path / "home/subjects/demo").exists()
 
 
+async def test_a_subject_whose_manifest_is_refused_can_still_be_removed(tmp_path, monkeypatch):
+    registry, rag = FileRegistry(tmp_path / "home"), FakeRag()
+    subject(registry, tmp_path)
+    read_text = Path.read_text
+
+    def refused(self, *args, **kwargs):
+        if self.name == "manifest.json":
+            raise PermissionError(13, "Permission denied", str(self))
+        return read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", refused)
+    await RemoveSubjectHandler(registry, rag, FakeJobs()).handle(RemoveSubject("demo"))
+    assert rag.dropped == ["demo"] and not (tmp_path / "home/subjects/demo").exists()
+
+
 async def test_the_outline_names_the_subject_and_its_title(tmp_path):
     registry, store = FileRegistry(tmp_path / "home"), InMemorySubjectStore()
     subject(registry, tmp_path)
@@ -188,3 +212,200 @@ async def test_the_outline_names_the_subject_and_its_title(tmp_path):
     outline = await OutlineHandler(registry, store).handle(Outline("demo"))
     assert (outline.subject, outline.title) == ("demo", None)
     assert outline.sources[0].children[0].children[0].name == "a.md"
+
+
+async def _listed(registry, store):
+    return await ListSubjectsHandler(registry, store, _NoMaps()).handle(ListSubjects())
+
+
+def _two(tmp_path):
+    registry = FileRegistry(tmp_path / "home")
+    subject(registry, tmp_path, "demo")
+    subject(registry, tmp_path, "other")
+    return registry
+
+
+def _only_other_is_broken(result, error=UNREADABLE):
+    assert [s.name for s in result.subjects] == ["demo"]
+    assert [(b.name, b.error) for b in result.broken] == [("other", error)]
+
+
+@pytest.mark.parametrize("part", ["header", "body"])
+async def test_a_damaged_database_costs_only_its_own_course(tmp_path, caplog, part):
+    registry = _two(tmp_path)
+    database = SubjectDatabase(tmp_path / "home")
+    await SqlSubjectStore(database).save("other", [material("corpus", "secret-name.md")])
+    database.engine("other").dispose()
+    path = tmp_path / "home/subjects/other/subject.db"
+    with sqlite3.connect(path) as conn:
+        conn.execute("pragma wal_checkpoint(truncate)")
+        page = conn.execute("pragma page_size").fetchone()[0]
+    conn.close()
+    data = path.read_bytes()
+    keep = 0 if part == "header" else page
+    path.write_bytes(data[:keep] + b"\xab" * (len(data) - keep))
+    caplog.set_level(logging.DEBUG)
+
+    result = await _listed(registry, SqlSubjectStore(SubjectDatabase(tmp_path / "home")))
+
+    _only_other_is_broken(result)
+    reply = result.model_dump_json()
+    assert "SELECT" not in reply and "sqlite" not in reply
+    assert "DatabaseError" in caplog.text
+    for secret in ("SELECT", "secret-name", str(tmp_path), "malformed", "not a database"):
+        assert secret not in caplog.text
+
+
+async def test_a_course_removed_during_the_list_is_left_out(tmp_path):
+    registry = _two(tmp_path)
+
+    class Removing(InMemorySubjectStore):
+        def __init__(self, fail):
+            super().__init__()
+            self.fail = fail
+
+        async def materials(self, name):
+            if name == "other":
+                shutil.rmtree(tmp_path / "home/subjects/other")
+                if self.fail:
+                    raise OSError("gone")
+            return []
+
+    for fail in (False, True):
+        subject(registry, tmp_path, "other")
+        result = await _listed(registry, Removing(fail))
+        assert [s.name for s in result.subjects] == ["demo"] and result.broken == []
+
+
+async def test_an_unreadable_sources_file_costs_only_its_own_course(tmp_path, caplog, monkeypatch):
+    registry = _two(tmp_path)
+    folder = tmp_path / "home/subjects/other"
+    caplog.set_level(logging.DEBUG)
+    read_text = Path.read_text
+
+    def refused_read(self, *args, **kwargs):
+        if self == folder / "sources.toml":
+            raise PermissionError(13, "Permission denied", str(self))
+        return read_text(self, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_text", refused_read)
+        _only_other_is_broken(await _listed(registry, InMemorySubjectStore()))
+
+    stat = os.stat
+    for name in ("manifest.json", "sources.toml"):
+
+        def refused_stat(path, *args, name=name, **kwargs):
+            if str(path) == str(folder / name):
+                raise PermissionError(13, "Permission denied", str(path))
+            return stat(path, *args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "stat", refused_stat)
+            _only_other_is_broken(await _listed(registry, InMemorySubjectStore()))
+            assert SubjectCatalog(registry, InMemorySubjectStore()).names() == ["demo", "other"]
+
+    assert "PermissionError" in caplog.text
+    assert str(tmp_path) not in caplog.text and "Permission denied" not in caplog.text
+
+
+@pytest.mark.parametrize("folder", ["apd-copy", "apd copy"])
+async def test_a_manifest_with_another_name_costs_only_its_own_course(tmp_path, folder):
+    registry = FileRegistry(tmp_path / "home")
+    subject(registry, tmp_path, "apd")
+    shutil.copytree(tmp_path / "home/subjects/apd", tmp_path / "home/subjects" / folder)
+    result = await _listed(registry, InMemorySubjectStore())
+    assert [s.name for s in result.subjects] == ["apd"]
+    (broken,) = result.broken
+    cause = "invalid source name" if " " in folder else "is not the name of this folder"
+    assert broken.name == folder and cause in broken.error
+
+
+async def test_a_manifest_name_that_is_not_text_costs_only_its_own_course(tmp_path):
+    registry = _two(tmp_path)
+    (tmp_path / "home/subjects/other/manifest.json").write_text(
+        '{"name": 5, "title": null, "created_at": "t"}'
+    )
+    result = await _listed(registry, InMemorySubjectStore())
+    assert [s.name for s in result.subjects] == ["demo"]
+    assert [b.name for b in result.broken] == ["other"]
+    assert "is not the name of this folder" in result.broken[0].error
+
+
+async def test_a_value_error_without_a_name_keeps_its_text_out_of_the_reply(tmp_path):
+    registry = _two(tmp_path)
+
+    class Failing(InMemorySubjectStore):
+        async def materials(self, name):
+            if name == "other":
+                raise ValueError("SELECT secret FROM materials")
+            return []
+
+    _only_other_is_broken(await _listed(registry, Failing()))
+
+
+async def test_the_outline_names_failed_files_with_their_cause(tmp_path):
+    registry, store = FileRegistry(tmp_path / "home"), InMemorySubjectStore()
+    subject(registry, tmp_path)
+    (tmp_path / "labs").mkdir()
+    registry.write_sources(
+        "demo", [Source("corpus", tmp_path / "corpus"), Source("alabs", tmp_path / "labs")]
+    )
+    await store.save(
+        "demo",
+        [
+            replace(material("alabs", "x.pdf", status="failed"), error="no text"),
+            replace(material("corpus", "b.pdf", status="failed"), error="broken"),
+            replace(material("corpus", "a.pdf", status="failed"), error="timed out"),
+            material("corpus", "ok.md"),
+            material("corpus", "skip.md", status="skipped"),
+            material("unlisted", "y.pdf", status="failed"),
+        ],
+    )
+    outline = await OutlineHandler(registry, store).handle(Outline("demo"))
+    assert [(f.source, f.path, f.error) for f in outline.failed] == [
+        ("corpus", "a.pdf", "timed out"),
+        ("corpus", "b.pdf", "broken"),
+        ("alabs", "x.pdf", "no text"),
+    ]
+
+
+async def test_a_deleted_failed_file_leaves_the_outline_and_one_on_an_unplugged_source_stays(
+    tmp_path,
+):
+    registry, store = FileRegistry(tmp_path / "home"), InMemorySubjectStore()
+    subject(registry, tmp_path)
+    shutil.rmtree(tmp_path / "corpus")  # the source is unplugged: its files stay as scanned
+    await store.save(
+        "demo",
+        [
+            material("corpus", "gone.pdf", status="failed", available=False),
+            material("corpus", "there.pdf", status="failed"),
+        ],
+    )
+    outline = await OutlineHandler(registry, store).handle(Outline("demo"))
+    assert [f.path for f in outline.failed] == ["there.pdf"]
+
+
+async def test_sources_say_whether_they_are_linked_or_copied(tmp_path):
+    registry, store = FileRegistry(tmp_path / "home"), InMemorySubjectStore()
+    subject(registry, tmp_path)
+    registry.write_sources(
+        "demo",
+        [
+            Source("corpus", tmp_path / "corpus"),
+            Source("slides", registry.copy_path("demo", "slides"), "copied"),
+        ],
+    )
+    (info,) = (await _listed(registry, store)).subjects
+    assert [(s.name, s.mode) for s in info.sources] == [("corpus", "linked"), ("slides", "copied")]
+
+
+async def test_the_list_says_when_a_course_was_created(tmp_path):
+    registry, store = FileRegistry(tmp_path / "home"), InMemorySubjectStore()
+    subject(registry, tmp_path)
+    info = await SetTitleHandler(registry, store, _NoMaps()).handle(SetTitle("demo", "New"))
+    assert info.created_at == "t"
+    await RemoveSubjectHandler(registry, FakeRag(), FakeJobs()).handle(RemoveSubject("demo"))
+    registry.write_manifest(Manifest("demo", None, "later"))
+    assert (await _listed(registry, store)).subjects[0].created_at == "later"

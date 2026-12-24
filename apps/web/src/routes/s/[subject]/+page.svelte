@@ -1,156 +1,170 @@
 <script lang="ts">
-  import { createQuery } from "@tanstack/svelte-query";
-  import { tick } from "svelte";
-  import { MediaQuery } from "svelte/reactivity";
-  import { api } from "#lib/api/client.js";
-  import { message } from "#lib/api/errors.js";
+  import { createQueries, createQuery } from "@tanstack/svelte-query";
+  import CircleAlert from "@lucide/svelte/icons/circle-alert";
+  import { untrack } from "svelte";
+  import { page } from "$app/state";
   import { Button } from "#lib/components/ui/button/index.js";
-  import TopicMap from "#lib/map/TopicMap.svelte";
-  import TopicPanel from "#lib/map/TopicPanel.svelte";
-  import PastTests from "#lib/practice/PastTests.svelte";
+  import { UNREACHABLE } from "#lib/api/client.js";
+  import { candidates, failedFiles } from "#lib/course/failed.js";
+  import MapTab from "#lib/course/MapTab.svelte";
+  import MaterialTab from "#lib/course/MaterialTab.svelte";
+  import PracticeTab from "#lib/course/PracticeTab.svelte";
+  import { endedReading, jobsOf } from "#lib/courses/line.js";
+  import { markSeen, openCourse } from "#lib/courses/seen.svelte.js";
+  import { endedBadly, type JobInfo, jobQuery, jobsQuery } from "#lib/jobs/queries.js";
   import { progressQuery, attemptsQuery, treeQuery } from "#lib/practice/queries.js";
-  import RunButton from "#lib/runs/RunButton.svelte";
-  import FilesDrawer from "#lib/subjects/FilesDrawer.svelte";
-  import { subjectsQuery } from "#lib/subjects/queries.js";
+  import { stripOf } from "#lib/runs/visit.svelte.js";
+  import { write } from "#lib/storage.js";
+  import { outlineQuery, subjectsQuery } from "#lib/subjects/queries.js";
   import type { PageProps } from "./$types.js";
 
   let { params }: PageProps = $props();
 
-  const outline = createQuery(() => ({
-    queryKey: ["outline", params.subject],
-    queryFn: async () => {
-      const { data, error } = await api.GET("/api/subjects/{subject}/outline", {
-        params: { path: { subject: params.subject } },
-      });
-      if (error) throw new Error(message(error, `could not load ${params.subject}`));
-      return data;
-    },
-  }));
+  const TABS = [
+    { id: "map", name: "Map", query: "" },
+    { id: "practice", name: "Practice", query: "?tab=practice" },
+    { id: "material", name: "Material", query: "?tab=material" },
+  ] as const;
+  const tab = $derived(TABS.find((t) => t.id === page.url.searchParams.get("tab"))?.id ?? "map");
+
+  const outline = createQuery(() => outlineQuery(params.subject));
   const tree = createQuery(() => treeQuery(params.subject));
   const progress = createQuery(() => progressQuery(params.subject));
   const attempts = createQuery(() => attemptsQuery(params.subject));
   const subjects = createQuery(() => subjectsQuery());
-  // Core's word that there is indexed material; false while that is unknown.
-  const indexed = $derived(
-    !subjects.isError &&
-      subjects.data?.subjects.find((s) => s.name === params.subject)?.indexed === true,
-  );
 
-  // The drawer sits beside the map from 768px. The panel needs room of its own beside the map,
-  // so with the drawer open it waits for a wider window and is a sheet until then.
-  const wide = new MediaQuery("min-width: 768px");
-  const roomy = new MediaQuery("min-width: 70rem");
+  const course = $derived(subjects.data?.subjects.find((s) => s.name === params.subject));
+  const broken = $derived(subjects.data?.broken.find((s) => s.name === params.subject));
+  // A list read before this page was opened may predate the course.
+  const gone = $derived(!!subjects.data && subjects.isFetchedAfterMount && !course && !broken);
 
-  const topics = $derived(tree.data?.topics ?? []);
-  let selectedId = $state<number | null>(null);
-  let lastId: number | null = null;
-  const selected = $derived(
-    topics.flatMap((t) => [t, ...t.subtopics]).find((t) => t.id === selectedId),
-  );
-
-  // A wide window remembers the drawer per subject; a narrow one always starts closed.
-  const storageKey = $derived(`groundly:files:${params.subject}`);
-  let choice = $derived(readChoice(storageKey));
-  let sheetOpen = $state(false);
-  const filesOpen = $derived(
-    wide.current
-      ? choice === "open" ||
-          (choice !== "closed" && (tree.data ? tree.data.topics.length === 0 : tree.isError))
-      : sheetOpen,
-  );
-
-  function readChoice(key: string): string | null {
-    try {
-      return localStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  }
-
-  function setFiles(open: boolean) {
-    if (!wide.current) {
-      sheetOpen = open;
-      return;
-    }
-    choice = open ? "open" : "closed";
-    try {
-      localStorage.setItem(storageKey, choice);
-    } catch {
-      // Storage is refused: the choice lasts for this visit.
-    }
-  }
-
-  const panelBeside = $derived(wide.current && (!filesOpen || roomy.current));
-
-  async function select(id: number) {
-    selectedId = lastId = id;
-    if (!panelBeside) return; // the sheet focuses its own heading when it opens
-    await tick();
-    document.getElementById("topic-panel-title")?.focus();
-  }
-
-  function focusTopic() {
-    (
-      document.getElementById(`topic-${lastId}`) ?? document.getElementById("topic-filter")
-    )?.focus();
-  }
-
-  async function close() {
-    selectedId = null;
-    if (!panelBeside) return; // the sheet returns focus once it has released it
-    await tick();
-    focusTopic();
-  }
-
-  // A new map may not have the open topic.
+  // `/` comes back here. A mistyped address doesn't replace the course opened last.
   $effect(() => {
-    if (selectedId !== null && tree.data && !selected) void close();
+    if (course) write("groundly:last", course.name);
   });
 
+  const jobs = createQuery(() => jobsQuery());
+  const courseJobs = $derived(jobsOf(params.subject, subjects.data, jobs.data?.jobs ?? []));
+  // The time kept before this opening. It changes only with the course, not as jobs are marked.
+  const name = $derived(params.subject);
+  const opened = $derived.by(() => {
+    const shown = name;
+    return untrack(() => openCourse(shown));
+  });
+  $effect(() => {
+    void opened; // read before anything is marked
+    const shown = name;
+    const latest = courseJobs
+      .flatMap((j) => j.finished_at ?? [])
+      .sort()
+      .at(-1);
+    if (latest) untrack(() => markSeen(shown, latest));
+  });
+
+  // One strip for each chore and topic.
+  const strips = $derived.by(() => {
+    const chores = new Map<string, JobInfo[]>();
+    for (const job of courseJobs) {
+      if (!job.run) continue;
+      const chore = `${job.run.flow}/${job.run.topic_id}`;
+      chores.set(chore, [...(chores.get(chore) ?? []), job]);
+    }
+    return [...chores.values()].flatMap((runs) => stripOf(runs, opened) ?? []);
+  });
+
+  // Read here and not on Material: the number on its tab needs them on every tab.
+  const readings = $derived([
+    ...new Set(
+      (outline.data?.sources ?? []).flatMap((s) => candidates(s.name, courseJobs).map((j) => j.id)),
+    ),
+  ]);
+  const details = createQueries(() => ({ queries: readings.map((id) => jobQuery(id)) }));
+  const failed = $derived(
+    outline.data
+      ? failedFiles(
+          outline.data,
+          courseJobs,
+          new Map(details.flatMap((d) => (d.data ? [[d.data.id, d.data] as const] : []))),
+        )
+      : [],
+  );
+
+  // The panel goes beside the map when the content, not the window, has room for both.
+  let width = $state(0);
+  let selectedId = $state<number | null>(null);
+
+  const topics = $derived(tree.data?.topics);
+  const usableAnywhere = $derived(
+    !!topics?.some((t) => t.question_count > t.changed_question_count),
+  );
+
   // TanStack Query refetches when the tab is shown again, not when a visible window gets focus,
-  // which is how a student comes back from the agent beside it.
+  // which is how a student comes back from the agent beside it. A search is never repeated.
   function refresh() {
     void outline.refetch();
     void tree.refetch();
     void progress.refetch();
     void attempts.refetch();
-    void subjects.refetch();
   }
 
-  // Mastery by topic id, for the map and the panel.
+  function again() {
+    refresh();
+    void subjects.refetch();
+    void jobs.refetch();
+    for (const detail of details) void detail.refetch();
+  }
+
+  // Mastery by topic id, for the map and the panel. What was read stays while Core is gone.
   const mastery = $derived(
-    new Map((progress.isError ? [] : progress.data?.topics ?? []).flatMap((t) => [t, ...t.subtopics]).map((t) => [t.id, t])),
+    new Map(
+      (progress.isError && progress.error.message !== UNREACHABLE ? [] : (progress.data?.topics ?? []))
+        .flatMap((t) => [t, ...t.subtopics])
+        .map((t) => [t.id, t]),
+    ),
   );
 
   const attemptsNotFound = $derived(
     attempts.data && "notFound" in attempts.data ? new Error(attempts.data.notFound) : null,
   );
   const pastAttempts = $derived(
-    attempts.data && !("notFound" in attempts.data) ? attempts.data.attempts : [],
+    attempts.data && !("notFound" in attempts.data) ? attempts.data.attempts : undefined,
+  );
+  const waiting = $derived(
+    progress.data?.awaiting_review ??
+      (pastAttempts ?? []).reduce((sum, a) => sum + a.score.awaiting, 0),
   );
 
-  // Each message is shown once and is retryable if any query with that message needs a retry.
-  const groupedErrors = $derived.by(() => {
-    const shown = new Map<string, { text: string; retry: boolean }>();
-    const add = (error: Error | null, retry: boolean, prefix = "") => {
-      if (!error) return;
-      const existing = shown.get(error.message);
-      if (existing) existing.retry ||= retry;
-      else shown.set(error.message, { text: prefix + error.message, retry });
-    };
-    add(tree.error, !tree.data);
-    add(outline.error, !outline.data, "Files: ");
-    add(progress.error, false);
-    add(attempts.error ?? attemptsNotFound, false);
-    return shown;
+  const badly = $derived({
+    map: strips.some((j) => j.run?.flow !== "grade" && endedBadly(j)),
+    practice: strips.some((j) => j.run?.flow === "grade" && endedBadly(j)),
+    material: endedReading(course, courseJobs) !== null,
   });
-  const drawerRetry = $derived(!!outline.error && !!groupedErrors.get(outline.error.message)?.retry);
-  const alerts = $derived(
-    [...groupedErrors]
-      .filter(([message]) => !filesOpen || message !== outline.error?.message)
-      .map(([, alert]) => alert),
-  );
-  const usableAnywhere = $derived(topics.some((t) => t.question_count > t.changed_question_count));
+  const counts = $derived({
+    map: null,
+    practice: waiting ? [waiting, waiting === 1 ? "answer not graded" : "answers not graded"] : null,
+    material: failed.length
+      ? [failed.length, failed.length === 1 ? "file couldn't be read" : "files couldn't be read"]
+      : null,
+  });
+
+  // The open tab's failures. Reads that fail with the same text show it once.
+  const alerts = $derived.by(() => {
+    const reads: Record<typeof tab, [Error | null, string?][]> = {
+      map: [[tree.error], [progress.error], [subjects.error]],
+      practice: [[attempts.error ?? attemptsNotFound], [progress.error]],
+      material: [
+        [jobs.error],
+        [subjects.error],
+        ...details.map((d): [Error | null] => [d.error]),
+        [outline.error, "Files: "],
+      ],
+    };
+    const shown = new Map<string, string>();
+    for (const [error, prefix = ""] of reads[tab]) {
+      if (error && !shown.has(error.message)) shown.set(error.message, prefix + error.message);
+    }
+    return [...shown.values()];
+  });
 </script>
 
 <svelte:head>
@@ -160,96 +174,87 @@
 <svelte:window onfocus={refresh} />
 
 <main class="mx-auto flex max-w-6xl flex-col gap-6 p-4 md:p-8">
-  <header class="flex items-center justify-between gap-3">
-    <nav aria-label="Breadcrumb">
-      <a href="/" class="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
-        <img src="/groundly-mark-light.svg" alt="" class="size-6" />
-        <span>Groundly</span>
-      </a>
-    </nav>
-    <div class="flex items-center gap-2">
-      {#if usableAnywhere}
-        <Button href={`/s/${encodeURIComponent(params.subject)}/test?n=10`} size="sm">
-          Test the whole course
-        </Button>
+  <a href="/" class="self-start text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground md:hidden">
+    Courses
+  </a>
+  <header class="flex flex-wrap items-start justify-between gap-3">
+    <div class="flex min-w-0 flex-col gap-1 [overflow-wrap:anywhere]">
+      <h1 class="text-xl font-semibold">{outline.data?.title || params.subject}</h1>
+      {#if outline.data?.title}
+        <p class="font-mono text-xs text-muted-foreground">{params.subject}</p>
       {/if}
-      <Button
-        id="files-button"
-        variant="outline"
-        size="sm"
-        aria-expanded={filesOpen}
-        onclick={() => setFiles(!filesOpen)}
-      >
-        Files
-      </Button>
     </div>
+    {#if usableAnywhere && !broken && !gone}
+      <Button href={`/s/${encodeURIComponent(params.subject)}/test?n=10`} size="sm">
+        Test the whole course
+      </Button>
+    {/if}
   </header>
 
-  <div class="flex flex-col gap-1 [overflow-wrap:anywhere]">
-    <h1 class="text-xl font-semibold">{outline.data?.title || params.subject}</h1>
-    {#if outline.data?.title}
-      <p class="font-mono text-xs text-muted-foreground">{params.subject}</p>
-    {/if}
-  </div>
+  {#if broken}
+    <p class="text-destructive [overflow-wrap:anywhere]">{broken.error}</p>
+  {:else if gone}
+    <p class="[overflow-wrap:anywhere]">There is no course named {params.subject}</p>
+  {:else}
+    <nav aria-label="Course" class="flex gap-5 border-b border-border text-sm">
+      {#each TABS as t (t.id)}
+        {@const count = counts[t.id]}
+        <a
+          href={`/s/${encodeURIComponent(params.subject)}${t.query}`}
+          aria-current={tab === t.id ? "page" : undefined}
+          data-sveltekit-reset="false"
+          class="-mb-px flex items-center gap-1.5 border-b-2 border-transparent py-2 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground aria-[current=page]:border-foreground aria-[current=page]:font-semibold aria-[current=page]:text-foreground"
+        >
+          <span>{t.name}</span>
+          {#if count}
+            <span class="rounded-full border border-edge px-1.5 text-xs font-normal tabular-nums">
+              {count[0]}<span class="sr-only">{count[1]}</span>
+            </span>
+          {/if}
+          {#if badly[t.id]}
+            <CircleAlert aria-hidden="true" class="size-4 text-destructive" />
+            <span class="sr-only">ended badly</span>
+          {/if}
+        </a>
+      {/each}
+    </nav>
 
-  <div class="flex items-start gap-4 lg:gap-6">
-    <FilesDrawer
-      outline={outline.data}
-      error={outline.error?.message}
-      retry={drawerRetry}
-      wide={wide.current}
-      open={filesOpen}
-      onclose={() => setFiles(false)}
-      onretry={refresh}
-      returnFocus={() => document.getElementById("files-button")?.focus()}
-    />
-    <div class="flex min-w-0 flex-1 flex-nowrap items-start gap-4 lg:gap-6">
-      <div class="flex min-w-0 flex-1 flex-col gap-3">
-        {#if alerts.length > 0}
+    <div class="flex flex-col gap-4" bind:clientWidth={width}>
+      {#if alerts.length > 0}
+        {#each alerts as alert (alert)}
           <div class="flex flex-col items-start gap-2">
-            {#each alerts as alert (alert.text)}
-              <p class="text-destructive" role="alert">{alert.text}</p>
-            {/each}
-            {#if alerts.some((alert) => alert.retry)}
-              <Button variant="outline" size="sm" onclick={refresh}>Try again</Button>
-            {/if}
+            <p class="text-destructive" role="alert">{alert}</p>
+            <Button variant="outline" size="sm" onclick={again}>Try again</Button>
           </div>
-        {/if}
-        {#key params.subject}
-          <RunButton
-            subject={params.subject}
-            flow="map"
-            offer={indexed && !tree.isError && tree.data !== undefined && topics.length === 0}
-            label="Create topic map"
-            sentence={`map my ${params.subject} course`}
-          />
-        {/key}
-        {#if tree.isPending}
-          <p class="text-muted-foreground">Loading…</p>
-        {:else if tree.data && topics.length === 0 && !indexed}
-          <div class="flex flex-col gap-2 rounded-xl border border-border p-6 text-sm [overflow-wrap:anywhere]">
-            <p>
-              No map yet. Tell your agent:
-              <code class="font-mono">map my {params.subject} course</code>
-            </p>
-            <p class="text-muted-foreground">
-              This needs the Groundly skill. Install it with
-              <code class="font-mono text-foreground">groundly skill install</code>
-            </p>
-          </div>
-        {:else if tree.data && topics.length > 0}
-          <TopicMap {topics} {selectedId} progress={mastery} onselect={select} />
-        {/if}
-        <PastTests subject={params.subject} attempts={pastAttempts} />
-      </div>
-      <TopicPanel
-        subject={params.subject}
-        topic={selected}
-        progress={selected ? mastery.get(selected.id) : undefined}
-        wide={panelBeside}
-        onclose={close}
-        returnFocus={focusTopic}
-      />
+        {/each}
+      {/if}
+      {#if tab === "practice"}
+        <PracticeTab subject={params.subject} {opened} {waiting} attempts={pastAttempts} />
+      {:else if tab === "material"}
+        <MaterialTab
+          subject={params.subject}
+          {course}
+          jobs={courseJobs}
+          ready={jobs.data !== undefined && subjects.data !== undefined}
+          {failed}
+          outline={outline.data}
+          outlinePending={outline.isPending}
+        />
+      {:else}
+        <MapTab
+          subject={params.subject}
+          {opened}
+          {topics}
+          pending={tree.isPending}
+          mapFailed={tree.isError}
+          indexed={course?.indexed}
+          listFailed={subjects.isError}
+          {strips}
+          {mastery}
+          bind:selectedId
+          beside={width >= 760}
+        />
+      {/if}
     </div>
-  </div>
+  {/if}
 </main>

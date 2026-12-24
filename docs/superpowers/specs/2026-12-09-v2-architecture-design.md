@@ -150,6 +150,7 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 - **Python client** handwritten and typed (`packages/client`). **TypeScript types** generated from the OpenAPI document, consumed with `openapi-fetch`. **Live progress** is one multiplexed `GET /api/events` SSE stream (Phase 8) fed by Mediary notifications, tagged by job; clients open the stream, then read the state each time it opens, so no change falls between the two. One stream, because a browser opens at most 6 HTTP/1.1 connections per origin and HTTP/2 would need TLS on loopback. Each visible page window holds one, so five work and a sixth stalls ordinary requests; a hidden tab closes its own. CI fails when the committed OpenAPI or generated types drift.
 - **MCP tools** dispatch Mediary operations directly inside the server.
 - **Frontend:** SvelteKit + Svelte 5 as a static SPA served by Core, organized by feature with enforced boundaries; TanStack Query for server state, runes for client state; Tailwind + shadcn-svelte foundation with custom domain components. Specialized libraries are added only with the feature that needs them (TanStack Table/Virtual, LayerChart, CodeMirror 6, Highlight.js, Svelte Flow, Cytoscape.js, PDF.js later). No additional state library; no form framework. The public website (`website/`) is a standalone, pre-rendered SvelteKit project on the same toolchain, published to GitHub Pages from `main`. It shares no code with the page, and nothing from it reaches the student install.
+- **The page is a sidebar of courses, three tabs for a course, and Settings** ([8d](2026-12-22-v2-phase-8d-new-page-design.md)). Each course has one line that says what is happening in it, and a folded group shows what `groundly status` reports. A course opens on Map, with Practice and Material beside it. *Why:* a subject has one running job at a time, so one line can say it, and work in another course stays in view while the student studies. *Cost:* a line shows one fact at a time, and every open page reads each course's mastery. *Alternative:* a home page with a block for activity, as in v1, where every look at another course leaves the current one.
 
 ### Group 8 — Observability, enforcement, testing
 
@@ -169,7 +170,9 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 | Backup/restore | Keep, on the bundle's reader and writer (9b) |
 | Tailscale pairing | Keep, last, with its own security review (9c) |
 | Provider quota display | Keep (8b, with the bridge's quota probes) |
-| Devices popover, activity log, header status pill | Keep, late (9c for devices, 9d for the rest) |
+| Header status pill | Replaced in 8d by a line under each course and a group with Groundly's own state |
+| Devices popover | Keep, as a row in Settings (9c) |
+| Activity log | Keep, late (9d) |
 | Trace inspector (new) | Traces stored from Phase 1; minimal view in 9d |
 | Agent sandbox (new) | Phase 8, the Sandbox service: macOS built in 8a, Linux built in 8c; page runs unavailable on Windows until a Windows sandbox exists, and on WSL, which is refused with its cause |
 | Code runs, MeMo (new) | Interfaces only |
@@ -213,6 +216,7 @@ Each phase leaves a running system. Check each increment end to end against v1 w
 | --- | --- | --- |
 | [8a](2026-12-21-v2-phase-8a-agent-runs-design.md) | Run one sandboxed agent from the page | Added runs as jobs in their own lane, with stop and remove, the run token and the tools each chore may use, the Sandbox service on macOS, the ACP v2 bridge with the Claude profile, `GET /api/events` with the jobs panel on it, and the page's three run buttons. Tested with a fake agent; the real Claude is checked by hand (acceptance 44 and 45). |
 | [8c](2026-12-24-v2-phase-8c-linux-sandbox-design.md) | Run agents on Linux | Added the Linux sandbox (bubblewrap, a system-call filter and an egress proxy), the trial launch that names what is missing and the command that fixes it, Claude's profile on Linux, and the sign-in check that renews the login before a run. Tested with a fake agent on Ubuntu 24.04 and 26.04 in CI, on x86-64 and arm64; Debian 12 and 13 and the real Claude are checked by hand (acceptance 30 to 33). |
+| [8d](2026-12-22-v2-phase-8d-new-page-design.md) | Study from a new page | Replaced the home page with a sidebar of courses with a live line each, split a course into Map, Practice and Material, added Study next on the page and in `progress`, `GET /api/progress`, Groundly's state on the page, and Settings with dark and light. Tested with a fake agent; a run of the real Claude and a study session are checked by hand (acceptance 40 and 41). |
 
 ### Merged from Phase 9
 
@@ -226,9 +230,9 @@ Phase numbers are names, not positions. The remaining phases are built in four w
 
 | Wave | Phases | Waits for |
 | --- | --- | --- |
-| 1 | 8d, 5b1 | Nothing. 8d lands first, because 5b1 puts its controls on 8d's page. |
+| 1 | 5b1 | Nothing. 8d, whose page takes 5b1's controls, is built. |
 | 2 | 5b2, 8b, 9d | 5b2 for 5b1; 8b and 9d for 8d |
-| 3 | 5c, 5d, 9b | 5c and 5d for 5b2; 9b for 5b2 and 8d. 5e follows 5d when time allows. |
+| 3 | 5c, 5d, 9b | 5c and 5d for 5b2; 9b for 5b2 and 8d. 5e follows 5d when time allows. 5f, the research lab, needs 5b2 and 8d and comes when time allows. |
 | 4 | 9c, then 10 | 9c for every other page and API change, because its security review covers the final routes; 10 for everything |
 
 A phase starts when what it waits for has merged, not when its wave does. The thesis experiments (5b1, 5b2, 5c, 5d, 5e) start on **1 March 2027 at the latest**, and never wait for 8b, 9b, 9c or 9d. If 8d is late, 5b1 puts its controls on the current page instead of waiting, and moving them later is the cost.
@@ -241,20 +245,20 @@ A phase starts when what it waits for has merged, not when its wave does. The th
 | Phase | Feature | Planned behavior |
 | --- | --- | --- |
 | 8b | Choose an agent and see its quota | Add Codex, the agent switcher with model and effort, usage, the quota check before each start and live agent text. Add Antigravity when it speaks ACP v2. |
-| 8d | Study from a new page | Replace the home page with a sidebar of courses, give each course the tabs Map, Practice and Material, and show Groundly's own state. |
 | 5b1 | Search only current files | Search, page reads and both gates use only text that matches the file as last scanned, and count what is waiting or failed. Add ignore rules in `.groundly/ignore`. |
 | 5b2 | Keep several indexes per subject | Build, list, switch and delete indexes made with built-in presets, one of them active. Expose chunker selection. Plain indexing updates the active index. |
 | 5c | Compare search fusion strategies on one index | Make fusion selectable, retain RRF, add a second algorithm and explain how each ranks the same candidates. Add retrieval profiles, with both gates fixing their own channels, fusion and depth. |
 | 5d | Index with Granite-Docling and optional MinerU2.5 | Add both OCR adapters, offline model management and platform checks. Keep Docling + RapidOCR as default. Package MinerU in `groundly[research]`. Read OCR languages from `.groundly/config.toml`. |
 | 5e | Split passages by topic changes using local BGE-M3 | Add experimental semantic chunking and compare its boundaries, cost and retrieval quality with structural and fixed-size chunking on identical extractions. |
+| 5f | Compare experiments on a page of their own | Add the research lab: every build and search choice above one table of results, each run compared with the others. Hidden until it is turned on in Settings. |
 | 9b | Back up and restore | Back up every subject with its test history to a folder, on a timer, and restore, on the bundle's reader and writer. Add `groundly config`, the Share dialog and the page controls for bundles and backups. |
 | 9c | Pair remote devices | Serve the page on the Tailscale socket to paired devices, pair and revoke them, limit request bodies there, and review its security. |
-| 9d | Inspect activity and traces | Log what hosts and jobs are doing, show it with a minimal trace view, and add the header status pill. |
+| 9d | Inspect activity and traces | Log what hosts and jobs are doing, and show it with a minimal trace view. |
 | 10 | Validate and release Groundly 2.0 | Close the parity matrix, review security, compare performance against Phase 0, smoke-test supported platform installs and publish release documentation. Every item in a `later` issue is fixed or dropped by Paul. |
 
 Where §5 or the Phase 5 overview still describes 5b differently (refusing searches on an outdated index, plain indexing on standard Docling, profiles and OCR languages in 5b), the 5b1 and 5b2 designs replace it when they land.
 
-The [Phase 5 overview](2026-12-14-v2-phase-5-extension-proofs-design.md) covers its PRs. Each records the adapter and registration diffs for a new strategy and runs benchmarks through the product pipeline. Every phase gets its own design, plan and acceptance record.
+The [Phase 5 overview](2026-12-14-v2-phase-5-extension-proofs-design.md) covers 5a to 5e. Each records the adapter and registration diffs for a new strategy and runs benchmarks through the product pipeline. Every phase gets its own design, plan and acceptance record.
 
 ## 8. Calls made while writing this down
 
