@@ -2,7 +2,7 @@
 
 import re
 
-from tests.website.conftest import WEBSITE
+from tests.web.conftest import WEBSITE
 
 
 def test_every_colour_name_in_use_is_in_the_theme():

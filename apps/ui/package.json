@@ -1,5 +1,6 @@
 {
-  "name": "groundly-website",
+  "name": "groundly-ui",
+  "version": "2.0.0-dev.0",
   "private": true,
   "type": "module",
   "imports": {
@@ -8,18 +9,26 @@
   "scripts": {
     "dev": "vp dev",
     "build": "vp build",
-    "build:test": "BASE_PATH=/groundly vp build && rm -rf build-sub && mv build build-sub && vp build",
     "lint": "vp lint",
     "fmt": "vp fmt --write",
-    "check": "svelte-kit sync && svelte-check --fail-on-warnings --tsconfig ./tsconfig.json",
-    "test": "vp test"
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "gen:api": "openapi-typescript ./openapi.json -o ./src/lib/api/schema.d.ts && vp fmt --write ./src/lib/api/schema.d.ts"
+  },
+  "dependencies": {
+    "@lucide/svelte": "^1.79.0",
+    "@tanstack/svelte-query": "^6.4.7",
+    "bits-ui": "^2.24.0",
+    "clsx": "^2.1.1",
+    "openapi-fetch": "^0.17.0",
+    "tailwind-merge": "^3.0.0",
+    "tailwind-variants": "^1.0.0"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^4.0.1",
     "@sveltejs/kit": "^3.5.2",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tailwindcss/vite": "^4.3.5",
-    "@types/node": "^26.6.12",
+    "openapi-typescript": "^7.13.0",
     "svelte": "^5.60.2",
     "svelte-check": "^4.7.8",
     "tailwindcss": "^4.3.5",

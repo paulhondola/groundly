@@ -11,8 +11,8 @@ You resolve one merge of `main` into a delivery branch that Git could not merge 
 2. For each conflict, find where both sides came from before choosing: the plan and spec of this branch, and the plan and spec of the change on `main` (`git log <target> -- <path>` leads to its PR and plan). Keep what both specs ask for. The result has to satisfy both, so taking one side whole is right only when the other side's change is already contained in it.
 3. A listed file may merge without a conflict in Git: it holds a `SCHEMA_VERSION` that both sides changed. Give this branch's change the next number after `main`'s, keep the upgrade steps of both sides in that order, and test the upgrade from `main`'s version. The script refuses a version that isn't above `main`'s.
 4. Never merge a generated file by hand. Settle the sources first, then regenerate:
-   - the page build, with `pnpm run build` in `apps/web` (output in `apps/server/src/groundly_server/static`)
-   - the API types, with `pnpm run gen:api` in `apps/web`
+   - the page build, with `pnpm run build` in `apps/ui` (output in `apps/server/src/groundly_server/static`)
+   - the API types, with `pnpm run gen:api` in `apps/ui`
    - `uv.lock`, with `uv lock`
 5. Run the tests that cover the files you touched, plus `ruff` and `pyrefly` on any Python you changed.
 6. Commit the merge as one merge commit, with a message that names each conflict and how you settled it.

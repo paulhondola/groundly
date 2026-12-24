@@ -6,7 +6,7 @@ import re
 import pytest
 from playwright.async_api import expect
 
-from tests.website.scenes import DRAWN
+from tests.web.scenes import DRAWN
 
 RIGHT = "Handed out four at a time to whichever thread is free next"
 WRONG = "Split into equal blocks, one per thread, before the loop starts"

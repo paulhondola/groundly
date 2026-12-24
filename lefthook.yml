@@ -21,11 +21,11 @@ pre-commit:
 
     # These check the whole package: vp fmt fails when every file it gets is a .svelte file, and
     # svelte-check and tsc need the rest of the code anyway.
-    - name: web
-      root: apps/web/
+    - name: ui
+      root: apps/ui/
       run: pnpm exec vp lint && pnpm exec vp fmt --check && pnpm run check
-    - name: website
-      root: website/
+    - name: web
+      root: web/
       run: pnpm exec vp lint && pnpm exec vp fmt --check && pnpm run check
     - name: factory
       root: factory/

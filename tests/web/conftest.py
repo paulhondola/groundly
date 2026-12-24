@@ -8,10 +8,10 @@ from typing import Any, NoReturn
 import pytest
 from playwright.async_api import Error, async_playwright
 
-from tests.website.serve import serve
+from tests.web.serve import serve
 
-WEBSITE = Path(__file__).parents[2] / "website"
-NO_BUILD = "no website build — run: pnpm run build:test in website/"
+WEBSITE = Path(__file__).parents[2] / "web"
+NO_BUILD = "no website build — run: pnpm run build:test in web/"
 NO_BROWSER = "no browser — run: uv run playwright install --only-shell chromium"
 
 

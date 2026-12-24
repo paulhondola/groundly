@@ -1,4 +1,4 @@
-"""Write Core's /api OpenAPI document to apps/web/openapi.json, the page's type source.
+"""Write Core's /api OpenAPI document to apps/ui/openapi.json, the page's type source.
 Builds the app with an idle RAG supervisor and starts nothing."""
 
 import json
@@ -12,7 +12,7 @@ from groundly_server.infra.sandbox import sandbox_supervisor
 from groundly_server.settings import Settings
 
 
-def main(out: Path = Path("apps/web/openapi.json")) -> None:
+def main(out: Path = Path("apps/ui/openapi.json")) -> None:
     settings = Settings(home=Path("/nonexistent"))
     app = build_app(
         settings,
