@@ -596,7 +596,7 @@ def unread_cause(subject: str, status: str | None, changed: bool, error: str | N
 - The text of `index_incomplete` says in both gates that some of the course's files are waiting to be indexed, and what to do.
 - **Prompts** (`runs/domain.py`; `_ENDING` stays). `_MAP` gains, before its last sentence: "Files may still be waiting to be indexed, and this run can't index them. If submit_tree refuses topics with `index_incomplete`, leave those topics out, submit the rest, and tell the student which topics are missing. If no topic is left, stop and say so." `_WRITE_LEAF` and `_WRITE_BIG` gain, after `_SCOPED`: " If `submit_questions` refuses a question with `index_incomplete`, leave it out, submit the rest, and tell the student what is missing."
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_coverage_counts_each_state_once`, a table over `now` alone and over `before` and `now`: became indexed meanwhile (waiting), changed revision meanwhile (waiting), failed meanwhile (failed), skipped, deleted, new. `test_the_cause_of_each_state`.
 
@@ -604,15 +604,15 @@ In `test_submit_tree.py`: `test_files_that_are_not_searchable_are_named_to_the_s
 
 Replace the tests that reached `index_incomplete` through `/indexed`, and the topic gate's `sources_outdated` cases. `test_a_material_that_changes_during_the_search_is_named` in `test_submit_tree.py` now gets `index_incomplete`, because the second read sees the change.
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 `uv run --locked pytest tests/server -q`
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
-- [ ] **Step 4: Run `tests/server`, `tests/integration/test_topic_map.py`, `tests/integration/test_questions.py`, `tests/integration/test_run_scope.py`, `tests/integration/test_practice_tools.py` and `tests/architecture` and see them pass**
+- [x] **Step 4: Run `tests/server`, `tests/integration/test_topic_map.py`, `tests/integration/test_questions.py`, `tests/integration/test_run_scope.py`, `tests/integration/test_practice_tools.py` and `tests/architecture` and see them pass**
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `feat(grounding): accept passages of searchable files only`
 

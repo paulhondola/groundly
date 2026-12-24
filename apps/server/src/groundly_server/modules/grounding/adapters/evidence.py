@@ -8,6 +8,7 @@ from sqlalchemy.dialects.sqlite import insert
 
 from groundly_server.infra.subject_db import (
     CURRENT_OUTCOME,
+    OUTCOME,
     evidence_confirmations_table,
     evidence_table,
     index_outcomes_table,
@@ -18,12 +19,15 @@ from groundly_server.infra.subject_db import (
 from groundly_server.modules.grounding.domain import (
     REPRESENTATION,
     Evidence,
+    Files,
     FileState,
     MaterialChanged,
     Passage,
     PassageMismatch,
     evidence_state,
+    usable,
 )
+from groundly_server.modules.subjects import unread_cause
 
 _evidence = evidence_table.c
 _confirmed = evidence_confirmations_table.c
@@ -59,14 +63,37 @@ def check_stored(conn: Connection, passages: list[Passage]) -> None:
             raise PassageMismatch()
 
 
-def check_files(conn: Connection, passages: list[Passage]) -> None:
-    files = {
-        (row.source, row.relative_path): FileState(row.sha256, row.available)
-        for row in conn.execute(select(materials_table))
-    }
+def read_files(conn: Connection, subject: str) -> Files:
+    """Every file as `conn`'s transaction sees it."""
+    outcome = index_outcomes_table.c
+    rows = conn.execute(
+        select(
+            _materials.source,
+            _materials.relative_path,
+            _materials.sha256,
+            _materials.available,
+            outcome.sha256.label("outcome_sha256"),
+            outcome.status,
+            outcome.error,
+        ).select_from(materials_table.outerjoin(index_outcomes_table, OUTCOME))
+    )
+    files = {}
+    for row in rows:
+        status = row.status if row.outcome_sha256 == row.sha256 else None
+        changed = status is None and row.status is not None
+        cause = None
+        if row.available and status != "indexed":
+            cause = unread_cause(subject, status, changed, row.error)
+        files[row.source, row.relative_path] = FileState(
+            row.sha256, row.available, status == "indexed", cause
+        )
+    return files
+
+
+def check_files(conn: Connection, subject: str, passages: list[Passage]) -> None:
+    files = read_files(conn, subject)
     for p in passages:
-        file = files.get((p.source, p.relative_path))
-        if evidence_state(p.sha256, None, file) != "current":
+        if not usable(p, files):
             raise MaterialChanged(p.relative_path)
 
 
@@ -141,10 +168,14 @@ def evidence_by_owner(
         rows = rows.where(owner_column.in_(only))
     found: dict[int, list[Evidence]] = {}
     for row in conn.execute(rows):
-        file = None if row.file_sha256 is None else FileState(row.file_sha256, row.available)
+        indexed = row.status == "indexed"
+        file = (
+            None
+            if row.file_sha256 is None
+            else FileState(row.file_sha256, row.available, indexed, None)
+        )
         state = evidence_state(row.sha256, row.confirmed_sha256, file)
         moved = state == "current" and row.confirmed_sha256 == row.file_sha256
-        indexed = row.status == "indexed"
         # The index holds a passage only while its file's last indexing succeeded.
         present = (row.confirmed_handle if moved else row.handle) if indexed else None
         found.setdefault(row.owner_id, []).append(

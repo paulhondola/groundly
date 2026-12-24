@@ -69,7 +69,7 @@ class SqlMapStore:
                 # The write lock comes before anything is read, so what is checked here still
                 # holds at the commit.
                 conn.exec_driver_sql("BEGIN IMMEDIATE")
-                _replace(conn, topics, expected, first_map)
+                _replace(conn, subject, topics, expected, first_map)
                 check()
 
         await run_unit_of_work(work)
@@ -176,7 +176,11 @@ def _loses_questions(stored: list[Topic], topics: list[PlannedTopic]) -> bool:
 
 
 def _replace(
-    conn: Connection, topics: list[PlannedTopic], expected: MapShape, first_map: bool
+    conn: Connection,
+    subject: str,
+    topics: list[PlannedTopic],
+    expected: MapShape,
+    first_map: bool,
 ) -> None:
     stored = read_map(conn)
     if first_map and stored:
@@ -185,7 +189,7 @@ def _replace(
         raise MapChanged()
     passages = {p.handle: p for big in topics for t in (big, *big.subtopics) for p in t.sources}
     check_stored(conn, list(passages.values()))
-    check_files(conn, list(passages.values()))
+    check_files(conn, subject, list(passages.values()))
     evidence_ids = store_evidence(conn, list(passages.values()), PROFILE)
 
     conn.execute(delete(topic_evidence_table))

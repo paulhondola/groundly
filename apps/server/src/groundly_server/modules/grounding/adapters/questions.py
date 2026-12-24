@@ -22,6 +22,7 @@ from groundly_server.modules.grounding.adapters.evidence import (
     SAME_FILE,
     check_stored,
     drop_unused_evidence,
+    read_files,
     store_evidence,
 )
 from groundly_server.modules.grounding.domain import (
@@ -100,7 +101,11 @@ def read_questions(conn: Connection) -> dict[int, tuple[Question, ...]]:
         )
     )
     for row in rows:
-        file = None if row.file_sha256 is None else FileState(row.file_sha256, row.available)
+        file = (  # its state needs only the revision and whether the scan found the file
+            None
+            if row.file_sha256 is None
+            else FileState(row.file_sha256, row.available, False, None)
+        )
         current = evidence_state(row.sha256, row.confirmed_sha256, file) == "current"
         states.setdefault(row.question_id, []).append(current)
 
@@ -125,11 +130,8 @@ def _add(
     passages = {p.handle: p for c in checked for p in c.passages}
     check_stored(conn, list(passages.values()))
     held = list(conn.scalars(select(_questions.stem).where(_questions.topic_id == topic_id)))
-    files = {
-        (row.source, row.relative_path): FileState(row.sha256, row.available)
-        for row in conn.execute(select(materials_table))
-    }
-    accepted, rejected = settle(checked, {same_text(s) for s in held}, len(held), files, subject)
+    files = read_files(conn, subject)
+    accepted, rejected = settle(checked, {same_text(s) for s in held}, len(held), files)
 
     evidence_ids = store_evidence(
         conn, list({p.handle: p for c in accepted for p in c.passages}.values()), QUESTION_PROFILE

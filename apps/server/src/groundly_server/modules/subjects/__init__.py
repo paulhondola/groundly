@@ -8,6 +8,7 @@ from groundly_server.modules.subjects.application import (
 )
 from groundly_server.modules.subjects.domain import (
     CopyFromElsewhere,
+    Coverage,
     FolderNotAbsolute,
     FolderNotFound,
     FolderOverlapsHome,
@@ -36,12 +37,15 @@ from groundly_server.modules.subjects.domain import (
     TreeNode,
     build_outline,
     check_link,
+    coverage,
     own_spelling,
+    unread_cause,
 )
 from groundly_server.modules.subjects.ports import MaterialUnreadable
 
 __all__ = [
     "CopyFromElsewhere",
+    "Coverage",
     "FolderNotAbsolute",
     "FolderNotFound",
     "FolderOverlapsHome",
@@ -77,5 +81,7 @@ __all__ = [
     "TreeNode",
     "build_outline",
     "check_link",
+    "coverage",
     "own_spelling",
+    "unread_cause",
 ]

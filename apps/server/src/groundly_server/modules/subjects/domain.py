@@ -2,6 +2,7 @@
 
 import errno
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -98,6 +99,42 @@ class Material:
     @property
     def failed(self) -> bool:
         return self.available and self.status == "failed"
+
+
+@dataclass(frozen=True)
+class Coverage:
+    waiting: int
+    failed: int
+
+
+def coverage(now: Iterable[Material], before: Iterable[Material] | None = None) -> Coverage:
+    """How many files a read left out. `before` is what was read before RAG was asked."""
+    searched = (
+        None
+        if before is None
+        else {(m.source, m.relative_path, m.sha256) for m in before if m.searchable}
+    )
+    waiting = failed = 0
+    for m in now:
+        if not m.available or m.status == "skipped":
+            continue
+        if m.failed:
+            failed += 1
+        elif not m.searchable or (
+            searched is not None and (m.source, m.relative_path, m.sha256) not in searched
+        ):
+            waiting += 1
+    return Coverage(waiting, failed)
+
+
+def unread_cause(subject: str, status: str | None, changed: bool, error: str | None) -> str:
+    """Why a found file that isn't searchable has no text to read, to follow the file's name."""
+    if status == "failed":
+        return f"couldn't be read: {error}"
+    if status == "skipped":
+        return f"isn't read: {error}"
+    what = "changed since it was indexed" if changed else "isn't indexed yet"
+    return f"{what} — connect its source if it is unplugged, then run `groundly index {subject}`"
 
 
 class InvalidSourceName(ValueError):

@@ -22,8 +22,10 @@ from groundly_contracts.rag import RagBatchSearchRequest
 from mediary.cqrs import Command, Query, command, query
 
 from groundly_server.modules.grounding.application.evidence import (
-    index_incomplete,
+    file_states,
+    files_waiting,
     known_subject,
+    leave_out,
     topic_source,
 )
 from groundly_server.modules.grounding.domain import (
@@ -31,7 +33,6 @@ from groundly_server.modules.grounding.domain import (
     MAP_ALREADY_EXISTS,
     POOL,
     REPRESENTATION,
-    FileState,
     MapChanged,
     MapExists,
     Passage,
@@ -48,7 +49,6 @@ from groundly_server.modules.grounding.domain import (
 from groundly_server.modules.grounding.ports import (
     Admissions,
     CourseFiles,
-    HeldFiles,
     MapStore,
     PassageSearch,
 )
@@ -123,13 +123,11 @@ class SubmitTreeHandler:
         files: CourseFiles,
         rag: PassageSearch,
         maps: MapStore,
-        held: HeldFiles,
         admissions: Admissions,
     ) -> None:
         self._files = files
         self._rag = rag
         self._maps = maps
-        self._held = held
         self._admissions = admissions
 
     async def handle(self, cmd: SubmitTree) -> TreeResult:
@@ -144,10 +142,7 @@ class SubmitTreeHandler:
             return _map_exists(subject)
         if rejections := structural_rejections(tree, stored):
             return _rejected(subject, rejections)
-        files = {
-            (m.source, m.relative_path): FileState(m.sha256, m.available)
-            for m in await self._files.materials(subject)
-        }
+        before = await self._files.materials(subject)
         response = await self._rag.search_batch(
             RagBatchSearchRequest(
                 subject=subject,
@@ -155,6 +150,7 @@ class SubmitTreeHandler:
                 queries=queries(tree),
                 k=POOL,
                 rerank=True,
+                leave_out=leave_out(before),
             )
         )
         results = [
@@ -173,33 +169,36 @@ class SubmitTreeHandler:
             ]
             for hits in response.results
         ]
-        topics, rejections = plan(tree, results, files, subject)
+        after = await self._files.materials(subject)
+        # Another subject's files must not be what these results are judged against.
+        self._check_same(subject, created)
+        topics, rejections = plan(tree, results, file_states(subject, after))
         if rejections:
-            if any(r.reason == "below_relevance_cutoff" for r in rejections):
-                # The materials read before the search would call a file indexed meanwhile missing.
-                materials = await self._files.materials(subject)
-                if await index_incomplete(subject, materials, self._held):
-                    detail = INDEX_INCOMPLETE.format(subject=subject)
-                    rejections = [
-                        replace(r, reason="index_incomplete", detail=detail)
-                        if r.reason == "below_relevance_cutoff"
-                        else r
-                        for r in rejections
-                    ]
+            if files_waiting(before, after):
+                detail = INDEX_INCOMPLETE.format(subject=subject)
+                rejections = [
+                    replace(r, reason="index_incomplete", detail=detail)
+                    if r.reason == "below_relevance_cutoff"
+                    else r
+                    for r in rejections
+                ]
             return _rejected(subject, rejections)
         async with self._admissions.admission(subject):
             # A removal and an import's placing hold this admission too, so the subject cannot
             # change from here on.
-            if (now := self._files.created(subject)) is None:
-                raise SubjectNotFound(subject)
-            if now != created:
-                raise MapChanged(replaced=True)
+            self._check_same(subject, created)
             try:
                 await self._maps.replace(subject, topics, shape(stored), cmd.first_map)
             except MapExists:
                 return _map_exists(subject)
             stored = await self._maps.read(subject)
         return TreeResult(accepted=True, rejections=[], topics=[_summary(t) for t in stored])
+
+    def _check_same(self, subject: str, created: str | None) -> None:
+        if (now := self._files.created(subject)) is None:
+            raise SubjectNotFound(subject)
+        if now != created:
+            raise MapChanged(replaced=True)
 
 
 @query

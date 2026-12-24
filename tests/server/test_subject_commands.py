@@ -15,6 +15,8 @@ from groundly_server.modules.subjects import (
     SubjectBusy,
     SubjectNotFound,
     build_outline,
+    coverage,
+    unread_cause,
 )
 from groundly_server.modules.subjects.adapters import FileRegistry
 from groundly_server.modules.subjects.application import (
@@ -188,3 +190,39 @@ async def test_the_outline_names_the_subject_and_its_title(tmp_path):
     outline = await OutlineHandler(registry, store).handle(Outline("demo"))
     assert (outline.subject, outline.title) == ("demo", None)
     assert outline.sources[0].children[0].children[0].name == "a.md"
+
+
+@pytest.mark.parametrize(
+    "before, now, counts",
+    [
+        (None, [("s", True, "indexed")], (0, 0)),
+        (None, [("s", True, None)], (1, 0)),
+        (None, [("s", True, "failed")], (0, 1)),
+        (None, [("s", True, "skipped")], (0, 0)),
+        (None, [("s", False, None)], (0, 0)),
+        ([("s", True, None)], [("s", True, "indexed")], (1, 0)),  # became indexed meanwhile
+        ([("r", True, "indexed")], [("s", True, "indexed")], (1, 0)),  # changed meanwhile
+        ([("s", True, "indexed")], [("s", True, "failed")], (0, 1)),  # failed meanwhile
+        ([("s", True, "skipped")], [("s", True, "skipped")], (0, 0)),
+        ([("s", True, "indexed")], [("s", False, "indexed")], (0, 0)),  # deleted meanwhile
+        ([], [("s", True, "indexed")], (1, 0)),  # new meanwhile
+        ([("s", True, "indexed")], [("s", True, "indexed")], (0, 0)),
+    ],
+)
+def test_coverage_counts_each_state_once(before, now, counts):
+    def rows(states):
+        return [
+            Material("c", "a.pdf", sha, 1, 1, status, available, None, 0, None, None)
+            for sha, available, status in states
+        ]
+
+    result = coverage(rows(now), None if before is None else rows(before))
+    assert (result.waiting, result.failed) == counts
+
+
+def test_the_cause_of_each_state():
+    then = "connect its source if it is unplugged, then run `groundly index apd`"
+    assert unread_cause("apd", None, True, None) == f"changed since it was indexed — {then}"
+    assert unread_cause("apd", None, False, None) == f"isn't indexed yet — {then}"
+    assert unread_cause("apd", "failed", False, "locked") == "couldn't be read: locked"
+    assert unread_cause("apd", "skipped", False, "a video") == "isn't read: a video"

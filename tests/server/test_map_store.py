@@ -207,7 +207,7 @@ async def test_two_submissions_at_once_store_one_whole_map(store):
     assert [t.title for t in await store.read("os")] in (["A1", "A2"], ["B1", "B2"])
 
 
-@pytest.mark.parametrize("change", [{"available": False}, {"sha256": "s2"}])
+@pytest.mark.parametrize("change", [{"available": False}, {"sha256": "s2"}, {"status": "failed"}])
 async def test_submit_tree_names_a_material_removed_during_the_check(database, store, change):
     await store.replace("os", [_topic("Kept")], ())
     before = _everything(database)
