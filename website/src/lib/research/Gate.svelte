@@ -51,20 +51,4 @@
   {@render children()}
 </div>
 
-<style>
-  div {
-    container-type: inline-size;
-  }
-  svg {
-    display: block;
-    width: 100%;
-    margin: 22px 0 14px;
-    /* The rows of the drawing, from the same rounded width. Both 0.001 absorb rounding errors. */
-    --wide: round(100cqw, 1px);
-    --row: clamp(18, round(down, tan(atan2(var(--wide), 14px)) + 0.001, 1), 35);
-    height: calc(round(up, var(--dots) / var(--row) - 0.001, 1) * var(--wide) / var(--row));
-  }
-  div :global(p) {
-    margin-top: 8px;
-  }
-</style>
+<style src="./Gate.css"></style>

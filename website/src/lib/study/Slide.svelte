@@ -60,47 +60,4 @@
   <figcaption><span>OpenMP.pdf</span><span>p. 35</span></figcaption>
 </figure>
 
-<style>
-  .slide {
-    margin: 0;
-    background: var(--color-paper);
-    color: var(--color-on-light);
-    border-radius: 16px;
-    padding: clamp(22px, 3vw, 40px);
-    display: flex;
-    flex-direction: column;
-  }
-  h3 {
-    font-size: clamp(24px, 2.3vw, 32px);
-  }
-  mark {
-    background: #cbd2dc;
-    color: inherit;
-    padding: 0.12em 0.2em;
-    box-decoration-break: clone;
-    -webkit-box-decoration-break: clone;
-  }
-  p {
-    margin-top: 14px;
-    font-size: 17px;
-    line-height: 1.65;
-  }
-  svg {
-    display: block;
-    width: 100%;
-    height: 148px;
-    font-family: var(--font-sans);
-    margin: 26px 0 14px;
-  }
-  small {
-    color: var(--color-mute-on-light);
-  }
-  figcaption {
-    margin-top: auto;
-    padding-top: 22px;
-    font-size: 14px;
-    color: var(--color-mute-on-light);
-    display: flex;
-    justify-content: space-between;
-  }
-</style>
+<style src="./Slide.css"></style>

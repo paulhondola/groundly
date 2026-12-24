@@ -47,16 +47,4 @@
   </div>
 </section>
 
-<style>
-  .start {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
-    gap: clamp(28px, 5vw, 80px);
-    align-items: start;
-  }
-  @media (max-width: 900px) {
-    .start {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-</style>
+<style src="./Start.css"></style>

@@ -35,11 +35,4 @@
   {/each}
 </svg>
 
-<style>
-  svg {
-    display: block;
-    width: 100%;
-    height: 74px;
-    font-family: var(--font-sans);
-  }
-</style>
+<style src="./Interval.css"></style>

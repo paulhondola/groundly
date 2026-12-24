@@ -110,10 +110,10 @@ Accessibility stays at least as good as today: keyboard use of the question, the
 
 ## Layout and CSS
 
-Decided on 2026-12-24, after the port, for [issue 86](https://github.com/paulhondola/groundly/issues/86). The folders above stay. Visitors see no difference. So far only the colours are done: until its pull request lands, a component keeps its CSS in its own `<style>` block, and `src` on a `<style>` drops the CSS without a word.
+Decided on 2026-12-24, after the port, for [issue 86](https://github.com/paulhondola/groundly/issues/86). The folders above stay. Visitors see no difference. The colours and the CSS files are done.
 
 - **A long page is split by section.** Each section of Research becomes a component in `src/lib/research/sections/`, and the page keeps its scroll stories, its pinned scene and the order of its sections. On Engineering only "Nine modules" moves, because it holds most of that page's CSS. Study's page stays in one file.
-- **A component's CSS is in a file beside it.** `Versions.svelte` loads `Versions.css` with `<style src="./Versions.css"></style>`, and the CSS still applies to that component only. Svelte ignores `src`, so a small preprocess step in `vite.config.ts` reads the file. Pages have no CSS file: what they share is in `src/app.css`.
+- **A component's CSS is in a file beside it.** `Versions.svelte` loads `Versions.css` with `<style src="./Versions.css"></style>`, and the CSS still applies to that component only, except inside `:global`. Svelte ignores `src`, so a small preprocess step in `vite.config.ts` reads the file. Pages have no CSS file: what they share is in `src/app.css`.
 - **The type check fails on warnings,** so that a rule nothing uses, such as one left by a misspelt class, is noticed.
 - **Colours have names.** A colour used in more than one place is in the theme in `src/app.css`, named for what it is for. Canvas drawings and charts read the same names. A colour used once may stay where it is used.
 - **Shared data has one home:** the list of pages in one file, and the address and commit of the linked source in another. `sitemap.xml`, `llms.txt` and the lists in the tests stay separate, because the tests compare them.
