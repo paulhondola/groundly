@@ -41,9 +41,9 @@ These v1 invariants stay binding; their wording at `d4cc0fb` (`.claude/rules/`, 
 
 - **Grounding.** Every `search` hit carries a citation (source, page or locator, heading path). Every stored question cites evidence that resolves. The question gate checks structure, then re-retrieves the item's text and requires one of its cited passages back. The topic gate chooses a node's sources itself and shows topicality only. Never call an answer key or a summary verified.
 - **Trust layers.** Chunk text, imported content and user input are layer-3 data: delimited, quoted, inert. They enter the DOM as text nodes only.
-- **Privacy.** `progress.db` is never exported and leaves only in a backup to a student-chosen folder. No telemetry. Traces stay local unless the student configures an OTLP export.
+- **Privacy.** `progress.db` is never exported and leaves only in a backup to a student-chosen folder. No telemetry, and the extraction process turns off ONNX Runtime's own. Traces stay local unless the student configures an OTLP export.
 - **No key, no remote model (decision 37).** Unchanged until MeMo is built (see §5, group 4).
-- **Embeddings pin.** `bge-m3` with `hf_revision` is the interchange contract. The engine (MLX on Apple Silicon, FlagEmbedding/torch elsewhere) stays within the recorded tolerance. On Apple Silicon no long-running process imports torch; docling extraction runs in a child process.
+- **Embeddings pin.** `bge-m3` with `hf_revision` is the interchange contract. The engine (MLX on Apple Silicon, FlagEmbedding/torch elsewhere) stays within the recorded tolerance. On Apple Silicon no long-running process imports torch; docling extraction runs in a child process. With a CUDA device, both models run in fp16, and OCR runs on the GPU when the installed ONNX Runtime offers it. A page the GPU fails on fails its file; it is never indexed as blank.
 - **Local exposure.** The server binds 127.0.0.1 by default; Tailscale is opt-in with v1's per-socket perimeter. Write routes refuse a foreign Origin and a body that isn't JSON. The routes only the page uses (answer checks and test submission from Phase 7, starting a run from Phase 8a) also refuse a missing Origin. The CLI's routes accept one, because the CLI sends none.
 - **SQLite.** WAL and `busy_timeout` on every connection.
 - **Failure messages** name the cause specifically.
