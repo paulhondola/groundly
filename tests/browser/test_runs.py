@@ -948,8 +948,8 @@ async def test_a_subject_with_nothing_indexed_keeps_its_no_map_box(site, page):
     assert r.status_code == 202, r.text
     agents = asked(page)
     await page.goto(f"{site.url}/s/demo")
-    await expect(page.get_by_text("No map yet")).to_be_visible()
-    await expect(page.get_by_text("map my demo course")).to_be_visible()
+    await expect(page.get_by_text("The files have to be read first.")).to_be_visible()
+    await expect(page.get_by_text("map my demo course")).to_have_count(0)
     await page.wait_for_timeout(1500)
     await expect(page.get_by_text("this test has no sandbox")).to_have_count(0)
     assert agents == []
@@ -987,7 +987,7 @@ async def test_a_failed_subject_list_takes_the_map_button_back(run_site, page):
     await page.route("**/api/subjects", lambda route: route.fulfill(status=500, body="boom"))
     await page.evaluate("window.dispatchEvent(new Event('focus'))")
     await expect(create(page)).to_have_count(0)
-    await expect(page.get_by_text("No map yet")).to_be_visible()
+    await expect(page.get_by_role("alert")).to_have_text("could not list subjects")
 
 
 async def test_a_click_while_offline_says_so_and_queues_nothing_later(run_site, page):

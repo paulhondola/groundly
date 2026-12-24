@@ -19,9 +19,11 @@
     returnFocus: () => void;
     /** What `openCourse` returned, for the run strip. */
     opened?: string | null;
+    /** Whether a new run may be offered: not while the course list can't be read. */
+    offer: boolean;
   }
 
-  let { subject, topic, progress, wide, onclose, returnFocus, opened }: Props = $props();
+  let { subject, topic, progress, wide, onclose, returnFocus, opened, offer }: Props = $props();
 
   // Usable questions are the ones a test can draw; those from changed sources are left out.
   const usable = $derived(topic ? topic.question_count - topic.changed_question_count : 0);
@@ -87,7 +89,7 @@
       {opened}
       flow="write"
       topicId={shown.id}
-      offer
+      {offer}
       label={shown.question_count > 0 ? "Write more questions" : "Write questions"}
       sentence={usable > 0 ? undefined : `write questions on ${shown.title}`}
     />

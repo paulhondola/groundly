@@ -61,4 +61,4 @@ def test_the_committed_build_uses_the_tree_route():
     bundle = "\n".join(p.read_text() for p in static.rglob("*.js"))
     assert "/api/subjects/{subject}/tree" in bundle
     assert "groundly skill install" in bundle
-    assert "groundly:files:" in bundle
+    assert "?tab=material" in bundle

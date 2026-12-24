@@ -16,54 +16,26 @@ from tests.browser.course import (
     UNREACHABLE,
     ask,
     draft,
-    files_of,
     index,
     map_course,
+    open_tab,
     open_topic,
     reindex,
+    tab_of,
     tree,
 )
 
 
-async def test_the_files_drawer_opens_when_there_is_no_map_or_it_fails(site, page):
-    await index(site, "empty", **{"a.md": f"# A\n\n{LEDGER}\n"})
-    await index(site, "mapped", **{"a.md": f"# A\n\n{LEDGER}\n"})
-    await map_course(site, "mapped", draft(LEDGER))
-
-    await page.goto(f"{site.url}/s/empty")
-    await expect(files_of(page)).to_be_visible()
-    await page.goto(f"{site.url}/s/mapped")
-    await expect(page.get_by_role("button", name="Files")).to_be_visible()
-    await expect(files_of(page)).to_be_hidden()
-
-    async def fail(route):
-        await route.fulfill(status=500, json={"detail": "the map could not be read"})
-
-    await page.route("**/api/subjects/mapped/tree", fail)
-    await page.reload()
-    await expect(files_of(page)).to_be_visible()
-    await expect(page.get_by_role("alert")).to_have_text("the map could not be read")
-
-
-async def test_the_drawer_choice_survives_a_reload_and_belongs_to_its_subject(site, page):
-    for subject in ("first", "second"):
-        await index(site, subject, **{"a.md": f"# A\n\n{LEDGER}\n"})
-        await map_course(site, subject, draft(LEDGER))
-    files = page.get_by_role("button", name="Files")
-
-    await page.goto(f"{site.url}/s/first")
-    await files.click()
-    await page.reload()
-    await expect(files_of(page)).to_be_visible()
-    await files.click()
-    await page.reload()
-    await expect(files_of(page)).to_be_hidden()
-    await files.click()
-
-    await page.goto(f"{site.url}/s/second")
-    await expect(files_of(page)).to_be_hidden()
-    await page.goto(f"{site.url}/s/first")
-    await expect(files_of(page)).to_be_visible()
+async def test_the_files_are_on_material_with_their_number(site, page):
+    await index(site, **{"a.md": f"# A\n\n{LEDGER}\n", "b.md": f"# B\n\n{BEACON}\n"})
+    await page.goto(f"{site.url}/s/demo")
+    await expect(tab_of(page, "Map")).to_have_attribute("aria-current", "page")
+    await expect(page.get_by_text("a.md")).to_have_count(0)
+    main = await open_tab(page, "Material")
+    files = main.get_by_role("region", name="Files", exact=True)
+    await expect(files.get_by_role("heading")).to_have_text("Files · 2 materials")
+    await expect(files).to_contain_text("a.md")
+    await expect(files).to_contain_text("b.md")
 
 
 async def test_a_passage_links_only_where_the_file_is_reachable(site, page):
@@ -126,15 +98,13 @@ async def test_a_passage_links_only_where_the_file_is_reachable(site, page):
         await expect(item.get_by_role("link")).to_have_count(0)
 
 
-@pytest.mark.parametrize("drawer_open", [False, True])
-async def test_a_stopped_core_leaves_one_alert(site, page, drawer_open):
+@pytest.mark.parametrize("tab", ["Map", "Material"])
+async def test_a_stopped_core_leaves_one_alert(site, page, tab):
     await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
     await map_course(site, "demo", draft(LEDGER))
     await page.goto(f"{site.url}/s/demo")
     await expect(page.get_by_role("button", name=draft(LEDGER).title)).to_be_visible()
-    if drawer_open:
-        await page.get_by_role("button", name="Files").click()
-        await expect(files_of(page)).to_be_visible()
+    await open_tab(page, tab)
     # Core must not stop under a request the page still has in flight.
     await page.wait_for_load_state("networkidle")
     await expect(page.get_by_role("alert")).to_have_count(0)

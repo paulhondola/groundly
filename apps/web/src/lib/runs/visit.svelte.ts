@@ -1,4 +1,4 @@
-import { endedBadly, FINISHED, type JobInfo } from "#lib/jobs/queries.js";
+import { endedBadly, FINISHED, type JobInfo, lastFirst } from "#lib/jobs/queries.js";
 
 /** When the current path was entered. A run that ended since then still shows its strip. */
 let entered = $state(Date.now());
@@ -17,11 +17,6 @@ export function shows(run: JobInfo, opened: string | null | undefined): boolean 
   if (opened === undefined) return false;
   // With no time kept, only a run that ended badly is news.
   return opened === null ? endedBadly(run) : finished > opened;
-}
-
-function lastFirst(a: JobInfo, b: JobInfo): number {
-  const [x, y] = [a.finished_at ?? "", b.finished_at ?? ""];
-  return x === y ? b.id - a.id : x < y ? 1 : -1;
 }
 
 /** The run whose strip stands for one chore and topic, or undefined. */

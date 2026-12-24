@@ -4,7 +4,14 @@
 
   type OutlineNode = components["schemas"]["OutlineNode"];
 
-  let { subject, sources }: { subject: string; sources: OutlineNode[] } = $props();
+  interface Props {
+    subject: string;
+    sources: OutlineNode[];
+    /** Sources whose files Groundly copied, so an unavailable one has no folder to connect. */
+    copied: string[];
+  }
+
+  let { subject, sources, copied }: Props = $props();
 
   function sortedChildren(children: OutlineNode[]): OutlineNode[] {
     return [...children].sort((a, b) => {
@@ -80,7 +87,9 @@
           <summary class="cursor-pointer font-medium select-none">
             <span>{src.name}</span>
             {#if !src.available}
-              <span class="ml-2 rounded border border-destructive px-1 text-xs text-destructive">unavailable</span>
+              <span class="ml-2 rounded border border-destructive px-1 text-xs text-destructive">
+                {copied.includes(src.name) ? "Files not included" : "unavailable"}
+              </span>
             {/if}
           </summary>
           {#if src.children.length > 0}

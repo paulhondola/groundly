@@ -22,9 +22,9 @@ from tests.browser.course import (
     all_kinds,
     ask,
     draft,
-    files_of,
     index,
     map_course,
+    open_tab,
     open_topic,
     panel_of,
     reindex,
@@ -206,8 +206,8 @@ async def test_past_tests_are_listed_newest_first(site, page):
     kept, gone = ids[title(LEDGER)], ids[title(BEACON)]
     await all_kinds(site, LEDGER, kept)
     made = await ask(site, BEACON, gone, count=2)
-    await page.goto(f"{site.url}/s/demo")
-    await expect(page.get_by_role("button", name=title(LEDGER))).to_be_visible()
+    await page.goto(f"{site.url}/s/demo?tab=practice")
+    await expect(page.get_by_text("Tests you take show up here.")).to_be_visible()
     await expect(page.get_by_role("heading", name="Past tests")).to_have_count(0)
 
     first = await take(site)
@@ -216,8 +216,10 @@ async def test_past_tests_are_listed_newest_first(site, page):
     await remove_questions(site, *made)
     await map_course(site, "demo", replace(draft(LEDGER), id=kept))
     await page.reload()
+    await open_tab(page, "Practice")
 
-    links = page.get_by_role("link").filter(has_text="correct")
+    past = page.get_by_role("region", name="Past tests")
+    links = past.get_by_role("link")
     await expect(links).to_have_count(3)
     for link, attempt, scope in zip(
         await links.all(), (third, second, first), (title(LEDGER), "Removed topic", "Whole course")
@@ -264,29 +266,24 @@ async def test_the_map_updates_when_the_window_gets_focus(site, page):
     await expect(button).to_be_visible()
     await page.wait_for_load_state("networkidle")
     await expect(button).not_to_contain_text("mastered")
-    await expect(page.get_by_role("heading", name="Past tests")).to_have_count(0)
 
     attempt = await take(site, topic["id"], 10)
     await page.evaluate("window.dispatchEvent(new Event('focus'))")
 
     await expect(button).to_contain_text("mastered")
+    await open_tab(page, "Practice")
     await expect(page.get_by_role("link", name=re.compile("10 of 10"))).to_have_attribute(
         "href", f"/s/demo/attempts/{attempt}"
     )
 
 
 @pytest.mark.parametrize("width", [768, 1024])
-@pytest.mark.parametrize("drawer", [False, True])
-async def test_the_panel_is_never_below_the_map(site, page, width, drawer):
+async def test_the_panel_is_never_below_the_map(site, page, width):
     await index(site, **_files(LEDGER, BEACON))
     await map_course(site, "demo", draft(LEDGER), draft(BEACON))
     await page.set_viewport_size({"width": width, "height": 900})
     await page.goto(f"{site.url}/s/demo")
     await expect(page.get_by_role("button", name=title(LEDGER))).to_be_visible()
-    if drawer:
-        await page.get_by_role("button", name="Files").click()
-        await expect(files_of(page)).to_be_visible()
-
     await page.locator("button[id^=topic-]").first.click()
     if await page.get_by_role("dialog").count() == 0:
         panel = await panel_of(page).bounding_box()
@@ -352,14 +349,13 @@ async def test_try_again_loads_what_failed(site, page):
     await expect(again).to_have_count(0)
 
     await page.route("**/api/subjects/demo/outline", fail)
-    await page.reload()
+    await page.goto(f"{site.url}/s/demo?tab=material")
     await expect(alert).to_have_text("Files: not today")
     await expect(alert.locator("xpath=..").get_by_role("button", name="Try again")).to_have_count(1)
     await page.unroute("**/api/subjects/demo/outline")
     await again.click()
     await expect(alert).to_have_count(0)
-    await page.get_by_role("button", name="Files").click()
-    await expect(files_of(page)).to_contain_text("0.md")
+    await expect(page.get_by_role("region", name="Files", exact=True)).to_contain_text("0.md")
 
     async def drop(route):
         await route.abort()
@@ -375,57 +371,33 @@ async def test_try_again_loads_what_failed(site, page):
     await expect(alert).to_have_count(0)
 
 
-async def test_a_cached_files_drawer_keeps_the_maps_retry(site, page):
+async def test_each_failure_stays_on_its_tab(site, page):
     await index(site, **_files(LEDGER))
     await map_course(site, "demo", draft(LEDGER))
     tree_pattern = "**/api/subjects/demo/tree"
     outline_pattern = "**/api/subjects/demo/outline"
+    alert = page.get_by_role("alert")
 
     async def unavailable(route):
-        await route.fulfill(status=503, json={"detail": "Groundly is unavailable"})
+        detail = "no map" if route.request.url.endswith("tree") else "no outline"
+        await route.fulfill(status=503, json={"detail": detail})
 
+    await page.route("**/api/events", lambda route: route.abort())
     await page.route(tree_pattern, unavailable)
-    await page.goto(f"{site.url}/s/demo")
-    await expect(files_of(page)).to_contain_text("0.md")
-    await expect(page.get_by_role("button", name="Try again")).to_be_visible()
     await page.route(outline_pattern, unavailable)
-    await page.evaluate("window.dispatchEvent(new Event('focus'))")
-    await expect(files_of(page).get_by_role("alert")).to_contain_text("Groundly is unavailable")
-    await expect(page.get_by_role("alert")).to_have_count(1)
-    await expect(page.get_by_role("button", name="Try again")).to_be_visible()
+    await page.goto(f"{site.url}/s/demo")
+    await expect(alert).to_have_text("no map")
+    await open_tab(page, "Practice")
+    await expect(alert).to_have_count(0)
+    await open_tab(page, "Material")
+    await expect(alert).to_have_text("Files: no outline")
     await page.unroute(tree_pattern)
     await page.unroute(outline_pattern)
     await page.get_by_role("button", name="Try again").click()
+    await expect(alert).to_have_count(0)
+    await open_tab(page, "Map")
     await expect(page.get_by_role("button", name=title(LEDGER))).to_be_visible()
-    await expect(page.get_by_role("alert")).to_have_count(0)
-
-
-async def test_a_cached_map_keeps_the_closed_files_drawers_retry(site, page):
-    await index(site, **_files(LEDGER))
-    await map_course(site, "demo", draft(LEDGER))
-    tree_pattern = "**/api/subjects/demo/tree"
-    outline_pattern = "**/api/subjects/demo/outline"
-
-    async def unavailable(route):
-        await route.fulfill(status=503, json={"detail": "Groundly is unavailable"})
-
-    await page.route(outline_pattern, unavailable)
-    await page.goto(f"{site.url}/s/demo")
-    await expect(page.get_by_role("button", name=title(LEDGER))).to_be_visible()
-    await expect(page.get_by_role("alert")).to_have_text("Files: Groundly is unavailable")
-    await expect(page.get_by_role("button", name="Files")).to_have_attribute(
-        "aria-expanded", "false"
-    )
-    await page.route(tree_pattern, unavailable)
-    await page.evaluate("window.dispatchEvent(new Event('focus'))")
-    await expect(page.get_by_role("alert")).to_have_text("Groundly is unavailable")
-    await expect(page.get_by_role("alert")).to_have_count(1)
-    await expect(page.get_by_role("button", name="Try again")).to_be_visible()
-    await page.unroute(tree_pattern)
-    await page.unroute(outline_pattern)
-    await page.get_by_role("button", name="Try again").click()
-    await expect(page.get_by_role("button", name=title(LEDGER))).to_be_visible()
-    await expect(page.get_by_role("alert")).to_have_count(0)
+    await expect(alert).to_have_count(0)
 
 
 async def test_a_404_attempts_refresh_clears_cached_past_tests(site, page):
@@ -434,7 +406,7 @@ async def test_a_404_attempts_refresh_clears_cached_past_tests(site, page):
     tid = (await _ids(site))[title(LEDGER)]
     await ask(site, LEDGER, tid, count=5)
     attempt_id = await take(site, tid, 5, right=5)
-    await page.goto(f"{site.url}/s/demo")
+    await page.goto(f"{site.url}/s/demo?tab=practice")
     past_link = page.locator(f'a[href="/s/demo/attempts/{attempt_id}"]')
     await expect(past_link).to_be_visible()
     await page.route(

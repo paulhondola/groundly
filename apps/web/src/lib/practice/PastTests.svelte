@@ -1,18 +1,20 @@
-<script lang="ts">
+<script module lang="ts">
   import type { components } from "#lib/api/schema.js";
 
-  type Summary = components["schemas"]["AttemptSummary"];
+  export type Summary = components["schemas"]["AttemptSummary"];
 
-  let { subject, attempts }: { subject: string; attempts: Summary[] } = $props();
-
-  function scope(attempt: Summary): string {
+  export function scope(attempt: Summary): string {
     if (attempt.scope_title !== null) return attempt.scope_title;
     return attempt.scope_topic_id === null ? "Whole course" : "Removed topic";
   }
 
-  function when(iso: string): string {
+  export function when(iso: string): string {
     return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   }
+</script>
+
+<script lang="ts">
+  let { subject, attempts }: { subject: string; attempts: Summary[] } = $props();
 </script>
 
 {#if attempts.length > 0}

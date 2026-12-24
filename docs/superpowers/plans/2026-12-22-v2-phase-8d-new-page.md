@@ -435,19 +435,19 @@ export function failedFiles(outline: SubjectOutline, jobs: JobInfo[], details: M
 - In the tree, an unavailable copied source reads "Files not included".
 - A course under `broken` shows its cause in place of the tabs. One in neither list shows "There is no course named <name>".
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_the_open_tab_is_in_the_address` (Back and reload); `test_the_selected_topic_survives_a_change_of_tab`; `test_only_the_open_tab_asks_for_agents`; `test_search_stays_in_the_course` (hit, PDF link, no hits, refusal); `test_reading_again_shows_progress_and_cancel`, at 1280 and 375 px; `test_failed_files_are_named_with_their_cause`, with one the search service refused and one Core couldn't read; `test_failed_files_stay_after_another_folder_was_read`; `test_failed_files_stay_when_a_reading_could_not_reach_their_source` (a source unavailable during a reading that succeeded); `test_failed_files_of_a_source_nobody_chose_are_named` (the index is lost, folder `b` is read alone, and `a` holds a file that Core can't open); `test_materials_number_counts_the_same_files_from_every_tab`; `test_an_earlier_courses_failed_files_do_not_show`; `test_failed_files_say_so_when_the_job_cannot_be_read`; `test_a_failed_grading_run_is_found_on_practice`, after a test; `test_a_reading_that_failed_shows_its_cause`; `test_retry_repeats_a_failed_copy` (the new job has the old one's folder: its new file is found); `test_an_import_stopped_early_says_the_course_is_as_before`, and one that was placed says nothing (stub `/api/jobs` and `/api/subjects`); `test_a_search_on_screen_is_not_asked_again` (watch requests: none on focus, on return to the tab or when a run ends; one when a reading finishes, also a stopped one); `test_a_search_is_asked_once_more_after_a_reading_nobody_announced` (the stream is dropped, a reading finishes, the stream returns: one request; without a reading, none); `test_material_shows_the_working_reading_and_not_the_waiting_one` (Cancel stops the working one); `test_every_submitted_search_is_asked` (A, B, A sends three requests, and A again after a change of tab one more); `test_a_tab_marks_a_run_that_stored_nothing`; `test_a_course_without_files_says_what_comes_first`; `test_a_tab_marks_an_interrupted_run`; `test_material_is_read_again_when_the_stream_returns`; `test_practice_names_tests_with_answers_waiting`; `test_grade_now_starts_one_run_for_the_course`; `test_without_an_agent_map_and_practice_say_what_to_tell_it`; `test_a_broken_course_shows_its_cause`; `test_a_course_that_is_gone_says_so`; `test_the_panel_moves_below_when_the_content_is_narrow`. Rewrite the drawer tests and the past-tests tests of the two existing files for the tabs. `test_a_subject_with_nothing_indexed_keeps_its_no_map_box` in `test_runs.py` now expects the new words and no sentence for the agent. `test_a_failed_subject_list_takes_the_map_button_back` there now expects that error on Map. `test_try_again_loads_what_failed` in `test_map_practice.py` looks for the outline's error on `?tab=material`. Replace the `groundly:files:` assertion in `tests/integration/test_page.py` with `?tab=material`.
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 `uv run --locked pytest tests/browser/test_course_tabs.py tests/browser/test_subject_page.py tests/browser/test_map_practice.py -q`
 
-- [ ] **Step 3: Implement and build**
+- [x] **Step 3: Implement and build**
 
-- [ ] **Step 4: Run `tests/browser`, `tests/integration/test_page.py` and `tests/architecture` and see them pass**
+- [x] **Step 4: Run `tests/browser`, `tests/integration/test_page.py` and `tests/architecture` and see them pass**
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `feat(web): split a course into Map, Practice and Material`
 

@@ -46,7 +46,8 @@ export function startRun(
     // A refusal means the page is behind Core: read what decides the button again.
     onError: async () => {
       const stale = (key: readonly unknown[]) =>
-        ["jobs", "agents", "subjects"].includes(key[0] as string) || key[1] === subject;
+        ["jobs", "agents", "subjects"].includes(key[0] as string) ||
+        (key[0] !== "search" && key[1] === subject);
       await client.invalidateQueries({ predicate: ({ queryKey }) => stale(queryKey) });
     },
   };

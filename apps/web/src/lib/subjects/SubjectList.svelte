@@ -1,33 +1,10 @@
 <script lang="ts">
-  import { createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { api, UNREACHABLE } from "#lib/api/client.js";
-  import { Button } from "#lib/components/ui/button/index.js";
+  import { createQuery } from "@tanstack/svelte-query";
   import RunButton from "#lib/runs/RunButton.svelte";
   import { subjectsQuery } from "#lib/subjects/queries.js";
 
-  let { onpick }: { onpick: (name: string) => void } = $props();
-
   const subjects = createQuery(() => subjectsQuery());
-
-  const client = useQueryClient();
-  let indexError = $state<string | null>(null);
-
-  async function reindex(subject: string) {
-    indexError = null;
-    try {
-      const { error } = await api.POST("/api/subjects/{subject}/index", {
-        params: { path: { subject } },
-        body: {},
-      });
-      if (error) indexError = String((error as { detail?: unknown }).detail ?? `could not re-index ${subject}`);
-    } catch {
-      indexError = UNREACHABLE;
-    }
-    await client.invalidateQueries({ queryKey: ["jobs"] });
-  }
 </script>
-
-{#if indexError}<p class="text-destructive" role="alert">{indexError}</p>{/if}
 
 {#if subjects.isError}
   <p class="text-destructive" role="alert">{subjects.error.message}</p>
@@ -50,12 +27,6 @@
             <RunButton subject={s.name} flow="map" offer={s.indexed && !s.mapped} label="Create topic map" />
           </div>
         </div>
-        <Button variant="outline" onclick={() => onpick(s.name)} aria-label={`Select ${s.name}`}>
-          Select
-        </Button>
-        <Button variant="outline" onclick={() => reindex(s.name)} aria-label={`Re-index ${s.name}`}>
-          Re-index
-        </Button>
       </li>
     {/each}
     {#each subjects.data.broken as b (b.name)}

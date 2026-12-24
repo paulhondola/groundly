@@ -179,7 +179,7 @@ async def test_core_gone_before_the_stream_first_opened_is_said(site, page, gate
 
 async def test_a_finished_index_job_refreshes_the_subjects_files(site, page):
     await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
-    await page.goto(f"{site.url}/s/demo")
+    await page.goto(f"{site.url}/s/demo?tab=material")
     files = page.get_by_label("Files", exact=True)
     await expect(files.get_by_text("a.md")).to_be_visible()
     (site.folder / "later.md").write_text("# Later\n")

@@ -55,3 +55,9 @@ export function storedNothing(job: JobInfo): boolean {
 export function endedBadly(job: JobInfo): boolean {
   return job.state === "failed" || job.state === "interrupted" || storedNothing(job);
 }
+
+/** Sorts the job that ended last first: a run that waited can end after one asked for later. */
+export function lastFirst(a: JobInfo, b: JobInfo): number {
+  const [x, y] = [a.finished_at ?? "", b.finished_at ?? ""];
+  return x === y ? b.id - a.id : x < y ? 1 : -1;
+}

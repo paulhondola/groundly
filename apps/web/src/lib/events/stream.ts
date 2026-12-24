@@ -1,5 +1,6 @@
 import type { QueryClient, QueryFilters } from "@tanstack/svelte-query";
 import type { components } from "#lib/api/schema.js";
+import { UNREACHABLE } from "#lib/api/client.js";
 import { FINISHED } from "#lib/jobs/queries.js";
 
 type Schemas = components["schemas"];
@@ -68,8 +69,10 @@ export function followEvents(client: QueryClient): () => void {
       // A job may name its course in another case than the page does.
       const course = job.subject.toLowerCase();
       void reread({
+        // A search starts a service: the tab that shows one asks it again itself.
         predicate: ({ queryKey: [kind, name] }) =>
-          kind === "subjects" || (typeof name === "string" && name.toLowerCase() === course),
+          kind === "subjects" ||
+          (kind !== "search" && typeof name === "string" && name.toLowerCase() === course),
       });
     }
   }
@@ -100,8 +103,11 @@ export function followEvents(client: QueryClient): () => void {
     source.addEventListener("run", onRun);
     source.onopen = () => {
       connected = true;
-      // A search changes only with the index, and its job's end already reads it again.
-      void reread({ predicate: ({ queryKey }) => queryKey[0] !== "search" });
+      // A search is asked again only if it never reached Core.
+      void reread({
+        predicate: ({ queryKey, state }) =>
+          queryKey[0] !== "search" || state.error?.message === UNREACHABLE,
+      });
     };
     source.onerror = () => {
       // Once per loss: if Core is gone, the read says so in place of states that may be old.
