@@ -4,7 +4,9 @@ and what the sandbox opens for it."""
 import importlib.util
 import json
 import os
+import re
 import shutil
+import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -44,6 +46,30 @@ CLAUDE_TOOLS = frozenset(
     ProposeGoal DeferredToolPlaceholder
     """.split()  # noqa: SIM905
 )
+# Claude's optional traffic, switched off where a run or a check may reach only its provider.
+SWITCHES = {
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+    "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
+}
+_HOSTS = ("api.anthropic.com",)
+# What a command of the bridge's own is given of its environment, besides PATH.
+_SHORT_ENV = ("HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE")
+_BAD_NODE = "Groundly can't use this Node.js — install version 22 or later with nvm or fnm"
+_USR = "/usr"
+_REFUSED_ROOTS = ("/nix", "/home/linuxbrew")
+_NODE_MAJOR = 22
+_VERSION_SECONDS = 5.0
+# A node's major version, by its path, modification time and size.
+_versions: dict[tuple[str, int, int], int] = {}
+
+
+@dataclass(frozen=True)
+class SignIn:
+    """The student's installed Claude and the folder their sign-in is in."""
+
+    claude: str
+    folder: str
 
 
 @dataclass(frozen=True)
@@ -52,6 +78,8 @@ class Launch:
     env: dict[str, str]  # a value may hold "{folder}"; the sandbox fills in the run's folder
     read: tuple[str, ...]
     write: tuple[str, ...]
+    hosts: tuple[str, ...] = ()
+    sign_in: SignIn | None = None
 
 
 @dataclass(frozen=True)
@@ -155,7 +183,49 @@ def _relay_reads() -> list[str]:
     return paths
 
 
-def _claude(path_env: str) -> Launch:
+def short_env(path_env: str) -> dict[str, str]:
+    env = {name: os.environ[name] for name in _SHORT_ENV if name in os.environ}
+    return env | {"PATH": path_env}
+
+
+def _run_node(node: str, env: dict[str, str]) -> bytes:
+    return subprocess.run(
+        [node, "--version"],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=_VERSION_SECONDS,
+        check=True,
+    ).stdout
+
+
+def _usable(node: Path, path_env: str) -> bool:
+    """Whether this node can run the adapter inside the Linux sandbox, which opens this one file
+    and, of the links to it, only those outside /usr that the launch names."""
+    # Elsewhere than under /usr, a file of another name has no `node` beside it inside.
+    versioned = node.is_relative_to(_USR) and re.fullmatch(r"node-\d+", node.name)
+    if node.name != "node" and not versioned:
+        return False
+    if any(node.is_relative_to(root) for root in _REFUSED_ROOTS):
+        return False
+    try:
+        with node.open("rb") as file:
+            if file.read(4) != b"\x7fELF":
+                return False
+        found = node.stat()
+        key = (str(node), found.st_mtime_ns, found.st_size)
+        if (major := _versions.get(key)) is None:
+            answer = re.match(rb"v(\d+)\.", _run_node(str(node), short_env(path_env)))
+            if answer is None:
+                return False
+            major = _versions[key] = int(answer[1])
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return major >= _NODE_MAJOR
+
+
+def _programs(path_env: str) -> tuple[Path, Path, Path, Path]:
+    """Claude, the adapter's entry, its package and the node that runs it."""
     claude = _found("claude", path_env)
     if claude is None or not claude.is_file():
         raise Unavailable("Claude Code isn't installed")
@@ -168,10 +238,11 @@ def _claude(path_env: str) -> Launch:
     node = _node(package, path_env)
     if node is None:
         raise Unavailable(f"{_ADAPTER} needs Node.js, which isn't on your PATH")
+    return claude, adapter, package, node
 
-    home = Path.home()
-    own = os.environ.get("CLAUDE_CONFIG_DIR", "")
-    env = {
+
+def _env(node: Path, path_env: str, sign_in: str) -> dict[str, str]:
+    return {
         "CLAUDE_CODE_TMPDIR": "{folder}",
         # Claude defers MCP tools behind a tool-search tool, which no run is given.
         "ENABLE_TOOL_SEARCH": "false",
@@ -181,8 +252,15 @@ def _claude(path_env: str) -> Launch:
         "CLAUDE_CONFIG_DIR": "{folder}/config",
         # Where the sign-in stays. Claude names its Keychain item after this text, and after
         # nothing when it is empty, so it is passed on as the student spells it.
-        "CLAUDE_SECURESTORAGE_CONFIG_DIR": own,
+        "CLAUDE_SECURESTORAGE_CONFIG_DIR": sign_in,
     }
+
+
+def _claude(path_env: str) -> Launch:
+    claude, adapter, package, node = _programs(path_env)
+    home = Path.home()
+    own = os.environ.get("CLAUDE_CONFIG_DIR", "")
+    env = _env(node, path_env, own)
     config = Path(own or home / ".claude")
     write = (*(str(config / name) for name in _SIGN_IN), str(home / "Library" / "Keychains"))
     read = dict.fromkeys(
@@ -191,7 +269,29 @@ def _claude(path_env: str) -> Launch:
     return Launch((str(adapter),), env, tuple(read), write)
 
 
-def claude_profile() -> Profile:
+def _claude_linux(path_env: str) -> Launch:
+    """Everything is opened read-only: the sign-in is renewed before the run, outside it."""
+    _, adapter, package, node = _programs(path_env)
+    if not _usable(node, path_env):
+        raise Unavailable(_BAD_NODE)
+    # As found, links and all: a version manager's link runs under its own name only.
+    claude = shutil.which("claude", path=path_env)
+    assert claude, "it was just found"
+    config = os.environ.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude")
+    read = dict.fromkeys(
+        (str(package), str(node), *_relay_reads(), str(Path(config) / ".credentials.json"))
+    )
+    return Launch(
+        (str(adapter),),
+        _env(node, path_env, config) | SWITCHES,
+        tuple(read),
+        (),
+        hosts=_HOSTS,
+        sign_in=SignIn(str(Path(claude).absolute()), config),
+    )
+
+
+def claude_profile(platform: str = sys.platform) -> Profile:
     return Profile(
         id="claude",
         label="Claude",
@@ -206,5 +306,5 @@ def claude_profile() -> Profile:
                 }
             }
         },
-        resolve=_claude,
+        resolve=_claude_linux if platform == "linux" else _claude,
     )
