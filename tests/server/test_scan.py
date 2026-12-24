@@ -48,7 +48,6 @@ def test_classification_after_edits_additions_and_deletions():
         "d": FileClass.NEW,
     }
     assert [f.relative_path for f in plan.files] == ["a", "b", "c", "d"]
-    assert [f.relative_path for f in plan.to_index()] == ["b", "d"]
 
 
 def test_the_fast_path_never_reads_an_unchanged_file():
@@ -66,14 +65,18 @@ def test_a_failed_file_is_retried_even_on_the_fast_path():
     recorded = {"a": _rec("x", status="failed")}
     plan = plan_source("s", {"a": DiskFile("a", P, 5, 9)}, recorded, _no_read)
     assert plan.files[0].cls is FileClass.RETRY
-    assert plan.to_index() == plan.files
+
+
+def test_a_file_without_an_outcome_is_retried_even_when_it_returns():
+    recorded = {"a": Recorded("x", 5, 9, None, False)}
+    plan = plan_source("s", {"a": DiskFile("a", P, 5, 9)}, recorded, _no_read)
+    assert plan.files[0].cls is FileClass.RETRY
 
 
 def test_a_returned_file_is_marked_available_without_reprocessing():
     recorded = {"a": _rec("x", available=False)}
     plan = plan_source("s", {"a": DiskFile("a", P, 5, 9)}, recorded, _no_read)
     assert plan.files[0].cls is FileClass.RETURNED
-    assert plan.to_index() == []
 
 
 def test_a_missing_source_folder_marks_nothing_missing():
@@ -92,8 +95,7 @@ def test_an_unreadable_file_is_named():
 
     plan = plan_source("s", {"a": DiskFile("a", P, 5, 9)}, {}, denied)
     assert plan.files[0].cls is FileClass.UNREADABLE
-    assert plan.files[0].error is not None and plan.files[0].error.startswith("cannot read: ")
-    assert plan.to_index() == []
+    assert plan.files[0].error == "cannot read: PermissionError"
 
 
 def test_the_walk_skips_tooling_and_reports_symlinks(tmp_path: Path):

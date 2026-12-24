@@ -318,54 +318,87 @@ class IndexRun:
 
 
 def _reconciliation_targets(
-    plans: list[SourcePlan],
-    rows: dict[tuple[str, str], Material],
-    committed_indexed: dict[tuple[str, str], str],
-    newly_skipped: set[tuple[str, str]],
-    recorded: dict[str, dict[str, Recorded]],
+    plans: list[SourcePlan], rows: dict[tuple[str, str], Material]
 ) -> tuple[list[RagIndexedFile], list[RelativeFile]]:
-    """Collect confirmed current file revisions and explicit removals from available plans only."""
+    """From the materials as indexing left them: the searchable revisions of the files found, and
+    the files whose passages go. A plan that found no file removes nothing: an unplugged drive
+    can leave an empty folder behind."""
     current: list[RagIndexedFile] = []
     removed: list[RelativeFile] = []
     for plan in plans:
-        if not plan.available:
+        found = [f for f in plan.files if f.cls is not FileClass.MISSING]
+        if not plan.available or not found:
             continue
-        disk_keys: set[tuple[str, str]] = set()
-        for f in plan.files:
-            key = (f.source, f.relative_path)
-            if f.cls is not FileClass.MISSING:
-                disk_keys.add(key)
-            if f.cls in (FileClass.UNCHANGED, FileClass.RETURNED):
-                row = rows[key]
-                if row.status == "indexed" and f.sha256 is not None:
-                    current.append(
-                        RagIndexedFile(
-                            source=f.source, relative_path=f.relative_path, sha256=f.sha256
-                        )
+        for f in found:
+            row = rows.get((f.source, f.relative_path))
+            if row is None:
+                continue
+            if row.searchable:
+                current.append(
+                    RagIndexedFile(
+                        source=f.source, relative_path=f.relative_path, sha256=row.sha256
                     )
-                elif row.status == "skipped":
-                    removed.append(RelativeFile(source=f.source, relative_path=f.relative_path))
-            elif f.cls in (FileClass.NEW, FileClass.MODIFIED, FileClass.RETRY):
-                if key in committed_indexed:
-                    current.append(
-                        RagIndexedFile(
-                            source=f.source,
-                            relative_path=f.relative_path,
-                            sha256=committed_indexed[key],
-                        )
-                    )
-                elif key in newly_skipped:
-                    removed.append(RelativeFile(source=f.source, relative_path=f.relative_path))
-            elif f.cls is FileClass.MISSING:
+                )
+            elif row.status == "skipped":
                 removed.append(RelativeFile(source=f.source, relative_path=f.relative_path))
-        for rel, r in recorded.get(plan.source, {}).items():
+        for (source, rel), row in rows.items():
             if (
-                not r.available
-                and (plan.source, rel) not in disk_keys
+                source == plan.source
+                and not row.available
                 and not any(rel.startswith(u + "/") for u in plan.unlisted)
             ):
-                removed.append(RelativeFile(source=plan.source, relative_path=rel))
+                removed.append(RelativeFile(source=source, relative_path=rel))
     return current, removed
+
+
+def _scanned(
+    plans: list[SourcePlan],
+    rows: dict[tuple[str, str], Material],
+    listed: set[str],
+    now: str,
+) -> list[Material]:
+    """The rows as this scan leaves them. A new revision has no status, so the outcome of the
+    revision before it is kept."""
+    scanned: list[Material] = []
+    for f in (f for plan in plans for f in plan.files):
+        row = rows.get((f.source, f.relative_path))
+        if f.cls in (FileClass.NEW, FileClass.MODIFIED):
+            scanned.append(
+                Material(
+                    f.source,
+                    f.relative_path,
+                    str(f.sha256),
+                    f.size,
+                    f.mtime_ns,
+                    None,
+                    True,
+                    None,
+                    0,
+                    None,
+                    None,
+                )
+            )
+        elif row is None:  # a new file that cannot be read has no revision to record
+            continue
+        elif f.cls is FileClass.MISSING:
+            scanned.append(replace(row, available=False))
+        elif f.cls is FileClass.UNREADABLE:
+            # Size and time stay as recorded, so the next run reads the file again.
+            scanned.append(
+                replace(
+                    row,
+                    available=True,
+                    status="failed",
+                    pages=None,
+                    chunks=0,
+                    error=f.error,
+                    indexed_at=now,
+                )
+            )
+        else:
+            scanned.append(replace(row, size=f.size, mtime_ns=f.mtime_ns, available=True))
+    scanned += [replace(m, available=False) for m in rows.values() if m.source not in listed]
+    return scanned
 
 
 OnOutcome = Callable[[FileOutcome], Awaitable[None]]
@@ -389,9 +422,9 @@ class SourceIndexer:
     ) -> IndexRun:
         """`mirror` names, by source, the folders to copy into copied sources before the scan.
 
-        Every outcome is recorded in subject.db before it is reported to `on_outcome`; each
-        file the RAG service commits is its own unit of work, so a run that stops keeps every
-        file recorded so far. Setting `cancel` asks the RAG service to stop after its current
+        The whole scan is recorded before anything is sent, so a run that stops leaves the files it
+        did not reach waiting. Every outcome is recorded in subject.db before it is reported to
+        `on_outcome`; each file the RAG service commits is its own unit of work. Setting `cancel` asks the RAG service to stop after its current
         file; the stream is still read to its end."""
         subject = SubjectName.parse(subject)
         if not self._catalog.exists(subject):
@@ -401,7 +434,7 @@ class SourceIndexer:
         for name in sources or []:
             if name not in by_name:
                 raise UnknownSource(subject, name, list(by_name))
-        rows = {(m.source, m.relative_path): m for m in await self._catalog.materials(subject)}
+        rows = await self._rows(subject)
         recorded: dict[str, dict[str, Recorded]] = {}
         for m in rows.values():
             recorded.setdefault(m.source, {})[m.relative_path] = Recorded(
@@ -410,15 +443,18 @@ class SourceIndexer:
         # What the representation holds decides as much as subject.db: a file whose chunks were
         # lost with the index is indexed again.
         indexed: dict[str, dict[str, str]] = {}
-        for held in await self._rag.indexed(subject):
-            indexed.setdefault(held.source, {})[held.relative_path] = held.sha256
+        held = await self._rag.indexed(subject)
+        for f in held:
+            indexed.setdefault(f.source, {})[f.relative_path] = f.sha256
         # A rebuilt index lost every source, not only the chosen ones: a source whose indexed
         # files the representation no longer holds is indexed again with them.
         lost = {
             source
             for source, files in recorded.items()
             for rel, r in files.items()
-            if r.status == "indexed" and indexed.get(source, {}).get(rel) != r.sha256
+            if r.available
+            and r.status == "indexed"
+            and indexed.get(source, {}).get(rel) != r.sha256
         }
         wanted = by_name if sources is None else dict.fromkeys([*sources, *sorted(lost)])
         chosen = [by_name[n] for n in wanted if n in by_name]
@@ -442,10 +478,22 @@ class SourceIndexer:
         # Walking and hashing a course folder can take minutes: never on the event loop.
         plans, early = await asyncio.to_thread(_scan, chosen, recorded, indexed)
         planned = [f for plan in plans for f in plan.files]
-        sent: dict[tuple[str, str], PlannedFile] = {
-            (f.source, f.relative_path): f for plan in plans for f in plan.to_index()
-        }
         now = datetime.now(UTC).isoformat()
+        scanned = _scanned(plans, rows, set(by_name), now)
+        if rows or scanned:  # a subject with neither gets no subject.db
+            await self._catalog.record_scan(
+                subject, scanned, [(f.source, f.relative_path, f.sha256) for f in held]
+            )
+        rows = await self._rows(subject)
+        # What the scan found is sent for what its row now says, not for its class: an edit that
+        # was undone is searchable again through the outcome it kept.
+        sent: dict[tuple[str, str], PlannedFile] = {}
+        for f in planned:
+            row = rows.get((f.source, f.relative_path))
+            if f.path is None or f.cls is FileClass.UNREADABLE or row is None:
+                continue
+            if row.waiting or row.failed:
+                sent[f.source, f.relative_path] = f
         outcomes: list[FileOutcome] = []
 
         async def report(o: FileOutcome) -> None:
@@ -453,37 +501,25 @@ class SourceIndexer:
             if on_outcome is not None:
                 await on_outcome(o)
 
-        # What the scan alone decides is recorded and reported before the RAG call.
-        kept: list[Material] = []
-        missing: list[tuple[str, str]] = []
+        # What the scan alone decides is reported before the RAG call.
         for f in planned:
             key = (f.source, f.relative_path)
             if f.cls is FileClass.UNREADABLE:
-                early.append(_outcome(f.source, f.relative_path, "failed", error=f.error))
-            elif f.cls is FileClass.MISSING:
-                missing.append(key)
+                early.append(_outcome(*key, "failed", error=f.error))
+            elif key not in sent:
                 row = rows[key]
-                early.append(_outcome(*key, "missing", row.pages, row.chunks, row.error))
-            elif f.cls in (FileClass.UNCHANGED, FileClass.RETURNED):
-                row = rows[key]
-                if (row.size, row.mtime_ns, row.available) != (f.size, f.mtime_ns, True):
-                    kept.append(replace(row, size=f.size, mtime_ns=f.mtime_ns, available=True))
-                status: Status = "unchanged" if f.cls is FileClass.UNCHANGED else "returned"
+                status: Status = (
+                    "missing"
+                    if f.cls is FileClass.MISSING
+                    else "returned"
+                    if f.cls is FileClass.RETURNED
+                    else "unchanged"
+                )
                 early.append(_outcome(*key, status, row.pages, row.chunks, row.error))
-        if kept:
-            await self._catalog.save(subject, kept)
-        await self._catalog.set_available(subject, missing, False)
         for o in early:
             await report(o)
 
-        committed_indexed: dict[tuple[str, str], str] = {}
-        newly_skipped: set[tuple[str, str]] = set()
-
         async def commit(f: PlannedFile, o: RagFileOutcome) -> None:
-            if o.status == "indexed" and o.sha256 is not None:
-                committed_indexed[(f.source, f.relative_path)] = o.sha256
-            elif o.status == "skipped":
-                newly_skipped.add((f.source, f.relative_path))
             await self._catalog.save(subject, [_material(f, o, now)])
             await report(FileOutcome(**o.model_dump(exclude={"sha256"})))
 
@@ -498,9 +534,7 @@ class SourceIndexer:
         cache_warnings: list[CacheWarning] = []
         # A completed scan keeps its outcome, but cancellation skips optional maintenance.
         if not stopped and (cancel is None or not cancel.is_set()):
-            current, removed = _reconciliation_targets(
-                plans, rows, committed_indexed, newly_skipped, recorded
-            )
+            current, removed = _reconciliation_targets(plans, await self._rows(subject))
             try:
                 for warning in await self._rag.prune_cache(subject, current, removed):
                     if warning not in cache_warnings:
@@ -521,6 +555,9 @@ class SourceIndexer:
             unavailable_sources=[p.source for p in plans if not p.available],
         )
         return IndexRun(result, stopped, cache_warnings)
+
+    async def _rows(self, subject: str) -> dict[tuple[str, str], Material]:
+        return {(m.source, m.relative_path): m for m in await self._catalog.materials(subject)}
 
     async def _mirror(
         self, subject: str, source: Source, folder: Path, cancel: asyncio.Event | None

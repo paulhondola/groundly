@@ -3,7 +3,7 @@
 import asyncio
 import os
 import threading
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -241,10 +241,10 @@ class SubjectCatalog:
     async def save(self, subject: str, materials: list[Material]) -> None:
         await self._store.save(subject, materials)
 
-    async def set_available(
-        self, subject: str, keys: list[tuple[str, str]], available: bool
+    async def record_scan(
+        self, subject: str, materials: list[Material], held: Collection[tuple[str, str, str]]
     ) -> None:
-        await self._store.set_available(subject, keys, available)
+        await self._store.record_scan(subject, materials, held)
 
     async def source_availability(self, subject: str) -> dict[str, bool]:
         return await source_availability(self._registry, subject)

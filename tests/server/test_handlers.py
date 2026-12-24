@@ -18,7 +18,7 @@ from groundly_contracts.rag import (
     RagSearchResponse,
 )
 from groundly_server.infra.subject_db import SubjectDatabase
-from groundly_server.infra.workers import RagFailed
+from groundly_server.infra.workers import RagFailed, RagUnavailable
 from groundly_server.modules.indexing import UnknownSource
 from groundly_server.modules.indexing.application import SourceIndexer
 from groundly_server.modules.jobs.ports import JobStore
@@ -104,6 +104,8 @@ class FakeRag:
         ]
 
     async def prune_cache(self, subject, current, removed):
+        for f in removed:  # as the service does: the passages of these files go
+            self.held.pop((f.source, f.relative_path), None)
         return []
 
     async def search(self, request):
@@ -159,6 +161,10 @@ class World:
 
 def _statuses(result):
     return {f.relative_path: f.status for f in result.files}
+
+
+def _states(rows):
+    return {path: m.status for (_, path), m in rows.items()}
 
 
 def _indexed(relative_path, sha256=None):
@@ -295,6 +301,10 @@ class FailingOnceStore(InMemorySubjectStore):
         await super().save(subject, materials)
 
 
+async def _rows(w, subject="os"):
+    return {(m.source, m.relative_path): m for m in await w.store.materials(subject)}
+
+
 async def _run(w, subject, on_outcome=None, cancel=None):
     return await SourceIndexer(w.catalog, w.rag, w.evidence).run(subject, None, on_outcome, cancel)
 
@@ -342,7 +352,7 @@ async def test_cancel_is_forwarded_once_and_committed_files_are_kept(tmp_path):
     run = await _run(w, "os", on_outcome, cancel)
     assert run.stopped_on_cancel is True
     assert _statuses(run.result) == {"a.md": "indexed"}
-    assert set(w.store.rows["os"]) == {("corpus", "a.md")}
+    assert _states(await _rows(w)) == {"a.md": "indexed", "b.md": None}
     assert w.rag.cancelled == [w.rag.requests[0].operation]
 
 
@@ -356,7 +366,7 @@ async def test_a_failed_cancel_still_reads_the_stream_to_its_end(tmp_path, caplo
 
     run = await _run(w, "os", on_outcome, cancel)
     assert run.stopped_on_cancel is True
-    assert set(w.store.rows["os"]) == {("corpus", "a.md")}
+    assert _states(await _rows(w)) == {"a.md": "indexed", "b.md": None}
     assert "the RAG service is gone" in caplog.text
 
 
@@ -374,7 +384,7 @@ async def test_a_cancel_during_the_scan_stops_before_the_rag_run(tmp_path):
     assert run.stopped_on_cancel is True
     assert _statuses(run.result) == {"a.md": "unchanged", "b.md": "unchanged"}
     assert (len(w.rag.requests), w.rag.cancelled) == (1, [])
-    assert ("corpus", "c.md") not in w.store.rows["os"]
+    assert w.store.rows["os"][("corpus", "c.md")].waiting
 
 
 async def test_a_cancel_right_after_the_request_still_reaches_the_service(tmp_path):
@@ -384,7 +394,7 @@ async def test_a_cancel_right_after_the_request_still_reaches_the_service(tmp_pa
     run = await _run(w, "os", None, cancel)
     assert (run.stopped_on_cancel, w.rag.missed) == (True, [])
     assert w.rag.cancelled == [w.rag.requests[0].operation]
-    assert set(w.store.rows["os"]) == {("corpus", "a.md")}
+    assert _states(await _rows(w)) == {"a.md": "indexed", "b.md": None}
 
 
 async def test_a_cancel_during_the_first_of_two_files_stops_before_the_second(tmp_path):
@@ -393,7 +403,7 @@ async def test_a_cancel_during_the_first_of_two_files_stops_before_the_second(tm
     await w.link("os", _two_files(tmp_path))
     run = await _run(w, "os", None, cancel)
     assert (run.stopped_on_cancel, w.rag.missed) == (True, [])
-    assert set(w.store.rows["os"]) == {("corpus", "a.md")}
+    assert _states(await _rows(w)) == {"a.md": "indexed", "b.md": None}
 
 
 async def test_the_cancel_watcher_ends_when_the_stream_fails(tmp_path):
@@ -423,7 +433,7 @@ async def test_the_cancel_watcher_ends_when_the_run_is_cancelled(tmp_path):
         await task
     assert asyncio.all_tasks() == before
     assert (w.rag.closed, w.rag.cancelled) == (True, [])
-    assert set(w.store.rows["os"]) == {("corpus", "a.md")}
+    assert _states(await _rows(w)) == {"a.md": "indexed", "b.md": None}
 
 
 async def test_a_cancel_with_nothing_to_send_never_reaches_the_rag_service(tmp_path):
@@ -496,7 +506,7 @@ async def test_a_committed_but_unrecorded_file_is_reprocessed_next_time(tmp_path
     with pytest.raises(OSError, match="disk full"):
         await _run(w, "os")
     assert w.rag.closed is True  # the stream is closed, not left for the garbage collector
-    assert ("corpus", "a.md") not in w.store.rows.get("os", {})
+    assert _states(await _rows(w)) == {"a.md": None, "b.md": None}
     run = await _run(w, "os")
     assert [f.relative_path for f in w.rag.requests[1].files] == ["a.md", "b.md"]
     assert _statuses(run.result) == {"a.md": "indexed", "b.md": "indexed"}
@@ -547,9 +557,9 @@ async def test_a_deleted_file_is_missing_and_kept_then_returns(tmp_path, sql):
     assert len(w.rag.requests) == 1  # nothing new to send
     (corpus / "b.md").write_text("b")
     result = await w.index("os")
-    assert _statuses(result)["b.md"] == "returned"
+    assert _statuses(result)["b.md"] == "indexed"  # its passages were cleaned up
     assert await b_available() is True
-    assert len(w.rag.requests) == 1
+    assert [f.relative_path for f in w.rag.requests[1].files] == ["b.md"]
     assert _statuses(await w.index("os", ("corpus", "corpus")))["b.md"] == "unchanged"
 
 
@@ -941,7 +951,7 @@ async def test_a_failed_fetch_fails_the_run_before_any_file(tmp_path):
     with pytest.raises(RagFailed, match="could not install bge-m3: no network"):
         await w.link_and_index("os", _two_files(tmp_path))
     assert rag.requests == []
-    assert w.store.rows.get("os", {}) == {}
+    assert _states(await _rows(w)) == {"a.md": None, "b.md": None}
 
 
 async def test_cancelling_during_the_fetch_stops_with_no_outcomes(tmp_path):
@@ -971,7 +981,7 @@ async def test_cancelling_during_the_fetch_stops_with_no_outcomes(tmp_path):
     assert run.stopped_on_cancel is True
     assert run.result.files == []
     assert rag.requests == []
-    assert w.store.rows.get("os", {}) == {}
+    assert _states(await _rows(w)) == {"a.md": None, "b.md": None}
 
 
 async def test_external_cancel_during_prepare_cancels_child_task_and_retrieves_exception(tmp_path):
@@ -1087,3 +1097,266 @@ async def test_a_copy_without_a_folder_is_refused(core):
     _app, client = core
     r = await client.post("/api/subjects/os/index", json={"copy": True})
     assert r.status_code == 422 and "pass the folder to copy" in r.json()["detail"]
+
+
+def _sql_world(tmp_path, rag=None):
+    return World(tmp_path, rag, SqlSubjectStore(SubjectDatabase(tmp_path / "home")))
+
+
+def _sent(w):
+    return [f.relative_path for f in w.rag.requests[-1].files]
+
+
+class Cancels(FakeRag):
+    """While `stopping`, ends a run as cancelled before its first file."""
+
+    stopping = False
+
+    async def index(self, request, accepted=None):
+        if self.stopping:
+            self.requests.append(request)
+            yield RagIndexDone(done=True, cancelled=True)
+            return
+        async for event in super().index(request, accepted):
+            yield event
+
+
+class Dies(Cancels):
+    async def index(self, request, accepted=None):
+        if self.stopping:
+            self.requests.append(request)
+            raise RagUnavailable("the RAG service stopped")
+        async for event in super().index(request, accepted):
+            yield event
+
+
+async def test_the_scan_is_recorded_before_anything_is_sent(tmp_path):
+    seen = []
+
+    class Looks(FakeRag):
+        async def index(self, request, accepted=None):
+            seen.append(await _rows(w))
+            async for event in super().index(request, accepted):
+                yield event
+
+    w = _sql_world(tmp_path, Looks())
+    await w.link_and_index("os", _two_files(tmp_path))
+    assert _states(seen[0]) == {"a.md": None, "b.md": None}
+    assert all(m.waiting for m in seen[0].values())
+
+
+@pytest.mark.parametrize("rag", [Dies, Cancels], ids=["the service dies", "a cancel"])
+async def test_a_run_that_dies_on_its_first_file_leaves_the_rest_waiting(tmp_path, rag):
+    corpus = _two_files(tmp_path)
+    w = _sql_world(tmp_path, rag())
+    await w.link_and_index("os", corpus)
+    del w.rag.held[("corpus", "a.md")]  # lost
+    (corpus / "b.md").write_text("b, edited")
+    (corpus / "c.md").write_text("c")
+    w.rag.stopping = True
+    if rag is Dies:
+        with pytest.raises(RagUnavailable):
+            await w.index("os")
+    else:
+        await w.index("os")
+    rows = await _rows(w)
+    assert all(m.waiting for m in rows.values()) and len(rows) == 3
+    assert {path: m.changed for (_, path), m in rows.items()} == {
+        "a.md": False,
+        "b.md": True,
+        "c.md": False,
+    }
+    assert len(w.evidence.calls) == 1
+    w.rag.stopping = False
+    await w.index("os")
+    assert _sent(w) == ["a.md", "b.md", "c.md"]
+    assert all(m.searchable for m in (await _rows(w)).values())
+    assert len(w.evidence.calls) == 2
+
+
+async def test_an_edit_that_was_undone_is_searchable_without_being_sent(tmp_path):
+    corpus = _two_files(tmp_path)
+    w = _sql_world(tmp_path, Cancels())
+    await w.link_and_index("os", corpus)
+    w.rag.stopping = True
+    (corpus / "a.md").write_text("a, edited")
+    await w.index("os")
+    assert (await _rows(w))["corpus", "a.md"].waiting
+    (corpus / "a.md").write_text("a.md")
+
+    async def refused():
+        raise AssertionError("prepare was called with nothing to send")
+
+    w.rag.prepare = refused
+    result = await w.index("os")
+    a = next(f for f in result.files if f.relative_path == "a.md")
+    assert (a.status, a.pages, a.chunks) == ("unchanged", 3, 4)
+    assert len(w.rag.requests) == 2
+    assert (await _rows(w))["corpus", "a.md"].searchable
+
+
+@pytest.mark.parametrize("left", ["waiting", "failed"])
+async def test_a_touched_waiting_or_failed_file_is_still_sent(tmp_path, left):
+    corpus = _two_files(tmp_path)
+    w = _sql_world(tmp_path, Cancels())
+    await w.link_and_index("os", corpus)
+    (corpus / "a.md").write_text("a, edited")
+    if left == "waiting":
+        w.rag.stopping = True
+    else:
+        w.rag.fail = {"a.md"}
+    await w.index("os")
+    assert getattr((await _rows(w))["corpus", "a.md"], left)
+    os.utime(corpus / "a.md", ns=(1, 1))
+    w.rag.stopping, w.rag.fail = False, set()
+    await w.index("os")
+    assert _sent(w) == ["a.md"]
+
+
+async def test_a_waiting_file_of_a_source_that_returns_is_sent(tmp_path):
+    corpus = _two_files(tmp_path)
+    w = _sql_world(tmp_path, Cancels())
+    w.rag.stopping = True
+    await w.link_and_index("os", corpus)
+    corpus.rename(tmp_path / "unplugged")
+    w.rag.stopping = False
+    await w.index("os")
+    assert len(w.rag.requests) == 1 and all(m.waiting for m in (await _rows(w)).values())
+    (tmp_path / "unplugged").rename(corpus)
+    await w.index("os")
+    assert _sent(w) == ["a.md", "b.md"]
+
+
+async def test_a_known_file_that_cannot_be_read_fails_and_is_read_again(tmp_path):
+    corpus = _two_files(tmp_path)
+    w = _sql_world(tmp_path)
+    await w.link_and_index("os", corpus)
+    before = (await _rows(w))["corpus", "a.md"]
+    (corpus / "a.md").write_text("a, edited")  # locking alone would never open it
+    (corpus / "a.md").chmod(0)
+    try:
+        result = await w.index("os")
+    finally:
+        (corpus / "a.md").chmod(0o600)
+    a = (await _rows(w))["corpus", "a.md"]
+    assert a.failed and (a.pages, a.chunks) == (None, 0) and a.indexed_at != before.indexed_at
+    assert (a.sha256, a.size, a.mtime_ns) == (before.sha256, before.size, before.mtime_ns)
+    assert a.error == "cannot read: Permission denied"
+    assert _statuses(result)["a.md"] == "failed" and len(w.rag.requests) == 1
+    await w.index("os")
+    assert _sent(w) == ["a.md"] and (await _rows(w))["corpus", "a.md"].searchable
+
+
+async def test_a_new_file_that_cannot_be_read_gets_no_row(tmp_path):
+    corpus = _two_files(tmp_path)
+    w = _sql_world(tmp_path)
+    (corpus / "a.md").chmod(0)
+    try:
+        result = await w.link_and_index("os", corpus)
+    finally:
+        (corpus / "a.md").chmod(0o600)
+    assert _statuses(result) == {"a.md": "failed", "b.md": "indexed"}
+    assert set(await _rows(w)) == {("corpus", "b.md")}
+
+
+class SkipsAndFails(Cancels):
+    """Fails `bad.md` and skips `skip.md`."""
+
+    async def index(self, request, accepted=None):
+        async for event in super().index(request, accepted):
+            if getattr(event, "relative_path", None) == "skip.md":
+                del self.held[(event.source, "skip.md")]
+                event = event.model_copy(update={"status": "skipped", "sha256": None})
+            yield event
+
+
+async def test_a_lost_index_leaves_every_file_waiting(tmp_path):
+    w = _sql_world(tmp_path, SkipsAndFails(fail={"bad.md"}))
+    corpus = _two_files(tmp_path)
+    (corpus / "bad.md").write_text("bad")
+    (corpus / "skip.md").write_text("skip")
+    labs = tmp_path / "labs"
+    labs.mkdir()
+    (labs / "l.md").write_text("lab")
+    await w.link("os", corpus)
+    await w.link("os", labs)
+    await w.index("os")
+    labs.rename(tmp_path / "unplugged")
+    w.rag.held.clear()
+    w.rag.stopping = True
+    await w.index("os")
+    rows = await _rows(w)
+    assert rows["corpus", "a.md"].waiting and rows["corpus", "b.md"].waiting
+    assert rows["labs", "l.md"].waiting
+    assert rows["corpus", "bad.md"].failed
+    assert rows["corpus", "skip.md"].status == "skipped"
+
+
+async def test_an_empty_folder_deletes_no_passages(tmp_path):
+    corpus = _two_files(tmp_path)
+    w = _sql_world(tmp_path)
+    await w.link_and_index("os", corpus)
+    held = dict(w.rag.held)
+    corpus.rename(tmp_path / "away")
+    corpus.mkdir()
+    await w.index("os")
+    assert w.rag.held == held
+    assert not any(m.available for m in (await _rows(w)).values())
+    labs = tmp_path / "labs"
+    labs.mkdir()
+    (labs / "l.md").write_text("lab")
+    result = await w.link_and_index("os", labs)
+    assert {f.source for f in result.files} == {"labs"}
+    assert held.items() <= w.rag.held.items()
+    requests = len(w.rag.requests)
+    corpus.rmdir()
+    (tmp_path / "away").rename(corpus)
+    result = await w.index("os")
+    assert _statuses(result) == {"a.md": "returned", "b.md": "returned", "l.md": "unchanged"}
+    assert len(w.rag.requests) == requests
+    assert all(m.searchable for m in (await _rows(w)).values())
+
+
+async def test_a_deleted_file_does_not_bring_its_source_into_other_runs(tmp_path):
+    w = _sql_world(tmp_path)
+    corpus = _two_files(tmp_path)
+    await w.link_and_index("os", corpus)
+    labs = tmp_path / "labs"
+    labs.mkdir()
+    (labs / "l.md").write_text("lab")
+    await w.link_and_index("os", labs)
+    (corpus / "a.md").unlink()
+    await w.index("os")
+    assert ("corpus", "a.md") not in w.rag.held
+    result = await w.index("os", ("labs",))
+    assert {f.source for f in result.files} == {"labs"}
+
+
+async def test_files_of_a_source_removed_from_the_list_are_not_found(tmp_path):
+    w = _sql_world(tmp_path)
+    await w.link_and_index("os", _two_files(tmp_path))
+    w.registry.write_sources("os", [])
+    await w.index("os")
+    rows = await _rows(w)
+    assert len(rows) == 2 and not any(m.available for m in rows.values())
+
+
+async def test_a_failed_cleanup_is_tried_again_by_the_next_run(tmp_path):
+    class FailsPrune(FakeRag):
+        failing = False
+
+        async def prune_cache(self, subject, current, removed):
+            if self.failing:
+                raise RagFailed("prune boom")
+            return await super().prune_cache(subject, current, removed)
+
+    corpus = _two_files(tmp_path)
+    w = _sql_world(tmp_path, FailsPrune())
+    await w.link_and_index("os", corpus)
+    (corpus / "a.md").unlink()
+    w.rag.failing = True
+    run = await _run(w, "os")
+    assert run.cache_warnings == ["prune_failed"] and ("corpus", "a.md") in w.rag.held
+    w.rag.failing = False
+    await w.index("os")
+    assert ("corpus", "a.md") not in w.rag.held

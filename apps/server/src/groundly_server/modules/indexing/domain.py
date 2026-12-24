@@ -76,10 +76,6 @@ class SourcePlan:
     files: list[PlannedFile]
     unlisted: tuple[str, ...] = ()
 
-    def to_index(self) -> list[PlannedFile]:
-        wanted = (FileClass.NEW, FileClass.MODIFIED, FileClass.RETRY)
-        return [f for f in self.files if f.cls in wanted]
-
 
 def _planned(
     source: str, f: DiskFile, cls: FileClass, sha: str | None, error: str | None = None
@@ -111,15 +107,15 @@ def plan_source(
             try:
                 sha = digest(f)
             except OSError as exc:
-                planned.append(
-                    _planned(source, f, FileClass.UNREADABLE, None, f"cannot read: {exc}")
-                )
+                # The error's own text holds the path, and this cause reaches agents and the page.
+                cause = f"cannot read: {exc.strerror or type(exc).__name__}"
+                planned.append(_planned(source, f, FileClass.UNREADABLE, None, cause))
                 continue
         if r is None:
             planned.append(_planned(source, f, FileClass.NEW, sha))
         elif sha != r.sha256:
             planned.append(_planned(source, f, FileClass.MODIFIED, sha))
-        elif r.status == "failed" or (
+        elif r.status in (None, "failed") or (
             indexed is not None and r.status == "indexed" and indexed.get(rel) != sha
         ):
             planned.append(_planned(source, f, FileClass.RETRY, sha))

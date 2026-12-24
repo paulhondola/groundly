@@ -2,6 +2,7 @@
 
 import asyncio
 import shutil
+import sqlite3
 from pathlib import Path
 
 import httpx
@@ -433,12 +434,16 @@ async def test_prune_warning_survives_empty_job_restart(tmp_path, cached_models)
         reloaded = JobDetail.model_validate((await client.get(f"/api/jobs/{job_id}")).json())
         assert reloaded.items == [] and reloaded.cache_warnings == ["prune_failed"]
         # Recovery: once prune succeeds on a later empty scan, the removed file's cache is pruned.
-        assert list((home / "subjects/demo/extraction-cache").rglob("*.jsonl.zst")) != []
+        before = set((home / "subjects/demo/extraction-cache").rglob("*.jsonl.zst"))
+        assert before
         transport.fail = False
+        # A scan that finds no file deletes nothing, so the last run needs one.
+        (src / "b.md").write_text("# B\n\nContent.")
         r3 = await client.post("/api/subjects/demo/index", json={})
         recovered = JobDetail.model_validate(await wait_job(client, r3.json()["id"]))
         assert recovered.cache_warnings == []
-        assert list((home / "subjects/demo/extraction-cache").rglob("*.jsonl.zst")) == []
+        after = set((home / "subjects/demo/extraction-cache").rglob("*.jsonl.zst"))
+        assert after and not before & after
 
 
 async def test_a_run_job_is_served_with_its_run_object_and_an_index_job_without(tmp_path):
@@ -534,3 +539,24 @@ async def test_a_second_copy_follows_an_added_a_changed_and_a_removed_file(core,
         ("swap.md", "indexed"),
         ("tlb.md", "missing"),
     ]
+
+
+async def test_a_deleted_files_words_leave_the_index(core, tmp_path):
+    _app, client = core
+    folder = notes(tmp_path)
+    # A word whose first two letters nothing else here shares, so FTS5's prefix compression
+    # keeps everything after its first letter in one piece.
+    (folder / "gone.md").write_text("# Gone\n\nThe zyzzogeton paragraph.")
+    assert (await indexed(client, "demo", path=str(folder)))["state"] == "succeeded"
+    idx_db = tmp_path / "home/subjects/demo/representations/default/index.db"
+
+    def held() -> bytes:
+        with sqlite3.connect(idx_db) as conn:
+            texts = conn.execute("SELECT text FROM chunks").fetchall()
+            blocks = conn.execute("SELECT block FROM chunks_fts_data").fetchall()
+        return b"".join([r[0].encode() for r in texts] + [bytes(r[0]) for r in blocks])
+
+    assert b"yzzogeton" in held()
+    (folder / "gone.md").unlink()
+    assert (await indexed(client, "demo"))["state"] == "succeeded"
+    assert b"yzzogeton" not in held()

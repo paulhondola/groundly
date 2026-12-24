@@ -1,9 +1,10 @@
 """Materials in subject.db: what the scan knows in `materials`, what the index did with it in
 `index_outcomes`. A material reads with its outcome only while that is at its present revision."""
 
+from collections.abc import Collection
 from pathlib import Path
 
-from sqlalchemy import Row, select, update
+from sqlalchemy import Connection, Row, delete, select
 from sqlalchemy.dialects.sqlite import insert
 
 from groundly_server.infra.db import run_unit_of_work
@@ -72,64 +73,75 @@ class SqlSubjectStore:
 
     async def save(self, subject: str, materials: list[Material]) -> None:
         """A material without a status keeps whatever outcome is stored for it."""
+        await self._write(subject, materials, None)
+
+    async def record_scan(
+        self, subject: str, materials: list[Material], held: Collection[tuple[str, str, str]]
+    ) -> None:
+        """One transaction: `save`, then delete every indexed outcome, of any source, whose
+        file the index does not hold at the outcome's own revision."""
+        await self._write(subject, materials, set(held))
+
+    async def _write(
+        self, subject: str, materials: list[Material], held: set[tuple[str, str, str]] | None
+    ) -> None:
         engine = self._database.engine(subject)
 
         def work(check) -> None:
             with engine.begin() as conn:
                 for m in materials:
-                    file = {
-                        "sha256": m.sha256,
-                        "size": m.size,
-                        "mtime_ns": m.mtime_ns,
-                        "available": m.available,
-                    }
-                    material_id = conn.execute(
-                        insert(materials_table)
-                        .values(source=m.source, relative_path=m.relative_path, **file)
-                        .on_conflict_do_update(
-                            index_elements=["source", "relative_path"], set_=file
-                        )
-                        .returning(_materials.id)
-                    ).scalar_one()
-                    if m.status is None:
-                        continue
-                    outcome = {
-                        "sha256": m.sha256,
-                        "status": m.status,
-                        "pages": m.pages,
-                        "chunks": m.chunks,
-                        "error": m.error,
-                        "indexed_at": m.indexed_at,
-                    }
-                    conn.execute(
-                        insert(index_outcomes_table)
-                        .values(material_id=material_id, representation=REPRESENTATION, **outcome)
-                        .on_conflict_do_update(
-                            index_elements=["material_id", "representation"], set_=outcome
-                        )
-                    )
+                    _upsert(conn, m)
+                if held is not None:
+                    _drop_lost(conn, held)
                 check()
 
         await run_unit_of_work(work)
 
-    async def set_available(
-        self, subject: str, keys: list[tuple[str, str]], available: bool
-    ) -> None:
-        if not keys or not self._database.exists(subject):
-            return
-        engine = self._database.engine(subject)
 
-        def work(check) -> None:
-            with engine.begin() as conn:
-                for source, path in keys:
-                    conn.execute(
-                        update(materials_table)
-                        .where(
-                            materials_table.c.source == source,
-                            materials_table.c.relative_path == path,
-                        )
-                        .values(available=available)
-                    )
-                check()
+def _upsert(conn: Connection, m: Material) -> None:
+    file = {
+        "sha256": m.sha256,
+        "size": m.size,
+        "mtime_ns": m.mtime_ns,
+        "available": m.available,
+    }
+    material_id = conn.execute(
+        insert(materials_table)
+        .values(source=m.source, relative_path=m.relative_path, **file)
+        .on_conflict_do_update(index_elements=["source", "relative_path"], set_=file)
+        .returning(_materials.id)
+    ).scalar_one()
+    if m.status is None:
+        return
+    outcome = {
+        "sha256": m.sha256,
+        "status": m.status,
+        "pages": m.pages,
+        "chunks": m.chunks,
+        "error": m.error,
+        "indexed_at": m.indexed_at,
+    }
+    conn.execute(
+        insert(index_outcomes_table)
+        .values(material_id=material_id, representation=REPRESENTATION, **outcome)
+        .on_conflict_do_update(index_elements=["material_id", "representation"], set_=outcome)
+    )
 
-        await run_unit_of_work(work)
+
+def _drop_lost(conn: Connection, held: set[tuple[str, str, str]]) -> None:
+    query = (
+        select(_materials.id, _materials.source, _materials.relative_path, _outcomes.sha256)
+        .select_from(materials_table.join(index_outcomes_table, OUTCOME))
+        .where(_outcomes.status == "indexed")
+    )
+    lost = [
+        material_id
+        for material_id, source, path, sha256 in conn.execute(query)
+        if (source, path, sha256) not in held
+    ]
+    for material_id in lost:
+        conn.execute(
+            delete(index_outcomes_table).where(
+                _outcomes.material_id == material_id, _outcomes.representation == REPRESENTATION
+            )
+        )

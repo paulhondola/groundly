@@ -486,7 +486,7 @@ async def record_scan(
 - The save of `mtime_ns=-1` before a mirror stays. It must not change an outcome.
 - `InMemorySubjectStore` keeps outcomes apart from rows, as the real store does. One set of store tests runs against both.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `FakeRag.prune_cache` in `test_handlers.py` now deletes `removed` from `held`, as the service does.
 
@@ -498,15 +498,15 @@ Change what now differs: `test_a_cancelled_run_reports_only_the_files_it_process
 
 In `test_jobs_http.py`: `test_a_deleted_files_words_leave_the_index`, through a real run and then `index.db`. The end of `test_prune_warning_survives_empty_job_restart` changes: a scan that finds no file deletes nothing, so add a second file before the last run, and assert that the entries on disk before it are gone after it.
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 `uv run --locked pytest tests/server/test_handlers.py tests/server/test_subjects_store.py -q`
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
-- [ ] **Step 4: Run `tests/server`, `tests/integration/test_jobs_http.py`, `tests/integration/test_topic_map.py`, `tests/integration/test_questions.py`, `tests/integration/test_core_paths.py`, `tests/e2e/test_acceptance.py` and `tests/security` and see them pass**
+- [x] **Step 4: Run `tests/server`, `tests/integration/test_jobs_http.py`, `tests/integration/test_topic_map.py`, `tests/integration/test_questions.py`, `tests/integration/test_core_paths.py`, `tests/e2e/test_acceptance.py` and `tests/security` and see them pass**
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `feat(indexing): record every revision at the scan`
 
