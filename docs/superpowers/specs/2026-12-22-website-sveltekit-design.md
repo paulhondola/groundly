@@ -45,7 +45,7 @@ It shares no code with `apps/web`. It has its own dark theme.
 | `src/lib/swarm/` | Shapes, the object catalogue and the canvas renderer |
 | `src/lib/components/` | Top bar, footer, scroll story, pinned scene, swarm canvas, command block |
 | `src/lib/study/` | Practice question, slide, mastery row and their data |
-| `src/lib/research/` | The rewind scene, OCR scoring demo, ranking demo, result charts and their data |
+| `src/lib/research/` | The page's sections, the rewind scene, OCR scoring demo, ranking demo, result charts and their data |
 | `src/lib/engineering/` | The two pinned scenes: requests through the core, and a sandboxed agent run |
 | `src/routes/+page.svelte` | The study page |
 | `src/routes/research/`, `src/routes/engineering/` | The other two pages |
@@ -110,7 +110,7 @@ Accessibility stays at least as good as today: keyboard use of the question, the
 
 ## Layout and CSS
 
-Decided on 2026-12-24, after the port, for [issue 86](https://github.com/paulhondola/groundly/issues/86). The folders above stay. Visitors see no difference. The colours and the CSS files are done.
+Decided on 2026-12-24, after the port, for [issue 86](https://github.com/paulhondola/groundly/issues/86). The folders above stay. Visitors see no difference. The colours, the CSS files and the Research split are done.
 
 - **A long page is split by section.** Each section of Research becomes a component in `src/lib/research/sections/`, and the page keeps its scroll stories, its pinned scene and the order of its sections. On Engineering only "Nine modules" moves, because it holds most of that page's CSS. Study's page stays in one file.
 - **A component's CSS is in a file beside it.** `Versions.svelte` loads `Versions.css` with `<style src="./Versions.css"></style>`, and the CSS still applies to that component only, except inside `:global`. Svelte ignores `src`, so a small preprocess step in `vite.config.ts` reads the file. Pages have no CSS file: what they share is in `src/app.css`.

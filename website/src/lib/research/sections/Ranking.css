@@ -1,0 +1,107 @@
+.sums {
+  margin-top: clamp(28px, 3.4vw, 44px);
+  border: 1px solid var(--color-line);
+  border-radius: 18px;
+  background: var(--color-panel);
+  overflow: hidden;
+}
+.three {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+.three > div {
+  padding: clamp(18px, 2.2vw, 28px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.three > div + div {
+  border-left: 1px solid var(--color-line);
+}
+.three p {
+  font-size: 16px;
+}
+.three small {
+  color: var(--color-mute);
+}
+.three .pl {
+  font-size: 24px;
+  font-weight: 560;
+  letter-spacing: -0.03em;
+  margin-top: auto;
+}
+.three .ex {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-soft);
+}
+.ex b {
+  color: var(--color-bright);
+}
+.fx {
+  min-height: 78px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 15px;
+  background: var(--color-bg);
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+.fr {
+  display: inline-grid;
+  text-align: center;
+}
+.fr > :first-child {
+  border-bottom: 1.5px solid currentColor;
+  padding: 0 6px 3px;
+}
+.fr > :last-child {
+  padding: 3px 6px 0;
+}
+.fx .fr {
+  font-size: 14px;
+}
+.join {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: clamp(20px, 4vw, 56px);
+  align-items: center;
+  border-top: 1px solid var(--color-line);
+  padding: clamp(20px, 2.6vw, 34px) clamp(18px, 2.2vw, 28px);
+}
+.join p {
+  margin-top: 8px;
+  font-size: 16px;
+}
+.eq {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px clamp(8px, 1.4vw, 18px);
+  font-size: clamp(17px, 1.7vw, 22px);
+  font-variant-numeric: tabular-nums;
+}
+.eq i {
+  font-style: normal;
+  color: var(--color-mute);
+}
+.eq strong {
+  font-size: clamp(28px, 3vw, 42px);
+  font-weight: 560;
+  letter-spacing: -0.04em;
+}
+@media (max-width: 900px) {
+  .three,
+  .join {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .three > div + div {
+    border-left: 0;
+    border-top: 1px solid var(--color-line);
+  }
+  .fx {
+    min-height: 0;
+  }
+}
