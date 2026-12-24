@@ -20,3 +20,49 @@ async def lines_while_scrolling(page, scene_id: str) -> list[str]:
         if said and said not in lines:
             lines.append(said)
     return lines
+
+
+# Notes each word a canvas draws since it was last cleared: its box in CSS pixels and its opacity.
+NOTE_LABELS = """(() => {
+  const { clearRect, fillText } = CanvasRenderingContext2D.prototype;
+  Object.assign(CanvasRenderingContext2D.prototype, {
+    clearRect(...box) {
+      this.canvas.labels = [];
+      clearRect.apply(this, box);
+    },
+    fillText(text, x, y) {
+      const { a, d, e, f } = this.getTransform();
+      const scale = this.canvas.width / this.canvas.clientWidth;
+      const size = this.measureText(text);
+      (this.canvas.labels ??= []).push({
+        text,
+        alpha: this.globalAlpha,
+        left: (a * (x - size.actualBoundingBoxLeft) + e) / scale,
+        right: (a * (x + size.actualBoundingBoxRight) + e) / scale,
+        top: (d * (y - size.actualBoundingBoxAscent) + f) / scale,
+        bottom: (d * (y + size.actualBoundingBoxDescent) + f) / scale,
+      });
+      fillText.call(this, text, x, y);
+    },
+  });
+})()"""
+
+
+async def labels_while_scrolling(page, scene_id: str) -> list[dict]:
+    """Every label at 41 moments of a scene. The page needs NOTE_LABELS from its start."""
+    start, end = await page.evaluate(SPAN, scene_id)
+    canvas = page.locator(f"#{scene_id} canvas")
+    frames = []
+    for step in range(41):
+        # The board's last beat zooms in on two parts and leaves the others behind on purpose.
+        if scene_id == "board" and step > 36:
+            break
+        y = start + (end - start) * step / 40
+        await page.evaluate("(y) => scrollTo({ top: y, behavior: 'instant' })", y)
+        await page.evaluate(FRAMES)
+        frames.append(
+            await canvas.evaluate(
+                "(c) => ({ width: c.clientWidth, height: c.clientHeight, labels: c.labels })"
+            )
+        )
+    return frames

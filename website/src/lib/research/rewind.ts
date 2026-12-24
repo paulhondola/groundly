@@ -84,6 +84,8 @@ function draw({ c, W, H, small, t: scrolled }: SceneView): void {
     alpha: number,
     weight: number,
   ) => {
+    /* A narrow screen moves past the stages: a word is gone before the canvas's edge can cut it. */
+    alpha *= clamp((Math.min(px, W - px) - 44) / 12);
     if (alpha < 0.02) return;
     c.globalAlpha = alpha;
     c.textAlign = "center";
@@ -134,6 +136,7 @@ function draw({ c, W, H, small, t: scrolled }: SceneView): void {
     const size = small ? 17 : 22;
     const px = (x(1) + x(2)) / 2;
     const move = ease((t - 0.52) / 0.05);
+    const drop = Math.min(halfH + 34, H / 2 - size - 24); // keeps the name on the canvas
     const card = (name: string, lines: number[], py: number, alpha: number) => {
       if (alpha < 0.02) return;
       c.globalAlpha = alpha;
@@ -149,7 +152,7 @@ function draw({ c, W, H, small, t: scrolled }: SceneView): void {
     };
     if (shown <= 0.02) return;
     const leaving = shown * (1 - ease((t - 0.555) / 0.03));
-    card("By structure", [1.1, 0.7, 0.9], y + mix(0, halfH + 34, move), leaving);
+    card("By structure", [1.1, 0.7, 0.9], y + mix(0, drop, move), leaving);
     card("Fixed size", [1.1, 1.1, 1.1], y + mix(-halfH - 34, 0, move), shown);
   }
 }

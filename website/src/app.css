@@ -115,7 +115,7 @@
   }
   p {
     margin: 0;
-    max-width: 66ch;
+    max-width: 52ch; /* about 75 characters: Geist's zero is wide */
     text-wrap: pretty;
   }
   small {
@@ -204,6 +204,35 @@
       font-size: 16px;
     }
   }
+  /* High contrast themes replace colours, so what only a colour said is said in theirs. Important
+     here outranks a component's own rules, which are in no layer. */
+  @media (forced-colors: active) {
+    button[aria-pressed="true"] {
+      forced-color-adjust: none;
+      background: Highlight !important;
+      border-color: Highlight !important;
+      color: HighlightText !important;
+      outline-color: CanvasText;
+    }
+    /* A transparent border shows in these themes, so the other pages would look current too. */
+    a[aria-current] {
+      border-color: Highlight !important;
+    }
+    nav a:not([aria-current]) {
+      border-color: Canvas !important;
+    }
+    /* A drawing keeps its own colours, on the dark it was drawn for. The slide has its own paper. */
+    :is(svg, canvas)[role="img"] {
+      forced-color-adjust: none;
+      background: var(--color-bg);
+    }
+    .slide {
+      forced-color-adjust: none;
+      & [role="img"] {
+        background: none;
+      }
+    }
+  }
   @media (prefers-reduced-motion: no-preference) {
     /* settled: the page is where the visitor left it, so scrolling may glide from now on. */
     html.settled {
@@ -282,9 +311,8 @@
   }
 }
 @utility dune {
-  white-space: nowrap;
   font:
-    400 clamp(25px, 2.7vw, 39px) / 1.26 "Dune Rise",
+    400 min(7vw, clamp(25px, 2.7vw, 39px)) / 1.26 "Dune Rise",
     var(--font-sans);
   letter-spacing: 0.02em;
   -webkit-text-stroke: 0.4px;
