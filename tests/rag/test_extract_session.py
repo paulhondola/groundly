@@ -5,6 +5,7 @@ import json
 import sys
 from pathlib import Path
 
+import groundly_rag.app as rag_app
 import pytest
 from groundly_rag.document import DOCUMENT_SCHEMA_VERSION, DocumentKey
 from groundly_rag.document_io import read_document
@@ -347,3 +348,7 @@ def test_handle_document_uses_unfiltered_batches_for_real_docling_reader(tmp_pat
     assert [(b.text, b.locator) for b in pages[1].blocks] == [
         (shared[19:35], Locator(page=34, char_start=19, char_end=35)),
     ]
+
+
+def test_rag_tests_start_their_own_extractor():
+    assert rag_app.SubprocessExtractor is SubprocessExtractor
