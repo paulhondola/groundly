@@ -520,11 +520,10 @@ async def test_a_run_has_namespaces_of_its_own():
         libc.shmctl(segment, 0, None)  # IPC_RMID
 
 
+# The descriptors are counted first: importing ctypes opens one on a system libffi.
 RIGHTS = (
-    LIBC
-    + """
-import json
-status = dict(line.split(':', 1) for line in open('/proc/self/status'))
+    """
+import os
 descriptors = []
 for fd in range(1024):
     try:
@@ -532,6 +531,11 @@ for fd in range(1024):
         descriptors.append(fd)
     except OSError:
         pass
+"""
+    + LIBC
+    + """
+import json
+status = dict(line.split(':', 1) for line in open('/proc/self/status'))
 processes = [int(n) for n in os.listdir('/proc') if n.isdigit()]
 names = sorted(os.environ)
 for path in (os.environ['TMPDIR'] + '/a', os.environ['OUT']):
