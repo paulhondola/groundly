@@ -1,10 +1,33 @@
+# The quick checks of CI, for what a commit touches. Tests and the page build stay in CI.
 pre-commit:
+  parallel: true
   jobs:
     - name: staged-diff
       run: git diff --cached --check
+
+    # Every Python package, with the tests, bench and tooling.
     - name: ruff-check
       glob: "*.py"
       run: uv run --locked ruff check {staged_files}
     - name: ruff-format
       glob: "*.py"
       run: uv run --locked ruff format --check {staged_files}
+    - name: pyrefly
+      glob: "*.py"
+      run: uv run --locked --all-packages pyrefly check
+    - name: import-contracts
+      glob: "*.py"
+      run: uv run --locked --all-packages lint-imports --no-cache
+
+    # These check the whole package: vp fmt fails when every file it gets is a .svelte file, and
+    # svelte-check and tsc need the rest of the code anyway.
+    - name: web
+      root: apps/web/
+      run: pnpm exec vp lint && pnpm exec vp fmt --check && pnpm run check
+    - name: website
+      root: website/
+      run: pnpm exec vp lint && pnpm exec vp fmt --check && pnpm run check
+    - name: factory
+      root: factory/
+      glob: "*.{ts,json}"
+      run: pnpm check
