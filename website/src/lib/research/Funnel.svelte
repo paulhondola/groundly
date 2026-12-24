@@ -60,16 +60,4 @@
   </svg>
 </div>
 
-<style>
-  div {
-    container-type: inline-size;
-  }
-  svg {
-    display: block;
-    width: 100%;
-    overflow: visible; /* A reader's own letter spacing can take a label past the edge. */
-    /* Rounded, as the drawing's measured width is. */
-    height: calc(min(13px, round(100cqw, 1px) / 40) * 10 + 62px);
-    font-family: var(--font-sans);
-  }
-</style>
+<style src="./Funnel.css"></style>

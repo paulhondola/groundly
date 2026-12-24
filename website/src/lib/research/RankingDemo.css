@@ -1,0 +1,90 @@
+.bench {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+}
+svg {
+  display: block;
+  width: 100%;
+  height: 430px;
+  font-family: var(--font-sans);
+}
+g {
+  cursor: pointer;
+}
+.read {
+  border-left: 1px solid var(--color-line);
+  padding: clamp(18px, 2.2vw, 28px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+li {
+  margin-inline: -10px;
+}
+li button {
+  width: 100%;
+  justify-content: flex-start;
+  border: 0;
+  border-radius: 8px;
+  min-height: 40px;
+  padding: 7px 10px;
+  font-weight: 400;
+  color: var(--color-mute);
+  background: none;
+  text-align: left;
+}
+li button:hover {
+  background: var(--color-raise);
+}
+li button[aria-pressed="true"] {
+  background: var(--color-raise);
+  color: var(--color-ink);
+  font-weight: 560;
+}
+li span:nth-child(1) {
+  width: 1.6em;
+}
+li span:nth-child(2) {
+  flex: 1;
+}
+li span:nth-child(3) {
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.read p {
+  font-size: 16px;
+  min-height: 6.2em;
+}
+@media (max-width: 900px) {
+  .bench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .read {
+    border-left: 0;
+    border-top: 1px solid var(--color-line);
+  }
+  .read p {
+    min-height: 0;
+  }
+  svg {
+    height: 380px;
+  }
+}
+@media (max-width: 480px) {
+  /* A sum is too long for the title's line. It goes below, in line with the title. */
+  .sums button {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .sums span:nth-child(3) {
+    flex-basis: 100%;
+    padding-left: calc(1.6 * 15px + 8px);
+    white-space: normal;
+  }
+}

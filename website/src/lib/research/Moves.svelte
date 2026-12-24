@@ -61,10 +61,4 @@
   {/each}
 </svg>
 
-<style>
-  svg {
-    display: block;
-    width: 100%;
-    font-family: var(--font-sans);
-  }
-</style>
+<style src="./Moves.css"></style>
