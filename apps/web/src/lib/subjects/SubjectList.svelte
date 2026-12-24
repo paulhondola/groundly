@@ -36,7 +36,7 @@
     {#each subjects.data.subjects as s (s.name)}
       <!-- On a narrow screen the card takes the row, so a run's button and strip fit in it. -->
       <li class="flex flex-wrap items-center gap-2">
-        <div class="min-w-0 flex-1 basis-full rounded-md border p-3 sm:basis-0">
+        <div class="min-w-0 flex-1 basis-full rounded-md border bg-card p-3 sm:basis-0">
           <a
             href={`/s/${encodeURIComponent(s.name)}`}
             class="font-medium underline underline-offset-4 hover:opacity-75"
@@ -59,7 +59,7 @@
       </li>
     {/each}
     {#each subjects.data.broken as b (b.name)}
-      <li class="rounded-md border border-destructive p-3 text-sm">
+      <li class="rounded-md border border-destructive bg-card p-3 text-sm">
         <span class="font-medium">{b.name}</span>
         <span class="block text-xs text-destructive">{b.error}</span>
       </li>

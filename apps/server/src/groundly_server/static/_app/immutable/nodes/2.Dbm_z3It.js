@@ -1,0 +1,1 @@
+import{C as e,Et as t,F as n,I as r,J as i,O as a,Tt as o}from"../chunks/DvdllN5P.js";function s(s,c){t(c,!0);var l=r(),u=i(l);e(u,()=>c.params.subject,e=>{var t=r(),o=i(t);a(o,()=>c.children),n(e,t)}),n(s,l),o()}export{s as component};

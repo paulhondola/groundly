@@ -18,7 +18,7 @@
 {#if attempts.length > 0}
   <section aria-labelledby="past-tests" class="flex flex-col gap-2">
     <h2 id="past-tests" class="text-sm font-semibold">Past tests</h2>
-    <ul class="flex flex-col divide-y divide-border rounded-xl border border-border" role="list">
+    <ul class="flex flex-col divide-y divide-border rounded-xl border border-border bg-card" role="list">
       {#each attempts as attempt (attempt.id)}
         <li>
           <a

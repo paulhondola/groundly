@@ -45,7 +45,7 @@
         {@const chosen = answer.selected.includes(option.position)}
         {@const right = check?.key.includes(option.position)}
         <label
-          class="flex cursor-pointer items-start gap-3 rounded-md border border-border p-3 text-sm has-[:checked]:border-foreground has-[:disabled]:cursor-default has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-foreground"
+          class="flex cursor-pointer items-start gap-3 rounded-md border border-border bg-card p-3 text-sm has-[:checked]:border-foreground has-[:disabled]:cursor-default has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-foreground"
         >
           <input
             type={question.kind === "single" ? "radio" : "checkbox"}
@@ -91,7 +91,7 @@
         disabled={locked}
         oninput={(event) => ontext(event.currentTarget.value)}
         aria-describedby={`count-${question.id}`}
-        class="w-full rounded-md border border-input bg-background p-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground"
+        class="w-full rounded-md border border-input bg-card p-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground"
       ></textarea>
       <p
         id={`count-${question.id}`}

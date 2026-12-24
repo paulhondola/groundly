@@ -299,19 +299,19 @@ In `test_practice_rules.py`: `test_study_next_is_the_topic_a_whole_test_starts_w
 - `JobsPanel` offers Retry for every kind except `run`, and names an import job.
 - All queries get `networkMode: "always"` as the client's default.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_appearance.py`: `test_a_stored_choice_beats_the_computers_setting`, for both directions, reading the class at `DOMContentLoaded`; `test_the_page_follows_the_computers_setting_live`; `test_refused_storage_still_gives_a_theme`; `test_every_token_pair_is_readable`, which reads the computed tokens of both themes and works out each contrast: `foreground`, `muted-foreground` and `destructive` on `background`, `sidebar`, `card`, `muted` and `border`, and `primary-foreground` on `primary`, all at least 4.5. `test_settings.py`: `test_settings_gives_the_command_to_connect_an_agent`; `test_a_refused_clipboard_selects_the_command`; `test_a_failed_import_can_be_retried_from_activity`, for an interrupted one too. Point all 13 visits of the home page in `test_jobs_panel.py`, ten to `site.url` and three to `rc.url`, at `/settings`. Take the two assertions about materials out of `test_what_finished_while_the_stream_was_down_is_read_when_it_returns`: Task 7 tests them on Material.
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 `uv run --locked pytest tests/browser/test_appearance.py tests/browser/test_settings.py tests/browser/test_jobs_panel.py -q`
 
-- [ ] **Step 3: Implement and build**
+- [x] **Step 3: Implement and build**
 
-- [ ] **Step 4: Run `tests/browser`, `tests/integration/test_page.py` and `tests/architecture` and see them pass**
+- [x] **Step 4: Run `tests/browser`, `tests/integration/test_page.py` and `tests/architecture` and see them pass**
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `feat(web): add dark and light, and move jobs to Settings`
 

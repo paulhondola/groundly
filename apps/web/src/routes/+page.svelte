@@ -3,7 +3,6 @@
   import { api } from "#lib/api/client.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
-  import JobsPanel from "#lib/jobs/JobsPanel.svelte";
   import { isPdf, materialHref } from "#lib/subjects/material.js";
   import SubjectList from "#lib/subjects/SubjectList.svelte";
 
@@ -36,8 +35,10 @@
 
 <main class="mx-auto flex max-w-3xl flex-col gap-6 p-8">
   <header class="flex items-center gap-3">
-    <img src="/groundly-mark-light.svg" alt="" class="size-8" />
+    <img src="/groundly-mark-light.svg" alt="" class="size-8 dark:hidden" />
+    <img src="/groundly-mark-dark.svg" alt="" class="hidden size-8 dark:block" />
     <h1 class="text-xl font-semibold">Groundly</h1>
+    <a href="/settings" class="ml-auto text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground">Settings</a>
   </header>
 
   <form class="flex flex-wrap gap-2" onsubmit={search}>
@@ -47,7 +48,6 @@
   </form>
 
   <SubjectList onpick={(name) => (subject = name)} />
-  <JobsPanel />
 
   {#if results.isError}
     <p class="text-destructive" role="alert">{results.error.message}</p>
@@ -56,7 +56,7 @@
   {:else if results.data}
     <ol class="flex flex-col gap-4">
       {#each results.data.hits as hit, i (i)}
-        <li class="rounded-md border p-4">
+        <li class="rounded-md border bg-card p-4">
           <div class="font-mono text-xs text-muted-foreground">
             {#if isPdf(hit.relative_path)}
               <a

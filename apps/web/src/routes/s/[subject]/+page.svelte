@@ -163,7 +163,8 @@
   <header class="flex items-center justify-between gap-3">
     <nav aria-label="Breadcrumb">
       <a href="/" class="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
-        <img src="/groundly-mark-light.svg" alt="" class="size-6" />
+        <img src="/groundly-mark-light.svg" alt="" class="size-6 dark:hidden" />
+        <img src="/groundly-mark-dark.svg" alt="" class="hidden size-6 dark:block" />
         <span>Groundly</span>
       </a>
     </nav>
@@ -227,7 +228,7 @@
         {#if tree.isPending}
           <p class="text-muted-foreground">Loading…</p>
         {:else if tree.data && topics.length === 0 && !indexed}
-          <div class="flex flex-col gap-2 rounded-xl border border-border p-6 text-sm [overflow-wrap:anywhere]">
+          <div class="flex flex-col gap-2 rounded-xl border border-border bg-card p-6 text-sm [overflow-wrap:anywhere]">
             <p>
               No map yet. Tell your agent:
               <code class="font-mono">map my {params.subject} course</code>

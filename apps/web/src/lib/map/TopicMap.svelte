@@ -52,7 +52,7 @@
       {#each visible as topic (topic.id)}
         <li
           class={[
-            "flex flex-col gap-3 rounded-xl border border-border p-4 [overflow-wrap:anywhere]",
+            "flex flex-col gap-3 rounded-xl border border-border bg-card p-4 [overflow-wrap:anywhere]",
             selectedId === topic.id && "border-foreground bg-foreground/5",
           ]}
         >

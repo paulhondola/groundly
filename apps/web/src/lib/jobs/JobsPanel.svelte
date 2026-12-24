@@ -39,14 +39,13 @@
 </script>
 
 <section class="flex flex-col gap-2" aria-label="Jobs">
-  <h2 class="text-sm font-semibold">Jobs</h2>
   {#if actionError}<p class="text-sm text-destructive" role="alert">{actionError}</p>{/if}
   {#if jobs.isError}
     <p class="text-destructive" role="alert">{jobs.error.message}</p>
   {:else if jobs.data}
     <ul class="flex flex-col gap-2">
       {#each jobs.data.jobs as j (j.id)}
-        <li class="rounded-md border p-3 text-sm">
+        <li class="rounded-md border bg-card p-3 text-sm">
           <div class="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -56,6 +55,7 @@
             >
               <span class="font-medium">{j.subject}</span>
               <span class="text-muted-foreground"> · #{j.id} · {j.state}</span>
+              {#if j.kind === "import"}<span class="text-xs text-muted-foreground"> · Import</span>{/if}
               {#if j.run}
                 <span class="text-xs text-muted-foreground">
                   · {FLOWS[j.run.flow]}{j.run.topic_id === null ? "" : ` · topic ${j.run.topic_id}`}

@@ -118,7 +118,7 @@ async def test_the_panel_follows_an_index_job_without_polling(site, page, monkey
 
     monkeypatch.setattr(HashEmbedder, "encode", slow)
     corpus(site.folder, 30)
-    await page.goto(site.url)
+    await page.goto(f"{site.url}/settings")
     await expect(panel(page)).to_contain_text("No jobs.")
     reads = job_reads(page)
     await start_index(site)
@@ -133,7 +133,7 @@ async def test_the_panel_follows_an_index_job_without_polling(site, page, monkey
 
 async def test_a_job_started_from_the_cli_appears(site, page):
     corpus(site.folder)
-    await page.goto(site.url)
+    await page.goto(f"{site.url}/settings")
     await expect(panel(page)).to_contain_text("No jobs.")
     await listeners(site.app, 1)
     await start_index(site)
@@ -143,7 +143,7 @@ async def test_a_job_started_from_the_cli_appears(site, page):
 
 async def test_the_panel_recovers_after_core_restarts(site, page, gate):
     corpus(site.folder)
-    await page.goto(site.url)
+    await page.goto(f"{site.url}/settings")
     await start_index(site)
     await expect(row(page, "demo", "running")).to_be_visible()
 
@@ -162,7 +162,7 @@ async def test_core_gone_before_the_stream_first_opened_is_said(site, page, gate
     await start_index(site)
     held: asyncio.Queue = asyncio.Queue()
     await page.route(STREAM, held.put)  # unanswered, so no stream of this page ever opens
-    await page.goto(site.url)
+    await page.goto(f"{site.url}/settings")
     await expect(row(page, "demo", "running")).to_be_visible()
     first = await asyncio.wait_for(held.get(), 10)
 
@@ -191,14 +191,13 @@ async def test_a_failed_import_job_offers_retry(site, page):
     store = await site.app.state.dishka_container.get(JobStore)
     params = {"path": "/gone.groundly", "replace": False}
     await store.add(Job("import", "demo", None, state="failed", created_at="t", params=params))
-    await page.goto(site.url)
+    await page.goto(f"{site.url}/settings")
     await expect(row(page, "demo", "failed").get_by_role("button", name="Retry")).to_be_visible()
 
 
 async def test_what_finished_while_the_stream_was_down_is_read_when_it_returns(site, page):
     await index(site, **{"a.md": f"# A\n\n{LEDGER}\n"})
-    await page.goto(site.url)
-    await expect(page.get_by_text("1 materials")).to_be_visible()
+    await page.goto(f"{site.url}/settings")
     await listeners(site.app, 1)
 
     await page.route(STREAM, lambda route: route.abort())
@@ -212,14 +211,13 @@ async def test_what_finished_while_the_stream_was_down_is_read_when_it_returns(s
 
     await page.unroute(STREAM)
     await expect(row(page, "other", "succeeded")).to_be_visible(timeout=15_000)
-    await expect(page.get_by_text("2 materials")).to_be_visible()
 
 
 async def test_a_stream_the_server_refuses_is_tried_again(site, page):
     """An EventSource gives up for good on an answer that is not a stream."""
     corpus(site.folder)
     await page.route(STREAM, lambda route: route.fulfill(status=503))
-    await page.goto(site.url)
+    await page.goto(f"{site.url}/settings")
     await expect(panel(page)).to_contain_text("No jobs.")
     await wait_job(site.client, await start_index(site))
     await page.wait_for_timeout(1000)
@@ -243,7 +241,7 @@ async def test_a_change_during_the_first_read_is_not_lost(site, page):
         await route.fulfill(response=answer)
 
     await page.route("**/api/jobs", hold_the_first)
-    await page.goto(site.url)
+    await page.goto(f"{site.url}/settings")
     await asyncio.wait_for(held.wait(), 15)
     await listeners(site.app, 1)
     await page.wait_for_timeout(500)
@@ -255,7 +253,7 @@ async def test_a_change_during_the_first_read_is_not_lost(site, page):
 
 async def test_an_open_job_is_read_at_most_once_a_second(site, page):
     corpus(site.folder)
-    await page.goto(site.url)
+    await page.goto(f"{site.url}/settings")
     job_id = await start_index(site)
     await expect(row(page, "demo", "succeeded")).to_be_visible(timeout=INDEXED)
     await row(page, "demo", "succeeded").get_by_role("button", name="demo").click()
@@ -276,7 +274,7 @@ async def test_more_tabs_than_the_browser_has_connections_still_work(site, page)
     corpus(site.folder)
     tabs = [page] + [await page.context.new_page() for _ in range(6)]
     for tab in tabs:
-        await tab.goto(site.url, timeout=10_000)
+        await tab.goto(f"{site.url}/settings", timeout=10_000)
         await expect(panel(tab)).to_contain_text("No jobs.")
         await hide(tab, True)
     await listeners(site.app, 0)
@@ -291,7 +289,7 @@ async def test_a_working_run_shows_its_step_and_can_be_stopped(tmp_path, cached_
     async with run_core(tmp_path, cached_models) as rc:
         await rc.course()
         rc.script(SEARCH, {"sleep": 60})
-        await page.goto(rc.url)
+        await page.goto(f"{rc.url}/settings")
         job_id = await rc.start("map")
         working = row(page, "demo", "running")
         await expect(working).to_contain_text("Topic map")
@@ -311,7 +309,7 @@ async def test_an_ended_runs_summary_is_shown_as_text(tmp_path, cached_models, p
     async with run_core(tmp_path, cached_models) as rc:
         await rc.course()
         rc.script(SEARCH, summary=MARKUP)
-        await page.goto(rc.url)
+        await page.goto(f"{rc.url}/settings")
         await rc.finished(await rc.start("map"))
         ended = row(page, "demo", "succeeded", "Topic map")
         await ended.get_by_role("button", name="demo").click()
@@ -329,7 +327,7 @@ async def test_a_waiting_run_can_be_removed(tmp_path, cached_models, page, gate)
             (folder / "more.md").write_text(f"# More\n\n{LEDGER}\n")
             r = await rc.client.post("/api/subjects/demo/index", json={})
             assert r.status_code == 202, r.text
-            await page.goto(rc.url)
+            await page.goto(f"{rc.url}/settings")
             await rc.start("map")  # waits for the index job of its subject
             await row(page, "Topic map", "queued").get_by_role("button", name="Remove").click()
             await expect(row(page, "Topic map", "cancelled")).to_be_visible()

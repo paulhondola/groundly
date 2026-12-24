@@ -68,7 +68,7 @@
         id="test-length"
         value={length}
         onchange={(event) => (picked = Number(event.currentTarget.value))}
-        class="h-9 min-w-0 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground"
+        class="h-9 min-w-0 rounded-md border border-input bg-card px-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground"
       >
         {#each offered as n (n)}
           <option value={n}>{n >= usable ? `All ${usable}` : n}</option>
@@ -101,7 +101,7 @@
     <aside
       aria-labelledby="topic-panel-title"
       onkeydown={(event) => event.key === "Escape" && onclose()}
-      class="sticky top-4 flex max-h-[calc(100dvh-2rem)] min-w-0 flex-[0_0_20rem] flex-col gap-3 overflow-y-auto rounded-xl border border-border p-4 [overflow-wrap:anywhere]"
+      class="sticky top-4 flex max-h-[calc(100dvh-2rem)] min-w-0 flex-[0_0_20rem] flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-4 [overflow-wrap:anywhere]"
     >
       {@render content(topic)}
     </aside>

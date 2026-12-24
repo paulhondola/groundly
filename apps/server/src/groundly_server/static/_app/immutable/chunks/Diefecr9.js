@@ -1,0 +1,1 @@
+var e=encodeURIComponent;function t(t,n,r,i){let a=r.split(`/`).map(e).join(`/`),o=`/s/${e(t)}/materials/${e(n)}/${a}`;return i===null?o:`${o}#page=${i}`}function n(e){return e.toLowerCase().endsWith(`.pdf`)}export{t as n,n as t};

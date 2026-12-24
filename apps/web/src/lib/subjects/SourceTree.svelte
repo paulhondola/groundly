@@ -75,7 +75,7 @@
 {:else}
   <ul class="flex flex-col gap-3">
     {#each sources as src (src.name)}
-      <li class="rounded-md border p-3">
+      <li class="rounded-md border bg-card p-3">
         <details open>
           <summary class="cursor-pointer font-medium select-none">
             <span>{src.name}</span>

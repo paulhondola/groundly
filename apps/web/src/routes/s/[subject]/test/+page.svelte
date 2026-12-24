@@ -394,7 +394,7 @@
       bind:this={dialog}
       aria-labelledby="confirm-title"
       onclose={() => (confirming = false)}
-      class="m-auto w-[min(28rem,calc(100vw-2rem))] rounded-xl border border-border bg-background p-5 text-foreground backdrop:bg-black/40"
+      class="m-auto w-[min(28rem,calc(100vw-2rem))] rounded-xl border border-border bg-card p-5 text-foreground backdrop:bg-black/40"
     >
       <h2 id="confirm-title" class="font-semibold">Submit with unanswered questions?</h2>
       <p class="mt-2 text-sm">

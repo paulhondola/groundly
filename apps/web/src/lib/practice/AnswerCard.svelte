@@ -22,7 +22,7 @@
 
 <article
   aria-labelledby={`answer-${answer.answer_id}`}
-  class="flex min-w-0 flex-col gap-3 rounded-xl border border-border p-4 [overflow-wrap:anywhere]"
+  class="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-4 [overflow-wrap:anywhere]"
 >
   <header class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
     <h3 id={`answer-${answer.answer_id}`} class="text-sm font-semibold">
