@@ -182,7 +182,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
-          enable-cache: true
+          # Its caches would push the other jobs' model cache out of the repository's limit.
+          enable-cache: false
       - run: uv sync --locked
       - uses: actions/cache@v4
         with:
