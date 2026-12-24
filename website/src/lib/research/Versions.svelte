@@ -110,11 +110,11 @@
   .hits i {
     aspect-ratio: 1;
     border-radius: 50%;
-    background: #14171c;
+    background: var(--color-on-light);
   }
   .hits i.o {
     background: none;
-    border: 1.5px solid #7a8492;
+    border: 1.5px solid var(--color-dim-on-light);
   }
   .mrr > span {
     flex: 1;
@@ -130,7 +130,7 @@
     height: 14px;
     margin-left: -7px;
     border-radius: 50%;
-    background: #14171c;
+    background: var(--color-on-light);
   }
   .axis {
     border: 0;

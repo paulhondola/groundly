@@ -29,8 +29,8 @@
       {#if kind === "blank"}
         <circle cx={x} cy={y} r={R - 0.8} fill="none" stroke={GREY} stroke-width="1.6" />
       {:else}
-        <circle cx={x} cy={y} r={R} fill={kind === "picture" ? "#fff" : GREY} />
-        {#if kind === "mixed"}<path d="M{x} {y - R}a{R} {R} 0 0 0 0 {2 * R}z" fill="#fff" />{/if}
+        <circle cx={x} cy={y} r={R} fill={kind === "picture" ? "var(--color-bright)" : GREY} />
+        {#if kind === "mixed"}<path d="M{x} {y - R}a{R} {R} 0 0 0 0 {2 * R}z" fill="var(--color-bright)" />{/if}
       {/if}
     {/each}
   </svg>
@@ -85,10 +85,10 @@
     flex: none;
   }
   .a {
-    background: #fff;
+    background: var(--color-bright);
   }
   .b {
-    background: linear-gradient(90deg, #fff 50%, var(--color-dim) 50%);
+    background: linear-gradient(90deg, var(--color-bright) 50%, var(--color-dim) 50%);
   }
   .c {
     background: var(--color-dim);

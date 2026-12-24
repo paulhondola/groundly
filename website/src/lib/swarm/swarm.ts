@@ -1,5 +1,6 @@
 /* The renderer: dots on a 2D canvas that morph from one object to another. */
 import { clamp, ease, mix } from "#lib/maths.ts";
+import { colour } from "#lib/theme.ts";
 
 import { buildDots, dotAt, TAU, type AgentId, type Dot, type SwarmObject } from "./dots.ts";
 
@@ -13,7 +14,6 @@ export type SwarmOptions = {
 };
 type Shape = { object: SwarmObject; dots: Dot[] };
 
-const DOT = "#e7eaee";
 const IDLE = 30; // ms between two pictures while nothing happens but the dots' own motion
 
 export class Swarm {
@@ -61,7 +61,7 @@ export class Swarm {
     this.dot = document.createElement("canvas");
     this.dot.width = this.dot.height = 16;
     const d = this.dot.getContext("2d")!;
-    d.fillStyle = DOT;
+    d.fillStyle = colour("ink");
     d.arc(8, 8, 7, 0, TAU);
     d.fill();
     this.from = this.to = this.get(object, agent);

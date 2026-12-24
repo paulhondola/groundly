@@ -203,20 +203,20 @@
     padding: 15px 4px;
     cursor: pointer;
     line-height: 1.4;
-    color: #c6ccd5;
+    color: var(--color-soft);
   }
   .opt span:first-of-type {
     flex: 1;
   }
   .opt:hover {
-    color: #fff;
+    color: var(--color-bright);
   }
   .opt input {
     appearance: none;
     flex: none;
     width: 22px;
     height: 22px;
-    border: 1.5px solid #6b7685;
+    border: 1.5px solid var(--color-field);
     border-radius: 50%;
     margin: 0;
     cursor: pointer;
@@ -229,14 +229,14 @@
     border: 6px solid var(--color-ink);
   }
   .opt:has(:checked) {
-    color: #fff;
+    color: var(--color-bright);
   }
   .opt.right {
-    color: #fff;
+    color: var(--color-bright);
     font-weight: 560;
   }
   .opt:has(:focus-visible) {
-    outline: 2px solid #fff;
+    outline: 2px solid var(--color-bright);
     outline-offset: 2px;
     border-radius: 6px;
   }
@@ -256,7 +256,7 @@
     width: 100%;
     min-height: 140px;
     background: var(--color-bg);
-    border: 1px solid #6b7685;
+    border: 1px solid var(--color-field);
     border-radius: 11px;
     color: var(--color-ink);
     font: 16px/1.5 var(--font-sans);
@@ -295,10 +295,10 @@
   .ten i.ok {
     background: var(--color-ink);
     border-color: var(--color-ink);
-    color: #101318;
+    color: var(--color-on-light);
   }
   .ten i.new {
-    outline: 2px solid #fff;
+    outline: 2px solid var(--color-bright);
     outline-offset: 2px;
   }
   .sheet {

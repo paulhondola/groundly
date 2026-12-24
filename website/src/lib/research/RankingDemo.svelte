@@ -87,7 +87,7 @@
           x={x(i)}
           y="34"
           text-anchor="middle"
-          fill="#a6aeba"
+          fill="var(--color-mute)"
           font-size={narrow ? 13 : 15}>{narrow && short ? short : name}</text
         >
       {/each}
@@ -96,14 +96,14 @@
         <g data-page={page} onclick={() => (followed = page)}>
           <title>p. {page}, {TITLES[page]}: {places}</title>
           <path {d} fill="none" stroke="transparent" stroke-width="22" />
-          <path {d} fill="none" stroke={on ? "#fff" : "var(--color-dim)"} stroke-width={on ? 3 : 2} />
+          <path {d} fill="none" stroke={on ? "var(--color-bright)" : "var(--color-dim)"} stroke-width={on ? 3 : 2} />
           {#each points as [px, py], i (i)}
             <circle
               cx={px}
               cy={py}
               r={on ? 19 : 16}
-              fill={on ? "#e7eaee" : "#1a1e25"}
-              stroke={on ? "#12151a" : "var(--color-dim)"}
+              fill={on ? "var(--color-ink)" : "var(--color-raise)"}
+              stroke={on ? "var(--color-panel)" : "var(--color-dim)"}
               stroke-width={on ? 3 : 1.5}
             /><text
               x={px}
@@ -111,7 +111,7 @@
               text-anchor="middle"
               font-size="14"
               font-weight={on ? 600 : 500}
-              fill={on ? "#101318" : "#a6aeba"}>{page}</text
+              fill={on ? "var(--color-on-light)" : "var(--color-mute)"}>{page}</text
             >
           {/each}
         </g>

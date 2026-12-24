@@ -7,6 +7,7 @@
 
   import { clamp } from "#lib/maths.ts";
   import { beatAt, type Scene } from "#lib/scene.ts";
+  import { colour } from "#lib/theme.ts";
 
   type Props = {
     id: string;
@@ -30,6 +31,7 @@
   function attach(canvas: HTMLCanvasElement) {
     return untrack(() => {
       const c = canvas.getContext("2d")!;
+      const [ink, bg] = [colour("ink"), colour("bg")];
       let frame = 0;
       let gone = false;
 
@@ -50,8 +52,8 @@
         }
         c.setTransform(scale, 0, 0, scale, 0, 0);
         c.clearRect(0, 0, W, H);
-        c.fillStyle = c.strokeStyle = "#e7eaee";
-        scene.draw({ c, W, H, small: W < 700, t });
+        c.fillStyle = c.strokeStyle = ink;
+        scene.draw({ c, W, H, small: W < 700, t, ink, bg });
       }
 
       repaint = () => {
@@ -129,7 +131,7 @@
     gap: clamp(12px, 2.4vh, 28px);
     overflow: hidden;
     padding: 84px max(5vw, 16px) 28px;
-    background: radial-gradient(circle at 50% 50%, rgb(190 204 224/0.13), transparent 58%);
+    background: radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--color-glow) 13%, transparent), transparent 58%);
   }
   canvas {
     display: block;

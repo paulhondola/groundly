@@ -10,7 +10,7 @@
   ];
 </script>
 
-<footer class="band border-t border-[#1d232b] py-9 text-[15px] text-mute">
+<footer class="band border-t border-frame py-9 text-[15px] text-mute">
   <div class="in">
     <span
       >Groundly is Paul Hondola’s bachelor thesis project at Universitatea Politehnica Timișoara. MIT

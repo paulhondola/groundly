@@ -5,6 +5,8 @@ export type SceneView = {
   H: number;
   small: boolean; // W < 700
   t: number;
+  ink: string; // the colour fill and stroke start with
+  bg: string;
 };
 
 export type Scene = {

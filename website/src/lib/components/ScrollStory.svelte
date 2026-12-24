@@ -120,9 +120,9 @@
       url(/grain.png),
       radial-gradient(
         circle at var(--x) var(--y),
-        rgb(190 204 224/0.2) 0,
-        rgb(190 204 224/0.1) 230px,
-        rgb(190 204 224/0.03) 440px,
+        color-mix(in srgb, var(--color-glow) 20%, transparent) 0,
+        color-mix(in srgb, var(--color-glow) 10%, transparent) 230px,
+        color-mix(in srgb, var(--color-glow) 3%, transparent) 440px,
         transparent 680px
       ),
       radial-gradient(
