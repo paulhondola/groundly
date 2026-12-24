@@ -103,7 +103,7 @@ No module is added. Each addition stays where its data is owned.
 | --- | --- |
 | `/` | From 768 px: goes to the course opened last if it can be opened, or else to the first one that can, and replaces the history entry. If none can, it lists each with its cause. Below 768 px: the list of courses. With no course: how to add one. While the course list was never read because its read fails: that error with Try again, and never how to add a course. |
 | `/s/<subject>` | The course on Map. `?tab=practice` and `?tab=material` open the others. |
-| `/s/<subject>/test`, `/s/<subject>/attempts/<id>` | As in Phase 7, except that the test page never opens a stored test of an earlier course with the same name. It draws a new one. |
+| `/s/<subject>/test`, `/s/<subject>/attempts/<id>` | As in Phase 7, except that the test page never opens a stored test of an earlier course with the same name. It draws a new one. If the standings can't be read or don't hold the course, nobody can tell, and a stored test counts as this course's, so no answers are lost. |
 | `/settings` | Settings. |
 
 The selected topic, the filter and the test length stay out of the address, as today. The selected topic survives a change of tab. Only the open tab is mounted, because a hidden run button would start the bridge and the sandbox by asking for agents.
@@ -138,7 +138,7 @@ The first match wins. A job belongs to the course with exactly its name, or else
 | 2 files couldn't be read | Its newest ended index or import job is an index job that succeeded, with failed files. |
 | Reading stopped early / Import failed / Import stopped early | Its newest ended index or import job is a reading that failed or was interrupted, an import that failed, or an import that was interrupted before it changed anything. The last is one asked for after the course was created. An interrupted import that 9a finished placing made the course anew, so it was asked for before that and shows no line. |
 | Making the map failed / Writing questions failed / Grading answers failed; or Made no map / Wrote no questions / Graded no answers | A run [ended badly](#runs), and no later run of the same chore and topic has ended. The second form is for one that stored nothing. With several, the one that ended last. |
-| Unfinished test, 3 of 10 | This browser tab holds a test of the course with at least one answer: answered of asked. With several, the one saved last, which is also the one on Map. A test of an earlier course with the same name doesn't count, here or on Map. |
+| Unfinished test, 3 of 10 | This browser tab holds a test of the course with at least one answer: answered of asked. With several, the one saved last, which is also the one on Map. A test of an earlier course with the same name doesn't count, here or on Map, unless the standings can't tell. |
 | 3 answers not graded yet | `awaiting_review` in its standing. |
 | 8 new questions | Write runs that finished since the course was last opened stored this many. |
 | Folder not connected | A linked source is unavailable. A copied source never causes this line. |
@@ -172,6 +172,7 @@ A button named Groundly between the courses and Settings opens the group in plac
 - Where no sandbox exists, its row says "None on this computer" and shows the cause. The page knows it by a cause with `ended` null.
 - A problem is a service with `ended: failed` or one that isn't answering.
 - The group reads `GET /api/status` at load, on window focus, when the event stream drops or returns, and every five seconds while it is open and the tab is visible. A folded group can miss a crash until one of these.
+- Until the first status read is answered or fails, the group shows its name alone, without a state or a mark.
 - While Groundly isn't running, the group shows only its own row: the last known version and Not running. If Groundly answers a status read with an error, the group shows that error in place of the rows. Folded it then reads "Groundly: Not running" or "Groundly: Status can't be read", each with the trouble mark.
 - Loaded models stay in the terminal.
 
@@ -420,13 +421,13 @@ Paul's answers to what the plan checkers found undecided:
 
 | Case | Decision |
 | --- | --- |
-| An unfinished test of an earlier course with the same name | Isn't offered or opened, because Core would refuse its answers. A new test is drawn instead |
+| An unfinished test of an earlier course with the same name | Isn't offered or opened, because Core would refuse its answers. A new test is drawn instead. When the standings can't tell, it stays |
 | A reading that finishes while the tab is hidden or disconnected | The search on screen runs once on return |
 | The course list was never read | Its error with Try again, never "add a course" |
 | A strip while the map isn't read | Has no title |
 | A restart that the page didn't notice | A test that couldn't be drawn is drawn as soon as Core answers |
 | One reading works and another waits | Material shows the working one |
-| The status group while Groundly isn't running, or can't give its status | Only its own row, or the error, with the trouble mark when folded |
+| The status group while Groundly isn't running, or can't give its status | Only its own row, or the error, with the trouble mark when folded. Before the first answer, no state |
 
 ## Decision changes recorded with this spec
 
