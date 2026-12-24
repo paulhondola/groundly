@@ -197,6 +197,16 @@ class SubjectCatalog:
                 continue
         return sorted(set(names))
 
+    def faults(self) -> dict[str, Exception]:
+        """By folder name, the courses whose own files the course list can't read."""
+        found: dict[str, Exception] = {}
+        for entry in self._registry.manifests():
+            if isinstance(entry, SourcesFileInvalid):
+                found[entry.path.parent.name] = entry
+            elif isinstance(entry, Unreadable):
+                found[entry.name] = entry.error
+        return found
+
     def sources(self, subject: str) -> list[Source]:
         return self._registry.sources(subject)
 

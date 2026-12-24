@@ -571,10 +571,35 @@ class TopicProgress(_Strict):
     subtopics: list["TopicProgress"]
 
 
+class StudyNext(_Strict):
+    """A topic without subtopics; `last_practised_at` is null for one never practised."""
+
+    id: int
+    title: str
+    last_practised_at: str | None
+
+
 class SubjectProgress(_Strict):
     subject: str
     awaiting_review: int
     topics: list[TopicProgress]
+    study_next: StudyNext | None = None
+
+
+class Standing(_Strict):
+    """One course's mastery at a glance. `topics` counts topics without subtopics, 0 without a
+    map; `bank` is the marker a drawn test carries, null before the course has a bank."""
+
+    subject: str
+    topics: int
+    mastered: int
+    awaiting_review: int
+    bank: str | None
+
+
+class Standings(_Strict):
+    subjects: list[Standing]
+    broken: list[BrokenSubject]
 
 
 class Score(_Strict):

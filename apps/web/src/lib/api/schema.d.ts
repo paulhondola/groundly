@@ -257,6 +257,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/progress": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Standings */
+    get: operations["standings_api_progress_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/runs/agents": {
     parameters: {
       query?: never;
@@ -1401,6 +1418,30 @@ export interface components {
       /** Name */
       name: string;
     };
+    /**
+     * Standing
+     * @description One course's mastery at a glance. `topics` counts topics without subtopics, 0 without a
+     *     map; `bank` is the marker a drawn test carries, null before the course has a bank.
+     */
+    Standing: {
+      /** Awaiting Review */
+      awaiting_review: number;
+      /** Bank */
+      bank: string | null;
+      /** Mastered */
+      mastered: number;
+      /** Subject */
+      subject: string;
+      /** Topics */
+      topics: number;
+    };
+    /** Standings */
+    Standings: {
+      /** Broken */
+      broken: components["schemas"]["BrokenSubject"][];
+      /** Subjects */
+      subjects: components["schemas"]["Standing"][];
+    };
     /** Status */
     Status: {
       bridge: components["schemas"]["ServiceStatus"];
@@ -1410,6 +1451,18 @@ export interface components {
       sandbox: components["schemas"]["ServiceStatus"];
       /** Version */
       version: string;
+    };
+    /**
+     * StudyNext
+     * @description A topic without subtopics; `last_practised_at` is null for one never practised.
+     */
+    StudyNext: {
+      /** Id */
+      id: number;
+      /** Last Practised At */
+      last_practised_at: string | null;
+      /** Title */
+      title: string;
     };
     /** SubjectInfo */
     SubjectInfo: {
@@ -1453,6 +1506,7 @@ export interface components {
     SubjectProgress: {
       /** Awaiting Review */
       awaiting_review: number;
+      study_next?: components["schemas"]["StudyNext"] | null;
       /** Subject */
       subject: string;
       /** Topics */
@@ -2001,6 +2055,26 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  standings_api_progress_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Standings"];
         };
       };
     };

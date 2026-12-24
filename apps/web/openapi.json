@@ -2463,6 +2463,73 @@
         "title": "SourceInfo",
         "type": "object"
       },
+      "Standing": {
+        "additionalProperties": false,
+        "description": "One course's mastery at a glance. `topics` counts topics without subtopics, 0 without a\nmap; `bank` is the marker a drawn test carries, null before the course has a bank.",
+        "properties": {
+          "awaiting_review": {
+            "title": "Awaiting Review",
+            "type": "integer"
+          },
+          "bank": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank"
+          },
+          "mastered": {
+            "title": "Mastered",
+            "type": "integer"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "topics": {
+            "title": "Topics",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "subject",
+          "topics",
+          "mastered",
+          "awaiting_review",
+          "bank"
+        ],
+        "title": "Standing",
+        "type": "object"
+      },
+      "Standings": {
+        "additionalProperties": false,
+        "properties": {
+          "broken": {
+            "items": {
+              "$ref": "#/components/schemas/BrokenSubject"
+            },
+            "title": "Broken",
+            "type": "array"
+          },
+          "subjects": {
+            "items": {
+              "$ref": "#/components/schemas/Standing"
+            },
+            "title": "Subjects",
+            "type": "array"
+          }
+        },
+        "required": [
+          "subjects",
+          "broken"
+        ],
+        "title": "Standings",
+        "type": "object"
+      },
       "Status": {
         "additionalProperties": false,
         "properties": {
@@ -2495,6 +2562,38 @@
           "sandbox"
         ],
         "title": "Status",
+        "type": "object"
+      },
+      "StudyNext": {
+        "additionalProperties": false,
+        "description": "A topic without subtopics; `last_practised_at` is null for one never practised.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "last_practised_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Practised At"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "last_practised_at"
+        ],
+        "title": "StudyNext",
         "type": "object"
       },
       "SubjectInfo": {
@@ -2624,6 +2723,16 @@
           "awaiting_review": {
             "title": "Awaiting Review",
             "type": "integer"
+          },
+          "study_next": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudyNext"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "subject": {
             "title": "Subject",
@@ -3482,6 +3591,24 @@
           }
         },
         "summary": "Page"
+      }
+    },
+    "/api/progress": {
+      "get": {
+        "operationId": "standings_api_progress_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Standings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Standings"
       }
     },
     "/api/runs/agents": {

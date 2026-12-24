@@ -39,6 +39,7 @@ from groundly_contracts.api import (
     RunEvent,
     RunRequest,
     SearchResult,
+    Standings,
     Status,
     SubjectInfo,
     SubjectList,
@@ -87,6 +88,7 @@ from groundly_server.modules.practice import (
     DrawTest,
     GetAttempt,
     GetProgress,
+    GetStandings,
     Given,
     InvalidTest,
     ListAttempts,
@@ -214,6 +216,11 @@ async def _needs_origin(request: Request) -> None:
     already refused a foreign one."""
     if "origin" not in request.headers:
         raise HTTPException(403, "this route is for the page")
+
+
+@router.get("/progress")
+async def standings(mediator: FromDishka[Mediator]) -> Standings:
+    return await mediator.send(GetStandings())
 
 
 @router.get("/subjects/{subject}/progress")

@@ -264,19 +264,19 @@ def study_next(topics: Sequence[Topic], history: Sequence[Answer], known: Mappin
 - `GetStandingsHandler` takes no admission. For each name it reads the bank's overview and the attempts and counts leaves, mastered leaves and awaiting answers by the same functions as `GetProgress`. It uses `broken()` for a failure, except that `ProgressUnreadable` keeps its text. It reads one course after another. A removed course's reads return empty and raise nothing, so the handler asks `names()` again at the end and leaves out every course that is gone.
 - The tool's description gains one sentence: the reply names the topic to study next.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `test_practice_rules.py`: `test_study_next_is_the_topic_a_whole_test_starts_with` (over several histories without a mastered topic); `test_study_next_skips_mastered_topics_and_topics_without_a_usable_question`; `test_study_next_is_none_when_nothing_is_left`. In `test_practice_results.py`: `test_last_practised_follows_attempts_not_clocks` (the later attempt has the earlier time); `test_standings_count_leaves_only`; `test_a_standing_holds_the_marker_a_drawn_test_has` (the same after a new map, another one after the course was removed and made again, null without a bank); `test_standings_need_no_admission` (hold the admission, and the read still answers). In `test_practice_http.py`: `test_a_broken_progress_file_costs_only_its_own_standing`; `test_a_damaged_subject_costs_only_its_own_standing`, with no SQL and no path in the captured log; `test_a_damaged_answer_keeps_its_error_text_out_of_the_reply`; `test_a_course_removed_during_the_standings_is_left_out`. In `test_practice_tools.py`: `test_the_tool_and_the_page_name_the_same_topic`.
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 `uv run --locked pytest tests/server/test_practice_rules.py tests/server/test_practice_results.py tests/integration/test_practice_http.py tests/integration/test_practice_tools.py -q`
 
-- [ ] **Step 3: Implement, then regenerate the OpenAPI files**
+- [x] **Step 3: Implement, then regenerate the OpenAPI files**
 
-- [ ] **Step 4: Run the four files, `tests/architecture`, `tests/contracts` and `tests/security` and see them pass**
+- [x] **Step 4: Run the four files, `tests/architecture`, `tests/contracts` and `tests/security` and see them pass**
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `feat(practice): name the topic to study next and give every course's standing`
 
