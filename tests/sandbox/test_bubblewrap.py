@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 import uuid
+import warnings
 from functools import partial
 from pathlib import Path
 
@@ -323,8 +324,10 @@ async def test_each_refused_call_answers_not_implemented(call, monkeypatch):
         assert (await python(client, probe)).split() == ["-1", str(ENOSYS)]
         without_filter(monkeypatch)
         control = (await python(client, probe)).split()
+    if call in ("mount", "ptrace"):  # every kernel has them
+        assert control != ["-1", str(ENOSYS)], "the control ran under the filter"
     if control == ["-1", str(ENOSYS)]:
-        print(f"NOT PROVEN: {call} does not exist in this kernel")
+        warnings.warn(f"NOT PROVEN: {call} does not exist in this kernel", stacklevel=1)
 
 
 # family and type, chosen so that the kernel without the filter answers otherwise
@@ -354,11 +357,14 @@ async def test_each_refused_family_fails(monkeypatch):
         inside = answers(await python(client, probe))
         without_filter(monkeypatch)
         control = answers(await python(client, probe))
+    assert control[17][0] != EAFNOSUPPORT, "the control ran under the filter"  # AF_PACKET
     for family in REFUSED:
         assert inside[family] == (EAFNOSUPPORT, EAFNOSUPPORT), family
         for call, without in zip(("socket", "socketpair"), control[family], strict=True):
             if without == EAFNOSUPPORT:
-                print(f"NOT PROVEN: this kernel has no family {family} for {call}")
+                warnings.warn(
+                    f"NOT PROVEN: this kernel has no family {family} for {call}", stacklevel=1
+                )
     for family, _ in opened:
         assert inside[family][0] == 0 and inside[family] == control[family], family
     assert inside[1][1] == 0
@@ -420,7 +426,10 @@ async def test_other_calling_conventions_are_refused_on_arm64(tmp_path, monkeypa
     try:
         done = subprocess.run([program], timeout=10, check=False)  # noqa: ASYNC221
     except OSError as exc:
-        print(f"NOT RUN: this machine can't run a 32-bit ARM program: {exc.strerror}")
+        warnings.warn(
+            f"NOT RUN: this machine can't run a 32-bit ARM program (getpid): {exc.strerror}",
+            stacklevel=1,
+        )
         return
     assert done.returncode >= 0
     async with sandbox() as client:
@@ -575,24 +584,53 @@ async def test_a_command_holds_no_rights_and_no_descriptors(monkeypatch):
     assert inside["paths"] == [run.folder, f"{run.folder}/x", run.folder]
 
 
-@pytest.mark.parametrize("case", ["a write", "inside a closed folder", "around a closed folder"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "a write",
+        "inside a closed folder",
+        "around a closed folder",
+        "a closed system folder",
+        "a closed Python install",
+        "a closed folder of runs",
+    ],
+)
 async def test_a_launch_that_opens_too_much_is_refused(tmp_path, case):
     closed = tmp_path / "home" / "groundly"
     (closed / "inner").mkdir(parents=True)
-    read, write = {
-        "a write": ([], [str(tmp_path)]),
-        "inside a closed folder": ([str(closed / "inner")], []),
-        "around a closed folder": ([str(tmp_path / "home")], []),
+    inner, around = str(closed / "inner"), str(tmp_path / "home")
+    python_home = os.path.realpath(sys.base_prefix)
+    stays = f"{closed} must stay closed to a run, but the run would open"
+    fields, sentence = {
+        "a write": (
+            {"write": [str(tmp_path)]},
+            f"{tmp_path}: a run on Linux may write to no path of this computer",
+        ),
+        "inside a closed folder": ({"read": [inner]}, f"{stays} {inner}"),
+        "around a closed folder": ({"read": [around]}, f"{stays} {around}"),
+        # What the service opens by itself, with nothing asked for.
+        "a closed system folder": (
+            {"deny": ["/usr/share"]},
+            "/usr/share must stay closed to a run, but the run would open /usr",
+        ),
+        "a closed Python install": (
+            {"deny": [sys.base_prefix]},
+            f"{sys.base_prefix} must stay closed to a run, but the run would open {python_home}",
+        ),
+        # Its name is random, so only the start of the sentence is known.
+        "a closed folder of runs": (
+            {"deny": ["/var/tmp"]},
+            "/var/tmp must stay closed to a run, but the run would open /var/tmp/groundly-run-",
+        ),
     }[case]
-    sentence = (
-        f"{write[0]}: a run on Linux may write to no path of this computer"
-        if write
-        else f"{closed} must stay closed to a run, but the run would open {read[0]}"
-    )
     before = run_folders()
     async with sandbox(closed=[closed]) as client:
-        r = await client.post("/sandboxes", json=body(["/usr/bin/true"], read=read, write=write))
-        assert r.status_code == 422 and r.json() == {"detail": sentence}
+        r = await client.post("/sandboxes", json=body(["/usr/bin/true"], **fields))
+        assert r.status_code == 422, r.text
+        detail = r.json()["detail"]
+        if case == "a closed folder of runs":
+            detail = detail[: len(sentence)]
+        assert detail == sentence
         nothing_left()
     assert run_folders() == before
 
