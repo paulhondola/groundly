@@ -375,12 +375,17 @@ class GetStandingsHandler:
             bank=overview.marker,
         )
 
+    def _listed(self) -> tuple[set[str], dict[str, Exception]]:
+        """Every course the course list shows, a folder no course can be named after too, and
+        why it can't show one."""
+        faults = self._subjects.faults()
+        return {*self._subjects.names(), *faults}, faults
+
     async def handle(self, _query: GetStandings) -> Standings:
-        names = await asyncio.to_thread(self._subjects.names)
-        faults = await asyncio.to_thread(self._subjects.faults)
+        names, faults = await asyncio.to_thread(self._listed)
         standings: list[Standing] = []
         unread: list[BrokenSubject] = []
-        for name in names:
+        for name in sorted(names):
             error = faults.get(name)
             if error is None:
                 try:
@@ -393,7 +398,7 @@ class GetStandingsHandler:
             elif (fault := broken(name, error)) is not None:
                 unread.append(fault)
         # A removed course's reads return empty rather than fail, so ask after every read.
-        left = set(await asyncio.to_thread(self._subjects.names))
+        left, _ = await asyncio.to_thread(self._listed)
         return Standings(
             subjects=[s for s in standings if s.subject in left],
             broken=[b for b in unread if b.name in left],

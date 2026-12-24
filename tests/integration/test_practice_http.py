@@ -288,6 +288,16 @@ async def test_a_damaged_subject_costs_only_its_own_standing(core, tmp_path, cap
         assert str(tmp_path) not in caplog.text
 
 
+async def test_the_standings_list_the_broken_courses_the_course_list_does(core, tmp_path):
+    async with _course(core, tmp_path) as (_mcp, client, _topic_id, _ids):
+        other = _second(tmp_path)
+        other.rename(other.parent / "bad name")
+        subjects, broken = await _standings(client)
+        listed = (await client.get("/api/subjects")).json()["broken"]
+        assert list(subjects) == ["demo"] and list(broken) == ["bad name"]
+        assert broken == {b["name"]: b["error"] for b in listed}
+
+
 async def test_a_damaged_answer_keeps_its_error_text_out_of_the_reply(core, tmp_path, caplog):
     async with _course(core, tmp_path) as (_mcp, client, _topic_id, ids):
         body = {

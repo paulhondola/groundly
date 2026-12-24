@@ -291,6 +291,7 @@ def test_study_next_skips_mastered_topics_and_topics_without_a_usable_question()
     mastered = [(21 + i % 5, 2, True) for i in range(10)]
     assert _next(_course(), [(31, 3, True), *mastered]) == 3  # 3 was practised longer ago
     assert _next(_course(), mastered) == 3
+    assert _next(_course(), [*mastered, (31, 3, True)]) == 3  # 2 is first in turn, and mastered
     topics = [
         Topic(1, "No questions", ()),
         Topic(2, "All changed", _items(21, 22, usable=False)),
