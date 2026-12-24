@@ -5,12 +5,14 @@ confined process writes to stderr is thrown away: an agent's text is never store
 import asyncio
 import codecs
 import contextlib
+import logging
 import os
 import shutil
 import signal
 import tempfile
 import uuid
 from collections.abc import Callable, Sequence
+from functools import partial
 from pathlib import Path
 
 import psutil
@@ -28,6 +30,7 @@ from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware, traced
 from groundly_telemetry.service import BearerToken
 
 from groundly_sandbox import policy
+from groundly_sandbox.apart import apart
 
 Confine = Callable[[LaunchRequest, Path], list[str]]
 
@@ -36,6 +39,26 @@ _TERM_GRACE = 1.0
 _DRAIN = 1.0  # after the exit, for what is still in the pipe
 # A live reader asks again at once, so this much silence means it is gone.
 _UNREAD_LIMIT = 60.0
+_PATH_LIMIT = 10.0  # for all the path checks of one launch
+
+_log = logging.getLogger(__name__)
+
+
+class _PathCheck:
+    """One launch's path checks, which run in a thread of their own: the path they are looking
+    at, and whether they have come back."""
+
+    def __init__(self) -> None:
+        self.path = ""
+        self.returned = False
+
+    def note(self, path: str) -> None:
+        self.path = path
+
+    def cause(self, limit: float) -> str:
+        return (
+            f"{self.path}: this folder did not answer within {limit:g} seconds, so no run can start"
+        )
 
 
 def _signal_group(pid: int, sig: int) -> None:
@@ -124,17 +147,26 @@ def create_app(
     home: Path | None = None,
     closed: Sequence[Path] = (),
     unread_limit: float = _UNREAD_LIMIT,
+    path_limit: float = _PATH_LIMIT,
 ) -> FastAPI:
     support = supported or platform_support()
     user_home = home or Path.home()
     sandboxes: dict[str, _Sandbox] = {}
     stopping = False
+    hung: list[_PathCheck] = []
 
-    def seatbelt(request: LaunchRequest, folder: Path) -> list[str]:
-        profile = policy.seatbelt_profile(request, user_home, folder)
-        return ["/usr/bin/sandbox-exec", "-p", profile, *request.argv]
-
-    wrap = confine or seatbelt
+    def command(request: LaunchRequest, folder: Path, check: _PathCheck) -> list[str]:
+        """Judge the launch and build its command. It runs in a thread that may come back long
+        after the launch was refused, so it changes nothing but `check`."""
+        try:
+            policy.check(request, user_home, closed, note=check.note)
+            request = policy.closing(request, closed)
+            if confine:
+                return confine(request, folder)
+            profile = policy.seatbelt_profile(request, user_home, folder, note=check.note)
+            return ["/usr/bin/sandbox-exec", "-p", profile, *request.argv]
+        finally:
+            check.returned = True
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -144,7 +176,13 @@ def create_app(
         finally:
             stopping = True
             ending = [sandboxes.pop(key) for key in list(sandboxes)]
-            await asyncio.gather(*(sandbox.kill() for sandbox in ending))
+            # One failing cleanup must not cut short the others: the loop closes after this.
+            for result in await asyncio.gather(
+                *(sandbox.kill() for sandbox in ending), return_exceptions=True
+            ):
+                if isinstance(result, BaseException):
+                    # The type only: the message can hold a path.
+                    _log.error("a run's cleanup failed: %s", type(result).__name__)
 
     app = FastAPI(lifespan=lifespan, telemetry=FASTAPI_TELEMETRY_OFF)
 
@@ -173,14 +211,21 @@ def create_app(
     async def launch(request: LaunchRequest) -> Launched:
         if not support.supported:
             raise HTTPException(503, support.cause)
+        hung[:] = [check for check in hung if not check.returned]
+        if hung:
+            raise HTTPException(503, hung[0].cause(path_limit))
+        check = _PathCheck()
         try:
-            policy.check(request, user_home, closed)
-            request = policy.closing(request, closed)
             # Resolved at once: the profile, the environment and the answer name one path.
             folder = Path(os.path.realpath(tempfile.mkdtemp(prefix="groundly-run-")))
             try:
+                try:
+                    argv = await apart(partial(command, request, folder, check), path_limit)
+                except TimeoutError:  # an OSError, so it is answered before those below
+                    hung.append(check)
+                    raise HTTPException(503, check.cause(path_limit)) from None
                 process = await asyncio.create_subprocess_exec(
-                    *wrap(request, folder),
+                    *argv,
                     stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.DEVNULL,

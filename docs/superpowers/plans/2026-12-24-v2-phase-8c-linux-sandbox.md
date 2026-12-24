@@ -157,7 +157,7 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
   - `policy.linux(request: LaunchRequest, closed: Sequence[Path], opened: Sequence[str], note=…) -> None`, raises `Refused`. `opened` is what the service opens by itself.
   - `create_app(..., path_limit: float = 10.0)`.
 
-- [ ] **Step 1: Failing tests for the overlap rule** (criterion 11's rule; Task 8 proves the job's error). In `test_policy.py`, calling `policy.linux` on any platform:
+- [x] **Step 1: Failing tests for the overlap rule** (criterion 11's rule; Task 8 proves the job's error). In `test_policy.py`, calling `policy.linux` on any platform:
   - `test_a_closed_folder_and_an_opened_path_may_not_contain_one_another`, parametrized: the closed folder inside the read path; the read path inside the closed folder; both the same; the read path a link into the closed folder; the closed folder itself given as a link; the closed folder inside a path of `opened`. Each case runs twice, with the folder in `closed` and with it in `request.deny`. It raises `Refused`, and the message starts with the closed folder as given and then names the opened path.
   - `test_the_closed_folder_is_named_within_two_hundred_characters`: with a 150-character closed folder and a 150-character opened path, the first 200 characters hold the whole closed folder.
   - `test_linux_opens_nothing_for_writing`: any `write` entry is refused, naming it.
@@ -165,18 +165,18 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
 
   The sentence is `{closed} must stay closed to a run, but the run would open {opened}`.
 
-- [ ] **Step 2: Implement `policy.linux`** with `_real` and `_within`. `closing` still adds the closed folders to `deny`; on macOS an overlap stays allowed and denied last, as `test_a_denied_folder_inside_an_allowance_is_denied_and_not_refused` says.
+- [x] **Step 2: Implement `policy.linux`** with `_real` and `_within`. `closing` still adds the closed folders to `deny`; on macOS an overlap stays allowed and denied last, as `test_a_denied_folder_inside_an_allowance_is_denied_and_not_refused` says.
 
-- [ ] **Step 3: Failing tests for a folder that hangs (criterion 25).** In `test_app.py`, with the unconfined stand-in, `path_limit=0.2` and `policy._real` patched to block on one folder until the test ends. The app gets that folder as `closed`, because `check` resolves those with the stand-in too:
+- [x] **Step 3: Failing tests for a folder that hangs (criterion 25).** In `test_app.py`, with the unconfined stand-in, `path_limit=0.2` and `policy._real` patched to block on one folder until the test ends. The app gets that folder as `closed`, because `check` resolves those with the stand-in too:
   - `test_a_folder_that_hangs_fails_the_launch_and_names_it`: a run launched before the patch still works. Then make 40 launches, more than the default pool has threads. Each answers `503` with a detail that starts with the folder; the ones after the first take under 0.1 s each. `/health` answers within 0.5 s, `DELETE` of the working run returns `204` and its process is gone. No `groundly-run-` folder is left in a temp folder of the test's own (patch `tempfile.tempdir`).
   - `test_launches_work_again_once_the_folder_answers`: after the block is released, a launch succeeds.
   - In `test_policy.py`, `test_each_path_is_noted_before_it_is_looked_at`: with `_real` recording its calls, `check`, `linux` and `seatbelt_profile` note every closed, denied and read path before `_real` gets it. Linked folders reach the service as `deny`, which only the last two resolve.
 
-- [ ] **Step 4: Implement.** In `app.py`, `check`, `closing` and the building of the command run as one function inside `apart`. A small class keeps the noted path and whether its thread still hangs. While one does, a launch is refused at once with the same sentence, `{path}: this folder did not answer within 10 seconds, so no run can start`. Create the run's folder before the check and remove it on every failure. Nothing the thread does may change state, because it can finish long after its launch was refused.
+- [x] **Step 4: Implement.** In `app.py`, `check`, `closing` and the building of the command run as one function inside `apart`. A small class keeps the noted path and whether its thread still hangs. While one does, a launch is refused at once with the same sentence, `{path}: this folder did not answer within 10 seconds, so no run can start`. Create the run's folder before the check and remove it on every failure. Nothing the thread does may change state, because it can finish long after its launch was refused.
 
-- [ ] **Step 5: Failing test for shutdown (criterion 24).** `test_one_failing_cleanup_does_not_cut_short_the_others`: three working sandboxes; the first one's `kill` is patched to raise. Leaving the lifespan ends the other two and removes their folders, and the log holds the error's type and no path. Then gather with `return_exceptions=True` and log each error's type name.
+- [x] **Step 5: Failing test for shutdown (criterion 24).** `test_one_failing_cleanup_does_not_cut_short_the_others`: three working sandboxes; the first one's `kill` is patched to raise. Leaving the lifespan ends the other two and removes their folders, and the log holds the error's type and no path. Then gather with `return_exceptions=True` and log each error's type name.
 
-- [ ] **Step 6: Run.** `uv run --locked pytest tests/sandbox -q -m "not slow"`, and the macOS sandbox tests on the Mac. Commit.
+- [x] **Step 6: Run.** `uv run --locked pytest tests/sandbox -q -m "not slow"`, and the macOS sandbox tests on the Mac. Commit.
 
 ---
 
