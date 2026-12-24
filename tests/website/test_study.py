@@ -519,7 +519,7 @@ async def test_what_is_planned_and_what_leaves_the_computer(study):
     )
     button = study.locator(".copy").filter(has_text="Start it with one button.")
     await expect(button).to_contain_text(
-        "It works with Claude Code on macOS. Planned Codex and Linux"
+        "It works with Claude Code on macOS and Linux. Planned Codex"
     )
     leaves = study.locator("td[data-l='Leaves?']")
     await expect(leaves).to_have_text(

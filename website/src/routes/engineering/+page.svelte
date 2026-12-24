@@ -141,7 +141,7 @@
           </tr>
           <tr>
             <td>Sandbox</td>
-            <td data-l="Built with"><span>Seatbelt on macOS. <i class="planned">Planned</i> bubblewrap on Linux</span></td>
+            <td data-l="Built with">Seatbelt on macOS, bubblewrap on Linux</td>
             <td data-l="Does">Keeps an agent out of the student’s files</td>
           </tr>
           <tr>
