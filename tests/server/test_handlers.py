@@ -4,6 +4,7 @@ import hashlib
 import os
 import re
 import shutil
+import sqlite3
 
 import pytest
 from groundly_contracts.api import HitExplain
@@ -19,7 +20,7 @@ from groundly_contracts.rag import (
 )
 from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.infra.workers import RagFailed, RagUnavailable
-from groundly_server.modules.indexing import UnknownSource
+from groundly_server.modules.indexing import IgnoreRulesFaulty, UnknownSource, application
 from groundly_server.modules.indexing.application import SourceIndexer
 from groundly_server.modules.jobs.ports import JobStore
 from groundly_server.modules.retrieval import (
@@ -1367,3 +1368,166 @@ async def test_a_subject_with_neither_rows_nor_files_gets_no_db(tmp_path):
     w = _sql_world(tmp_path)
     await w.link_and_index("os", tmp_path / "corpus")
     assert not (tmp_path / "home" / "subjects" / "os" / "subject.db").exists()
+
+
+def _rules_file(folder, text):
+    (folder / ".groundly").mkdir(exist_ok=True)
+    (folder / ".groundly" / "ignore").write_text(text)
+
+
+class Prepares(FakeRag):
+    prepared = 0
+
+    async def prepare(self):
+        self.prepared += 1
+
+
+async def _state(w, tmp_path):
+    """Everything a failed check must leave as it was."""
+    with sqlite3.connect(tmp_path / "home" / "subjects" / "os" / "subject.db") as conn:
+        tables = [
+            conn.execute(f"SELECT * FROM {t} ORDER BY 1, 2, 3").fetchall()
+            for t in ("materials", "index_outcomes")
+        ]
+    copies = tmp_path / "home" / "subjects" / "os" / "materials"
+    return (
+        tables,
+        {p: p.read_bytes() for p in copies.rglob("*") if p.is_file()},
+        dict(w.rag.held),
+        w.rag.prepared,
+        len(w.rag.requests),
+    )
+
+
+async def test_a_faulty_rules_file_changes_nothing(tmp_path):
+    w = _sql_world(tmp_path, Prepares())
+    corpus = _two_files(tmp_path)
+    labs = tmp_path / "labs"
+    labs.mkdir()
+    (labs / "l.md").write_text("lab")
+    await w.link_and_index("os", corpus)
+    await w.link_and_index("os", labs)
+    before = await _state(w, tmp_path)
+    (corpus / "a.md").write_text("a, edited")
+    (labs / "new.md").write_text("new")
+    _rules_file(corpus, "a//b\n")
+    _rules_file(labs, "[z-a]\n")
+    with pytest.raises(IgnoreRulesFaulty) as failed:
+        await w.index("os")
+    assert str(corpus / ".groundly" / "ignore") + ", line 1" in str(failed.value)
+    assert str(labs / ".groundly" / "ignore") + ", line 1" in str(failed.value)
+    assert await _state(w, tmp_path) == before
+
+
+async def test_a_faulty_original_leaves_the_copy_and_the_index_as_they_were(tmp_path):
+    w = _sql_world(tmp_path, Prepares())
+    folder = _two_files(tmp_path).resolve()
+    await asyncio.to_thread(link_source, w.registry, "os", folder, None, True)
+    indexer = SourceIndexer(w.catalog, w.rag, w.evidence)
+    await indexer.run("os", ["corpus"], mirror={"corpus": str(folder)})
+    before = await _state(w, tmp_path)
+    (folder / "a.md").write_text("a, edited")
+    _rules_file(folder, "a//b\n")
+    with pytest.raises(IgnoreRulesFaulty, match="line 1"):
+        await indexer.run("os", ["corpus"], mirror={"corpus": str(folder)})
+    assert await _state(w, tmp_path) == before
+
+
+async def test_a_faulty_file_in_the_copy_does_not_stop_the_copy_that_replaces_it(tmp_path):
+    w = _sql_world(tmp_path)
+    folder = _two_files(tmp_path).resolve()
+    await asyncio.to_thread(link_source, w.registry, "os", folder, None, True)
+    indexer = SourceIndexer(w.catalog, w.rag, w.evidence)
+    await indexer.run("os", ["corpus"], mirror={"corpus": str(folder)})
+    copy = w.registry.copy_path("os", "corpus")
+    _rules_file(copy, "a//b\n")
+    with pytest.raises(IgnoreRulesFaulty):
+        await indexer.run("os", ["corpus"])
+    await indexer.run("os", ["corpus"], mirror={"corpus": str(folder)})
+    assert not (copy / ".groundly").exists()
+
+
+async def test_a_faulty_source_nobody_named_fails_the_run(tmp_path):
+    w = _sql_world(tmp_path)
+    corpus = _two_files(tmp_path)
+    labs = tmp_path / "labs"
+    labs.mkdir()
+    (labs / "l.md").write_text("lab")
+    await w.link_and_index("os", corpus)
+    await w.link_and_index("os", labs)
+    _rules_file(corpus, "a//b\n")
+    await w.index("os", ("labs",))  # corpus is not part of this run
+    w.rag.held.clear()
+    with pytest.raises(IgnoreRulesFaulty, match=re.escape(str(corpus))):
+        await w.index("os", ("labs",))
+
+
+async def test_an_unplugged_source_with_faulty_rules_does_not_fail_the_run(tmp_path):
+    w = _sql_world(tmp_path)
+    corpus = _two_files(tmp_path)
+    await w.link_and_index("os", corpus)
+    _rules_file(corpus, "a//b\n")
+    corpus.rename(tmp_path / "unplugged")
+    result = await w.index("os")
+    assert result.unavailable_sources == ["corpus"] and result.files == []
+
+
+async def test_a_source_back_after_the_check_waits_for_the_next_run(tmp_path, monkeypatch):
+    w = _sql_world(tmp_path)
+    corpus = _two_files(tmp_path)
+    await w.link_and_index("os", corpus)
+    _rules_file(corpus, "a.md\n")
+    corpus.rename(tmp_path / "unplugged")
+    check = application.check_rules
+
+    def then_back(folders):
+        checked = check(folders)
+        (tmp_path / "unplugged").rename(corpus)
+        return checked
+
+    monkeypatch.setattr(application, "check_rules", then_back)
+    result = await w.index("os")
+    assert result.unavailable_sources == ["corpus"] and result.files == []
+    assert all(m.available for m in (await _rows(w)).values())
+    monkeypatch.setattr(application, "check_rules", check)
+    assert _statuses(await w.index("os")) == {"a.md": "missing", "b.md": "unchanged"}
+
+
+async def test_a_rule_added_later_takes_a_file_out_and_its_removal_brings_it_back(tmp_path):
+    w = _sql_world(tmp_path)
+    corpus = _two_files(tmp_path)
+    await w.link_and_index("os", corpus)
+    _rules_file(corpus, "a.md\n")
+    assert _statuses(await w.index("os")) == {"a.md": "missing", "b.md": "unchanged"}
+    assert ("corpus", "a.md") not in w.rag.held
+    (corpus / ".groundly" / "ignore").unlink()
+    assert _statuses(await w.index("os")) == {"a.md": "indexed", "b.md": "unchanged"}
+    assert _sent(w) == ["a.md"]
+
+
+async def test_the_rules_of_a_run_are_the_ones_it_checked(tmp_path):
+    class Deletes(FakeRag):
+        async def index(self, request, accepted=None):
+            (tmp_path / "corpus" / ".groundly" / "ignore").unlink(missing_ok=True)
+            async for event in super().index(request, accepted):
+                yield event
+
+    w = _sql_world(tmp_path)
+    corpus = _two_files(tmp_path)
+    await w.link_and_index("os", corpus)
+    w.rag.__class__ = Deletes
+    _rules_file(corpus, "a.md\n")
+    (corpus / "b.md").write_text("b, edited")
+    await w.index("os")
+    assert _sent(w) == ["b.md"] and ("corpus", "a.md") not in w.rag.held
+
+
+async def test_an_ignored_file_is_removed_even_when_the_scan_found_nothing(tmp_path):
+    w = _sql_world(tmp_path)
+    corpus = _two_files(tmp_path)
+    await w.link_and_index("os", corpus)
+    _rules_file(corpus, "a.md\n")
+    (corpus / "b.md").unlink()
+    await w.index("os")
+    # `b.md` could be an unplugged drive; a rule says what `a.md` is.
+    assert set(w.rag.held) == {("corpus", "b.md")}

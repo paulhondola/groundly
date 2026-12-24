@@ -529,7 +529,7 @@ In `test_jobs_http.py`: `test_a_deleted_files_words_leave_the_index`, through a 
 - In `_reconciliation_targets` a row under an unlisted folder is removed when its rules cover it, and so are covered rows of a source whose scan found no file.
 - `_mirror(subject, source, folder, cancel, rules)` walks with the rules. When that finds no file, it walks the folder once more without rules. If that walk finds none either, or returns None, today's guard applies, and a copy that holds files is kept. Otherwise the rules left out every file, and the copy is emptied. An ignored folder that is itself empty therefore doesn't count as a rule having caused it. This is the one time an ignored folder is entered. When there are rules, it writes `rules.raw` to `staged/.groundly/ignore`, also when no file is copied.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `test_scan.py`: `test_an_ignored_folder_is_not_entered` (one that can't be listed included, which `unlisted` then doesn't name); `test_no_rule_brings_back_a_fixed_exclusion` (`!node_modules/`, `!.hidden/`, `!.a.pdf`); `test_a_known_file_under_an_unlisted_folder_is_missing_once_a_rule_covers_it`; in the class of mirror tests: `test_the_mirror_applies_the_originals_rules_and_keeps_them`, `test_a_copy_without_rules_drops_the_old_ones`, `test_rules_that_ignore_everything_empty_the_copy`, `test_an_empty_original_still_fails`, once with rules and an ignored folder that holds no file, `test_the_copy_gets_the_bytes_that_were_checked` (the original's file changes while the first file is copied).
 
@@ -537,15 +537,15 @@ In `test_handlers.py`: `test_a_faulty_rules_file_changes_nothing`, comparing row
 
 In `test_jobs_http.py`, on the real RAG app: `test_an_ignored_file_leaves_the_index_and_the_cache`, for a file in a plain folder and for one in a folder that can't be listed. No table of `index.db` and no file under `extraction-cache` holds its marker word, the raw blocks of `chunks_fts_data` included, read as in Task 3. `test_a_faulty_rules_file_is_the_jobs_cause`.
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 `uv run --locked pytest tests/server/test_scan.py tests/server/test_handlers.py -q`
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
-- [ ] **Step 4: Run `tests/server`, `tests/integration/test_jobs_http.py` and `tests/security` and see them pass**
+- [x] **Step 4: Run `tests/server`, `tests/integration/test_jobs_http.py` and `tests/security` and see them pass**
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `feat(indexing): apply ignore rules to a scan and a copy`
 
