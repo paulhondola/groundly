@@ -1,0 +1,93 @@
+.mods {
+  list-style: none;
+  margin: clamp(28px, 3.4vw, 44px) 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid var(--color-line);
+}
+.mods li {
+  padding: 16px 18px 16px 0;
+  border-bottom: 1px solid var(--color-line);
+  display: grid;
+  gap: 2px;
+}
+.mods b {
+  font: 500 16px/1.5 var(--font-mono);
+}
+.mods span {
+  color: var(--color-mute);
+  font-size: 16px;
+}
+.inside {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: clamp(32px, 5vw, 80px);
+  margin-top: clamp(40px, 5vw, 68px);
+}
+.inside p {
+  margin-top: 16px;
+  font-size: 16px;
+}
+.layers {
+  list-style: none;
+  margin: 18px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.layers li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: center;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  background: var(--color-panel);
+  padding: 13px 18px;
+}
+.layers b {
+  font-weight: 560;
+}
+.layers span {
+  color: var(--color-mute);
+  font-size: 15px;
+  text-align: right;
+}
+.layers li:last-child {
+  background: var(--color-ink);
+  color: var(--color-on-light);
+  border-color: var(--color-ink);
+}
+.layers li:last-child span {
+  color: #3c4450;
+}
+pre {
+  margin: 18px 0 0;
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  padding: 20px 22px;
+  overflow-x: auto;
+  font-size: 15px;
+  line-height: 1.62;
+}
+@media (max-width: 900px) {
+  .inside {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mods {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (max-width: 480px) {
+  .mods {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mods li {
+    padding-block: 12px;
+  }
+  .layers li {
+    padding-inline: 14px;
+  }
+}

@@ -45,8 +45,8 @@ It shares no code with `apps/web`. It has its own dark theme.
 | `src/lib/swarm/` | Shapes, the object catalogue and the canvas renderer |
 | `src/lib/components/` | Top bar, footer, scroll story, pinned scene, swarm canvas, command block |
 | `src/lib/study/` | Practice question, slide, mastery row and their data |
-| `src/lib/research/` | The rewind scene, OCR scoring demo, ranking demo, result charts and their data |
-| `src/lib/engineering/` | The two pinned scenes: requests through the core, and a sandboxed agent run |
+| `src/lib/research/` | The page's sections, the rewind scene, OCR scoring demo, ranking demo, result charts and their data |
+| `src/lib/engineering/` | The two pinned scenes: requests through the core, and a sandboxed agent run. Also the section on Core's modules |
 | `src/routes/+page.svelte` | The study page |
 | `src/routes/research/`, `src/routes/engineering/` | The other two pages |
 | `src/routes/swarm/` | The object catalogue, for us |
@@ -65,7 +65,7 @@ One page at a time: Study first, because it sets up everything shared, then Rese
 
 ## The swarm
 
-**Shapes.** All 20 objects and three agent drawings move over with their numbers unchanged. A shape is still a function from a dot count and an agent to a list of dots. A dot is either still (position, brightness, size) or moving (a path function, a starting point, a speed, an offset, brightness, size). These two become a TypeScript union. The random seed is still reset before each object is built, so a shape is always the same. Shape code uses no browser API. All of them move with Study, including those only Research and Engineering use.
+**Shapes.** All 20 objects and three agent drawings move over with their numbers unchanged. Five of them were [deleted later](#layout-and-css). A shape is still a function from a dot count and an agent to a list of dots. A dot is either still (position, brightness, size) or moving (a path function, a starting point, a speed, an offset, brightness, size). These two become a TypeScript union. The random seed is still reset before each object is built, so a shape is always the same. Shape code uses no browser API. All of them move with Study, including those only Research and Engineering use.
 
 **Renderer.** The `Swarm` class keeps its behaviour: `show`, `scrub` and `pause`, the morph timing, the resize and visibility observers, and drawing only while visible. While nothing happens but the dots' own motion, it draws about 30 times a second. It gains `destroy()`, which stops the frame loop and disconnects both observers. It is created only in the browser. There is no renderer interface: the module boundary is enough until a second renderer exists.
 
@@ -73,16 +73,16 @@ One page at a time: Study first, because it sets up everything shared, then Rese
 
 **Scroll stories.** A story takes its list of objects and its steps. The rule for a story with one more object than steps, the easing, the 900 px switch between layouts, and the dot counts (3,000 wide, 2,200 narrow) stay as they are. "Pause motion" pauses both stories and the mastery badge together. A paused badge still changes shape when an answer masters the topic.
 
-**The catalogue.** `docs/design/swarm/index.html` loads the old `swarm.js`, so it moves to the `/swarm` route with everything it does now. No page links to it, and it is marked `noindex`. `docs/design/swarm/README.md` stays the written list, with its links and its "add an object" steps corrected.
+**The catalogue.** `docs/design/swarm/index.html` loads the old `swarm.js`, so it moves to the `/swarm` route with everything it does now. Its comparisons were [deleted later](#layout-and-css). No page links to it, and it is marked `noindex`. `docs/design/swarm/README.md` stays the written list, with its links and its "add an object" steps corrected.
 
-**Pinned scenes.** Research has one and Engineering has two: a canvas stays in place while scrolling plays a drawing, with one line of text at a time. They are not part of the swarm. One component replaces `scenes.js`. It takes the lines, the drawing function and the moment to show when nothing moves. With reduced motion, or on a screen too low or narrow for the drawing, nothing is pinned: one still drawing, with every line listed. A pinned scene shows which line it has reached and a link past its end. The drawing functions depend only on the canvas, its size and the time from 0 to 1.
+**Pinned scenes.** Research has one and Engineering has two: a canvas stays in place while scrolling plays a drawing, with one line of text at a time. They are not part of the swarm. One component replaces `scenes.js`. It takes the lines, the drawing function and the moment to show when nothing moves. With reduced motion, or on a screen too low or narrow for the drawing, nothing is pinned: one still drawing, with every line listed. A pinned scene shows which line it has reached and a link past its end. The drawing functions depend only on what they are given: the canvas, its size, the ink and background colours, and the time from 0 to 1.
 
 ## The pages
 
 ### Shared
 
 - **Markup and copy** move over word for word from the branch as it stands when the work starts.
-- **Styling.** Tailwind holds the colours, fonts, spacing and layout. The stage glow and masks, the grain, the icon dot animation and the Dune Rise titles stay as CSS, scoped to their component where they belong to one.
+- **Styling.** Tailwind holds the colours, fonts, spacing and layout. The stage glow and masks, the grain, the icon dot animation and the Dune Rise titles stay as CSS, scoped to their component where they belong to one. [Layout and CSS](#layout-and-css) says which file that CSS is in.
 - **Command block.** The commands are in the built HTML. Copy keeps its fallback, which selects the text when the clipboard is refused.
 - **Scrolling.** Links inside a page still glide, and a reload, or Back from another page, still returns to the same place at once. Safari is the exception: on a reload it waits for the scripts, as today, and at an address that names a section it can show that section for a moment first. One more thing changes: opening an address that names a section, such as `research.html#results`, lands there at once instead of gliding down the whole page.
 - **Navigation.** The top bar and footer keep all their links and page icons. The current page is marked, as it is today.
@@ -107,6 +107,32 @@ One page at a time: Study first, because it sets up everything shared, then Rese
 ### Accessibility
 
 Accessibility stays at least as good as today: keyboard use of the question, the tabs and the Research demos, visible focus, status messages announced, the decorative canvases hidden from screen readers. With reduced motion, the dots hold still, each scene switches at its midpoint, and the pause buttons are hidden. The dots follow the setting while the page is open.
+
+## Layout and CSS
+
+Decided on 2026-12-24, after the port, for [issue 86](https://github.com/paulhondola/groundly/issues/86). The folders above stay. Visitors see no difference.
+
+- **A long page is split by section.** Each section of Research becomes a component in `src/lib/research/sections/`, and the page keeps its scroll stories, its pinned scene and the order of its sections. On Engineering only "Nine modules" moves, because it holds most of that page's CSS. Study's page stays in one file.
+- **A component's CSS is in a file beside it.** `Versions.svelte` loads `Versions.css` with `<style src="./Versions.css"></style>`, and the CSS still applies to that component only, except inside `:global`. Svelte ignores `src`, so a small preprocess step in `vite.config.ts` reads the file. Pages have no CSS file: what they share is in `src/app.css`.
+- **The type check fails on warnings,** so that a rule nothing uses, such as one left by a misspelt class, is noticed.
+- **Colours have names.** A colour used in more than one place is in the theme in `src/app.css`, named for what it is for. Canvas drawings and charts read the same names. A colour used once may stay where it is used.
+- **Shared data has one home:** the list of pages in one file, and the address and commit of the linked source in another. `sitemap.xml`, `llms.txt` and the lists in the tests stay separate, because the tests compare them.
+- **The recorded drawings stay.** They caught wrong drawings that the browser tests missed.
+- **Rejected dot objects go.** Five objects that were never used on a page are deleted, with the comparisons on `/swarm` that showed them. The dome in the [object list](../../design/swarm/README.md) is marked "Agreed" but is on no page except `/swarm`, so whether it stays is still open.
+
+Three layouts were compared with leaving Research as it was, by adding the same second comparison card to each: sections as components, the same with CSS modules, and everything beside the route. The change took about as many new lines in all four, so the split is for finding things, not for smaller changes.
+
+| Option | Why not |
+| --- | --- |
+| Everything for one page beside its route | Moves 16 more files, and Study, at the root of `src/routes/`, has no folder of its own |
+| Research in one file | 924 lines, 265 of them CSS that doesn't show which section it belongs to, and it grows with every comparison |
+| Sections with `<style>` blocks | The fallback if the preprocess step is ever dropped. It needs no build step, but the CSS stays in the `.svelte` files, where it is most of `Practice` and `Versions` |
+| CSS modules | Nothing reports a misspelt class, rules on plain elements apply to the whole page, and tests can't select by class |
+| Tailwind for everything | Tried on `Versions`: fewer lines, but mostly one-off values in brackets, a heavier page, and misspelt classes go unnoticed |
+
+The combination was tried on a copy before it was chosen: every element kept its size, text and style at 1440, 768 and 375 px, and all tests passed. If the preprocess step ever stops working, the build and the type check still pass, but the browser tests fail.
+
+The work goes in this order, one pull request each: colours, the CSS files of every component there is now (with the preprocess step and the stricter type check), the Research split, the Engineering split, then the shared data and the rejected dot objects.
 
 ## Checks
 

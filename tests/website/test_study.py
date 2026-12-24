@@ -6,6 +6,8 @@ import re
 import pytest
 from playwright.async_api import expect
 
+from tests.website.scenes import DRAWN
+
 RIGHT = "Handed out four at a time to whichever thread is free next"
 WRONG = "Split into equal blocks, one per thread, before the loop starts"
 WHY = (
@@ -399,13 +401,18 @@ async def scrolled(page, fraction):
 
 async def test_the_dots_ease_to_the_scrolled_place(study):
     """While paused the dots don't turn, and a scroll event puts them exactly in place."""
+    canvas = await study.query_selector(STORY)
+    await study.wait_for_function(DRAWN, arg=canvas)  # the first place is taken without easing
     early, late = await study.evaluate(
         """async () => {
           const canvas = document.querySelector(".story canvas");
           const pause = document.querySelector(".pause");
           const [first, second] = document.querySelectorAll("#story .step");
+          // A slow machine's three frames could last until the dots arrive, so each counts as 16 ms.
+          let time = performance.now();
+          performance.now = () => time;
           const frames = async () => {
-            for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+            for (let i = 0; i < 3; i++, time += 16) await new Promise(requestAnimationFrame);
           };
           const scrollOn = async (steps) => {
             const step = second.getBoundingClientRect().top - first.getBoundingClientRect().top;
@@ -426,6 +433,7 @@ async def test_the_dots_ease_to_the_scrolled_place(study):
           };
           await scrollOn(0.5);
           const early = await compare();
+          delete performance.now;
           await scrollOn(-0.1);
           await new Promise((done) => setTimeout(done, 1500));
           return [early, await compare()];
@@ -511,7 +519,7 @@ async def test_what_is_planned_and_what_leaves_the_computer(study):
     )
     button = study.locator(".copy").filter(has_text="Start it with one button.")
     await expect(button).to_contain_text(
-        "It works with Claude Code on macOS. Planned Codex and Linux"
+        "It works with Claude Code on macOS and Linux. Planned Codex"
     )
     leaves = study.locator("td[data-l='Leaves?']")
     await expect(leaves).to_have_text(

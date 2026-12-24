@@ -102,7 +102,7 @@ layers = [
 [[tool.importlinter.contracts]]
 name = "The public HTTP client belongs on the consumer side"
 type = "forbidden"
-source_modules = ["groundly_server", "groundly_rag"]
+source_modules = ["groundly_server", "groundly_rag", "groundly_bridge", "groundly_sandbox"]
 forbidden_modules = ["groundly_client"]
 
 [[tool.importlinter.contracts]]
@@ -247,6 +247,7 @@ forbidden_modules = [
     "groundly_server.modules.*.adapters",
     "groundly_server.infra.rag",
     "groundly_server.infra.bridge",
+    "groundly_server.infra.events",
     "groundly_server.infra.sandbox",
     "groundly_server.infra.supervisor",
     "groundly_server.infra.memory",

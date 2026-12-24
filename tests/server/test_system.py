@@ -11,7 +11,7 @@ import pytest
 from groundly_contracts.api import ServiceStatus
 from groundly_contracts.rag import WorkerHealth
 from groundly_contracts.runtime import VERSION
-from groundly_contracts.sandbox import SandboxSupport
+from groundly_contracts.sandbox import SandboxHealth, SandboxSupport
 from groundly_server.app import build_app
 from groundly_server.infra.rag import RAG_PROTOCOL
 from groundly_server.infra.supervisor import Supervisor
@@ -476,6 +476,21 @@ async def test_status_names_the_cause_on_a_platform_with_no_sandbox(supported_pl
     assert status.sandbox.state == "stopped"
     assert status.sandbox.cause == "Groundly has no sandbox here"
     assert status.bridge.cause is None
+    assert sandbox.use_calls == 0
+
+
+async def test_status_names_the_trials_cause_while_the_service_runs(supported_platform) -> None:
+    support = SandboxSupport(supported=False, cause="bubblewrap can't start here: boom")
+    sandbox = _FakeWorker(
+        health=SandboxHealth(working=[], support=support),
+        worker_state=WorkerState("running", 222, None),
+    )
+    handler = _status(_FakeWorker(), _FakeJobs(), _FakeMemory(), sandbox=sandbox)
+
+    status = await handler.handle(GetStatus())
+
+    assert (status.sandbox.state, status.sandbox.cause) == ("running", support.cause)
+    assert status.sandbox.ended is None
     assert sandbox.use_calls == 0
 
 

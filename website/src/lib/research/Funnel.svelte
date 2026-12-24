@@ -42,34 +42,22 @@
     bind:clientWidth={null, (now) => now && (width = now)}
   >
     {#each dots as { cx, cy, on }, i (i)}
-      <circle {cx} {cy} r={gap * (on ? 0.52 : 0.3)} fill={on ? "#fff" : "#7d8794"} />
+      <circle {cx} {cy} r={gap * (on ? 0.52 : 0.3)} fill={on ? "var(--color-bright)" : "var(--color-quiet)"} />
     {/each}
     {#each arrows as [from, to], i (i)}
       <path
         d="M{from} {middle}H{to - 7}"
-        stroke="#7d8794"
+        stroke="var(--color-quiet)"
         stroke-width="2"
         stroke-dasharray="2 5"
-      /><path d="M{to - 8} {middle - 5}l8 5l-8 5z" fill="#7d8794" />
+      /><path d="M{to - 8} {middle - 5}l8 5l-8 5z" fill="var(--color-quiet)" />
     {/each}
     {#each labels as [x, count, text] (text)}
-      <text {x} y={height - 28} text-anchor="middle" font-size="15" font-weight="600" fill="#e7eaee"
+      <text {x} y={height - 28} text-anchor="middle" font-size="15" font-weight="600" fill="var(--color-ink)"
         >{count}</text
-      ><text {x} y={height - 8} text-anchor="middle" font-size="13" fill="#a6aeba">{text}</text>
+      ><text {x} y={height - 8} text-anchor="middle" font-size="13" fill="var(--color-mute)">{text}</text>
     {/each}
   </svg>
 </div>
 
-<style>
-  div {
-    container-type: inline-size;
-  }
-  svg {
-    display: block;
-    width: 100%;
-    overflow: visible; /* A reader's own letter spacing can take a label past the edge. */
-    /* Rounded, as the drawing's measured width is. */
-    height: calc(min(13px, round(100cqw, 1px) / 40) * 10 + 62px);
-    font-family: var(--font-sans);
-  }
-</style>
+<style src="./Funnel.css"></style>

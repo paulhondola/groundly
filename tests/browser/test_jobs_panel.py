@@ -163,7 +163,11 @@ async def test_the_panel_recovers_after_core_restarts(site, page, gate):
 
 async def test_core_gone_before_the_stream_first_opened_is_said(site, page, gate):
     corpus(site.folder)
-    await start_index(site)
+    job_id = await start_index(site)
+    # Without a stream the page reads the jobs once, so the job must be running by then.
+    async with asyncio.timeout(15):
+        while (await site.client.get(f"/api/jobs/{job_id}")).json()["state"] != "running":
+            await asyncio.sleep(0.02)
     held: asyncio.Queue = asyncio.Queue()
     await page.route(STREAM, held.put)  # unanswered, so no stream of this page ever opens
     await page.goto(f"{site.url}/settings")

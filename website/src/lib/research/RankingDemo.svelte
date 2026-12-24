@@ -87,7 +87,7 @@
           x={x(i)}
           y="34"
           text-anchor="middle"
-          fill="#a6aeba"
+          fill="var(--color-mute)"
           font-size={narrow ? 13 : 15}>{narrow && short ? short : name}</text
         >
       {/each}
@@ -96,14 +96,14 @@
         <g data-page={page} onclick={() => (followed = page)}>
           <title>p. {page}, {TITLES[page]}: {places}</title>
           <path {d} fill="none" stroke="transparent" stroke-width="22" />
-          <path {d} fill="none" stroke={on ? "#fff" : "var(--color-dim)"} stroke-width={on ? 3 : 2} />
+          <path {d} fill="none" stroke={on ? "var(--color-bright)" : "var(--color-dim)"} stroke-width={on ? 3 : 2} />
           {#each points as [px, py], i (i)}
             <circle
               cx={px}
               cy={py}
               r={on ? 19 : 16}
-              fill={on ? "#e7eaee" : "#1a1e25"}
-              stroke={on ? "#12151a" : "var(--color-dim)"}
+              fill={on ? "var(--color-ink)" : "var(--color-raise)"}
+              stroke={on ? "var(--color-panel)" : "var(--color-dim)"}
               stroke-width={on ? 3 : 1.5}
             /><text
               x={px}
@@ -111,7 +111,7 @@
               text-anchor="middle"
               font-size="14"
               font-weight={on ? 600 : 500}
-              fill={on ? "#101318" : "#a6aeba"}>{page}</text
+              fill={on ? "var(--color-on-light)" : "var(--color-mute)"}>{page}</text
             >
           {/each}
         </g>
@@ -139,95 +139,4 @@
   </div>
 </div>
 
-<style>
-  .bench {
-    display: grid;
-    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-  }
-  svg {
-    display: block;
-    width: 100%;
-    height: 430px;
-    font-family: var(--font-sans);
-  }
-  g {
-    cursor: pointer;
-  }
-  .read {
-    border-left: 1px solid var(--color-line);
-    padding: clamp(18px, 2.2vw, 28px);
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-  ol {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-  li {
-    margin-inline: -10px;
-  }
-  li button {
-    width: 100%;
-    justify-content: flex-start;
-    border: 0;
-    border-radius: 8px;
-    min-height: 40px;
-    padding: 7px 10px;
-    font-weight: 400;
-    color: var(--color-mute);
-    background: none;
-    text-align: left;
-  }
-  li button:hover {
-    background: var(--color-raise);
-  }
-  li button[aria-pressed="true"] {
-    background: var(--color-raise);
-    color: var(--color-ink);
-    font-weight: 560;
-  }
-  li span:nth-child(1) {
-    width: 1.6em;
-  }
-  li span:nth-child(2) {
-    flex: 1;
-  }
-  li span:nth-child(3) {
-    font-variant-numeric: tabular-nums;
-    font-size: 14px;
-    white-space: nowrap;
-  }
-  .read p {
-    font-size: 16px;
-    min-height: 6.2em;
-  }
-  @media (max-width: 900px) {
-    .bench {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .read {
-      border-left: 0;
-      border-top: 1px solid var(--color-line);
-    }
-    .read p {
-      min-height: 0;
-    }
-    svg {
-      height: 380px;
-    }
-  }
-  @media (max-width: 480px) {
-    /* A sum is too long for the title's line. It goes below, in line with the title. */
-    .sums button {
-      flex-wrap: wrap;
-      row-gap: 4px;
-    }
-    .sums span:nth-child(3) {
-      flex-basis: 100%;
-      padding-left: calc(1.6 * 15px + 8px);
-      white-space: normal;
-    }
-  }
-</style>
+<style src="./RankingDemo.css"></style>

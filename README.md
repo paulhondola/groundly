@@ -2,7 +2,7 @@
 
 Groundly is a local-first study app for indexing course materials, retrieving cited evidence and practising with questions.
 
-This branch is the starting point for the rebuild. It contains the Python workspace, design assets and benchmark inputs. There is no runnable v2 application yet.
+Version 2 is a rebuild in progress. It isn't released, but it runs from this checkout: after `uv sync --locked`, `uv run groundly start` starts it and prints the page's address. The [architecture spec](docs/superpowers/specs/2026-12-09-v2-architecture-design.md) lists what is built and what is left.
 
 ## Workspace
 
@@ -20,6 +20,10 @@ This branch is the starting point for the rebuild. It contains the Python worksp
 | `tests` | Cross-package architecture, contract, integration and security tests |
 | `bench` | Benchmark inputs retained for comparisons |
 | `tooling` | Development and release tooling |
+
+## Agent runs
+
+Agent runs from the page work on macOS and on Linux: Ubuntu 26.04, Debian 12 and 13, and Ubuntu 24.04 once its own bubblewrap profile is loaded, on x86-64 and arm64; not WSL. On Linux they also need a claude.ai sign-in and Node.js 22 or later. They are not available on Windows or WSL.
 
 ## Python development
 

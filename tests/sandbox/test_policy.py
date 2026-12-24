@@ -239,3 +239,82 @@ def test_the_environment_is_built_from_the_allowlist(monkeypatch, home, tmp_path
     assert env["TMPDIR"] == str(tmp_path)
     with pytest.raises(policy.Refused, match="GROUNDLY_X"):
         policy.check(launch(env={"GROUNDLY_X": "1"}), home, [])
+
+
+@pytest.mark.parametrize("closed_by", ["closed", "deny"])
+@pytest.mark.parametrize(
+    "folder, read, opened",
+    [
+        ("{a}/read/course", "{a}/read", None),
+        ("{a}/course", "{a}/course/read", None),
+        ("{a}/course", "{a}/course", None),
+        ("{a}/course", "{a}/link", None),
+        ("{a}/link", "{a}/course", None),
+        ("{a}/usr/course", None, "{a}/usr"),
+    ],
+    ids=["folder-inside", "path-inside", "same", "path-links-in", "folder-linked", "opened"],
+)
+def test_a_closed_folder_and_an_opened_path_may_not_contain_one_another(
+    tmp_path, closed_by, folder, read, opened
+):
+    a = tmp_path.resolve()
+    (a / "course").mkdir()
+    (a / "link").symlink_to(a / "course")
+    folder = folder.format(a=a)
+    path = (read or opened).format(a=a)
+    request = launch(read=[path] if read else [], deny=[folder] if closed_by == "deny" else [])
+    with pytest.raises(policy.Refused) as refused:
+        policy.linux(
+            request, [Path(folder)] if closed_by == "closed" else [], [path] if opened else []
+        )
+    assert (
+        str(refused.value) == f"{folder} must stay closed to a run, but the run would open {path}"
+    )
+
+
+def test_the_closed_folder_is_named_within_two_hundred_characters():
+    folder = "/a/" + "c" * 147
+    with pytest.raises(policy.Refused) as refused:
+        policy.linux(launch(read=[folder + "/" + "o" * 150]), [Path(folder)], [])
+    assert folder in str(refused.value)[:200]
+
+
+def test_linux_opens_nothing_for_writing():
+    with pytest.raises(policy.Refused, match="/a/state"):
+        policy.linux(launch(write=["/a/state"]), [], [])
+
+
+@pytest.mark.parametrize("opened", ["/a/other", "/a/course-2", "/a/cours"])
+def test_folders_side_by_side_are_allowed(opened):
+    policy.linux(launch(read=[opened]), [Path("/a/course")], [opened])
+    policy.linux(launch(read=["/a/course"], deny=[opened]), [], [])
+
+
+@pytest.mark.parametrize("judge", ["check", "linux", "seatbelt_profile"])
+def test_each_path_is_noted_before_it_is_looked_at(home, tmp_path, monkeypatch, judge):
+    """A folder that hangs is named by the last path noted."""
+    closed, denied, read, opened = (str(tmp_path.resolve() / n) for n in "cdro")
+    seen: list[tuple[str, str]] = []
+    real = policy._real
+
+    def recorded(path):
+        seen.append(("real", str(path)))
+        return real(path)
+
+    monkeypatch.setattr(policy, "_real", recorded)
+    request = launch(read=[read], deny=[denied])
+
+    def note(path):
+        seen.append(("note", path))
+
+    if judge == "check":
+        policy.check(request, home, [Path(closed)], note=note)
+        looked = [closed, read]
+    elif judge == "linux":
+        policy.linux(request, [Path(closed)], [opened], note=note)
+        looked = [closed, denied, read, opened]
+    else:
+        policy.seatbelt_profile(request, home, tmp_path, note=note)
+        looked = [denied, read]
+    for path in looked:
+        assert ("note", path) in seen[: seen.index(("real", path))], path

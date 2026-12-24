@@ -40,7 +40,7 @@ class HttpSandbox:
     def __init__(self, service: ManagedService) -> None:
         self._service = service
 
-    async def support(self) -> tuple[bool, str | None]:
+    async def support(self) -> tuple[bool, str | None, str | None]:
         try:
             async with self._service.use("checking the sandbox") as client:
                 response = await client.get(
@@ -50,4 +50,4 @@ class HttpSandbox:
             support = SandboxHealth.model_validate_json(response.content).support
         except (httpx.HTTPError, ValueError):
             raise SandboxUnavailable() from None
-        return support.supported, support.cause
+        return support.supported, support.cause, support.install_command

@@ -1,7 +1,12 @@
 import asyncio
+import logging
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
+import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -9,6 +14,9 @@ import httpx
 import psutil
 import pytest
 from groundly_contracts.sandbox import Launched, Output, SandboxSupport
+from groundly_sandbox import app as sandbox_app
+from groundly_sandbox import policy
+from groundly_sandbox.apart import apart
 from groundly_sandbox.app import create_app
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
@@ -336,3 +344,103 @@ async def test_a_childs_stderr_reaches_no_log(capfd, caplog):
         await finished(client, run, len("ok\n"))
     out = capfd.readouterr()
     assert "AGENTTEXT" not in out.out + out.err + caplog.text
+
+
+@pytest.fixture
+def hang(tmp_path, monkeypatch):
+    """A folder whose path checks block until `release` is set, as on a network drive that has
+    gone. The sandboxes' folders are made in a temp folder of the test's own."""
+    temp = tmp_path.resolve() / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    folder = tmp_path.resolve() / "course"
+    release = threading.Event()
+    real = policy._real
+
+    def begin():
+        def blocking(path):
+            if str(path) == str(folder):
+                release.wait()
+            return real(path)
+
+        monkeypatch.setattr(policy, "_real", blocking)
+
+    yield folder, temp, begin, release
+    release.set()
+
+
+async def test_a_folder_that_hangs_fails_the_launch_and_names_it(hang):
+    folder, temp, begin, _ = hang
+    async with sandbox(closed=[folder], path_limit=0.2) as client:
+        run = await start(client, TREE)
+        child = int(await first_line(client, run))
+        begin()
+        for number in range(40):  # more than the default thread pool has
+            began = time.monotonic()
+            r = await client.post("/sandboxes", json=body("pass"))
+            assert r.status_code == 503, r.text
+            assert r.json()["detail"].startswith(f"{folder}: this folder did not answer")
+            assert number == 0 or time.monotonic() - began < 0.1
+        async with asyncio.timeout(0.5):
+            assert (await client.get("/health")).json()["working"] == [run.id]
+        async with asyncio.timeout(10):
+            assert (await client.delete(f"/sandboxes/{run.id}")).status_code == 204
+        gone(child)
+        assert list(temp.glob("groundly-run-*")) == []
+
+
+async def test_launches_work_again_once_the_folder_answers(hang):
+    folder, _, begin, release = hang
+    async with sandbox(closed=[folder], path_limit=0.2) as client:
+        begin()
+        assert (await client.post("/sandboxes", json=body("pass"))).status_code == 503
+        release.set()
+        async with asyncio.timeout(5):
+            while (await client.post("/sandboxes", json=body("pass"))).status_code != 201:
+                await asyncio.sleep(0.05)
+
+
+def test_a_result_that_comes_after_the_loop_has_closed_is_dropped(monkeypatch):
+    release, errors = threading.Event(), []
+    monkeypatch.setattr(threading, "excepthook", errors.append)
+    before = set(threading.enumerate())
+
+    async def late():
+        with pytest.raises(TimeoutError):
+            await apart(release.wait, 0.05)
+
+    asyncio.run(late())
+    release.set()
+    for thread in set(threading.enumerate()) - before:
+        thread.join(5)
+    assert errors == []
+
+
+async def test_one_failing_cleanup_does_not_cut_short_the_others(monkeypatch, caplog):
+    kill = sandbox_app._Sandbox.kill
+    broken = []
+
+    async def failing(self):
+        if str(self.folder) == broken[0].folder:
+            raise OSError(f"{self.folder} is stuck")
+        await kill(self)
+
+    monkeypatch.setattr(sandbox_app._Sandbox, "kill", failing)
+    children = []
+    async with sandbox() as client:
+        runs = [await start(client, TREE) for _ in range(3)]
+        for run in runs:
+            children.append(int(await first_line(client, run)))
+        broken.append(runs[0])
+        leaders = [p for p in pids_under(runs[0]) if p != children[0]]
+    try:
+        # At once: the others ended before the shutdown did.
+        assert [r for r in runs[1:] if Path(r.folder).exists()] == []
+        gone(*children[1:])
+        [record] = [r for r in caplog.records if r.levelno >= logging.ERROR]
+        assert "OSError" in record.getMessage()
+        assert runs[0].folder not in caplog.text and record.exc_info is None
+    finally:
+        for pid in (*leaders, children[0]):
+            psutil.Process(pid).kill()
+        shutil.rmtree(runs[0].folder, ignore_errors=True)

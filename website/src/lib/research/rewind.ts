@@ -53,7 +53,7 @@ function stageAt(t: number): number {
   return 1 + steps([0.65, 0.72, 0.79], 0.06);
 }
 
-function draw({ c, W, H, small, t: scrolled }: SceneView): void {
+function draw({ c, W, H, small, t: scrolled, ink, bg }: SceneView): void {
   const t = Math.min(0.97, scrolled * 0.97);
   const swapping = t > 0.49;
   const swapped = t > 0.59;
@@ -141,9 +141,9 @@ function draw({ c, W, H, small, t: scrolled }: SceneView): void {
       if (alpha < 0.02) return;
       c.globalAlpha = alpha;
       c.lineWidth = 2;
-      c.fillStyle = "#0b0d10";
+      c.fillStyle = bg;
       c.fillRect(px - size, py - size, 2 * size, 2 * size);
-      c.fillStyle = "#e7eaee";
+      c.fillStyle = ink;
       c.strokeRect(px - size, py - size, 2 * size, 2 * size);
       lines.forEach((width, i) =>
         c.fillRect(px - size * 0.55, py + (i - 1) * size * 0.45 - 1, size * width, 2.4),
