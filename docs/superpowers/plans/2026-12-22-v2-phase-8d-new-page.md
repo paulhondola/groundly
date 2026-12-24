@@ -238,6 +238,7 @@ class Standing(_Strict):
     topics: int      # topics without subtopics; 0 means no map
     mastered: int
     awaiting_review: int
+    bank: str | None  # the marker of `DrawnTest.bank`, from the bank's overview
 
 class Standings(_Strict):
     subjects: list[Standing]
@@ -264,7 +265,7 @@ def study_next(topics: Sequence[Topic], history: Sequence[Answer], known: Mappin
 
 - [ ] **Step 1: Write the failing tests**
 
-In `test_practice_rules.py`: `test_study_next_is_the_topic_a_whole_test_starts_with` (over several histories without a mastered topic); `test_study_next_skips_mastered_topics_and_topics_without_a_usable_question`; `test_study_next_is_none_when_nothing_is_left`. In `test_practice_results.py`: `test_last_practised_follows_attempts_not_clocks` (the later attempt has the earlier time); `test_standings_count_leaves_only`; `test_standings_need_no_admission` (hold the admission, and the read still answers). In `test_practice_http.py`: `test_a_broken_progress_file_costs_only_its_own_standing`; `test_a_damaged_subject_costs_only_its_own_standing`, with no SQL and no path in the captured log; `test_a_damaged_answer_keeps_its_error_text_out_of_the_reply`; `test_a_course_removed_during_the_standings_is_left_out`. In `test_practice_tools.py`: `test_the_tool_and_the_page_name_the_same_topic`.
+In `test_practice_rules.py`: `test_study_next_is_the_topic_a_whole_test_starts_with` (over several histories without a mastered topic); `test_study_next_skips_mastered_topics_and_topics_without_a_usable_question`; `test_study_next_is_none_when_nothing_is_left`. In `test_practice_results.py`: `test_last_practised_follows_attempts_not_clocks` (the later attempt has the earlier time); `test_standings_count_leaves_only`; `test_a_standing_holds_the_marker_a_drawn_test_has` (the same after a new map, another one after the course was removed and made again, null without a bank); `test_standings_need_no_admission` (hold the admission, and the read still answers). In `test_practice_http.py`: `test_a_broken_progress_file_costs_only_its_own_standing`; `test_a_damaged_subject_costs_only_its_own_standing`, with no SQL and no path in the captured log; `test_a_damaged_answer_keeps_its_error_text_out_of_the_reply`; `test_a_course_removed_during_the_standings_is_left_out`. In `test_practice_tools.py`: `test_the_tool_and_the_page_name_the_same_topic`.
 
 - [ ] **Step 2: Run them and watch them fail**
 
@@ -365,7 +366,7 @@ export function stripOf(runs: JobInfo[], opened: string | null | undefined): Job
 - `RunStrip` says "Finished, but stored nothing" in place of "Done" for a run that `storedNothing`, in the colour of an error, with its counts under it.
 - A run's summary stands under the words "Your agent wrote:", in `RunStrip` and in `JobsPanel`. Without a summary the words don't show.
 - `RunButton` shows a sentence with its start button and points the button's `aria-describedby` at it. `<agent>` is the `label` of the agent it would start. Map: "This uses your <agent> account and sends course text to <agent>." Write: "This uses your <agent> account and sends course text and your progress to <agent>." Grade: "This uses your <agent> account and sends course text and your answers to <agent>." Without the button there is no sentence.
-- Times are compared as Core sent them, never with the browser's clock, except in the visit rule that exists today and for `drawnAt` in Task 8.
+- Times are compared as Core sent them, never with the browser's clock, except in the visit rule that exists today.
 - Above the topics the course page shows a `RunStrip` for the `stripOf` of each topic with a write run, except the selected topic, whose strip is in the panel. Its title is the topic's, or "Removed topic" when the map was read and no longer has it. Until the map was read, also while its read fails, the strip has no title.
 - `stream.ts` also rereads `["jobs"]` on a `run` event, through its existing once-a-second limit. When a job ends, it compares the job's course with the one in a query's key without regard to case.
 
@@ -452,37 +453,38 @@ export function failedFiles(outline: SubjectOutline, jobs: JobInfo[], details: M
 ### Task 8: Study next and the unfinished test
 
 **Files:**
-- Create: `W/lib/course/StudyNext.svelte`
+- Create: `W/lib/course/StudyNext.svelte`, `W/lib/courses/standings.ts`
 - Rename: `W/lib/practice/session.ts` to `session.svelte.ts`, with its imports
 - Modify: `W/lib/course/MapTab.svelte`, `W/routes/s/[subject]/test/+page.svelte`
 - Test: `tests/browser/test_course_tabs.py`, `tests/browser/test_taking_a_test.py`
 
 **Interfaces:**
-- Consumes `SubjectProgress.study_next` (Task 4).
+- Consumes `SubjectProgress.study_next`, `Standing.bank` and `GET /api/progress` (Task 4).
+- Produces in `standings.ts`: `standingsQuery()` with the key `["subjects", "standings"]`.
 - Produces in `session.svelte.ts`:
 
 ```ts
 /** Open: text that isn't blank. Choice: a selection. */
 export function isAnswered(kind: Drawn["kind"], answer: Answer | undefined): boolean;
 export interface Unfinished { topic: number | null; n: number; answered: number; asked: number }
-/** The course's test with at least one answer that was saved last. One drawn before `createdAt`
- * belongs to an earlier course of that name and doesn't count. */
-export function unfinished(subject: string, createdAt: string | undefined): Unfinished | null;
+/** The course's test with at least one answer that was saved last. One whose `bank` isn't the
+ * course's belongs to an earlier course of that name. With `bank` undefined nothing is compared. */
+export function unfinished(subject: string, bank: string | null | undefined): Unfinished | null;
 ```
 
-- `StoredTest` gains `savedAt?: number`, set by `save`. One without it counts as the oldest. It also gains `drawnAt?: number`, set once when the test page draws a test. Both are `Date.now()`. One without `drawnAt` counts as this course's.
+- `StoredTest` gains `savedAt?: number`, set by `save`. One without it counts as the oldest. It is `Date.now()`, and compared only with other tests of the same browser.
 
 **Behavior.**
 - `unfinished` lists the keys `groundly:test:<subject>:*`, takes `n` from inside each value and passes it to `load`, so a damaged one counts as none. It returns null when storage is refused.
-- The card shows "Unfinished test", "3 of 10 answered. Closing this tab ends it." and Continue, a link to `/test?n=<n>` with `&topic=<id>` where there is one. Otherwise it shows "Study next", the topic, "Last practised 9 days ago" or its number of questions with "not practised yet", and Start a test, a link to `/test?topic=<id>&n=10`. With neither it isn't shown. The card waits until the course list was read or its read failed. `createdAt` is the `created_at` of the course in that list, and undefined when the list couldn't be read or the course is under `broken`. `drawnAt` is compared with `Date.parse(createdAt)`.
-- The test page doesn't open a stored test that was drawn before the course was created. It draws a new one, which takes its place in storage. Before it loads a stored test it waits for the course list, from the cache if it is there (`ensureQueryData(subjectsQuery())`). When the list can't be read it opens the stored test, so no answers are lost while Core is down. A test that is already open is never taken away.
+- The card shows "Unfinished test", "3 of 10 answered. Closing this tab ends it." and Continue, a link to `/test?n=<n>` with `&topic=<id>` where there is one. Otherwise it shows "Study next", the topic, "Last practised 9 days ago" or its number of questions with "not practised yet", and Start a test, a link to `/test?topic=<id>&n=10`. With neither it isn't shown. The card waits until the standings were read or their read failed. `bank` is the course's in the standings, and undefined when they couldn't be read or the course isn't in `subjects`.
+- The test page doesn't open a stored test whose `bank` isn't the course's. It draws a new one, which takes its place in storage. When it finds a stored test, it first reads the standings afresh (`fetchQuery` with `staleTime: 0`), because a cached marker could belong to the earlier course and cost a good test. When they can't be read, or don't hold the course, it opens the stored test, so no answers are lost while Core is down. The standings touch no folder, so a drive that hangs doesn't keep a test from opening. A test that is already open is never taken away.
 - `unfinished` counts with `isAnswered`, and the test page's `answered(id, kind)` calls it in place of its own rule.
 - A write to `sessionStorage` raises no event in its own tab. So `save` and `clear` raise a counter held in `$state`, which `unfinished()` reads, and whatever shows it follows at once.
 - After a submission the test page invalidates `["subjects"]`, `["progress", subject]` and `["attempts", subject]`. The standings live under `["subjects", "standings"]`, so the first covers them.
 
 - [ ] **Step 1: Write the failing tests**
 
-`test_study_next_names_the_topic_the_tool_names`; `test_study_next_starts_a_test_on_that_topic`; `test_no_card_when_every_topic_is_mastered_or_has_no_question`; `test_continue_opens_the_stored_test`, with a length of 5 and a topic, answers in place; `test_a_test_without_an_answer_is_not_unfinished`; `test_the_test_saved_last_is_offered`; `test_a_test_of_an_earlier_course_is_not_offered` (the course is removed and made again in the same tab: Map shows Study next or nothing, and "Test the whole course" shows the new course's questions); `test_a_stored_test_opens_when_the_course_list_cannot_be_read`.
+`test_study_next_names_the_topic_the_tool_names`; `test_study_next_starts_a_test_on_that_topic`; `test_no_card_when_every_topic_is_mastered_or_has_no_question`; `test_continue_opens_the_stored_test`, with a length of 5 and a topic, answers in place; `test_a_test_without_an_answer_is_not_unfinished`; `test_the_test_saved_last_is_offered`; `test_a_test_of_an_earlier_course_is_not_offered` (the course is removed and made again in the same tab: Map shows Study next or nothing, and "Test the whole course" shows the new course's questions; the same after a replacing import, with a test drawn while that import works); `test_a_stored_test_opens_when_the_standings_cannot_be_read`; `test_a_stored_test_opens_while_the_course_list_hangs` (`/api/subjects` is held back).
 
 - [ ] **Step 2: Run them and watch them fail**
 
@@ -499,13 +501,12 @@ export function unfinished(subject: string, createdAt: string | undefined): Unfi
 ### Task 9: The sidebar
 
 **Files:**
-- Create: `W/lib/courses/standings.ts`, `Mark.svelte`, `CourseRow.svelte`, `Sidebar.svelte`, `AddCourse.svelte`, `tests/browser/test_sidebar.py`
+- Create: `W/lib/courses/Mark.svelte`, `CourseRow.svelte`, `Sidebar.svelte`, `AddCourse.svelte`, `tests/browser/test_sidebar.py`
 - Modify: `W/lib/courses/line.ts`, `W/routes/+layout.svelte`, `W/routes/+page.svelte`, `W/routes/s/[subject]/+page.svelte` (its breadcrumb goes), `W/routes/settings/+page.svelte`, `W/lib/events/stream.ts`, `tests/browser/test_runs.py`, `tests/browser/test_subject_page.py`, `tests/integration/test_page.py`, `docs/v2/parity.md` where it names a changed test
 - Delete: `W/lib/subjects/SubjectList.svelte`
 
 **Interfaces:**
-- Consumes `jobWords` and `endedReading` (Task 7), `endedBadly`, `storedNothing`, `jobsOf`, `seenAt`, `markSeen` (Task 6), `unfinished` (Task 8), `GET /api/progress` (Task 4).
-- Produces `standingsQuery()` with the key `["subjects", "standings"]`.
+- Consumes `jobWords` and `endedReading` (Task 7), `endedBadly`, `storedNothing`, `jobsOf`, `seenAt`, `markSeen` (Task 6), `unfinished` and `standingsQuery` (Task 8).
 - Produces in `line.ts`:
 
 ```ts
@@ -580,12 +581,12 @@ Create topic map is on the Map tab only.
 **Interfaces:**
 - Consumes `ended` (Task 3).
 - Produces `statusQuery(open: boolean)` with the key `["status"]` and `refetchInterval: open ? 5000 : false`.
-- Produces in `W/lib/status/queries.ts`: `down(status): boolean`, true from a status read that couldn't reach Core until a later one gets an answer. A read in flight never changes it. TanStack Query clears the error of a query without data at every refetch, so an error can't carry this: the query function catches a request that couldn't reach Core and returns `{ reached: false }`, and otherwise returns `{ reached: true, status }`. An answer with an error status is thrown with its own sentence, and isn't `down`. So `down` is `!isError && data?.reached === false`.
+- Produces in `W/lib/status/queries.ts`: `down(status): boolean`, true from a status read that couldn't reach Core until a later one gets an answer. A read in flight never changes it. TanStack Query clears the error of a query without data at every refetch, so an error can't carry this: the query function catches a request that couldn't reach Core and returns `{ reached: false, status }` with the last status it had, if any, and otherwise returns `{ reached: true, status }`. An answer with an error status is thrown with its own sentence, and isn't `down`. So `down` is `!isError && data?.reached === false`.
 - Produces in `W/lib/api/client.ts`: `onUnreachable(listener: () => void): () => void`. The one `onError` there calls the listeners for every request that couldn't reach Core except `/api/status` itself, and still gives `UNREACHABLE`. It returns a function that removes the listener.
 
 **Behavior.**
 - The rows, words and the folded problem are those of the spec's table. A row's memory is its own and its children's together. The sandbox's row reads "None on this computer", with the cause, whenever it has a `cause` and `ended` is null, in any state, and is then never a problem. While a service is asleep or never started, the group also says "Asleep parts start when needed."
-- The group is a button with `aria-expanded` and the rows under it. Folded in the strip it is an icon named "Groundly: Running", or with the problem and the trouble mark. Pressing it there opens the sidebar over the page with the group open.
+- The group is a button with `aria-expanded` and the rows under it. While `down` is true it shows only its own row, with the last known version and "Not running". After an answer with an error status it shows that error in place of the rows. Folded in the strip it is an icon named "Groundly: Running", or with the problem, "Not running" or "Status can't be read" in its place and the trouble mark. Pressing it there opens the sidebar over the page with the group open.
 - `stream.ts` rereads `["status"]` on every error of the stream, also before the first stream opened, and when it opens. `["jobs"]` is still read once for each loss.
 - The root layout rereads `["status"]` on window focus, at every width, and whenever `onUnreachable` calls. So a failed action shows the alert even while the stream still looks open.
 - `NotRunning` stands at the top of the page, below 768 px too, with `role="alert"`, the spec's sentence and a `CopyField` for `groundly start`. It shows while `down` is true. The other messages stay as they are.
@@ -596,7 +597,7 @@ Create topic map is on the Map tab only.
 
 - [ ] **Step 1: Write the failing tests**
 
-`test_the_group_shows_each_state`, parametrized over running, starting, asleep (with its sentence), never started, failed, not answering, and no sandbox in each of its states; `test_the_folded_icon_names_the_problem_and_opens_the_group`; `test_a_folded_group_does_not_poll` (no `/api/status` in 6 s); `test_an_open_group_polls_and_starts_nothing`; `test_a_hidden_tab_does_not_poll`; `test_a_stopped_core_shows_the_alert_with_the_command`, once, on a course, a loaded result and Settings, by its text and not by its role alone; `test_what_was_read_stays_readable_without_core`, for the jobs in Activity, and for the mastery labels and the Study next card after a focus; `test_the_page_carries_on_when_core_returns`, during a test, with a typed answer still there and no reload; `test_the_messages_of_failed_reads_go_when_core_returns`, a search included; `test_a_test_that_could_not_be_drawn_is_drawn_when_core_returns`, also when only the draw was lost and Core answers the next status read (`page.route` aborts the first request for the test); `test_a_draw_that_keeps_failing_is_not_repeated_without_end` (every request for the test is aborted: two requests in 3 s, and Try again stays); `test_a_failed_stop_is_forgotten_once_its_job_finished`, for a row, a strip in the panel, a strip above the topics, Activity and Material; `test_a_failed_action_alone_shows_the_alert` (the stream is stubbed to stay open); `test_a_status_error_is_not_a_stopped_core`; `test_a_core_that_was_never_reached_keeps_one_steady_alert` (every `/api` request is aborted from the first load of a test page: the alert stays through ten status reads, and the test is asked for at most twice); `test_a_dropped_stream_alone_shows_no_alert` (use `drop_listeners`); `test_all_of_it_works_with_the_browser_offline` (`context.set_offline` would cut loopback too, so dispatch the `offline` event instead). An existing test that stops Core and expects a single alert now names the alert it means.
+`test_the_group_shows_each_state`, parametrized over running, starting, asleep (with its sentence), never started, failed, not answering, no sandbox in each of its states, not running (with the version that was read before, and no other row) and a status answered with a 500; `test_the_folded_icon_names_the_problem_and_opens_the_group`; `test_a_folded_group_does_not_poll` (no `/api/status` in 6 s); `test_an_open_group_polls_and_starts_nothing`; `test_a_hidden_tab_does_not_poll`; `test_a_stopped_core_shows_the_alert_with_the_command`, once, on a course, a loaded result and Settings, by its text and not by its role alone; `test_what_was_read_stays_readable_without_core`, for the jobs in Activity, and for the mastery labels and the Study next card after a focus; `test_the_page_carries_on_when_core_returns`, during a test, with a typed answer still there and no reload; `test_the_messages_of_failed_reads_go_when_core_returns`, a search included; `test_a_test_that_could_not_be_drawn_is_drawn_when_core_returns`, also when only the draw was lost and Core answers the next status read (`page.route` aborts the first request for the test); `test_a_draw_that_keeps_failing_is_not_repeated_without_end` (every request for the test is aborted: two requests in 3 s, and Try again stays); `test_a_failed_stop_is_forgotten_once_its_job_finished`, for a row, a strip in the panel, a strip above the topics, Activity and Material; `test_a_failed_action_alone_shows_the_alert` (the stream is stubbed to stay open); `test_a_status_error_is_not_a_stopped_core`; `test_a_core_that_was_never_reached_keeps_one_steady_alert` (every `/api` request is aborted from the first load of a test page: the alert stays through ten status reads, and the test is asked for at most twice); `test_a_dropped_stream_alone_shows_no_alert` (use `drop_listeners`); `test_all_of_it_works_with_the_browser_offline` (`context.set_offline` would cut loopback too, so dispatch the `offline` event instead). An existing test that stops Core and expects a single alert now names the alert it means.
 
 - [ ] **Step 2: Run them and watch them fail**
 

@@ -87,7 +87,7 @@ No module is added. Each addition stays where its data is owned.
 - **Study next.** `SubjectProgress` gains `study_next: {id, title, last_practised_at} | null`. It is the first topic without subtopics, in the order a whole-course test draws from, that has a usable question and isn't mastered: never practised first, in map order, then practised longest ago. The test draw and Study next share one function for the order.
 - `last_practised_at` is when the last attempt holding an answer on that topic was submitted, chosen by attempt id, never by the clock. It is null for a topic never practised.
 - The `progress` tool returns the same reply, and its description says so in one sentence.
-- **Standings.** `GET /api/progress` returns `{subjects: [{subject, topics, mastered, awaiting_review}], broken: [{name, error}]}`. `topics` counts topics without subtopics. It isolates each course as the course list does. No MCP tool offers it.
+- **Standings.** `GET /api/progress` returns `{subjects: [{subject, topics, mastered, awaiting_review, bank}], broken: [{name, error}]}`. `topics` counts topics without subtopics. `bank` is the marker that Core already gives with a drawn test and compares when it is answered. The page needs it to tell a test of an earlier course from one of this course. The reply isolates each course as the course list does. No MCP tool offers it.
 
 ### Status
 
@@ -138,7 +138,7 @@ The first match wins. A job belongs to the course with exactly its name, or else
 | 2 files couldn't be read | Its newest ended index or import job is an index job that succeeded, with failed files. |
 | Reading stopped early / Import failed / Import stopped early | Its newest ended index or import job is a reading that failed or was interrupted, an import that failed, or an import that was interrupted before it changed anything. The last is one asked for after the course was created. An interrupted import that 9a finished placing made the course anew, so it was asked for before that and shows no line. |
 | Making the map failed / Writing questions failed / Grading answers failed; or Made no map / Wrote no questions / Graded no answers | A run [ended badly](#runs), and no later run of the same chore and topic has ended. The second form is for one that stored nothing. With several, the one that ended last. |
-| Unfinished test, 3 of 10 | This browser tab holds a test of the course with at least one answer: answered of asked. With several, the one saved last, which is also the one on Map. A test drawn before the course was created belongs to an earlier course and doesn't count, here or on Map. |
+| Unfinished test, 3 of 10 | This browser tab holds a test of the course with at least one answer: answered of asked. With several, the one saved last, which is also the one on Map. A test of an earlier course with the same name doesn't count, here or on Map. |
 | 3 answers not graded yet | `awaiting_review` in its standing. |
 | 8 new questions | Write runs that finished since the course was last opened stored this many. |
 | Folder not connected | A linked source is unavailable. A copied source never causes this line. |
@@ -172,6 +172,7 @@ A button named Groundly between the courses and Settings opens the group in plac
 - Where no sandbox exists, its row says "None on this computer" and shows the cause. The page knows it by a cause with `ended` null.
 - A problem is a service with `ended: failed` or one that isn't answering.
 - The group reads `GET /api/status` at load, on window focus, when the event stream drops or returns, and every five seconds while it is open and the tab is visible. A folded group can miss a crash until one of these.
+- While Groundly isn't running, the group shows only its own row: the last known version and Not running. If Groundly answers a status read with an error, the group shows that error in place of the rows. Folded it then reads "Groundly: Not running" or "Groundly: Status can't be read", each with the trouble mark.
 - Loaded models stay in the terminal.
 
 ### When Groundly isn't running
@@ -425,6 +426,7 @@ Paul's answers to what the plan checkers found undecided:
 | A strip while the map isn't read | Has no title |
 | A restart that the page didn't notice | A test that couldn't be drawn is drawn as soon as Core answers |
 | One reading works and another waits | Material shows the working one |
+| The status group while Groundly isn't running, or can't give its status | Only its own row, or the error, with the trouble mark when folded |
 
 ## Decision changes recorded with this spec
 
