@@ -375,6 +375,16 @@
     margin-top: 14px;
   }
 }
+/* A heading beside what it introduces, in the wider column. On a narrow screen it goes above. */
+@utility beside {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: clamp(28px, 5vw, 80px);
+  align-items: start;
+  @media (max-width: 900px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 /* Marks what Groundly doesn't do yet. */
 @utility planned {
   display: inline-block;
