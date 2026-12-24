@@ -6,6 +6,7 @@ import pytest
 from playwright.async_api import expect
 
 from tests.website.scenes import (
+    DRAWN,
     FRAMES,
     NOTE_LABELS,
     SPAN,
@@ -43,6 +44,15 @@ def faults(frame):
                 one["bottom"], other["bottom"]
             ) > max(one["top"], other["top"]):
                 yield f"{one['text']} meets {other['text']}"
+
+
+@pytest.mark.parametrize("address", SCENES)
+async def test_a_scene_is_drawn_in_a_light_colour(page, site, address):
+    await page.goto(site + address)
+    for scene in SCENES[address]:
+        canvas = page.locator(f"#{scene} canvas")
+        await canvas.scroll_into_view_if_needed()
+        await page.wait_for_function(DRAWN, arg=await canvas.element_handle())
 
 
 @pytest.mark.parametrize("screen", PINNED + UNPINNED, ids=lambda screen: "x".join(map(str, screen)))

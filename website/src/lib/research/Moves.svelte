@@ -25,12 +25,12 @@
   bind:clientWidth={null, (now) => now && (width = now)}
 >
   {#each [1, 2, 3, 4, 5, 6, 7, 8, narrow ? "Miss" : "Missed"] as label, i (i)}
-    <line x1={x(i + 1)} x2={x(i + 1)} y1="30" y2={height - 8} stroke="#2a313b" /><text
+    <line x1={x(i + 1)} x2={x(i + 1)} y1="30" y2={height - 8} stroke="var(--color-line)" /><text
       x={x(i + 1)}
       y="18"
       text-anchor="middle"
       font-size="14"
-      fill="#a6aeba">{label}</text
+      fill="var(--color-mute)">{label}</text
     >
   {/each}
   {#each SPLITTER.moves as move, i (move.query)}
@@ -39,24 +39,24 @@
     {@const to = x(move.after)}
     {@const at = y(i)}
     {@const way = up ? -1 : 1}
-    <text x="0" y={at + 5} font-size="14" fill="#a6aeba">Query {move.query}</text><line
+    <text x="0" y={at + 5} font-size="14" fill="var(--color-mute)">Query {move.query}</text><line
       x1={from}
       x2={to - way * 9}
       y1={at}
       y2={at}
-      stroke={up ? "#e7eaee" : "#7d8794"}
+      stroke={up ? "var(--color-ink)" : "var(--color-quiet)"}
       stroke-width="2.5"
       stroke-dasharray={up ? undefined : "3 5"}
     /><circle
       cx={from}
       cy={at}
       r="5.5"
-      fill="#12151a"
-      stroke="#a6aeba"
+      fill="var(--color-panel)"
+      stroke="var(--color-mute)"
       stroke-width="1.8"
     /><path
       d="M{to - way * 3} {at - 7}l{way * 10} 7l{-way * 10} 7z"
-      fill={up ? "#fff" : "#a6aeba"}
+      fill={up ? "var(--color-bright)" : "var(--color-mute)"}
     />
   {/each}
 </svg>

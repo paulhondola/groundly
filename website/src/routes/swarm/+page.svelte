@@ -99,7 +99,7 @@
   const AGENT_LIST = Object.entries(AGENTS) as [AgentId, string][];
 
   const BUTTON =
-    "min-h-11 cursor-pointer rounded-[9px] border border-[#3a424e] bg-transparent px-[14px] py-[9px] font-sans text-[14px]/[1.2] font-medium text-inherit [&:hover]:border-ink aria-pressed:border-ink aria-pressed:bg-ink aria-pressed:text-[#101318] focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-[#fff] focus-visible:outline-solid";
+    "min-h-11 cursor-pointer rounded-[9px] border border-edge bg-transparent px-[14px] py-[9px] font-sans text-[14px]/[1.2] font-medium text-inherit [&:hover]:border-ink aria-pressed:border-ink aria-pressed:bg-ink aria-pressed:text-on-light focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-bright focus-visible:outline-solid";
   const HEADING = "m-0 font-[560] leading-[1.1] tracking-[-0.03em] text-balance";
   const TOP = "mb-5 flex flex-wrap items-center justify-between gap-4";
 
@@ -154,10 +154,10 @@
     bind:swarm={stage}
   />
   <div
-    class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1.5 border-t border-[#272e38] pt-4 pb-5"
+    class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1.5 border-t border-line pt-4 pb-5"
   >
     <h3 id="name" class="{HEADING} text-[20px]">{object.action}: {object.name.toLowerCase()}</h3>
-    <code id="says" class="font-mono text-[14px]/[1.5] text-[#c3cad3] [overflow-wrap:anywhere]">
+    <code id="says" class="font-mono text-[14px]/[1.5] text-soft [overflow-wrap:anywhere]">
       {object.says}
     </code>
   </div>
@@ -192,7 +192,7 @@
         class="grid grid-cols-2 gap-[clamp(16px,2vw,28px)] [@media(max-width:760px)]:grid-cols-[minmax(0,1fr)]"
       >
         {#each section.figures as figure (figure.id)}
-          <figure class="m-0 overflow-hidden rounded-2xl border border-[#272e38] bg-[#0f1216]">
+          <figure class="m-0 overflow-hidden rounded-2xl border border-line bg-panel">
             <SwarmCanvas
               class="block h-[clamp(260px,30vw,400px)] w-full [@media(max-width:760px)]:h-[240px]"
               object={OBJECTS[figure.id]}
@@ -202,7 +202,7 @@
               {paused}
               bind:swarm={pairs[figure.id]}
             />
-            <figcaption class="border-t border-[#272e38] px-[clamp(16px,2vw,26px)] pt-5 pb-6">
+            <figcaption class="border-t border-line px-[clamp(16px,2vw,26px)] pt-5 pb-6">
               <h3 class="{HEADING} text-[20px]">{figure.title}</h3>
               <p class="mx-0 mt-2 mb-0 max-w-[64ch] text-wrap text-mute">{figure.text}</p>
             </figcaption>

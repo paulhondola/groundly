@@ -715,10 +715,10 @@
   .three .ex {
     font-size: 15px;
     font-variant-numeric: tabular-nums;
-    color: #c6ccd5;
+    color: var(--color-soft);
   }
   .ex b {
-    color: #fff;
+    color: var(--color-bright);
   }
   .fx {
     min-height: 78px;
@@ -797,12 +797,12 @@
     display: grid;
     place-items: center;
     font: 500 16px var(--font-sans);
-    color: #4b5461;
+    color: var(--color-mute-on-light);
   }
   .slots .t {
-    background: #14171c;
-    border-color: #14171c;
-    color: #fff;
+    background: var(--color-on-light);
+    border-color: var(--color-on-light);
+    color: var(--color-bright);
   }
   #paper {
     margin-top: 36px;

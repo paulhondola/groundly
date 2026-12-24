@@ -329,7 +329,7 @@ layers = [
   }
   .layers li:last-child {
     background: var(--color-ink);
-    color: #101318;
+    color: var(--color-on-light);
     border-color: var(--color-ink);
   }
   .layers li:last-child span {

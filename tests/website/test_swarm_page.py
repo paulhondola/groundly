@@ -3,6 +3,8 @@
 import pytest
 from playwright.async_api import expect
 
+from tests.website.scenes import DRAWN
+
 NAMES = [
     "Orb",
     "Book",
@@ -26,11 +28,6 @@ NAMES = [
     "Memory",
 ]
 PICTURE = "(canvas) => canvas.toDataURL()"
-DRAWN = """(canvas) => {
-  const { width, height } = canvas;
-  const pixels = canvas.getContext("2d").getImageData(0, 0, width, height).data;
-  return pixels.some((value) => value > 0);
-}"""
 
 
 async def picture(page, canvas):

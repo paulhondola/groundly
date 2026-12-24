@@ -40,18 +40,18 @@
         width={w}
         height="28"
         rx="4"
-        fill={first ? "#aeb7c3" : "#14171c"}
+        fill={first ? "#aeb7c3" : "var(--color-on-light)"}
       /><text
         x={x + w / 2}
         y={25 + chunk.thread * LANE}
         text-anchor="middle"
-        fill={first ? "#14171c" : "#fff"}
+        fill={first ? "var(--color-on-light)" : "var(--color-bright)"}
         font-size="14"
         font-weight="500">{i + 1}</text
       >
     {/each}
     {#each { length: THREADS }, t (t)}
-      <text x="0" y={25 + t * LANE} font-size="14" fill="#4b5461"
+      <text x="0" y={25 + t * LANE} font-size="14" fill="var(--color-mute-on-light)"
         >{(narrow ? "T" : "Thread ") + t}</text
       >
     {/each}
@@ -63,8 +63,8 @@
 <style>
   .slide {
     margin: 0;
-    background: #f3f4f6;
-    color: #14171c;
+    background: var(--color-paper);
+    color: var(--color-on-light);
     border-radius: 16px;
     padding: clamp(22px, 3vw, 40px);
     display: flex;
@@ -93,13 +93,13 @@
     margin: 26px 0 14px;
   }
   small {
-    color: #4b5461;
+    color: var(--color-mute-on-light);
   }
   figcaption {
     margin-top: auto;
     padding-top: 22px;
     font-size: 14px;
-    color: #4b5461;
+    color: var(--color-mute-on-light);
     display: flex;
     justify-content: space-between;
   }

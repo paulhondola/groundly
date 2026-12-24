@@ -65,11 +65,11 @@
     margin-bottom: 10px;
   }
   .paper {
-    background: #f3f4f6;
-    color: #14171c;
+    background: var(--color-paper);
+    color: var(--color-on-light);
   }
   .paper small {
-    color: #4b5461;
+    color: var(--color-mute-on-light);
   }
   .ocr p {
     font-size: 17px;
@@ -81,11 +81,11 @@
   .paper mark {
     background: none;
     color: inherit;
-    border-bottom: 2px dashed #14171c;
+    border-bottom: 2px dashed var(--color-on-light);
   }
   .got mark {
     background: var(--color-ink);
-    color: #101318;
+    color: var(--color-on-light);
     border-radius: 4px;
     padding: 0 0.2em;
   }
