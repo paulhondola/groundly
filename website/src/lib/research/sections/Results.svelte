@@ -10,6 +10,7 @@
     VERSIONS_NOTE,
   } from "#lib/research/results.ts";
   import Versions from "#lib/research/Versions.svelte";
+  import { SOURCE } from "#lib/source.ts";
 </script>
 
 <section class="band light" id="results">
@@ -49,7 +50,7 @@
       <a href={SOURCES.phase5a.href}>{SOURCES.phase5a.label}</a>
       &nbsp;
       <a
-        href="https://github.com/paulhondola/groundly/blob/3d0557e9502ef197970af347ccc2c2fd591a583d/docs/v2/baseline.md"
+        href="{SOURCE}docs/v2/baseline.md"
         >Version 1 baseline and commands</a
       >
     </p>

@@ -2,6 +2,7 @@
 <script lang="ts">
   import Funnel from "#lib/research/Funnel.svelte";
   import RankingDemo from "#lib/research/RankingDemo.svelte";
+  import { SOURCE } from "#lib/source.ts";
 </script>
 
 <section class="band pt-0" id="ranking">
@@ -88,12 +89,12 @@
       The passage, its scores and its places are invented. The formulas, constants and list sizes
       are Groundly’s own.
       <a
-        href="https://github.com/paulhondola/groundly/blob/3d0557e9502ef197970af347ccc2c2fd591a583d/services/rag/src/groundly_rag/channels.py"
+        href="{SOURCE}services/rag/src/groundly_rag/channels.py"
         >Search code</a
       >
       &nbsp;
       <a
-        href="https://github.com/paulhondola/groundly/blob/3d0557e9502ef197970af347ccc2c2fd591a583d/services/rag/src/groundly_rag/retrieval.py"
+        href="{SOURCE}services/rag/src/groundly_rag/retrieval.py"
         >Combining and reranking code</a
       >
     </p>
@@ -103,7 +104,7 @@
     <p class="small mt-[14px] text-mute">
       Invented passages, ranks and reranker scores, for illustration.
       <a
-        href="https://github.com/paulhondola/groundly/blob/3d0557e9502ef197970af347ccc2c2fd591a583d/services/rag/src/groundly_rag/retrieval.py"
+        href="{SOURCE}services/rag/src/groundly_rag/retrieval.py"
         >Read the ranking code</a
       >
     </p>

@@ -1,6 +1,7 @@
 <!-- What can be swapped in the pipeline, and how the claim about it can fail. -->
 <script lang="ts">
   import { SOURCES, TIMES_NOTE } from "#lib/research/results.ts";
+  import { SOURCE } from "#lib/source.ts";
 </script>
 
 <section class="band pt-0">
@@ -56,7 +57,7 @@
     <p class="src">
       {TIMES_NOTE}
       <a
-        href="https://github.com/paulhondola/groundly/blob/3d0557e9502ef197970af347ccc2c2fd591a583d/docs/superpowers/specs/2026-12-14-v2-phase-5-extension-proofs-design.md"
+        href="{SOURCE}docs/superpowers/specs/2026-12-14-v2-phase-5-extension-proofs-design.md"
         >Extension plan</a
       >
       &nbsp;

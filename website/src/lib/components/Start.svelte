@@ -1,6 +1,7 @@
 <!-- The section that closes a page. -->
 <script lang="ts">
   import Commands from "./Commands.svelte";
+  import { REPO } from "#lib/source.ts";
 
   type Props = {
     title: readonly [string, string];
@@ -41,7 +42,7 @@
         <code>http://127.0.0.1:8765/</code>, the address <code>groundly start</code> prints.
       </p>
       <p class="mt-[14px]">
-        Stuck? <a href="https://github.com/paulhondola/groundly/issues">Ask on GitHub</a>.
+        Stuck? <a href="{REPO}/issues">Ask on GitHub</a>.
       </p>
     </div>
   </div>

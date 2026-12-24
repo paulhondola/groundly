@@ -7,6 +7,8 @@ import re
 import pytest
 from playwright.async_api import expect
 
+from tests.website.conftest import WEBSITE
+
 PAGES = {
     "index.html": "Pick up where",
     "research.html": "Swap a stage",
@@ -147,6 +149,13 @@ async def test_a_page_that_fails_to_load_says_so_and_reloads(page, site, problem
     await page.unroute(own)
     await page.get_by_role("button", name="Reload the page").click()
     await expect(page.locator("h1")).to_contain_text(PAGES["research.html"])
+
+
+def test_every_page_links_to_the_source_at_the_same_commit(site):
+    html = "".join((WEBSITE / "build" / name).read_text() for name in PAGES)
+    commits = re.findall(r"github\.com/paulhondola/groundly/blob/([^/]+)/", html)
+    assert len(commits) > 10
+    assert len(set(commits)) == 1 and re.fullmatch("[0-9a-f]{40}", commits[0])
 
 
 # Every scrollY the page has, frame by frame.

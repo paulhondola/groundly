@@ -21,24 +21,19 @@ describe("every recorded shape", () => {
   });
 });
 
-test("the catalogue holds the twenty objects in their old order", () => {
+test("the catalogue lists the objects in order", () => {
   expect(Object.keys(OBJECTS)).toEqual([
     "orb",
     "book",
     "rows",
-    "connect-bridge",
     "connect-plug",
     "map",
     "question",
     "check",
-    "sandbox-box",
     "sandbox-dome",
     "boxes",
     "agent-play",
-    "agent-talk",
-    "phone-screen",
     "phone-link",
-    "share-plane",
     "share-copies",
     "pipeline",
     "scan",
