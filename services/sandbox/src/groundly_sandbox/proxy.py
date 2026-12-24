@@ -23,7 +23,8 @@ _REACH_SECONDS = 10.0  # for a lookup and the connections after it
 _EACH_SECONDS = 3.0  # an IPv6 address that never answers must leave time for IPv4
 _CONNECTIONS = 32
 _CLOSE_SECONDS = 1.0  # for what is still to be read or sent before a connection is cut
-_NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
+_GLOBAL_V6 = ipaddress.IPv6Network("2000::/3")  # all that is handed out for the internet
+_NAT64 = ipaddress.IPv6Network("64:ff9b::/96")  # the one address outside it that passes
 _REQUEST = re.compile(rb"CONNECT (\S+):(\d+) HTTP/1\.\d")
 _REFUSED = b"HTTP/1.1 403 Forbidden\r\n\r\n"
 _BAD_GATEWAY = b"HTTP/1.1 502 Bad Gateway\r\n\r\n"
@@ -44,9 +45,11 @@ def public(address: str) -> bool:
         return False
     judged: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = [ip]
     if isinstance(ip, ipaddress.IPv6Address):
-        carried = ip.ipv4_mapped or ip.sixtofour
+        carried = ip.sixtofour
         if ip in _NAT64:
             carried = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        elif ip not in _GLOBAL_V6:
+            return False
         if carried:
             judged.append(carried)
     return all(one.is_global and not one.is_multicast for one in judged)

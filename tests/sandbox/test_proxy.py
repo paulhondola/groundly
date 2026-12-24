@@ -87,6 +87,20 @@ async def closed(reader: asyncio.StreamReader) -> bytes:
         ("::ffff:10.0.0.1", False),
         ("2002:7f00:1::", False),
         ("64:ff9b::a00:1", False),
+        ("64:ff9b::5db8:d822", True),
+        # Outside 2000::/3, though `ipaddress` calls them global.
+        ("fec0::1", False),
+        ("feff::1", False),
+        ("::127.0.0.1", False),
+        ("::10.0.0.1", False),
+        ("::ffff:0:10.0.0.1", False),
+        ("::ffff:0:127.0.0.1", False),
+        ("::ffff:93.184.216.34", False),
+        ("1::1", False),
+        ("200::1", False),
+        ("4000::1", False),
+        ("5f00::1", False),
+        ("8000::1", False),
         ("not an address", False),
     ],
 )
@@ -137,6 +151,7 @@ async def test_everything_else_is_refused(head):
     ("addresses", "reply", "asked"),
     [
         (["10.0.0.1"], REFUSED, []),
+        (["fec0::1"], REFUSED, []),
         (["10.0.0.1", PUBLIC], ESTABLISHED, [PUBLIC]),
     ],
 )
