@@ -33,6 +33,8 @@ from groundly_telemetry.service import BearerToken
 from groundly_sandbox import bubblewrap, policy
 from groundly_sandbox.apart import apart
 from groundly_sandbox.bubblewrap import Bubble
+from groundly_sandbox.proxy import Connect, Proxy, Resolve, Unreachable, lookup
+from groundly_sandbox.proxy import connect as dial
 
 Confine = Callable[[LaunchRequest, Path], list[str]]
 
@@ -82,11 +84,16 @@ def _kill_inside(folder: Path) -> None:
 
 class _Sandbox:
     def __init__(
-        self, process: asyncio.subprocess.Process, folder: Path, bubble: Bubble | None = None
+        self,
+        process: asyncio.subprocess.Process,
+        folder: Path,
+        bubble: Bubble | None = None,
+        proxy: Proxy | None = None,
     ) -> None:
         self.process = process
         self.folder = folder  # the run's, removed when it ends
         self.bubble = bubble  # the Linux sandbox; without one the process tree is ended by hand
+        self.proxy = proxy  # its way out, closed once it is empty
         self.text = ""  # stdout not yet acknowledged; it starts at offset `start`
         self.start = 0
         self.exit_code: int | None = None
@@ -116,7 +123,11 @@ class _Sandbox:
             while self.process.returncode is None:
                 await asyncio.sleep(0.05)
             if self.bubble:
-                await self.bubble.end()  # what the agent left behind goes with it
+                try:
+                    await self.bubble.end()  # what the agent left behind goes with it
+                finally:
+                    if self.proxy:
+                        await self.proxy.close()
             else:
                 _signal_group(self.process.pid, signal.SIGKILL)
             await asyncio.wait([reader], timeout=_DRAIN)
@@ -162,6 +173,8 @@ def create_app(
     closed: Sequence[Path] = (),
     unread_limit: float = _UNREAD_LIMIT,
     path_limit: float = _PATH_LIMIT,
+    resolve: Resolve | None = None,
+    connect: Connect | None = None,
 ) -> FastAPI:
     support = supported or platform_support()
     bubbled = confine is None and sys.platform == "linux"
@@ -237,6 +250,7 @@ def create_app(
             raise HTTPException(503, hung[0].cause(path_limit))
         check = _PathCheck()
         bubble = None
+        proxy = None
         try:
             # Resolved at once: the profile, the environment and the answer name one path. The
             # Linux sandbox gives /tmp a folder of its own, so the run's lies elsewhere.
@@ -253,9 +267,10 @@ def create_app(
                     raise HTTPException(503, check.cause(path_limit)) from None
                 env = policy.environment(request, work)
                 if bubbled:
+                    proxy = Proxy(request.hosts, resolve=resolve or lookup, connect=connect or dial)
+                    await proxy.check()
                     bubble = await bubblewrap.start(built, request.argv, folder, env)
-                    # Nothing is served on it yet.
-                    bubble.listener.close()
+                    await proxy.serve(bubble.listener)
                     bubble.answer()
                     process = bubble.process
                 else:
@@ -269,6 +284,9 @@ def create_app(
                         start_new_session=True,
                     )
             except BaseException:
+                if bubble and proxy:
+                    await bubble.end()
+                    await proxy.close()
                 shutil.rmtree(folder, ignore_errors=True)
                 raise
         except policy.Refused as exc:
@@ -278,9 +296,11 @@ def create_app(
                 # Such as a full /var/tmp: the service's own trouble, told without a path.
                 raise HTTPException(503, f"{_NOT_STARTED}: {exc.strerror}") from exc
             raise HTTPException(422, f"{request.argv[0]} could not be started: {exc}") from exc
+        except Unreachable as exc:
+            raise HTTPException(503, str(exc)) from exc
         except bubblewrap.Failed as exc:
             raise HTTPException(503, f"{_NOT_STARTED}: {exc}") from exc
-        sandbox = _Sandbox(process, folder, bubble)
+        sandbox = _Sandbox(process, folder, bubble, proxy)
         sandbox_id = uuid.uuid4().hex
         allowances = len(request.read) + len(request.write)
         sandbox.task = asyncio.create_task(sandbox.follow(sandbox_id, allowances))

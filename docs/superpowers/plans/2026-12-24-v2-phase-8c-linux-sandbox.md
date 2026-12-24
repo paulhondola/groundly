@@ -300,7 +300,7 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
 - Hosts are looked up, checked and served only for a bubblewrap launch. On macOS and with a test's stand-in, `hosts` has no effect.
 - `Bubble.end()` is followed by `Proxy.close()`, which closes the listener and every connection.
 
-- [ ] **Step 1: Failing tests on every platform**, `tests/sandbox/test_proxy.py`, on a loopback listener with a recording stand-in behind `connect`:
+- [x] **Step 1: Failing tests on every platform**, `tests/sandbox/test_proxy.py`, on a loopback listener with a recording stand-in behind `connect`:
   - `test_public_addresses`, a table: `93.184.216.34` and `2606:2800:220:1::1` are; `127.0.0.1`, `10.0.0.1`, `169.254.169.254`, `100.64.0.1`, `224.0.0.1`, `0.0.0.0`, `::1`, `fe80::1`, `fd00::1`, `::ffff:10.0.0.1`, `2002:7f00:1::`, `64:ff9b::a00:1` are not.
   - `test_the_allowed_host_is_connected`: bytes arrive both ways, and `connect` got the address the lookup gave.
   - `test_everything_else_is_refused` (criterion 5): another name, a trailing dot, another case, another port, an IP address, `GET http://…`, a lookup that gives a private address, one that gives a private and then a public one. All but the last get `403` and the stand-in's record stays empty; the last connects to the public address only.
@@ -311,16 +311,16 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
   - `test_a_refused_name_is_in_no_log` (criterion 6): a malformed head, then two refusals of a canary name, leave exactly one record, without it.
   - `test_the_check_names_the_host`: lookup fails, connection refused, lookup never answers (0.3 s limit), private address only: each raises the sentence. With `https_proxy=http://user:SECRET@proxy` set, the sentence names the variable and holds neither `SECRET` nor `proxy.`. Nothing uses `asyncio.to_thread` (patch it to raise).
   - `test_hosts_have_no_effect_without_bubblewrap`: a stand-in launch that names a host answers `201`, and neither `resolve` nor `connect` was called.
-- [ ] **Step 2: Implement `proxy.py`.**
-- [ ] **Step 3: Failing tests in the sandbox**, `tests/sandbox/test_egress.py`, marked for Linux, with `resolve` answering a public address and `connect` going to a stand-in on the host's loopback:
+- [x] **Step 2: Implement `proxy.py`.**
+- [x] **Step 3: Failing tests in the sandbox**, `tests/sandbox/test_egress.py`, marked for Linux, with `resolve` answering a public address and `connect` going to a stand-in on the host's loopback:
   - `test_a_run_reaches_only_its_host` (criterion 5): the command reads `HTTPS_PROXY` and tries the cases of `test_everything_else_is_refused`; the stand-in records the allowed one only. The lookup is public at launch and private later in one case.
   - `test_a_launch_that_names_no_host_reaches_none`: the same allowed name gets `403`.
   - `test_a_run_cannot_starve_the_service` (criterion 6): 32 silent connections, and a loop that keeps opening more. `/health` answers within 1 s and `DELETE` returns within 5 s.
   - `test_the_limits_hold_in_the_sandbox` (criterion 6): a head over 8 KB gets `403`; a head that never ends is closed, with the limit patched to 0.5 s; of 33 connections the last is closed at once; two refusals of a canary name leave one log record, without it.
   - `test_stop_closes_the_tunnel` (criterion 6): the stand-in sees its connection end after `DELETE`.
   - `test_a_launch_whose_host_is_unreachable_leaves_nothing` (criterion 13): refused, and never answering with the limit patched to 0.5 s. `503` with the sentence, no process, no folder, and bwrap was never started. It passes `supported=` as in Task 3, so no trial counts.
-- [ ] **Step 4: Wire it into `app.py`.**
-- [ ] **Step 5: Run** both files and `test_bubblewrap.py` on `ubuntu:26.04` and `debian:12`, and `uv run --locked pytest tests/sandbox -m "not slow" -q`. Commit.
+- [x] **Step 4: Wire it into `app.py`.**
+- [x] **Step 5: Run** both files and `test_bubblewrap.py` on `ubuntu:26.04` and `debian:12`, and `uv run --locked pytest tests/sandbox -m "not slow" -q`. Commit.
 
 ---
 
