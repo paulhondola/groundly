@@ -267,6 +267,7 @@ def test_no_service_secret_is_inside(machine):
         environment = process.environ()
         held = " ".join([*environment.values(), *process.cmdline()])
         assert not any(token in held for token in tokens)
+        assert not [a for a in process.cmdline() if "GROUNDLY_" in a], _command(process)
         names = [n for n in environment if n.startswith("GROUNDLY_")]
         assert names == (["GROUNDLY_MCP_SOCKET"] if process == relay else []), _command(process)
 
