@@ -1,13 +1,9 @@
 <script lang="ts">
-  type Props = { current: "study" | "research" | "engineering" };
+  import { PAGES, type PageId } from "#lib/pages.ts";
+
+  type Props = { current: PageId };
 
   let { current }: Props = $props();
-
-  const PAGES = [
-    { id: "study", href: "index.html", name: "Study" },
-    { id: "research", href: "research.html", name: "Research" },
-    { id: "engineering", href: "engineering.html", name: "Engineering" },
-  ];
 </script>
 
 <footer class="band border-t border-frame py-9 text-[15px] text-mute">
@@ -16,7 +12,7 @@
       >Groundly is Paul Hondola’s bachelor thesis project at Universitatea Politehnica Timișoara. MIT
       licence.</span
     ><span
-      >{#each PAGES.filter((page) => page.id !== current) as page (page.id)}<a
+      >{#each Object.entries(PAGES).filter(([id]) => id !== current) as [id, page] (id)}<a
           href={page.href}
           rel="external">{page.name}</a
         >{" \u00a0 "}{/each}<a href="https://github.com/paulhondola/groundly">GitHub</a></span

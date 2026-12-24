@@ -1,7 +1,9 @@
 <script lang="ts">
   import { asset } from "$app/paths";
 
-  type Props = { current: "study" | "research" | "engineering" };
+  import { PAGES, type PageId } from "#lib/pages.ts";
+
+  type Props = { current: PageId };
 
   let { current }: Props = $props();
 </script>
@@ -10,13 +12,13 @@
   <div class="in">
     <a
       class="brand"
-      href={current === "study" ? "#top" : "index.html"}
+      href={current === "study" ? "#top" : PAGES.study.href}
       rel={current === "study" ? undefined : "external"}
       aria-label={current === "study" ? "Groundly, top of page" : "Groundly home"}
       ><img src={asset("mark.svg")} alt="" /><span>Groundly</span></a
     >
     <nav aria-label="Site">
-      <a href={current === "study" ? "#top" : "index.html"} rel={current === "study" ? undefined : "external"} aria-current={current === "study" ? "page" : undefined}>
+      <a href={current === "study" ? "#top" : PAGES.study.href} rel={current === "study" ? undefined : "external"} aria-current={current === "study" ? "page" : undefined}>
         <svg viewBox="0 0 20 20" aria-hidden="true">
               <circle cx="1.6" cy="5" r="0.95" />
               <circle cx="1.6" cy="8.1" r="0.95" />
@@ -49,9 +51,9 @@
               <circle cx="11.35" cy="6.5" r="0.95" />
               <circle cx="11.35" cy="9.6" r="0.95" />
               <circle cx="11.35" cy="12.7" r="0.95" />
-              <circle cx="11.35" cy="15.8" r="0.95" /></svg>Study</a
+              <circle cx="11.35" cy="15.8" r="0.95" /></svg>{PAGES.study.name}</a
       >
-      <a href="research.html" rel="external" aria-current={current === "research" ? "page" : undefined}>
+      <a href={PAGES.research.href} rel="external" aria-current={current === "research" ? "page" : undefined}>
         <svg viewBox="0 0 20 20" aria-hidden="true">
               <circle cx="1.5" cy="4" r="0.95" />
               <circle cx="3.9" cy="4" r="0.95" />
@@ -73,9 +75,9 @@
               <circle cx="8.7" cy="12" r="0.95" />
               <circle cx="1.5" cy="16" r="0.95" />
               <circle cx="3.9" cy="16" r="0.95" />
-              <circle cx="6.3" cy="16" r="0.95" /></svg>Research</a
+              <circle cx="6.3" cy="16" r="0.95" /></svg>{PAGES.research.name}</a
       >
-      <a href="engineering.html" rel="external" aria-current={current === "engineering" ? "page" : undefined}>
+      <a href={PAGES.engineering.href} rel="external" aria-current={current === "engineering" ? "page" : undefined}>
         <svg viewBox="0 0 20 20" aria-hidden="true">
               <circle cx="0.6" cy="6.7" r="0.95" />
               <circle cx="0.6" cy="13.3" r="0.95" />
@@ -101,7 +103,7 @@
               <circle cx="19.4" cy="8.9" r="0.95" />
               <circle cx="12.8" cy="11.1" r="0.95" />
               <circle cx="19.4" cy="11.1" r="0.95" />
-              <circle cx="10" cy="10" r="0.95" /></svg>Engineering</a
+              <circle cx="10" cy="10" r="0.95" /></svg>{PAGES.engineering.name}</a
       >
       <a class="install" href="#start">
         <svg viewBox="0 0 20 20" aria-hidden="true">
