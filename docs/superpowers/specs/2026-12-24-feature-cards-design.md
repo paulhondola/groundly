@@ -1,6 +1,6 @@
 # Feature cards for the rest of v2
 
-**Status:** draft for Paul's approval, 24 December 2026. Development tooling and planning only. Nothing here ships with Groundly.
+**Status:** approved by Paul on 24 December 2026, and set up on the board the same day. Development tooling and planning only. Nothing here ships with Groundly.
 
 The remaining v2 work moves from numbered phases to named components on the [groundly board](https://github.com/users/paulhondola/projects/6). Each component splits into cards, and each card is one PR.
 
@@ -115,30 +115,30 @@ A PR closes its card with `Closes #<number>`. A component is closed by hand when
 
 | Card | Component | Old | Waits for | Page | Priority | Size |
 | --- | --- | --- | --- | --- | --- | --- |
-| `factory-component-cards` | Factory | none | *8c, 8d, 5b1* | | P0 | M |
-| `index-presets` | Indexes | 5b2 | `factory-component-cards`, *5b1* | | P0 | L |
-| `citations-by-text` | Indexes | 5b2 | `index-presets` | | P0 | L |
-| `index-switch` | Indexes | 5b2 | `citations-by-text`, *8d* | yes | P0 | M |
-| `search-fusion` | Search | 5c | `factory-component-cards`, *5b1* | | P0 | M |
-| `granite-engine` | Extraction | 5d | `index-presets` | | P0 | L |
-| `mineru-engine` | Extraction | 5d | `granite-engine` | | P0 | M |
-| `engine-choice` | Extraction | 5d | `mineru-engine`, `index-switch` | | P0 | M |
-| `semantic-chunking` | Chunking | 5e | `index-presets` | | P2 | M |
-| `thesis-results` | Release | 5 | `search-fusion`, `mineru-engine` | | P0 | M |
-| `agent-choice` | Agents | 8b | `factory-component-cards`, *8c, 8d* | yes | P1 | L |
-| `codex-runs` | Agents | 8b | `agent-choice` | | P1 | L |
-| `usage-limit` | Agents | 8b | `agent-choice` | yes | P1 | M |
-| `run-progress` | Agents | 8b | `factory-component-cards`, *8d* | yes | P1 | M |
-| `sandbox-leftovers` | Agents | 8a, 8c | `factory-component-cards`, *8c* | | P1 | S |
-| `bundle-fixes` | Backup and sharing | 9b | `factory-component-cards`, *5b1* | | P1 | M |
-| `replace-safety` | Backup and sharing | 9b | `factory-component-cards`, *5b1, 8d* | | P1 | M |
-| `bundles-on-page` | Backup and sharing | 9b | `factory-component-cards`, *5b1, 8d* | yes | P1 | M |
-| `backup-restore` | Backup and sharing | 9b | `replace-safety` | | P1 | L |
-| `backup-hourly-page` | Backup and sharing | 9b | `backup-restore` | yes | P1 | M |
-| `remote-pairing` | Remote devices | 9c | `factory-component-cards`, *8d* | yes | P1 | L |
-| `activity` | Activity | 9d | `factory-component-cards`, *8d* | yes | P1 | M |
-| `install-any-platform` | Release | 10 | `factory-component-cards`, *8c, 8d* | | P1 | L |
-| `release-2-0` | Release | 10 | every other card except `semantic-chunking`, linked to the last card of each chain | | P1 | L |
+| [`factory-component-cards`](https://github.com/paulhondola/groundly/issues/96) | Factory | none | *8c, 8d, 5b1* | | P0 | M |
+| [`index-presets`](https://github.com/paulhondola/groundly/issues/106) | Indexes | 5b2 | `factory-component-cards`, *5b1* | | P0 | L |
+| [`citations-by-text`](https://github.com/paulhondola/groundly/issues/107) | Indexes | 5b2 | `index-presets` | | P0 | L |
+| [`index-switch`](https://github.com/paulhondola/groundly/issues/108) | Indexes | 5b2 | `citations-by-text`, *8d* | yes | P0 | M |
+| [`search-fusion`](https://github.com/paulhondola/groundly/issues/109) | Search | 5c | `factory-component-cards`, *5b1* | | P0 | M |
+| [`granite-engine`](https://github.com/paulhondola/groundly/issues/110) | Extraction | 5d | `index-presets` | | P0 | L |
+| [`mineru-engine`](https://github.com/paulhondola/groundly/issues/111) | Extraction | 5d | `granite-engine` | | P0 | M |
+| [`engine-choice`](https://github.com/paulhondola/groundly/issues/112) | Extraction | 5d | `mineru-engine`, `index-switch` | | P0 | M |
+| [`semantic-chunking`](https://github.com/paulhondola/groundly/issues/113) | Chunking | 5e | `index-presets` | | P2 | M |
+| [`thesis-results`](https://github.com/paulhondola/groundly/issues/114) | Release | 5 | `search-fusion`, `mineru-engine` | | P0 | M |
+| [`agent-choice`](https://github.com/paulhondola/groundly/issues/115) | Agents | 8b | `factory-component-cards`, *8c, 8d* | yes | P1 | L |
+| [`codex-runs`](https://github.com/paulhondola/groundly/issues/116) | Agents | 8b | `agent-choice` | | P1 | L |
+| [`usage-limit`](https://github.com/paulhondola/groundly/issues/117) | Agents | 8b | `agent-choice` | yes | P1 | M |
+| [`run-progress`](https://github.com/paulhondola/groundly/issues/118) | Agents | 8b | `factory-component-cards`, *8d* | yes | P1 | M |
+| [`sandbox-leftovers`](https://github.com/paulhondola/groundly/issues/78) | Agents | 8a, 8c | `factory-component-cards`, *8c* | | P1 | S |
+| [`bundle-fixes`](https://github.com/paulhondola/groundly/issues/119) | Backup and sharing | 9b | `factory-component-cards`, *5b1* | | P1 | M |
+| [`replace-safety`](https://github.com/paulhondola/groundly/issues/120) | Backup and sharing | 9b | `factory-component-cards`, *5b1, 8d* | | P1 | M |
+| [`bundles-on-page`](https://github.com/paulhondola/groundly/issues/121) | Backup and sharing | 9b | `factory-component-cards`, *5b1, 8d* | yes | P1 | M |
+| [`backup-restore`](https://github.com/paulhondola/groundly/issues/122) | Backup and sharing | 9b | `replace-safety` | | P1 | L |
+| [`backup-hourly-page`](https://github.com/paulhondola/groundly/issues/123) | Backup and sharing | 9b | `backup-restore` | yes | P1 | M |
+| [`remote-pairing`](https://github.com/paulhondola/groundly/issues/124) | Remote devices | 9c | `factory-component-cards`, *8d* | yes | P1 | L |
+| [`activity`](https://github.com/paulhondola/groundly/issues/125) | Activity | 9d | `factory-component-cards`, *8d* | yes | P1 | M |
+| [`install-any-platform`](https://github.com/paulhondola/groundly/issues/126) | Release | 10 | `factory-component-cards`, *8c, 8d* | | P1 | L |
+| [`release-2-0`](https://github.com/paulhondola/groundly/issues/127) | Release | 10 | every other card except `semantic-chunking`, linked to the last card of each chain | | P1 | L |
 
 ### Factory
 

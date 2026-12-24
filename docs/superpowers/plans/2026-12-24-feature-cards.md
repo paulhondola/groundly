@@ -28,22 +28,22 @@ This covers only the design's "Setting it up". `factory-component-cards` gets it
 
 ### Task 1: The texts and a dry run
 
-- [ ] Write the script with every issue's text. `dry` prints them and creates nothing.
-- [ ] Run `dry`. Expected: 10 components, 24 cards (78 among them), 3 parked issues, every named card known, no private path, no phase number in a title.
+- [x] Write the script with every issue's text. `dry` prints them and creates nothing.
+- [x] Run `dry`. Expected: 10 components, 24 cards (78 among them), 3 parked issues, every named card known, no private path, no phase number in a title.
 
 ### Task 2: One card as a trial
 
-- [ ] Create the labels `component` and `page`, the Factory component and `factory-component-cards`.
-- [ ] Wait a minute, then read both on the board. Expected: each once, in Backlog. If the automation did something else, stop and tell Paul.
+- [x] Create the labels `component` and `page`, the Factory component and `factory-component-cards`.
+- [x] Wait a minute, then read both on the board. Expected: each once, in Backlog. If the automation did something else, stop and tell Paul.
 
 ### Task 3: Everything else
 
-- [ ] Save the present text of 77 and 78 outside the repository.
-- [ ] Run `create`. It creates the rest in dependency order, sets parents, links, priority and size, and turns 78 into `sandbox-leftovers` with its old text kept below.
-- [ ] Retitle 77, tick its `jobs.db` item and put it under Backup and sharing. Put 85 under Factory. Move PRs 74 and 94 to In progress.
+- [x] Save the present text of 77 and 78 outside the repository.
+- [x] Run `create`. It creates the rest in dependency order, sets parents, links, priority and size, and turns 78 into `sandbox-leftovers` with its old text kept below.
+- [x] Retitle 77, tick its `jobs.db` item and put it under Backup and sharing. Put 85 under Factory. Move PRs 74 and 94 to In progress.
 
 ### Task 4: Compare
 
-- [ ] Run `check`. Expected: every title, label, parent, "blocked by" link, priority and size matches the design, each issue is on the board once, and nothing is Ready.
-- [ ] Run `create` again. Expected: no new issue.
-- [ ] Add the card issue numbers to the design's table and commit.
+- [x] Run `check`. Expected: every title, label, parent, "blocked by" link, priority and size matches the design, each issue is on the board once, and nothing is Ready.
+- [x] Run `create` again. Expected: no new issue.
+- [x] Add the card issue numbers to the design's table and commit.
