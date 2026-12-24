@@ -80,7 +80,9 @@ class Core:
 
         async def call() -> dict:
             async with Client(f"{self.url}/mcp") as mcp:
-                return (await mcp.call_tool(tool, arguments)).structured_content
+                content = (await mcp.call_tool(tool, arguments)).structured_content
+                assert content is not None, f"{tool} returned no structured content"
+                return content
 
         return asyncio.run(call())
 
@@ -184,6 +186,14 @@ def _refusals(core: Core) -> int:
     return log.read_text(errors="replace").count(REFUSED) if log.exists() else 0
 
 
+def _print_logs(core: Core) -> None:
+    """The end of each log, before the temporary home takes them with it."""
+    for log in sorted((core.home / "logs").glob("*.log")):
+        print(f"  --- {log.name}")
+        for line in log.read_text(errors="replace").splitlines()[-20:]:
+            print(f"  {line}")
+
+
 def run(core: Core, flow: str, expired: bool) -> None:
     subject, request = core.prepare(flow)
     print(f"{flow}:")
@@ -224,6 +234,8 @@ def run(core: Core, flow: str, expired: bool) -> None:
     print(f"  gate writes: {job['run']['gate_writes']}")
     print(f"  seconds: {time.monotonic() - started:.1f}")
     print(f"  an address was refused: {'yes' if _refusals(core) > refused else 'no'}")
+    if job["state"] != ("cancelled" if flow == "stop" else "succeeded"):
+        _print_logs(core)
     if flow == "stop":
         if not agents:
             print("  it ended before it could be cancelled with an agent running")
