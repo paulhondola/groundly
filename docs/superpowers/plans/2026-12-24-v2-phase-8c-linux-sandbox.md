@@ -72,7 +72,7 @@ The spec's checks 30 to 33 happen before the merge, by hand. They are not tasks.
 - `Launched`'s docstring says: `folder` is the working folder, and `socket` is a path of its own that need not lie in it.
 - `platform_support() -> SandboxSupport`, re-evaluated on each call. It starts no program.
 
-- [ ] **Step 1: Write `tooling/linux.sh`**, executable, exactly as below. It was tried on Ubuntu 26.04 and Debian 12.
+- [x] **Step 1: Write `tooling/linux.sh`**, executable, exactly as below. It was tried on Ubuntu 26.04 and Debian 12.
 
 ```bash
 #!/bin/bash
@@ -120,7 +120,7 @@ inside sh -ec 'cd ~/groundly; PATH=$HOME/.local/bin:$PATH
 
 Run: `tooling/linux.sh ubuntu:26.04 pytest tests/sandbox -m "not slow" -q` and the same with `debian:12`. Expected: all pass.
 
-- [ ] **Step 2: Write the failing contract tests.** In `tests/contracts/test_run_contracts.py`, take the Linux case out of `test_another_platform_has_no_sandbox_and_names_the_cause`, whose sentence stays for every other system, and add tests that patch `sys.platform` to `linux` plus the module's own names for the processor, the kernel release, the bubblewrap path and os-release:
+- [x] **Step 2: Write the failing contract tests.** In `tests/contracts/test_run_contracts.py`, take the Linux case out of `test_another_platform_has_no_sandbox_and_names_the_cause`, whose sentence stays for every other system, and add tests that patch `sys.platform` to `linux` plus the module's own names for the processor, the kernel release, the bubblewrap path and os-release:
 
 | Test | Found | `supported`, `cause`, `install_command` |
 | --- | --- | --- |
@@ -132,13 +132,13 @@ Run: `tooling/linux.sh ubuntu:26.04 pytest tests/sandbox -m "not slow" -q` and t
 
 Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts` has `[]`.
 
-- [ ] **Step 3: Implement** in `sandbox.py`: processor first, then WSL (`"microsoft"` in the lower-cased `platform.release()`), then `os.access("/usr/bin/bwrap", os.X_OK)`. Read os-release with `platform.freedesktop_os_release()`, whose `OSError` means no command.
+- [x] **Step 3: Implement** in `sandbox.py`: processor first, then WSL (`"microsoft"` in the lower-cased `platform.release()`), then `os.access("/usr/bin/bwrap", os.X_OK)`. Read os-release with `platform.freedesktop_os_release()`, whose `OSError` means no command.
 
-- [ ] **Step 4: Import contracts (criterion 26).** Write `test_a_service_importing_the_client_breaks_the_contract`, parametrized over `services/bridge/src/groundly_bridge` and `services/sandbox/src/groundly_sandbox` (a planted `_probe.py` with `import groundly_client`), and `test_a_module_importing_the_event_hub_breaks_the_contract` (planted in `groundly_server/modules/runs/_probe.py`: `import groundly_server.infra.events`), each in the pattern of the file's other tests and naming the broken contract. Watch them fail. Then add `groundly_bridge` and `groundly_sandbox` to `source_modules` of "The public HTTP client belongs on the consumer side", and `groundly_server.infra.events` to `forbidden_modules` of "Adapters and infrastructure are wired only by the composition root".
+- [x] **Step 4: Import contracts (criterion 26).** Write `test_a_service_importing_the_client_breaks_the_contract`, parametrized over `services/bridge/src/groundly_bridge` and `services/sandbox/src/groundly_sandbox` (a planted `_probe.py` with `import groundly_client`), and `test_a_module_importing_the_event_hub_breaks_the_contract` (planted in `groundly_server/modules/runs/_probe.py`: `import groundly_server.infra.events`), each in the pattern of the file's other tests and naming the broken contract. Watch them fail. Then add `groundly_bridge` and `groundly_sandbox` to `source_modules` of "The public HTTP client belongs on the consumer side", and `groundly_server.infra.events` to `forbidden_modules` of "Adapters and infrastructure are wired only by the composition root".
 
-- [ ] **Step 5: An unreadable `sources.toml` (criterion 27).** Write `test_an_unreadable_sources_file_fails_the_run_and_starts_no_agent` in `tests/integration/test_runs.py` with `run_core`: a course `demo`, a second subject `other` whose `sources.toml` is damaged after indexing, parametrized as malformed (`[[sources]\n`) and as mode `000` (skipped for root). Start a map run for `demo`. The job is `failed`, its `error` holds the path of `other`'s `sources.toml`, `rc.seen` is empty and the sandbox's `/health` lists nothing working. This describes what the code does today. If a case fails, fix the cause where the file is read.
+- [x] **Step 5: An unreadable `sources.toml` (criterion 27).** Write `test_an_unreadable_sources_file_fails_the_run_and_starts_no_agent` in `tests/integration/test_runs.py` with `run_core`: a course `demo`, a second subject `other` whose `sources.toml` is damaged after indexing, parametrized as malformed (`[[sources]\n`) and as mode `000` (skipped for root). Start a map run for `demo`. The job is `failed`, its `error` holds the path of `other`'s `sources.toml`, `rc.seen` is empty and the sandbox's `/health` lists nothing working. This describes what the code does today. If a case fails, fix the cause where the file is read.
 
-- [ ] **Step 6: Run and commit.** `uv run --locked pytest tests/contracts tests/architecture tests/integration/test_runs.py tests/server/test_system.py -q`
+- [x] **Step 6: Run and commit.** `uv run --locked pytest tests/contracts tests/architecture tests/integration/test_runs.py tests/server/test_system.py -q`
 
 ---
 

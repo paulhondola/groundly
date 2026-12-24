@@ -4,7 +4,9 @@ agent, its relay and socket, /mcp with the run's token and the gates, all real b
 import asyncio
 import json
 import logging
+import os
 import sqlite3
+import sys
 
 import httpx
 import psutil
@@ -251,6 +253,32 @@ async def test_no_agent_answers_503_with_the_cause(tmp_path, cached_models, why)
             "install_command": command,
         }
     ]
+
+
+@pytest.mark.parametrize("damage", ["malformed", "no_permission"])
+async def test_an_unreadable_sources_file_fails_the_run_and_starts_no_agent(served, damage):
+    """Every subject's linked folders must stay closed, so another subject's file counts."""
+    rc = served
+    if damage == "no_permission" and hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root reads a file without permissions")
+    if damage == "no_permission" and sys.platform == "win32":
+        pytest.skip("Windows has no mode 000")
+    await rc.course("other")
+    await rc.course()
+    sources = rc.home / "subjects" / "other" / "sources.toml"
+    assert sources.is_file()
+    if damage == "malformed":
+        sources.write_text("[[sources]\n")
+    else:
+        sources.chmod(0)
+
+    job = await rc.finished(await rc.start("map"))
+
+    assert job["state"] == "failed", job
+    assert str(sources) in job["error"]
+    assert rc.seen == {}, "no agent was started"
+    health = await rc.sandbox._client.get("/health")
+    assert health.json()["working"] == []
 
 
 async def test_a_map_run_whose_subject_got_a_map_while_it_waited_stores_nothing(
