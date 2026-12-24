@@ -177,14 +177,22 @@ class Bubble:
         await asyncio.to_thread(shutil.rmtree, self.folder, ignore_errors=True)
 
     def _first_process(self, child: int) -> None:
-        # pyrefly: ignore[missing-attribute]  # Linux only
-        pidfd = os.pidfd_open(child)
+        """Take the handle on the namespace's first process, unless it has gone already: a
+        sandbox that fails to build ends it at once, and bwrap's own line says why."""
+        try:
+            # pyrefly: ignore[missing-attribute]  # Linux only
+            pidfd = os.pidfd_open(child)
+        except OSError:
+            return
         # By number only this once: the parent says the number still means what bwrap meant.
-        parent = Path(f"/proc/{child}/stat").read_text().rsplit(")", 1)[1].split()[1]
-        if int(parent) != self.process.pid:
+        try:
+            stat = Path(f"/proc/{child}/stat").read_text()
+        except OSError:
+            stat = ""
+        if stat.rsplit(")", 1)[-1].split()[1:2] == [str(self.process.pid)]:
+            self._pidfd = pidfd
+        else:
             os.close(pidfd)
-            raise Failed("its first process could not be found")
-        self._pidfd = pidfd
 
     async def _arrived(self, status: int, errors: int, limit: float) -> None:
         """Wait for the listener, which the stub sends from inside the finished sandbox."""

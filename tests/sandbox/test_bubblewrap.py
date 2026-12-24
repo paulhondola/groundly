@@ -688,6 +688,25 @@ async def test_a_bubblewrap_that_fails_gives_its_first_line(
     assert run_folders() == before
 
 
+async def test_a_mount_that_fails_gives_bubblewraps_own_line(monkeypatch):
+    """bubblewrap names its first process before it builds the sandbox, so a failure there can
+    leave that process gone before it is looked at. Repeated, because that is a race."""
+    real = bubblewrap.mounts
+    monkeypatch.setattr(
+        bubblewrap,
+        "mounts",
+        lambda *args, **kwargs: [*real(*args, **kwargs), "--ro-bind", "/no/such/path", "/x"],
+    )
+    before = run_folders()
+    async with sandbox(supported=SUPPORTED) as client:
+        for _ in range(20):
+            r = await client.post("/sandboxes", json=body(["/usr/bin/true"]))
+            assert r.status_code == 503, r.text
+            assert "/no/such/path" in r.json()["detail"]
+            nothing_left()
+    assert run_folders() == before
+
+
 async def test_a_cancelled_launch_leaves_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(bubblewrap, "BWRAP", script(tmp_path, "sleep 60"))
     before = run_folders()
