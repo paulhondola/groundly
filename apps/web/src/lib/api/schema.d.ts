@@ -1227,6 +1227,8 @@ export interface components {
       cause: string | null;
       /** Children Mb */
       children_mb: number | null;
+      /** Ended */
+      ended?: ("asleep" | "failed") | null;
       /** Memory Mb */
       memory_mb: number | null;
       /** Models */
@@ -1376,6 +1378,8 @@ export interface components {
       cause: string | null;
       /** Children Mb */
       children_mb: number | null;
+      /** Ended */
+      ended?: ("asleep" | "failed") | null;
       /** Memory Mb */
       memory_mb: number | null;
       /**

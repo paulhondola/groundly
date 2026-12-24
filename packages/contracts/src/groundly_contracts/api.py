@@ -230,12 +230,17 @@ class CoreStatus(_Strict):
     memory_mb: int | None
 
 
+# How a stopped service got there: put to sleep, or gone without being asked.
+Ended = Literal["asleep", "failed"]
+
+
 class RagStatus(_Strict):
     state: Literal["stopped", "starting", "running", "not_answering"]
     cause: Annotated[str, Field(max_length=200)] | None
     memory_mb: int | None
     children_mb: int | None
     models: list[str]
+    ended: Ended | None = None
 
 
 class ServiceStatus(_Strict):
@@ -243,6 +248,7 @@ class ServiceStatus(_Strict):
     cause: Annotated[str, Field(max_length=200)] | None
     memory_mb: int | None
     children_mb: int | None
+    ended: Ended | None = None
 
 
 class JobCounts(_Strict):

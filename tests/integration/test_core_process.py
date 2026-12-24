@@ -291,6 +291,7 @@ def test_status_never_starts_rag_and_names_a_crash(slow_core):
     before = _client().status()
     assert before.rag.state == "stopped"
     assert before.rag.cause is None
+    assert before.rag.ended is None
     assert before.core.memory_mb is not None and before.core.memory_mb > 0
     assert (before.jobs.running, before.jobs.queued) == (0, 0)
     assert not any("groundly_rag" in _cmdline(c) for c in core_proc.children())
@@ -315,6 +316,7 @@ def test_status_never_starts_rag_and_names_a_crash(slow_core):
 
     after_crash = _until(_crashed, "status to report RAG crash", timeout=10)
     assert after_crash.rag.cause == "SIGKILL"
+    assert after_crash.rag.ended == "failed"
     assert after_crash.rag.memory_mb is None
     assert after_crash.rag.models == []
 

@@ -114,7 +114,7 @@ async def test_a_failed_start_gives_every_waiter_the_cause_and_the_next_use_trie
         assert isinstance(err, RagStartFailed)
         assert "exit code 3" in str(err)
         assert str(tmp_path / "rag.log") in str(err)
-    assert sup.state == WorkerState("stopped", None, "exit code 3")
+    assert sup.state == WorkerState("stopped", None, "exit code 3", "failed")
     started_lines = [
         line for line in (tmp_path / "rag.log").read_text().splitlines() if "stub started" in line
     ]
@@ -145,7 +145,7 @@ async def test_a_timed_out_start_cleans_up_the_child_and_tells_every_waiter(make
     for err in results:
         assert isinstance(err, RagStartFailed)
         assert str(tmp_path / "rag.log") in str(err)
-    assert sup.state.state == "stopped"
+    assert (sup.state.state, sup.state.ended) == ("stopped", "failed")
     assert not psutil.pid_exists(child_pid)
 
 
@@ -196,7 +196,7 @@ async def test_a_crash_fails_the_call_by_name_and_the_next_use_starts_again(make
         async with sup.use("a search") as client:
             await client.get("/die")
 
-    assert sup.state == WorkerState("stopped", None, "exit code 7")
+    assert sup.state == WorkerState("stopped", None, "exit code 7", "failed")
 
     async with sup.use("a search") as client:
         pid2 = (await client.get("/pid")).json()
@@ -213,7 +213,7 @@ async def test_a_crash_fails_the_call_by_name_and_the_next_use_starts_again(make
             finally:
                 await killer
 
-    assert sup.state == WorkerState("stopped", None, "SIGKILL")
+    assert sup.state == WorkerState("stopped", None, "SIGKILL", "failed")
 
     async with sup.use("a search") as client:
         pid3 = (await client.get("/pid")).json()
@@ -304,7 +304,7 @@ async def test_idle_stops_only_after_the_last_use_and_names_the_time(make):
     timer.fire_last()
     await asyncio.wait_for(idle_done.wait(), 5)
     assert idle_calls == [True]
-    assert sup.state == WorkerState("stopped", None, "idle for 15 minutes")
+    assert sup.state == WorkerState("stopped", None, "idle for 15 minutes", "asleep")
 
     timer_short = FakeTimer()
     sup_short = make(idle_seconds=90, call_later=timer_short.call_later)
@@ -312,7 +312,7 @@ async def test_idle_stops_only_after_the_last_use_and_names_the_time(make):
         pass
     assert timer_short.delays == [90]
     assert await sup_short.stop_if_idle() is True
-    assert sup_short.state == WorkerState("stopped", None, "idle for 90 seconds")
+    assert sup_short.state == WorkerState("stopped", None, "idle for 90 seconds", "asleep")
 
 
 async def test_idle_leaves_a_worker_that_says_it_is_busy_or_says_nothing(make):
@@ -369,7 +369,7 @@ async def test_unload_is_refused_by_name_and_is_a_success_when_stopped(make):
     old_pid = pid_of(sup2)
     assert old_pid is not None
     assert await sup2.unload() is True
-    assert sup2.state == WorkerState("stopped", None, "unloaded")
+    assert sup2.state == WorkerState("stopped", None, "unloaded", "asleep")
     assert not psutil.pid_exists(old_pid)
     assert await sup2.unload() is False
 
@@ -409,6 +409,37 @@ async def test_a_use_that_arrives_during_a_stop_gets_a_new_process(monkeypatch, 
     assert sup.state == WorkerState("running", pid2, None)
 
 
+async def test_a_cancelled_start_keeps_how_the_worker_ended_before(make):
+    sup = make(env={"STUB_START_DELAY": "0.2"})
+    async with sup.use("a search"):
+        pass
+    await sup.unload()
+
+    async def call() -> None:
+        async with sup.use("a search"):
+            pass
+
+    task = asyncio.create_task(call())
+    while sup.state.pid is None:
+        await asyncio.sleep(0.01)
+    assert sup._start_task is not None
+    sup._start_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert sup.state == WorkerState("stopped", None, "unloaded", "asleep")
+
+
+async def test_cores_shutdown_puts_a_running_worker_to_sleep(make):
+    sup = make()
+    async with sup.use("a search"):
+        pass
+
+    await sup.shutdown()
+
+    assert sup.state == WorkerState("stopped", None, "stopped", "asleep")
+
+
 async def test_health_and_state_never_start_the_worker(make):
     sup = make()
     assert sup.state == WorkerState("stopped", None, None)
@@ -421,7 +452,7 @@ async def test_health_and_state_never_start_the_worker(make):
 
     assert await sup.unload() is True
     assert await sup.health() is None
-    assert sup.state == WorkerState("stopped", None, "unloaded")
+    assert sup.state == WorkerState("stopped", None, "unloaded", "asleep")
 
 
 async def test_shutdown_during_a_start_leaves_no_process(make):
@@ -505,7 +536,7 @@ async def test_mid_probe_exit_in_stop_if_idle_and_unload_retires_client(make, mo
     async def kill_and_read_state(_client: httpx.AsyncClient) -> WorkerHealth | None:
         os.kill(proc1.pid, signal.SIGKILL)
         await asyncio.to_thread(proc1.wait, 2)
-        assert sup.state == WorkerState("stopped", None, "SIGKILL")
+        assert sup.state == WorkerState("stopped", None, "SIGKILL", "failed")
         assert sup._proc is None
         return None
 
@@ -525,7 +556,7 @@ async def test_mid_probe_exit_in_stop_if_idle_and_unload_retires_client(make, mo
     async def kill_and_read_state_2(_client: httpx.AsyncClient) -> WorkerHealth | None:
         os.kill(proc2.pid, signal.SIGKILL)
         await asyncio.to_thread(proc2.wait, 2)
-        assert sup2.state == WorkerState("stopped", None, "SIGKILL")
+        assert sup2.state == WorkerState("stopped", None, "SIGKILL", "failed")
         assert sup2._proc is None
         return None
 
@@ -547,6 +578,7 @@ async def test_unwritable_log_dir_raises_rag_start_failed_and_sets_cause(make, t
     assert sup.state.state == "stopped"
     assert sup.state.cause is not None
     assert exc_info.value.cause == sup.state.cause
+    assert sup.state.ended == "failed"
 
 
 async def test_transport_error_retires_client_even_when_state_already_reaped_proc(make):
@@ -558,7 +590,7 @@ async def test_transport_error_retires_client_even_when_state_already_reaped_pro
             assert proc is not None
             os.kill(pid, signal.SIGKILL)
             await asyncio.to_thread(proc.wait, 2)
-            assert sup.state == WorkerState("stopped", None, "SIGKILL")
+            assert sup.state == WorkerState("stopped", None, "SIGKILL", "failed")
             assert sup._proc is None
             raise httpx.ReadError("connection reset")
 
@@ -598,6 +630,7 @@ async def test_waiterless_failed_start_retrieves_exception(make):
         await asyncio.sleep(0)
         assert unhandled == []
         assert sup.state.cause is not None and "timed out" in sup.state.cause
+        assert sup.state.ended == "failed"
     finally:
         loop.set_exception_handler(prev_handler)
 

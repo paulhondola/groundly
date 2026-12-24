@@ -198,19 +198,19 @@ class SubjectInfo(_Strict):
 - It asks the three services with `asyncio.gather`. `Status` keeps its shape otherwise.
 - `groundly status` prints what it prints today.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Extend the exact `WorkerState` comparisons in `test_supervisor.py` with the new value: crash and failed start `failed`, idle and unloaded `asleep`. In `test_system.py`: `test_status_says_how_a_service_ended`; `test_a_computer_without_a_sandbox_has_no_ending`; `test_three_silent_services_are_asked_together` (three `health()` that never answer; the reply comes in under 1.5 s); add `ended="failed"` to `test_status_fits_every_clients_probe`. In `test_core_process.py` (slow): the SIGKILL test also expects `failed`.
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 `uv run --locked pytest tests/server/test_supervisor.py tests/server/test_system.py -q`
 
-- [ ] **Step 3: Implement, then regenerate the OpenAPI files**
+- [x] **Step 3: Implement, then regenerate the OpenAPI files**
 
-- [ ] **Step 4: Run both files, `tests/integration/test_core_process.py`, `tests/cli` and `tests/contracts` and see them pass**
+- [x] **Step 4: Run both files, `tests/integration/test_core_process.py`, `tests/cli` and `tests/contracts` and see them pass**
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `feat(system): say whether a stopped service is asleep or failed`
 

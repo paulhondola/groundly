@@ -11,6 +11,7 @@ from groundly_contracts.api import (
     CacheClearResult,
     CacheListing,
     CoreStatus,
+    Ended,
     JobCounts,
     ModelList,
     RagStatus,
@@ -71,6 +72,7 @@ class _Seen:
     memory_mb: int | None
     children_mb: int | None
     health: object | None = None
+    ended: Ended | None = None
 
 
 class GetStatusHandler:
@@ -94,7 +96,7 @@ class GetStatusHandler:
     async def _see(self, service: ServiceControl) -> _Seen:
         state = service.state
         if state.state == "stopped":
-            return _Seen("stopped", _cap_cause(state.cause), None, None)
+            return _Seen("stopped", _cap_cause(state.cause), None, None, ended=state.ended)
         memory, children = (
             (None, None)
             if state.pid is None
@@ -112,21 +114,30 @@ class GetStatusHandler:
         # "not_answering".
         after = service.state
         if after.state == "stopped":
-            return _Seen("stopped", _cap_cause(after.cause), None, None)
+            return _Seen("stopped", _cap_cause(after.cause), None, None, ended=after.ended)
         return _Seen("not_answering", None, memory, children)
 
-    async def _service(self, service: ServiceControl, cause: str | None = None) -> ServiceStatus:
+    async def _service(
+        self, service: ServiceControl, unavailable: str | None = None
+    ) -> ServiceStatus:
+        """`unavailable` says why this computer can't run the service at all, so it never ended."""
         seen = await self._see(service)
         return ServiceStatus(
             state=seen.state,
-            cause=cause or seen.cause,
+            cause=unavailable or seen.cause,
             memory_mb=seen.memory_mb,
             children_mb=seen.children_mb,
+            ended=None if unavailable else seen.ended,
         )
 
     async def handle(self, _query: GetStatus) -> Status:
         core_mb = await asyncio.to_thread(self._memory.memory_mb, os.getpid())
-        rag = await self._see(self._worker)
+        # Together, so three silent services cost one health deadline and not three.
+        rag, bridge, sandbox = await asyncio.gather(
+            self._see(self._worker),
+            self._service(self._bridge),
+            self._service(self._sandbox, platform_support().cause),
+        )
         return Status(
             version=VERSION,
             core=CoreStatus(memory_mb=core_mb),
@@ -136,10 +147,11 @@ class GetStatusHandler:
                 memory_mb=rag.memory_mb,
                 children_mb=rag.children_mb,
                 models=list(rag.health.loaded) if isinstance(rag.health, WorkerHealth) else [],
+                ended=rag.ended,
             ),
             jobs=JobCounts(running=self._jobs.working(), queued=self._jobs.queued()),
-            bridge=await self._service(self._bridge),
-            sandbox=await self._service(self._sandbox, platform_support().cause),
+            bridge=bridge,
+            sandbox=sandbox,
         )
 
 

@@ -1875,6 +1875,21 @@
             ],
             "title": "Children Mb"
           },
+          "ended": {
+            "anyOf": [
+              {
+                "enum": [
+                  "asleep",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended"
+          },
           "memory_mb": {
             "anyOf": [
               {
@@ -2373,6 +2388,21 @@
               }
             ],
             "title": "Children Mb"
+          },
+          "ended": {
+            "anyOf": [
+              {
+                "enum": [
+                  "asleep",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended"
           },
           "memory_mb": {
             "anyOf": [
