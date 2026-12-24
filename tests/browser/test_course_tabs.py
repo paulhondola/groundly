@@ -402,17 +402,23 @@ async def test_a_reading_that_failed_shows_its_cause(site, page):
 
 async def test_retry_repeats_a_failed_copy(site, page, monkeypatch):
     (site.folder / "a.md").write_text(NOTE["a.md"])
+    await read(site, path=str(site.folder), copy=True)
+    (site.folder / "later.md").write_text("# Later\n\nmore words\n")
 
     def down(self, work):
         raise RagUnavailable()
 
     with monkeypatch.context() as patched:
         patched.setattr(FixedWorker, "use", down)
-        failed = await read(site, path=str(site.folder))
+        failed = await read(site, path=str(site.folder), copy=True)
     assert failed["state"] == "failed", failed
-    (site.folder / "later.md").write_text("# Later\n\nmore words\n")
+    (course,) = (await site.client.get("/api/subjects")).json()["subjects"]
+    assert course["sources"][0]["mode"] == "copied", course
     await page.goto(f"{site.url}/s/demo?tab=material")
     await expect(page.get_by_text(failed["error"])).to_be_visible()
+    await expect(files(page)).to_contain_text("a.md")
+    await expect(files(page)).not_to_contain_text("later.md")
+    # Reading again would read Groundly's old copy: only the failed job holds the folder.
     await page.get_by_role("button", name="Retry").click()
     await expect(files(page)).to_contain_text("later.md", timeout=60_000)
     await expect(page.get_by_role("button", name="Retry")).to_have_count(0)
