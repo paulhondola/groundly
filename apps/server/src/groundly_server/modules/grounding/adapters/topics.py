@@ -6,9 +6,11 @@ from sqlalchemy.dialects.sqlite import insert
 
 from groundly_server.infra.db import run_unit_of_work
 from groundly_server.infra.subject_db import (
+    CURRENT_OUTCOME,
     SubjectDatabase,
     evidence_confirmations_table,
     evidence_table,
+    index_outcomes_table,
     materials_table,
     topic_evidence_table,
     topics_table,
@@ -86,13 +88,13 @@ class SqlMapStore:
                 _evidence.text,
             )
             .select_from(
-                evidence_table.join(materials_table, SAME_FILE).outerjoin(
-                    evidence_confirmations_table
-                )
+                evidence_table.join(materials_table, SAME_FILE)
+                .join(index_outcomes_table, CURRENT_OUTCOME)
+                .outerjoin(evidence_confirmations_table)
             )
             .where(
                 _materials.available,
-                _materials.status == "indexed",
+                index_outcomes_table.c.status == "indexed",
                 _materials.sha256 != _evidence.sha256,
                 # no confirmation, one at another revision, or one made before handles were kept
                 or_(

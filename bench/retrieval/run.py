@@ -603,8 +603,10 @@ def _read_indexed_files(subject_db: Path, corpus: Path) -> list[RagFile]:
     try:
         conn.execute("PRAGMA busy_timeout=5000")
         rows = conn.execute(
-            "SELECT source, relative_path, sha256 FROM materials "
-            "WHERE status = 'indexed' ORDER BY source, relative_path"
+            "SELECT m.source, m.relative_path, m.sha256 FROM materials AS m "
+            "JOIN index_outcomes AS o ON o.material_id = m.id "
+            "AND o.representation = 'default' AND o.sha256 = m.sha256 "
+            "WHERE o.status = 'indexed' ORDER BY m.source, m.relative_path"
         ).fetchall()
     finally:
         conn.close()

@@ -6,7 +6,6 @@ import pytest
 from groundly_server.infra.subject_db import (
     SubjectDatabase,
     evidence_table,
-    question_evidence_index,
     question_evidence_table,
     question_options_table,
     questions_table,
@@ -15,7 +14,7 @@ from groundly_server.infra.subject_db import (
 )
 from groundly_server.modules.subjects import Manifest
 from groundly_server.modules.subjects.adapters import FileRegistry
-from sqlalchemy import event, insert
+from sqlalchemy import Engine, event, insert
 from sqlalchemy.exc import IntegrityError
 
 SCHEMA_1 = """
@@ -64,9 +63,93 @@ INSERT INTO topic_evidence VALUES (1, 1, 0, 2.0);
 PRAGMA user_version = 2;
 """
 )
-MATERIAL = (1, "a", "x.pdf", "s", 10, 1, "indexed", 1, 1, 2, None, "t")
-V2_TABLES = {"topics", "evidence", "evidence_confirmations", "topic_evidence"}
-NEW_TABLES = V2_TABLES | {"questions", "question_options", "question_evidence"}
+SCHEMA_4 = """
+CREATE TABLE subject (name TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (name));
+CREATE TABLE materials (
+    id INTEGER NOT NULL, source TEXT NOT NULL, relative_path TEXT NOT NULL,
+    sha256 TEXT NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL,
+    status TEXT NOT NULL, available BOOLEAN NOT NULL, pages INTEGER, chunks INTEGER NOT NULL,
+    error TEXT, indexed_at TEXT NOT NULL,
+    PRIMARY KEY (id), UNIQUE (source, relative_path),
+    CONSTRAINT material_status CHECK (status IN ('indexed','failed','skipped'))
+);
+CREATE TABLE topics (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, parent_id INTEGER, position INTEGER NOT NULL,
+    title TEXT NOT NULL, summary TEXT NOT NULL,
+    FOREIGN KEY(parent_id) REFERENCES topics (id) ON DELETE CASCADE
+);
+CREATE TABLE evidence (
+    id INTEGER NOT NULL, handle TEXT NOT NULL, source TEXT NOT NULL,
+    relative_path TEXT NOT NULL, sha256 TEXT NOT NULL, page INTEGER, heading_path TEXT,
+    text TEXT NOT NULL, representation TEXT NOT NULL, profile TEXT NOT NULL,
+    created_at TEXT NOT NULL, PRIMARY KEY (id), UNIQUE (handle)
+);
+CREATE TABLE evidence_confirmations (
+    evidence_id INTEGER NOT NULL, sha256 TEXT NOT NULL, page INTEGER, handle TEXT,
+    PRIMARY KEY (evidence_id), FOREIGN KEY(evidence_id) REFERENCES evidence (id) ON DELETE CASCADE
+);
+CREATE TABLE topic_evidence (
+    topic_id INTEGER NOT NULL, evidence_id INTEGER NOT NULL, position INTEGER NOT NULL,
+    score FLOAT NOT NULL, PRIMARY KEY (topic_id, evidence_id),
+    FOREIGN KEY(topic_id) REFERENCES topics (id) ON DELETE CASCADE,
+    FOREIGN KEY(evidence_id) REFERENCES evidence (id) ON DELETE RESTRICT
+);
+CREATE TABLE questions (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, topic_id INTEGER NOT NULL, kind TEXT NOT NULL,
+    stem TEXT NOT NULL, code TEXT, reference_answer TEXT, created_at TEXT NOT NULL,
+    CONSTRAINT question_kind CHECK (kind IN ('single','multiple','open')),
+    FOREIGN KEY(topic_id) REFERENCES topics (id) ON DELETE RESTRICT
+);
+CREATE INDEX ix_questions_topic_id ON questions (topic_id);
+CREATE TABLE question_options (
+    question_id INTEGER NOT NULL, position INTEGER NOT NULL, text TEXT NOT NULL,
+    correct BOOLEAN NOT NULL, PRIMARY KEY (question_id, position),
+    FOREIGN KEY(question_id) REFERENCES questions (id) ON DELETE CASCADE
+);
+CREATE TABLE question_evidence (
+    question_id INTEGER NOT NULL, evidence_id INTEGER NOT NULL, position INTEGER NOT NULL,
+    PRIMARY KEY (question_id, evidence_id),
+    FOREIGN KEY(question_id) REFERENCES questions (id) ON DELETE CASCADE,
+    FOREIGN KEY(evidence_id) REFERENCES evidence (id) ON DELETE RESTRICT
+);
+CREATE INDEX ix_question_evidence_evidence_id ON question_evidence (evidence_id);
+INSERT INTO subject VALUES ('os','t');
+INSERT INTO materials VALUES (1,'a','x.pdf','s',10,1,'indexed',1,1,2,NULL,'t');
+INSERT INTO topics VALUES (1, NULL, 0, 'Deadlock', 'circular wait');
+INSERT INTO evidence VALUES (1, 'h1', 'a', 'x.pdf', 's', 1, 'Intro', 'circular wait',
+    'default', 'topic-gate-1', 't');
+INSERT INTO evidence_confirmations VALUES (1, 's2', 3, 'h2');
+INSERT INTO topic_evidence VALUES (1, 1, 0, 2.0);
+PRAGMA user_version = 4;
+"""
+SCHEMA_3 = SCHEMA_4.replace(
+    "CREATE INDEX ix_question_evidence_evidence_id ON question_evidence (evidence_id);", ""
+).replace("PRAGMA user_version = 4;", "PRAGMA user_version = 3;")
+SCHEMAS = {1: SCHEMA_1, 2: SCHEMA_2, 3: SCHEMA_3, 4: SCHEMA_4}
+# id, source, relative_path, sha256, size, mtime_ns, status, available, pages, chunks, error,
+# indexed_at: the first is in every script above.
+MATERIALS = [
+    (1, "a", "x.pdf", "s", 10, 1, "indexed", 1, 1, 2, None, "t"),
+    (2, "a", "bad.pdf", "f", 11, 2, "failed", 1, None, 0, "no text layer", "t2"),
+    (3, "a", "notes.bin", "k", 12, 3, "skipped", 1, None, 0, "unsupported", "t3"),
+    (4, "b", "gone.pdf", "g", 13, 4, "indexed", 0, 7, 9, None, "t4"),
+    (5, "b", "copied.pdf", "c", 14, -1, "indexed", 1, 2, 3, None, "t5"),
+]
+QUESTIONS = """
+INSERT INTO questions VALUES (1, 1, 'open', 'Why?', NULL, 'Because.', 't');
+INSERT INTO question_options VALUES (1, 0, 'yes', 1);
+INSERT INTO question_evidence VALUES (1, 1, 0);
+"""
+NEW_TABLES = {
+    "topics",
+    "evidence",
+    "evidence_confirmations",
+    "topic_evidence",
+    "questions",
+    "question_options",
+    "question_evidence",
+    "index_outcomes",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -74,81 +157,110 @@ def os_subject(tmp_path):
     FileRegistry(tmp_path).write_manifest(Manifest("os", None, "t"))
 
 
-def _schema_1(tmp_path):
+def _old(tmp_path, version):
     path = tmp_path / "subjects" / "os" / "subject.db"
     with sqlite3.connect(path) as c:
         c.execute("PRAGMA journal_mode=WAL")
-        c.executescript(SCHEMA_1)
+        c.executescript(SCHEMAS[version])
+        c.executemany(f"INSERT INTO materials VALUES ({','.join('?' * 12)})", MATERIALS[1:])
+        if version >= 3:
+            c.executescript(QUESTIONS)
     return path
 
 
-def _schema_2(tmp_path):
-    path = tmp_path / "subjects" / "os" / "subject.db"
+def _query(path, sql):
     with sqlite3.connect(path) as c:
-        c.execute("PRAGMA journal_mode=WAL")
-        c.executescript(SCHEMA_2)
-    return path
+        return c.execute(sql).fetchall()
 
 
 def _state(path):
+    """The schema, every row and the version."""
     with sqlite3.connect(path) as c:
-        return (
-            c.execute("PRAGMA user_version").fetchone()[0],
-            {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")},
-            c.execute("SELECT * FROM materials").fetchall(),
-        )
-
-
-def _rows(path):
-    """Every row of the version 2 tables, with the columns they have."""
-    with sqlite3.connect(path) as c:
-        return {
-            t: (
-                [r[1] for r in c.execute(f"PRAGMA table_info({t})")],
-                c.execute(f"SELECT * FROM {t}").fetchall(),
-            )
-            for t in sorted(V2_TABLES)
+        schema = c.execute("SELECT type, name, sql FROM sqlite_master ORDER BY name").fetchall()
+        rows = {
+            name: c.execute(f"SELECT * FROM {name}").fetchall()
+            for kind, name, _ in schema
+            if kind == "table"
         }
+        return c.execute("PRAGMA user_version").fetchone()[0], schema, rows
 
 
-def test_a_schema_1_file_keeps_its_materials(tmp_path):
-    path = _schema_1(tmp_path)
-    SubjectDatabase(tmp_path).engine("os")
-    version, tables, materials = _state(path)
-    assert version == 4 and NEW_TABLES <= tables
-    assert materials == [MATERIAL]
-
-
-def test_a_schema_2_file_keeps_every_row_and_gains_the_handle_column(tmp_path):
-    path = _schema_2(tmp_path)
-    before = _rows(path)
-    SubjectDatabase(tmp_path).engine("os")
-    version, tables, materials = _state(path)
-    assert version == 4 and NEW_TABLES <= tables and materials == [MATERIAL]
-    after = _rows(path)
-    for table, (columns, rows) in before.items():
-        if table == "evidence_confirmations":
-            assert after[table] == ([*columns, "handle"], [(*rows[0], None)])
-        else:
-            assert after[table] == (columns, rows)
-
-
-def _schema_3(tmp_path):
-    """Schema 4 without its one addition, the index on question_evidence."""
-    path = tmp_path / "subjects" / "os" / "subject.db"
-    SubjectDatabase(tmp_path).engine("os")
+def _others(path):
+    """Every table but the two the upgrade rebuilds, by column name."""
+    tables = {r[0] for r in _query(path, "SELECT name FROM sqlite_master WHERE type='table'")}
+    found = {}
     with sqlite3.connect(path) as c:
-        c.executescript("""
-            INSERT INTO materials VALUES (1,'a','x.pdf','s',10,1,'indexed',1,1,2,NULL,'t');
-            INSERT INTO topics VALUES (1, NULL, 0, 'Deadlock', 'circular wait');
-            INSERT INTO evidence VALUES (1, 'h1', 'a', 'x.pdf', 's', 1, 'Intro', 'circular wait',
-                'default', 'question-gate-1', 't');
-            INSERT INTO questions VALUES (1, 1, 'open', 'Why?', NULL, 'Because.', 't');
-            INSERT INTO question_evidence VALUES (1, 1, 0);
-            DROP INDEX IF EXISTS ix_question_evidence_evidence_id;
-            PRAGMA user_version = 3;
-        """)
-    return path
+        c.row_factory = sqlite3.Row
+        for table in tables - {"materials", "index_outcomes", "sqlite_sequence"}:
+            found[table] = [dict(row) for row in c.execute(f"SELECT * FROM {table}")]
+    return found
+
+
+JOINED = """
+SELECT m.id, m.source, m.relative_path, m.sha256, m.size, m.mtime_ns, o.status, m.available,
+    o.pages, o.chunks, o.error, o.indexed_at
+FROM materials m JOIN index_outcomes o
+    ON o.material_id = m.id AND o.representation = 'default' AND o.sha256 = m.sha256
+ORDER BY m.id
+"""
+TWO_TABLES = (
+    "SELECT sql FROM sqlite_master WHERE name IN ('materials','index_outcomes') ORDER BY name"
+)
+
+
+@pytest.mark.parametrize("version", [1, 2, 3, 4])
+def test_each_earlier_version_upgrades_and_reads_back_equal(tmp_path, version):
+    path = _old(tmp_path, version)
+    before = _others(path)
+    SubjectDatabase(tmp_path).engine("os")
+    assert _state(path)[0] == 5
+    assert NEW_TABLES <= set(_state(path)[2])
+    assert _query(path, JOINED) == MATERIALS
+    assert _query(path, "SELECT count(*) FROM index_outcomes") == [(len(MATERIALS),)]
+    after = _others(path)
+    for table, rows in before.items():
+        if table == "evidence_confirmations" and version == 2:
+            rows = [{**row, "handle": None} for row in rows]
+        assert after[table] == rows, table
+    for table in after.keys() - before.keys():
+        assert after[table] == [], table
+    assert _query(path, "PRAGMA foreign_key_check") == []
+    assert _query(path, "PRAGMA integrity_check") == [("ok",)]
+
+    fresh = tmp_path / "fresh"
+    FileRegistry(fresh).write_manifest(Manifest("os", None, "t"))
+    SubjectDatabase(fresh).engine("os")
+    assert _query(path, TWO_TABLES) == _query(fresh / "subjects/os/subject.db", TWO_TABLES)
+    assert len(_query(path, TWO_TABLES)) == 2
+
+
+@pytest.mark.parametrize("version", [1, 2, 3, 4])
+def test_an_upgrade_that_fails_halfway_leaves_the_old_file_usable(tmp_path, version):
+    """Each statement of the upgrade fails in turn, until the upgrade gets through them all."""
+    for failing in range(1, 200):
+        home = tmp_path / str(failing)
+        FileRegistry(home).write_manifest(Manifest("os", None, "t"))
+        path = _old(home, version)
+        before = _state(path)
+        ran = []
+
+        def fail(*_args, ran=ran, failing=failing):
+            ran.append(1)
+            if len(ran) == failing:
+                raise RuntimeError("disk full")
+
+        event.listen(Engine, "after_cursor_execute", fail)
+        try:
+            SubjectDatabase(home).engine("os")
+            break
+        except RuntimeError as error:
+            assert str(error) == "disk full"
+        finally:
+            event.remove(Engine, "after_cursor_execute", fail)
+        assert _state(path) == before, failing
+        SubjectDatabase(home).engine("os")
+        assert _query(path, JOINED) == MATERIALS
+    assert failing > 8, "the upgrade ran too few statements to have been made to fail"
 
 
 def _evidence_lookup(path):
@@ -157,86 +269,16 @@ def _evidence_lookup(path):
         return " ".join(row[3] for row in plan)
 
 
-@pytest.mark.parametrize("schema", [None, _schema_1, _schema_2, _schema_3])
-def test_deleting_evidence_never_scans_the_questions_citing_it(tmp_path, schema):
-    path = schema(tmp_path) if schema else tmp_path / "subjects" / "os" / "subject.db"
+@pytest.mark.parametrize("version", [None, 1, 2, 3, 4])
+def test_deleting_evidence_never_scans_the_questions_citing_it(tmp_path, version):
+    path = _old(tmp_path, version) if version else tmp_path / "subjects" / "os" / "subject.db"
     SubjectDatabase(tmp_path).engine("os")
     assert "ix_question_evidence_evidence_id" in _evidence_lookup(path)
 
 
-def test_a_schema_3_file_keeps_every_row(tmp_path):
-    path = _schema_3(tmp_path)
-    before = _rows(path)
-    SubjectDatabase(tmp_path).engine("os")
-    version, _, materials = _state(path)
-    assert version == 4 and materials == [MATERIAL]
-    assert _rows(path) == before
-    with sqlite3.connect(path) as c:
-        assert c.execute("SELECT id, stem FROM questions").fetchall() == [(1, "Why?")]
-        assert c.execute("SELECT * FROM question_evidence").fetchall() == [(1, 1, 0)]
-
-
-def test_a_failed_upgrade_changes_nothing(tmp_path):
-    path = _schema_1(tmp_path)
-
-    def fail(*_args, **_kwargs):
-        raise RuntimeError("disk full")
-
-    database = SubjectDatabase(tmp_path)
-    event.listen(topics_table, "after_create", fail)
-    try:
-        with pytest.raises(RuntimeError, match="disk full"):
-            database.engine("os")
-    finally:
-        event.remove(topics_table, "after_create", fail)
-    assert _state(path) == (1, {"materials", "subject"}, [MATERIAL])
-    database.engine("os")
-    assert _state(path)[0] == 4
-
-
-def test_a_failed_upgrade_from_schema_2_changes_nothing(tmp_path):
-    path = _schema_2(tmp_path)
-    before, state = _rows(path), _state(path)
-
-    def fail(*_args, **_kwargs):
-        raise RuntimeError("disk full")
-
-    database = SubjectDatabase(tmp_path)
-    event.listen(question_evidence_table, "after_create", fail)
-    try:
-        with pytest.raises(RuntimeError, match="disk full"):
-            database.engine("os")
-    finally:
-        event.remove(question_evidence_table, "after_create", fail)
-    assert _state(path) == state and state[0] == 2
-    assert _rows(path) == before  # the handle column is not there either
-    database.engine("os")
-    assert _state(path)[0] == 4
-
-
-def test_a_failed_upgrade_from_schema_3_changes_nothing(tmp_path, monkeypatch):
-    path = _schema_3(tmp_path)
-    before, state = _rows(path), _state(path)
-    real = question_evidence_index.create
-
-    def create_then_fail(conn):
-        real(conn)
-        raise RuntimeError("disk full")
-
-    with monkeypatch.context() as broken:
-        broken.setattr(question_evidence_index, "create", create_then_fail)
-        with pytest.raises(RuntimeError, match="disk full"):
-            SubjectDatabase(tmp_path).engine("os")
-    assert _state(path) == state and state[0] == 3
-    assert _rows(path) == before
-    assert "ix_question_evidence_evidence_id" not in _evidence_lookup(path)
-    SubjectDatabase(tmp_path).engine("os")
-    assert _state(path)[0] == 4
-
-
-@pytest.mark.parametrize("schema", [_schema_1, _schema_2, _schema_3])
-def test_two_processes_can_open_an_old_file_at_once(tmp_path, schema):
-    path = schema(tmp_path)
+@pytest.mark.parametrize("version", [1, 2, 3, 4])
+def test_two_processes_can_open_an_old_file_at_once(tmp_path, version):
+    path = _old(tmp_path, version)
     databases = [SubjectDatabase(tmp_path), SubjectDatabase(tmp_path)]
     barrier = threading.Barrier(2)
 
@@ -246,7 +288,21 @@ def test_two_processes_can_open_an_old_file_at_once(tmp_path, schema):
 
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(open_it, databases, timeout=10))  # re-raises what either thread raised
-    assert _state(path)[0] == 4
+    assert _state(path)[0] == 5
+    assert _query(path, JOINED) == MATERIALS
+
+
+def test_deleting_a_material_deletes_its_outcomes(tmp_path):
+    path = _old(tmp_path, 4)
+    engine = SubjectDatabase(tmp_path).engine("os")
+    with engine.begin() as c:
+        c.exec_driver_sql("DELETE FROM materials WHERE id = 1")
+    assert _query(path, "SELECT material_id FROM index_outcomes ORDER BY 1") == [
+        (2,),
+        (3,),
+        (4,),
+        (5,),
+    ]
 
 
 def test_foreign_keys_are_enforced(tmp_path):

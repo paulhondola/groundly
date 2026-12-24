@@ -132,21 +132,21 @@ def failed(self) -> bool: ...      # available and status == "failed"
 - `_read_indexed_files` in the bench joins `index_outcomes` the same way in its SQL text.
 - `test_storage_ownership.py` covers both tables: `is_materials` accepts `index_outcomes_table`, `RAW_WRITE` matches `index_outcomes`, and `test_the_check_sees_every_way_to_write` gains one case of each.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `test_subject_db.py`, freeze literal DDL for versions 3 and 4 (today's `_schema_3` builds its file with the current code, which stops working here). Take version 4's from `sqlite_master` of a file that the unchanged code creates; version 3's is the same without `ix_question_evidence_evidence_id`. Then: `test_each_earlier_version_upgrades_and_reads_back_equal`, parametrized over 1 to 4, with an indexed, a failed, a skipped, an unavailable and an `mtime_ns=-1` row, plus a map, evidence, confirmations and questions where the version had them. It asserts that the two tables joined give exactly the old rows with their ids, that every other table is equal, that `PRAGMA foreign_key_check` and `integrity_check` are clean, and that the DDL of both new tables equals a fresh file's. `test_an_upgrade_that_fails_halfway_leaves_the_old_file_usable`, for 1 to 4: make each statement of the upgrade fail in turn, compare the file's schema, rows and version with before, then upgrade it. `test_two_processes_can_open_an_old_file_at_once` gains version 4. `test_deleting_a_material_deletes_its_outcomes`.
 
 In `test_subjects_store.py`: `test_a_changed_revision_keeps_the_old_outcome` (save indexed at `a`, save the same file at `b` with `status=None`, read: `waiting`, `changed`; save it back at `a` with `status=None`, read: `searchable`, not `changed`); `test_a_new_file_waits_without_being_changed`; `test_a_result_replaces_the_one_before`; `test_saving_keeps_a_materials_id`. The version there is 5, and "too new" is 6.
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 `uv run --locked pytest tests/server/test_subject_db.py tests/server/test_subjects_store.py tests/architecture/test_storage_ownership.py -q`
 
-- [ ] **Step 3: Implement, and move the hand-written rows of the other tests to the two tables**
+- [x] **Step 3: Implement, and move the hand-written rows of the other tests to the two tables**
 
-- [ ] **Step 4: Run `tests/server`, `tests/architecture`, `tests/bench`, `tests/integration/test_topic_map.py`, `tests/integration/test_questions.py`, `tests/integration/test_export_http.py` and `tests/integration/test_import_http.py` and see them pass**
+- [x] **Step 4: Run `tests/server`, `tests/architecture`, `tests/bench`, `tests/integration/test_topic_map.py`, `tests/integration/test_questions.py`, `tests/integration/test_export_http.py` and `tests/integration/test_import_http.py` and see them pass**
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `feat(subjects): store what an index did apart from what the scan found`
 

@@ -264,7 +264,7 @@ async def test_the_search_holds_no_admission_and_no_transaction(demo):
             pass
         with sqlite3.connect(demo.home / "subjects" / "os" / "subject.db", timeout=0) as conn:
             conn.execute("BEGIN IMMEDIATE")
-            conn.execute("UPDATE materials SET chunks = 2")
+            conn.execute("UPDATE materials SET size = 2")
         checked.append(True)
 
     demo.search.during = probe

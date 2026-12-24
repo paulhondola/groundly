@@ -7,8 +7,10 @@ from sqlalchemy import Connection, Table, and_, delete, select
 from sqlalchemy.dialects.sqlite import insert
 
 from groundly_server.infra.subject_db import (
+    CURRENT_OUTCOME,
     evidence_confirmations_table,
     evidence_table,
+    index_outcomes_table,
     materials_table,
     question_evidence_table,
     topic_evidence_table,
@@ -125,12 +127,13 @@ def evidence_by_owner(
             _evidence.handle,
             _materials.sha256.label("file_sha256"),
             _materials.available,
-            _materials.status,
+            index_outcomes_table.c.status,
         )
         .select_from(
             link.join(evidence_table)
             .outerjoin(evidence_confirmations_table)
             .outerjoin(materials_table, SAME_FILE)
+            .outerjoin(index_outcomes_table, CURRENT_OUTCOME)
         )
         .order_by(owner_column, link.c.position)
     )

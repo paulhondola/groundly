@@ -11,7 +11,6 @@ import pytest
 from groundly_server.infra.subject_db import (
     SubjectDatabase,
     evidence_table,
-    materials_table,
 )
 from groundly_server.modules.grounding import (
     Citation,
@@ -39,6 +38,8 @@ from groundly_server.modules.subjects import Manifest
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from sqlalchemy import insert, select, update
 
+from tests.server.material_rows import change_material, insert_material
+
 SHA, SHA2, SHA3 = "a" * 64, "b" * 64, "c" * 64
 BOTH = ("map", "questions")
 FILES = {("course", "a.pdf"): SHA, ("course", "b.pdf"): SHA}
@@ -53,19 +54,7 @@ def _subject(home, *paths):
     database = SubjectDatabase(home)
     with database.engine("os").begin() as conn:
         for path in paths:
-            conn.execute(
-                insert(materials_table).values(
-                    source="course",
-                    relative_path=path,
-                    sha256=SHA,
-                    size=1,
-                    mtime_ns=1,
-                    status="indexed",
-                    available=True,
-                    chunks=1,
-                    indexed_at="t",
-                )
-            )
+            insert_material(conn, path, SHA)
     return database
 
 
@@ -152,11 +141,7 @@ async def test_a_dump_loads_back_equal(database, staged, tmp_path):
     maps, _ = await _fill(database)
     # b.pdf gets a newer revision, and one of its passages is found again in it
     with database.engine("os").begin() as conn:
-        conn.execute(
-            update(materials_table)
-            .where(materials_table.c.relative_path == "b.pdf")
-            .values(sha256=SHA2)
-        )
+        change_material(conn, "b.pdf", sha256=SHA2)
     await maps.confirm("os", [Confirmation(_handle(4), SHA2, 9, _handle(40))])
     counts = await _transfer(database).dump("os", tmp_path / "data", BOTH)
     assert counts == MapCounts(4, 3)

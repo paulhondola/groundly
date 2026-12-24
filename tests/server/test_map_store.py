@@ -5,7 +5,7 @@ import sqlite3
 import threading
 
 import pytest
-from groundly_server.infra.subject_db import SubjectDatabase, materials_table
+from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.grounding import MapChanged, MaterialChanged
 from groundly_server.modules.grounding.adapters import SqlMapStore
 from groundly_server.modules.grounding.adapters import topics as topic_adapters
@@ -18,8 +18,9 @@ from groundly_server.modules.grounding.domain import (
 )
 from groundly_server.modules.subjects import Manifest
 from groundly_server.modules.subjects.adapters import FileRegistry
-from sqlalchemy import insert, update
 from sqlalchemy.exc import IntegrityError
+
+from tests.server.material_rows import change_material, insert_material
 
 
 @pytest.fixture
@@ -38,26 +39,12 @@ def store(database):
 
 def _file(database, path, sha="s1", available=True, status="indexed"):
     with database.engine("os").begin() as conn:
-        conn.execute(
-            insert(materials_table).values(
-                source="course",
-                relative_path=path,
-                sha256=sha,
-                size=1,
-                mtime_ns=1,
-                status=status,
-                available=available,
-                chunks=1,
-                indexed_at="t",
-            )
-        )
+        insert_material(conn, path, sha, available, status)
 
 
 def _change(database, path, **values):
     with database.engine("os").begin() as conn:
-        conn.execute(
-            update(materials_table).where(materials_table.c.relative_path == path).values(**values)
-        )
+        change_material(conn, path, **values)
 
 
 def _passage(handle, path="a.pdf", sha="s1", page=1, score=2.0):

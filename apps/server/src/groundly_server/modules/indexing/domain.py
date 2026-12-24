@@ -30,7 +30,7 @@ class Recorded:
     sha256: str
     size: int
     mtime_ns: int
-    status: str
+    status: str | None
     available: bool
 
 

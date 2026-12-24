@@ -19,13 +19,14 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    and_,
     select,
 )
 
 from groundly_server.infra.db import sqlite_engine
 from groundly_server.modules.subjects import StoreTooNew, SubjectNotFound
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 metadata = MetaData()
 subject_table = Table(
@@ -34,6 +35,7 @@ subject_table = Table(
     Column("name", Text, primary_key=True),
     Column("created_at", Text, nullable=False),
 )
+# What the last scans know of each file. `available` means the last recorded scan found it.
 materials_table = Table(
     "materials",
     metadata,
@@ -43,15 +45,33 @@ materials_table = Table(
     Column("sha256", Text, nullable=False),
     Column("size", Integer, nullable=False),
     Column("mtime_ns", Integer, nullable=False),
-    Column("status", Text, nullable=False),
     Column("available", Boolean, nullable=False),
+    UniqueConstraint("source", "relative_path"),
+)
+# What an index did with one material, at the revision it did it.
+index_outcomes_table = Table(
+    "index_outcomes",
+    metadata,
+    Column(
+        "material_id", Integer, ForeignKey("materials.id", ondelete="CASCADE"), primary_key=True
+    ),
+    Column("representation", Text, primary_key=True),
+    Column("sha256", Text, nullable=False),
+    Column("status", Text, nullable=False),
     Column("pages", Integer),
     Column("chunks", Integer, nullable=False),
     Column("error", Text),
     Column("indexed_at", Text, nullable=False),
-    UniqueConstraint("source", "relative_path"),
-    CheckConstraint("status IN ('indexed','failed','skipped')", name="material_status"),
+    CheckConstraint("status IN ('indexed','failed','skipped')", name="outcome_status"),
 )
+REPRESENTATION = "default"
+# Join conditions. The representation belongs in ON: in a WHERE it would drop materials that
+# have no outcome.
+OUTCOME = and_(
+    index_outcomes_table.c.material_id == materials_table.c.id,
+    index_outcomes_table.c.representation == REPRESENTATION,
+)
+CURRENT_OUTCOME = and_(OUTCOME, index_outcomes_table.c.sha256 == materials_table.c.sha256)
 topics_table = Table(
     "topics",
     metadata,
@@ -141,6 +161,22 @@ def created_at(conn: Connection) -> str:
     return conn.execute(select(subject_table.c.created_at)).scalar_one()
 
 
+def _split_materials(conn: Connection) -> None:
+    """Each row of `materials_old` keeps its id, and its result becomes its outcome at the
+    row's revision. The old table goes last: dropping it first would lose both."""
+    conn.exec_driver_sql(
+        "INSERT INTO materials (id, source, relative_path, sha256, size, mtime_ns, available) "
+        "SELECT id, source, relative_path, sha256, size, mtime_ns, available FROM materials_old"
+    )
+    conn.exec_driver_sql(
+        "INSERT INTO index_outcomes "
+        "(material_id, representation, sha256, status, pages, chunks, error, indexed_at) "
+        "SELECT id, ?, sha256, status, pages, chunks, error, indexed_at FROM materials_old",
+        (REPRESENTATION,),
+    )
+    conn.exec_driver_sql("DROP TABLE materials_old")
+
+
 class SubjectDatabase:
     def __init__(self, home: Path) -> None:
         self._home = home
@@ -174,9 +210,14 @@ class SubjectDatabase:
                     conn.exec_driver_sql(
                         "ALTER TABLE evidence_confirmations ADD COLUMN handle TEXT"
                     )
+                # Renamed, not altered: SQLite can't drop a column that a check names.
+                if version > 0:
+                    conn.exec_driver_sql("ALTER TABLE materials RENAME TO materials_old")
                 metadata.create_all(conn)  # adds only the missing tables, with their indexes
                 if version == 3:
                     question_evidence_index.create(conn)
+                if version > 0:
+                    _split_materials(conn)
                 if version == 0:
                     conn.execute(
                         subject_table.insert().values(

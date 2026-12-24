@@ -78,13 +78,26 @@ class Material:
     sha256: str
     size: int
     mtime_ns: int
-    status: Literal["indexed", "failed", "skipped"]
-    available: bool
+    status: Literal["indexed", "failed", "skipped"] | None  # None: no outcome at `sha256`
+    available: bool  # the last recorded scan found the file
     pages: int | None
     chunks: int
     error: str | None
-    indexed_at: str
+    indexed_at: str | None
     id: int | None = None
+    changed: bool = False  # status is None and an outcome exists at another revision
+
+    @property
+    def searchable(self) -> bool:
+        return self.available and self.status == "indexed"
+
+    @property
+    def waiting(self) -> bool:
+        return self.available and self.status is None
+
+    @property
+    def failed(self) -> bool:
+        return self.available and self.status == "failed"
 
 
 class InvalidSourceName(ValueError):

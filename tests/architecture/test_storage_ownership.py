@@ -7,7 +7,9 @@ from pathlib import Path
 
 GROUNDING = Path(__file__).parents[2] / "apps/server/src/groundly_server/modules/grounding"
 WRITES = {"insert", "update", "delete"}
-RAW_WRITE = re.compile(r"\b(INTO|UPDATE|DELETE\s+FROM)\s+[\"`\[]?materials\b", re.IGNORECASE)
+RAW_WRITE = re.compile(
+    r"\b(INTO|UPDATE|DELETE\s+FROM)\s+[\"`\[]?(materials|index_outcomes)\b", re.IGNORECASE
+)
 
 
 def _writes_materials(source: str) -> list[int]:
@@ -15,7 +17,8 @@ def _writes_materials(source: str) -> list[int]:
     as SQL text."""
 
     def is_materials(node: ast.AST) -> bool:
-        return isinstance(node, ast.Name) and node.id == "materials_table"
+        tables = ("materials_table", "index_outcomes_table")
+        return isinstance(node, ast.Name) and node.id in tables
 
     lines = []
     for node in ast.walk(ast.parse(source)):
@@ -46,6 +49,8 @@ def test_the_check_sees_every_way_to_write():
         "materials_table.insert()",
         "conn.exec_driver_sql('UPDATE materials SET available = 0')",
         "conn.exec_driver_sql('INSERT INTO materials VALUES (1)')",
+        "insert(index_outcomes_table).values(a=1)",
+        "conn.exec_driver_sql('DELETE FROM index_outcomes')",
     ):
         assert _writes_materials(write) == [1], write
     assert _writes_materials("select(materials_table)") == []

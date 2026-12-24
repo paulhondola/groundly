@@ -8,6 +8,7 @@ PRACTICE = SERVER / "modules" / "practice"
 SUBJECT_TABLES = (
     "subject",
     "materials",
+    "index_outcomes",
     "topics",
     "evidence",
     "evidence_confirmations",

@@ -37,18 +37,62 @@ async def test_availability_flips_without_touching_outcomes(tmp_path):
     assert not m.available and m.status == "indexed"
 
 
-async def test_schema_is_version_4(tmp_path):
+async def test_schema_is_version_5(tmp_path):
     await SqlSubjectStore(SubjectDatabase(tmp_path)).save("os", [_m("a", "x.pdf", status="failed")])
     with sqlite3.connect(tmp_path / "subjects" / "os" / "subject.db") as c:
-        assert c.execute("pragma user_version").fetchone()[0] == 4
+        assert c.execute("pragma user_version").fetchone()[0] == 5
 
 
 async def test_a_newer_schema_is_named(tmp_path):
     folder = tmp_path / "subjects" / "os"
     with sqlite3.connect(folder / "subject.db") as c:
-        c.execute("PRAGMA user_version = 5")
-    with pytest.raises(StoreTooNew, match="schema 5"):
+        c.execute("PRAGMA user_version = 6")
+    with pytest.raises(StoreTooNew, match="schema 6"):
         await SqlSubjectStore(SubjectDatabase(tmp_path)).materials("os")
+
+
+async def _one(store):
+    (material,) = await store.materials("os")
+    return material
+
+
+async def test_a_changed_revision_keeps_the_old_outcome(tmp_path):
+    store = SqlSubjectStore(SubjectDatabase(tmp_path))
+    await store.save("os", [_m("a", "x.pdf", sha256="a")])
+    await store.save("os", [_m("a", "x.pdf", sha256="b", status=None)])
+    m = await _one(store)
+    assert m.waiting and m.changed and not m.searchable and not m.failed
+    assert (m.status, m.pages, m.chunks, m.error, m.indexed_at) == (None, None, 0, None, None)
+    await store.save("os", [_m("a", "x.pdf", sha256="a", status=None)])
+    m = await _one(store)
+    assert m.searchable and not m.changed and not m.waiting
+    assert (m.status, m.pages, m.chunks) == ("indexed", 1, 2)
+
+
+async def test_a_new_file_waits_without_being_changed(tmp_path):
+    store = SqlSubjectStore(SubjectDatabase(tmp_path))
+    await store.save("os", [_m("a", "x.pdf", status=None)])
+    m = await _one(store)
+    assert m.waiting and not m.changed and m.chunks == 0
+
+
+async def test_a_result_replaces_the_one_before(tmp_path):
+    store = SqlSubjectStore(SubjectDatabase(tmp_path))
+    await store.save("os", [_m("a", "x.pdf", sha256="a")])
+    await store.save("os", [_m("a", "x.pdf", sha256="b", status="failed")])
+    m = await _one(store)
+    assert m.failed and not m.changed
+    await store.save("os", [_m("a", "x.pdf", sha256="a", status=None)])
+    m = await _one(store)
+    assert m.waiting and m.changed, "the indexed outcome at `a` was replaced, not kept beside"
+
+
+async def test_saving_keeps_a_materials_id(tmp_path):
+    store = SqlSubjectStore(SubjectDatabase(tmp_path))
+    await store.save("os", [_m("a", "x.pdf"), _m("a", "y.pdf")])
+    before = [m.id for m in await store.materials("os")]
+    await store.save("os", [_m("a", "y.pdf", sha256="new"), _m("a", "x.pdf", status=None)])
+    assert [m.id for m in await store.materials("os")] == before and None not in before
 
 
 async def test_a_subject_without_a_manifest_is_never_recreated(tmp_path):
