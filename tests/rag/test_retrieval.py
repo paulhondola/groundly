@@ -1,6 +1,8 @@
+import math
+
 import pytest
 import sqlite_vec
-from groundly_contracts.rag import RagFile
+from groundly_contracts.rag import RagFile, RelativeFile
 from groundly_rag.channels import (
     CHANNELS,
     Bm25Channel,
@@ -114,7 +116,7 @@ class _StubChannel:
     def delete(self, conn, chunk_ids) -> None:
         pass
 
-    def search(self, conn, query, k) -> list[int]:
+    def search(self, conn, query, k, filtered=False) -> list[int]:
         return list(self._ranking[:k])
 
 
@@ -587,8 +589,8 @@ def test_channel_ranks_and_chunks_share_a_snapshot_until_reranking(tmp_path, mon
     reader = IndexStore(path, read_only=True)
     dense = DenseChannel.search
 
-    def replace_after_dense(self, conn, query, k):
-        ids = dense(self, conn, query, k)
+    def replace_after_dense(self, conn, query, k, filtered=False):
+        ids = dense(self, conn, query, k, filtered)
         writer.replace_file("s", "a.md", B, _chunks("orange"), emb.encode(["orange"]))
         return ids
 
@@ -777,8 +779,8 @@ def test_a_batch_reads_one_snapshot(tmp_path, monkeypatch):
     dense = DenseChannel.search
     replaced = []
 
-    def replace_after_first_dense(self, conn, query, k):
-        ids = dense(self, conn, query, k)
+    def replace_after_first_dense(self, conn, query, k, filtered=False):
+        ids = dense(self, conn, query, k, filtered)
         if not replaced:
             replaced.append(True)
             writer.replace_file("s", "a.md", B, _chunks("orange"), emb.encode(["orange"]))
@@ -796,3 +798,142 @@ def test_a_batch_reads_one_snapshot(tmp_path, monkeypatch):
     finally:
         reader.close()
         writer.close()
+
+
+RANKED = 80
+BEST = [RelativeFile(source="lec", relative_path=f"{i:02}.md") for i in range(60)]
+
+
+def _axis(angle: float) -> list[float]:
+    vector = [0.0] * EMBEDDING_DIM
+    vector[0], vector[1] = math.cos(angle), math.sin(angle)
+    return vector
+
+
+def _ranked_store(path, channels=CHANNELS):
+    """One passage a file, ranked by file number in every channel: farther from the query vector,
+    a lighter sparse weight, a longer text."""
+    store = IndexStore(path, channels=channels)
+    for i in range(RANKED):
+        encoded = [(_axis(i * 0.01), {1: (RANKED - i) / RANKED})]
+        store.replace_file("lec", f"{i:02}.md", A, _chunks("zephyr" + " pad" * i), encoded)
+    return store
+
+
+def _ranked_query(terms: int = 1) -> EncodedQuery:
+    sparse = dict.fromkeys(range(1, terms + 1), 1.0)
+    return EncodedQuery(text="zephyr", dense=_axis(0.0), sparse=sparse)
+
+
+def _search_ranked(store, leave_out=(), k=10):
+    hits = search(
+        store,
+        HashEmbedder(),
+        OverlapReranker(),
+        "zephyr",
+        k,
+        rerank=False,
+        encoded=_ranked_query(),
+        leave_out=leave_out,
+    )
+    return [h.relative_path for h in hits]
+
+
+@pytest.mark.parametrize(
+    ("channel", "terms"),
+    [(DenseChannel(), 1), (SparseChannel(), 1), (SparseChannel(), 451), (Bm25Channel(), 1)],
+    ids=["dense", "sparse", "sparse-many-terms", "bm25"],
+)
+def test_each_channel_ranks_as_if_the_files_were_not_there(tmp_path, channel, terms):
+    store = _ranked_store(tmp_path / "index.db", channels=(channel,))
+    eq = _ranked_query(terms)
+    ids = channel.search(store.conn, eq, RANKED)
+    full = [store.chunks(ids)[i][1] for i in ids]
+    left = {f.relative_path for f in BEST}
+    assert len(full) == RANKED and set(full[: len(BEST)]) == left
+
+    hits = search(
+        store,
+        HashEmbedder(),
+        OverlapReranker(),
+        "zephyr",
+        10,
+        rerank=False,
+        encoded=eq,
+        leave_out=BEST,
+    )
+    assert [h.relative_path for h in hits] == [p for p in full if p not in left][:10]
+
+
+def test_a_search_still_returns_k_hits(tmp_path):
+    store = _ranked_store(tmp_path / "index.db")
+    hits = _search_ranked(store, BEST)
+    assert len(hits) == 10
+    assert not set(hits) & {f.relative_path for f in BEST}
+
+
+def test_a_batch_leaves_the_same_files_out(tmp_path):
+    store = _ranked_store(tmp_path / "index.db")
+    results = search_many(
+        store,
+        HashEmbedder(),
+        OverlapReranker(),
+        ["zephyr", "zephyr pad"],
+        10,
+        rerank=False,
+        encoded=[_ranked_query(), _ranked_query()],
+        leave_out=BEST,
+    )
+    assert [[h.relative_path for h in hits] for hits in results] == [
+        _search_ranked(store, BEST)
+    ] * 2
+
+
+def test_names_the_index_does_not_hold_change_nothing(tmp_path):
+    store = _ranked_store(tmp_path / "index.db")
+    seen: list[str] = []
+    store.conn.set_trace_callback(seen.append)
+
+    def channel_sql(leave_out):
+        seen.clear()
+        hits = _search_ranked(store, leave_out)
+        return hits, [s for s in seen if " MATCH " in s or "sparse_terms st" in s]
+
+    absent = [RelativeFile(source="lec", relative_path="gone.md")]
+    assert channel_sql(absent) == channel_sql(())
+    assert not any("left_out" in s for s in channel_sql(absent)[1])
+    assert any("left_out" in s for s in channel_sql(BEST)[1])
+
+
+def test_names_match_exactly(tmp_path):
+    emb = HashEmbedder()
+    names = [
+        'a "b".md',
+        "a'b.md",
+        "a\\b.md",
+        "\U0001f393.md",
+        "a\tb.md",
+        "null",
+        "\u0103.md",  # composed
+        "a\u0306.md",  # decomposed: another file
+    ]
+    store = IndexStore(tmp_path / "index.db")
+    for name in names:
+        store.replace_file("lec", name, A, _chunks("zephyr"), emb.encode(["zephyr"]))
+    for name in names:
+        hits = search(
+            store,
+            emb,
+            OverlapReranker(),
+            "zephyr",
+            20,
+            rerank=False,
+            leave_out=[RelativeFile(source="lec", relative_path=name)],
+        )
+        assert sorted(h.relative_path for h in hits) == sorted(set(names) - {name})
+
+
+def test_20000_names_are_accepted(tmp_path):
+    store = _ranked_store(tmp_path / "index.db")
+    absent = [RelativeFile(source="lec", relative_path=f"gone-{i}.md") for i in range(19_999)]
+    assert _search_ranked(store, [*absent, BEST[0]], k=1) == ["01.md"]

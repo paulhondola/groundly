@@ -75,6 +75,11 @@ class RagCancelResponse(_Strict):
     found: bool
 
 
+class RelativeFile(_Strict):
+    source: SourceName
+    relative_path: RelativePath
+
+
 class RagSearchRequest(_Strict):
     subject: str
     representation: str = "default"
@@ -82,6 +87,7 @@ class RagSearchRequest(_Strict):
     k: int = Field(8, ge=1, le=50)
     explain: bool = False
     rerank: bool = True
+    leave_out: list[RelativeFile] = Field(default_factory=list)
 
 
 class RagHitExplain(_Strict):
@@ -117,6 +123,7 @@ class RagBatchSearchRequest(_Strict):
     queries: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1, max_length=150)
     k: int = Field(ge=1, le=50)
     rerank: bool = True
+    leave_out: list[RelativeFile] = Field(default_factory=list)
 
 
 class RagBatchSearchResponse(_Strict):
@@ -206,11 +213,6 @@ class RagIndexedFile(_Strict):
     source: SourceName
     relative_path: RelativePath
     sha256: Sha256
-
-
-class RelativeFile(_Strict):
-    source: SourceName
-    relative_path: RelativePath
 
 
 class RagTransferExportRequest(_Strict):

@@ -75,7 +75,7 @@ def test_replace_file_stores_and_replaces_chunks_and_channels(tmp_path):
             events.append(("delete", list(chunk_ids)))
             conn.executemany("DELETE FROM rec_marks WHERE chunk_id = ?", [(i,) for i in chunk_ids])
 
-        def search(self, conn, query, k) -> list[int]:
+        def search(self, conn, query, k, filtered=False) -> list[int]:
             return []
 
     emb = HashEmbedder()
@@ -421,7 +421,7 @@ def test_staged_swap_rolls_back_all_channels(tmp_path):
         def delete(self, conn, chunk_ids) -> None:
             pass
 
-        def search(self, conn, query, k) -> list[int]:
+        def search(self, conn, query, k, filtered=False) -> list[int]:
             return []
 
     failing_writer = IndexStore(index_path, channels=(*CHANNELS, _FailingFinalChannel()))

@@ -183,19 +183,19 @@ SELECT c.id FROM json_each(?) AS j CROSS JOIN chunks AS c
   Dense with a plain `NOT IN` picks its nearest `k` first and drops afterwards, without an error. BM25 with a list to keep takes 400 ms. Say both in a comment beside the SQL.
 - The temporary table belongs to the connection, and each request opens its own.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `test_retrieval.py`, on a store of 80 files of one passage where the 60 best matches in every channel belong to the files left out: `test_each_channel_ranks_as_if_the_files_were_not_there`, parametrized over dense, sparse with few query terms, sparse with 451 terms or more (the other SQL branch) and BM25: the result with `k=10` equals the unfiltered full ranking without the left-out passages, cut to 10. `test_a_search_still_returns_k_hits`. `test_a_batch_leaves_the_same_files_out`. `test_names_the_index_does_not_hold_change_nothing` (a trace callback on the connection sees the same channel SQL as without names). `test_names_match_exactly`: quotes, a backslash, an emoji, a tab, `null`, and composed against decomposed `ă` as two files. `test_20000_names_are_accepted`. `test_searches_at_the_same_time_do_not_share_their_lists`: two threads through `/search` in `test_app.py`, 20 rounds, one naming a file and one not.
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 `uv run --locked pytest tests/rag/test_retrieval.py tests/rag/test_app.py -q`
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
-- [ ] **Step 4: Run `tests/rag` and `tests/contracts` and see them pass**
+- [x] **Step 4: Run `tests/rag` and `tests/contracts` and see them pass**
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `feat(rag): leave files out of every channel before ranking`
 

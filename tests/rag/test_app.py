@@ -1885,3 +1885,41 @@ async def test_no_model_is_loaded_by_a_transfer(tmp_path):
             reply = await c.post(url, json=body)
             assert reply.status_code == 200, reply.text
         assert (await c.get("/health")).json()["loaded"] == []
+
+
+async def test_searches_at_the_same_time_do_not_share_their_lists(tmp_path, cached_models):
+    both = threading.Barrier(2, timeout=10)
+
+    class Together(HashEmbedder):
+        """Holds each query until the other has arrived, so both search at once."""
+
+        def encode(self, texts):
+            if texts == ["quantum"]:
+                both.wait()
+            return super().encode(texts)
+
+    app = create_app(
+        models=cached_models,
+        token="t",
+        home=tmp_path,
+        embedder=Together(),
+        reranker=OverlapReranker(),
+    )
+    files = []
+    for name in ("kept.md", "left.md"):
+        (tmp_path / name).write_text(f"quantum notes of {name}")
+        files.append({"source": "x", "path": str(tmp_path / name), "relative_path": name})
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app),
+        base_url="http://rag",
+        headers={"Authorization": "Bearer t"},
+    ) as c:
+        _outcomes(await c.post("/index", json=_body("s", files)))
+        query = {"subject": "s", "query": "quantum"}
+        leaving = {**query, "leave_out": [{"source": "x", "relative_path": "left.md"}]}
+        for _ in range(20):
+            replies = await asyncio.gather(
+                c.post("/search", json=leaving), c.post("/search", json=query)
+            )
+            found = [sorted(h["relative_path"] for h in r.json()["hits"]) for r in replies]
+            assert found == [["kept.md"], ["kept.md", "left.md"]]

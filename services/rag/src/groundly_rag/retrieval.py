@@ -1,9 +1,12 @@
 """Search orchestration: run channels, fuse with RRF, optional cross-encoder rerank."""
 
+import json
+import sqlite3
+from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 
-from groundly_contracts.rag import RagChunk, RagHit, RagHitExplain
+from groundly_contracts.rag import RagChunk, RagHit, RagHitExplain, RelativeFile
 from groundly_telemetry import traced
 
 from groundly_rag.channels import EncodedQuery
@@ -57,14 +60,32 @@ class _Candidate:
         return self.fused_score if self.rerank_score is None else self.rerank_score
 
 
+def _leave_out(conn: sqlite3.Connection, files: Sequence[RelativeFile]) -> bool:
+    """Put the passages of `files` in `temp.left_out`, inside the caller's snapshot. False when
+    the index holds none, so the channels run unfiltered. One bound JSON value holds every name:
+    a value per name exceeds SQLite's limit on large courses."""
+    if not files:
+        return False
+    conn.execute("CREATE TEMP TABLE IF NOT EXISTS left_out(chunk_id INTEGER PRIMARY KEY)")
+    conn.execute("DELETE FROM temp.left_out")
+    names = [(f.source, f.relative_path) for f in files]
+    found = conn.execute(
+        "INSERT OR IGNORE INTO temp.left_out "
+        "SELECT c.id FROM json_each(?) AS j CROSS JOIN chunks AS c "
+        "ON c.source = j.value ->> 0 AND c.relative_path = j.value ->> 1",
+        (json.dumps(names, ensure_ascii=False),),
+    )
+    return found.rowcount > 0
+
+
 def _candidates(
-    store: IndexStore, eq: EncodedQuery, pool: int, span=traced
+    store: IndexStore, eq: EncodedQuery, pool: int, filtered: bool, span=traced
 ) -> tuple[dict[str, list[int]], list[_Candidate]]:
     """Every channel's ranking and the fused passages, read inside the caller's snapshot."""
     rankings: dict[str, list[int]] = {}
     for ch in store.channels:
         with span(f"channel {ch.name}") as ch_span:
-            ids = ch.search(store.conn, eq, CHANNEL_K)
+            ids = ch.search(store.conn, eq, CHANNEL_K, filtered)
             if ch_span:
                 ch_span.set_attribute("groundly.count", len(ids))
             rankings[ch.name] = ids
@@ -132,6 +153,7 @@ def search(
     explain: bool = False,
     rerank: bool = True,
     encoded: EncodedQuery | None = None,
+    leave_out: Sequence[RelativeFile] = (),
 ) -> list[RagHit]:
     """Run every channel at depth CHANNEL_K, fuse with RRF, optionally rerank, return top k."""
     if k <= 0:
@@ -142,7 +164,7 @@ def search(
     # must come from one WAL snapshot. Release it before running the cross-encoder.
     with store.conn:
         store.conn.execute("BEGIN")
-        rankings, candidates = _candidates(store, eq, pool)
+        rankings, candidates = _candidates(store, eq, pool, _leave_out(store.conn, leave_out))
     if rerank:
         _rerank(reranker, [(query, candidates)])
 
@@ -182,6 +204,7 @@ def search_many(
     *,
     rerank: bool = True,
     encoded: list[EncodedQuery] | None = None,
+    leave_out: Sequence[RelativeFile] = (),
 ) -> list[list[RagHit]]:
     """`search` for many queries: one encode, one snapshot for all of them, reranked in groups."""
     if k <= 0:
@@ -190,9 +213,12 @@ def search_many(
     pool = max(RERANK_POOL, k) if rerank else k
     with store.conn:
         store.conn.execute("BEGIN")
+        filtered = _leave_out(store.conn, leave_out)
         with traced("channels", count=len(queries)):
             # No span per query: a batch holds up to 150 of them.
-            found = [_candidates(store, eq, pool, lambda _: nullcontext())[1] for eq in eqs]
+            found = [
+                _candidates(store, eq, pool, filtered, lambda _: nullcontext())[1] for eq in eqs
+            ]
     if rerank:
         _rerank(reranker, list(zip(queries, found, strict=True)))
     return [[_hit(c) for c in candidates[:k]] for candidates in found]

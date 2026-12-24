@@ -28,7 +28,12 @@ class Channel(Protocol):
 
     def delete(self, conn: sqlite3.Connection, chunk_ids: list[int]) -> None: ...
 
-    def search(self, conn: sqlite3.Connection, query: EncodedQuery, k: int) -> list[int]: ...
+    def search(
+        self, conn: sqlite3.Connection, query: EncodedQuery, k: int, filtered: bool = False
+    ) -> list[int]:
+        """With `filtered`, the passages in `temp.left_out(chunk_id)` are left out before the
+        channel picks its `k`."""
+        ...
 
 
 class DenseChannel:
@@ -53,11 +58,21 @@ class DenseChannel:
             return
         conn.executemany("DELETE FROM vectors WHERE chunk_id = ?", [(i,) for i in chunk_ids])
 
-    def search(self, conn: sqlite3.Connection, query: EncodedQuery, k: int) -> list[int]:
+    def search(
+        self, conn: sqlite3.Connection, query: EncodedQuery, k: int, filtered: bool = False
+    ) -> list[int]:
         if k <= 0:
             return []
+        # A list to keep, not `NOT IN` on the left-out ids: vec0 would pick its k nearest first
+        # and drop the left-out ones afterwards, returning fewer without an error.
+        keep = (
+            " AND chunk_id IN (SELECT id FROM chunks"
+            " WHERE id NOT IN (SELECT chunk_id FROM temp.left_out))"
+            if filtered
+            else ""
+        )
         rows = conn.execute(
-            "SELECT chunk_id FROM vectors WHERE embedding MATCH ? AND k = ? ORDER BY distance",
+            f"SELECT chunk_id FROM vectors WHERE embedding MATCH ? AND k = ?{keep} ORDER BY distance",
             (sqlite_vec.serialize_float32(query.dense), k),
         ).fetchall()
         return [r[0] for r in rows]
@@ -94,17 +109,20 @@ class SparseChannel:
             return
         conn.executemany("DELETE FROM sparse_terms WHERE chunk_id = ?", [(i,) for i in chunk_ids])
 
-    def search(self, conn: sqlite3.Connection, query: EncodedQuery, k: int) -> list[int]:
+    def search(
+        self, conn: sqlite3.Connection, query: EncodedQuery, k: int, filtered: bool = False
+    ) -> list[int]:
         weights = query.sparse
         if k <= 0 or not weights:
             return []
+        keep = " WHERE st.chunk_id NOT IN (SELECT chunk_id FROM temp.left_out)" if filtered else ""
         if len(weights) <= _SPARSE_VALUES_LIMIT:
             values_sql = ",".join("(?,?)" for _ in weights)
             params: list[object] = [item for pair in weights.items() for item in pair]
             rows = conn.execute(
                 f"WITH qw(token_id, val) AS (VALUES {values_sql}) "
                 "SELECT st.chunk_id AS chunk_id, SUM(st.weight * qw.val) AS score "
-                "FROM sparse_terms st JOIN qw ON qw.token_id = st.token_id "
+                f"FROM sparse_terms st JOIN qw ON qw.token_id = st.token_id{keep} "
                 "GROUP BY st.chunk_id ORDER BY score DESC LIMIT ?",
                 (*params, k),
             ).fetchall()
@@ -113,7 +131,7 @@ class SparseChannel:
             rows = conn.execute(
                 "SELECT st.chunk_id AS chunk_id, SUM(st.weight * qw.value) AS score "
                 "FROM sparse_terms st "
-                "JOIN json_each(?) AS qw ON CAST(qw.key AS INTEGER) = st.token_id "
+                f"JOIN json_each(?) AS qw ON CAST(qw.key AS INTEGER) = st.token_id{keep} "
                 "GROUP BY st.chunk_id ORDER BY score DESC LIMIT ?",
                 (query_json, k),
             ).fetchall()
@@ -149,7 +167,9 @@ class Bm25Channel:
     def delete(self, conn: sqlite3.Connection, chunk_ids: list[int]) -> None:
         pass
 
-    def search(self, conn: sqlite3.Connection, query: EncodedQuery, k: int) -> list[int]:
+    def search(
+        self, conn: sqlite3.Connection, query: EncodedQuery, k: int, filtered: bool = False
+    ) -> list[int]:
         # Each term is individually double-quoted before joining with OR so stray FTS5
         # operators, quotes, or wildcards are matched as literals and never raise syntax errors.
         # FTS5 treats a NUL as the end of the expression, even inside a quoted term.
@@ -157,8 +177,11 @@ class Bm25Channel:
         if k <= 0 or not terms:
             return []
         match_expr = " OR ".join('"' + t.replace('"', '""') + '"' for t in terms)
+        # The left-out ids with `+rowid`, never a list of rowids to keep: FTS5 takes 400 ms then.
+        keep = " AND +rowid NOT IN (SELECT chunk_id FROM temp.left_out)" if filtered else ""
         rows = conn.execute(
-            "SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts) LIMIT ?",
+            f"SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH ?{keep}"
+            " ORDER BY bm25(chunks_fts) LIMIT ?",
             (match_expr, k),
         ).fetchall()
         return [r[0] for r in rows]

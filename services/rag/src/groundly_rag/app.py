@@ -351,6 +351,7 @@ def create_app(
                     explain=req.explain,
                     rerank=req.rerank,
                     encoded=encoded,
+                    leave_out=req.leave_out,
                 )
             )
 
@@ -361,7 +362,14 @@ def create_app(
         ):
             return RagBatchSearchResponse(
                 results=retrieval.search_many(
-                    store, emb, rer, req.queries, req.k, rerank=req.rerank, encoded=encoded
+                    store,
+                    emb,
+                    rer,
+                    req.queries,
+                    req.k,
+                    rerank=req.rerank,
+                    encoded=encoded,
+                    leave_out=req.leave_out,
                 )
             )
 

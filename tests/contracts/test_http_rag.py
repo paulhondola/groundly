@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import json
 from pathlib import Path
 
 import httpx
@@ -17,6 +18,7 @@ from groundly_contracts.rag import (
     RagStagedPassagesRequest,
     RagTransferBuildRequest,
     RagTransferExportRequest,
+    RelativeFile,
 )
 from groundly_rag.app import create_app
 from groundly_rag.embedder import HashEmbedder
@@ -40,6 +42,21 @@ async def test_a_reply_that_breaks_the_contract_is_refused():
     rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
     with pytest.raises(RagFailed, match="validation"):
         await rag.search(RagSearchRequest(subject="s", query="q"))
+
+
+async def test_the_files_to_leave_out_reach_the_service():
+    received = []
+
+    def handler(request):
+        received.append(json.loads(request.content)["leave_out"])
+        batch = request.url.path == "/search/batch"
+        return httpx.Response(200, json={"results": [[]]} if batch else {"hits": []})
+
+    rag = _rag(httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://rag"))
+    files = [RelativeFile(source="src", relative_path="a.md")]
+    await rag.search(RagSearchRequest(subject="s", query="q", leave_out=files))
+    await rag.search_batch(RagBatchSearchRequest(subject="s", queries=["q"], k=1, leave_out=files))
+    assert received == [[{"source": "src", "relative_path": "a.md"}]] * 2
 
 
 async def test_cache_clear_receipt_covers_every_target_and_allows_partial_success():
