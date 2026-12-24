@@ -587,7 +587,7 @@ def unread_cause(subject: str, status: str | None, changed: bool, error: str | N
 | `failed` | `couldn't be read: <error>` |
 | `skipped` | `isn't read: <error>` |
 
-- `evidence_state` still looks only at the revision and at whether the scan found the file. A failed or lost file's evidence stays "as it was", without a handle or a link, because `evidence_by_owner` works that out from the outcome.
+- `evidence_state` still looks only at the revision and at whether the scan found the file. The evidence of a failed, lost or skipped file has no handle and no link, because `evidence_by_owner` works that out from the outcome. It reads "changed" when the revision is new, and otherwise as it was.
 - **Topic gate.** Read the materials before the search and send every one that isn't searchable as `leave_out`. Read them again after it. `plan` judges the hits by the second read, and a hit that isn't `usable` counts for nothing, `nearest` included. A topic without a source is refused with `index_incomplete` when files are waiting, else with `below_relevance_cutoff`.
 - **Question gate.** Read the materials before the lookup of handles and again after it. `outdated` refuses a passage that isn't `usable` with `sources_outdated`, naming the file and why: its cause; that it is no longer in the course's folders; or, for a searchable file at another revision than the passage, "changed during this check — search again and cite a passage from the new results". `check_files` and `settle` use the same three texts. An unknown handle gives `index_incomplete` when files are waiting, else `unknown_passage`. The rule that a malformed handle is always `unknown_passage` stays. The second read's files are the search's `leave_out`.
 - "Files are waiting" is one helper for both gates: a file waiting in either read, or `coverage(after, before).waiting` above 0. The gates never ask RAG what it holds.
@@ -764,7 +764,7 @@ Readers of the tool's reply move from `["result"]` to `["hits"]`, for `search` o
 
 - [ ] **Step 1: Write the tests**
 
-`test_each_state_reads_as_the_spec_says`, one case for each row of the spec's state table. Each case checks search, `get_page`, `outline` with and without the path, both counts, the cited topic's state, handle and link, and the PDF link. The lost case deletes `index.db` and stops a run after its scan.
+`test_each_state_reads_as_the_spec_says`, one case for each row of the spec's state table. Each case checks search, `get_page`, `outline` with and without the path, both counts, the cited topic's state, handle and link, and the PDF link. The lost case deletes `index.db` and stops a run after its scan. In the case of a type Groundly doesn't read, the student overwrites a cited `.txt` file with bytes that hold a NUL: `skipped`, not counted, its evidence "changed" without a handle or a link.
 
 `test_a_stopped_run_never_serves_old_text`: a changed and a new file, the run cancelled after the scan. No search, page or heading returns the changed file's old marker, the next run indexes both with nothing changed on disk, and the topic that cites the changed file is `current` again. The same for a source that is unplugged after the scan and returns.
 

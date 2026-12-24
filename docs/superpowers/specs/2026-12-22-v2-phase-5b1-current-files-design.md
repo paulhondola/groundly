@@ -53,7 +53,7 @@ A **scan** records, for each file it finds, the revision (sha256) on disk. An in
 | Lost by the index, for example after a rebuild | no | waiting | as it was, without a handle or `groundly://` link | `waiting` | opens |
 | Extraction failed at its present revision | no | failed | changed if the revision is new, without a handle or `groundly://` link | `failed` | opens |
 | Known, but the scan couldn't read it | no | failed | as it was, without a handle or `groundly://` link | `failed` | opens if it can |
-| Of a type Groundly doesn't read | no | | | `skipped` | |
+| Of a type Groundly doesn't read | no | | changed if the revision is new, without a handle or `groundly://` link | `skipped` | |
 | Deleted, now ignored, or of a source no longer listed | no | | removed | left out | 404 |
 | On an unplugged source | as the last scan left it, marked unavailable | as the last scan left it, or waiting if the index lost it | as it was | unavailable | 404 |
 
@@ -248,6 +248,7 @@ These go into the issue "Phase 5b1: later" when the PR opens.
 - A linked folder that a student really emptied keeps its passages in `index.db` until it holds a file again. No read returns them.
 - The matcher was compared with Git on generated rules, not proven equal. Rules it can't read are refused.
 - Until a run completes, questions whose passages are all in changed files can't be drawn.
+- When a file that failed is deleted or ignored and the next run is cancelled, Material still lists it under "couldn't be read" until a later run ends without being cancelled. Fixing that needs a new field in the API.
 - During a long run the page shows the counts as last read. It reads them again when the job ends or the window gets focus. Open search results change only when a job ends.
 - The measurements are from one machine and one course.
 
