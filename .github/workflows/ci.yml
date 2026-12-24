@@ -170,3 +170,36 @@ jobs:
           tests/rag/test_extraction_cache.py::test_windows_cache_maintenance_refuses_inherited_bucket_acl
           tests/rag/test_extraction_cache.py::test_hit_rebuild_does_not_parse
           tests/integration/test_cache.py::test_cache_clear_preserves_sources_index_and_models_and_unknown_subject_404
+
+  linux-sandbox:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, ubuntu-26.04-arm, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/groundly-tests
+          key: models-${{ runner.os }}-${{ hashFiles('services/rag/src/groundly_rag/models/catalog.py') }}
+          restore-keys: |
+            models-${{ runner.os }}-
+      # The crash test needs this crash handler, and is skipped without it.
+      - run: grep systemd-coredump /proc/sys/kernel/core_pattern
+      - run: |
+          echo 'APT::Get::Assume-Yes "true";' | sudo tee /etc/apt/apt.conf.d/90assume-yes
+          sudo apt-get update -qq
+      # Runs each command the page shows, on Ubuntu's stock security settings.
+      - run: uv run --locked python -m tests.sandbox.follow_commands ${{ startsWith(matrix.os, 'ubuntu-24.04') && '--expect-profile' || '' }}
+      - run: >-
+          uv run --locked pytest -m slow -q -rs
+          tests/sandbox/test_bubblewrap.py
+          tests/sandbox/test_egress.py
+          tests/sandbox/test_support.py
+          tests/e2e/test_linux_run.py

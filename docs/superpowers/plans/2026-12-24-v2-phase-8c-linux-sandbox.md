@@ -454,7 +454,7 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
 - Consumes: everything above; `Machine`, `CORE`, `_wait`, `_family`, `_only`, `_none_left` of `tests/e2e/test_confined_run.py`, imported, not changed; the helpers of `tests/integration/test_runs.py`.
 - Produces: the fake agent's script key `"report": true`: its summary is the JSON list of what `record_result` got, also without `FAKE_AGENT_RESULTS`. A summary holds 2,000 characters, and Core keeps none for a write run.
 
-- [ ] **Gate: the real Claude. It needs Paul's yes, because it uses their account and quota.** The Ubuntu 26.04 container `p-u26` on Paul's Mac is signed in and has Claude and the adapter. Run:
+- [x] **Gate: the real Claude. It needs Paul's yes, because it uses their account and quota.** The Ubuntu 26.04 container `p-u26` on Paul's Mac is signed in and has Claude and the adapter. Run:
 
 ```bash
 CONTAINER=p-u26 CONTAINER_USER=t tooling/linux.sh ubuntu:26.04 python tooling/real_run.py map write grade stop
@@ -462,19 +462,19 @@ CONTAINER=p-u26 CONTAINER_USER=t tooling/linux.sh ubuntu:26.04 python tooling/re
 
 Look for: `map`, `write` and `grade` each show at least one finished tool call and no error about the sandbox, the sign-in or a connection; `write` stores questions and `grade` a review; `stop` ends as `cancelled` and leaves no process and no folder; no address was refused. The stand-in scorer may refuse a real map: a map run that called `submit_tree` and was refused by the gate passes this gate. If Claude needs a host, a path or a system call the sandbox refuses, stop and return `blocked` with what it was: the spec decides what a run may reach. If the container is missing or signed out, return `blocked`.
 
-- [ ] **Step 1: The fake agent and `run_core` on Linux.** Add `report`. On Linux, `run_core(confined=True)` names no write path, opens the `agent` folder for reading and gives the agent only `FAKE_AGENT_SCRIPT`. The macOS launch stays as it is.
-- [ ] **Step 2: Failing tests with Core in the test's process**, `tests/e2e/test_linux_run.py`, marked for Linux:
+- [x] **Step 1: The fake agent and `run_core` on Linux.** Add `report`. On Linux, `run_core(confined=True)` names no write path, opens the `agent` folder for reading and gives the agent only `FAKE_AGENT_SCRIPT`. The macOS launch stays as it is.
+- [x] **Step 2: Failing tests with Core in the test's process**, `tests/e2e/test_linux_run.py`, marked for Linux:
   - `test_the_fake_agent_completes_each_flow` (14): map, write, grade; the map, the question and the review are stored.
   - `test_an_agent_finds_nothing_of_the_students` (1): 8a's reads and a read of a file that the test puts in the user's home and removes, through `report`; the same script unconfined finds them. Leave out 8a's listing of the home: it exists inside as an empty parent of what is opened. Pass no `read=[courses]`, which Linux refuses.
   - `test_core_is_reached_only_through_the_socket` (3): the four spellings of loopback fail, and `outline` answers in the same run.
   - `test_a_linked_folder_inside_an_opened_one_is_refused_by_name` (11): `read=[courses]`; the job fails and its `error` holds the linked folder's path. Again with the read path a link to it.
   - `test_a_stopped_run_leaves_nothing` (12): cancel after the first finished step; none of the run's processes is left, and no new `/var/tmp/groundly-run-*`.
-- [ ] **Step 3: Failing tests with every service as a process.** `tests/linux_bridge.py` runs `groundly_bridge.__main__.main` with `create_app` bound to one test profile: id `claude`, no hosts, no sign-in, no writes, `Machine`'s adapter as `argv`, its package and `_relay_reads()` for reading. The package's path comes in a variable of the script's own. The fixture patches `test_confined_run.CORE` to a start script that also replaces `groundly_server.__main__.bridge_supervisor` with one whose command is this file. Count run folders in `/var/tmp` as those that weren't there before.
+- [x] **Step 3: Failing tests with every service as a process.** `tests/linux_bridge.py` runs `groundly_bridge.__main__.main` with `create_app` bound to one test profile: id `claude`, no hosts, no sign-in, no writes, `Machine`'s adapter as `argv`, its package and `_relay_reads()` for reading. The package's path comes in a variable of the script's own. The fixture patches `test_confined_run.CORE` to a start script that also replaces `groundly_server.__main__.bridge_supervisor` with one whose command is this file. Count run folders in `/var/tmp` as those that weren't there before.
   - `test_the_services_confine_what_they_start` (1, 3): the home's `jobs.db`, the course's file and Core's port are closed, through `report`.
   - `test_no_service_secret_is_inside` (10): neither the issued run token nor any `GROUNDLY_` name but the relay's socket is in the environment or arguments of the agent and its relay, read from the host while it runs.
   - `test_a_core_that_ends_leaves_nothing_running` (12): `SIGTERM` and `SIGKILL`; no process of bwrap, the agent or the relay is left. After `SIGTERM` no folder either.
-- [ ] **Step 4: Run** `tooling/linux.sh ubuntu:26.04 pytest tests/e2e/test_linux_run.py -m slow -q` and the same on `debian:12`, `uv run --locked pytest tests/relay tests/bridge tests/integration/test_runs.py -m "not slow" -q`, and the macOS sandbox tests.
-- [ ] **Step 5: The CI job.** Add to `.github/workflows/ci.yml`. It names files, because `tests/architecture/test_ci_matrix.py` allows each test folder one job.
+- [x] **Step 4: Run** `tooling/linux.sh ubuntu:26.04 pytest tests/e2e/test_linux_run.py -m slow -q` and the same on `debian:12`, `uv run --locked pytest tests/relay tests/bridge tests/integration/test_runs.py -m "not slow" -q`, and the macOS sandbox tests.
+- [x] **Step 5: The CI job.** Add to `.github/workflows/ci.yml`. It names files, because `tests/architecture/test_ci_matrix.py` allows each test folder one job.
 
 ```yaml
   linux-sandbox:

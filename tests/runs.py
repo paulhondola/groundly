@@ -2,7 +2,10 @@
 sandbox in its process and the fake agent as `claude`.
 
 Unconfined unless asked: the sandbox then starts the agent as it is. The sandbox double and the
-fake profile are handed over here; nothing else can select either."""
+fake profile are handed over here; nothing else can select either.
+
+The Linux sandbox gives a run no path to write, so there the agent leaves nothing behind and is
+given its script alone; what it found is in the run's summary (the script's "report")."""
 
 import asyncio
 import json
@@ -116,15 +119,16 @@ async def run_core(
 ) -> AsyncIterator[RunCore]:
     home, courses, agent = tmp_path / "home", tmp_path / "courses", tmp_path / "agent"
     agent.mkdir(exist_ok=True)
+    env = {"FAKE_AGENT_SCRIPT": str(agent / "script.json")}
+    reads, writes = [*_relay_reads(), str(TESTS), *read], []
+    if confined and sys.platform == "linux":
+        reads.append(str(agent))
+    else:
+        env["FAKE_AGENT_RESULTS"] = str(agent / "results.jsonl")
+        env["FAKE_AGENT_SEEN"] = str(agent / "seen.json")
+        writes.append(str(agent))
     launch = Launch(
-        (sys.executable, str(TESTS / "fake_agent.py")),
-        {
-            "FAKE_AGENT_SCRIPT": str(agent / "script.json"),
-            "FAKE_AGENT_RESULTS": str(agent / "results.jsonl"),
-            "FAKE_AGENT_SEEN": str(agent / "seen.json"),
-        },
-        (*_relay_reads(), str(TESTS), *read),
-        (str(agent),),
+        (sys.executable, str(TESTS / "fake_agent.py")), env, tuple(reads), tuple(writes)
     )
 
     def resolve(_path: str) -> Launch:
