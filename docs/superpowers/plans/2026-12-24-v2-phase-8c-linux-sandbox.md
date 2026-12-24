@@ -242,7 +242,7 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
 - Until Task 4, the service answers the stub, closes its copy of the listener and serves nothing.
 - `Bubble.end()`: `signal.pidfd_send_signal(…, SIGKILL)`; wait until the pidfd is readable, which the kernel reports once the namespace is empty; wait for bwrap; close what is held; remove the folder in the default pool. It can be called twice. There is no `SIGTERM` first. `follow` calls it too when the agent exits by itself, before it reports the exit code. The unconfined stand-in keeps 8a's ending and layout on every platform.
 
-- [ ] **Step 1: Write the failing tests** in `tests/sandbox/test_bubblewrap.py`. A control is the same probe through `unconfined`, unless another is named. A test that makes bubblewrap fail (`BWRAP`, the core limit, a cancelled request) passes `supported=SandboxSupport(supported=True, cause=None)`: otherwise Task 5's trial fails first and the launch under test never starts.
+- [x] **Step 1: Write the failing tests** in `tests/sandbox/test_bubblewrap.py`. A control is the same probe through `unconfined`, unless another is named. A test that makes bubblewrap fail (`BWRAP`, the core limit, a cancelled request) passes `supported=SandboxSupport(supported=True, cause=None)`: otherwise Task 5's trial fails first and the launch under test never starts.
 
 | Criterion | Test | Asserts |
 | --- | --- | --- |
@@ -269,10 +269,10 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
 | Review 3 | `test_a_missing_opened_file_is_no_error` | The launch succeeds and the file doesn't exist inside |
 | — | `test_the_socket_path_is_short` | `Launched.socket` is under 100 bytes and in the folder above `Launched.folder` |
 
-- [ ] **Step 2: See them fail** with `tooling/linux.sh ubuntu:26.04 pytest tests/sandbox/test_bubblewrap.py -m slow -q`.
-- [ ] **Step 3: Implement `seccomp.py` and `stub.py`.**
-- [ ] **Step 4: Implement `bubblewrap.py` and its use in `app.py`.** On Linux the path check calls `policy.linux` before `policy.check`, with `bubblewrap.opened()`, and builds the mounts inside `apart`.
-- [ ] **Step 5: Run** the file on `ubuntu:26.04` and `debian:12`, `uv run --locked pytest tests/sandbox -m "not slow" -q` on the Mac and in the container, and the macOS sandbox tests. Your report lists every probe printed as not proven. Commit.
+- [x] **Step 2: See them fail** with `tooling/linux.sh ubuntu:26.04 pytest tests/sandbox/test_bubblewrap.py -m slow -q`.
+- [x] **Step 3: Implement `seccomp.py` and `stub.py`.**
+- [x] **Step 4: Implement `bubblewrap.py` and its use in `app.py`.** On Linux the path check calls `policy.linux` before `policy.check`, with `bubblewrap.opened()`, and builds the mounts inside `apart`.
+- [x] **Step 5: Run** the file on `ubuntu:26.04` and `debian:12`, `uv run --locked pytest tests/sandbox -m "not slow" -q` on the Mac and in the container, and the macOS sandbox tests. Your report lists every probe printed as not proven. Commit.
 
 ---
 

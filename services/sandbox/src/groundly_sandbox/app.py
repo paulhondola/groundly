@@ -9,6 +9,7 @@ import logging
 import os
 import shutil
 import signal
+import sys
 import tempfile
 import uuid
 from collections.abc import Callable, Sequence
@@ -29,8 +30,9 @@ from groundly_contracts.sandbox import (
 from groundly_telemetry import FASTAPI_TELEMETRY_OFF, TracingMiddleware, traced
 from groundly_telemetry.service import BearerToken
 
-from groundly_sandbox import policy
+from groundly_sandbox import bubblewrap, policy
 from groundly_sandbox.apart import apart
+from groundly_sandbox.bubblewrap import Bubble
 
 Confine = Callable[[LaunchRequest, Path], list[str]]
 
@@ -40,6 +42,7 @@ _DRAIN = 1.0  # after the exit, for what is still in the pipe
 # A live reader asks again at once, so this much silence means it is gone.
 _UNREAD_LIMIT = 60.0
 _PATH_LIMIT = 10.0  # for all the path checks of one launch
+_NOT_STARTED = "the sandbox could not start"
 
 _log = logging.getLogger(__name__)
 
@@ -78,9 +81,12 @@ def _kill_inside(folder: Path) -> None:
 
 
 class _Sandbox:
-    def __init__(self, process: asyncio.subprocess.Process, folder: Path) -> None:
+    def __init__(
+        self, process: asyncio.subprocess.Process, folder: Path, bubble: Bubble | None = None
+    ) -> None:
         self.process = process
-        self.folder = folder
+        self.folder = folder  # the run's, removed when it ends
+        self.bubble = bubble  # the Linux sandbox; without one the process tree is ended by hand
         self.text = ""  # stdout not yet acknowledged; it starts at offset `start`
         self.start = 0
         self.exit_code: int | None = None
@@ -109,7 +115,10 @@ class _Sandbox:
             # `wait()` also waits for the pipes, which a grandchild can hold open for ever.
             while self.process.returncode is None:
                 await asyncio.sleep(0.05)
-            _signal_group(self.process.pid, signal.SIGKILL)
+            if self.bubble:
+                await self.bubble.end()  # what the agent left behind goes with it
+            else:
+                _signal_group(self.process.pid, signal.SIGKILL)
             await asyncio.wait([reader], timeout=_DRAIN)
             reader.cancel()
             self.exit_code = self.process.returncode
@@ -119,6 +128,11 @@ class _Sandbox:
     async def kill(self) -> None:
         """End the whole process tree and remove the run's folder."""
         assert self.task is not None
+        if self.bubble:
+            # No SIGTERM first: a run holds nothing that needs saving.
+            await self.bubble.end()
+            await asyncio.shield(self.task)
+            return
         try:
             children = psutil.Process(self.process.pid).children(recursive=True)
         except psutil.Error:
@@ -150,6 +164,7 @@ def create_app(
     path_limit: float = _PATH_LIMIT,
 ) -> FastAPI:
     support = supported or platform_support()
+    bubbled = confine is None and sys.platform == "linux"
     user_home = home or Path.home()
     sandboxes: dict[str, _Sandbox] = {}
     stopping = False
@@ -159,8 +174,14 @@ def create_app(
         """Judge the launch and build its command. It runs in a thread that may come back long
         after the launch was refused, so it changes nothing but `check`."""
         try:
+            if bubbled:
+                # Linux mounts what is opened and can deny nothing inside it.
+                opening = [*bubblewrap.opened(), str(folder)]
+                policy.linux(request, closed, opening, note=check.note)
             policy.check(request, user_home, closed, note=check.note)
             request = policy.closing(request, closed)
+            if bubbled:
+                return bubblewrap.mounts(request, folder, note=check.note)
             if confine:
                 return confine(request, folder)
             profile = policy.seatbelt_profile(request, user_home, folder, note=check.note)
@@ -215,32 +236,51 @@ def create_app(
         if hung:
             raise HTTPException(503, hung[0].cause(path_limit))
         check = _PathCheck()
+        bubble = None
         try:
-            # Resolved at once: the profile, the environment and the answer name one path.
-            folder = Path(os.path.realpath(tempfile.mkdtemp(prefix="groundly-run-")))
+            # Resolved at once: the profile, the environment and the answer name one path. The
+            # Linux sandbox gives /tmp a folder of its own, so the run's lies elsewhere.
+            made = tempfile.mkdtemp(prefix="groundly-run-", dir="/var/tmp" if bubbled else None)
+            folder = Path(os.path.realpath(made))
+            work = folder / "work" if bubbled else folder
             try:
+                if bubbled:
+                    work.mkdir()
                 try:
-                    argv = await apart(partial(command, request, folder, check), path_limit)
+                    built = await apart(partial(command, request, folder, check), path_limit)
                 except TimeoutError:  # an OSError, so it is answered before those below
                     hung.append(check)
                     raise HTTPException(503, check.cause(path_limit)) from None
-                process = await asyncio.create_subprocess_exec(
-                    *argv,
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL,
-                    cwd=folder,
-                    env=policy.environment(request, folder),
-                    start_new_session=True,
-                )
+                env = policy.environment(request, work)
+                if bubbled:
+                    bubble = await bubblewrap.start(built, request.argv, folder, env)
+                    # Nothing is served on it yet.
+                    bubble.listener.close()
+                    bubble.answer()
+                    process = bubble.process
+                else:
+                    process = await asyncio.create_subprocess_exec(
+                        *built,
+                        stdin=asyncio.subprocess.PIPE,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.DEVNULL,
+                        cwd=folder,
+                        env=env,
+                        start_new_session=True,
+                    )
             except BaseException:
                 shutil.rmtree(folder, ignore_errors=True)
                 raise
         except policy.Refused as exc:
             raise HTTPException(422, str(exc)) from exc
         except (OSError, ValueError) as exc:
+            if bubbled and isinstance(exc, OSError):
+                # Such as a full /var/tmp: the service's own trouble, told without a path.
+                raise HTTPException(503, f"{_NOT_STARTED}: {exc.strerror}") from exc
             raise HTTPException(422, f"{request.argv[0]} could not be started: {exc}") from exc
-        sandbox = _Sandbox(process, folder)
+        except bubblewrap.Failed as exc:
+            raise HTTPException(503, f"{_NOT_STARTED}: {exc}") from exc
+        sandbox = _Sandbox(process, folder, bubble)
         sandbox_id = uuid.uuid4().hex
         allowances = len(request.read) + len(request.write)
         sandbox.task = asyncio.create_task(sandbox.follow(sandbox_id, allowances))
@@ -249,7 +289,7 @@ def create_app(
             raise HTTPException(503, "the sandbox service is stopping")
         sandboxes[sandbox_id] = sandbox
         sandbox.watch = asyncio.create_task(end_unread(sandbox_id, sandbox))
-        return Launched(id=sandbox_id, folder=str(folder), socket=str(folder / "mcp.sock"))
+        return Launched(id=sandbox_id, folder=str(work), socket=str(folder / "mcp.sock"))
 
     @app.post("/sandboxes/{sandbox_id}/stdin", status_code=204)
     async def stdin(sandbox_id: str, body: Stdin) -> None:
