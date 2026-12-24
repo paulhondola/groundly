@@ -596,19 +596,19 @@ Create topic map is on the Map tab only.
 - The message of a failed Stop or Cancel goes once its job has finished: `RunStrip` does so already, `JobsPanel` and Material's Stop or Cancel keep the job's id with the message and hide it then. On a sidebar row it goes when the job list is read again. Any other action's message stays until the action is repeated.
 - Nothing is dimmed or made inert, and a test's text field keeps its focus and its text.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_the_group_shows_each_state`, parametrized over running, starting, asleep (with its sentence), never started, failed, not answering, no sandbox in each of its states (with the other two services running, and no line about asleep parts), not running (with the version that was read before, and no other row) and a status answered with a 500 from the first read on, whose error stays while the next read is held back; `test_the_folded_icon_names_the_problem_and_opens_the_group`; `test_a_closed_group_names_the_problem` (in the open sidebar and on `/` at 375 px, for a failed service, a stopped Core and a 500, and "Groundly" alone while the first read is held back); `test_a_folded_group_does_not_poll` (no `/api/status` in 6 s); `test_an_open_group_polls_and_starts_nothing`; `test_a_hidden_tab_does_not_poll`; `test_a_stopped_core_shows_the_alert_with_the_command`, once, on a course, a loaded result and Settings, by its text and not by its role alone; `test_what_was_read_stays_readable_without_core`, for the jobs in Activity, and for the mastery labels and the Study next card after a focus; `test_the_page_carries_on_when_core_returns`, during a test, with a typed answer still there and no reload; `test_the_messages_of_failed_reads_go_when_core_returns`, a search included; `test_a_test_that_could_not_be_drawn_is_drawn_when_core_returns`, also when only the draw was lost and Core answers the next status read (`page.route` aborts the first request for the test); `test_a_draw_that_keeps_failing_is_not_repeated_without_end` (every request for the test is aborted: two requests in 3 s, and Try again stays); `test_a_failed_stop_is_forgotten_once_its_job_finished`, for a row, a strip in the panel, a strip above the topics, Activity and Material; `test_a_failed_action_alone_shows_the_alert` (the stream is stubbed to stay open); `test_a_status_error_is_not_a_stopped_core`; `test_a_core_that_was_never_reached_keeps_one_steady_alert` (every `/api` request is aborted from the first load of a test page: the alert stays through ten status reads, and the test is asked for at most twice); `test_a_dropped_stream_alone_shows_no_alert` (use `drop_listeners`); `test_all_of_it_works_with_the_browser_offline` (`context.set_offline` would cut loopback too, so dispatch the `offline` event instead). An existing test that stops Core and expects a single alert now names the alert it means.
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 `uv run --locked pytest tests/browser/test_status_group.py tests/browser/test_subject_page.py -q`
 
-- [ ] **Step 3: Implement and build**
+- [x] **Step 3: Implement and build**
 
-- [ ] **Step 4: Run `tests/browser` and see it pass**
+- [x] **Step 4: Run `tests/browser` and see it pass**
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `feat(web): show Groundly's own state and carry on after a restart`
 
