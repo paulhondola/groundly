@@ -1,4 +1,7 @@
 <!-- How a memory of the whole course would sit beside search. -->
+<script lang="ts">
+  import { SOURCE } from "#lib/source.ts";
+</script>
 
 <section class="band pt-0">
   <div class="in">
@@ -37,7 +40,7 @@
       <a href="https://arxiv.org/abs/2605.15156">MeMo: Memory as a Model</a>, Quek et al., 2026
       &nbsp;
       <a
-        href="https://github.com/paulhondola/groundly/blob/3d0557e9502ef197970af347ccc2c2fd591a583d/docs/superpowers/specs/2026-12-09-v2-architecture-design.md"
+        href="{SOURCE}docs/superpowers/specs/2026-12-09-v2-architecture-design.md"
         >Where it fits in Groundly</a
       >
     </p>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { PAGES, type PageId } from "#lib/pages.ts";
+  import { REPO } from "#lib/source.ts";
 
   type Props = { current: PageId };
 
@@ -15,7 +16,7 @@
       >{#each Object.entries(PAGES).filter(([id]) => id !== current) as [id, page] (id)}<a
           href={page.href}
           rel="external">{page.name}</a
-        >{" \u00a0 "}{/each}<a href="https://github.com/paulhondola/groundly">GitHub</a></span
+        >{" \u00a0 "}{/each}<a href={REPO}>GitHub</a></span
     >
   </div>
 </footer>

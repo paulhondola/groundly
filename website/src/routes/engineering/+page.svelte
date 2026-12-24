@@ -9,6 +9,7 @@
   import { run } from "#lib/engineering/run.ts";
   import { boxes } from "#lib/swarm/objects/boxes.ts";
   import { orb } from "#lib/swarm/objects/orb.ts";
+  import { SOURCE } from "#lib/source.ts";
 
   const OBJECTS = [orb, boxes];
 
@@ -178,12 +179,12 @@
       </table>
       <p class="src">
         <a
-          href="https://github.com/paulhondola/groundly/blob/d89539b5ad5e61ee558d8f5f6a79fa4b021417c1/docs/v2/architecture-map.md"
+          href="{SOURCE}docs/v2/architecture-map.md"
           >Architecture map</a
         >
         &nbsp;
         <a
-          href="https://github.com/paulhondola/groundly/blob/d89539b5ad5e61ee558d8f5f6a79fa4b021417c1/docs/superpowers/specs/2026-12-09-v2-architecture-design.md"
+          href="{SOURCE}docs/superpowers/specs/2026-12-09-v2-architecture-design.md"
           >Decisions and reasons</a
         >
       </p>

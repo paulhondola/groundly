@@ -110,7 +110,7 @@ Accessibility stays at least as good as today: keyboard use of the question, the
 
 ## Layout and CSS
 
-Decided on 2026-12-24, after the port, for [issue 86](https://github.com/paulhondola/groundly/issues/86). The folders above stay. Visitors see no difference. The colours, the CSS files and both page splits are done.
+Decided on 2026-12-24, after the port, for [issue 86](https://github.com/paulhondola/groundly/issues/86). The folders above stay. Visitors see no difference.
 
 - **A long page is split by section.** Each section of Research becomes a component in `src/lib/research/sections/`, and the page keeps its scroll stories, its pinned scene and the order of its sections. On Engineering only "Nine modules" moves, because it holds most of that page's CSS. Study's page stays in one file.
 - **A component's CSS is in a file beside it.** `Versions.svelte` loads `Versions.css` with `<style src="./Versions.css"></style>`, and the CSS still applies to that component only, except inside `:global`. Svelte ignores `src`, so a small preprocess step in `vite.config.ts` reads the file. Pages have no CSS file: what they share is in `src/app.css`.

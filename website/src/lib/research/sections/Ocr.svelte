@@ -3,6 +3,7 @@
   import Census from "#lib/research/Census.svelte";
   import OcrDemo from "#lib/research/OcrDemo.svelte";
   import { TRIAL, TRIAL_NOTE } from "#lib/research/results.ts";
+  import { SOURCE } from "#lib/source.ts";
 </script>
 
 <section class="band pt-0" id="ocr">
@@ -77,7 +78,7 @@
     <p class="src">
       These rules were written down before the full comparison.
       <a
-        href="https://github.com/paulhondola/groundly/blob/3d0557e9502ef197970af347ccc2c2fd591a583d/docs/superpowers/specs/2026-11-25-ocr-reader-interface-design.md"
+        href="{SOURCE}docs/superpowers/specs/2026-11-25-ocr-reader-interface-design.md"
         >OCR benchmark design</a
       >
       &nbsp;

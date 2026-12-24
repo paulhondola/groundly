@@ -1,5 +1,7 @@
 <!-- Core's modules, the layers inside each one, and the rule that keeps them apart. -->
 <script lang="ts">
+  import { SOURCE } from "#lib/source.ts";
+
   // The excerpt is shown as it is written: the formatter would rewrap it in the markup.
   const CONTRACT = `[[tool.importlinter.contracts]]
 name = "Core module layers"
@@ -51,7 +53,7 @@ layers = [
         <p class="text-mute">
           One import in the wrong direction fails the build. Shortened from
           <a
-            href="https://github.com/paulhondola/groundly/blob/d89539b5ad5e61ee558d8f5f6a79fa4b021417c1/pyproject.toml"
+            href="{SOURCE}pyproject.toml"
             >pyproject.toml</a
           >, where the rule also lists the modules built by then.
         </p>
