@@ -35,11 +35,11 @@ async def engineering(page, site):
 
 
 async def test_only_the_parts_not_built_yet_are_marked_planned(engineering):
-    await expect(engineering.locator(".planned")).to_have_count(3)
+    await expect(engineering.locator(".planned")).to_have_count(2)
     await expect(engineering.locator("#board-planned")).to_have_text(
         "Planned The phone and the memory service."
     )
-    for cell in ("The agent Planned", "Seatbelt on macOS. Planned bubblewrap on Linux"):
+    for cell in ("The agent Planned", "Seatbelt on macOS, bubblewrap on Linux"):
         await expect(engineering.get_by_role("cell", name=cell, exact=True)).to_be_visible()
     await expect(engineering.locator('meta[name="description"]')).to_have_attribute(
         "content", re.compile("and agents that run sealed in a sandbox")

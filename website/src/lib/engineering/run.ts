@@ -91,7 +91,7 @@ export const run: Scene = {
       }
     word("Sandbox", dome[0], dome[1] + R + 24, small ? 14 : 16, sealed, 600);
     word(
-      small ? "Seatbelt" : "Seatbelt on macOS, bubblewrap planned",
+      small ? "Seatbelt" : "Seatbelt on macOS, bubblewrap on Linux",
       small ? dome[0] : Math.min(dome[0], W - 132),
       dome[1] + R + (small ? 41 : 44),
       small ? 11.5 : 13.5,

@@ -2,7 +2,7 @@
 
 Groundly is a local-first study app for indexing course materials, retrieving cited evidence and practising with questions.
 
-This branch is the starting point for the rebuild. It contains the Python workspace, design assets and benchmark inputs. There is no runnable v2 application yet.
+Version 2 is a rebuild in progress. It isn't released, but it runs from this checkout: after `uv sync --locked`, `uv run groundly start` starts it and prints the page's address. The [architecture spec](docs/superpowers/specs/2026-12-09-v2-architecture-design.md) lists what is built and what is left.
 
 ## Workspace
 
