@@ -391,6 +391,7 @@ async def test_opening_a_course_clears_its_failure_for_good(site, page):
     await expect(line(page)).not_to_have_text("Making the map failed")
     await page.wait_for_function("localStorage.getItem('groundly:seen:demo') !== null")
     await courses(page).get_by_role("link", name="Settings").click()
+    await page.wait_for_url("**/settings")  # or the reload cancels this navigation
     await expect(line(page)).to_have_text("No topic map yet")
     await page.reload()
     await expect(line(page)).to_have_text("No topic map yet")
@@ -411,6 +412,7 @@ async def test_opening_a_course_clears_its_new_questions_for_good(site, page):
     await row(page).click()
     await page.wait_for_function(f"localStorage.getItem('groundly:seen:demo') !== '{PAST}'")
     await courses(page).get_by_role("link", name="Settings").click()
+    await page.wait_for_url("**/settings")  # or the reload cancels this navigation
     await expect(line(page)).to_have_text("No topic map yet")
     await page.reload()
     await expect(line(page)).to_have_text("No topic map yet")

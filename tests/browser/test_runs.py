@@ -174,6 +174,7 @@ def courses(page: Page):
 async def leave_and_return(page: Page) -> None:
     """Leave the course for Settings and open it again from its row."""
     await courses(page).get_by_role("link", name="Settings").click()
+    await page.wait_for_url("**/settings")  # or the next click cancels this navigation
     await courses(page).get_by_role("link", name="demo", exact=True).click()
 
 
