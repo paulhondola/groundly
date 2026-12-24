@@ -9,6 +9,8 @@
   import { isMastered, isRight, masteryLine, PAST, QUESTIONS } from "./practice.ts";
   import Slide from "./Slide.svelte";
 
+  let { paused }: { paused: boolean } = $props();
+
   const badge = () => ({ x: 0.5, y: 0.5, w: 0.44, h: 0.42 });
 
   let current = $state(0);
@@ -19,15 +21,16 @@
   let written = $state("");
   let verdict = $state("");
   let detail = $state("");
-  let answers = $state(PAST);
-  let answeredHere = $state(false);
+  let last = $state<boolean>(); // the visitor's latest choice, the only one that counts
   let field: HTMLFieldSetElement;
+  let say: HTMLParagraphElement;
 
   const question = $derived(QUESTIONS[current]);
   const chosen = $derived(
     question.type === "checkbox" ? picks : picked === undefined ? [] : [picked],
   );
   const given = $derived(question.type === "written" ? !!written.trim() : chosen.length > 0);
+  const answers = $derived(last === undefined ? PAST : [...PAST.slice(1), last]);
   const mastered = $derived(isMastered(answers));
   const correct = $derived(answers.filter(Boolean).length);
   const marked = (i: number) =>
@@ -47,6 +50,7 @@
       ask(current);
       await tick(); // the fieldset is disabled until now
       field.querySelector<HTMLElement>("input, textarea")!.focus({ preventScroll: true });
+      field.querySelector("legend")!.scrollIntoView({ block: "nearest" });
       return;
     }
     if (question.type === "written") {
@@ -54,12 +58,13 @@
       detail = `It won’t count towards mastery until then. Reference answer: ${question.why}`;
     } else {
       const right = isRight(question, chosen);
-      answers = [...answers.slice(1), right];
-      answeredHere = true;
+      last = right;
       verdict = right ? "✓ Correct." : "✕ Not quite.";
       detail = question.why;
     }
     submitted = true;
+    await tick(); // the verdict is empty until now
+    say.scrollIntoView({ block: "nearest" });
   }
 </script>
 
@@ -100,37 +105,15 @@
         {/if}
       </fieldset>
       <button class="solid mt-[24px]" id="check" type="submit" disabled={!submitted && !given}>
-        {submitted ? "Try again" : question.type === "written" ? "Submit answer" : "Check answer"}
+        {submitted ? "Try again" : "Submit answer"}
       </button>
+      <noscript>
+        <p class="small mt-[16px]">Answering needs JavaScript, which is turned off here.</p>
+      </noscript>
     </form>
-    <p class="mt-[20px] min-h-[3.2em]" id="say" role="status">
+    <p class="mt-[20px] min-h-[3.2em]" id="say" role="status" bind:this={say}>
       {#if verdict}<b class="font-semibold">{verdict + " "}</b>{detail}{/if}
     </p>
-    <div class="topic">
-      <SwarmCanvas
-        class="size-[104px] to-480:size-[76px]"
-        id="badge"
-        object={mastered ? check : questionMark}
-        count={700}
-        frame={badge}
-      />
-      <div>
-        <h3>The schedule clause</h3>
-        <div
-          class="ten"
-          id="ten"
-          role="img"
-          aria-label="Last ten answers, oldest first: {correct} correct"
-        >
-          {#each answers as ok, i (i)}
-            <i class={[ok && "ok", answeredHere && i === answers.length - 1 && "new"]}
-              >{ok ? "✓" : "✕"}</i
-            >
-          {/each}
-        </div>
-        <p class="small text-mute" id="mastery" role="status">{masteryLine(answers)}</p>
-      </div>
-    </div>
   </div>
   <div class="sheet">
     <div class="wait" id="wait" hidden={submitted}>
@@ -138,15 +121,46 @@
     </div>
     <Slide hidden={!submitted} />
   </div>
+  <div class="topic">
+    <SwarmCanvas
+      class="size-[104px] to-480:size-[76px]"
+      id="badge"
+      object={mastered ? check : questionMark}
+      count={700}
+      frame={badge}
+      {paused}
+    />
+    <div>
+      <h3>The schedule clause</h3>
+      <div
+        class="ten"
+        id="ten"
+        role="img"
+        aria-label="Last ten answers, oldest first: {correct} correct"
+      >
+        {#each answers as ok, i (i)}
+          <i class={[ok && "ok", last !== undefined && i === answers.length - 1 && "new"]}
+            >{ok ? "✓" : "✕"}</i
+          >
+        {/each}
+      </div>
+      <p class="small text-mute" id="mastery" role="status">{masteryLine(answers)}</p>
+    </div>
+  </div>
 </div>
 
 <style>
   .ask {
     display: grid;
     grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
-    gap: clamp(28px, 5vw, 80px);
+    /* The last row takes what a tall slide needs, so mastery stays right under the verdict. */
+    grid-template-rows: auto 1fr;
+    column-gap: clamp(28px, 5vw, 80px);
     align-items: start;
     margin-top: clamp(32px, 4vw, 56px);
+  }
+  #say {
+    scroll-margin-bottom: 24px;
   }
   .tabs {
     display: flex;
@@ -242,12 +256,16 @@
     width: 100%;
     min-height: 140px;
     background: var(--color-bg);
-    border: 1px solid #46505d;
+    border: 1px solid #6b7685;
     border-radius: 11px;
     color: var(--color-ink);
     font: 16px/1.5 var(--font-sans);
     padding: 14px 16px;
     resize: vertical;
+  }
+  textarea::placeholder {
+    color: var(--color-mute);
+    opacity: 1;
   }
   .topic {
     display: grid;
@@ -287,6 +305,7 @@
     border-radius: 16px;
     min-height: 430px;
     display: grid;
+    grid-area: 1 / 2 / span 2;
   }
   .wait {
     border: 1.5px dashed #46505d;
@@ -309,9 +328,17 @@
   @media (max-width: 900px) {
     .ask {
       grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: none;
     }
     .sheet {
       min-height: 300px;
+      grid-area: auto;
+      margin-top: 28px;
+    }
+    /* Leaves room for the top of the slide, and less on a low screen, so that the button that was
+       pressed isn't pushed behind the top bar. */
+    #say {
+      scroll-margin-bottom: clamp(0px, 100vh - 264px, 170px);
     }
   }
   @media (max-width: 480px) {

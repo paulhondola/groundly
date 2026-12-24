@@ -103,6 +103,25 @@
               <circle cx="19.4" cy="11.1" r="0.95" />
               <circle cx="10" cy="10" r="0.95" /></svg>Engineering</a
       >
+      <a class="install" href="#start">
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+              <circle cx="10" cy="2" r="0.95" />
+              <circle cx="10" cy="4.8" r="0.95" />
+              <circle cx="10" cy="7.6" r="0.95" />
+              <circle cx="10" cy="10.4" r="0.95" />
+              <circle cx="10" cy="13.2" r="0.95" />
+              <circle cx="7.4" cy="10.6" r="0.95" />
+              <circle cx="12.6" cy="10.6" r="0.95" />
+              <circle cx="4.8" cy="8" r="0.95" />
+              <circle cx="15.2" cy="8" r="0.95" />
+              <circle cx="2.2" cy="17.6" r="0.95" />
+              <circle cx="4.8" cy="17.6" r="0.95" />
+              <circle cx="7.4" cy="17.6" r="0.95" />
+              <circle cx="10" cy="17.6" r="0.95" />
+              <circle cx="12.6" cy="17.6" r="0.95" />
+              <circle cx="15.2" cy="17.6" r="0.95" />
+              <circle cx="17.8" cy="17.6" r="0.95" /></svg>Install</a
+      >
       <a class="gh" href="https://github.com/paulhondola/groundly" aria-label="GitHub">
         <svg aria-hidden="true" viewBox="0 0 24 24">
               <path
@@ -139,6 +158,10 @@
     font-size: 20px;
     letter-spacing: -0.03em;
     text-decoration: none;
+    /* A thumb's size, without moving anything. */
+    flex: none;
+    padding: 6px;
+    margin: -6px;
   }
   .brand img {
     width: 32px;
@@ -179,12 +202,24 @@
     overflow: visible;
     flex: none;
   }
+  .top nav .gh {
+    flex: none;
+    padding-inline: 11px;
+    margin-inline: -11px;
+  }
   .top nav .gh svg {
     width: 22px;
     height: 22px;
     display: block;
   }
-  @media (max-width: 600px) {
+  /* Narrower, the bar has no room for it beside the pages. */
+  @media (max-width: 800px) {
+    .top nav .install {
+      display: none;
+    }
+  }
+  /* With the spacing between letters a reader may set, the name takes this much sooner. */
+  @media (max-width: 680px) {
     .brand span {
       display: none;
     }
@@ -192,6 +227,12 @@
   @media (max-width: 480px) {
     .top nav a:not(.gh) svg {
       display: none;
+    }
+  }
+  /* At 320 px the page names don't fit otherwise, and some systems draw them wider than others. */
+  @media (max-width: 350px) {
+    .top nav a {
+      font-size: 14px;
     }
   }
   @media (prefers-reduced-motion: no-preference) {
