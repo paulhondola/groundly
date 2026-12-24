@@ -8,6 +8,7 @@ import pytest
 from groundly_rag import reranker as reranker_mod
 from groundly_rag.embedding import embeddings as embeddings_mod
 from groundly_rag.embedding.embeddings import BgeM3Embedder, cuda_available, forward_batch
+from groundly_rag.extraction import extract_worker
 from groundly_rag.models.catalog import catalog
 from groundly_rag.models.store import ModelStore
 from groundly_rag.pins import EMBEDDING_DIM
@@ -73,3 +74,27 @@ def test_the_cuda_check_never_imports_torch(monkeypatch):
     assert cuda_available() is False
     assert forward_batch() == 1
     assert "torch" not in sys.modules
+
+
+@pytest.mark.parametrize("lang", [None, "latin"])
+@pytest.mark.parametrize("cuda", [True, False])
+def test_ocr_uses_cuda_only_when_onnxruntime_offers_it(monkeypatch, lang, cuda):
+    import onnxruntime
+    from docling.datamodel.base_models import InputFormat
+
+    providers = ["CUDAExecutionProvider"] * cuda + ["CPUExecutionProvider"]
+    preloaded = []
+    monkeypatch.setattr(onnxruntime, "get_available_providers", lambda: providers)
+    monkeypatch.setattr(onnxruntime, "preload_dlls", lambda: preloaded.append(1))
+    extract_worker._converter.cache_clear()
+    try:
+        converter = extract_worker._converter(lang)
+    finally:
+        extract_worker._converter.cache_clear()
+    expected = {"Rec.lang_type": lang} if lang else {}
+    if cuda:
+        expected["EngineConfig.onnxruntime.use_cuda"] = True
+    for fmt in (InputFormat.PDF, InputFormat.IMAGE):
+        options = converter.format_to_options[fmt].pipeline_options.ocr_options
+        assert options.rapidocr_params == expected
+    assert len(preloaded) == cuda

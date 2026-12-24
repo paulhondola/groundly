@@ -51,6 +51,18 @@ UV_PROJECT_ENVIRONMENT=.venv-sandbox uv sync --locked --no-dev --package groundl
 
 Use `uv add --package <member> <dependency>` for runtime dependencies. The CLI and MCP adapter use the Python client. The CLI, client, server and the three services depend on the contracts package. The web app will use its own JavaScript toolchain.
 
+## NVIDIA GPU on Linux
+
+Embedding, reranking and page layout use an NVIDIA card without any setup. OCR stays on the CPU until you replace `onnxruntime` with its GPU package, at the version in `uv.lock`:
+
+```sh
+uv pip uninstall --python .venv/bin/python onnxruntime
+uv pip install --python .venv/bin/python onnxruntime-gpu==1.32.0
+.venv/bin/python -c "import onnxruntime; print(onnxruntime.get_available_providers())"
+```
+
+The last command must list `CUDAExecutionProvider`. Keep `--python`: without it, uv can change another environment, and OCR stays on the CPU without an error. `uv sync` puts the CPU package back, and so does `uv run` without `--no-sync`. Pages that were already read on the CPU aren't read again.
+
 ## Planning and migration
 
 The v2 architecture and phase specs are in `docs/superpowers/specs/2026-12-09-v2-*.md`, and [docs/v2/parity.md](docs/v2/parity.md) tracks every v1 capability. The v1 reference is commit `d4cc0fb`; its documents are kept in [docs/v1/](docs/v1/README.md).

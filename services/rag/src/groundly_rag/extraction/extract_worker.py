@@ -164,6 +164,18 @@ def _first_frame(path: Path, max_image_pixels: int | None = None) -> Path:
         img.close()
 
 
+def _cuda_ocr_params() -> dict[str, Any]:
+    """The RapidOCR option that puts OCR on the GPU, when the installed onnxruntime offers CUDA.
+    docling never sets it for this engine. It is left out without CUDA, where RapidOCR would log
+    warnings into the stderr that names a file's failure."""
+    import onnxruntime
+
+    if "CUDAExecutionProvider" not in onnxruntime.get_available_providers():
+        return {}
+    onnxruntime.preload_dlls()
+    return {"EngineConfig.onnxruntime.use_cuda": True}
+
+
 @functools.cache
 def _converter(ocr_lang: str | None):
     """One DocumentConverter per OCR language, kept for the process: docling caches the
@@ -178,14 +190,15 @@ def _converter(ocr_lang: str | None):
     # (decision 15) is also passed as Rec.lang_type, because docling maps ISO codes to a
     # "latin" model group that rapidocr's default multilingual rec model rejects. Any model
     # fetch is sha256-pinned and happens in initialize_pipeline (EXIT_MODEL_UNAVAILABLE).
+    cuda_params = _cuda_ocr_params()
     ocr_options = (
         RapidOcrOptions(
             backend="onnxruntime",
             lang=[ocr_lang],
-            rapidocr_params={"Rec.lang_type": ocr_lang},
+            rapidocr_params={"Rec.lang_type": ocr_lang, **cuda_params},
         )
         if ocr_lang
-        else RapidOcrOptions(backend="onnxruntime")
+        else RapidOcrOptions(backend="onnxruntime", rapidocr_params=cuda_params)
     )
     pipeline_options = PdfPipelineOptions(
         do_ocr=True,
