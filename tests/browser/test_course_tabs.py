@@ -212,15 +212,17 @@ async def test_reading_again_shows_progress_and_cancel(site, page, gate, width):
     await page.set_viewport_size({"width": width, "height": 800})
     await page.goto(f"{site.url}/s/demo?tab=material")
     await read_again(page).click()
-    await expect(page.get_by_text(re.compile("^Reading files"))).to_be_visible()
+    await expect(page.locator("main").get_by_text(re.compile("^Reading files"))).to_be_visible()
     assert await page.evaluate(
         "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
     )
     await page.get_by_role("button", name="Stop", exact=True).click()
-    await expect(page.get_by_text("Stopping", exact=True)).to_be_visible()
+    await expect(page.locator("main").get_by_text("Stopping", exact=True)).to_be_visible()
     await expect(page.get_by_role("button", name="Stop", exact=True)).to_have_count(0)
     gate.set()
-    await expect(page.get_by_text("Stopping", exact=True)).to_have_count(0, timeout=60_000)
+    await expect(page.locator("main").get_by_text("Stopping", exact=True)).to_have_count(
+        0, timeout=60_000
+    )
 
 
 async def test_material_shows_the_working_reading_and_not_the_waiting_one(site, page, gate):
@@ -230,10 +232,10 @@ async def test_material_shows_the_working_reading_and_not_the_waiting_one(site, 
     (site.folder / "later.md").write_text("# Later\n\nmore words to read\n")
     working, waiting = await start(site), await start(site)
     await page.goto(f"{site.url}/s/demo?tab=material")
-    await expect(page.get_by_text(re.compile("^Reading files"))).to_be_visible()
-    await expect(page.get_by_text("Waiting to read files")).to_have_count(0)
+    await expect(page.locator("main").get_by_text(re.compile("^Reading files"))).to_be_visible()
+    await expect(page.locator("main").get_by_text("Waiting to read files")).to_have_count(0)
     await page.get_by_role("button", name="Stop", exact=True).click()
-    await expect(page.get_by_text("Stopping", exact=True)).to_be_visible()
+    await expect(page.locator("main").get_by_text("Stopping", exact=True)).to_be_visible()
     assert await state_of(site, working) == "cancelling"
     assert await state_of(site, waiting) == "queued"
 
@@ -251,7 +253,7 @@ async def test_a_refused_read_again_says_why_and_a_refused_stop_goes(site, page)
         lambda r: r.fulfill(status=409, json={"detail": "it just finished"}),
     )
     await page.goto(f"{site.url}/s/demo?tab=material")
-    await expect(page.get_by_text("Reading files, 41 read")).to_be_visible()
+    await expect(page.locator("main").get_by_text("Reading files, 41 read")).to_be_visible()
     await read_again(page).click()
     await expect(page.get_by_role("alert")).to_have_text("not while exporting")
     await page.get_by_role("button", name="Stop", exact=True).click()
@@ -651,7 +653,7 @@ async def test_a_broken_course_shows_its_cause(site, page):
     cause = listed_reply["broken"][0]["error"]
     await page.goto(f"{site.url}/s/demo?tab=material")
     await expect(page.get_by_text(cause)).to_be_visible()
-    await expect(page.get_by_role("navigation", name="Course")).to_have_count(0)
+    await expect(page.get_by_role("navigation", name="Course", exact=True)).to_have_count(0)
     await expect(read_again(page)).to_have_count(0)
 
 
@@ -659,7 +661,7 @@ async def test_a_course_that_is_gone_says_so(site, page):
     await mapped(site)
     await page.goto(f"{site.url}/s/nowhere")
     await expect(page.get_by_text("There is no course named nowhere")).to_be_visible()
-    await expect(page.get_by_role("navigation", name="Course")).to_have_count(0)
+    await expect(page.get_by_role("navigation", name="Course", exact=True)).to_have_count(0)
     await expect(page.get_by_role("alert")).to_have_count(0)
 
 

@@ -547,23 +547,23 @@ export function lineOf(facts: Facts): Line | null;
 - The root layout, at every width, refetches the course list, the standings and the jobs on window focus. `stream.ts` rereads `["subjects"]` once for each unfinished index job whose course is in neither `subjects` nor `broken`, compared as in `jobsOf`. A finished job of a removed course never causes a read.
 - Marks: a ring for mastery, moving dots for work, a clock for waiting, a disc with "!" for trouble, a dot for news. The tone `trouble` is for every failure line, "Can't be opened" and "Progress can't be read". `news` is for "answers not graded yet" and "new questions", and its dot is a badge on the ring. `calm` is for the rest and shows the ring alone. They stand still with `prefers-reduced-motion`, and on a test page, where the news badge is hidden too, in the strip and in a sidebar opened over the page. The trouble mark stays there.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_each_line_shows_under_its_condition_and_beats_those_below`, parametrized over the table, with `/api/subjects`, `/api/progress` and `/api/jobs` stubbed by `page.route`, one case for each line and one for each pair of lines that can hold together, neighbours or not; `test_a_failure_shows_though_a_later_job_was_asked_for_first`; `test_a_stopped_job_never_hides_a_failure`; `test_no_line_shows_before_the_jobs_were_read` (`/api/jobs` is held back while the standings arrive); `test_a_course_with_the_same_name_in_another_case_keeps_its_own_job`; `test_a_working_runs_count_rises_without_a_reload`; `test_stop_on_a_row_stops_its_run`; `test_a_refused_stop_shows_its_cause`; `test_opening_a_course_clears_its_failure_for_good` (reload included); `test_a_first_import_shows_in_activity_until_its_course_exists`, while it works, after it failed, and with a row once it was placed; `test_an_import_stopped_early_says_so_and_a_placed_one_does_not`; `test_an_earlier_course_of_the_same_name_leaves_no_line`, with a failed run, a failed reading, new questions and an unfinished test, also while `/api/progress` is held back; `test_a_run_that_stored_nothing_has_its_own_line`; `test_of_several_failed_runs_the_last_one_is_named`; `test_an_imported_course_that_was_removed_has_no_row`; `test_a_removed_course_causes_no_reads` (its ended index job stays in the list, and a run elsewhere publishes events; `/api/subjects` isn't asked again); `test_a_folded_mark_has_initials_and_names_its_line`; `test_a_course_made_from_the_terminal_appears_while_it_is_read`; `test_submitting_a_test_updates_the_row`, where the standings come back unchanged too; `test_the_sidebar_folds_below_1100_px_and_during_a_test`; `test_folding_during_a_check_loses_nothing`; `test_opening_it_in_a_narrow_window_is_not_kept`; `test_a_phone_gets_a_list_and_a_way_back`, at 375 px with a whole test and no sideways scrolling; `test_the_root_opens_the_last_course_or_the_first_that_opens`, with the last one removed, broken and never kept, and Back that doesn't return to `/`; `test_the_root_lists_courses_that_all_cannot_be_opened`, each with its cause; `test_a_course_list_that_cannot_be_read_says_so` (a 500 on `/` at 1280 and 375 px, in the sidebar too; no `AddCourse`; Try again brings the courses); `test_no_courses_shows_how_to_add_one`, at 1280 and 375 px; `test_the_plus_gives_the_command`; `test_refused_storage_still_lists_courses`; `test_no_load_or_focus_starts_a_service` (watch requests on a loaded page, on focus, with an index job running and with search results on Material: no `/api/runs/agents` where no run is offered, no `/api/models` and no search); `test_marks_stand_still_when_asked`; `test_a_test_hides_news_but_not_trouble` (during a test, in the folded strip and in the sidebar opened over it); `test_states_differ_by_more_than_colour` (each mark has its own shape name or text, and the open course has its bar).
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 `uv run --locked pytest tests/browser/test_sidebar.py -q`
 
-- [ ] **Step 3: Implement `line.ts` and the queries, then the rows, then the frame, and build**
+- [x] **Step 3: Implement `line.ts` and the queries, then the rows, then the frame, and build**
 
-- [ ] **Step 4: Point the tests of `test_runs.py` and `test_subject_page.py` that opened the home page at the course or the sidebar**
+- [x] **Step 4: Point the tests of `test_runs.py` and `test_subject_page.py` that opened the home page at the course or the sidebar**
 
 Create topic map is on the Map tab only.
 
-- [ ] **Step 5: Run `tests/browser`, `tests/integration/test_page.py` and `tests/architecture` and see them pass**
+- [x] **Step 5: Run `tests/browser`, `tests/integration/test_page.py` and `tests/architecture` and see them pass**
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 `feat(web): put courses and their live work in a sidebar`
 
