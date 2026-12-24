@@ -155,8 +155,8 @@ class Demo:
         self.rag = FakeRag()
         link_source(self.registry, "os", folder, None)
 
-    async def file(self, path, sha=SHA, available=True, status="indexed"):
-        material = Material("course", path, sha, 1, 1, status, available, 1, 1, None, "now")
+    async def file(self, path, sha=SHA, available=True, status="indexed", error=None):
+        material = Material("course", path, sha, 1, 1, status, available, 1, 1, error, "now")
         await self.files.save("os", [material])
 
     async def leaf(self, title="Leaf", *subtopics):
@@ -334,11 +334,11 @@ async def test_a_passage_of_a_changed_file_is_outdated_and_names_it(demo):
 async def test_a_passage_of_a_file_the_scan_could_not_read_is_outdated(demo):
     """Its revision is unchanged: only the status says the text is not usable."""
     topic = await demo.leaf()
-    await demo.file("a.pdf", status="failed")
+    await demo.file("a.pdf", status="failed", error="it is locked")
     result = await demo.submit(topic, _q("on a", H1))
     (rejected,) = result.rejected
     assert rejected.reason == "sources_outdated"
-    assert rejected.detail.startswith("a.pdf couldn't be read: ")
+    assert rejected.detail == "a.pdf couldn't be read: it is locked"
     assert demo.rag.searches == []
 
 
@@ -361,14 +361,15 @@ async def test_the_search_leaves_out_the_files_of_the_second_read(demo):
     [
         (None, "a.pdf changed since it was indexed"),
         ("indexed", "a.pdf changed during this check — search again"),
-        ("failed", "a.pdf couldn't be read: "),
+        ("failed", "a.pdf couldn't be read: it is locked"),
     ],
     ids=["waiting", "indexed again", "unread"],
 )
 async def test_only_questions_citing_the_changed_file_are_refused_at_the_commit(demo, status, why):
     topic = await demo.leaf()
     sha = SHA if status == "failed" else NEW
-    demo.rag.during = lambda: demo.file("a.pdf", sha=sha, status=status)
+    error = "it is locked" if status == "failed" else None
+    demo.rag.during = lambda: demo.file("a.pdf", sha=sha, status=status, error=error)
     result = await demo.submit(topic, _q("on a", H1), _q("on b", H3))
     assert [(r.index, r.reason) for r in result.rejected] == [(0, "sources_outdated")]
     assert result.rejected[0].detail.startswith(why)

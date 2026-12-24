@@ -5,7 +5,11 @@ import sqlite3
 import threading
 
 import pytest
-from groundly_server.infra.subject_db import SubjectDatabase
+from groundly_server.infra.subject_db import (
+    SubjectDatabase,
+    index_outcomes_table,
+    materials_table,
+)
 from groundly_server.modules.grounding import MapChanged, MaterialChanged
 from groundly_server.modules.grounding.adapters import SqlMapStore
 from groundly_server.modules.grounding.adapters import topics as topic_adapters
@@ -18,6 +22,7 @@ from groundly_server.modules.grounding.domain import (
 )
 from groundly_server.modules.subjects import Manifest
 from groundly_server.modules.subjects.adapters import FileRegistry
+from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError
 
 from tests.server.material_rows import change_material, insert_material
@@ -328,6 +333,16 @@ async def test_the_present_handle_follows_the_evidence(database, store):
     assert await _present(store) == (None, True, "removed")
     _change(database, "a.pdf", sha256="s1", available=True)
     assert await _present(store) == ("h1", True, "current")
+
+
+async def test_evidence_of_a_waiting_or_lost_file_reads_by_its_state(database, store):
+    await store.replace("os", [_topic("One", _passage("h1"))], ())
+    with database.engine("os").begin() as conn:
+        conn.execute(delete(index_outcomes_table))  # lost: the revision is unchanged
+    assert await _present(store) == (None, False, "current")
+    with database.engine("os").begin() as conn:
+        conn.execute(update(materials_table).values(sha256="s2"))  # waiting: a new revision
+    assert await _present(store) == (None, False, "changed")
 
 
 async def test_a_confirmation_without_a_handle_waits_until_it_gets_one(database, store):
