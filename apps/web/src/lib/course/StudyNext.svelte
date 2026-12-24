@@ -16,10 +16,12 @@
   const next = $derived(
     standings.isFetched && !progress.isError ? progress.data?.study_next : null,
   );
-  const count = $derived(
-    progress.data?.topics.flatMap((t) => [t, ...t.subtopics]).find((t) => t.id === next?.id)
-      ?.question_count ?? 0,
-  );
+  // A question whose source changed is left out of tests, so it doesn't wait.
+  const count = $derived.by(() => {
+    const topics = progress.data?.topics.flatMap((t) => [t, ...t.subtopics]);
+    const topic = topics?.find((t) => t.id === next?.id);
+    return topic ? topic.question_count - topic.changed_question_count : 0;
+  });
 
   /** Whole days of this computer's calendar. */
   function ago(iso: string): string {

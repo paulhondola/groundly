@@ -746,6 +746,21 @@ async def test_study_next_names_the_topic_the_tool_names(site, page):
     await expect(suggested(page)).to_contain_text("Last practised 9 days ago")
 
 
+async def test_study_next_counts_only_the_questions_a_test_draws(site, page):
+    topic = await mapped(site)
+    await ask(site, LEDGER, topic, count=3)
+
+    async def changed(route):
+        reply = await route.fetch()
+        body = await reply.json()
+        body["topics"][0]["changed_question_count"] = 2
+        await route.fulfill(response=reply, json=body)
+
+    await page.route("**/api/subjects/demo/progress", changed)
+    await page.goto(f"{site.url}/s/demo")
+    await expect(suggested(page)).to_contain_text("1 question, not practised yet")
+
+
 async def test_study_next_starts_a_test_on_that_topic(site, page):
     first, _ = await two_topics(site)
     await ask(site, LEDGER, first, count=2)
@@ -860,7 +875,6 @@ async def test_a_test_of_an_earlier_course_is_not_offered(site, page, tmp_path, 
         await expect(new).to_be_visible()
         return
     await focus(page)
-    await page.reload()
     await expect(suggested(page)).to_be_visible()
     await expect(unfinished(page)).to_have_count(0)
     await page.get_by_role("link", name="Test the whole course").click()
