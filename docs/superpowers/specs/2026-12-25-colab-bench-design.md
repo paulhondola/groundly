@@ -1,6 +1,6 @@
 # Run the benchmark and index a course on a Colab GPU
 
-Date: 2026-12-25 · Status: design, waiting for Paul's approval · Size: a small change, one PR
+Date: 2026-12-25 · Status: design, approved by Paul on 2026-12-25 · Size: a small change, one PR
 
 ## Why
 
@@ -76,10 +76,10 @@ Two files: `bench/colab.py` on the Mac, and a shell script beside it that it upl
 
 - A run is refused if any OCR model opened without CUDA first. If no page needed OCR, the result says so.
 - The script adds a `colab` block to each result file: commit, GPU, driver, processor, memory peak and OCR providers. The rest of the file is as `bench.retrieval.run` wrote it.
-- `index` compares the bundle's SHA-256 on both sides.
+- `index` compares the bundle's SHA-256 on both sides. If single files failed, the bundle still comes back, the files are named and the script exits with an error.
 - If a run fails, its log is saved in `bench/results/` and the script exits with an error. Runs that finished before it are kept.
 
-**Stopping.** The machine is stopped in a `finally`, and the script then checks that `colab sessions` no longer lists it. If the Mac loses power or the script is killed, nothing can stop it from here, so the stop command is printed as soon as the machine exists. A run has a limit of 3 hours.
+**Stopping.** The machine is stopped in a `finally`, and the script then checks that `colab sessions` no longer lists it. If the Mac loses power or the script is killed, nothing can stop it from here, so the stop command is printed as soon as the machine exists. Each command has a limit of 3 hours.
 
 ## Effects to know about
 
