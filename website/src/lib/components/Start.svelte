@@ -12,7 +12,7 @@
 </script>
 
 <section class={["band", flush && "pt-0"]} id="start">
-  <div class="in start">
+  <div class="in beside">
     <div>
       <h2 class="dune">{title[0]}<br />{title[1]}</h2>
       <p class="lead">{lead}</p>
@@ -46,5 +46,3 @@
     </div>
   </div>
 </section>
-
-<style src="./Start.css"></style>
