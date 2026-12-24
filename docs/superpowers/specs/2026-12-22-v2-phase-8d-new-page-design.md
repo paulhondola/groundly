@@ -103,7 +103,7 @@ No module is added. Each addition stays where its data is owned.
 | --- | --- |
 | `/` | From 768 px: goes to the course opened last if it can be opened, or else to the first one that can, and replaces the history entry. If none can, it lists each with its cause. Below 768 px: the list of courses. With no course: how to add one. While the course list was never read because its read fails: that error with Try again, and never how to add a course. |
 | `/s/<subject>` | The course on Map. `?tab=practice` and `?tab=material` open the others. |
-| `/s/<subject>/test`, `/s/<subject>/attempts/<id>` | As in Phase 7. |
+| `/s/<subject>/test`, `/s/<subject>/attempts/<id>` | As in Phase 7, except that the test page never opens a stored test of an earlier course with the same name. It draws a new one. |
 | `/settings` | Settings. |
 
 The selected topic, the filter and the test length stay out of the address, as today. The selected topic survives a change of tab. Only the open tab is mounted, because a hidden run button would start the bridge and the sandbox by asking for agents.
@@ -419,7 +419,7 @@ Paul's answers to what the plan checkers found undecided:
 
 | Case | Decision |
 | --- | --- |
-| An unfinished test of an earlier course with the same name | Isn't offered, because Core would refuse its answers |
+| An unfinished test of an earlier course with the same name | Isn't offered or opened, because Core would refuse its answers. A new test is drawn instead |
 | A reading that finishes while the tab is hidden or disconnected | The search on screen runs once on return |
 | The course list was never read | Its error with Try again, never "add a course" |
 | A strip while the map isn't read | Has no title |
