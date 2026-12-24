@@ -75,7 +75,10 @@ def _signal_group(pid: int, sig: int) -> None:
 def _kill_inside(folder: Path) -> None:
     """Kill what works in the run's folder. It is private to the run, and this finds a child
     that left the group after the leader, its only link to the tree, had gone."""
-    # ponytail: one that also leaves the folder escapes, still confined by its profile.
+    # ponytail: two limits (issue 78). A process that left the group and its parent escapes,
+    # still confined by its profile, if it also changed folder or works at a very long path.
+    # And the run's folder, removed after this, can stay on disk or be slow to remove: locked,
+    # unchangeable or deeply nested folders. The bubblewrap sandbox uses neither path.
     for process in psutil.process_iter():
         with contextlib.suppress(psutil.Error, OSError):
             if Path(process.cwd()).is_relative_to(folder):
