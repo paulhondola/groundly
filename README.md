@@ -21,6 +21,10 @@ This branch is the starting point for the rebuild. It contains the Python worksp
 | `bench` | Benchmark inputs retained for comparisons |
 | `tooling` | Development and release tooling |
 
+## Agent runs
+
+Agent runs from the page work on macOS and on Linux: Ubuntu 26.04, Debian 12 and 13, and Ubuntu 24.04 once its own bubblewrap profile is loaded, on x86-64 and arm64; not WSL. On Linux they also need a claude.ai sign-in and Node.js 22 or later. They are not available on Windows or WSL.
+
 ## Python development
 
 Run these commands from the worktree root with uv. The workspace shares one lockfile and defaults to Python 3.14. Members support Python 3.11 through 3.14.

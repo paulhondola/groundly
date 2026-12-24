@@ -3,6 +3,7 @@
 import sys
 
 import pytest
+from groundly_contracts import sandbox
 from groundly_contracts.acp import BridgeEvent, BridgeRunRequest
 from groundly_contracts.api import RunRequest
 from groundly_contracts.sandbox import LaunchRequest, platform_support
@@ -45,12 +46,81 @@ def test_a_cause_longer_than_200_characters_is_refused():
         BridgeEvent.model_validate({**EVENT, "cause": "x" * 201})
 
 
-@pytest.mark.parametrize(("platform", "name"), [("linux", "Linux"), ("win32", "Windows")])
-def test_another_platform_has_no_sandbox_and_names_the_cause(monkeypatch, platform, name):
-    monkeypatch.setattr(sys, "platform", platform)
+def test_another_platform_has_no_sandbox_and_names_the_cause(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
     support = platform_support()
     assert not support.supported
-    assert support.cause == f"agent runs need a sandbox, and Groundly has none for {name} yet"
+    assert support.cause == "agent runs need a sandbox, and Groundly has none for Windows yet"
+
+
+NO_BWRAP = "agent runs need bubblewrap, which isn't installed"
+APT = "sudo apt install bubblewrap"
+
+
+@pytest.fixture
+def linux(monkeypatch, tmp_path):
+    """A Linux computer as the quick check reads it; `bwrap` is there unless removed."""
+    bwrap = tmp_path / "bwrap"
+
+    def found(machine="x86_64", release="6.8.0-generic", os_release=None, installed=True):
+        def read():
+            if os_release is None:
+                raise OSError("no os-release file")
+            return os_release
+
+        monkeypatch.setattr(sys, "platform", "linux")
+        monkeypatch.setattr(sandbox, "machine", lambda: machine)
+        monkeypatch.setattr(sandbox, "release", lambda: release)
+        monkeypatch.setattr(sandbox, "freedesktop_os_release", read)
+        monkeypatch.setattr(sandbox, "_BWRAP", str(bwrap))
+        if installed:
+            bwrap.touch(mode=0o755)
+        else:
+            bwrap.unlink(missing_ok=True)
+        support = platform_support()
+        return support.supported, support.cause, support.install_command
+
+    return found
+
+
+@pytest.mark.parametrize("machine", ["x86_64", "aarch64"])
+def test_linux_with_bubblewrap_passes_the_quick_check(linux, machine):
+    assert linux(machine=machine) == (True, None, None)
+
+
+def test_another_processor_is_named(linux):
+    cause = "agent runs need an x86-64 or arm64 processor"
+    assert linux(machine="riscv64") == (False, cause, None)
+
+
+@pytest.mark.parametrize("release", ["5.15.167.4-microsoft-standard-WSL2", "4.4.0-19041-Microsoft"])
+@pytest.mark.parametrize("installed", [True, False])
+def test_wsl_is_refused(linux, release, installed):
+    found = linux(release=release, os_release={"ID": "ubuntu"}, installed=installed)
+    assert found == (False, "agent runs aren't supported on WSL yet", None)
+
+
+@pytest.mark.parametrize(
+    ("os_release", "command"),
+    [
+        ({"ID": "ubuntu"}, APT),
+        ({"ID": "debian"}, APT),
+        ({"ID": "linuxmint", "ID_LIKE": "ubuntu debian"}, None),
+        ({"ID": "fedora"}, None),
+        (None, None),
+    ],
+)
+def test_missing_bubblewrap_names_its_command(linux, os_release, command):
+    assert linux(os_release=os_release, installed=False) == (False, NO_BWRAP, command)
+
+
+def test_the_quick_check_looks_again_each_time(linux):
+    assert linux(installed=False) == (False, NO_BWRAP, None)
+    assert linux(installed=True) == (True, None, None)
+
+
+def test_a_launch_without_hosts_reaches_none():
+    assert LaunchRequest.model_validate(LAUNCH).hosts == []
 
 
 def test_a_run_request_needs_a_known_flow():

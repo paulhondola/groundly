@@ -22,7 +22,8 @@ from groundly_contracts.skills import skill_text
 from groundly_telemetry import inject_headers, traced
 
 from groundly_bridge.forward import SocketFailed, forwarding
-from groundly_bridge.profiles import CLAUDE_TOOLS, Launch, Profile
+from groundly_bridge.profiles import CLAUDE_TOOLS, Launch, Profile, SignIn
+from groundly_bridge.signin import SIGNED_OUT, Checks, NotSignedIn
 
 _log = logging.getLogger(__name__)
 # The SDK logs a failed handler with its input, which is the agent's text.
@@ -49,8 +50,10 @@ _FINAL = {"completed": "finished", "failed": "failed", "cancelled": "failed"}
 # A failed turn or a refused request is named from its error's code and `data.errorKind` alone:
 # the message is the agent's text.
 _AUTH_REQUIRED = -32000
-_SIGNED_OUT = (
-    "Claude isn't signed in — run `claude` in a terminal, sign in with /login, then try again"
+# For a login that had just passed the sign-in check.
+_REFUSED_SIGN_IN = (
+    "Claude's sign-in was refused — start the run again; if that fails too, run `claude` in a "
+    "terminal and sign in with /login"
 )
 _BILLING = "Claude's account has a billing problem — check your plan"
 _UNAVAILABLE = "Claude's service is unavailable — try again in a few minutes"
@@ -74,10 +77,11 @@ def _whole(text: str) -> str:
     return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
-def _known(code: object, data: object) -> str | None:
-    """The sentence for an error the bridge knows, else None."""
+def _known(code: object, data: object, checked: bool) -> str | None:
+    """The sentence for an error the bridge knows, else None. `checked`: a sign-in check came
+    before the launch."""
     if code == _AUTH_REQUIRED:
-        return _SIGNED_OUT
+        return _REFUSED_SIGN_IN if checked else SIGNED_OUT
     kind = data.get("errorKind") if isinstance(data, dict) else None
     return _ERROR_KINDS.get(kind) if isinstance(kind, str) else None
 
@@ -188,6 +192,7 @@ class Run:
         relay_argv: Sequence[str],
         stop_grace: float,
         refuse: Callable[[str], None],
+        checks: Checks,
     ) -> None:
         self.request = request
         self.profile = profile
@@ -196,6 +201,8 @@ class Run:
         self.relay_argv = relay_argv
         self.stop_grace = stop_grace
         self.refuse = refuse  # makes the agent unavailable, with a cause
+        self.checks = checks
+        self.checked = launch.sign_in is not None
         self.events: list[BridgeEvent] = []
         self.changed = asyncio.Event()
         self.ended = False
@@ -234,7 +241,7 @@ class Run:
         with traced("run", run_id=self.request.run_id, agent=self.request.agent) as span:
             try:
                 await self._run()
-            except _Fault as exc:
+            except (_Fault, NotSignedIn) as exc:
                 self._decide("failed", str(exc))
             except Exception as exc:  # noqa: BLE001 - every run ends with an event
                 _log.error("run %s failed: %s", self.request.run_id, type(exc).__name__)
@@ -253,8 +260,26 @@ class Run:
                 )
                 self.ended = True
 
+    async def _check(self, sign_in: SignIn) -> None:
+        """Wait for the sign-in check, or for the run to be stopped, which leaves a check that
+        has started to finish."""
+        check = asyncio.create_task(self.checks.check(sign_in))
+        decided = asyncio.create_task(self._decided.wait())
+        try:
+            await asyncio.wait([check, decided], return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            decided.cancel()
+            check.cancel()  # nothing, when it has finished
+            await asyncio.gather(check, decided, return_exceptions=True)
+        if not check.cancelled() and (refused := check.exception()):
+            raise refused
+
     async def _run(self) -> None:
         async with self.sandbox:
+            if self.launch.sign_in and not self._decided.is_set():
+                await self._check(self.launch.sign_in)
+            if self._decided.is_set():
+                return
             # Not cut short by a stop: a launch that is under way has to be deleted.
             launched = await self._launch()
             try:
@@ -278,6 +303,7 @@ class Run:
             read=list(self.launch.read),
             write=list(self.launch.write),
             deny=self.request.deny,
+            hosts=list(self.launch.hosts),
         )
         try:
             r = await self.sandbox.post(
@@ -369,7 +395,7 @@ class Run:
             return transport.fault
         # Never the error's message: the agent wrote it.
         if isinstance(exc, RequestError):
-            return _known(exc.code, exc.data) or "the agent refused a request"
+            return _known(exc.code, exc.data, self.checked) or "the agent refused a request"
         return _STOPPED
 
     async def _ask_first(self, connection, session: str) -> None:
@@ -379,7 +405,7 @@ class Run:
                 config_id="mode", session_id=session, value="default", type="id"
             )
         except RequestError as exc:
-            raise _Fault(_known(exc.code, exc.data) or _NO_MODE) from exc
+            raise _Fault(_known(exc.code, exc.data, self.checked) or _NO_MODE) from exc
         if getattr(_mode(answer.config_options), "current_value", None) != "default":
             raise _Fault(_NO_MODE)
 
@@ -411,7 +437,9 @@ class Run:
             elif reason in _REASONS:
                 self._decide("failed", _REASONS[reason])
             elif reason == "error" and (error := getattr(update, "error", None)) is not None:
-                self._decide("failed", _known(error.code, error.data) or _PROVIDER_FAILED)
+                self._decide(
+                    "failed", _known(error.code, error.data, self.checked) or _PROVIDER_FAILED
+                )
             else:
                 self._decide("failed", "the agent ended its turn without a known reason")
 

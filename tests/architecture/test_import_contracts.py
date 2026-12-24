@@ -63,3 +63,25 @@ def test_a_module_cannot_reach_another_modules_internals(tmp_path, module):
     result = _lint(tmp_path)
     assert result.returncode != 0
     assert f"{module} reaches other modules only through their package API BROKEN" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "service", ["services/bridge/src/groundly_bridge", "services/sandbox/src/groundly_sandbox"]
+)
+def test_a_service_importing_the_client_breaks_the_contract(tmp_path, service):
+    package = Path(service).name
+    shutil.copytree(ROOT / service, tmp_path / package)
+    (tmp_path / package / "_probe.py").write_text("import groundly_client\n")
+    result = _lint(tmp_path)
+    assert result.returncode != 0
+    assert "The public HTTP client belongs on the consumer side BROKEN" in result.stdout
+
+
+def test_a_module_importing_the_event_hub_breaks_the_contract(tmp_path):
+    shutil.copytree(ROOT / "apps/server/src/groundly_server", tmp_path / "groundly_server")
+    probe = tmp_path / "groundly_server/modules/runs/_probe.py"
+    probe.write_text("import groundly_server.infra.events\n")
+    result = _lint(tmp_path)
+    assert result.returncode != 0
+    contract = "Adapters and infrastructure are wired only by the composition root"
+    assert f"{contract} BROKEN" in result.stdout

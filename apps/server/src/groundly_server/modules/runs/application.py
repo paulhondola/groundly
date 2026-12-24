@@ -312,9 +312,9 @@ class RunSummarized:
 
 
 async def _check_sandbox(sandbox: SandboxSupport) -> None:
-    supported, cause = await sandbox.support()
+    supported, cause, command = await sandbox.support()
     if not supported:
-        raise NoAgent(cause or "agent runs need a sandbox, and there is none here")
+        raise NoAgent(cause or "agent runs need a sandbox, and there is none here", command)
 
 
 async def _check(
@@ -553,7 +553,11 @@ class ListAgentsHandler:
         try:
             await _check_sandbox(self._sandbox)
         except NoAgent as exc:
-            unavailable = {"available": False, "cause": str(exc), "install_command": None}
+            unavailable = {
+                "available": False,
+                "cause": str(exc),
+                "install_command": exc.install_command,
+            }
             return [p.model_copy(update=unavailable) for p in await self._agents.providers()]
         return await self._agents.providers()
 
