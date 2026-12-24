@@ -671,6 +671,7 @@ def script(tmp_path: Path, text: str) -> str:
         ("echo 'bwrap: boom' >&2; echo second >&2; exit 1", None, "boom"),
         ("exit 1", None, "it ended without a message"),
         ("sleep 60", 0.5, "it did not start within 0.5 seconds"),
+        ("echo 'bwrap: stuck' >&2; sleep 60", 0.5, "stuck"),
     ],
 )
 async def test_a_bubblewrap_that_fails_gives_its_first_line(
@@ -684,6 +685,17 @@ async def test_a_bubblewrap_that_fails_gives_its_first_line(
         r = await client.post("/sandboxes", json=body(["/usr/bin/true"]))
         assert r.status_code == 503, r.text
         assert r.json() == {"detail": f"the sandbox could not start: {line}"}
+        nothing_left()
+    assert run_folders() == before
+
+
+@pytest.mark.parametrize("path", ["/var/tmp", "/var"])
+async def test_a_launch_may_not_open_where_the_runs_folders_are(path):
+    before = run_folders()
+    async with sandbox() as client:
+        r = await client.post("/sandboxes", json=body(["/usr/bin/true"], read=[path]))
+        assert r.status_code == 422, r.text
+        assert r.json() == {"detail": f"{path}: a run may not open the folders of other runs"}
         nothing_left()
     assert run_folders() == before
 

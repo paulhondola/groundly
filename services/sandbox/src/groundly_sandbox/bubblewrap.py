@@ -95,7 +95,10 @@ def mounts(
     reals = {home}
     for path in request.read:
         note(path)
-        reals.add(policy._real(path))
+        real = policy._real(path)
+        if policy._within(str(folder.parent), real):
+            raise policy.Refused(f"{path}: a run may not open the folders of other runs")
+        reals.add(real)
     # Sorted: a folder comes before what lies in it, which then needs no mount of its own.
     for real in sorted(reals):
         if not any(policy._within(real, other) for other in taken):
@@ -218,10 +221,11 @@ class Bubble:
                     if ended:
                         break
                     await asyncio.sleep(_POLL)
+            otherwise = "it ended without a message"
         except TimeoutError:
-            raise Failed(f"it did not start within {limit:g} seconds") from None
+            otherwise = f"it did not start within {limit:g} seconds"
         lines = said.decode(errors="replace").strip().splitlines()
-        raise Failed(lines[0].removeprefix("bwrap: ") if lines else "it ended without a message")
+        raise Failed(lines[0].removeprefix("bwrap: ") if lines else otherwise)
 
     async def _start(
         self, mounts: list[str], argv: Sequence[str], env: dict[str, str], limit: float
