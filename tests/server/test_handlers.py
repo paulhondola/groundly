@@ -64,7 +64,6 @@ class FakeRag:
         self.fail = set(fail)
         self.events = events
         self.held = {}  # (source, relative_path) -> the revision the index holds
-        self.during = None  # awaited while a read waits for this reply
         self.search_requests = []
         self.page_requests = []
 
@@ -116,8 +115,6 @@ class FakeRag:
 
     async def search(self, request):
         self.search_requests.append(request)
-        if self.during:
-            await self.during()
         return RagSearchResponse(
             hits=[
                 RagHit(
@@ -135,8 +132,6 @@ class FakeRag:
 
     async def page(self, request):
         self.page_requests.append(request)
-        if self.during:
-            await self.during()
         return RagPageResponse(
             chunks=[
                 RagChunk(

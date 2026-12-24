@@ -207,12 +207,10 @@ class GetHeadingsHandler:
 
         async def found() -> dict[str, Material]:
             """The found files at or under the path; a path without one is unknown."""
-            listed = source in await self._catalog.source_availability(subject)
             rows = {
                 m.relative_path: m
                 for m in await self._catalog.materials(subject)
-                if listed
-                and m.source == source
+                if m.source == source
                 and m.available
                 and (
                     not separator

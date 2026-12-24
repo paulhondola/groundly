@@ -264,3 +264,10 @@ async def test_a_file_larger_than_the_budget_comes_whole(tmp_path):
     result = await _headings(w, "corpus")
     assert [f.path for f in result.files] == [f"corpus/{names[0]}"]
     assert result.omitted and result.truncated
+
+
+async def test_an_unlisted_source_is_listed_until_the_next_scan(tmp_path):
+    w = await _demo(tmp_path, "a.md")
+    w.rag.add("a.md")
+    (tmp_path / "home" / "subjects" / "demo" / "sources.toml").write_text("")
+    assert [f.path for f in (await _headings(w, "corpus")).files] == ["corpus/a.md"]
