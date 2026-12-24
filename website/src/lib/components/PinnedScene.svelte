@@ -210,6 +210,11 @@
       grid-row: 1;
       justify-content: space-between;
     }
+    /* The line starts right below, so the link grows upwards only. */
+    .way a {
+      padding-block: 20px 4px;
+      margin-block: -20px -4px;
+    }
   }
   /* A phone must not cross these limits when its toolbar hides or shows, which would throw a visitor
      in the middle of a scene several screens along the page. The limits lie above the phones held
