@@ -2,7 +2,12 @@ import asyncio
 import json
 import sqlite3
 import sys
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import replace
 
+import pytest
 from groundly_bridge import app
 from groundly_contracts.acp import Providers
 from groundly_telemetry import setup_tracing, shutdown_tracing
@@ -91,6 +96,44 @@ async def test_a_second_start_of_one_run_is_refused(tmp_path):
         assert sorted([first.status_code, second.status_code]) == [202, 409]
         assert (await b.start()).status_code == 409
     # Leaving the app ends the run and its sandbox.
+
+
+def resolving(fake: Fake, first: Callable[[], object]) -> None:
+    """The fake agent's profile, which does `first` each time the agent is looked for."""
+    found = fake.profile.resolve
+
+    def resolve(path: str):
+        first()
+        return found(path)
+
+    fake.profile = replace(fake.profile, resolve=resolve)
+
+
+async def test_two_requests_for_one_run_start_it_once(tmp_path):
+    fake = Fake(tmp_path, steps=SLOW)
+    resolving(fake, lambda: time.sleep(0.2))
+    async with bridge(fake) as b:
+        first, second = await asyncio.gather(b.start(), b.start())
+        assert sorted([first.status_code, second.status_code]) == [202, 409]
+        await b.until(lambda e: e.type == "started")
+        assert len(b.launched) == 1
+        assert len(await b.sandboxes()) == 1
+
+
+@pytest.mark.parametrize("method, path", [("GET", "/providers"), ("POST", "/runs")])
+async def test_looking_for_an_agent_leaves_the_service_answering(tmp_path, method, path):
+    """Finding an agent can start a program, which must not hold up the other runs."""
+    fake = Fake(tmp_path)
+    release, stuck = threading.Event(), []
+    resolving(fake, lambda: release.wait(2) or stuck.append(path))
+    async with bridge(fake) as b:
+        body = b.request().model_dump() if method == "POST" else None
+        looking = asyncio.create_task(b.client.request(method, path, json=body))
+        await asyncio.sleep(0.05)
+        assert (await b.client.get("/health")).status_code == 200
+        release.set()
+        assert (await looking).is_success
+    assert not stuck
 
 
 async def test_leaving_the_app_ends_every_run(tmp_path):

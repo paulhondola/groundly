@@ -384,17 +384,17 @@ Also `test_a_launch_without_hosts_reaches_none`: `LaunchRequest` without `hosts`
 - `sign_in` is `claude` and `<config>`. The program is named as `shutil.which` found it, made absolute and not resolved: a version manager's link runs under its own name only.
 - Node is found by `_node`, whose missing case keeps its sentence. Then, with links followed: the file starts with `\x7fELF`; its name is `node`, or `node-` and digits if it lies under `/usr` (elsewhere the link named `node` would be missing inside); it is not under `/nix` or `/home/linuxbrew`; `node --version` with `short_env`, no input and 5 s says major version 22 or more. Otherwise `Unavailable("Groundly can't use this Node.js — install version 22 or later with nvm or fnm")`. The version is remembered for a path, its modification time and its size.
 
-- [ ] **Step 1: Pin macOS.** Give the existing calls in `test_profiles.py` `platform="darwin"`, since these tests also run on Linux. Change nothing they assert.
-- [ ] **Step 2: Failing tests** (criteria 18 and 19), with `platform="linux"`. The stand-in for Node needs an ELF start and must answer `--version`, so patch the module's function that runs it, and test that function by itself with a script that records its environment:
+- [x] **Step 1: Pin macOS.** Give the existing calls in `test_profiles.py` `platform="darwin"`, since these tests also run on Linux. Change nothing they assert.
+- [x] **Step 2: Failing tests** (criteria 18 and 19), with `platform="linux"`. The stand-in for Node needs an ELF start and must answer `--version`, so patch the module's function that runs it, and test that function by itself with a script that records its environment:
   - `test_the_linux_launch_opens_exactly_what_it_names`: `argv`, `read`, `write`, `env`, `hosts` and `sign_in`, compared whole, with and without `CLAUDE_CONFIG_DIR`, one that ends in `/` included.
   - `test_these_nodes_are_accepted`: nvm's `versions/node/v22.1.0/bin/node`; fnm's multishell link to `node-versions/v24.0.0/installation/bin/node`; Debian's `/usr/bin/node`, as a plain file outside the adapter's prefix; Fedora's link to `node-22`, with the module's name for `/usr` patched to the test's folder.
   - `test_these_nodes_are_refused`: a link to a program named `volta-shim`; a script named `node`; a link to `node-22` outside `/usr`; a path under `/nix` and one under `/home/linuxbrew` (patch the resolved path); versions `v20.19.0` and `nonsense`; a program that never answers. Each has the sentence, and no command.
   - `test_claude_is_run_under_the_name_it_was_found`: a `claude` that links to a program named `mise` gives the link's path in `sign_in`.
   - `test_the_version_is_asked_once_for_one_file`: two resolves ask once; a changed file asks again.
   - `test_node_is_asked_with_a_short_environment`: a canary and an API key in the bridge's environment are not in the record.
-- [ ] **Step 3: Implement** the Linux profile beside `_claude`, sharing the search for `claude` and the adapter.
-- [ ] **Step 4: Off the loop.** `offered` and `profile.resolve` now start a program: call them in `asyncio.to_thread` from `GET /providers` and `POST /runs`. After the wait, `POST /runs` checks again that the run id is free. Test: `test_two_requests_for_one_run_start_it_once`, with a profile whose `resolve` takes 0.2 s: one `202`, one `409`, one sandbox. `session.py` sends `hosts`; test it with `Bridge.launched`.
-- [ ] **Step 5: Run** `uv run --locked pytest tests/bridge -q -m "not slow"` on the Mac and `tooling/linux.sh ubuntu:26.04 pytest tests/bridge -q -m "not slow"`, and the macOS sandbox tests. Commit.
+- [x] **Step 3: Implement** the Linux profile beside `_claude`, sharing the search for `claude` and the adapter.
+- [x] **Step 4: Off the loop.** `offered` and `profile.resolve` now start a program: call them in `asyncio.to_thread` from `GET /providers` and `POST /runs`. After the wait, `POST /runs` checks again that the run id is free. Test: `test_two_requests_for_one_run_start_it_once`, with a profile whose `resolve` takes 0.2 s: one `202`, one `409`, one sandbox. `session.py` sends `hosts`; test it with `Bridge.launched`.
+- [x] **Step 5: Run** `uv run --locked pytest tests/bridge -q -m "not slow"` on the Mac and `tooling/linux.sh ubuntu:26.04 pytest tests/bridge -q -m "not slow"`, and the macOS sandbox tests. Commit.
 
 ---
 

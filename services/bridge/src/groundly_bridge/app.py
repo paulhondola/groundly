@@ -76,6 +76,10 @@ def create_app(
             raise HTTPException(404, f"no run {run_id}")
         return run
 
+    def refuse_taken(run_id: int) -> None:
+        if run_id in runs:
+            raise HTTPException(409, f"run {run_id} is already here")
+
     def finished(run_id: int, task: asyncio.Task[None]) -> None:
         tasks.discard(task)
         asyncio.get_running_loop().call_later(_KEEP, runs.pop, run_id, None)
@@ -86,22 +90,25 @@ def create_app(
 
     @app.get("/providers")
     async def providers() -> Providers:
-        return Providers(providers=[offered(profile) for profile in known.values()])
+        listed = [await asyncio.to_thread(offered, profile) for profile in known.values()]
+        return Providers(providers=listed)
 
     @app.post("/runs", status_code=202)
     async def start(request: BridgeRunRequest) -> None:
-        if request.run_id in runs:
-            raise HTTPException(409, f"run {request.run_id} is already here")
+        refuse_taken(request.run_id)
         if (profile := known.get(request.agent)) is None:
             raise HTTPException(503, f"there is no agent named {request.agent}")
-        listed = offered(profile)
+        # Finding an agent can start a program, so the loop is left to the other runs.
+        listed = await asyncio.to_thread(offered, profile)
         if not listed.available:
             raise HTTPException(503, listed.cause)
-        launch = profile.resolve(path_env())
+        launch = await asyncio.to_thread(profile.resolve, path_env())
         started = installed(launch)  # an update during the run is not what answered
 
         def refuse(cause: str) -> None:
             refused[started] = cause
+
+        refuse_taken(request.run_id)  # again: another request may have come while this one waited
 
         run = Run(request, profile, launch, connect(request.sandbox), relay, stop_grace, refuse)
         runs[request.run_id] = run

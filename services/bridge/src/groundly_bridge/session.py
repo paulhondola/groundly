@@ -278,6 +278,7 @@ class Run:
             read=list(self.launch.read),
             write=list(self.launch.write),
             deny=self.request.deny,
+            hosts=list(self.launch.hosts),
         )
         try:
             r = await self.sandbox.post(
