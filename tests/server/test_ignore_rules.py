@@ -190,6 +190,22 @@ def test_a_junction_counts_as_a_link(tmp_path: Path):
     assert _fault(tmp_path / "s") == expected
 
 
+@pytest.mark.skipif(os.name != "nt", reason="junctions are a Windows feature")
+def test_the_walk_never_follows_a_junction(tmp_path: Path):
+    import _winapi
+
+    root = tmp_path.resolve()
+    (root / "real").mkdir()
+    (root / "real" / "a.md").write_text("a")
+    _winapi.CreateJunction(str(root / "real"), str(root / "junction"))
+    rules, _ = parse_rules(b"junction/\n")
+    walk = application.walk_source(root, rules)
+    assert walk is not None
+    assert list(walk.files) == ["real/a.md"]
+    # `junction/` names folders only, and a link to one is not a folder.
+    assert walk.symlinks == ["junction"]
+
+
 def test_a_locked_file_is_a_fault(tmp_path: Path):
     path = _write(tmp_path) / ".groundly" / "ignore"
     _lock(path)

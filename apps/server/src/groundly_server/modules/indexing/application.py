@@ -96,6 +96,14 @@ def _is_link(st: os.stat_result) -> bool:
     return stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) == _JUNCTION
 
 
+def _links_elsewhere(folder: Path) -> bool:
+    """A symlink or a Windows junction. A folder gone since it was listed is neither."""
+    try:
+        return _is_link(os.lstat(folder))
+    except OSError:
+        return False
+
+
 def read_rules(root: Path) -> tuple[IgnoreRules | None, list[str]]:
     """The rules of a source's folder, or None without a file. The second item is what is wrong
     with the file, each entry with its path."""
@@ -153,7 +161,7 @@ def check_rules(folders: Mapping[str, Path]) -> dict[str, IgnoreRules | None]:
 
 def walk_source(root: Path, rules: IgnoreRules | None = None) -> Walk | None:
     """The regular, non-hidden files below a source folder, keyed by relative POSIX path. Hidden
-    and IGNORED_DIRS folders are not entered and symlinks are listed, never followed. What
+    and IGNORED_DIRS folders are not entered and links are listed, never followed. What
     `rules` ignore is left out unmentioned, a folder without being entered. None when `root` is
     not a directory, resolves elsewhere or cannot be listed."""
     # ponytail: the root is resolved once and must be itself; a swap between this check and
@@ -180,7 +188,7 @@ def walk_source(root: Path, rules: IgnoreRules | None = None) -> Walk | None:
             if d.startswith(".") or d in IGNORED_DIRS:
                 continue
             rel = (here / d).relative_to(root).as_posix()
-            link = (here / d).is_symlink()
+            link = _links_elsewhere(here / d)
             if rules is not None and rules.ignores(rel, folder=not link):
                 continue
             if link:
