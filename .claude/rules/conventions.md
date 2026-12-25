@@ -5,7 +5,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 ## Docs
 
 - The v2 specs are the source of truth; a decision change updates the architecture spec in the same commit.
-- "Done" for a phase is its spec's acceptance list. `docs/v1/` is reference only.
+- "Done" for a phase is its spec's acceptance list, and for a card its own items in its component's spec. `docs/v1/` is reference only.
 
 ## Contracts and hosts
 

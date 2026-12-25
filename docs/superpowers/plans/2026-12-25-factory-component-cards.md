@@ -255,7 +255,7 @@ def test_a_delivery_closes_its_card_and_keeps_one_later_issue():
 - Modify: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md`, `docs/superpowers/specs/2026-12-14-v2-phase-5-extension-proofs-design.md`, `docs/superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md`, `docs/v2/parity.md`, `docs/v2/full-doc.md`, `docs/agents/domain.md`, `.claude/rules/grounding-and-privacy.md`, `.claude/rules/conventions.md`, `AGENTS.md`
 - Test: `tests/architecture/test_parity_matrix.py`, `tests/architecture/test_delivery_agents.py`
 
-- [ ] **Step 1: Write the failing tests.** In `test_parity_matrix.py`:
+- [x] **Step 1: Write the failing tests.** In `test_parity_matrix.py`:
 
 ```python
 ARCHITECTURE = (
@@ -280,9 +280,9 @@ def test_every_pending_capability_names_an_unbuilt_card():
 
   In `test_delivery_agents.py`, at the end of `test_a_component_spec_lands_from_its_own_session`: `assert "holds only a component's spec" in (ROOT / "AGENTS.md").read_text()`.
 
-- [ ] **Step 2: Run both files.** Expected: the new test and the extended one fail.
+- [x] **Step 2: Run both files.** Expected: the new test and the extended one fail.
 
-- [ ] **Step 3: Rewrite the end of section 7.** Move 5b1 to "Merged from Phase 5", worded like its row today but in the past tense. Rename "Order of the remaining phases" to `### Order of the remaining work`. One table replaces the wave table and the table of planned behavior:
+- [x] **Step 3: Rewrite the end of section 7.** Move 5b1 to "Merged from Phase 5", worded like its row today but in the past tense. Rename "Order of the remaining phases" to `### Order of the remaining work`. One table replaces the wave table and the table of planned behavior:
 
 | Old phase | Cards, in order | Planned behavior |
 | --- | --- | --- |
@@ -302,28 +302,28 @@ def test_every_pending_capability_names_an_unbuilt_card():
 
   Every key links to its issue as ``[`<key>`](https://github.com/paulhondola/groundly/issues/<number>)``, with the numbers from the design's table (parked: 128, 129, 130).
 
-- [ ] **Step 4: Rewrite the text around that table.**
+- [x] **Step 4: Rewrite the text around that table.**
   - Before it: the numbers stay for what has merged, and unbuilt work has card names. The board's "blocked by" links say what a card waits for. A card is one PR, and a component has one approved spec.
   - After it, the date rule: the cards of Indexes, Search, Extraction and Chunking start on **1 March 2027 at the latest**, and never wait for Agents, Backup and sharing, Remote devices or Activity. From that date `index-switch` takes the next free page slot before any other page card.
   - Keep the bullets "Why", "Alternative" and "Phase 8 in parts". In "Cost", drop the sentence on 5b1. Drop the sentence on 8d being late.
   - Last paragraph: every component gets one design, and every card its own plan and acceptance items.
 
-- [ ] **Step 5: Correct the rest of the architecture spec.**
+- [x] **Step 5: Correct the rest of the architecture spec.**
   - Section 5, group 4, the line on what each representation declares: these are planned names, and the code has none of the interfaces yet.
   - Section 2, non-goals: nothing implements MeMo, `recall` or code questions, and no interface for them is in the code. Section 6, "Code runs, MeMo": "Not built, and no interface is in the code".
   - Section 5, "Configuration": a source folder may contain an optional, validated `.groundly/ignore` (5b1) and nothing else is configurable there. The sentences on never installing, on errors and on `.gitignore` stay.
   - Section 6, "Tailscale pairing": "Keep (`remote-pairing`), better after every other page card. `release-2-0` reviews the security of the final routes".
   - Section 9: "Which second fusion strategy (`search-fusion`)".
 
-- [ ] **Step 6: Correct the documents that repeat it.**
+- [x] **Step 6: Correct the documents that repeat it.**
   - Phase 5 overview: the 5d row and "Files left out of search" lose OCR languages. "OCR languages move to 5d" becomes "OCR languages are dropped", because the bundled model reads the same file for Romanian, German and French. "What changes an index" loses its last sentence, on per-source settings. 5d and 5e depend on 5b2, and 5c doesn't. "Delivery and approaches": one PR per card and one design per component. The link follows the renamed heading.
   - 5b2 spec, "Intent and scope": it is the base that 5d and 5e add to, and 5c works on whichever index is active. Change nothing else there: the keys belong to `/phase indexes`.
   - `docs/v2/full-doc.md` and `grounding-and-privacy.md`: folder configuration allows only ignore patterns.
   - `conventions.md`: "Done" for a card is its items in its component's spec. `domain.md`: component specs beside phase specs, and cards in the line on parity.
 
-- [ ] **Step 7: Change `AGENTS.md`.** The line on phase specs also names component specs, `docs/superpowers/specs/*-v2-<component>-design.md`. In the `factory` row, `/phase` plans a card or writes a component's spec. In the working rules, "a card builds what its main job needs", with "its `later` issue". In the review rule, add: "A PR that holds only a component's spec, files under `docs/`, gets no review: Paul approves the spec in the `/phase` session, and that yes covers the merge."
+- [x] **Step 7: Change `AGENTS.md`.** The line on phase specs also names component specs, `docs/superpowers/specs/*-v2-<component>-design.md`. In the `factory` row, `/phase` plans a card or writes a component's spec. In the working rules, "a card builds what its main job needs", with "its `later` issue". In the review rule, add: "A PR that holds only a component's spec, files under `docs/`, gets no review: Paul approves the spec in the `/phase` session, and that yes covers the merge."
 
-- [ ] **Step 8: Name a card in each of the 24 pending parity rows.** The Decision starts with the key in backticks, and the introduction says so.
+- [x] **Step 8: Name a card in each of the 24 pending parity rows.** The Decision starts with the key in backticks, and the introduction says so.
 
 | Card | Rows |
 | --- | --- |
@@ -334,9 +334,9 @@ def test_every_pending_capability_names_an_unbuilt_card():
 | `remote-pairing` | `GET /api/auth`, `POST /api/pair`, the three `/api/remote` rows, `/pair`; `/connections`, adding that the card decides whether it is retired; Devices popover, keeping "8d spec: a row in Settings" |
 | `activity` | `GET /api/activity`; `activity logging`, adding that the card decides whether `activity.db` is still needed |
 
-- [ ] **Step 9: Run `tests/architecture/test_parity_matrix.py`, `test_delivery_agents.py`, `test_agent_rules.py` and `test_review_suite.py`.** Expected: all pass. Then `git grep -n "OCR languages" -- AGENTS.md .claude docs/v2 docs/superpowers/specs/2026-12-09* docs/superpowers/specs/2026-12-14-v2-phase-5-*`. Expected: only the overview's "are dropped" line. `git grep -n "order-of-the-remaining-phases"` finds only this plan.
+- [x] **Step 9: Run `tests/architecture/test_parity_matrix.py`, `test_delivery_agents.py`, `test_agent_rules.py` and `test_review_suite.py`.** Expected: all pass. Then `git grep -n "OCR languages" -- AGENTS.md .claude docs/v2 docs/superpowers/specs/2026-12-09* docs/superpowers/specs/2026-12-14-v2-phase-5-*`. Expected: only the overview's "are dropped" line. `git grep -n "order-of-the-remaining-phases"` finds only this plan.
 
-- [ ] **Step 10: Commit** as `docs: name the remaining v2 work by card`.
+- [x] **Step 10: Commit** as `docs: name the remaining v2 work by card`.
 
 ### Task 5: Try it with real agents, then review
 

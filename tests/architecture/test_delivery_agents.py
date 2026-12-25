@@ -296,6 +296,7 @@ def test_a_component_spec_lands_from_its_own_session():
         "git worktree remove",
     ):
         assert words in landing, words
+    assert "holds only a component's spec" in (ROOT / "AGENTS.md").read_text()
 
 
 def test_a_delivery_closes_its_card_and_keeps_one_later_issue():

@@ -93,7 +93,7 @@ Initial supervision proves process spawn, health, private authentication, and sh
 
 ## 5. Sources, storage, and evidence
 
-Linked source folders are indexed in place and remain read-only to Groundly. A subject's `sources.toml` stores local folder mappings. Scans skip symlinks and refuse paths that resolve outside the source root. Folder configuration is limited to ignore patterns (5b1) and OCR languages (5d). Invalid settings abort the selected job before scans take effect. The source tree follows the filesystem. The topic tree represents concepts. A citation connects them while keeping both navigable.
+Linked source folders are indexed in place and remain read-only to Groundly. A subject's `sources.toml` stores local folder mappings. Scans skip symlinks and refuse paths that resolve outside the source root. Folder configuration is limited to ignore patterns (5b1). Invalid settings abort the selected job before scans take effect. The source tree follows the filesystem. The topic tree represents concepts. A citation connects them while keeping both navigable.
 
 Material identity is immutable source name plus POSIX relative path. The content revision is a SHA-256 digest. Phase 2 adds the source name to Phase 1's `groundly://<subject>/<relative-path>#page=N`, giving `groundly://<subject>/<source>/<relative-path>#page=N`. Explicit scans classify new, changed, unchanged, failed, missing, and returning files. An unavailable source retains its indexed knowledge. Move detection and automatic watching are deferred. V2 bundles preserve the relative folder tree and omit machine-local paths. The v2 schema starts from a clean baseline and accepts v2 bundles and reindexed original sources.
 

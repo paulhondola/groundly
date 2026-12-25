@@ -5,8 +5,8 @@ How the engineering skills should consume this repo's domain documentation.
 This repo does not use the generic `CONTEXT.md` / `docs/adr/` convention. Read these instead:
 
 - **`docs/superpowers/specs/2026-12-09-v2-architecture-design.md`** — the v2 architecture and decision register, by group. The canonical source for "why is it built this way."
-- **`docs/superpowers/specs/2026-12-09-v2-phase-*-design.md`** — per-phase scope and acceptance criteria. "Done" = these pass.
-- **`docs/v2/parity.md`** — every v1 capability and the v2 phase that ports, redesigns or retires it.
+- **`docs/superpowers/specs/*-v2-phase-*-design.md`** and **`*-v2-<component>-design.md`** — scope and acceptance criteria per phase, and per component for unbuilt work. "Done" = these pass, and for a card its own items.
+- **`docs/v2/parity.md`** — every v1 capability and the v2 phase that ports, redesigns or retires it. A pending row names the card that builds it.
 - **`.claude/rules/`** — binding rules, auto-loaded every Claude Code session.
 - **`docs/v1/`** — v1 reference only.
 

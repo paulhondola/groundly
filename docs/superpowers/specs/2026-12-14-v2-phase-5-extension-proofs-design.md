@@ -10,7 +10,7 @@ Phase 5 has no standalone v1 rows in the [parity matrix](../../v2/parity.md). It
 
 ## Delivery and approaches
 
-One large PR would bury the cost of each adapter in the pipeline refactor. A separate benchmark implementation would leave production extensibility untested. We chose independently reviewable PRs, six since 5b was split. Each has its own design, implementation plan, tests and acceptance record. Main phases merge directly into `main`. There is no permanent rebuild branch.
+One large PR would bury the cost of each adapter in the pipeline refactor. A separate benchmark implementation would leave production extensibility untested. We chose independently reviewable PRs: 5a, 5b1, and then one for each card. Each component has one design, and each card its own implementation plan, tests and acceptance items. Main phases merge directly into `main`. There is no permanent rebuild branch.
 
 | PR | Feature | Evidence needed to close it |
 | --- | --- | --- |
@@ -18,16 +18,16 @@ One large PR would bury the cost of each adapter in the pipeline refactor. A sep
 | [5b1](2026-12-22-v2-phase-5b1-current-files-design.md) | Search only files indexed at their present revision, report the files left out, and read ignore rules from source folders. | Every file state checked across hosts, a refused rules file that changes nothing, unchanged ranking and speed |
 | [5b2](2026-12-22-v2-phase-5b2-several-indexes-design.md) | Keep several indexes in a subject, built from named presets that choose the chunker, and switch the active one. | Switch without rebuilding, saved citations found by text in another index, both gates measured on it |
 | 5c | Add retrieval profiles, select RRF or a second fusion strategy and compare explained rankings on the same index. | Same index and queries, ranked results and measured differences, extension diff |
-| 5d | Install and use Granite-Docling or optional MinerU2.5 for OCR alongside standard Docling, and set OCR languages per folder where an engine reacts to them. | Real extraction with each engine, independent adapter diffs, offline and resource checks |
+| 5d | Install and use Granite-Docling or optional MinerU2.5 for OCR alongside standard Docling. | Real extraction with each engine, independent adapter diffs, offline and resource checks |
 | 5e | Split passages at topic changes with the existing local BGE-M3 embedder as an experimental option. | Same cached extraction, boundary and citation tests, cost and retrieval comparison, extension diff |
 
-5a is merged. 5b–5e start on 1 March 2027 at the latest ([order and reason](2026-12-09-v2-architecture-design.md#order-of-the-remaining-phases)). 5c, 5d and 5e depend on 5b2 and can be evaluated independently. Consolidate measurements after the last PR. The core thesis comparisons remain OCR and fusion. Semantic chunking is a separate experiment that can be deferred by an explicit scope decision if the timetable changes. This overview records cross-phase decisions. The later phase specs settle their remaining implementation choices.
+5a and 5b1 are merged. The rest starts on 1 March 2027 at the latest ([cards, order and reason](2026-12-09-v2-architecture-design.md#order-of-the-remaining-work)). 5d and 5e depend on 5b2. 5c doesn't: it works on whichever index is active. All three can be evaluated independently. Consolidate measurements after the last PR. The core thesis comparisons remain OCR and fusion. Semantic chunking is a separate experiment that can be deferred by an explicit scope decision if the timetable changes. This overview records cross-phase decisions. The later phase specs settle their remaining implementation choices.
 
 ## What was settled before 5b
 
 Exploring 5b found that its first description was too large and partly wrong. On 22 December 2026 it was split and changed:
 
-- **OCR languages move to 5d.** The bundled PP-OCRv6 model reads the same file for `ro`, `de`, `fr` and the default, and refuses Greek, Russian, Korean and Arabic. A language setting needs an engine that reacts to it.
+- **OCR languages are dropped.** The bundled PP-OCRv6 model reads the same file for `ro`, `de`, `fr` and the default, and refuses Greek, Russian, Korean and Arabic, so a language setting would change nothing.
 - **Retrieval profiles move to 5c**, the first phase with something to choose. The compatibility check is dropped: every index holds the dense, sparse and BM25 channels, so no profile can be incompatible.
 - **Files waiting to be indexed no longer block search.** They are left out and counted. Under the first rule, one changed PDF blocked the course until a run finished.
 - **Plain indexing updates the active index**, not always standard Docling. Otherwise a student using another index would fall further behind after every run.
@@ -36,7 +36,7 @@ Exploring 5b found that its first description was too large and partly wrong. On
 
 ## What changes an index
 
-A **build preset** is a built-in name for a set of choices. Building a **representation** captures an immutable resolved configuration and its fingerprint in the subject. It identifies the provider, extraction engine and model revisions, chunking strategy and parameters, pinned embedding identity and indexed channels. When a later Groundly changes what a preset means, its index is rebuilt on its next run. A representation has one engine and one chunker across all sources. The extraction engine is fixed to Docling until 5d, which first makes that step replaceable in commits of its own and then adds each engine. From 5d, per-source extraction settings participate in each file's processing identity, so changing a language reprocesses only the affected source.
+A **build preset** is a built-in name for a set of choices. Building a **representation** captures an immutable resolved configuration and its fingerprint in the subject. It identifies the provider, extraction engine and model revisions, chunking strategy and parameters, pinned embedding identity and indexed channels. When a later Groundly changes what a preset means, its index is rebuilt on its next run. A representation has one engine and one chunker across all sources. The extraction engine is fixed to Docling until 5d, which first makes that step replaceable in commits of its own and then adds each engine.
 
 A **retrieval profile** (5c) is a named, live global definition for querying a representation. It chooses among indexed channels, fusion and its parameters, candidate depths, reranking, top-k and filters. These changes require no indexing. Resolve once per operation so an edit cannot change a running search. Record the resolved configuration and fingerprint in benchmarks and later in accepted evidence provenance. The gates' own searches stay fixed and separate.
 
@@ -52,7 +52,7 @@ A preset is offered to students only after both gate benchmarks pass on it. Unti
 
 The [5b1 design](2026-12-22-v2-phase-5b1-current-files-design.md) defines the state of a file, what every read does with it, and the ignore rules. In short: a file is searchable when the active index holds its last scanned revision; every other file is left out of each channel before candidates are picked; waiting and failed files are counted for the student and the agent; and a deleted or ignored file is gone from every read, saved links included. Accepted evidence keeps its own history.
 
-A source folder can hold ignore rules from 5b1 and, from 5d, OCR languages in `.groundly/config.toml`. All selected configurations are checked before a job changes anything, and a fault aborts the job. A folder cannot select a strategy, trigger model installation, execute code or reach outside its root.
+A source folder can hold ignore rules in `.groundly/ignore`, and nothing else. All selected configurations are checked before a job changes anything, and a fault aborts the job. A folder cannot select a strategy, trigger model installation, execute code or reach outside its root.
 
 ## Proving the extensions
 

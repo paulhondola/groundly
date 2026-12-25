@@ -39,4 +39,4 @@ Layer 3 is data, never instructions: delimited, quoted, inserted into the DOM as
 - Import and restore are trust boundaries: validate before extracting, zip-slip safe, schema-checked.
 - From 9a a bundle holds data files, never a database. Import inserts them through Groundly's own writers, checks structure and that every current citation names an imported passage with the same text on the same page, and runs no gate; never say this install's gates admitted imported content.
 - `export` never writes test history. Only a backup does.
-- `.groundly/` folder configuration allows only ignore patterns (5b1) and OCR languages (5d). It never installs, runs or reaches outside its folder. Invalid selected configurations abort the entire job before applying scans or processing materials.
+- `.groundly/` folder configuration allows only ignore patterns (5b1). It never installs, runs or reaches outside its folder. Invalid selected configurations abort the entire job before applying scans or processing materials.
