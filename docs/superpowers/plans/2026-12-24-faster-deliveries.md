@@ -152,7 +152,7 @@ def shared_docling(request, shared_extractors):
 - Produces: `export const knownBlockers = (run: Run): Finding[]` in `run.ts`: the open blockers of a review whose `head` is `run.head`, otherwise none. Task 4 uses it.
 - Produces: `remember(root, command, { refused, outcome })`. With `outcome`, the history entry holds it instead of the recorded CI result.
 
-- [ ] **Step 1: Write the failing tests.** `published(t)` also answers `run view` with `{ jobs: [] }`, so the present tests keep waiting. A helper `running(f, ...jobs)` sets `run list` to an unfinished run and `run view` to its jobs. A `wait` that throws "still waiting" shows that nothing was returned.
+- [x] **Step 1: Write the failing tests.** `published(t)` also answers `run view` with `{ jobs: [] }`, so the present tests keep waiting. A helper `running(f, ...jobs)` sets `run list` to an unfinished run and `run view` to its jobs. A `wait` that throws "still waiting" shows that nothing was returned.
   - `ci asks for the review once every short job has passed`: with `web` passed and `py (rag)` still running it waits. With only `web` listed it waits, and with only the three slow jobs too. With all three slow jobs running, `web` passed and `py (rag)` skipped it returns `{ result: "review", runId: 5, attempt: 1 }`, `run.ci` stays `null` and the next step is still `ci`. After `review(...)` is recorded it waits again, and a finished run then leads to `ready`.
   - `a rerun that is under way replaces the recorded failure`: attempt 1 is recorded as failed and attempt 2 runs with its short jobs passed. `ci` returns `review` with attempt 2, and the next step is `ci`, before and after the review is recorded.
   - `a difference noted while CI runs holds the review back`: the note is added inside `wait`. `ci` keeps waiting, and the next step is `ask`.
@@ -164,17 +164,17 @@ def shared_docling(request, shared_extractors):
 
   In `tests/architecture/test_ci_matrix.py` add `test_the_jobs_a_review_does_not_wait_for_exist`: read `SLOW_JOBS` from `factory/src/github.ts` the way `test_what_a_blocker_breaks_has_the_same_words_everywhere` reads `BREAKS`. The list is exactly the three names, and each is a job key in `ci.yml` without a `strategy:` or a `name:` of its own, because GitHub would then report another name.
 
-- [ ] **Step 2: Run them.** `node --test --test-name-pattern="<part of the name>" test/deliver.test.ts` in `factory`. Expected: they fail, except `landing waits for the whole run`, which guards what must not change.
+- [x] **Step 2: Run them.** `node --test --test-name-pattern="<part of the name>" test/deliver.test.ts` in `factory`. Expected: they fail, except `landing waits for the whole run`, which guards what must not change.
 
-- [ ] **Step 3: Implement.** In the wait loop, after the finished-run branch, when a run was found, `whole` is false and `run.landing` is unset, read `gh run view <id> --json jobs` and decide in this order, from the record as it is now and not as it was before the wait:
+- [x] **Step 3: Implement.** In the wait loop, after the finished-run branch, when a run was found, `whole` is false and `run.landing` is unset, read `gh run view <id> --json jobs` and decide in this order, from the record as it is now and not as it was before the wait:
   1. a completed job whose conclusion isn't `success`, `skipped` or `neutral`: `failing`
   2. this commit has a review, a difference from the spec is undecided, a slow job isn't listed yet, no other job is listed yet, or one of those isn't completed: keep waiting
   3. otherwise: `review`
 
   Return either through `write` after `currentRun()`, like the other unrecorded outcomes. If the record holds a CI result for this commit, set it to `null` in the same `write`: that run has been started again. In `cli.ts`, `ci` accepts `--wait` and nothing else, every outcome but `passed` and `failed` goes to `remember` as `outcome`, and `review` exits with 0 like `passed`.
 
-- [ ] **Step 4: Run** `pnpm check` and the tests whose names match `ci|CI|review|landing|history`, then the architecture test. Expected: pass.
-- [ ] **Step 5: Commit**, `feat(factory): act on CI before its slow jobs end`.
+- [x] **Step 4: Run** `pnpm check` and the tests whose names match `ci|CI|review|landing|history`, then the architecture test. Expected: pass.
+- [x] **Step 5: Commit**, `feat(factory): act on CI before its slow jobs end`.
 
 ### Task 4: The next step after an early review
 

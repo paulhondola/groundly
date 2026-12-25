@@ -3,7 +3,7 @@ import { bindWorkspacePlan, phaseWorkspace, stateDirectory, workspaceRoots } fro
 import { basename, dirname, join } from "node:path";
 
 import { branch, fetchMain, git, head, isAncestor, isClean, ownMerge, requireCondition } from "./git.ts";
-import { findPr, type PullRequest } from "./github.ts";
+import { findPr, type CiOutcome, type PullRequest } from "./github.ts";
 import { parsePlan, type Plan } from "./plan.ts";
 import { requireRenumbered, schemaClashes } from "./schema.ts";
 
@@ -132,11 +132,12 @@ export function save(root: string, run: Run): Run {
 }
 
 // Adds a command to its run's history, which later runs never overwrite.
-export function remember(root: string, command: string[], { refused }: { refused?: string }): void {
+// `outcome` is what `ci` returned without recording it.
+export function remember(root: string, command: string[], { refused, outcome }: { refused?: string; outcome?: CiOutcome }): void {
   const run = load(root);
   if (!run) return;
   const [name = ""] = command;
-  const result = !refused && (name === "ci" || name === "review") ? { [name]: run[name] } : {};
+  const result = outcome ? { outcome } : !refused && (name === "ci" || name === "review") ? { [name]: run[name] } : {};
   const entry = { at: new Date().toISOString(), head: run.head, command, refused, ...result };
   appendFileSync(join(dirname(recordPath(root)), `${basename(run.plan, ".md")}.jsonl`), JSON.stringify(entry) + "\n");
 }
@@ -441,6 +442,10 @@ export function round(root: string, kind: RoundKind, { extra = false } = {}): Ru
 
 export const openBlockers = (review: Review) =>
   review.findings.filter((finding) => finding.severity === "blocker" && !finding.waived && !finding.deferred);
+
+// The open blockers of a review of the run's current commit.
+export const knownBlockers = (run: Run): Finding[] =>
+  run.review?.head === run.head ? openBlockers(run.review) : [];
 
 function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision: string): Next {
   if (!pr && run.pr) return { step: "ask", reason: `The delivery's PR could not be found: ${run.pr.url}` };

@@ -444,6 +444,16 @@ test("the history keeps each CI result and review", async (t) => {
   assert.deepEqual(JSON.parse(last ?? "").ci, ci);
 });
 
+test("the history keeps an outcome that isn't recorded", async (t) => {
+  const f = await reviewed(t);
+  const outcome = { result: "review", runId: 5, attempt: 2 } as const;
+  remember(f.root, ["ci"], { outcome });
+  const last = readFileSync(join(f.root, ".git/groundly-delivery/feature.jsonl"), "utf8").trim().split("\n").at(-1);
+  const entry = JSON.parse(last ?? "");
+  assert.deepEqual(entry.outcome, outcome);
+  assert.equal("ci" in entry, false);
+});
+
 const pr = (headRefOid: string, changes: Partial<PullRequest> = {}): PullRequest => ({
   number: 7, url: "https://github.com/o/r/pull/7", state: "OPEN", isDraft: true,
   isCrossRepository: false, baseRefName: "main", headRefOid, mergeable: "MERGEABLE", ...changes,
@@ -532,8 +542,21 @@ const ciRow = (status: string, conclusion = "", attempt = 1) => [{ databaseId: 5
 function published(t: TestContext) {
   const f = implemented(t);
   f.gh.reply("pr list", [pr(f.head())]);
+  f.gh.reply("run view", { jobs: [] });
   return f;
 }
+
+const unfinished = (name: string, databaseId = 50) => ({ databaseId, name, status: "in_progress", conclusion: "" });
+const finished = (name: string, conclusion = "success", databaseId = 50) => ({ databaseId, name, status: "completed", conclusion });
+const slowJobs = ["workspace", "browser", "macos"].map((name) => unfinished(name));
+
+// CI is under way with these jobs.
+function running(f: Fixture, ...jobs: object[]) {
+  f.gh.reply("run list", ciRow("in_progress"));
+  f.gh.reply("run view", { jobs });
+}
+// Shows that `ci` returned nothing yet.
+const waiting = { wait: async () => { throw new Error("still waiting"); } };
 
 test("ci waits for the run of this commit", async (t) => {
   const { root, head, gh } = published(t);
@@ -673,6 +696,102 @@ test("ci needs the pushed, checked commit", async (t) => {
   await assert.rejects(ci(root), /push/i);
   commit("Repair");
   await assert.rejects(ci(root), /check the new commits first/i);
+});
+
+test("ci asks for the review once every short job has passed", async (t) => {
+  const f = published(t);
+  for (const jobs of [
+    [finished("web"), unfinished("py (rag)"), ...slowJobs],
+    [finished("web")],
+    slowJobs,
+    [finished("web"), ...slowJobs.slice(1)],
+  ]) {
+    running(f, ...jobs);
+    await assert.rejects(ci(f.root, waiting), /still waiting/);
+  }
+  running(f, finished("web"), finished("py (rag)", "skipped"), ...slowJobs);
+  assert.deepEqual(await ci(f.root, waiting), { result: "review", runId: 5, attempt: 1 });
+  assert.equal(recorded(f.root).ci, null);
+  assert.equal(nextStep(f.root)?.step, "ci");
+
+  review(f.root, reviewReport(f));
+  assert.equal(nextStep(f.root)?.step, "ci");
+  await assert.rejects(ci(f.root, waiting), /still waiting/);
+  f.gh.reply("run list", ciRow("completed", "success"));
+  assert.equal((await ci(f.root)).result, "passed");
+  assert.equal(nextStep(f.root)?.step, "ready");
+});
+
+test("a rerun that is under way replaces the recorded failure", async (t) => {
+  const f = published(t);
+  f.gh.reply("run list", ciRow("completed", "failure"));
+  await ci(f.root);
+  assert.equal(nextStep(f.root)?.step, "fix-ci");
+  running(f, finished("web"), ...slowJobs);
+  f.gh.reply("run list", ciRow("in_progress", "", 2));
+  assert.deepEqual(await ci(f.root, waiting), { result: "review", runId: 5, attempt: 2 });
+  assert.equal(nextStep(f.root)?.step, "ci");
+  review(f.root, reviewReport(f));
+  assert.equal(nextStep(f.root)?.step, "ci");
+});
+
+test("a difference noted while CI runs holds the review back", async (t) => {
+  const f = published(t);
+  running(f, unfinished("web"), ...slowJobs);
+  let waits = 0;
+  await assert.rejects(ci(f.root, { wait: async () => {
+    if (waits++) throw new Error("still waiting");
+    note(f.root, "Task 1: Differs from the spec: the label is wrong. Breaks: none");
+    running(f, finished("web"), ...slowJobs);
+  } }), /still waiting/);
+  assert.equal(waits, 2);
+});
+
+test("an early review after a fix starts from the last one", async (t) => {
+  const f = published(t);
+  const since = f.head();
+  review(f.root, reviewReport(f, { findings: [blocker] }));
+  f.commit("Repair");
+  fix(f.root);
+  f.gh.reply("pr list", [pr(f.head())]);
+  running(f, finished("web"), ...slowJobs);
+  assert.deepEqual(await ci(f.root, waiting), { result: "review", runId: 5, attempt: 1, since });
+});
+
+test("ci names the first job that failed, before the review", async (t) => {
+  const f = published(t);
+  for (const [conclusion, attempt] of [["failure", 1], ["cancelled", 1], ["timed_out", 2]] as const) {
+    running(f, finished("web"), finished("py (rag)", conclusion, 61), finished("workspace", "failure", 62), ...slowJobs.slice(1));
+    f.gh.reply("run list", ciRow("in_progress", "", attempt));
+    assert.deepEqual(await ci(f.root, waiting),
+      { result: "failing", runId: 5, attempt, job: { id: 61, name: "py (rag)" } });
+    assert.equal(recorded(f.root).ci, null);
+    await assert.rejects(ci(f.root, { ...waiting, whole: true }), /still waiting/);
+  }
+});
+
+test("the ci command keeps an early outcome, and --wait asks for the end of the run", (t) => {
+  const f = published(t);
+  const cli = (...args: string[]) => spawnSync(process.execPath,
+    [join(import.meta.dirname, "../src/cli.ts"), ...args], { cwd: f.root, encoding: "utf8" });
+  running(f, finished("web", "failure", 61), ...slowJobs);
+  assert.equal(cli("ci").status, 1);
+  running(f, finished("web"), ...slowJobs);
+  assert.equal(cli("ci").status, 0);
+  f.gh.reply("run list", ciRow("completed", "success"));
+  assert.equal(cli("ci", "--wait").status, 0);
+  assert.match(cli("ci", "--soon").stderr, /Usage/);
+  const history = readFileSync(join(f.root, ".git/groundly-delivery/feature.jsonl"), "utf8")
+    .trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(history.map((entry) => entry.outcome?.result ?? entry.ci?.result), ["failing", "review", "passed", undefined]);
+});
+
+test("a failed job brings the blockers of a review of the same commit", async (t) => {
+  const f = published(t);
+  review(f.root, reviewReport(f, { findings: [blocker, advice] }));
+  running(f, finished("web", "failure", 61), ...slowJobs);
+  assert.deepEqual(await ci(f.root, waiting),
+    { result: "failing", runId: 5, attempt: 1, job: { id: 61, name: "web" }, blockers: [blocker] });
 });
 
 const blocker: Finding = { severity: "blocker", role: "security-reviewer", where: "a.py:1", problem: "leak", breaks: ["security"] };
@@ -1077,6 +1196,17 @@ test("land takes main in, waits for CI and then merges", async (t) => {
   assert.equal(nextStep(f.root)?.step, "land");
   merges(f);
   assert.equal(land(f.root).next.step, "done");
+});
+
+test("landing waits for the whole run", async (t) => {
+  const f = await readied(t);
+  f.pushMain({ "other.txt": "from main\n" });
+  land(f.root);
+  pushed(f);
+  for (const web of ["failure", "success"]) {
+    running(f, finished("web", web), ...slowJobs);
+    await assert.rejects(ci(f.root, waiting), /still waiting/);
+  }
 });
 
 test("land runs another lap when main moves, and refuses a sixth", async (t) => {

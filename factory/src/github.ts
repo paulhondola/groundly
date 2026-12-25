@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { fetchMain, gh, git, head, isAncestor, isClean, requireCondition } from "./git.ts";
-import { approvedPlan, BREAKS, checkFiles, loadActive, openBlockers, openDifferences, pendingTask, save, type CiRecord, type Review, type Run } from "./run.ts";
+import { approvedPlan, BREAKS, checkFiles, knownBlockers, loadActive, openBlockers, openDifferences, pendingTask, save, type CiRecord, type Finding, type Review, type Run } from "./run.ts";
 import { openPhaseClashes } from "./schema.ts";
 
 export interface PullRequest {
@@ -25,11 +25,27 @@ interface WorkflowRun {
   attempt: number;
 }
 
+interface Job {
+  databaseId: number;
+  name: string;
+  status: string;
+  conclusion: string;
+}
+
 export interface CiOutcome {
-  result: "passed" | "failed" | "missing" | "conflicted" | "pending";
+  // `failing` and `review` come while the run goes on, and aren't recorded.
+  result: "passed" | "failed" | "missing" | "conflicted" | "pending" | "failing" | "review";
   runId: number | null;
   attempt: number | null;
+  // With `failing`: the job that failed, and the open blockers of a review of this commit.
+  job?: { id: number; name: string };
+  blockers?: Finding[];
+  // With `review`: the commit the last review covered.
+  since?: string;
 }
+
+// The review doesn't wait for these. Any other job counts as short.
+export const SLOW_JOBS = ["workspace", "browser", "macos"];
 
 type Wait = (ms: number) => Promise<unknown>;
 
@@ -69,9 +85,26 @@ function publishedRun(root: string): { run: Run; pr: PullRequest } {
   return { run, pr };
 }
 
+// What can start before an unfinished run ends, or null.
+function early(root: string, run: Run, { databaseId: runId, attempt }: WorkflowRun): CiOutcome | null {
+  const { jobs }: { jobs: Job[] } = JSON.parse(gh(root, "run", "view", String(runId), "--json", "jobs"));
+  const failed = jobs.find((job) => job.status === "completed" && !["success", "skipped", "neutral"].includes(job.conclusion));
+  if (failed) {
+    const blockers = knownBlockers(run);
+    return { result: "failing", runId, attempt, job: { id: failed.databaseId, name: failed.name }, ...(blockers.length ? { blockers } : {}) };
+  }
+  if (run.review?.head === run.head || openDifferences(run).length) return null;
+  // GitHub lists a new run before all its jobs.
+  const short = jobs.filter((job) => !SLOW_JOBS.includes(job.name));
+  const listed = short.length && SLOW_JOBS.every((name) => jobs.some((job) => job.name === name));
+  if (!listed || short.some((job) => job.status !== "completed")) return null;
+  return { result: "review", runId, attempt, ...(run.review?.head ? { since: run.review.head } : {}) };
+}
+
 // Looks every 30 seconds: up to 3 minutes for a run to appear, 45 minutes in all.
-export async function ci(root: string, { wait = sleep, write = unguarded, bind = write }:
-  { wait?: Wait; write?: WriteGuard; bind?: WriteGuard } = {}): Promise<CiOutcome> {
+// Before landing it returns as soon as there is something to do, unless `whole` asks for the end of the run.
+export async function ci(root: string, { wait = sleep, write = unguarded, bind = write, whole = false }:
+  { wait?: Wait; write?: WriteGuard; bind?: WriteGuard; whole?: boolean } = {}): Promise<CiOutcome> {
   const { run, pr } = publishedRun(root);
   requireCondition(pr.baseRefName === "main", "The PR doesn't target main");
   const currentRun = () => {
@@ -105,6 +138,15 @@ export async function ci(root: string, { wait = sleep, write = unguarded, bind =
         const accepted = newerSaved ? saved : observed;
         if (!newerSaved) save(root, { ...current, ci: accepted });
         return { result: accepted.result, runId: accepted.runId, attempt: accepted.attempt };
+      });
+    }
+    const outcome = found && !whole && !run.landing ? early(root, currentRun(), found) : null;
+    if (outcome) {
+      return write(() => {
+        const current = currentRun();
+        // A result recorded for this commit is from before the run was started again.
+        if (current.ci?.head === current.head) save(root, { ...current, ci: null });
+        return outcome;
       });
     }
     if (!found && waits === 6) {
