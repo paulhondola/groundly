@@ -1,10 +1,14 @@
 /* Carries the dots from one page to the next. Every link loads a whole page, so they wait in the tab's
-   storage. Whenever that fails, the next page has none and its dots start scattered, so nothing here throws.
-   A script in src/app.html reads them too, to draw them before this one can run. */
+   storage. A script in src/app.html is the only one that reads them there: it removes them, decides whether
+   this page may have them, draws them before the page first shows and leaves them in carriedDots. Whenever
+   that fails, this page has none and its dots start scattered, so nothing here throws. */
 import type { Spots } from "./swarm.ts";
 
+declare global {
+  var carriedDots: Spots | undefined;
+}
+
 const KEY = "groundly-dots";
-const FRESH = 10_000; // ms in which a page has to open for the dots to be the ones just seen
 const DIGITS = [10, 10, 100, 1000]; // tenths of a px, hundredths for a size, thousandths for light
 
 /** Saves the dots for the page that opens next. */
@@ -21,24 +25,25 @@ export function keep(spots: Spots): void {
   }
 }
 
-/** The dots the page before saved, once, if this page was opened from it just now and draws as many. */
-export function take(count: number): Spots | undefined {
+/** Drops the dots this page saved, when it comes back instead of another one opening. */
+export function drop(): void {
   try {
-    const saved = sessionStorage.getItem(KEY)!;
     sessionStorage.removeItem(KEY);
-    const { page, at, t, dots } = JSON.parse(saved);
-    const [visit] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
-    if (
-      visit.type === "navigate" &&
-      page === document.referrer && // the whole address: other sites can share this one's origin
-      Date.now() - at < FRESH &&
-      Number.isFinite(t) &&
-      Array.isArray(dots) &&
-      dots.length === count * 4 &&
-      dots.every(Number.isFinite)
-    )
-      return { t, dots };
   } catch {
-    // Storage is blocked, empty or holds something else.
+    // Storage is blocked.
   }
+}
+
+/** The dots the page before left for this one, once, if they are count sound ones. */
+export function take(count: number): Spots | undefined {
+  const spots = globalThis.carriedDots;
+  globalThis.carriedDots = undefined;
+  if (
+    spots &&
+    Number.isFinite(spots.t) &&
+    Array.isArray(spots.dots) &&
+    spots.dots.length === count * 4 &&
+    spots.dots.every(Number.isFinite)
+  )
+    return spots;
 }

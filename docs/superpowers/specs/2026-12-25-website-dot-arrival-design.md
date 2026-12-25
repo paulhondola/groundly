@@ -38,19 +38,23 @@ The site without this work has about the same gap on the slowed processor (media
 
 So a short script at the end of `app.html` draws the saved dots before the page first shows, and a `rel="expect"` link in its head makes the browser wait for that. The fade then runs between two pictures with the same dots. On film the empty pictures are gone in both browsers. On the slowed processor one 40 ms picture is dimmer than the rest. The dots were there in time in 24 of 24 switches in Chromium and in WebKit. On a slow phone connection (1.6 Mbit/s, 150 ms) the wait cost a first visit nothing on Research and 44 ms on Study.
 
+A page switch pays for it too, because the new page shows once its dots are drawn. From Study to Research at 1440 px in Chromium, 10 switches each, the new page first showed after a median of 118 ms, against 101 ms without this work. On the slowed processor it was 378 ms against 293 ms.
+
+One stage can still look empty. On a phone, the text's band is opaque. If a visitor leaves while a shape is low on the screen, its dots start behind the next page's band and take 0.6 to 0.9 s to rise into view. The text stays readable. Starting from the scatter there would avoid it, but would give up starting where the dots were.
+
 ## Design
 
 **One extra step in the renderer.** `Swarm.draw()` works out where each dot belongs, as now, then moves it part of the way back towards its starting place. This arrival has its own progress, separate from the scroll morph's, because a story calls `scrub` at once and on every scroll. The target is always the live scroll position, so scrolling needs no special case. Frames run at full rate until it ends. Dots leave at staggered times, as in a morph, but any swirl scales with the distance a dot travels, so that a dot already in place doesn't move.
 
-**The handover.** On `pagehide`, the story on screen saves to `sessionStorage` each dot's position in the window, size and brightness, and the swarm's clock. The new page reads them once, deletes them and places them on its own canvas. The clock comes too, so that a turning shape keeps its angle. The script in `app.html` reads the same dots under the same conditions, but leaves them for the story to take.
+**The handover.** On `pagehide`, the story on screen saves to `sessionStorage` each dot's position in the window, size and brightness, and the swarm's clock. The clock comes too, so that a turning shape keeps its angle. On every page, the script in `app.html` is the only one that reads them: it deletes them, decides whether this page may have them, draws them and leaves them in memory for the story on screen to take. It draws the dots as `Swarm` does, so a change to how a dot looks, or to the kind of canvas, changes both.
 
-**When the dots start scattered instead:** a first visit, a reload, arriving from another site or a typed address, a page left with no story on screen, a different number of dots, or storage that is empty or blocked. Saved dots are used only when the browser reports an ordinary navigation whose referrer is this site.
+**When the dots start scattered instead:** a first visit, a reload, arriving from another site or a typed address, a page left with no story on screen, a different number of dots, or storage that is empty or blocked. Saved dots are used only when the browser reports an ordinary navigation, from the page that saved them, less than 10 s before.
 
 **Only a story's swarm takes part,** by asking for it. A story that is off screen when the page opens skips its arrival, so that it can't play later over the scroll morph.
 
 | Case | What happens |
 | --- | --- |
-| Top of Study to top of Engineering | Both open on the orb, so it carries on |
+| Top of Study to top of Engineering | The orb becomes the two boxes, which are complete at the top of Engineering |
 | Reload part-way down a story | The dots gather into the shape that belongs there |
 | Back, page kept in memory | The page returns as it was left, with no arrival |
 | Pause pressed during the arrival | It ends at once, on the finished shape |

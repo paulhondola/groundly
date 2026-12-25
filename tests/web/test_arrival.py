@@ -11,11 +11,17 @@ STORY = ".story canvas"
 # Notes what the page's first story draws: its first and its latest picture, as the middle of each dot
 # in the window, its size and its light. The latest one outlives the page. A picture drawn before the
 # story's scripts run, which clear the canvas for each of theirs, is noted apart as early.
-RECORDER = """(() => {
+RECORDER = (
+    "(() => { const drawn = "
+    + DRAWN
+    + """;
   const { clearRect, drawImage } = CanvasRenderingContext2D.prototype;
   const isStory = (canvas) => canvas === document.querySelector(".story canvas");
   window.early = [];
-  addEventListener("pagereveal", () => (window.atReveal = early.length));
+  addEventListener("pagereveal", () => {
+    window.atReveal = early.length;
+    window.litAtReveal = drawn(document.querySelector(".story canvas"));
+  });
   Object.assign(CanvasRenderingContext2D.prototype, {
     clearRect(...box) {
       if (isStory(this.canvas)) {
@@ -38,7 +44,8 @@ RECORDER = """(() => {
     if (window.latest) sessionStorage.setItem("test-last", JSON.stringify(latest));
   });
 })()"""
-TITLES = {"Research": "Swap a stage", "Engineering": "Every request"}
+)
+TITLES = {"Study": "Pick up where", "Research": "Swap a stage", "Engineering": "Every request"}
 ARRIVED = 2500  # ms: an arrival takes 1.3 s, and longer on a machine that drops frames
 
 
@@ -93,7 +100,7 @@ def finished(open_page, site):
 
 async def test_a_link_carries_the_dots_over(recorded, site):
     await recorded.goto(site + "index.html")
-    for name in TITLES:
+    for name in ("Research", "Engineering"):
         await recorded.wait_for_timeout(ARRIVED)
         opened = await follow(recorded, name)
         assert apart(opened, await last(recorded)) < 1
@@ -103,10 +110,11 @@ async def test_the_dots_are_there_when_the_page_first_shows(recorded, site):
     """Its scripts run later. Without the dots, the stage would be empty until then."""
     await recorded.goto(site + "index.html")
     assert await recorded.evaluate("atReveal") == 0
-    for name in TITLES:
+    for name in ("Research", "Engineering"):
         await recorded.wait_for_timeout(ARRIVED)
         opened = await follow(recorded, name)
         assert await recorded.evaluate("atReveal") == 3000
+        assert await recorded.evaluate("litAtReveal")
         assert apart(await recorded.evaluate("early"), opened) < 0.01
     await recorded.reload()
     await first(recorded)
@@ -140,8 +148,57 @@ async def test_another_site_starts_scattered(recorded, site, subsite, finished):
     await recorded.evaluate("(address) => { location.href = address; }", site + "research.html")
     await recorded.wait_for_url(site + "research.html")
     opened = await first(recorded)
+    assert await recorded.evaluate("atReveal") == 0
     assert apart(opened, await last(recorded)) > 40
     assert apart(opened, await finished("research.html")) > 40
+
+
+async def test_back_starts_scattered(recorded, site):
+    """The page it left is the one it was first opened from, so only the way it opened tells them apart."""
+    await recorded.goto(site + "index.html")
+    for name in ("Research", "Study"):
+        await follow(recorded, name)
+        await recorded.wait_for_timeout(ARRIVED)
+    await recorded.go_back()
+    await expect(recorded.locator("h1")).to_contain_text(TITLES["Research"])
+    assert apart(await first(recorded), await last(recorded)) > 40
+    assert await recorded.evaluate("atReveal") == 0
+
+
+async def test_dots_from_a_while_ago_are_not_used(recorded, site):
+    await recorded.goto(site + "index.html")
+    await recorded.wait_for_timeout(ARRIVED)
+    await recorded.add_init_script("{ const now = Date.now; Date.now = () => now() + 10_000; }")
+    assert apart(await follow(recorded, "Research"), await last(recorded)) > 40
+    assert await recorded.evaluate("atReveal") == 0
+
+
+@pytest.mark.parametrize("widths", [(1180, 820), (820, 1180)])
+async def test_a_page_with_another_number_of_dots_starts_scattered(recorded, site, widths):
+    """As when a tablet is turned: a page decides its number of dots once, by its width."""
+    before, after = widths
+    await recorded.set_viewport_size({"width": before, "height": 900})
+    await recorded.goto(site + "index.html")
+    await recorded.wait_for_timeout(ARRIVED)
+    await recorded.set_viewport_size({"width": after, "height": 900})
+    await recorded.wait_for_timeout(500)
+    opened = await follow(recorded, "Research")
+    assert len(opened) != len(await last(recorded))
+    assert await recorded.evaluate("atReveal") == 0
+
+
+async def test_dots_no_story_took_are_not_used_later(recorded, site):
+    """Two pages in between open and close with their stories off screen."""
+    await recorded.goto(site + "index.html")
+    await recorded.wait_for_timeout(ARRIVED)
+    left = await recorded.evaluate("latest")
+    for address in ("research.html#results", "index.html#start"):
+        await recorded.evaluate("(address) => { location.href = address; }", site + address)
+        await recorded.wait_for_url(site + address)
+        await first(recorded)
+        await recorded.wait_for_timeout(500)  # clicks do nothing until the fade ends
+    assert apart(await follow(recorded, "Research"), left) > 40
+    assert await recorded.evaluate("atReveal") == 0
 
 
 @pytest.mark.parametrize("showing", [0, 50])
@@ -206,6 +263,7 @@ async def test_reduced_motion_has_no_arrival(open_page, site, finished):
     await page.goto(site + "index.html")
     await first(page)
     assert apart(await follow(page, "Research"), await finished("research.html")) < 0.01
+    assert await page.evaluate("atReveal") == 0
 
 
 async def test_blocked_storage_is_no_error(page, site):

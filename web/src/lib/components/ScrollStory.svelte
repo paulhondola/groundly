@@ -6,7 +6,7 @@
   import SwarmCanvas from "#lib/components/SwarmCanvas.svelte";
   import { chase, storyAt } from "#lib/story.ts";
   import type { SwarmObject } from "#lib/swarm/dots.ts";
-  import { keep, take } from "#lib/swarm/handover.ts";
+  import { drop, keep, take } from "#lib/swarm/handover.ts";
   import type { Swarm } from "#lib/swarm/swarm.ts";
 
   type Props = {
@@ -19,8 +19,9 @@
   let { objects, paused = $bindable(), id, children }: Props = $props();
 
   const wide = () => innerWidth > 900;
-  // Decided once. There is no window while the page is pre-rendered.
-  const count = globalThis.innerWidth > 900 ? 3000 : 2200;
+  // There is no window while the page is pre-rendered.
+  const enough = () => (globalThis.innerWidth > 900 ? 3000 : 2200);
+  const count = enough(); // decided once
   const view = () =>
     wide() ? { x: 0.73, y: 0.52, w: 0.245, h: 0.36 } : { x: 0.5, y: 0.325, w: 0.44, h: 0.172 };
 
@@ -69,14 +70,15 @@
     if (swarm) untrack(() => onScreen() && swarm!.arrive(take(count)));
   });
 
+  /** The next page counts its dots by the width now. If that makes another number, it can't use these. */
   function leave() {
-    const spots = onScreen() && swarm?.where();
+    const spots = count === enough() && onScreen() && swarm?.where();
     if (spots) keep(spots);
   }
 
   /** Back can bring this page from memory. The dots it saved on leaving are then old, so they are dropped. */
   function comeBack(event: PageTransitionEvent) {
-    if (event.persisted) take(count);
+    if (event.persisted) drop();
   }
 </script>
 

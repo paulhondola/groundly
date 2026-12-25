@@ -36,15 +36,18 @@
       scrollY; // Lays the page out, so the browser returns to the saved place before it follows a # in the address.
     </script>
     <script>
-      /* Draws the dots the page before handed over, so that they are there when this page first shows. The stories' scripts run later, and carry on from the same dots: src/lib/swarm/handover.ts saves them and has the same three conditions. */
+      /* Draws the dots the page before handed over, so that they are there when this page first shows. The stories' scripts run later, and carry on from the same dots: src/lib/swarm/handover.ts saves them, and takes them from carriedDots. They are removed here whether or not this page may have them, so that no later page finds them. */
       try {
-        const { page, at, dots } = JSON.parse(sessionStorage.getItem("groundly-dots"));
+        const saved = sessionStorage.getItem("groundly-dots");
+        sessionStorage.removeItem("groundly-dots");
+        const { page, at, t, dots } = JSON.parse(saved);
         if (
-          page === document.referrer &&
+          page === document.referrer && // the whole address: other sites can share this one's origin
           Date.now() - at < 10000 &&
           performance.getEntriesByType("navigation")[0].type === "navigate" &&
           !matchMedia("(prefers-reduced-motion: reduce)").matches
         ) {
+          window.carriedDots = { t, dots };
           const dot = document.createElement("canvas");
           dot.width = dot.height = 16;
           const d = dot.getContext("2d");
@@ -53,6 +56,7 @@
           d.fill();
           for (const canvas of document.querySelectorAll(".story canvas")) {
             const { left, top, width, height } = canvas.getBoundingClientRect();
+            if (top >= innerHeight || top + height <= 0) continue;
             const scale = Math.min(2, devicePixelRatio || 1);
             canvas.width = Math.floor(width * scale);
             canvas.height = Math.floor(height * scale);
