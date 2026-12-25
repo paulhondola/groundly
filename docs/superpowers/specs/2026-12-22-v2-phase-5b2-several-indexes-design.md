@@ -4,7 +4,7 @@
 
 ## Intent and scope
 
-A subject can hold more than one index of the same files, each built a different way. One is active and serves everything. A student can try another and switch back without losing the map, the questions or the test history. This is the base that 5c, 5d and 5e add to.
+A subject can hold more than one index of the same files, each built a different way. One is active and serves everything. A student can try another and switch back without losing the map, the questions or the test history. This is the base that 5d and 5e add to. 5c works on whichever index is active.
 
 | In 5b2 | Not in 5b2 |
 | --- | --- |

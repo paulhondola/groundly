@@ -22,7 +22,7 @@ Two things drive it:
 - One server, started explicitly, that every host reaches.
 
 **Non-goals (before the thesis)**
-- Building MeMo or the `recall` tool, or running code questions. Their interfaces exist; nothing implements them. (The Sandbox service is built in Phase 8 for agent runs; code runs may reuse it later.)
+- Building MeMo or the `recall` tool, or running code questions. Nothing implements them, and no interface for them is in the code. (The Sandbox service is built in Phase 8 for agent runs; code runs may reuse it later.)
 - Automatic change detection or filesystem watching (indexing stays explicit).
 - Cross-subject index deduplication.
 - Dynamic configuration forms (JSON Schema renderers).
@@ -94,7 +94,7 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 
 ### Group 4 — Knowledge and retrieval
 
-- **A subject can hold several representations.** Each declares capabilities: `RepresentationBuilder`, `EvidenceSearcher`, `KnowledgeRecaller`, `CitationResolver`, `IncrementalUpdater`, `RepresentationInspector`. Classic RAG implements all but `KnowledgeRecaller`.
+- **A subject can hold several representations.** Each declares capabilities: `RepresentationBuilder`, `EvidenceSearcher`, `KnowledgeRecaller`, `CitationResolver`, `IncrementalUpdater`, `RepresentationInspector`. Classic RAG provides all but `KnowledgeRecaller`. These are planned names: the code has none of these interfaces yet.
 - **Revisions cross the worker boundary.** Core sends each file with the sha256 it scanned; the RAG service indexes it only while its bytes still have that digest, stores that revision with its chunks and returns it on every outcome and hit. Before planning a run Core asks which revision the representation holds for each file (classic RAG's `RepresentationInspector`) and indexes again any file it lacks, so a lost index is rebuilt by an ordinary run. A writable open of an index from an earlier schema or another embedding model or `hf_revision` starts it again from empty; searching one is refused by name. From [5b1](2026-12-22-v2-phase-5b1-current-files-design.md) the scan records every revision before anything is indexed, and only files the active representation holds at their last scanned revision are searched. Waiting and failed files are left out and counted. *Why:* refusing the whole search, as first decided, let one changed file block a course. Until 5b1 a hit from an older revision is marked `stale`. In all phases, a hit for a file Core does not know is never returned. The worker contract rejects hits with no source, an escaping path, a page below 1, empty text or a non-finite score. A run that finds a source's indexed files missing from the representation (an index rebuilt for a new schema or model) indexes that source too, whichever sources were chosen.
 - **Representation ownership and read consistency.** The classic RAG worker refuses a manifest that identifies a different representation ID or provider, including on writable opens. For a representation it owns, schema and embedding compatibility determine whether to rebuild. A search reads channel rankings and the corresponding passages in one SQLite snapshot, released before reranking. Core checks that each file in a response has a single revision, that pages are ordered and match the requested page, and that reported scores agree with the requested ranking mode when explanations are requested.
 - **Inline material reads.** Core checks the material against the subject catalog, checks eligibility even for previously issued URLs from 5b1, and walks the canonical path from the filesystem root without following symlinks. When the platform cannot enforce this, the material route returns the same 404 as any unreadable file and the rest of Core remains available.
@@ -112,7 +112,7 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 
 - **Linked indexing by default.** A subject's sources are folders indexed in place. From [9a](2026-12-21-v2-phase-9a-bundles-design.md) a source is `linked` or `copied`: `--copy` mirrors a folder's scanned files into the subject's `materials/`, inside the index job, and import places a bundle's files there. A source never changes mode. Without `--name`, a copy is refreshed only from the folder it last came from, and is otherwise refused. Groundly never modifies or deletes linked files, or the folder a copy was made from.
 - **A bundle is data, in parts (9a).** `groundly export` writes a zip of data files: the file list always, and the parts `materials`, `index` (passages, vectors, sparse weights), `map` and `questions`. `materials` and `index` rest on the file list, `map` on `index`, and `questions` on `map`. Import inserts them through Core's and RAG's own writers, so Groundly never opens a database it did not write and an index schema change leaves old bundles importable. Import checks structure and that every current citation names an imported passage with the same text on the same page; it runs no gate and loads no model. It always creates or replaces a whole subject, with a new creation time and no `progress.db`. `export` never writes test history: 9b's backup adds a `progress` part through the same reader and writer.
-- **Configuration:** `~/.groundly/subjects/<name>/sources.toml` lists the subject's sources (local absolute paths, never exported). A source folder may contain an optional, declarative, validated `.groundly/config.toml` and `.groundly/ignore`; it can never install models, run scripts or reach outside its folder. Only ignore patterns (5b1) and OCR languages (5d) are configurable there. Collect all selected configuration errors and abort the entire job before applying scans or processing materials. Ignore patterns follow `.gitignore` and are read by Groundly's own matcher: `pathspec` drops files Git keeps, and a short pattern can block Core for minutes.
+- **Configuration:** `~/.groundly/subjects/<name>/sources.toml` lists the subject's sources (local absolute paths, never exported). A source folder may contain an optional, validated `.groundly/ignore` (5b1), and nothing else is configurable there. It can never install models, run scripts or reach outside its folder. Collect all selected configuration errors and abort the entire job before applying scans or processing materials. Ignore patterns follow `.gitignore` and are read by Groundly's own matcher: `pathspec` drops files Git keeps, and a short pattern can block Core for minutes.
 - **Folder hierarchy is first-class.** Source identity is the source's name + relative path; a source's name is strict (the subject-name charset), unique in its subject and never renamed, and citations carry it: `groundly://<subject>/<source>/<relative-path>#page=N`; content revision is a sha256 digest. The source tree is preserved through ingestion, retrieval metadata, MCP access, export and import, and is independent of the topic tree.
 - **Layout:**
 
@@ -168,14 +168,14 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 | `groundly skill` installs | Keep; each phase ships the skill whose tools it adds |
 | In-app reader for PDFs, rendered Markdown and code (new) | Later, not scheduled; until then a PDF opens in a new tab |
 | Backup/restore | Keep, on the bundle's reader and writer (9b) |
-| Tailscale pairing | Keep, last, with its own security review (9c) |
+| Tailscale pairing | Keep (`remote-pairing`), better after every other page card. `release-2-0` reviews the security of the final routes |
 | Provider quota display | Keep (8b, with the bridge's quota probes) |
 | Header status pill | Replaced in 8d by a line under each course and a group with Groundly's own state |
 | Devices popover | Keep, as a row in Settings (9c) |
 | Activity log | Keep, late (9d) |
 | Trace inspector (new) | Traces stored from Phase 1; minimal view in 9d |
 | Agent sandbox (new) | Phase 8, the Sandbox service: macOS built in 8a, Linux built in 8c; page runs unavailable on Windows until a Windows sandbox exists, and on WSL, which is refused with its cause |
-| Code runs, MeMo (new) | Interfaces only |
+| Code runs, MeMo (new) | Not built, and no interface is in the code |
 
 ## 7. Phases
 
@@ -196,6 +196,7 @@ Each phase leaves a running system. Check each increment end to end against v1 w
 | Phase | Feature | Delivered behavior |
 | --- | --- | --- |
 | [5a](2026-12-14-v2-phase-5a-pipeline-design.md) | Reuse verified extraction across chunkers | Stage verified input bytes. Cache structured pages per subject. Inspect and clear the cache with `groundly cache`. Structural chunking passed its quality and cost gate and is the default. Fixed-size windows run through tests and benchmarks. |
+| [5b1](2026-12-22-v2-phase-5b1-current-files-design.md) | Search only current files | Left changed, deleted and ignored files out of search, page reads and headings, counted waiting and failed files for the student and the agent, and read `.groundly/ignore`. |
 
 ### Merged from Phase 6
 
@@ -224,39 +225,34 @@ Each phase leaves a running system. Check each increment end to end against v1 w
 | --- | --- | --- |
 | [9a](2026-12-21-v2-phase-9a-bundles-design.md) | Share subjects as bundles and keep managed copies | Added export and import of bundles of data files in parts, import as a job, and indexing of managed copies with `--copy`. No page change. |
 
-### Order of the remaining phases
+### Order of the remaining work
 
-Phase numbers are names, not positions. The remaining phases are built in four waves, at most three at a time:
+Phase numbers name what has merged. Unbuilt work has card names instead: a card is one PR, and a component is a group of cards that share one approved spec. Both are on the [board](https://github.com/users/paulhondola/projects/6), whose "blocked by" links say what a card waits for.
 
-| Wave | Phases | Waits for |
+| Old phase | Cards, in order | Planned behavior |
 | --- | --- | --- |
-| 1 | 5b1 | Nothing. 8d, whose page takes 5b1's controls, is built. |
-| 2 | 5b2, 8b, 9d | 5b2 for 5b1; 8b and 9d for 8d |
-| 3 | 5c, 5d, 9b | 5c and 5d for 5b2; 9b for 5b2 and 8d. 5e follows 5d when time allows. 5f, the research lab, needs 5b2 and 8d and comes when time allows. |
-| 4 | 9c, then 10 | 9c for every other page and API change, because its security review covers the final routes; 10 for everything |
+| [5b2](2026-12-22-v2-phase-5b2-several-indexes-design.md) | [`index-presets`](https://github.com/paulhondola/groundly/issues/106), [`citations-by-text`](https://github.com/paulhondola/groundly/issues/107), [`index-switch`](https://github.com/paulhondola/groundly/issues/108) | Build from named presets that choose the chunker, switch the active index, and match saved citations by text. |
+| 5c | [`search-fusion`](https://github.com/paulhondola/groundly/issues/109) | Make fusion selectable, retain RRF, add a second algorithm and explain how each ranks the same candidates. Add retrieval profiles, with both gates fixing their own channels, fusion and depth. |
+| 5d | [`granite-engine`](https://github.com/paulhondola/groundly/issues/110), [`mineru-engine`](https://github.com/paulhondola/groundly/issues/111), [`engine-choice`](https://github.com/paulhondola/groundly/issues/112) | Add both OCR adapters, offline model management and platform checks. Keep Docling + RapidOCR as default. Package MinerU in `groundly[research]`. |
+| 5e | [`semantic-chunking`](https://github.com/paulhondola/groundly/issues/113) (optional) | Add experimental semantic chunking and compare its boundaries, cost and retrieval quality with structural and fixed-size chunking on identical extractions. |
+| 5f | [`research-lab`](https://github.com/paulhondola/groundly/issues/129) (parked) | Add the research lab: every build and search choice above one table of results, each run compared with the others. Hidden until it is turned on in Settings. |
+| 5 | [`thesis-results`](https://github.com/paulhondola/groundly/issues/114) | One record of all measurements and extension diffs, with the same numbers on the website. |
+| 8b | [`agent-choice`](https://github.com/paulhondola/groundly/issues/115), [`codex-runs`](https://github.com/paulhondola/groundly/issues/116), [`usage-limit`](https://github.com/paulhondola/groundly/issues/117), [`run-progress`](https://github.com/paulhondola/groundly/issues/118), [`antigravity-runs`](https://github.com/paulhondola/groundly/issues/128) (parked) | Add Codex, the agent switcher with model and effort, usage, the quota check before each start and live agent text. Add Antigravity when it speaks ACP v2. |
+| 8a, 8c | [`sandbox-leftovers`](https://github.com/paulhondola/groundly/issues/78) | Stop always ends a run and removes its files, and a run on Linux tries every address of its provider. |
+| 9b | [`bundle-fixes`](https://github.com/paulhondola/groundly/issues/119), [`replace-safety`](https://github.com/paulhondola/groundly/issues/120), [`bundles-on-page`](https://github.com/paulhondola/groundly/issues/121), [`backup-restore`](https://github.com/paulhondola/groundly/issues/122), [`backup-hourly-page`](https://github.com/paulhondola/groundly/issues/123) | Back up every subject with its test history to a folder, on a timer, and restore, on the bundle's reader and writer. Add `groundly config`, the Share dialog and the page controls for bundles and backups. |
+| 9c | [`remote-pairing`](https://github.com/paulhondola/groundly/issues/124) | Serve the page on the Tailscale socket to paired devices, pair and revoke them, limit request bodies there, and check the security of that socket. |
+| 9d | [`activity`](https://github.com/paulhondola/groundly/issues/125) | Log what hosts and jobs are doing, and show it with a minimal trace view. |
+| 10 | [`install-any-platform`](https://github.com/paulhondola/groundly/issues/126), [`release-2-0`](https://github.com/paulhondola/groundly/issues/127) | Close the parity matrix, review the security of the final routes and tools, compare performance against Phase 0, smoke-test supported platform installs and publish release documentation. Every item in a `later` issue is fixed or dropped by Paul. |
+| none | [`material-reader`](https://github.com/paulhondola/groundly/issues/130) (parked) | Read course files inside Groundly. |
 
-A phase starts when what it waits for has merged, not when its wave does. The thesis experiments (5b1, 5b2, 5c, 5d, 5e) start on **1 March 2027 at the latest**, and never wait for 8b, 9b, 9c or 9d. If 8d is late, 5b1 puts its controls on the current page instead of waiting, and moving them later is the cost.
+The cards of Indexes, Search, Extraction and Chunking start on **1 March 2027 at the latest**, and never wait for Agents, Backup and sharing, Remote devices or Activity. From that date `index-switch` takes the next free page slot before any other page card.
 
 - **Why.** One index with standard Docling and its default settings is enough for the study loop. Finishing the page, the map, tests and agent runs first gives the thesis a complete system to show, and the experiments a system to run in. The date protects the experiments, which are the research result.
-- **Cost.** Until 5b1, passages of changed and deleted files stay in search results, labelled, and a folder cannot exclude files. 5b2 will have to add several indexes to subjects that already hold maps and questions. Evidence records its representation from 6a, so that migration has what it needs.
+- **Cost.** 5b2 will have to add several indexes to subjects that already hold maps and questions. Evidence records its representation from 6a, so that migration has what it needs.
 - **Alternative.** 5b–5e before 6, as first planned. It delays everything a student sees for options that only the experiments need.
 - **Phase 8 in parts.** 8a carries every new pattern with one agent on one platform, so the page's loop is whole on macOS before the date. 8d rebuilds the page around the sidebar. 8b adds agents, and 8c adds Linux. The cost was that 8a's page runs did not reach Linux; 8c brought them. The alternative, one Phase 8 with both sandboxes and every agent, puts the least certain part (bubblewrap and an egress proxy) in front of the experiments.
 
-| Phase | Feature | Planned behavior |
-| --- | --- | --- |
-| 8b | Choose an agent and see its quota | Add Codex, the agent switcher with model and effort, usage, the quota check before each start and live agent text. Add Antigravity when it speaks ACP v2. |
-| [5b1](2026-12-22-v2-phase-5b1-current-files-design.md) | Search only current files | Leave changed, deleted and ignored files out of search, page reads and headings, count waiting and failed files for the student and the agent, and read `.groundly/ignore`. |
-| [5b2](2026-12-22-v2-phase-5b2-several-indexes-design.md) | Keep several indexes per subject | Build from named presets that choose the chunker, switch the active index, and match saved citations by text. |
-| 5c | Compare search fusion strategies on one index | Make fusion selectable, retain RRF, add a second algorithm and explain how each ranks the same candidates. Add retrieval profiles, with both gates fixing their own channels, fusion and depth. |
-| 5d | Index with Granite-Docling and optional MinerU2.5 | Add both OCR adapters, offline model management and platform checks. Keep Docling + RapidOCR as default. Package MinerU in `groundly[research]`. Read OCR languages from `.groundly/config.toml`. |
-| 5e | Split passages by topic changes using local BGE-M3 | Add experimental semantic chunking and compare its boundaries, cost and retrieval quality with structural and fixed-size chunking on identical extractions. |
-| 5f | Compare experiments on a page of their own | Add the research lab: every build and search choice above one table of results, each run compared with the others. Hidden until it is turned on in Settings. |
-| 9b | Back up and restore | Back up every subject with its test history to a folder, on a timer, and restore, on the bundle's reader and writer. Add `groundly config`, the Share dialog and the page controls for bundles and backups. |
-| 9c | Pair remote devices | Serve the page on the Tailscale socket to paired devices, pair and revoke them, limit request bodies there, and review its security. |
-| 9d | Inspect activity and traces | Log what hosts and jobs are doing, and show it with a minimal trace view. |
-| 10 | Validate and release Groundly 2.0 | Close the parity matrix, review security, compare performance against Phase 0, smoke-test supported platform installs and publish release documentation. Every item in a `later` issue is fixed or dropped by Paul. |
-
-The [Phase 5 overview](2026-12-14-v2-phase-5-extension-proofs-design.md) covers 5a to 5e. Each records the adapter and registration diffs for a new strategy and runs benchmarks through the product pipeline. Every phase gets its own design, plan and acceptance record.
+The [Phase 5 overview](2026-12-14-v2-phase-5-extension-proofs-design.md) covers 5a to 5e. Each records the adapter and registration diffs for a new strategy and runs benchmarks through the product pipeline. Every component gets one design, and every card its own plan and acceptance items.
 
 ## 8. Calls made while writing this down
 
@@ -267,5 +263,5 @@ The [Phase 5 overview](2026-12-14-v2-phase-5-extension-proofs-design.md) covers 
 
 - Module names inside `apps/server` beyond those named in the phase specs.
 - Exact HTTP routes and DTO field names, within the contracts rules above.
-- Which second fusion strategy (Phase 5c).
+- Which second fusion strategy (`search-fusion`).
 - Future tuning of the Phase 4 idle defaults using lifecycle measurements.

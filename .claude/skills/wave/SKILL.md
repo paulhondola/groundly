@@ -17,7 +17,7 @@ This role belongs on Opus. The setting above covers only the turn that typed the
 
 **No plan given:** change nothing. Run `status` in every registered phase workspace with an unfinished run, and report each phase, its next step and its PR. If this session has leads, add what each one waits for. Then stop.
 
-**Plans given:** Paul typing this approves each named plan as committed, exactly as `/deliver <plan>` does, with the same authorization for that plan's branch and PR and for nothing else.
+**Plans given:** Paul typing this approves each named plan as committed, exactly as `/deliver <plan>` does, with the same authorization for that plan's branch and PR, for the board statuses and issue edits that `/deliver` names, and for nothing else.
 
 ## Start
 

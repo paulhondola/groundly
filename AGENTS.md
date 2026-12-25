@@ -5,7 +5,7 @@ Groundly is a local-first study app: it indexes course materials, serves cited e
 ## Where things are decided
 
 - **Architecture and decisions:** [v2 architecture spec](docs/superpowers/specs/2026-12-09-v2-architecture-design.md) — the source of truth.
-- **Phase specs:** `docs/superpowers/specs/*-v2-phase-*-design.md`; plans in `docs/superpowers/plans/`.
+- **Phase and component specs:** `docs/superpowers/specs/*-v2-phase-*-design.md` and `*-v2-<component or card>-design.md`; plans in `docs/superpowers/plans/`.
 - **v1 parity:** [docs/v2/parity.md](docs/v2/parity.md) — every v1 capability with its v2 phase.
 - **Performance baseline:** [docs/v2/baseline.md](docs/v2/baseline.md).
 - **v1 reference only:** [docs/v1/](docs/v1/README.md) and commit `d4cc0fb` (`git show d4cc0fb:<path>`). v1 is retired; nothing in v2 reads its data.
@@ -35,7 +35,7 @@ Read these before changing code. Claude Code loads them automatically; other age
 | `tests` | Cross-package architecture, contract, integration and security tests |
 | `bench` | Benchmark inputs |
 | `tooling` | Development tooling (fixture generator) |
-| `factory` | Standalone TypeScript project behind `/phase` (plan a phase), `/deliver` (take an approved plan to a reviewed PR), `/wave` (deliver several plans at once) and `/retro` (learn from a finished run) |
+| `factory` | Standalone TypeScript project behind `/phase` (plan a card, or write a component's spec), `/deliver` (take an approved plan to a reviewed PR), `/wave` (deliver several plans at once) and `/retro` (learn from a finished run) |
 
 Checks, from the repository root:
 
@@ -52,10 +52,10 @@ uv run --locked ruff format --check .
 
 - Develop on phase branches and merge main phases directly into `main`. Commit finished, tested work.
 - A delivery merges its own PR when its update from `main` needed no conflict resolution, CI is green and no blocker was waived. Otherwise Paul merges.
-- A phase builds what its main job needs. Work that breaks neither its main path, study data, citations, privacy nor security can wait in the phase's `later` issue, and doesn't hold its PR.
+- A card builds what its main job needs. Work that breaks neither its main path, study data, citations, privacy nor security can wait in its `later` issue, and doesn't hold its PR.
 - Run the tests a change affects: the ones the plan names, and those of any other module the change touched. CI runs the full suite. A change to macOS-specific code also runs its macOS tests that aren't marked `slow`, because CI runs those only on Linux.
 - A decision change updates the v2 architecture spec in the same commit.
-- At PR completion run the [project review skill](.claude/skills/review/SKILL.md) once (`/review`). Dispatch all ten independent reviewers. If a built-in command takes precedence, ask the host to follow `.claude/skills/review/SKILL.md` and dispatch all ten. Inside a delivery, a round after a fix runs fewer reviewers, as the skill says. Skip per-task reviews.
+- At PR completion run the [project review skill](.claude/skills/review/SKILL.md) once (`/review`). Dispatch all ten independent reviewers. If a built-in command takes precedence, ask the host to follow `.claude/skills/review/SKILL.md` and dispatch all ten. Inside a delivery, a round after a fix runs fewer reviewers, as the skill says. Skip per-task reviews. A PR that holds only a component's spec, files under `docs/superpowers/specs/` and `docs/v2/`, gets no review: Paul approves the spec in the `/phase` session, and that yes covers the merge.
 - Never commit `docs/refactoring-draft.md`, `bench/results/`, `bench/reference/` or course material.
 
 ## Skills and agents

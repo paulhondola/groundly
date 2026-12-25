@@ -56,7 +56,7 @@ Record the version, what happened, and whether the design holds:
 7. The session is closed in the middle of a task and resumed with `/wave`, once in the same session and once in a new one, which has to recover the claims. No finished task is repeated.
 8. In auto mode, a lead's push and PR commands aren't blocked. If they are, note what Paul has to allow.
 9. `/retro` finds each phase's lead and workers.
-10. The blocker that breaks nothing goes into the phase's issue with the label `later`. While the PR is held, Paul says that it can't wait, and it is fixed before the merge.
+10. The blocker that breaks nothing goes into the run's `later` issue. While the PR is held, Paul says that it can't wait, and it is fixed before the merge.
 
 Also check that `/wave` starts nothing from a worktree or from a main checkout with an uncommitted file, that the leads ran on Opus with high effort and the workers on their own models, and that a plain `/deliver` still takes one plan from start to landing.
 

@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 MATRIX = Path(__file__).parents[2] / "docs" / "v2" / "parity.md"
+ARCHITECTURE = MATRIX.parents[1] / "superpowers" / "specs" / "2026-12-09-v2-architecture-design.md"
 
 MCP = {
     "list_subjects", "search", "get_page", "outline", "submit_tree", "submit_questions",
@@ -131,3 +132,18 @@ def test_phase_eight_d_capabilities_name_v2_tests():
         assert status == "redesigned" and "8d" in decision and evidence in tests, name
     for name in ("Header status pill", "Appearance: dark, light or the computer's setting"):
         assert rows[name][3] == "8", name
+
+
+def _unbuilt_cards() -> set[str]:
+    order = ARCHITECTURE.read_text().split("### Order of the remaining work\n", 1)[1]
+    section = re.split(r"\n#{2,3} ", order, maxsplit=1)[0]
+    rows = [line for line in section.splitlines() if line.startswith("|")][2:]
+    return {key for row in rows for key in re.findall(r"\[`([a-z0-9-]+)`\]", row.split("|")[2])}
+
+
+def test_every_pending_capability_names_an_unbuilt_card():
+    cards = _unbuilt_cards()
+    for name, _, _, _, status, decision, _ in _table("Capabilities"):
+        if status == "pending":
+            # `_table` already took the first backtick off.
+            assert re.split(r"[`,; ]", decision, maxsplit=1)[0] in cards, name
