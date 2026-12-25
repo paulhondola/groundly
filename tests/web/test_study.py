@@ -431,6 +431,11 @@ async def test_the_dots_ease_to_the_scrolled_place(study):
             pause.click();
             return now === exact;
           };
+          // Pausing ends the dots' arrival, so that only the easing is left to measure.
+          for (let i = 0; i < 2; i++) {
+            pause.click();
+            await frames();
+          }
           await scrollOn(0.5);
           const early = await compare();
           delete performance.now;

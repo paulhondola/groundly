@@ -6,6 +6,7 @@
   import SwarmCanvas from "#lib/components/SwarmCanvas.svelte";
   import { chase, storyAt } from "#lib/story.ts";
   import type { SwarmObject } from "#lib/swarm/dots.ts";
+  import { keep, take } from "#lib/swarm/handover.ts";
   import type { Swarm } from "#lib/swarm/swarm.ts";
 
   type Props = {
@@ -24,6 +25,7 @@
     wide() ? { x: 0.73, y: 0.52, w: 0.245, h: 0.36 } : { x: 0.5, y: 0.325, w: 0.44, h: 0.172 };
 
   let story: HTMLDivElement;
+  let stage: HTMLDivElement;
   let swarm = $state<Swarm>();
   let steps = 0;
   let place: number | undefined; // the story's top as the dots have it, a little behind the real one
@@ -54,13 +56,30 @@
     void prefersReducedMotion.current;
     if (swarm) untrack(follow);
   });
+
+  /** Whether the middle of the shape is in the window. With only an edge of the story there, the dots are not. */
+  function onScreen() {
+    const { top, height } = stage.getBoundingClientRect();
+    const middle = top + height * view().y;
+    return middle > 0 && middle < innerHeight;
+  }
+
+  // Before the first picture: the dots come from the page before, or from a scatter.
+  $effect(() => {
+    if (swarm) untrack(() => onScreen() && swarm!.arrive(take(count)));
+  });
+
+  function leave() {
+    const spots = onScreen() && swarm?.where();
+    if (spots) keep(spots);
+  }
 </script>
 
-<svelte:window onscroll={follow} onresize={follow} />
+<svelte:window onscroll={follow} onresize={follow} onpagehide={leave} />
 
 <div class="story" {id} bind:this={story}>
   <div class="track">
-    <div class="stage">
+    <div class="stage" bind:this={stage}>
       <SwarmCanvas
         class="relative block size-full"
         object={objects[0]}
