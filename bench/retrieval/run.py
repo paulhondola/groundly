@@ -700,9 +700,19 @@ def _start_and_prepare(groundly_bin: str, home: Path, env: dict[str, str], port:
 
 
 def _stop_server(groundly_bin: str, env: dict[str, str]) -> None:
+    """Waits for Core to exit too. `groundly stop` returns as soon as start.json is gone, while
+    Core is still ending its services and writing to the home the caller reads or deletes next."""
+    running = read_start()
     stop_res = subprocess.run([groundly_bin, "stop"], env=env, check=False)
     if stop_res.returncode != 0:
         raise SystemExit(f"groundly stop failed with exit code {stop_res.returncode}")
+    if running is not None:
+        try:
+            psutil.Process(running.pid).wait(timeout=60)
+        except psutil.NoSuchProcess:
+            pass
+        except psutil.TimeoutExpired:
+            raise SystemExit("Core was still running 60 s after groundly stop") from None
 
 
 def _run_retrieval(
@@ -807,7 +817,8 @@ def _stress_and_recovery(groundly_bin: str, *, pages: int = 120) -> dict[str, ob
                 traces = _traces_summary(home / "traces.db", t_start_ns, t_end_ns)
         finally:
             if started_by_us and not stopped:
-                subprocess.run([groundly_bin, "stop"], env=env, check=False)
+                with contextlib.suppress(SystemExit):  # the first error says more
+                    _stop_server(groundly_bin, env)
 
     mem_diag = sampler.diagnostics()
     corrupt_item = rec_by_path.get("a-corrupt.pdf")
@@ -985,7 +996,8 @@ def _run_phase_5a_trial(
             fixed_summary["staging_leftover_bytes"] = _tree_bytes(home / "staging")
         finally:
             if started_by_us and not stopped:
-                subprocess.run([groundly_bin, "stop"], env=env, check=False)
+                with contextlib.suppress(SystemExit):  # the first error says more
+                    _stop_server(groundly_bin, env)
 
     cold_mem_diag = cold_sampler.diagnostics()
     warm_mem_diag = warm_sampler.diagnostics()
@@ -1301,13 +1313,12 @@ def run_bench(
 
             job_counts = _collect_job_counts(client)
 
-            stop_res = subprocess.run([groundly_bin, "stop"], env=env, check=False)
-            if stop_res.returncode != 0:
-                raise SystemExit(f"groundly stop failed with exit code {stop_res.returncode}")
+            _stop_server(groundly_bin, env)
             stopped = True
         finally:
             if started_by_us and not stopped:
-                subprocess.run([groundly_bin, "stop"], env=env, check=False)
+                with contextlib.suppress(SystemExit):  # the first error says more
+                    _stop_server(groundly_bin, env)
 
     scored = metrics(labelled, hits, k=K)
     ranks = query_ranks(labelled, hits, k=K)
