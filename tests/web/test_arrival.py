@@ -9,10 +9,13 @@ from tests.web.scenes import DRAWN
 
 STORY = ".story canvas"
 # Notes what the page's first story draws: its first and its latest picture, as the middle of each dot
-# in the window, its size and its light. The latest one outlives the page.
+# in the window, its size and its light. The latest one outlives the page. A picture drawn before the
+# story's scripts run, which clear the canvas for each of theirs, is noted apart as early.
 RECORDER = """(() => {
   const { clearRect, drawImage } = CanvasRenderingContext2D.prototype;
   const isStory = (canvas) => canvas === document.querySelector(".story canvas");
+  window.early = [];
+  addEventListener("pagereveal", () => (window.atReveal = early.length));
   Object.assign(CanvasRenderingContext2D.prototype, {
     clearRect(...box) {
       if (isStory(this.canvas)) {
@@ -23,8 +26,11 @@ RECORDER = """(() => {
       clearRect.apply(this, box);
     },
     drawImage(image, x, y, width, height) {
-      if (isStory(this.canvas))
-        latest.push([x + width / 2 + corner.left, y + height / 2 + corner.top, width, this.globalAlpha]);
+      if (isStory(this.canvas)) {
+        const { left, top } = window.corner ?? this.canvas.getBoundingClientRect();
+        const dot = [x + width / 2 + left, y + height / 2 + top, width, this.globalAlpha];
+        (window.latest ?? early).push(dot);
+      }
       drawImage.call(this, image, x, y, width, height);
     },
   });
@@ -91,6 +97,20 @@ async def test_a_link_carries_the_dots_over(recorded, site):
         await recorded.wait_for_timeout(ARRIVED)
         opened = await follow(recorded, name)
         assert apart(opened, await last(recorded)) < 1
+
+
+async def test_the_dots_are_there_when_the_page_first_shows(recorded, site):
+    """Its scripts run later. Without the dots, the stage would be empty until then."""
+    await recorded.goto(site + "index.html")
+    assert await recorded.evaluate("atReveal") == 0
+    for name in TITLES:
+        await recorded.wait_for_timeout(ARRIVED)
+        opened = await follow(recorded, name)
+        assert await recorded.evaluate("atReveal") == 3000
+        assert apart(await recorded.evaluate("early"), opened) < 0.01
+    await recorded.reload()
+    await first(recorded)
+    assert await recorded.evaluate("atReveal") == 0
 
 
 async def test_a_first_visit_starts_scattered(recorded, site, finished):

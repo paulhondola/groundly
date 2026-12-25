@@ -1,5 +1,6 @@
 /* Carries the dots from one page to the next. Every link loads a whole page, so they wait in the tab's
-   storage. Whenever that fails, the next page has none and its dots start scattered, so nothing here throws. */
+   storage. Whenever that fails, the next page has none and its dots start scattered, so nothing here throws.
+   A script in src/app.html reads them too, to draw them before this one can run. */
 import type { Spots } from "./swarm.ts";
 
 const KEY = "groundly-dots";

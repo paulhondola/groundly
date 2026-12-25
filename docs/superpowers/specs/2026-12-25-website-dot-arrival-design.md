@@ -26,7 +26,7 @@ This adds a dot effect, which the [SvelteKit port](2026-12-22-website-sveltekit-
 2. **Switch pages without reloading, with one shared canvas.** Seamless, but the stories would have to share a canvas outside the pages, and SvelteKit's routing can show the wrong page after Back when addresses end in `.html`.
 3. **Let the browser blend the pages.** Dropped: it fades between two pictures, and the dots don't move.
 
-**The gap in approach 1 shows.** It runs from the new page's first picture to its first dots. Before the work, 24 page switches on the published site took a median of 28 ms (1440 px) and 25 ms (375 px) in Chromium. The finished work was measured on a local build of the site, 12 switches each:
+**The gap in approach 1 showed, and a script closes it.** The gap runs from the new page's first picture to its first dots. Before the work, 24 page switches on the published site took a median of 28 ms (1440 px) and 25 ms (375 px) in Chromium. The work without that script was measured on a local build of the site, 12 switches each:
 
 | Browser | 1440 px, median (longest) | 375 px, median (longest) |
 | --- | --- | --- |
@@ -36,11 +36,13 @@ This adds a dot effect, which the [SvelteKit port](2026-12-22-website-sveltekit-
 
 The site without this work has about the same gap on the slowed processor (medians of 107 to 138 ms, against 117 to 144 ms in the same runs). But on film the old page's dots fade out before the new page's appear: for one 40 ms picture in Chromium and WebKit, and for about 240 ms on the slowed processor, which is longer than the fade. Playwright's WebKit is close to Safari but isn't Safari. Firefox was not measured.
 
+So a short script at the end of `app.html` draws the saved dots before the page first shows, and a `rel="expect"` link in its head makes the browser wait for that. The fade then runs between two pictures with the same dots. On film the empty pictures are gone in both browsers. On the slowed processor one 40 ms picture is dimmer than the rest. The dots were there in time in 24 of 24 switches in Chromium and in WebKit. On a slow phone connection (1.6 Mbit/s, 150 ms) the wait cost a first visit nothing on Research and 44 ms on Study.
+
 ## Design
 
 **One extra step in the renderer.** `Swarm.draw()` works out where each dot belongs, as now, then moves it part of the way back towards its starting place. This arrival has its own progress, separate from the scroll morph's, because a story calls `scrub` at once and on every scroll. The target is always the live scroll position, so scrolling needs no special case. Frames run at full rate until it ends. Dots leave at staggered times, as in a morph, but any swirl scales with the distance a dot travels, so that a dot already in place doesn't move.
 
-**The handover.** On `pagehide`, the story on screen saves to `sessionStorage` each dot's position in the window, size and brightness, and the swarm's clock. The new page reads them once, deletes them and places them on its own canvas. The clock comes too, so that a turning shape keeps its angle.
+**The handover.** On `pagehide`, the story on screen saves to `sessionStorage` each dot's position in the window, size and brightness, and the swarm's clock. The new page reads them once, deletes them and places them on its own canvas. The clock comes too, so that a turning shape keeps its angle. The script in `app.html` reads the same dots under the same conditions, but leaves them for the story to take.
 
 **When the dots start scattered instead:** a first visit, a reload, arriving from another site or a typed address, a page left with no story on screen, a different number of dots, or storage that is empty or blocked. Saved dots are used only when the browser reports an ordinary navigation whose referrer is this site.
 
