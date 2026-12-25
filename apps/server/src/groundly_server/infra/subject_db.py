@@ -5,6 +5,7 @@ upgraded in place, never rebuilt."""
 from datetime import UTC, datetime
 from pathlib import Path
 
+from groundly_contracts.paths import without_path
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
@@ -155,6 +156,10 @@ question_evidence_index = Index(
     "ix_question_evidence_evidence_id", question_evidence_table.c.evidence_id
 )
 
+_OLD_CAUSE = (
+    "an earlier version of Groundly recorded no cause that can be shown — index the subject again"
+)
+
 
 def created_at(conn: Connection) -> str:
     """When the subject's database was created: it changes if the subject is removed and made again."""
@@ -163,7 +168,8 @@ def created_at(conn: Connection) -> str:
 
 def _split_materials(conn: Connection) -> None:
     """Each row of `materials_old` keeps its id, and its result becomes its outcome at the
-    row's revision. The old table goes last: dropping it first would lose both."""
+    row's revision. An earlier build stored causes as they were raised: one that holds a path
+    on this computer is replaced. The old table goes last: dropping it first would lose both."""
     conn.exec_driver_sql(
         "INSERT INTO materials (id, source, relative_path, sha256, size, mtime_ns, available) "
         "SELECT id, source, relative_path, sha256, size, mtime_ns, available FROM materials_old"
@@ -174,6 +180,15 @@ def _split_materials(conn: Connection) -> None:
         "SELECT id, ?, sha256, status, pages, chunks, error, indexed_at FROM materials_old",
         (REPRESENTATION,),
     )
+    causes = conn.exec_driver_sql(
+        "SELECT id, error FROM materials_old WHERE error IS NOT NULL"
+    ).all()
+    for material_id, error in causes:
+        cause = without_path(error, _OLD_CAUSE)
+        if cause != error:
+            conn.exec_driver_sql(
+                "UPDATE index_outcomes SET error = ? WHERE material_id = ?", (cause, material_id)
+            )
     conn.exec_driver_sql("DROP TABLE materials_old")
 
 

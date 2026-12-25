@@ -54,10 +54,13 @@ def _is_strict_int(value: object) -> TypeGuard[int]:
 
 
 def _stderr_tail(path: Path, start: int = 0) -> str:
-    """The last non-empty line written to `path` at or after byte `start`."""
+    """The last non-empty line written to `path` at or after byte `start`. A line cut at its
+    start is not given: a cut path no longer looks like one."""
     with open(path, "rb") as f:
-        f.seek(max(start, path.stat().st_size - STDERR_TAIL_BYTES))
+        begin = f.seek(max(start, path.stat().st_size - STDERR_TAIL_BYTES))
         lines = [ln for ln in f.read().decode(errors="replace").strip().splitlines() if ln.strip()]
+    if begin > start and len(lines) == 1:
+        return "its message was too long to show"
     return lines[-1] if lines else ""
 
 

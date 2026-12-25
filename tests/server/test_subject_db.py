@@ -405,3 +405,19 @@ def test_a_question_has_a_known_kind(tmp_path):
         c.execute(
             insert(questions_table).values(topic_id=topic, kind="essay", stem="?", created_at="t")
         )
+
+
+def test_the_upgrade_drops_a_stored_cause_that_holds_a_path(tmp_path):
+    path = _old(tmp_path, 4)
+    leaked = "parser failed: cannot identify '/Users/ana maria/Groundly/staging/op-1/f-2/a.png'"
+    with sqlite3.connect(path) as c:
+        c.execute("UPDATE materials SET error = ? WHERE id = 2", (leaked,))
+    before = _query(path, "SELECT id, sha256, status, chunks, indexed_at FROM materials")
+    SubjectDatabase(tmp_path).engine("os")
+    causes = dict(_query(path, "SELECT material_id, error FROM index_outcomes"))
+    assert causes[2].startswith("an earlier version") and "/" not in causes[2]
+    assert causes[3] == "unsupported"
+    assert (
+        _query(path, "SELECT material_id, sha256, status, chunks, indexed_at FROM index_outcomes")
+        == before
+    )

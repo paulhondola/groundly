@@ -156,10 +156,12 @@ def _flush_batch(
 def _new_spool(path: Path) -> Iterator[sqlite3.Connection]:
     """A new private spool at `path`, closed on exit and removed if writing it failed."""
     if is_link(path.parent) or is_link(path):
-        raise StagingWriteError(errno.ELOOP, f"{path} is a link — spool refuses links", str(path))
+        raise StagingWriteError(
+            errno.ELOOP, "a staging file is a link — spool refuses links", str(path)
+        )
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if is_link(path.parent):
-        raise StagingWriteError(errno.ELOOP, f"{path.parent} is a link", str(path.parent))
+        raise StagingWriteError(errno.ELOOP, "a staging folder is a link", str(path.parent))
 
     flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     try:
