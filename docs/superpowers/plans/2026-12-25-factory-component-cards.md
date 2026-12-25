@@ -364,7 +364,7 @@ Wording tests can't show that an agent follows the wording. All agents here only
 
 - [x] **Step 5: Fix the wording wherever an answer differs,** repeat that trial, and commit as `docs(factory): fix what the trial runs misread`.
 
-- [ ] **Step 6: Run `/review` against `origin/main` with all ten reviewers.** Fix confirmed blockers, and take disputed ones to Paul. Run the four test files of Task 4 again, plus `ruff check` and `ruff format --check` on the two changed test files. CI runs the full suite.
+- [x] **Step 6: Run `/review` against `origin/main` with all ten reviewers.** Fix confirmed blockers, and take disputed ones to Paul. Run the four test files of Task 4 again, plus `ruff check` and `ruff format --check` on the two changed test files. CI runs the full suite.
 
 - [ ] **Step 7: Ask Paul for a yes to push and open the PR.** Title: "Plan and deliver cards that share a component's spec". The body has what changed, links to the design and this plan, what the trials showed, and `Closes #96`. Set issue 96 to `In review`. Paul merges.
 

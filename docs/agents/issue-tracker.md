@@ -77,7 +77,7 @@ gh project item-list 6 --owner paulhondola --query 'status:Ready' --limit 100 --
 Look up a card, what it blocks, and the `page` cards at work:
 
 ```sh
-gh issue list --state open --limit 200 --json number,title,body,labels,parent,blockedBy,projectItems --jq '.[] | select(.title | startswith("<key>: ") and (endswith(": later") | not)) | {number, parked: (.body | startswith("**Parked")), parent: .parent.number, page: any(.labels[]; .name=="page"), blockedBy: [.blockedBy.nodes[] | select(.state=="OPEN") | .number], status: .projectItems[0].status.name}'
+gh issue list --state all --limit 500 --json number,state,title,body,labels,parent,blockedBy,projectItems --jq '.[] | select(.title | startswith("<key>: ") and (endswith(": later") | not)) | {number, state, parked: (.body | startswith("**Parked")), parent: .parent.number, page: any(.labels[]; .name=="page"), blockedBy: [.blockedBy.nodes[] | select(.state=="OPEN") | .number], status: .projectItems[0].status.name}'
 gh issue view <number> --json blocking --jq '.blocking.nodes[] | "\(.number) \(.title)"'
 gh issue list --label page --state open --json number,title,projectItems --jq '.[] | select(.projectItems[0].status.name == "In progress" or .projectItems[0].status.name == "In review") | "\(.number) \(.title)"'
 ```

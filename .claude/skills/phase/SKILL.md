@@ -21,7 +21,8 @@ Otherwise find out what the argument is. "The board" in `docs/agents/issue-track
 | A component with several cards | Steps 1 to 4 for all of its unbuilt cards, then "Land a component's spec". It writes no plan |
 | A component with one card | The same as that card, with its checks and its key as the ID |
 | An old phase number | Looks it up in section 7 of the architecture spec and asks which card |
-| A parked issue | Stops, says why it is parked and asks Paul whether to take it up. Then the `**Parked` line leaves its body, and it is a card |
+| A finished card | Stops and says that its issue is closed |
+| A parked issue | Stops, and says why it is parked and what blocks it. If Paul takes it up, remove the `**Parked` line from its body. It is then a card, and `/phase <component>` plans it |
 | An idea | Steps 1 to 6 |
 
 A key that names both a card and a component means the card.
@@ -130,9 +131,9 @@ Run guarded `node factory/src/cli.ts workspace plan <plan-path> <checked-commit>
 
 A component's spec gets a PR of its own, so that its cards can start from `main`. The PR holds no code, so it gets no ten-agent review and takes no delivery slot.
 
-1. Run `git diff --no-renames --name-only origin/main...HEAD`. It may list only files under `docs/superpowers/specs/` and `docs/v2/`. Anything else waits for the card that builds it.
-2. Push, and open a PR to `main`. Leave out a `Closes` line, because the component stays open.
-3. Wait for the CI run of the pushed commit. Other checks can be green without it, so don't go by `gh pr checks`: `gh run list --workflow ci.yml --commit <commit> --json databaseId,status,conclusion` finds the run, and `gh run watch <run> --exit-status`, in the background, waits for it. If none appears within 3 minutes, read `gh pr view <number> --json mergeable`. On `CONFLICTING`, merge `origin/main` into the branch. Otherwise tell Paul. Fix a failure the change caused, and rerun any other once, then ask Paul.
+1. Run `git fetch origin` and `git diff --no-renames --name-only origin/main...HEAD`. It may list only files under `docs/superpowers/specs/` and `docs/v2/`. Anything else waits for the card that builds it.
+2. Push, and open a PR to `main`. Leave out a `Closes` line, because the component stays open. The spec and the PR are public: leave out what "The board" keeps out of issues.
+3. Wait for the CI run of the pushed commit. Other checks can be green without it, so don't go by `gh pr checks`: `gh run list --workflow ci.yml --commit <full commit ID> --json databaseId,status,conclusion` finds the run, and `gh run watch <run> --exit-status`, in the background, waits for it. If none appears within 3 minutes, read `gh pr view <number> --json mergeable`. On `CONFLICTING`, fetch and merge `origin/main` into the branch. Otherwise tell Paul. Fix a failure the change caused, and rerun any other once, then ask Paul. Ask too if the fix needs a file that step 1 doesn't allow.
 4. Show Paul every new commit, a fix or a merge: the commit they then say yes to is the approved one. A resumed session that can't tell which one that was shows the current one and asks again.
 5. Repeat step 1 on the approved commit. Once its CI run has passed and `gh pr checks <number>` shows no failure, run `gh pr merge <number> --merge --match-head-commit <approved commit>`, never with `--admin`.
 6. In the component's issue, link the spec on `main` and remove what is settled. Correct the cards whose text the spec changed. Set every card in `Backlog` that can now start to `Ready`.

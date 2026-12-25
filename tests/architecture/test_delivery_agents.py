@@ -293,6 +293,8 @@ def test_the_board_has_one_home():
     # A limit counted before the filter drops the newest cards without a word.
     assert "--query 'status:Ready'" in board
     assert "the label `page` if it changes the page" in board
+    # Without closed issues, the key of a finished card looks like a new idea.
+    assert "gh issue list --state all" in board and "{number, state, parked:" in board
     assert "docs/agents/issue-tracker.md" in (ROOT / ".claude/skills/phase/SKILL.md").read_text()
 
 
@@ -315,6 +317,7 @@ def test_a_component_spec_lands_from_its_own_session():
     assert "`git diff --no-renames --name-only origin/main...HEAD`" in landing
     assert "`docs/superpowers/specs/` and `docs/v2/`" in landing
     assert "Repeat step 1 on the approved commit" in landing
+    assert "The spec and the PR are public" in landing
     assert "never with `--admin`" in landing
     # Another check can be green while CI never ran, and removing a worktree deletes ignored files.
     steps = [
@@ -327,6 +330,10 @@ def test_a_component_spec_lands_from_its_own_session():
     ]
     assert [landing.index(words) for words in steps] == sorted(map(landing.index, steps))
     assert "holds only a component's spec" in (ROOT / "AGENTS.md").read_text()
+    for path in ("AGENTS.md", "factory/README.md"):
+        assert (
+            "files under `docs/superpowers/specs/` and `docs/v2/`" in (ROOT / path).read_text()
+        ), path
 
 
 def test_a_delivery_closes_its_card_and_keeps_one_later_issue():
