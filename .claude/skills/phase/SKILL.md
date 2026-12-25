@@ -22,7 +22,7 @@ Otherwise find out what the argument is. "The board" in `docs/agents/issue-track
 | A component with one card | The same as that card, with its checks and its key as the ID |
 | An old phase number | Looks it up in section 7 of the architecture spec and asks which card |
 | A finished card | Stops and says that its issue is closed |
-| A parked issue | Stops, and says why it is parked and what blocks it. If Paul takes it up, remove the `**Parked` line from its body. It is then a card, and `/phase <component>` plans it |
+| A parked issue | Stops, and says why it is parked and what blocks it. If Paul takes it up, remove the `**Parked` line from its body. It is then a card, and `/phase <component>` writes its spec items |
 | An idea | Steps 1 to 6 |
 
 A key that names both a card and a component means the card.
