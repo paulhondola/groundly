@@ -33,12 +33,17 @@ Run with `/deliver`.
 - The MCP tools, their descriptions and results don't change, and neither does the page.
 - Nothing from the spec's Later list: no `pm` comparison, no contribution of each channel in `--explain`.
 - No index is rebuilt and no database schema changes.
-- From Task 9 on, a commit that changes `R/fusion/`, `R/channels.py`, `R/retrieval.py` or `R/profiles.py`, a review fix included, repeats steps 2, 3 and 5 of Task 9 before the next review, with a new copy of the material. One that changes `R/app.py`, `C/rag.py` or `S/modules/grounding/` repeats step 2 the same way. One made because of `score-sum`, whatever file it changes, gets its row in the extension table in a commit of its own, which also says whether the claim still holds.
+- From Task 9 on, a commit that can change what Task 9 recorded, a review fix included, repeats these steps of it before the next review, with a new copy of the material:
+  - `R/fusion/`, `R/channels.py`, `R/retrieval.py`, `R/profiles.py`: steps 2, 3 and 5.
+  - `R/app.py`, `C/rag.py`, `S/infra/rag.py`, `S/modules/grounding/`, `S/modules/retrieval/`: step 2.
+  - `bench/topic_gate.py`, `bench/question_gate.py`, `bench/acceptance/gate_decisions.py`: step 2. If what they save changed, the base runs again too, with the changed scripts on Task 1's last commit in a temporary worktree.
+  - `bench/retrieval/fusion.py`, or a helper it uses in `bench/retrieval/{run,comparison}.py`: step 3, and "Result" is written again.
+  - A commit made because of `score-sum`, whatever file it changes, gets its row in the extension table in a commit of its own, which also says whether the claim still holds.
 - A task that changes behavior an existing test pins changes that test in the same commit. The lists of such tests below come from reading the code: if another one fails because it builds a changed type or asserts the old shape, change it too, and say so in the task's note. A test that expects a refusal of a changed type gets the new required fields as well, though it stays green without them, so that it still fails for its own reason.
 - Tests that compare a whole explanation leave `other_methods` out of the comparison, and tests of the refusal build its names from `METHODS`. So Task 6 changes no existing test.
 - Each task ends green on its own tests, on the tests named in its run step, and on `uv run --locked --all-packages ruff check src apps packages services tests`, `uv run --locked ruff format --check` on the files it touched, `uv run --locked --all-packages pyrefly check` and `uv run --locked --all-packages lint-imports --no-cache`.
 - An edit hook runs `ruff --fix` after each Python edit and removes imports that are not used yet: change the body first, add the import last.
-- Tick "watch it fail" only after you ran the test and saw it fail for the stated reason.
+- Tick "watch it fail" only after you ran the test and saw it fail for the stated reason. Run these commands with `--continue-on-collection-errors`, because one file that can't import what the task creates would stop all the others. For the tests in such a file, that ImportError is the stated reason.
 
 ## Review Focus
 
@@ -271,9 +276,10 @@ async def test_an_explained_search_can_find_nothing(rag): ...
 
 # tests/rag/test_retrieval.py
 def test_explain_gives_every_method_its_place(tmp_path, monkeypatch): ...
-    # on _ranked_store, for every name in METHODS and k=50, rerank=False and rerank=True:
-    # each hit's other_methods holds exactly the other names, and its place and total equal
-    # explain.fused_rank and explain.fused_score of the same passage in a search with that profile
+    # with "reversed" registered, on _ranked_store, for every name in METHODS and k=8, rerank=False and rerank=True:
+    # each hit's other_methods holds exactly the other names, and its place and total equal explain.fused_rank and
+    # explain.fused_score of the same passage in a search with that profile, k=50 and rerank=False
+    # at least one of these places is above 12, so a place counted after the cut to the pool fails
 
 # tests/rag/test_gate_settings.py
 async def test_a_gate_ignores_the_default_profile(tmp_path, monkeypatch, gate): ...
@@ -406,7 +412,7 @@ def test_score_sum_at_its_edges(rankings, fused): ...
 - Create: `bench/retrieval/fusion.py`, `tests/bench/test_fusion_comparison.py`
 
 **Interfaces:**
-- Consumes: `query_ranks` from `bench/retrieval/comparison.py`; `metrics`, `validate_corpus`, `_pinned_models`, `_hardware_info`, `_temporary_groundly_home`, `_start_and_prepare`, `_stop_server`, `_percentile` from `bench/retrieval/run.py`; `_prepare_models` from `bench/topic_gate.py`; `SearchResult.settings` and `other_methods`
+- Consumes: `query_ranks` from `bench/retrieval/comparison.py`; `metrics`, `validate_corpus`, `_pinned_models`, `_hardware_info`, `_temporary_groundly_home`, `_start_and_prepare`, `_stop_server`, `_groundly_executable`, `_percentile`, `RESULTS_DIR` from `bench/retrieval/run.py`; `_prepare_models` from `bench/topic_gate.py`; `SearchResult.settings` and `other_methods`
 - Produces: `uv run --locked python -m bench.retrieval.fusion`, a result file in `bench/results/` and a table in Markdown on the screen
 - Produces: `BASELINE = "rrf"`; `methods_of(result: SearchResult) -> list[str]`, the used method first; `reciprocal(labelled, hits) -> list[float]`, which reads all 50 places through `query_ranks(labelled, hits, k=50)`, whose own default is 8; `sign_test(better: int, worse: int) -> float`; `against(base: list[float], other: list[float]) -> dict`
 
@@ -471,7 +477,7 @@ No real Claude runs. Use the Mac that ran Task 1's benchmarks. If a check fails 
 - [ ] **Step 4: Use it from the command line.** In a temporary home on a free port, with the models cloned from `~/.cache/groundly-tests/models` to its `models/` (`cp -Rc`): start Groundly and look for these, in this order.
   1. Index `tests/fixtures/corpus` as `demo` without its `expected.json`, stop, and start again, so that no model is loaded.
   2. `groundly search demo "circular wait deadlock" --profile nope` prints `unknown profile — use one of: rrf, score-sum` and exits 1. `groundly status` shows no loaded model.
-  3. The same search with `--explain` shows `rrf` in the line under each address and `other methods: score-sum` below it.
+  3. The same search with `--explain` and without `--profile` shows `rrf` in the line under each address and `other methods: score-sum` below it.
   4. With `--profile score-sum --explain --no-rerank`, `score-sum` and `rrf` have changed places, and each hit's `score-sum` place equals its number in the list.
   5. Stop the server you started.
 
