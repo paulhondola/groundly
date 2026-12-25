@@ -33,8 +33,8 @@ Run with `/deliver`.
 - The MCP tools, their descriptions and results don't change, and neither does the page.
 - Nothing from the spec's Later list: no `pm` comparison, no contribution of each channel in `--explain`.
 - No index is rebuilt and no database schema changes.
-- After Task 9, a commit that changes `R/fusion/`, `R/channels.py`, `R/retrieval.py` or `R/profiles.py`, a review fix included, repeats steps 2, 3 and 5 of Task 9 before the next review, with a new copy of the material.
-- A task that changes behavior an existing test pins changes that test in the same commit. The lists of such tests below come from reading the code: if another one fails because it builds a changed type or asserts the old shape, change it too, and say so in the task's note.
+- From Task 9 on, a commit that changes `R/fusion/`, `R/channels.py`, `R/retrieval.py` or `R/profiles.py`, a review fix included, repeats steps 2, 3 and 5 of Task 9 before the next review, with a new copy of the material. One that changes `R/app.py`, `C/rag.py` or `S/modules/grounding/` repeats step 2 the same way. One made because of `score-sum`, whatever file it changes, gets its row in the extension table in a commit of its own, which also says whether the claim still holds.
+- A task that changes behavior an existing test pins changes that test in the same commit. The lists of such tests below come from reading the code: if another one fails because it builds a changed type or asserts the old shape, change it too, and say so in the task's note. A test that expects a refusal of a changed type gets the new required fields as well, though it stays green without them, so that it still fails for its own reason.
 - Tests that compare a whole explanation leave `other_methods` out of the comparison, and tests of the refusal build its names from `METHODS`. So Task 6 changes no existing test.
 - Each task ends green on its own tests, on the tests named in its run step, and on `uv run --locked --all-packages ruff check src apps packages services tests`, `uv run --locked ruff format --check` on the files it touched, `uv run --locked --all-packages pyrefly check` and `uv run --locked --all-packages lint-imports --no-cache`.
 - An edit hook runs `ruff --fix` after each Python edit and removes imports that are not used yet: change the body first, add the import last.
@@ -141,7 +141,7 @@ async def test_a_gate_search_leaves_out_the_files_it_names(tmp_path, gate):
 
 - [ ] **Step 6: Compare two runs.** `bench/acceptance/gate_decisions.py` runs as `uv run --locked python -m bench.acceptance.gate_decisions BASE NOW` on two result files of one benchmark. `differences` returns one line for each part of `decisions` that differs, named by keys and indexes only, never by a title or a file name. `main` also refuses a file whose `failures` isn't empty or that has no `decisions`, prints how many decisions were equal, and exits 1 on any difference. In `tests/bench/test_gate_decisions.py`, write first and watch fail: equal files give `[]`; one changed rejection reason, one missing course, one swapped passage and one swapped search handle each give exactly one line, and that line holds none of the titles or names in the data.
 
-- [ ] **Step 7: Run the tests.** `uv run --locked pytest tests/rag/test_gate_settings.py tests/bench tests/cli/test_cli.py -q`. Expected: all pass. Commit.
+- [ ] **Step 7: Run the tests.** `uv run --locked pytest tests/rag/test_gate_settings.py tests/bench/test_gate_decisions.py tests/cli/test_cli.py -q`. Expected: all pass. Commit.
 
 - [ ] **Step 8: Run both benchmarks on this commit.** `apps/`, `packages/` and `services/` must equal the plan's commit.
   1. If `bench/reference` isn't there, copy the material, never link it: `cp -Rc "$(git rev-parse --path-format=absolute --git-common-dir)/../bench/reference" bench/reference`. `git status` must not show it.
@@ -169,7 +169,8 @@ The first supporting change. RAG still has one method, and there is no table of 
 ```python
 # tests/contracts/test_dtos.py
 @pytest.mark.parametrize("missing", ["channels", "depth", "fusion", "rerank"])
-def test_a_gate_request_names_every_setting(missing): ...  # ValidationError without it
+def test_a_gate_request_names_every_setting(missing): ...
+    # with all four it is valid; without one, the only error has the type "missing" and names that field
 
 # tests/server/test_submit_tree.py, through SubmitTreeHandler
 assert (r.channels, r.depth, r.fusion, r.k, r.rerank) == (["dense", "sparse", "bm25"], 50, "rrf", 12, True)
@@ -324,7 +325,7 @@ def test_a_method_registered_in_one_place_reaches_the_cli(inprocess, monkeypatch
 def test_search_names_the_profiles_that_exist(inprocess): ...
     # --profile nope, and --profile "": exit code 1, and the output holds the refusal's sentence
 def test_an_explained_search_without_hits_prints_nothing(monkeypatch): ...
-    # a fake client answers hits=[], explain=[], waiting=0, failed=0: exit code 0 and no output
+    # a fake client answers hits=[], explain=[], waiting=0, failed=0: exit code 0 and no output. It passes at once: it pins today's behavior
 
 # the existing test with FakeSearchClient, with settings.fusion = "rrf"
 assert "   dense #3   sparse #1   bm25 —   rrf 0.0489 (#1)   rerank 0.91" in lines
@@ -349,7 +350,7 @@ assert "   other methods: a 1.7400 (#1)   b 0.5000 (#4)" in lines   # for {"a": 
 
 - [ ] **Step 5: Look for names outside RAG.** `grep -rnE "score-sum|\brrf\b|\bRRF\b" apps packages --include='*.py' --include='*.ts' --include='*.svelte' --include='*.json' --exclude-dir=node_modules` shows only the two gates' constants. The committed build in `S/static` doesn't count.
 
-- [ ] **Step 6: Run and commit.** `uv run --locked pytest tests/cli/test_cli.py tests/client/test_client.py tests/integration/test_core_paths.py tests/integration/test_traces.py tests/server/test_handlers.py tests/architecture/test_openapi_drift.py -q`, and `GROUNDLY_PORT=<a free port> uv run --locked pytest tests/e2e/test_acceptance.py -k "test_8 or test_9" -q`, where `test_8` indexes the course that `test_9` searches. Expected: all pass.
+- [ ] **Step 6: Run and commit.** `uv run --locked pytest tests/cli/test_cli.py tests/client/test_client.py tests/integration/test_core_paths.py tests/integration/test_traces.py tests/server/test_handlers.py tests/architecture/test_openapi_drift.py -q`, and `GROUNDLY_PORT=<a free port> uv run --locked pytest tests/e2e/test_acceptance.py -k "test_8 or test_9" -q`, where `test_8` indexes the course that `test_9` searches. Expected: all pass. `git log --oneline origin/main..HEAD -- apps/server/src/groundly_server/hosts/mcp.py` prints nothing: the MCP tool and its description are untouched.
 
 ---
 
@@ -451,7 +452,7 @@ def test_methods_come_from_the_reply(): ...
 
 ### Task 9: Check it for real
 
-No real Claude runs. Use the Mac that ran Task 1's benchmarks. If a check fails on something the spec decides, fix it with a test and repeat the check, also the ones the fix affects. A fix that changes one of the files the Global Constraints name repeats steps 2, 3 and 5. Never change the formula of `score-sum` because of a measurement.
+No real Claude runs. Use the Mac that ran Task 1's benchmarks. If a check fails on something the spec decides, fix it with a test and repeat the check, also the ones the fix affects. The Global Constraints say which steps a fix repeats. Never change the formula of `score-sum` because of a measurement.
 
 **Files:**
 - Modify: `docs/superpowers/specs/2026-12-25-v2-search-fusion-design.md` (the table under "Proving the extension", and "Result")
