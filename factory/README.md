@@ -32,12 +32,12 @@ flowchart TB
         gate -- "refused, or next task" --> task
         gate -- "all tasks done" --> push["Push,<br/>draft PR the first time"]:::session
         push --> ci{"CI"}:::script
-        ci -- "failed<br/>(3 rounds)" --> cifix["ci-fixer<br/>finds the cause, fixes it"]:::sonnet
+        ci -- "a job failed<br/>(3 rounds)" --> cifix["ci-fixer<br/>finds the cause, fixes it"]:::sonnet
         cifix -- "checked by script" --> push
-        ci -- "passed" --> review["10 reviewers<br/>in parallel, read-only"]:::opus
+        ci -- "short jobs passed" --> review["10 reviewers<br/>in parallel, read-only"]:::opus
         review -- "blockers<br/>(2 rounds)" --> revfix["review-fixer<br/>confirms, then fixes"]:::sonnet
         revfix -- "checked by script" --> push
-        review -- "no blockers" --> land{"Script: take main in.<br/>Clean, green, nothing waived?"}:::script
+        review -- "no blockers,<br/>whole CI run passed" --> land{"Script: take main in.<br/>Clean, green, nothing waived?"}:::script
         land -- "conflict" --> resolver["merge-resolver,<br/>then 3 reviewers"]:::sonnet
     end
 
@@ -77,7 +77,7 @@ A failure the change didn't cause is rerun once before anyone fixes anything. Wh
 
 ## Deliver
 
-`/deliver <plan>` takes one approved plan to a merged PR. Your Claude Code session acts as the orchestrator. It starts a new implementer for each task, opens a draft PR, waits for CI, runs the ten reviewers, has failures fixed, and lands the PR. After a fix, a smaller round follows: the reviewers with open blockers and those whose area the fix touches read the fix, while requirements and security read the whole PR again. A problem that breaks neither the phase's main path, study data, citations, privacy nor security goes into one issue per phase, labelled `later`, and the reports list it. You're asked only when a decision is yours. The [design](../docs/superpowers/specs/2026-12-16-deliver-orchestrator-design.md) explains why it works this way.
+`/deliver <plan>` takes one approved plan to a merged PR. Your Claude Code session acts as the orchestrator. It starts a new implementer for each task, opens a draft PR, runs the ten reviewers, has failures fixed, and lands the PR. The review starts once the short CI jobs have passed, without waiting for `workspace`, `browser` and `macos`. A failed job is looked at while the others still run. The merge needs every job green. After a fix, a smaller round follows: the reviewers with open blockers and those whose area the fix touches read the fix, while requirements and security read the whole PR again. A problem that breaks neither the phase's main path, study data, citations, privacy nor security goes into one issue per phase, labelled `later`, and the reports list it. You're asked only when a decision is yours. The [design](../docs/superpowers/specs/2026-12-16-deliver-orchestrator-design.md) explains why it works this way.
 
 ### Start
 

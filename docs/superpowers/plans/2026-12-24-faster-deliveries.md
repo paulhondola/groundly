@@ -201,9 +201,9 @@ def shared_docling(request, shared_extractors):
 - Modify: `.claude/skills/deliver/SKILL.md` (rows `ci`, `fix-ci` and `check-fix`), `.claude/agents/ci-fixer.md`, `.claude/skills/review/protocol.md` (Safe checks), `factory/README.md` (Deliver)
 - Test: `tests/architecture/test_delivery_agents.py`
 
-- [ ] **Step 1: Write the failing test** `test_deliver_acts_on_ci_before_it_ends`: the `ci` row names `review`, `failing` and `since`. The `fix-ci` row names `deliver ci --wait`, `--log-failed` and `blockers`, and the `check-fix` row names open blockers. `ci-fixer.md` contains `--allow-escape-sequences` and `actions/jobs/<job id>/logs`. The protocol contains "CI that hasn't finished isn't a gap".
-- [ ] **Step 2: Run it.** Expected: it fails.
-- [ ] **Step 3: Edit the text.**
+- [x] **Step 1: Write the failing test** `test_deliver_acts_on_ci_before_it_ends`: the `ci` row names `review`, `failing` and `since`. The `fix-ci` row names `deliver ci --wait`, `--log-failed` and `blockers`, and the `check-fix` row names open blockers. `ci-fixer.md` contains `--allow-escape-sequences` and `actions/jobs/<job id>/logs`. The protocol contains "CI that hasn't finished isn't a gap".
+- [x] **Step 2: Run it.** Expected: it fails.
+- [x] **Step 3: Edit the text.**
   - **`ci` row**, before `conflicted`: "On `review`, every short job has passed: do the `review` step now, with the `since` it gives, if any, then run `deliver ci` again. On `failing`, do the `fix-ci` step for the `job` it names."
   - **`fix-ci` row, the change caused it:** give the `ci-fixer` the run ID and the job, if one is named, and ask for the cause, as today. If `blockers` is set, next do the first half of `fix-review`, before anything is committed: a `review-fixer` checks them, Paul decides disputes, and waivers and deferrals are recorded with `deliver review`. After a commit the script refuses that report, and a lost waiver would let the PR merge without Paul. Then run `deliver round ci` and, if confirmed blockers remain, `deliver round review`. The `ci-fixer` commits its fix, then the `review-fixer` its own, and only then `deliver fix` runs, so one push holds both.
   - **`fix-ci` row, the change didn't cause it:** after `failing`, run `deliver ci --wait` first, because GitHub reruns a job only once the run is over. Then have the same `ci-fixer` read every failure of the finished run with `gh run view <id> --log-failed`. Rerun only if the change caused none of them.
@@ -211,8 +211,8 @@ def shared_docling(request, shared_extractors):
   - **`ci-fixer.md`:** for a named job, read `gh api --allow-escape-sequences repos/{owner}/{repo}/actions/jobs/<job id>/logs`. `gh run view --log-failed` refuses while the run goes on, and without the option `gh` prints an error instead of the log.
   - **Protocol**, after "trusted CI for the exact revision": "CI that hasn't finished isn't a gap, and doesn't make a review partial: the PR can't merge until it is green. Name a criterion that only a CI job can prove, and the job."
   - **README**, Deliver: "waits for CI, runs the ten reviewers" becomes the new order: the review starts once the short CI jobs have passed, a failed job is looked at while the others run, and the merge still needs every job green. In the diagram, the edge from `ci` to `review` says "short jobs passed", and landing needs the whole run.
-- [ ] **Step 4: Run** `uv run --locked pytest tests/architecture/test_delivery_agents.py -q`. Expected: pass.
-- [ ] **Step 5: Commit**, `docs(factory): start the review before the slow CI jobs end`.
+- [x] **Step 4: Run** `uv run --locked pytest tests/architecture/test_delivery_agents.py -q`. Expected: pass.
+- [x] **Step 5: Commit**, `docs(factory): start the review before the slow CI jobs end`.
 
 ### Task 6: Which tests agents run
 

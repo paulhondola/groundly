@@ -145,3 +145,18 @@ def test_a_wave_is_started_by_a_person_and_its_leads_run_on_opus():
         assert f"`{word}`" in wave and f"`{word}`" in lead, word
     assert ".claude/skills/deliver/SKILL.md" in lead
     assert "git push origin <branch>" in lead
+
+
+def test_deliver_acts_on_ci_before_it_ends():
+    deliver = (ROOT / ".claude/skills/deliver/SKILL.md").read_text()
+    rows = {line.split("`")[1]: line for line in deliver.splitlines() if line.startswith("| `")}
+    assert all(f"`{word}`" in rows["ci"] for word in ("review", "failing", "since"))
+    assert all(
+        f"`{word}`" in rows["fix-ci"]
+        for word in ("deliver ci --wait", "gh run view <id> --log-failed", "blockers")
+    )
+    assert "open blockers" in rows["check-fix"]
+    fixer = (ROOT / ".claude/agents/ci-fixer.md").read_text()
+    assert "--allow-escape-sequences" in fixer and "actions/jobs/<job id>/logs" in fixer
+    protocol = (ROOT / ".claude/skills/review/protocol.md").read_text()
+    assert "CI that hasn't finished isn't a gap" in protocol
