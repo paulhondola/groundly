@@ -65,6 +65,7 @@ A file with a new size or time is read as well. If that fails and its folder did
 | The course folder is there but empty when the run starts | As in [5b1](2026-12-22-v2-phase-5b1-current-files-design.md#scanning-and-indexing): files leave search, passages stay, and they come back without being indexed again | Refused |
 | One file or folder can't be looked at | It keeps its records and is reported | The job fails and the earlier copy stays, as today. |
 
+- A copy that had read every file before the drive went is complete, so it succeeds.
 - A copy that has just been put in place is compared with itself from then on, not with the folder it came from.
 - **Folders that can't be looked at at all**, such as one below a locked folder, are treated alike on every Python version: unavailable in the course list and in a job, and refused by name when linked. Today Python 3.11 to 3.13 fails the job or marks the course as broken.
 - The cost of a scan stays what it is: two looks at each file instead of four, and two at each folder.
