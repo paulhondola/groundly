@@ -54,17 +54,17 @@ Paul gives standing permission. The plan's header sets the limit, and agents use
 ## How an agent runs one
 
 - It uses the built-in browser, in its own tab. If the session has none, it uses the Playwright browser of `tests/browser`. With neither, it returns `blocked`.
-- It starts its own Groundly in a temporary home on a free port, with course material the plan names, and stops it afterwards. It never uses Paul's own courses or progress, and never stops a server it didn't start.
+- It starts its own Groundly in a temporary home on a free port, with course material the plan names, and stops it afterwards. It names that home and port on every command, and checks that it reached its own server before it goes on and before it stops it. It never uses Paul's own courses or progress, and never stops a server it didn't start.
 - **Evidence** goes into the commit message: the commit it ran on, what it did, what it saw for each thing to look for, and the runs used. No course text, private paths or account details, because the repository is public.
 - It ticks the step only if it saw everything the step lists. "Probably fine" and "couldn't check" aren't passes.
 - **If the check fails** and the spec says what is right, the same agent fixes it with a test and repeats the check. Otherwise it returns `blocked`.
 
 ## After the check
 
-- A later fix can change what a check covered. `review-fixer` then repeats that check, within what is left of the limit, and records it the same way.
+- A later fix can change what a check covered. `review-fixer` then repeats that check, within what is left of the limit, and records it the same way. After any other commit, such as a CI fix, the orchestrator has the check repeated when `requirements-reviewer` calls it uncertain. The result is then saved as a note, because a commit would need a new review.
 - `requirements-reviewer` counts recorded evidence for a criterion. It is uncertain if a later commit changed what was checked, and unmet if something the step lists wasn't seen.
 - Paul doesn't confirm agent checks. The final report lists them in one line each, with the runs used.
-- Checks left to Paul are asked once, all together, when the PR is published, so CI runs meanwhile. Paul's answers are saved by criterion number, as today.
+- Checks left to Paul are asked once, all together, when the PR is published, so CI runs meanwhile. Paul's answers are saved by criterion number, as today. One without an answer is asked again before the PR is marked ready, and the PR waits for it.
 
 ## What changes
 
@@ -78,7 +78,7 @@ Paul gives standing permission. The plan's header sets the limit, and agents use
 | `factory/README.md` | A sentence for each rule Paul meets |
 | `tests/architecture/test_delivery_agents.py` | Pins these rules |
 
-`/wave` and `phase-lead` follow the deliver skill, so they need no text of their own. The delivery script doesn't change.
+`/wave` and `phase-lead` follow the deliver skill. Only `phase-lead`'s own list of what it returns gets the agent checks added. The delivery script doesn't change.
 
 ## Order
 

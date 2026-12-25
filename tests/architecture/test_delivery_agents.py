@@ -207,3 +207,42 @@ def test_agents_run_every_check_they_can():
 def test_a_plan_names_its_shared_code():
     for path in (".claude/skills/phase/SKILL.md", ".claude/agents/plan-checker.md"):
         assert "**Shared code:**" in (ROOT / path).read_text(), path
+
+
+def test_a_pr_waits_for_every_check_left_to_paul():
+    deliver = (ROOT / ".claude/skills/deliver/SKILL.md").read_text()
+    rows = {line.split("`")[1]: line for line in deliver.splitlines() if line.startswith("| `")}
+    # A session can end between creating the PR and the answer, so asking once isn't enough.
+    assert "only then" not in rows["publish"]
+    assert "without a saved answer" in rows["publish"]
+    assert "without a saved answer" in rows["ready"]
+    assert rows["ready"].index("without a saved answer") < rows["ready"].index("`deliver ready`")
+
+
+def test_a_live_check_never_reaches_pauls_groundly():
+    implementer = (ROOT / ".claude/agents/implementer.md").read_text()
+    checks = implementer.split("## Live checks", 1)[1].split("\n## ", 1)[0]
+    # An export doesn't last between an agent's commands, and without it `groundly` uses ~/.groundly.
+    assert "GROUNDLY_HOME=<home> GROUNDLY_PORT=<port>" in checks
+    assert "on every `groundly` command" in checks
+    assert "`groundly status`" in checks and "`HOME`" in checks
+    assert "Never use Paul's own courses or progress" in checks
+
+
+def test_a_live_check_is_repeated_when_the_code_it_covered_changes():
+    deliver = (ROOT / ".claude/skills/deliver/SKILL.md").read_text()
+    rows = {line.split("`")[1]: line for line in deliver.splitlines() if line.startswith("| `")}
+    assert "repeat that check" in rows["review"]
+
+
+def test_a_wave_reports_the_checks_its_agents_ran():
+    lead = (ROOT / ".claude/agents/phase-lead.md").read_text()
+    rows = {line.split("`")[1]: line for line in lead.splitlines() if line.startswith("| `")}
+    for word in ("held", "done"):
+        assert "each check an agent ran" in rows[word], word
+
+
+def test_unfinished_ci_is_excused_only_inside_a_delivery():
+    # Outside `/deliver` nothing stops a merge while CI runs.
+    protocol = (ROOT / ".claude/skills/review/protocol.md").read_text()
+    assert "In a delivery, CI that hasn't finished isn't a gap" in protocol
