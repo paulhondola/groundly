@@ -33,6 +33,51 @@ Create a GitHub issue.
 
 Run `gh issue view <number> --comments`.
 
+## The board
+
+Unbuilt v2 work is on the [board](https://github.com/users/paulhondola/projects/6).
+
+- **Component:** an issue labelled `component`. Its key is its title in lower case with hyphens, such as `backup-and-sharing`. Its **Spec:** line links its spec once that is on `main`.
+- **Card:** an issue titled `<key>: ...` under a component. Its key is its ID everywhere: `/phase <key>`, the worktree, the branch and `**Lands after:**`.
+- **Not a card:** an issue whose body starts with `**Parked`, and one titled `<key>: later` or `Later: ...`. Don't go by the label `later`, because the card `sandbox-leftovers` has it.
+
+| Status | Meaning | Set by |
+| --- | --- | --- |
+| Backlog | Blocked, or its component's spec isn't on `main` yet | The board, when the issue is added |
+| Ready | Nothing blocks it, what it waits for has merged, and its component's spec is on `main`. A component's only card needs no spec first, because `/phase` writes it | The session that merged the spec or the last blocker |
+| In progress | An agent plans or builds it | `/phase`, when it starts the card |
+| In review | Its PR is ready or held for Paul | `/deliver` |
+| Done | Its PR is merged | The board, when the issue closes |
+
+### Set a status
+
+```sh
+gh project item-edit 6 --owner paulhondola --url <issue URL> --field Status --value "In progress"
+gh issue view <number> --json projectItems --jq '.projectItems[0].status.name'
+```
+
+The second command reads it back. If the first fails, say so and go on: the board never stops a delivery.
+
+### What can start
+
+A card can start, and is Ready, when all of these hold:
+
+- It has no open blocker.
+- It isn't parked.
+- Its component's spec is on `main` and names cards in its acceptance list, or it is its component's only card. An only card never had another card beside it, closed ones included. `gh issue view <component> --json subIssues` shows them.
+
+Look up a card, and then the `page` cards at work:
+
+```sh
+gh issue list --state open --limit 200 --json number,title,labels,parent,blockedBy,projectItems --jq '.[] | select(.title | startswith("<key>: ") and (endswith(": later") | not)) | {number, parent: .parent.number, page: any(.labels[]; .name=="page"), blockedBy: [.blockedBy.nodes[] | select(.state=="OPEN") | .number], status: .projectItems[0].status.name}'
+gh issue list --label page --state open --json number,title,projectItems --jq '.[] | select(.projectItems[0].status.name == "In progress" or .projectItems[0].status.name == "In review") | "\(.number) \(.title)"'
+```
+
+Two rules say what may run together:
+
+- At most one card labelled `page` is in progress or in review.
+- Two cards that raise the same database version never run together.
+
 ## Wayfinding operations
 
 Used by `/wayfinder`. The **map** is a single issue with **child** issues as tickets.

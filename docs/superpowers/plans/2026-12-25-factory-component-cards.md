@@ -120,7 +120,7 @@ Without the `**Card:**` line, or when no item has a key, the whole list counts.
 - Consumes: the protocol section and `**Card:**` line of Task 1.
 - Produces: `docs/agents/issue-tracker.md` section `## The board`, with the subsections `### Set a status` and `### What can start`, which Task 3 uses.
 
-- [ ] **Step 1: Write the failing tests.** Add `.claude/skills/phase/SKILL.md` to `SHARED_SPEC_READERS`, and:
+- [x] **Step 1: Write the failing tests.** Add `.claude/skills/phase/SKILL.md` to `SHARED_SPEC_READERS`, and:
 
 ```python
 def test_the_board_has_one_home():
@@ -144,9 +144,9 @@ def test_a_component_spec_lands_from_its_own_session():
         assert words in landing, words
 ```
 
-- [ ] **Step 2: Run the file.** Expected: the three tests fail and the rest pass.
+- [x] **Step 2: Run the file.** Expected: the three tests fail and the rest pass.
 
-- [ ] **Step 3: Write "The board" in `issue-tracker.md`.** Its parts:
+- [x] **Step 3: Write "The board" in `issue-tracker.md`.** Its parts:
   - A link to the [board](https://github.com/users/paulhondola/projects/6). A component is an issue labelled `component`; its key is its title in lower case with hyphens. A card is an issue titled `<key>: ...` under a component. Its key is its ID everywhere: `/phase <key>`, the worktree, the branch, `**Lands after:**`. Two kinds of issue under a component don't count as its cards: one whose body starts with `**Parked`, and one titled `<key>: later` or `Later: ...`. Don't go by the label `later`, because the card `sandbox-leftovers` has it.
   - The status table of the design, word for word, with its columns Status, Meaning and Set by.
   - `### Set a status`: `gh project item-edit 6 --owner paulhondola --url <issue URL> --field Status --value "In progress"`. Read it back with `gh issue view <number> --json projectItems`. If it fails, say so and go on: the board never stops a delivery.
@@ -159,7 +159,7 @@ gh issue list --label page --state open --json number,title,projectItems --jq '.
 
   - The two rules for what may run together: one `page` card in progress or in review, and never two cards that raise the same database version.
 
-- [ ] **Step 4: Teach `/phase` what it was given.** The argument hint becomes `[card, component or idea]`. Above the paragraph that opens the workspace, which gets the heading `## Open the workspace`, add `## What is being planned` with these cases:
+- [x] **Step 4: Teach `/phase` what it was given.** The argument hint becomes `[card, component or idea]`. Above the paragraph that opens the workspace, which gets the heading `## Open the workspace`, add `## What is being planned` with these cases:
 
 | Argument | What the session does |
 | --- | --- |
@@ -178,13 +178,13 @@ gh issue list --label page --state open --json number,title,projectItems --jq '.
   - If a card's session has to change the shared spec, Paul approves the change, it goes on the card's branch, and the session names the other open cards it touches.
   - If a card turns out too big for one PR, a part becomes a new card once Paul agrees: an issue with a key, a parent and "blocked by" links, and items with its key. If the spec had no keys, every remaining item gets this card's key. A line in the plan's header records what moved: ``**Moved items:** 12 to `<key>` ``. Typing `/deliver` approves it.
 
-- [ ] **Step 5: Change the steps that follow.** The section of Step 4 points to "The board" in `docs/agents/issue-tracker.md`, and step 5 of the skill points to the protocol section.
+- [x] **Step 5: Change the steps that follow.** The section of Step 4 points to "The board" in `docs/agents/issue-tracker.md`, and step 5 of the skill points to the protocol section.
   - **Spec (4):** the file is `docs/superpowers/specs/YYYY-MM-DD-v2-<component or only card>-design.md`. An only card's spec needs no keys, because the whole list is its own. In a component's spec, every **Must**, **Later** and **Paul** item starts with its card's key, as in ``12. `index-presets`: ...``, and an item that two cards share is split. A part of the design that only some cards build names them, and says what happens until they land. An approved spec without keys (the 5b2 spec) keeps its file and design. The session proposes the split and the keys, and Paul approves them.
   - **What a component session leaves out of step 4:** it doesn't touch `AGENTS.md` or `.claude/rules/`, and writes each rule change it needs as a **Must** item of the card that builds it. The sentences on splitting a phase and renaming the workspace apply only to ideas.
   - **The Later bullet of step 4:** "the run's `later` issue". A v1 capability can go there only if its parity row moves to Phase 10 and names `release-2-0`, or another unbuilt card, in the same commit.
   - **Plan (5):** the header has the `**Card:**` line of Task 1. Replace the skill's sentence "every **Must** criterion in the spec has a task that proves it" with: every **Must** item that counts for this card has a task that proves it, and so does what the spec says happens until other cards land. No task builds another card's item. One task takes the card's key out of the table of remaining work in section 7, adds the card to the matching "Merged from" table and settles its parity rows, in one commit. If another card in progress or in review raises the same database version, stop and tell Paul. Once they agree, add a "blocked by" link, set this card back to `Backlog` and release the claim.
 
-- [ ] **Step 6: Add "Land a component's spec" at the end.** In this order:
+- [x] **Step 6: Add "Land a component's spec" at the end.** In this order:
   1. When Paul is asked to approve the spec, say that the same yes covers the push, the PR, its merge and the issue and board edits of item 6. Commit it, marked as approved.
   2. Check that `git diff --name-only origin/main...HEAD` lists only files under `docs/`. Anything else waits for the card that builds it.
   3. Push, and open a PR to `main` with no `Closes` line, because the component stays open. This PR gets no ten-agent review and takes no delivery slot.
@@ -194,11 +194,11 @@ gh issue list --label page --state open --json number,title,projectItems --jq '.
   7. Release the claim. From the main checkout, run `git fetch origin` and `git worktree remove <root>`. After `git merge-base --is-ancestor <branch> origin/main` succeeds, delete the local branch, or a later `/phase <component>` would reopen it behind `main`.
   8. Tell Paul which cards are Ready.
 
-- [ ] **Step 7: Run the test file.** Expected: all pass, `test_phase_is_started_by_a_person_and_ends_where_deliver_begins` included.
+- [x] **Step 7: Run the test file.** Expected: all pass, `test_phase_is_started_by_a_person_and_ends_where_deliver_begins` included.
 
-- [ ] **Step 8: Use the status command once.** Set issue 96 to `In progress` and read it back. Expected: `In progress`.
+- [x] **Step 8: Use the status command once.** Set issue 96 to `In progress` and read it back. Expected: `In progress`.
 
-- [ ] **Step 9: Commit** as `docs(factory): plan a card or a component, and land a component's spec`.
+- [x] **Step 9: Commit** as `docs(factory): plan a card or a component, and land a component's spec`.
 
 ### Task 3: Deliver a card
 

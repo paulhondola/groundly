@@ -257,6 +257,7 @@ SHARED_SPEC_READERS = (
     ".claude/agents/requirements-reviewer.md",
     ".claude/agents/plan-checker.md",
     ".claude/agents/implementer.md",
+    ".claude/skills/phase/SKILL.md",
 )
 
 
@@ -267,3 +268,30 @@ def test_a_card_is_judged_on_its_own_items():
         assert words in section, words
     for path in SHARED_SPEC_READERS:
         assert SHARED_SPEC in (ROOT / path).read_text(), path
+
+
+def test_the_board_has_one_home():
+    tracker = (ROOT / "docs/agents/issue-tracker.md").read_text()
+    board = tracker.split("## The board\n", 1)[1].split("\n## ", 1)[0]
+    assert "gh project item-edit 6 --owner paulhondola" in board
+    assert "### What can start" in board
+    for status in ("Backlog", "Ready", "In progress", "In review", "Done"):
+        assert f"| {status} |" in board, status
+    assert "docs/agents/issue-tracker.md" in (ROOT / ".claude/skills/phase/SKILL.md").read_text()
+
+
+def test_a_component_spec_lands_from_its_own_session():
+    phase = (ROOT / ".claude/skills/phase/SKILL.md").read_text()
+    assert "**Card:**" in phase and "`In progress`" in phase
+    # A refused card must leave no worktree or claim behind.
+    assert phase.index("## What is being planned\n") < phase.index("cli.ts workspace <phase-id>`")
+    landing = phase.split("## Land a component's spec\n", 1)[1].split("\n## ", 1)[0]
+    # Nobody reviews this PR, so it holds documents only and merges only what Paul approved.
+    for words in (
+        "`docs/`",
+        "gh pr checks",
+        "--match-head-commit",
+        "git fetch",
+        "git worktree remove",
+    ):
+        assert words in landing, words

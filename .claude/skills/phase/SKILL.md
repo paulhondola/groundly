@@ -1,13 +1,45 @@
 ---
 name: phase
-description: Plan the next Groundly development phase with Paul, from exploration and grilling to an approved spec and a committed plan ready for /deliver.
-argument-hint: "[phase or idea]"
+description: Plan a Groundly card, component or idea with Paul, from exploration and grilling to an approved spec and a committed plan ready for /deliver.
+argument-hint: "[card, component or idea]"
 disable-model-invocation: true
 ---
 
 Plan this with Paul: $ARGUMENTS
 
-If the argument is empty, inspect the roadmap and confirm the next phase ID before opening a workspace. For an unnumbered idea, choose a stable lowercase slug. Check `node factory/src/cli.ts workspace current` first. When resuming inside a registered phase workspace, reuse its ID.
+## What is being planned
+
+Run `node factory/src/cli.ts workspace current` first. Inside a registered workspace this session resumes that work: reuse its ID and skip the checks below.
+
+Otherwise find out what the argument is. "The board" in `docs/agents/issue-tracker.md` says what a component, a card and a key are, and has the commands for this section.
+
+| Argument | What this session does |
+| --- | --- |
+| Nothing | Shows the Ready cards in order of priority, from `gh project item-list 6 --owner paulhondola --limit 100 --format json`, and asks which one |
+| A card that is its component's only card | Steps 1 to 6, with spec and plan together on the card's branch. If its spec is already on `main`, it starts at step 5 |
+| A card of a component with several | Reads the spec on `main`, explores what changed since, tests doubts, then does steps 5 and 6. If the spec isn't on `main`, or its items have no keys, it stops and names `/phase <component>` |
+| A component with several cards | Steps 1 to 4 for all of its unbuilt cards, then "Land a component's spec". It writes no plan |
+| A component with one card | The same as that card |
+| An old phase number | Looks it up in section 7 of the architecture spec and asks which card |
+| An idea | Steps 1 to 6 |
+
+A key that names both a card and a component means the card.
+
+For a card, check these in order before anything is written, a status or a workspace included. Name the first that fails and stop:
+
+1. Run `git fetch origin`. Unless it is an only card, its component's spec on `origin/main` has items with its key.
+2. It has no open blocker.
+3. If it has the label `page`, no other `page` card is in progress or in review.
+
+Then set the card to `In progress`. A component or an idea has none of these checks.
+
+A card's scope is its issue, **Takes over** included, as far as the spec agrees. A component's **Settle in the spec** list holds open items for step 1. If a card's session has to change the shared spec, Paul approves the change, it goes on the card's branch, and the session names the other open cards it touches.
+
+If a card turns out too big for one PR, a part becomes a new card once Paul agrees: an issue with a key, a parent and "blocked by" links, and spec items with its key. If the spec had no keys, every remaining item gets this card's key. A line in the plan's header records what moved: ``**Moved items:** 12 to `<key>` ``. Typing `/deliver` approves it.
+
+## Open the workspace
+
+The ID is the key of the card or component. For an idea, choose a stable lowercase slug.
 
 Run `node factory/src/cli.ts workspace <phase-id>` from the trusted repository. It creates or reopens the phase worktree and prints its absolute root and branch. Use that root for every command and agent from this point. If an existing phase branch predates these factory commands, invoke the absolute trusted `factoryCli` path from the workspace output with that root as cwd. Carry both paths into the next session. When direct reopening would load an older skill, explicitly resume using the current skill from the trusted checkout that provided the CLI. If you can't launch a session or scope an agent to that checkout, give Paul the exact path and `/phase <id>` to resume from it. Verify the Git root and branch before writes. An existing phase in a legacy checkout stays there unless explicitly moved with its work preserved.
 
@@ -18,7 +50,7 @@ Acquire `node factory/src/cli.ts claim acquire phase <session-label>` in the wor
 Read these before asking anything:
 
 - the architecture spec and the other documents listed in `docs/agents/domain.md`
-- the parity entries assigned to this phase
+- the parity entries assigned to this phase, which for a card are the pending ones that name it
 - the previous phase's spec: what it deferred, and what its acceptance measured
 - every retrospective in `factory/retros/` written since the previous phase's spec: each point left for this phase's design is an open item below, and each "Watch" or "Check next time" line about planning applies to this session
 - the code this phase would touch, and its open GitHub issues. Show Paul the open items in `later` issues (`gh issue list --label later`) that sit in that code, and let them choose whether this phase takes any
@@ -39,12 +71,12 @@ Done when each doubt is answered, or Paul accepts it as a risk to name in the sp
 
 ## 4. Spec
 
-In the phase worktree, write `docs/superpowers/specs/YYYY-MM-DD-v2-phase-<id>-design.md` in the shape of the previous phase's spec: intent and scope, approaches considered, the design, and acceptance criteria that can each be checked.
+In the phase worktree, write the spec: `docs/superpowers/specs/YYYY-MM-DD-v2-<key>-design.md` for a component or an only card, and `YYYY-MM-DD-v2-phase-<id>-design.md` for an idea. Use the shape of the previous phase's spec: intent and scope, approaches considered, the design, and acceptance criteria that can each be checked.
 
 Split the acceptance list in two, so the phase builds only what its main job needs:
 
 - **Must:** everything that breaks one of the words in "What a blocker breaks" in `.claude/skills/review/protocol.md` when it is missing. When in doubt, it goes here.
-- **Later:** the rest. Each item says in a few words what happens until it is built, such as a plain error. `/deliver` puts these in the phase's issue. A v1 capability can go here only if its parity row moves to Phase 10 in the same commit.
+- **Later:** the rest. Each item says in a few words what happens until it is built, such as a plain error. `/deliver` puts these in the run's `later` issue. A v1 capability can go here only if its parity row moves to Phase 10 and names `release-2-0`, or another unbuilt card, in the same commit.
 
 An agent runs every check, live ones on the page with the real Claude included, unless it is one of these:
 
@@ -54,9 +86,11 @@ An agent runs every check, live ones on the page with the real Claude included, 
 
 "It uses the page", "it uses the real Claude" and "it is a manual check" aren't reasons. A check an agent can run is an ordinary criterion. Only the others stand under "Paul", each with its reason beside it.
 
-Put any changed decision in the architecture spec, and in `.claude/rules/` where a rule follows from it, in the same commit. If the phase is too big for one PR, propose the split. Give each separately delivered part its own phase ID. Keep the current checkout and drafts for the first part using the guarded `workspace rename <first-id>` command before delivery.
+In a component's spec, every **Must**, **Later** and **Paul** item keeps its number and then starts with the key of the card that builds it, as in ``12. `index-presets`: ...``. Split an item that two cards share. A part of the design that only some cards build names them, and says what happens until they land. If the component has an approved spec without keys, keep its file and design: propose the split and the keys, and have Paul approve them. An only card's spec needs no keys, because the whole list is its own.
 
-Read it once as a builder who wasn't in this conversation, and close the gaps. Show Paul the spec, the split and the decisions you filled in yourself. Commit it once Paul approves it, marked as approved.
+Put any changed decision in the architecture spec, and in `.claude/rules/` where a rule follows from it, in the same commit. A component's session doesn't touch `AGENTS.md` or `.claude/rules/`: it writes each rule change it needs as a **Must** item of the card that builds it. If an idea is too big for one PR, propose the split. Give each separately delivered part its own phase ID. Keep the current checkout and drafts for the first part using the guarded `workspace rename <first-id>` command before delivery.
+
+Read it once as a builder who wasn't in this conversation, and close the gaps. Show Paul the spec, the split and the decisions you filled in yourself. Commit it once Paul approves it, marked as approved. A component's session now goes to "Land a component's spec".
 
 ## 5. Plan
 
@@ -64,20 +98,22 @@ If the spec was approved without a **Must** and **Later** split, propose one fir
 
 Use the `superpowers:writing-plans` skill, with these differences because `/deliver` will run the plan:
 
+- A card's plan names it in the header, with its issue's URL: ``**Card:** `<key>`, [#<number>](<issue URL>)``. "A spec that covers several cards" in `.claude/skills/review/protocol.md` says which items of the spec count for it. No task builds another card's item, and what the spec says happens until other cards land is built and tested like any criterion.
+- One task of a card's plan takes its key out of the table of remaining work in section 7 of the architecture spec, adds the card to the matching "Merged from" table and settles its parity rows, in one commit.
 - Each `### Task N: Title` goes to a new agent that sees only the plan, the spec, the commits and short notes. State everything it needs.
 - Every checkbox belongs to a numbered task, and an agent can finish it without Paul. Put Paul's decisions and inputs before the first task. If one has to come later, write it as a gate that stops the task.
 - Each task names the tests it needs, and "watch it fail" names only the new ones. CI runs the full suite, so no task orders one, the last one included.
 - If the phase talks to an outside program, such as an agent, its first real run is the first step of the next task, as soon as the path works from end to end. Fakes record what they are sent, and a test of a security control reads that record.
 - The remaining checks an agent can run form the last task, "Check it for real", which comes before the review. Every live check step, there or earlier, says what to prepare (a temporary home has no models, so also where those come from), what to do, what to look for, and the most real runs it may use. A behavior that a test can cover still gets its test: a live check is for what tests with fakes can't show.
 - Set the limit on real runs of Claude yourself, without asking: what each check needs, plus one repeat. Put it on one line in the plan's header: ``**Approved runs:** Task 8: Create topic map, at most 2 runs``.
-- If the phase changes a database, its task says "the next version after `main`'s", not a fixed number, and names any open phase that changes the same database.
+- If the phase changes a database, its task says "the next version after `main`'s", not a fixed number, and names any open phase that changes the same database. If that is another card in progress or in review, the two can't run together: stop and tell Paul. Once they agree, add a "blocked by" link, set this card back to `Backlog` and release the claim.
 - Publishing, CI, the review and the merge belong to `/deliver`, so they aren't tasks.
 - If other phases must be merged before this one lands, the plan's header names them on one line: ``**Lands after:** `<phase>`, `<phase>` ``. A task that needs another phase's code comes last, behind a gate that names the phase and says that `main` is taken in there. That phase is also on the header line. Approving the plan approves taking `main` in there.
 - No task builds a **Later** item. What the spec says happens until then is built and tested like any criterion.
 - If the branch changes `AGENTS.md`, `CLAUDE.md`, `.claude/rules/` or `.github/`, the plan's header has one line listing each file, including those already changed with the spec: ``**Rule files changed:** `<path>`, `<path>` ``. Changes to the files that control a run, listed in `factory/README.md`, can't be part of a plan.
 - In the plan's header, replace the line about sub-skills with: "Run with `/deliver`." Skip the choice of execution method.
 
-Then check the plan against the checkout. Every path, name, signature and command it mentions exists or is created by an earlier task, and every **Must** criterion in the spec has a task that proves it. Run `node factory/src/cli.ts plan <plan>` and fix what it refuses.
+Then check the plan against the checkout. Every path, name, signature and command it mentions exists or is created by an earlier task, and every **Must** item that counts for this card or idea has a task that proves it. Run `node factory/src/cli.ts plan <plan>` and fix what it refuses.
 
 Compare the plan's files with every other open plan and phase branch (`git worktree list`, `gh pr list`, `git diff origin/main...<branch>`). Name each function that both change, and which phase lands second, on one line in the plan's header: ``**Shared code:** `<path>` `<function>` with `<phase>`; `<phase>` lands second``. The second can be this phase. Generated files don't count.
 
@@ -88,3 +124,16 @@ After any later edit to the plan, the spec or a rule, however small, commit it a
 ## 6. Hand over
 
 Run guarded `node factory/src/cli.ts workspace plan <plan-path> <checked-commit>` with the commit the last `plan-checker` read, to bind the plan to this phase. Check that the branch contains the current `origin/main` and has nothing uncommitted. Give Paul the link to the plan, its task list, the rule files it declares, the approved runs, the checks left to them with each reason, the shared code, what you and the `plan-checker` agents corrected in step 5 and the remaining risks. Release the writing claim with `claim release`, using its token. End with the workspace path to open and, in a code block of its own, only the `/deliver <plan>` line. Say that it has to be typed in a new session started in that folder, because pasted text doesn't run a command. Keep notes for the run out of that block, to be sent once it has started. Several plans can also run at once: `/wave <plan>`, typed in a session started in the main checkout, takes one or more plans and does the same for each. Typing either line approves the plan and its approved runs. Pushing and starting the run are up to Paul.
+
+## Land a component's spec
+
+A component's spec gets a PR of its own, so that its cards can start from `main`. The PR holds no code, so it gets no ten-agent review and takes no delivery slot.
+
+1. When you ask Paul to approve the spec, say that the same yes covers the push, the PR, its merge, and the issue and board edits of step 6.
+2. Check that `git diff --name-only origin/main...HEAD` lists only files under `docs/`. Anything else waits for the card that builds it.
+3. Push, and open a PR to `main`. Leave out a `Closes` line, because the component stays open.
+4. Wait with `gh pr checks <number> --watch` in the background. If it says that no checks are reported, CI hasn't started: run it again. Fix a failure the change caused, and rerun any other once, then ask Paul. If the PR conflicts with `main`, merge `origin/main` into it. Show Paul every new commit, a fix or a merge: the commit they then say yes to is the approved one.
+5. Run `gh pr merge <number> --merge --match-head-commit <approved commit>`, never with `--admin`.
+6. In the component's issue, link the spec on `main` and remove what is settled. Correct the cards whose text the spec changed. Set every card that can now start to `Ready`.
+7. Release the claim. From the main checkout, run `git fetch origin` and `git worktree remove <root>`. The factory's `workspace remove` doesn't fit, because it asks for a retrospective. Once `git merge-base --is-ancestor <branch> origin/main` succeeds, delete the local branch. Otherwise a later `/phase <component>` would reopen it behind `main`.
+8. Tell Paul which cards are Ready.
