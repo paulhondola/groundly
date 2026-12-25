@@ -170,7 +170,7 @@ async def test_reduced_motion_can_be_switched_while_the_page_is_open(open_page, 
     page = await opened(open_page, site + "index.html", 1440, 900)
     story, badge = page.locator(STORY).first, page.locator("#badge")
     await page.evaluate("scrollTo({ top: innerHeight * 0.45, behavior: 'instant' })")
-    await page.wait_for_timeout(1000)
+    await page.wait_for_timeout(2500)  # until the dots have arrived
     assert not await still(page, story)
     await page.emulate_media(reduced_motion="reduce")
     assert await still(page, story)
