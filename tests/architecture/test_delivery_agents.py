@@ -258,6 +258,7 @@ SHARED_SPEC_READERS = (
     ".claude/agents/plan-checker.md",
     ".claude/agents/implementer.md",
     ".claude/skills/phase/SKILL.md",
+    ".claude/skills/deliver/SKILL.md",
 )
 
 
@@ -295,3 +296,20 @@ def test_a_component_spec_lands_from_its_own_session():
         "git worktree remove",
     ):
         assert words in landing, words
+
+
+def test_a_delivery_closes_its_card_and_keeps_one_later_issue():
+    deliver = (ROOT / ".claude/skills/deliver/SKILL.md").read_text()
+    rows = {line.split("`")[1]: line for line in deliver.splitlines() if line.startswith("| `")}
+    assert "`Closes #<number>`" in rows["publish"] and "`**Card:**`" in rows["publish"]
+    assert "`In review`" in rows["ready"]
+    assert "`Ready`" in rows["done"]
+    assert "`<id>: later`" in deliver and "--parent" in deliver
+    assert "docs/agents/issue-tracker.md" in deliver
+    # The session can end before the merge, and then only `/retro` can update the board.
+    assert "`**Card:**`" in (ROOT / ".claude/skills/retro/SKILL.md").read_text()
+    lead = (ROOT / ".claude/agents/phase-lead.md").read_text()
+    returned = next(line for line in lead.splitlines() if line.startswith("| `done` |"))
+    assert "`Ready`" in returned
+    for path in [ROOT / "factory/README.md", *(ROOT / ".claude").glob("skills/*/*.md")]:
+        assert "Phase <id>: later" not in path.read_text(), path

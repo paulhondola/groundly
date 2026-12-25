@@ -209,7 +209,7 @@ gh issue list --label page --state open --json number,title,projectItems --jq '.
 **Interfaces:**
 - Consumes: the protocol section (Task 1) and "The board" with "What can start" (Task 2).
 
-- [ ] **Step 1: Write the failing test.** Add `.claude/skills/deliver/SKILL.md` to `SHARED_SPEC_READERS`, and:
+- [x] **Step 1: Write the failing test.** Add `.claude/skills/deliver/SKILL.md` to `SHARED_SPEC_READERS`, and:
 
 ```python
 def test_a_delivery_closes_its_card_and_keeps_one_later_issue():
@@ -229,9 +229,9 @@ def test_a_delivery_closes_its_card_and_keeps_one_later_issue():
         assert "Phase <id>: later" not in path.read_text(), path
 ```
 
-- [ ] **Step 2: Run the file.** Expected: this test and `test_a_card_is_judged_on_its_own_items` fail.
+- [x] **Step 2: Run the file.** Expected: this test and `test_a_card_is_judged_on_its_own_items` fail.
 
-- [ ] **Step 3: Change `deliver/SKILL.md`.** A plan without a `**Card:**` line skips every step about the card. The status steps point to "The board" in `docs/agents/issue-tracker.md`.
+- [x] **Step 3: Change `deliver/SKILL.md`.** A plan without a `**Card:**` line skips every step about the card. The status steps point to "The board" in `docs/agents/issue-tracker.md`.
   - `publish`: the PR body has `Closes #<number>` on its own line, from the plan's `**Card:**` line. Paul is asked only for the checks that count for this card, as the protocol section says. The `later` issue opens only if this card has **Later** items.
   - `ready`: it waits only for the checks left to Paul that count for this card. After `deliver ready` succeeds, set the card to `In review`.
   - `done`: the merge closes the card, and the board shows Done. Set every card this one was blocking that can now start to `Ready`. In the `later` issues, tick the items the card's **Takes over** names, if they were built. If the component has no open card left, tell Paul, who closes it.
@@ -239,15 +239,15 @@ def test_a_delivery_closes_its_card_and_keeps_one_later_issue():
   - "Work that can wait": say that another card's item is neither deferred nor put in the issue, with the pointer to the protocol section. The issue is one per run, titled `<id>: later`, where a card's ID is its key. For a card it is created with `--label later --parent <component number>`.
   - "Late rounds" and the `review` row say "the run's `later` issue" instead of "the phase's issue".
 
-- [ ] **Step 4: Change the other four.**
+- [x] **Step 4: Change the other four.**
   - `wave/SKILL.md`, "Plans given": the authorization covers the plan's branch, its PR, and the board statuses and issue edits that `/deliver` names.
   - `phase-lead.md`, row `done`: also the cards set to `Ready`, and a component with no open card left.
   - `retro/SKILL.md`: after resolving a merged run whose plan has a `**Card:**` line, do the board part of `/deliver`'s `done` step if it wasn't done. "Check what was deferred" names the run's `later` issue.
   - `factory/README.md`: `/phase <card, component or idea>` in the command table and the first node of the diagram; in "Plan", what a component session does, that its PR gets no review, and "Nothing is built, and only a component's spec is pushed" as the last sentence; in "Start", that a card's key is its phase ID; and "the run's `later` issue" in "Deliver" and "During a run".
 
-- [ ] **Step 5: Run the test file.** Expected: all pass.
+- [x] **Step 5: Run the test file.** Expected: all pass.
 
-- [ ] **Step 6: Commit** as `docs(factory): close a card with its PR and keep the board current`.
+- [x] **Step 6: Commit** as `docs(factory): close a card with its PR and keep the board current`.
 
 ### Task 4: Name the cards where the phases are decided
 

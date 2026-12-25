@@ -2,7 +2,7 @@
 
 | Command | From | To |
 | --- | --- | --- |
-| `/phase <phase or idea>` | A phase you want to build | An approved spec and a committed plan |
+| `/phase <card, component or idea>` | Something you want to build | An approved spec and a committed plan. For a component with several cards, its spec on `main` |
 | `/deliver <plan>` | That plan | A merged PR, or one held for you to merge |
 | `/wave <plan> [<plan> ...]` | Several such plans | The same for each, from one session |
 | `/retro <plan>` | The merged run | What worked, what didn't, and the changes to approve |
@@ -11,7 +11,7 @@
 
 ```mermaid
 flowchart TB
-    idea(["A phase or an idea"]):::you --> P
+    idea(["A card, a component or an idea"]):::you --> P
 
     subgraph P["/phase"]
         explore["Explore, then grill you<br/>on what is still open"]:::session
@@ -73,15 +73,17 @@ A failure the change didn't cause is rerun once before anyone fixes anything. Wh
 
 ## Plan
 
-`/phase` reads the architecture and the previous phase, then grills you on what's still open. You choose how to test doubts, and you approve the spec, including which criteria the phase must meet and which can come later. It writes the plan in the format `/deliver` needs and checks it, and two separate `plan-checker` agents compare it with the whole spec. The plan sets how many real runs of Claude agents may use, and typing `/deliver` or `/wave` approves them. A check is left to you only if it needs your judgment, your access, or has consequences such as a cost. The plan also names the functions another open phase changes, and which phase lands second. A plan or spec edited after its last check can't be handed over. Nothing is built or pushed.
+`/phase` reads the architecture and the previous phase, then grills you on what's still open. You choose how to test doubts, and you approve the spec, including which criteria the phase must meet and which can come later. It writes the plan in the format `/deliver` needs and checks it, and two separate `plan-checker` agents compare it with the whole spec. The plan sets how many real runs of Claude agents may use, and typing `/deliver` or `/wave` approves them. A check is left to you only if it needs your judgment, your access, or has consequences such as a cost. The plan also names the functions another open phase changes, and which phase lands second. A plan or spec edited after its last check can't be handed over.
+
+Unbuilt v2 work is on the [board](../docs/agents/issue-tracker.md#the-board): a component holds one or more cards, and each card is one PR. When a component has several cards, `/phase <component>` writes one spec for all of them, and each item names the card that builds it. That spec gets a PR of its own with only files under `docs/`. It gets no ten-agent review, and your yes to the spec also merges it. After that, `/phase <card>` writes the card's plan from it. Nothing is built, and only a component's spec is pushed.
 
 ## Deliver
 
-`/deliver <plan>` takes one approved plan to a merged PR. Your Claude Code session acts as the orchestrator. It starts a new implementer for each task, opens a draft PR, runs the ten reviewers, has failures fixed, and lands the PR. The review starts once the short CI jobs have passed, without waiting for `workspace`, `browser` and `macos`. A failed job is looked at while the others still run. The merge needs every job green. After a fix, a smaller round follows: the reviewers with open blockers and those whose area the fix touches read the fix, while requirements and security read the whole PR again. A problem that breaks neither the phase's main path, study data, citations, privacy nor security goes into one issue per phase, labelled `later`, and the reports list it. Agents run the live checks themselves, in their own browser and their own Groundly, and record what they saw in the commit. The checks left to you come in one question, once the PR is open. You can answer later: the PR waits for you before it is marked ready. You're asked only when a decision is yours. The [design](../docs/superpowers/specs/2026-12-16-deliver-orchestrator-design.md) explains why it works this way.
+`/deliver <plan>` takes one approved plan to a merged PR. Your Claude Code session acts as the orchestrator. It starts a new implementer for each task, opens a draft PR, runs the ten reviewers, has failures fixed, and lands the PR. The review starts once the short CI jobs have passed, without waiting for `workspace`, `browser` and `macos`. A failed job is looked at while the others still run. The merge needs every job green. After a fix, a smaller round follows: the reviewers with open blockers and those whose area the fix touches read the fix, while requirements and security read the whole PR again. A problem that breaks neither the phase's main path, study data, citations, privacy nor security goes into the run's `later` issue, and the reports list it. Agents run the live checks themselves, in their own browser and their own Groundly, and record what they saw in the commit. The checks left to you come in one question, once the PR is open. You can answer later: the PR waits for you before it is marked ready. You're asked only when a decision is yours. The [design](../docs/superpowers/specs/2026-12-16-deliver-orchestrator-design.md) explains why it works this way.
 
 ### Start
 
-Run `/phase <id>`. The factory creates or reopens its Git worktree. By default a new checkout is `.claude/worktrees/<id>` inside the main checkout, which `.gitignore` excludes, on branch `v2-phase-<id>`. Set `GROUNDLY_WORKSPACE_HOME` to an absolute directory to use a different parent. Work on an existing phase in its original checkout. If you rename its branch to `v2-phase-<id>` before delivery starts, run `/phase <id>` again so the factory records the new name. For a fresh delivery session, open the exact workspace path from the planning handoff.
+Run `/phase <id>`. A card's key is its ID, as in `/phase search-fusion`. The factory creates or reopens its Git worktree. By default a new checkout is `.claude/worktrees/<id>` inside the main checkout, which `.gitignore` excludes, on branch `v2-phase-<id>`. Set `GROUNDLY_WORKSPACE_HOME` to an absolute directory to use a different parent. Work on an existing phase in its original checkout. If you rename its branch to `v2-phase-<id>` before delivery starts, run `/phase <id>` again so the factory records the new name. For a fresh delivery session, open the exact workspace path from the planning handoff.
 
 Launch Claude Code from that directory and type `/deliver docs/superpowers/plans/<plan>.md`. This approves the committed plan. The planning handoff records which plan belongs to that workspace. The factory can plan or deliver another phase concurrently in its own worktree. The Git worktree isolates checkout files and run state. Git remotes, the upstream base and any Groundly services you start are shared.
 
@@ -105,7 +107,7 @@ Keep the session open, and don't edit the checkout during a run.
 - **Change the plan:** commit the approved change, then resume delivery. The script asks for acceptance when the plan has changed, or when another branch was merged.
 - **Take in `main` before landing:** `deliver update` does it when CI can't run because of a conflict, or when a task needs another phase's code. A conflict goes to a `merge-resolver`, and you merge that PR.
 
-- **Differences from the spec:** an agent that leaves a gap says so in a note containing `Differs from the spec:`. The script won't go on to the review until each one is decided, saved as `Decided <note number>: ...`. You decide, except on one that breaks nothing: that goes into the phase's `later` issue. The [design](../docs/superpowers/specs/2026-12-23-factory-later-design.md) draws the line.
+- **Differences from the spec:** an agent that leaves a gap says so in a note containing `Differs from the spec:`. The script won't go on to the review until each one is decided, saved as `Decided <note number>: ...`. You decide, except on one that breaks nothing: that goes into the run's `later` issue. The [design](../docs/superpowers/specs/2026-12-23-factory-later-design.md) draws the line.
 
 ### Several phases at once
 
