@@ -571,8 +571,8 @@ class SourceIndexer:
                 stopped = await self._index(subject, sent, commit, cancel)
 
         cache_warnings: list[CacheWarning] = []
-        # A completed scan keeps its outcome, but cancellation skips optional maintenance.
-        if not stopped and (cancel is None or not cancel.is_set()):
+        # A run that no cancel stopped is complete, so it cleans up, however late the cancel came.
+        if not stopped:
             current, removed = await asyncio.to_thread(
                 _reconciliation_targets, plans, await self._rows(subject), checked
             )

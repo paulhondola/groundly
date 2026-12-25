@@ -412,6 +412,26 @@ async def test_a_cancel_during_the_first_of_two_files_stops_before_the_second(tm
     assert _states(await _rows(w)) == {"a.md": "indexed", "b.md": None}
 
 
+@pytest.mark.parametrize("sends", ["last file", "no file"])
+async def test_a_cancel_that_stops_nothing_still_cleans_up(tmp_path, sends):
+    corpus = _two_files(tmp_path)
+    w = World(tmp_path, RegisteringRag())
+    await w.link_and_index("os", corpus)
+    (corpus / ".groundly").mkdir()
+    (corpus / ".groundly/ignore").write_text("b.md\n")
+    cancel = asyncio.Event()
+    if sends == "last file":
+        (corpus / "a.md").write_text("a, edited")
+        w.rag.on_file = lambda i: cancel.set()
+    else:
+        cancel.set()
+    w.evidence.calls.clear()
+    run = await _run(w, "os", None, cancel)
+    assert (run.stopped_on_cancel, w.rag.missed) == (False, [])
+    assert list(w.rag.held) == [("corpus", "a.md")]
+    assert w.evidence.calls == ["os"]
+
+
 async def test_the_cancel_watcher_ends_when_the_stream_fails(tmp_path):
     rag = FakeRag(events=[_indexed("ghost.md")])
     w = World(tmp_path, rag)
@@ -478,7 +498,7 @@ async def test_evidence_is_rechecked_once_after_the_outcomes_are_saved(tmp_path)
 
 
 @pytest.mark.parametrize("cancelled_by", ["the service", "the caller"])
-async def test_a_cancelled_run_rechecks_no_evidence(tmp_path, cancelled_by):
+async def test_only_a_stopped_run_skips_the_evidence_recheck(tmp_path, cancelled_by):
     cancel = asyncio.Event()
     by_service = cancelled_by == "the service"
     done = RagIndexDone(done=True, cancelled=by_service)
@@ -490,7 +510,7 @@ async def test_a_cancelled_run_rechecks_no_evidence(tmp_path, cancelled_by):
             cancel.set()
 
     await _run(w, "os", on_outcome, cancel)
-    assert w.evidence.calls == []
+    assert w.evidence.calls == ([] if by_service else ["os"])
 
 
 async def test_a_failed_recheck_leaves_the_run_as_it_was_and_is_logged_by_type(tmp_path, caplog):
@@ -1176,7 +1196,9 @@ async def test_external_cancel_during_prepare_cancels_child_task_and_retrieves_e
         loop.set_exception_handler(prev_handler)
 
 
-async def test_prune_cache_skips_on_cancel_and_preserves_offline_and_unselected_sources(tmp_path):
+async def test_prune_cache_skips_a_stopped_run_and_preserves_offline_and_unselected_sources(
+    tmp_path,
+):
     class RecordingRag(FakeRag):
         def __init__(self):
             super().__init__()
@@ -1199,7 +1221,7 @@ async def test_prune_cache_skips_on_cancel_and_preserves_offline_and_unselected_
     await w.index("os")
     assert len(rag.prune_calls) == 1
 
-    # A scan with only unchanged files must also respect cancellation.
+    # A run that sends no file has nothing to stop: it is complete, so a cancel changes nothing.
     rag.prune_calls.clear()
     cancel = asyncio.Event()
 
@@ -1210,7 +1232,7 @@ async def test_prune_cache_skips_on_cancel_and_preserves_offline_and_unselected_
         "os", ["s1"], on_outcome=cancel_after_scan, cancel=cancel
     )
     assert not run.stopped_on_cancel
-    assert rag.prune_calls == []
+    assert len(rag.prune_calls) == 1
 
     # Cancelled run must not prune.
     rag.prune_calls.clear()

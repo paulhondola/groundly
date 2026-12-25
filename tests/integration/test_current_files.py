@@ -4,8 +4,9 @@ to reach each state."""
 import asyncio
 import json
 import shutil
+import sqlite3
 import threading
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 
 import httpx
@@ -653,3 +654,28 @@ async def test_every_refused_page_names_its_cause(core, tmp_path, gate, stops):
         r = await client.get("/api/page", params={"uri": past})
         assert r.status_code == 200 and r.json()["chunks"] == [], r.text
         assert (await mcp.call_tool("get_page", {"uri": past})).structured_content["result"] == []
+
+
+async def test_a_cancel_during_the_last_file_still_cleans_up(core, tmp_path, gate, stops):
+    app, client = core
+    folder = course(tmp_path)
+    shutil.copy(PDF, folder / "slides.pdf")
+    await link(client, folder)
+    async with Client(app.state.mcp) as mcp:
+        topic = await cite(mcp, HELD)
+        words = await pdf_words(client)
+        (folder / ".groundly").mkdir()
+        (folder / ".groundly/ignore").write_text("slides.pdf\n")
+        touch_first(folder)  # the only file sent, and it keeps the cited section
+        stops.clear()
+        async with held_run(client, gate) as job:
+            r = await client.post(f"/api/jobs/{job['id']}/cancel", json={})
+            assert r.status_code == 200, r.text
+            async with asyncio.timeout(30):
+                await stops.wait()
+        assert job["state"] == "succeeded", job
+        assert [s["state"] for s, _ in await stored(client, mcp, topic)] == ["current"]
+    path = tmp_path / "home/subjects/demo/representations/default/index.db"
+    with closing(sqlite3.connect(path)) as db:
+        held = " ".join(text for (text,) in db.execute("SELECT text FROM chunks"))
+    assert words not in " ".join(held.split())
