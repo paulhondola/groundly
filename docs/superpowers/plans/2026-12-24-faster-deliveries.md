@@ -186,14 +186,14 @@ def shared_docling(request, shared_extractors):
 - Consumes: `knownBlockers` from Task 3.
 - Produces: `{ step: "fix-ci"; runId: number; attempt: number; blockers?: Finding[] }`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `a difference from the spec is asked while CI runs`: on a published run without a CI result, an undecided difference gives `ask`, and `ci` once it is decided.
   - `a failed run brings the blockers of a review of the same commit`: `fix-ci` has `blockers`. After `round ci`, `round review`, one commit and `fix`, the next step is `publish`, then `ci` once it is pushed. It is never `fix-review`.
   - Extend `landing waits for the whole run`: a difference noted while landing still gives `ci` first.
-- [ ] **Step 2: Run them.** Expected: they fail, except the landing test.
-- [ ] **Step 3: Implement.** Outside a landing, the question about differences comes right after `publish` and before `ci`. During a landing its place stays as it is. `fix-ci` carries `knownBlockers(run)` when there are any and no `landing` is set.
-- [ ] **Step 4: Run** `pnpm check` and the whole of `pnpm test`, because the order of steps touches every state. It takes about 5 minutes on a busy Mac. Expected: pass, with no existing assertion changed.
-- [ ] **Step 5: Commit**, `feat(factory): ask about differences while CI runs`.
+- [x] **Step 2: Run them.** Expected: they fail, except the landing test.
+- [x] **Step 3: Implement.** Outside a landing, the question about differences comes right after `publish` and before `ci`. During a landing its place stays as it is. `fix-ci` carries `knownBlockers(run)` when there are any and no `landing` is set.
+- [x] **Step 4: Run** `pnpm check` and the whole of `pnpm test`, because the order of steps touches every state. It takes about 5 minutes on a busy Mac. Expected: pass, with no existing assertion changed.
+- [x] **Step 5: Commit**, `feat(factory): ask about differences while CI runs`.
 
 ### Task 5: What the agents do with it
 

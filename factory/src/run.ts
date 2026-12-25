@@ -84,7 +84,8 @@ export interface Run {
 
 export type Next =
   | { step: "task" | "check-task"; task: number; title: string }
-  | { step: "fix-ci"; runId: number; attempt: number }
+  // `blockers` are what a review of the same commit left open.
+  | { step: "fix-ci"; runId: number; attempt: number; blockers?: Finding[] }
   | { step: "fix-review"; blockers: Finding[] }
   | { step: "ask"; reason: string }
   | { step: "resolve"; target: string; conflicts: string[] }
@@ -459,16 +460,18 @@ function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision
   const { landing } = run;
   if (landing?.resolving) return { step: "resolve", ...landing.resolving };
   if (pr?.headRefOid !== revision) return { step: "publish" };
+  const open = openDifferences(run);
+  const undecided: Next | null = open.length ? { step: "ask", reason: "Paul hasn't decided on these differences from the spec:\n" +
+    open.map((number) => `${number}: ${run.notes[number - 1]}`).join("\n") } : null;
+  // Before landing, CI runs during the question.
+  if (undecided && !landing) return undecided;
   if (run.ci?.head !== revision) return { step: "ci" };
   if (run.ci.result === "failed") {
     if (landing?.fixed.includes("ci")) return { step: "ask", reason: "CI failed again after a fix made while landing" };
-    return { step: "fix-ci", runId: run.ci.runId, attempt: run.ci.attempt };
+    const blockers = landing ? [] : knownBlockers(run);
+    return { step: "fix-ci", runId: run.ci.runId, attempt: run.ci.attempt, ...(blockers.length ? { blockers } : {}) };
   }
-  const open = openDifferences(run);
-  if (open.length) {
-    return { step: "ask", reason: "Paul hasn't decided on these differences from the spec:\n" +
-      open.map((number) => `${number}: ${run.notes[number - 1]}`).join("\n") };
-  }
+  if (undecided) return undecided;
   if (landing) {
     if (!landing.hold) {
       return landing.reviewed === revision ? { step: "land" }

@@ -745,6 +745,7 @@ test("a difference noted while CI runs holds the review back", async (t) => {
     running(f, finished("web"), ...slowJobs);
   } }), /still waiting/);
   assert.equal(waits, 2);
+  assert.equal(nextStep(f.root)?.step, "ask");
 });
 
 test("an early review after a fix starts from the last one", async (t) => {
@@ -1207,6 +1208,8 @@ test("landing waits for the whole run", async (t) => {
     running(f, finished("web", web), ...slowJobs);
     await assert.rejects(ci(f.root, waiting), /still waiting/);
   }
+  note(f.root, "Differs from the spec: found while landing");
+  assert.equal(nextStep(f.root)?.step, "ci");
 });
 
 test("land runs another lap when main moves, and refuses a sixth", async (t) => {
@@ -1769,6 +1772,28 @@ test("a difference from the spec waits for Paul's decision before the review", a
   note(f.root, "Decided 2: accepted. Differs from the spec: yes, on purpose");
   assert.throws(() => note(f.root, "Decided 2: again"), /no open difference/);
   assert.equal(nextStep(f.root)?.step, "review");
+});
+
+test("a difference from the spec is asked while CI runs", (t) => {
+  const f = published(t);
+  note(f.root, "Task 1: Differs from the spec: the label is wrong. Breaks: none");
+  assert.equal(nextStep(f.root)?.step, "ask");
+  note(f.root, "Decided 1: accepted");
+  assert.equal(nextStep(f.root)?.step, "ci");
+});
+
+test("a failed run brings the blockers of a review of the same commit", (t) => {
+  const f = published(t);
+  review(f.root, reviewReport(f, { findings: [blocker, advice] }));
+  save(f.root, { ...recorded(f.root), ci: { head: f.head(), result: "failed", runId: 5, attempt: 1 } });
+  assert.deepEqual(nextStep(f.root), { step: "fix-ci", runId: 5, attempt: 1, blockers: [blocker] });
+  round(f.root, "ci");
+  round(f.root, "review");
+  f.commit("Repair both");
+  fix(f.root);
+  assert.equal(nextStep(f.root)?.step, "publish");
+  f.gh.reply("pr list", [pr(f.head())]);
+  assert.equal(nextStep(f.root)?.step, "ci");
 });
 
 test("only a difference that breaks nothing can be deferred", (t) => {
