@@ -33,6 +33,7 @@ Run with `/deliver`.
 - The MCP tools, their descriptions and results don't change, and neither does the page.
 - Nothing from the spec's Later list: no `pm` comparison, no contribution of each channel in `--explain`.
 - No index is rebuilt and no database schema changes.
+- After Task 9, a commit that changes `R/fusion/`, `R/channels.py`, `R/retrieval.py` or `R/profiles.py`, a review fix included, repeats steps 2, 3 and 5 of Task 9 before the next review, with a new copy of the material.
 - A task that changes behavior an existing test pins changes that test in the same commit. The lists of such tests below come from reading the code: if another one fails because it builds a changed type or asserts the old shape, change it too, and say so in the task's note.
 - Tests that compare a whole explanation leave `other_methods` out of the comparison, and tests of the refusal build its names from `METHODS`. So Task 6 changes no existing test.
 - Each task ends green on its own tests, on the tests named in its run step, and on `uv run --locked --all-packages ruff check src apps packages services tests`, `uv run --locked ruff format --check` on the files it touched, `uv run --locked --all-packages pyrefly check` and `uv run --locked --all-packages lint-imports --no-cache`.
@@ -116,12 +117,12 @@ def _encoded(i):
 
 - [ ] **Step 2: Record both gates' answers.** `GATES = {"topic": {"k": 12, "rerank": True}, "question": {"k": 20, "rerank": False}}`. For each, send `{"subject": "s", "queries": list(QUERIES), **GATES[gate]}` to `POST /search/batch`, and write `{gate: [[[handle, score], ...] per query]}` to `tests/rag/gate_answers.json` with a one-off command, not a function that stays. Never write this file again: it is the answer of the code before the card.
 
-- [ ] **Step 3: Write three tests on it.** They pass at once, because they pin today's behavior.
+- [ ] **Step 3: Write two tests on it.** They pass at once, because they pin today's behavior.
 
 ```python
 @pytest.mark.parametrize("gate", GATES)
 async def test_a_gate_gets_the_recorded_answers(tmp_path, gate):
-    # handles and order equal; scores equal to pytest.approx(..., rel=1e-12)
+    # handles, order and scores are equal with ==: JSON keeps every bit of a float
 
 @pytest.mark.parametrize("gate", GATES)
 async def test_a_gate_search_leaves_out_the_files_it_names(tmp_path, gate):
@@ -131,11 +132,11 @@ async def test_a_gate_search_leaves_out_the_files_it_names(tmp_path, gate):
 
   `best` is the set of all files in the first query's recorded answer. Send it as `[{"source": "lec", "relative_path": path}]`.
 
-- [ ] **Step 4: Pin the CLI's output.** In `tests/cli/test_cli.py`, `test_search_without_explain_prints_what_it_always_did`: a fake client as in `test_search_explain_formats_absent_channels_and_optional_rerank` returns one hit with a heading, one without a heading that isn't available, `waiting=1` and `failed=0`. Assert the whole `r.output` as one string.
+- [ ] **Step 4: Pin the CLI's output.** In `tests/cli/test_cli.py`, `test_search_without_explain_prints_what_it_always_did`: a fake client as in `test_search_explain_formats_absent_channels_and_optional_rerank` returns one hit with a heading, one without a heading that isn't available, `waiting=1` and `failed=0`. Assert the whole `r.output` as one string. `test_an_explained_search_prints_what_it_did` does the same with `--explain`, for the client that `test_search_explain_formats_absent_channels_and_optional_rerank` uses.
 
 - [ ] **Step 5: Save every decision in both benchmarks.** Each result gets a key `decisions` that holds no time and no score.
   - `topic_gate.py`: for each course `"cold"` and `"warm"`, and for both foreign maps, `{"accepted": bool, "rejections": sorted([path, reason] ...)}`. Also `"searches"`: for the 50 queries of `DEFAULT_QUERIES` on `apd`, the handles in order for `client.search(..., k=8)`, once with `rerank=True` and once with `rerank=False`. Ask them after `_separate`, so that no timed step changes.
-  - `question_gate.py`: for every call of `submit_questions`, in order and the repeated and timed ones included, `{"accepted": [index ...], "rejected": [[index, reason] ...]}`. After the pruned map is accepted, its passages from `Client.tree(subject)`: for every topic path, `[relative_path, page, sha256(text)[:16]]` of each source in order.
+  - `question_gate.py`: for every call of `submit_questions`, in order and the repeated and timed ones included, `{"accepted": [index ...], "rejected": [[index, reason] ...]}`. After the pruned map is accepted, its passages from `Client.tree(subject)`: a list with one entry per topic, in the map's order and each topic before its subtopics, each holding `[relative_path, page, sha256(text)[:16]]` of its sources in order. No title is a key.
   - The printed output keeps its lines and gains none.
 
 - [ ] **Step 6: Compare two runs.** `bench/acceptance/gate_decisions.py` runs as `uv run --locked python -m bench.acceptance.gate_decisions BASE NOW` on two result files of one benchmark. `differences` returns one line for each part of `decisions` that differs, named by keys and indexes only, never by a title or a file name. `main` also refuses a file whose `failures` isn't empty or that has no `decisions`, prints how many decisions were equal, and exits 1 on any difference. In `tests/bench/test_gate_decisions.py`, write first and watch fail: equal files give `[]`; one changed rejection reason, one missing course, one swapped passage and one swapped search handle each give exactly one line, and that line holds none of the titles or names in the data.
@@ -194,7 +195,7 @@ async def test_an_unknown_channel_or_method_is_refused(tmp_path, change): ...
   - `search_many` keeps exactly `k` fused passages, with and without reranking. `search` passes every channel of its store and `CHANNEL_K`, and keeps `max(RERANK_POOL, k)`.
   - `_search_batch` refuses before `_searching`, so before any model loads: `HTTPException(422, "unknown channel")` for a name that isn't in `CHANNELS` of `R/channels.py`, `HTTPException(422, "unknown fusion method")` unless it is `rrf`. Core needs no change for it: `HttpRag._fail` already turns it into `RagFailed`.
 
-- [ ] **Step 4: Run and commit.** `uv run --locked pytest tests/rag/test_gate_settings.py tests/rag/test_retrieval.py tests/rag/test_app.py tests/server/test_submit_tree.py tests/server/test_submit_questions.py tests/contracts tests/integration/test_topic_map.py tests/integration/test_questions.py -q`. Expected: all pass, `gate_answers.json` unchanged.
+- [ ] **Step 4: Run and commit.** `uv run --locked pytest tests/rag/test_gate_settings.py tests/rag/test_retrieval.py tests/rag/test_app.py tests/server/test_submit_tree.py tests/server/test_submit_questions.py tests/contracts/test_dtos.py tests/contracts/test_http_rag.py tests/integration/test_topic_map.py tests/integration/test_questions.py -q`. Expected: all pass, `gate_answers.json` unchanged.
 
 ---
 
@@ -270,8 +271,8 @@ async def test_an_explained_search_can_find_nothing(rag): ...
 # tests/rag/test_retrieval.py
 def test_explain_gives_every_method_its_place(tmp_path, monkeypatch): ...
     # on _ranked_store, for every name in METHODS and k=50, rerank=False and rerank=True:
-    # each hit's other_methods holds exactly the other names, and its place and total equal the
-    # fused_rank and score of the same passage in a search with that profile
+    # each hit's other_methods holds exactly the other names, and its place and total equal
+    # explain.fused_rank and explain.fused_score of the same passage in a search with that profile
 
 # tests/rag/test_gate_settings.py
 async def test_a_gate_ignores_the_default_profile(tmp_path, monkeypatch, gate): ...
@@ -290,12 +291,13 @@ async def test_broken_passages_leave_every_search_answering(tmp_path, ...): ...
   - `_search` finds the profile before it enters `_searching`, and reports settings built from it. The pool `max(profile.pool, k)` is worked out in one place for the search and the report.
   - `search` uses the profile's channels, depth, method and pool. Only with `explain` does it run the other methods, over the same lists and outside the snapshot. A place counts in the method's whole list, before the cut to the pool.
   - The batch route and its reply don't change.
+  - `test_explain_reports_each_channel_rank_and_the_fused_rank` names its stub channels `a` and `b`, which no profile holds. Rename them to `dense` and `sparse`, in its assertions too.
   - `HitExplain`'s description becomes: "Per-hit ranking breakdown: 1-based channel ranks, the fused score and rank, what every other fusion method gives the passage, and the rerank score."
   - The CLI keeps its output in this task.
 
 - [ ] **Step 4: Regenerate the API types.** `uv run --locked python -m tooling.export_openapi`, then `(cd apps/ui && pnpm install --frozen-lockfile && pnpm run gen:api && pnpm run check)`.
 
-- [ ] **Step 5: Run and commit.** `uv run --locked pytest tests/rag tests/contracts tests/server/test_handlers.py tests/client tests/cli/test_cli.py tests/architecture tests/integration/test_core_paths.py -q`. Expected: all pass.
+- [ ] **Step 5: Run and commit.** `uv run --locked pytest tests/rag/test_app.py tests/rag/test_retrieval.py tests/rag/test_fusion.py tests/rag/test_gate_settings.py tests/contracts/test_dtos.py tests/contracts/test_http_rag.py tests/server/test_handlers.py tests/client/test_client.py tests/cli/test_cli.py tests/architecture/test_core_imports.py tests/architecture/test_openapi_drift.py tests/integration/test_core_paths.py -q`. Expected: all pass.
 
 ---
 
@@ -328,6 +330,8 @@ def test_an_explained_search_without_hits_prints_nothing(monkeypatch): ...
 assert "   dense #3   sparse #1   bm25 —   rrf 0.0489 (#1)   rerank 0.91" in lines
 assert "   other methods: a 1.7400 (#1)   b 0.5000 (#4)" in lines   # for {"a": ..., "b": ...}
 # with other_methods == {} no line starts with "   other methods"
+# Task 1's whole output with --explain stays as it is for other_methods == {}. With two other methods it is
+# the same text plus one line under each channel line
 ```
 
   - `tests/client/test_client.py`: `profile="x"` and `profile=""` are sent as `profile`, and without one the parameters are the same as today.
@@ -343,9 +347,9 @@ assert "   other methods: a 1.7400 (#1)   b 0.5000 (#4)" in lines   # for {"a": 
 
 - [ ] **Step 4: Regenerate the API types** as in Task 4, step 4.
 
-- [ ] **Step 5: Look for names outside RAG.** `grep -rnE "score-sum|\brrf\b|\bRRF\b" apps packages --include='*.py' --include='*.ts' --include='*.svelte' --include='*.json'` shows only the two gates' constants. The committed build in `S/static` doesn't count.
+- [ ] **Step 5: Look for names outside RAG.** `grep -rnE "score-sum|\brrf\b|\bRRF\b" apps packages --include='*.py' --include='*.ts' --include='*.svelte' --include='*.json' --exclude-dir=node_modules` shows only the two gates' constants. The committed build in `S/static` doesn't count.
 
-- [ ] **Step 6: Run and commit.** `uv run --locked pytest tests/cli tests/client tests/integration/test_core_paths.py tests/integration/test_traces.py tests/server/test_handlers.py tests/architecture -q`, and `uv run --locked pytest tests/e2e/test_acceptance.py -k explain -q`. Expected: all pass.
+- [ ] **Step 6: Run and commit.** `uv run --locked pytest tests/cli/test_cli.py tests/client/test_client.py tests/integration/test_core_paths.py tests/integration/test_traces.py tests/server/test_handlers.py tests/architecture/test_openapi_drift.py -q`, and `GROUNDLY_PORT=<a free port> uv run --locked pytest tests/e2e/test_acceptance.py -k "test_8 or test_9" -q`, where `test_8` indexes the course that `test_9` searches. Expected: all pass.
 
 ---
 
@@ -391,7 +395,7 @@ def test_score_sum_at_its_edges(rankings, fused): ...
 
 - [ ] **Step 3: Implement.** For each list, `(score - lowest) / (highest - lowest)`, or `1.0` for each when the highest equals the lowest. A passage's total is the sum over the lists that hold it. Order with `best_first`.
 
-- [ ] **Step 4: Run and commit.** `uv run --locked pytest tests/rag tests/cli/test_cli.py tests/integration/test_core_paths.py tests/contracts -q`. Expected: all pass without a change to an existing test. The tests of Tasks 4 and 5 that go through `METHODS` now cover `score-sum` too. `git show --stat HEAD` lists only the files named above.
+- [ ] **Step 4: Run and commit.** `uv run --locked pytest tests/rag/test_fusion.py tests/rag/test_gate_settings.py tests/rag/test_retrieval.py tests/rag/test_app.py tests/cli/test_cli.py tests/integration/test_core_paths.py -q`. Expected: all pass without a change to an existing test. The tests of Tasks 4 and 5 that go through `METHODS` now cover `score-sum` too. `git show --stat HEAD` lists only the files named above.
 
 ---
 
@@ -403,12 +407,12 @@ def test_score_sum_at_its_edges(rankings, fused): ...
 **Interfaces:**
 - Consumes: `query_ranks` from `bench/retrieval/comparison.py`; `metrics`, `validate_corpus`, `_pinned_models`, `_hardware_info`, `_temporary_groundly_home`, `_start_and_prepare`, `_stop_server`, `_percentile` from `bench/retrieval/run.py`; `_prepare_models` from `bench/topic_gate.py`; `SearchResult.settings` and `other_methods`
 - Produces: `uv run --locked python -m bench.retrieval.fusion`, a result file in `bench/results/` and a table in Markdown on the screen
-- Produces: `BASELINE = "rrf"`; `methods_of(result: SearchResult) -> list[str]`, the used method first; `reciprocal(labelled, hits) -> list[float]`; `sign_test(better: int, worse: int) -> float`; `against(base: list[float], other: list[float]) -> dict`
+- Produces: `BASELINE = "rrf"`; `methods_of(result: SearchResult) -> list[str]`, the used method first; `reciprocal(labelled, hits) -> list[float]`, which reads all 50 places through `query_ranks(labelled, hits, k=50)`, whose own default is 8; `sign_test(better: int, worse: int) -> float`; `against(base: list[float], other: list[float]) -> dict`
 
 - [ ] **Step 1: Write the failing tests.**
 
 ```python
-def test_reciprocal_place_counts_the_first_page_within_one(): ...  # place 1, place 4, another file only, nothing: [1, 0.25, 0, 0]
+def test_reciprocal_place_counts_the_first_page_within_one(): ...  # place 1, place 20, place 50, another file only, nothing: [1, 0.05, 0.02, 0, 0]
 @pytest.mark.parametrize(("better", "worse", "p"), [(6, 0, 0.03125), (5, 0, 0.0625), (14, 4, 0.0309), (0, 6, 0.03125), (0, 0, 1.0)])
 def test_sign_test_is_two_sided_and_ignores_equal_queries(better, worse, p): ...  # abs=1e-4
 def test_against_reads_the_result_as_the_spec_says(): ...
@@ -423,7 +427,7 @@ def test_methods_come_from_the_reply(): ...
 - [ ] **Step 3: Write the run.**
   1. `validate_corpus(DEFAULT_CORPUS)`. In a temporary home with cloned models, start Groundly and index the corpus once as `apd`.
   2. An explained search without a profile gives the methods. Every further search names its method as the profile, and stops the run when `settings.fusion` is another one.
-  3. For each method, the 50 queries without reranking and `k=50`, then with reranking and `k=12`. Of the first: `reciprocal`. Of the second: `metrics` at 8, and the handles of the 12 passages, which are the reranker's whole pool.
+  3. For each method, the 50 queries without reranking and `k=50`, then with reranking and `k=12`. Of the first: `reciprocal`. Of the second: `metrics` at 8, `reciprocal` of the first 8 hits, and the handles of the 12 passages, which are the reranker's whole pool.
   4. For each method that isn't the baseline: `against`, and how many of the 12 passages it shares with the baseline, as the mean and the lowest.
   5. Times: without reranking and `--explain`, `k=8`, one round that isn't counted and then five, the methods taking turns at each query. The median for each method.
   6. The result file holds all of that, each method's reported settings, the commit and whether the checkout was clean, the corpus digest, the pinned models and the hardware. The table on the screen holds no query, file name or text.
@@ -440,13 +444,13 @@ def test_methods_come_from_the_reply(): ...
 - [ ] **Step 1: Architecture spec, section 7.** Take the row `5c` out of the table of remaining work. Add to "Merged from Phase 5", after `5b1`: `` [`search-fusion`](2026-12-25-v2-search-fusion-design.md) ``, "Choose how search combines its rankings", "Made fusion exchangeable with RRF as the default, added `score-sum` and retrieval profiles for a single search, gave `--explain` every method's place and total, and had both gates name their own search settings." No row in `docs/v2/parity.md` names this card, so that file doesn't change.
 - [ ] **Step 2: `docs/v2/architecture-map.md`.** In the RAG diagram, the node `RRF[RRF]` becomes `FUS[Fusion method]`, with its edges. The row "Retrieval profiles" names `search-fusion` with a link instead of 5c, and gains "fusion methods `rrf` and `score-sum`, scores from each channel". The next row keeps "OCR extensions, experimental semantic chunker" for 5d and 5e. The sentence below the table lists fusion with the protocols that exist, and says that fusion methods are registered by name. The roadmap row `5c` gets the card's name and link.
 - [ ] **Step 3: `docs/v2/full-doc.md`, section 6.** "named declarative profiles" becomes "named, built-in choices". The sentence on what can change without reprocessing names channels, depth, fusion method and rerank pool as the profile's, and result count and reranking as options of each search. "Verification has its own fixed retrieval profile" becomes "Each gate names its own fixed search settings", and the edge "Fixed verification profile" becomes "Fixed gate settings".
-- [ ] **Step 4: Check and commit.** `uv run --locked pytest tests/architecture -q` passes, and every link you added opens a file that exists.
+- [ ] **Step 4: Check and commit.** `uv run --locked pytest tests/architecture/test_parity_matrix.py -q` passes, and every link you added opens a file that exists.
 
 ---
 
 ### Task 9: Check it for real
 
-No real Claude runs. Use the Mac that ran Task 1's benchmarks. If a check fails on something the spec decides, fix it with a test and repeat the check, also the ones the fix affects. A fix that changes `R/fusion`, `R/channels.py` or `R/retrieval.py` repeats steps 2 and 3. Never change the formula of `score-sum` because of a measurement.
+No real Claude runs. Use the Mac that ran Task 1's benchmarks. If a check fails on something the spec decides, fix it with a test and repeat the check, also the ones the fix affects. A fix that changes one of the files the Global Constraints name repeats steps 2, 3 and 5. Never change the formula of `score-sum` because of a measurement.
 
 **Files:**
 - Modify: `docs/superpowers/specs/2026-12-25-v2-search-fusion-design.md` (the table under "Proving the extension", and "Result")
@@ -459,6 +463,7 @@ No real Claude runs. Use the Mac that ran Task 1's benchmarks. If a check fails 
   - a table with each method's mean on the main measure, exact page and page within one in the first 8 with reranking, the main measure in the first 8 with reranking, and median time
   - the difference with its interval, the queries better, worse and equal, the sign test, and the verdict in the script's words
   - how many of the 12 passages the methods share
+  - that it covers `apd` only
   - the settings, the commit, the corpus digest, the model revisions and the hardware
 
 - [ ] **Step 4: Use it from the command line.** In a temporary home on a free port, with the models cloned from `~/.cache/groundly-tests/models` to its `models/` (`cp -Rc`): start Groundly and look for these, in this order.
@@ -470,4 +475,4 @@ No real Claude runs. Use the Mac that ran Task 1's benchmarks. If a check fails 
 
 - [ ] **Step 5: Fill the table under "Proving the extension".** One row at a time, from `git show --numstat` of this branch's commits. "Base" is the commit before Task 2's first. Task 1 and Task 7 belong to "Benchmark scripts, counted apart", with their tests. Count generated files (`openapi.json`, `schema.d.ts`) apart in the same cell. The extension's row holds the file and the table's lines, "Its tests" the tests of the same commit. "Later fixes" says "none", or names each. Below the table, one sentence says whether the claim held, by the spec's own rule, and what the supporting changes were for.
 
-- [ ] **Step 6: Commit.** The message says which commit each check ran on, what was run and what was seen. `uv run --locked pytest tests/architecture -q` passes. Remove `bench/reference` from this checkout: it is a copy.
+- [ ] **Step 6: Commit.** The message says which commit each check ran on, what was run and what was seen. Remove `bench/reference` from this checkout: it is a copy.
