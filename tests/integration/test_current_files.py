@@ -515,13 +515,16 @@ class _Bridge(httpx.BaseTransport):
 
 
 async def everything_read(client, mcp, relay, cli: CliClient, uri: str) -> dict[str, str]:
-    """What each read of each host returns of the course's text, or "" when it is refused."""
+    """What each read of each host returns of the course's text. Only a page or resource read may
+    be refused, which reads as ""."""
     found: dict[str, str] = {}
 
     async def read(name: str, what) -> None:
         try:
             found[name] = json.dumps(await what, default=str)
         except (ToolError, ResourceError, MCPError, GroundlyError):
+            if not name.endswith(("page", "resource")):
+                raise
             found[name] = ""
 
     async def http_search():
@@ -601,9 +604,9 @@ async def test_an_ignored_file_is_gone_everywhere(core, tmp_path, gate, stops):
 
         async def assert_gone() -> None:
             assert (await client.get(saved)).status_code == 404
-            for name, text in (await everything_read(client, mcp, relay, cli, uri)).items():
-                assert "deadlock" not in text.lower(), name
-                assert "slides.pdf" not in text, name
+            read = await everything_read(client, mcp, relay, cli, uri)
+            leaked = [n for n, t in read.items() if "deadlock" in t.lower() or "slides.pdf" in t]
+            assert not leaked, leaked
             passages = await stored(client, mcp, topic)
             assert [s["text"] for s, _ in passages] == texts
             await assert_evidence(client, mcp, topic, "removed", link=False, available=False)
@@ -641,10 +644,10 @@ async def test_every_refused_page_names_its_cause(core, tmp_path, gate, stops):
             assert r.status_code == 409 and told in r.json()["detail"], r.text
             with pytest.raises(ToolError) as tool:
                 await mcp.call_tool("get_page", {"uri": uri})
-            assert told in str(tool.value)
+            assert str(tool.value) == r.json()["detail"]
             with pytest.raises(MCPError) as resource:
                 await mcp.read_resource(uri)
-            assert told in str(resource.value)
+            assert str(resource.value) == r.json()["detail"]
 
         past = "groundly://demo/corpus/kept.pdf#page=999"
         r = await client.get("/api/page", params={"uri": past})
