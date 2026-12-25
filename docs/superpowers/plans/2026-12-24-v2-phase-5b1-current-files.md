@@ -762,7 +762,7 @@ Readers of the tool's reply move from `["result"]` to `["hits"]`, for `search` o
 
 **Behavior.** One course on real files, the real RAG app and the stub models, brought into each state by what a student would do (edit, delete, ignore, edit and then lock, unplug by renaming the folder, stop a run), never by writing rows. Locking alone changes neither size nor time, so the scan wouldn't open the file. A run is stopped by holding `HashEmbedder.encode`, as `tests/browser/test_jobs_panel.py` does, cancelling the job and letting go. The file held there is still indexed, because RAG looks for a stop only before each file. So every stopped run also has a changed file whose name sorts first, and the files under test come after it.
 
-- [ ] **Step 1: Write the tests**
+- [x] **Step 1: Write the tests**
 
 `test_each_state_reads_as_the_spec_says`, one case for each row of the spec's state table. Each case checks search, `get_page`, `outline` with and without the path, both counts, the cited topic's state, handle and link, and the PDF link. The lost case deletes `index.db` and stops a run after its scan. In the case of a type Groundly doesn't read, the student overwrites a cited `.txt` file with bytes that hold a NUL: `skipped`, not counted, its evidence "changed" without a handle or a link.
 
@@ -774,13 +774,13 @@ Readers of the tool's reply move from `["result"]` to `["hits"]`, for `search` o
 
 `test_every_refused_page_names_its_cause`: changed, new, failed and skipped, over HTTP (409), as a tool and as a resource, and an empty list past the last page of an indexed file.
 
-- [ ] **Step 2: Run them**
+- [x] **Step 2: Run them**
 
 `uv run --locked pytest tests/integration/test_current_files.py -q`. They cover finished work, so they may pass at once. For each defect they find, fix the cause in the module that owns it and say so in the note. For three of them, one per host, break the rule they check, see them fail, and put it back.
 
-- [ ] **Step 3: Run `tests/integration`, `tests/security` and `tests/relay` and see them pass**
+- [x] **Step 3: Run `tests/integration`, `tests/security` and `tests/relay` and see them pass**
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 `test: check every file state on every host`
 
