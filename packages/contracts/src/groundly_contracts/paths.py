@@ -2,10 +2,19 @@
 
 import re
 
-# Where an absolute path starts: POSIX, `~`, a Windows drive, a UNC share or a file URL. A slash
-# after a word, a dot or another slash is none: "and/or", "./a", "https://host/page".
+# Where an absolute path starts: POSIX, `~`, a Windows drive, a UNC share (also as `repr` doubles
+# it) or a file URL. A slash after a word, a dot or another slash is none: "and/or", "./a",
+# "https://host/page".
 _ABSOLUTE_PATH = re.compile(
-    r"(?<![\w./\\-])/(?![\s/])|~[/\\]|(?<![A-Za-z])[A-Za-z]:[\\/]|(?<![\w\\])\\\\[\w?]|file:/"
+    r"(?<![\w./\\-])/(?![\s/])"
+    r"|~[/\\]|(?<![A-Za-z])[A-Za-z]:[\\/]|file:/"
+    r"|(?<![\w\\])\\{2,}[\w?.]"
+    r"|(?<!http:)(?<!https:)(?<![\w./\\-])//[\w?.]"
+)
+
+# In place of a cause an earlier version stored with a path in it.
+UNSHOWN_CAUSE = (
+    "an earlier version of Groundly recorded no cause that can be shown — index the subject again"
 )
 
 

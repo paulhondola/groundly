@@ -372,3 +372,16 @@ async def test_file_counts_count_read_and_failed_only(tmp_path):
 
     assert await store.file_counts([job.id, empty.id]) == {job.id: (2, 1)}
     assert await store.file_counts([]) == {}
+
+
+async def test_a_file_cause_is_read_without_paths_and_a_folders_keeps_its_own(tmp_path):
+    store = SqlJobStore(tmp_path / "jobs.db")
+    job = await store.add(Job("index", "os", None, created_at="t1"))
+    moved = "the folder now leads to /srv/course — link that folder itself instead"
+    for path, error in (("a.pdf", "parser failed: /srv/staging/a.pdf"), (".", moved)):
+        await store.add_item(
+            job.id, outcome(path).model_copy(update={"status": "failed", "error": error}), "t"
+        )
+    file, folder = [o.error for o in await store.items(job.id)]
+    assert file.startswith("an earlier version")
+    assert folder == moved

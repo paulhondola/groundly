@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from groundly_contracts.api import CacheStats, FileOutcome
+from groundly_contracts.paths import UNSHOWN_CAUSE, without_path
 from sqlalchemy import (
     JSON,
     Column,
@@ -278,7 +279,11 @@ class SqlJobStore:
                         status=r.status,
                         pages=r.pages,
                         chunks=r.chunks,
-                        error=r.error,
+                        # An earlier version's row can hold a path. "." is a source folder,
+                        # whose cause names where it now leads.
+                        error=r.error
+                        if r.relative_path == "."
+                        else without_path(r.error, UNSHOWN_CAUSE),
                         cache=CacheStats()
                         if r.cache_stats is None
                         else CacheStats.model_validate(r.cache_stats),

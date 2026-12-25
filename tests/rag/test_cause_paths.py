@@ -2,6 +2,7 @@
 
 import errno
 import hashlib
+from pathlib import Path
 
 import pytest
 from groundly_contracts.paths import without_path
@@ -22,6 +23,15 @@ PATHS = [
     "\\\\server\\share\\bad.pdf",
     "~/groundly/bad.pdf",
     "file:///Users/ana/bad.pdf",
+    "//server/share/bad.pdf",
+    "/Users/ana/it's here/bad.pdf",
+    'C:\\Users\\ana\\it\'s "here"\\bad.pdf',
+]
+# As a message holds them: as they are, quoted, as `repr` writes them and inside an OSError.
+WRITTEN = [
+    form
+    for p in PATHS
+    for form in (p, f"'{p}'", f'"{p}"', repr(p), str(OSError(errno.EIO, "cannot read", p)))
 ]
 RAISED = {
     "parser": lambda p: ExtractionFailure(f"parser failed: could not load {p} with status: x"),
@@ -35,9 +45,7 @@ RAISED = {
 
 @pytest.mark.parametrize(
     "cause",
-    [f"parser failed: {p}" for p in PATHS]
-    + [f"x: '{p}'" for p in PATHS]
-    + [f"error:{p}" for p in PATHS],
+    [f"parser failed: {p}" for p in WRITTEN] + [f"error:{p}" for p in WRITTEN],
 )
 def test_a_cause_with_a_path_is_replaced_whole(cause):
     assert without_path(cause, "known") == "known"
@@ -60,7 +68,7 @@ def test_a_cause_without_a_path_is_kept(cause):
     assert without_path(cause, "known") == cause
 
 
-@pytest.mark.parametrize("path", PATHS)
+@pytest.mark.parametrize("path", PATHS + [repr(p)[1:-1] for p in PATHS])
 @pytest.mark.parametrize("raised", RAISED)
 def test_no_handler_passes_a_path_on(tmp_path, monkeypatch, raised, path):
     note = tmp_path / "note.txt"
@@ -87,7 +95,8 @@ def test_no_handler_passes_a_path_on(tmp_path, monkeypatch, raised, path):
     try:
         out = pipeline.index_one(file)
         assert out.status == "failed" and out.error
-        assert without_path(out.error, "known") == out.error, out.error
+        for part in (path, repr(path)[1:-1], "bad.pdf", "server", "Users", "home"):
+            assert part not in out.error, out.error
         # A model that can't load isn't the file's fault: its passages stay.
         assert bool(store.indexed()) is (raised in ("model", "missing model"))
     finally:
@@ -97,6 +106,18 @@ def test_no_handler_passes_a_path_on(tmp_path, monkeypatch, raised, path):
 def test_a_cut_line_of_the_worker_is_not_passed_on(tmp_path):
     log = tmp_path / "stderr.log"
     log.write_text("failed for: /Users/ana/" + "x" * 5000 + "/bad.pdf\n")
-    assert _stderr_tail(log) == "its message was too long to show"
+    assert _stderr_tail(log) == ""
     log.write_text("x" * 5000 + "\nSegmentation fault\n")
     assert _stderr_tail(log) == "Segmentation fault"
+
+
+@pytest.mark.parametrize(
+    "sent",
+    ["/Users/ana maria/staging/op-1/f-2/bad.pdf", "/home/Ștefan/курс/bad.pdf"],
+)
+def test_the_file_sent_to_the_worker_is_named_without_its_folders(tmp_path, sent):
+    log = tmp_path / "stderr.log"
+    log.write_text(f"Conversion failed for: {sent} - cannot identify {sent!r}\n", "utf-8")
+    name = Path(sent).name
+    expected = f"Conversion failed for: {name} - cannot identify '{name}'"
+    assert _stderr_tail(log, sent=sent) == expected

@@ -5,7 +5,7 @@ upgraded in place, never rebuilt."""
 from datetime import UTC, datetime
 from pathlib import Path
 
-from groundly_contracts.paths import without_path
+from groundly_contracts.paths import UNSHOWN_CAUSE, without_path
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
@@ -156,10 +156,6 @@ question_evidence_index = Index(
     "ix_question_evidence_evidence_id", question_evidence_table.c.evidence_id
 )
 
-_OLD_CAUSE = (
-    "an earlier version of Groundly recorded no cause that can be shown — index the subject again"
-)
-
 
 def created_at(conn: Connection) -> str:
     """When the subject's database was created: it changes if the subject is removed and made again."""
@@ -184,7 +180,7 @@ def _split_materials(conn: Connection) -> None:
         "SELECT id, error FROM materials_old WHERE error IS NOT NULL"
     ).all()
     for material_id, error in causes:
-        cause = without_path(error, _OLD_CAUSE)
+        cause = without_path(error, UNSHOWN_CAUSE)
         if cause != error:
             conn.exec_driver_sql(
                 "UPDATE index_outcomes SET error = ? WHERE material_id = ?", (cause, material_id)

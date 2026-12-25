@@ -361,7 +361,7 @@ def _notebook_markdown(path: Path) -> str:
                 source = f"{fence}\n{source}\n{fence}"
             parts.append(source)
     except (ValueError, LookupError, TypeError) as exc:
-        sys.exit(f"not a readable nbformat 4 notebook: {exc!r}")
+        sys.exit(f"not a readable nbformat 4 notebook: {type(exc).__name__}: {exc}")
     return "\n\n".join(parts)
 
 
