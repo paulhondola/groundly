@@ -5,7 +5,7 @@ import hashlib
 import json
 import sqlite3
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -272,6 +272,19 @@ class IndexStore:
                 assert cur.lastrowid is not None
                 for channel in self._channels:
                     channel.write(self._conn, cur.lastrowid, chunk.text, enc)
+
+    def remove_files(self, files: Iterable[tuple[str, str]]) -> None:
+        """Forget the (source, relative path) files, in one transaction. Afterwards no table
+        holds their words, also for a file whose passages were already deleted."""
+        keys = list(files)
+        if not keys:
+            return
+        with self._conn:
+            for key in keys:
+                self._delete_file_chunks(key)
+                self._conn.execute("DELETE FROM files WHERE source = ? AND relative_path = ?", key)
+            # A deleted passage's words stay in the full-text index until its segments merge.
+            self._conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES ('optimize')")
 
     def replace_staged(self, file: RagFile, path: Path) -> None:
         """Atomically swap one file's chunks and all channel entries from a closed SQLite spool."""

@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import BinaryIO, Protocol
@@ -30,10 +31,11 @@ class SubjectStore(Protocol):
         """Create the db on first use; upsert on (source, relative_path), in one unit of work."""
         ...
 
-    async def set_available(
-        self, subject: str, keys: list[tuple[str, str]], available: bool
+    async def record_scan(
+        self, subject: str, materials: list[Material], held: Collection[tuple[str, str, str]]
     ) -> None:
-        """Flip availability of (source, relative_path) rows; outcomes stay untouched."""
+        """One transaction: `save`, then delete every `indexed` outcome of the subject, of any
+        source, whose (source, relative path, the outcome's own sha256) isn't in `held`."""
         ...
 
     def at(self, home: Path) -> "SubjectStore":

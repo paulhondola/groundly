@@ -185,6 +185,7 @@ jobs:
         run: >-
           uv run --locked pytest -q
           tests/rag/test_staging.py
+          tests/server/test_ignore_rules.py
           tests/rag/test_app.py::test_staging_flush_failure_and_extractor_oserror
           tests/rag/test_extraction_cache.py::test_extraction_cache_open_miss_hit_and_corruption
           tests/rag/test_extraction_cache.py::test_windows_cache_maintenance_refuses_inherited_bucket_acl

@@ -1,3 +1,4 @@
+import contextlib
 import hashlib
 import json
 import os
@@ -7,6 +8,7 @@ import signal
 import sqlite3
 import subprocess
 import time
+import zipfile
 
 import httpx
 import pytest
@@ -203,7 +205,7 @@ def test_3_editing_one_file_reprocesses_only_it(started, corpus):
     assert unchanged and int(unchanged[1]) > 0, out
 
 
-def test_4_a_deleted_file_is_unavailable_but_searchable(started, corpus):
+def test_4_a_deleted_file_leaves_search(started, corpus):
     _home, _env, groundly = started
     (corpus / "Lectures/01-processes.pdf").unlink()
     reindexed = groundly("index", "demo")
@@ -211,9 +213,7 @@ def test_4_a_deleted_file_is_unavailable_but_searchable(started, corpus):
     assert "missing  corpus/Lectures/01-processes.pdf" in reindexed.stdout
     searched = groundly("search", "demo", QUERY)
     assert searched.returncode == 0, searched.stdout + searched.stderr
-    hit = searched.stdout.splitlines()[0]
-    assert "groundly://demo/corpus/Lectures/01-processes.pdf#page=3" in hit
-    assert hit.endswith("[unavailable]")
+    assert "01-processes.pdf" not in searched.stdout
 
 
 # Enough notes that a cancel or a kill lands while the real model is still working, with
@@ -330,7 +330,7 @@ async def test_8_get_page_opens_the_cited_page_through_the_relay(started, corpus
     async with Client(transport) as relay:
         hits = (
             await relay.call_tool("search", {"subject": "demo", "query": MEMORY_QUERY})
-        ).structured_content["result"]
+        ).structured_content["hits"]
         assert hits
         hit = hits[0]
         assert hit["uri"] == "groundly://demo/corpus/Lectures/02-memory.pdf#page=1"
@@ -455,3 +455,20 @@ def test_a_subject_round_trips_through_a_bundle(started, corpus, tmp_path, monke
     assert (rag.state, rag.models) == ("running", [])
 
     assert hits("demo2") == original
+
+    # An outcome that is missing leaves its file waiting.
+    with contextlib.closing(sqlite3.connect(home / "subjects/demo/subject.db")) as db, db:
+        db.execute(
+            "DELETE FROM index_outcomes WHERE material_id = "
+            "(SELECT id FROM materials WHERE relative_path = 'Lectures/02-memory.pdf')"
+        )
+    exported = groundly("export", "demo", "--to", str(bundle), "-y")
+    assert exported.returncode == 0, exported.stdout + exported.stderr
+    assert (
+        "1 file is waiting to be indexed. They are not in this bundle. Run `groundly index demo`."
+        in exported.stdout
+    )
+    with zipfile.ZipFile(bundle) as packed:
+        names = packed.namelist()
+    assert any(n.startswith("materials/") for n in names)
+    assert not any(n.endswith("Lectures/02-memory.pdf") for n in names)

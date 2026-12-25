@@ -7,6 +7,7 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import type { FailedFile } from "#lib/course/failed.js";
+  import { leftOut } from "#lib/course/waiting.js";
   import { endedReading, jobWords } from "#lib/courses/line.js";
   import { FINISHED, type JobInfo } from "#lib/jobs/queries.js";
   import { isPdf, materialHref } from "#lib/subjects/material.js";
@@ -156,6 +157,10 @@
 {:else if results.isFetching}
   <p class="text-muted-foreground">Searching…</p>
 {:else if results.data}
+  {@const note = leftOut(results.data.waiting, results.data.failed)}
+  {#if note}
+    <p class="text-sm">{note} Their text is not in these results. Read the folder again to include them.</p>
+  {/if}
   <ol class="flex flex-col gap-3">
     {#each results.data.hits as hit, i (i)}
       <li class="rounded-md border bg-card p-4 [overflow-wrap:anywhere]">
@@ -172,10 +177,6 @@
             {hit.uri}
           {/if}
           {#if !hit.available}<span class="ml-2 rounded border border-destructive px-1 text-destructive">unavailable</span>{/if}
-          {#if hit.stale}<span
-              class="ml-2 rounded border px-1"
-              title="From an earlier version of the file: it changed and has not been indexed again yet">stale</span
-            >{/if}
         </div>
         {#if hit.heading_path}<div class="mt-1 text-sm font-medium">{hit.heading_path}</div>{/if}
         <p class="mt-2 text-sm whitespace-pre-wrap">{hit.text}</p>
@@ -222,6 +223,9 @@
   <h2 class="text-sm font-semibold">
     Files{#if course}&nbsp;· {course.materials} {course.materials === 1 ? "material" : "materials"}{/if}
   </h2>
+  {#if course?.waiting}
+    <p class="text-sm text-muted-foreground">{course.waiting} waiting to be indexed</p>
+  {/if}
   {#if outline}
     <SourceTree subject={outline.subject} sources={outline.sources} {copied} />
   {:else if outlinePending}

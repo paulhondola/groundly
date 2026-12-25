@@ -287,13 +287,13 @@ async def test_an_unknown_path_and_an_unindexed_subject_are_tool_errors(core, tm
         with pytest.raises(ToolError) as unknown:
             await _call(mcp, "outline", path="nope")
         assert str(unknown.value) == str(UnknownPath("demo", "nope"))
-        for tool, arguments in (
-            ("outline", {"path": "corpus"}),
-            ("submit_tree", {"tree": [topic]}),
-        ):
-            with pytest.raises(ToolError) as unindexed:
-                await _call(mcp, tool, **arguments)
-            assert str(unindexed.value) == str(IndexNotBuilt("demo"))
+        # A source with no found file is an unknown path, its own name included.
+        with pytest.raises(ToolError) as empty:
+            await _call(mcp, "outline", path="corpus")
+        assert str(empty.value) == str(UnknownPath("demo", "corpus"))
+        with pytest.raises(ToolError) as unindexed:
+            await _call(mcp, "submit_tree", tree=[topic])
+        assert str(unindexed.value) == str(IndexNotBuilt("demo"))
 
 
 async def test_the_relay_maps_a_course_as_the_server_does(core, tmp_path):

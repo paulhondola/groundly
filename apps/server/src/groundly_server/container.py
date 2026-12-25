@@ -54,7 +54,6 @@ from groundly_server.modules.grounding.ports import (
     BankFiles,
     BankStore,
     CourseFiles,
-    HeldFiles,
     MapStore,
     PassageLookup,
     PassagePages,
@@ -391,7 +390,7 @@ class CoreSubjectFacts:
         return self._catalog.exists(subject)
 
     async def indexed(self, subject: str) -> bool:
-        return any(m.status == "indexed" for m in await self._catalog.materials(subject))
+        return any(m.searchable for m in await self._catalog.materials(subject))
 
     async def mapped(self, subject: str) -> bool:
         # ponytail: reads the whole map (150 topics at most); add a count if listing is slow
@@ -611,7 +610,6 @@ class CoreProvider(Provider):
             RagSearcher,
             PassageSearch,
             PassageLookup,
-            HeldFiles,
             PassagePages,
             RagAdmin,
             ModelAdmin,

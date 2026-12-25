@@ -10,13 +10,14 @@ from groundly_server.modules.retrieval.domain import (
     citation_uri,
     parse_citation_uri,
 )
-from groundly_server.modules.retrieval.ports import UnknownMaterial
+from groundly_server.modules.retrieval.ports import NotSearchable, UnknownMaterial
 
 __all__ = [
     "Citation",
     "GetHeadings",
     "GetPage",
     "InvalidCitation",
+    "NotSearchable",
     "Search",
     "UnknownMaterial",
     "UnknownPath",

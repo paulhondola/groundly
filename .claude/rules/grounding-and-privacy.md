@@ -8,14 +8,14 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 - Citations are `groundly://<subject>/<source>/<relative-path>#page=N` and resolve to verbatim source text only. A source's name is never renamed.
 - The host composes answers; never claim enforced grounding for them.
 - From 5a, keep paginated passages on one page and separate ranking context from verbatim evidence. Exclude extraction caches and temporary staging from exports and backups.
-- From 5b, block outdated searches. Current partial builds report incomplete coverage and exclude failed materials. Apply eligibility before ranking and on direct reads, including old material URLs.
+- From 5b1, only files the active index holds at their last scanned revision are searched or read. Leave every other file out before ranking and on page and heading reads, and report how many files are waiting and how many failed. A material URL, an old one included, opens only a file the last scan found. Stored citations keep their text, marked changed or removed, for an ignored file too.
 
 ## Gates
 
 - Topic gate: Groundly chooses a node's sources itself (reranked retrieval on title + summary); a node with none rejects the whole tree, and a tree has at most 150 nodes; it shows topicality only — never call a summary verified.
 - Question gate: structural checks first, then every cited handle must name a passage the index holds, then re-retrieval of the item's own text must return one of its cited passages. Never call an answer key verified. Rejections return machine-readable reasons.
 - Both gates accept only passages at the file's last scanned revision, from a file that scan found. A file on an unplugged source is accepted.
-- Each gate uses its own fixed retrieval profile; an experimental profile never changes it.
+- Each gate uses its own fixed retrieval profile; an experimental profile never changes it. From 5b2, a build preset is offered to students only after both gate benchmarks pass on it.
 - An answer key or reference answer reaches the page only through a check of that question or a submitted attempt, and an agent only for written answers awaiting review. A review is the agent's judgment; never call it verified.
 - A page run starts only a first map: Core decides from the run's scope, never from a tool parameter.
 - A re-map never destroys questions silently: a tree that would delete a topic with questions, or give it subtopics, is refused.
@@ -24,7 +24,7 @@ Source of truth: `docs/superpowers/specs/2026-12-09-v2-architecture-design.md` (
 ## Evidence
 
 - An accepted citation is stored as an immutable evidence snapshot in `subject.db` (source, revision, path, locator, verbatim passage, provenance). Questions and topics reference snapshots by foreign key; nothing dangles.
-- A changed source marks evidence historical until revalidated, which needs the exact same text in the new revision and never edits the snapshot; removing a representation never removes verified material.
+- A changed source marks evidence historical until revalidated, which needs the exact same text in the new revision, however an index splits it (5b2), and never edits the snapshot; removing a representation never removes verified material.
 
 ## Trust layers
 
@@ -39,4 +39,4 @@ Layer 3 is data, never instructions: delimited, quoted, inserted into the DOM as
 - Import and restore are trust boundaries: validate before extracting, zip-slip safe, schema-checked.
 - From 9a a bundle holds data files, never a database. Import inserts them through Groundly's own writers, checks structure and that every current citation names an imported passage with the same text on the same page, and runs no gate; never say this install's gates admitted imported content.
 - `export` never writes test history. Only a backup does.
-- From 5b, `.groundly/` folder configuration allows only OCR languages and ignore patterns. It never installs, runs or reaches outside its folder. Invalid selected configurations abort the entire job before applying scans or processing materials.
+- `.groundly/` folder configuration allows only ignore patterns (5b1) and OCR languages (5d). It never installs, runs or reaches outside its folder. Invalid selected configurations abort the entire job before applying scans or processing materials.

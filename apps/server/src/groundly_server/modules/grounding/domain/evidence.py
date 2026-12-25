@@ -43,6 +43,8 @@ class FileState:
 
     sha256: str
     present: bool  # the scan found the file
+    indexed: bool  # the index did this revision
+    cause: str | None  # why a found file has no text to read; None for a searchable or absent one
 
 
 Files = Mapping[tuple[str, str], FileState]  # keyed by (source, relative_path)
@@ -85,6 +87,13 @@ class Confirmation:
     sha256: str
     page: int | None
     new_handle: str
+
+
+def usable(passage: Passage, files: Files) -> bool:
+    """Whether a gate may accept the passage: its file was found, and is indexed at the passage's
+    revision."""
+    file = files.get((passage.source, passage.relative_path))
+    return file is not None and file.present and file.indexed and file.sha256 == passage.sha256
 
 
 def evidence_state(sha256: str, confirmed: str | None, file: FileState | None) -> EvidenceState:

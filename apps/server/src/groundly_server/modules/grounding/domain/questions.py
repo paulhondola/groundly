@@ -11,7 +11,7 @@ from groundly_server.modules.grounding.domain.evidence import (
     Evidence,
     Files,
     Passage,
-    evidence_state,
+    usable,
 )
 
 MAX_QUESTIONS, MAX_BANK, MAX_HANDLES = 50, 200, 5
@@ -237,19 +237,26 @@ def question_query(q: QuestionDraft) -> str:
     return "\n".join([q.stem, *([q.code] if q.code else []), *answer])
 
 
-def outdated(passages: Sequence[Passage], files: Files, subject: str) -> Fault | None:
+def outdated(passages: Sequence[Passage], files: Files) -> Fault | None:
     for p in passages:
-        if evidence_state(p.sha256, None, files.get((p.source, p.relative_path))) != "current":
-            return Fault(
-                "sources_outdated",
-                f"{p.relative_path} changed or was deleted since it was indexed — run "
-                f"`groundly index {subject}`, then read the topic again",
+        if usable(p, files):
+            continue
+        file = files.get((p.source, p.relative_path))
+        if file is None or not file.present:
+            why = (
+                "is no longer in the course's folders — search again and cite a passage from "
+                "the new results"
             )
+        else:
+            why = file.cause or (
+                "changed during this check — search again and cite a passage from the new results"
+            )
+        return Fault("sources_outdated", f"{p.relative_path} {why}")
     return None
 
 
 def settle(
-    checked: Sequence[Checked], stems: AbstractSet[str], stored: int, files: Files, subject: str
+    checked: Sequence[Checked], stems: AbstractSet[str], stored: int, files: Files
 ) -> tuple[list[Checked], list[tuple[int, Fault]]]:
     """Decide each question in call order. An accepted question's stem and place count against
     the ones after it; a rejected one counts for nothing."""
@@ -257,7 +264,7 @@ def settle(
     accepted: list[Checked] = []
     rejected: list[tuple[int, Fault]] = []
     for c in checked:
-        fault = _room(c.question, seen, count) or c.fault or outdated(c.passages, files, subject)
+        fault = _room(c.question, seen, count) or c.fault or outdated(c.passages, files)
         if fault is None and not c.found:
             fault = Fault(
                 "not_answerable_from_sources",

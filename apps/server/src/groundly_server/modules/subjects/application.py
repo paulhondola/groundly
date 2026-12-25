@@ -3,7 +3,7 @@
 import asyncio
 import os
 import threading
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -45,6 +45,7 @@ from groundly_server.modules.subjects.domain import (
     broken,
     build_outline,
     check_link,
+    coverage,
     failed_files,
     within,
 )
@@ -89,14 +90,17 @@ async def _info(
 ) -> SubjectInfo:
     presence = await _source_presence(registry.sources(manifest.name))
     materials = await store.materials(manifest.name)
+    unread = coverage(materials)
     return SubjectInfo(
         name=manifest.name,
         title=manifest.title,
-        materials=len(materials),
-        indexed=any(m.status == "indexed" for m in materials),
+        materials=sum(m.available for m in materials),
+        indexed=any(m.searchable for m in materials),
         mapped=await maps.mapped(manifest.name),
         sources=[SourceInfo(name=s.name, available=a, mode=s.mode) for s, a in presence.items()],
         created_at=manifest.created_at,
+        waiting=unread.waiting,
+        failed=unread.failed,
     )
 
 
@@ -255,10 +259,10 @@ class SubjectCatalog:
     async def save(self, subject: str, materials: list[Material]) -> None:
         await self._store.save(subject, materials)
 
-    async def set_available(
-        self, subject: str, keys: list[tuple[str, str]], available: bool
+    async def record_scan(
+        self, subject: str, materials: list[Material], held: Collection[tuple[str, str, str]]
     ) -> None:
-        await self._store.set_available(subject, keys, available)
+        await self._store.record_scan(subject, materials, held)
 
     async def source_availability(self, subject: str) -> dict[str, bool]:
         return await source_availability(self._registry, subject)
@@ -435,6 +439,9 @@ class OpenMaterialHandler:
             materials = await self._store.materials(subject)
         except (SubjectNotFound, SourcesFileInvalid, StoreTooNew, OSError) as exc:
             raise MaterialUnreadable("unknown material") from exc
-        if not any((m.source, m.relative_path) == (source, q.relative_path) for m in materials):
+        if not any(
+            m.available and (m.source, m.relative_path) == (source, q.relative_path)
+            for m in materials
+        ):
             raise MaterialUnreadable("unknown material")
         return await asyncio.to_thread(self._files.open_pdf, root, q.relative_path)

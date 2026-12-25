@@ -6,6 +6,7 @@ import threading
 
 import pytest
 from groundly_contracts.acp import BridgeEvent, Provider
+from groundly_server.container import CoreSubjectFacts
 from groundly_server.modules.jobs import Job
 from groundly_server.modules.runs import (
     TOOLS,
@@ -28,7 +29,10 @@ from groundly_server.modules.runs.application import (
     StartRunHandler,
 )
 from groundly_server.modules.runs.domain import RunTopic
-from groundly_server.modules.subjects import InvalidSubjectName, SubjectNotFound
+from groundly_server.modules.subjects import InvalidSubjectName, Material, SubjectNotFound
+from groundly_server.settings import Settings
+
+from tests.server.fakes import InMemorySubjectStore
 
 CLAUDE = Provider(id="claude", label="Claude", available=True, cause=None, install_command=None)
 MISSING = CLAUDE.model_copy(
@@ -197,6 +201,26 @@ async def test_each_refusal_has_its_cause(flow, topic_id, change, error, cause):
         if change is _unsupported:
             expected = "sudo apt install x"
         assert refused.value.install_command == expected
+
+
+@pytest.mark.parametrize(
+    "files",
+    [[(False, "indexed")], [(True, None)]],
+    ids=["every file deleted", "every file waiting"],
+)
+async def test_a_map_run_needs_a_searchable_file(tmp_path, files):
+    catalog = InMemorySubjectStore()
+    await catalog.save(
+        "os",
+        [
+            Material("course", f"{n}.pdf", "a", 1, 1, status, available, 1, 1, None, "now")
+            for n, (available, status) in enumerate(files)
+        ],
+    )
+    w = World()
+    w.facts.indexed = CoreSubjectFacts(Settings(home=tmp_path), catalog, None, None, None).indexed
+    with pytest.raises(NotEligible, match="index the course first"):
+        await w.request("map", None, subject="os")
 
 
 async def test_a_subject_name_that_is_not_one_reaches_no_prompt():

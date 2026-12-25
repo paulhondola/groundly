@@ -7,6 +7,7 @@ from typing import ClassVar
 
 import httpx
 import pytest
+import typer
 from groundly_cli import app as cli
 from groundly_cli.app import app
 from groundly_client import Client, GroundlyError, NotRunning
@@ -381,7 +382,6 @@ def test_search_explain_formats_absent_channels_and_optional_rerank(monkeypatch)
                         text="first chunk",
                         score=0.91,
                         available=True,
-                        stale=False,
                     ),
                     SearchHit(
                         uri="groundly://demo/corpus/b.pdf#page=2",
@@ -393,7 +393,6 @@ def test_search_explain_formats_absent_channels_and_optional_rerank(monkeypatch)
                         text="second chunk",
                         score=1 / 61,
                         available=True,
-                        stale=False,
                     ),
                 ],
                 explain=[
@@ -410,6 +409,8 @@ def test_search_explain_formats_absent_channels_and_optional_rerank(monkeypatch)
                         rerank_score=None,
                     ),
                 ],
+                waiting=0,
+                failed=0,
             )
 
     monkeypatch.setattr(cli, "Client", FakeSearchClient)
@@ -441,6 +442,8 @@ class FakeSubjects:
                     indexed=True,
                     mapped=True,
                     created_at="t",
+                    waiting=0,
+                    failed=0,
                     sources=[
                         SourceInfo(name="corpus", available=False),
                         SourceInfo(name="labs", available=True),
@@ -454,6 +457,8 @@ class FakeSubjects:
                     indexed=False,
                     mapped=False,
                     created_at="t",
+                    waiting=0,
+                    failed=0,
                 ),
             ],
             broken=[BrokenSubject(name="ml", error="sources.toml: file: bad")],
@@ -469,6 +474,8 @@ class FakeSubjects:
             indexed=False,
             mapped=False,
             created_at="t",
+            waiting=0,
+            failed=0,
         )
 
     def remove(self, subject):
@@ -1395,6 +1402,7 @@ async def test_a_real_core_names_how_each_run_ended(tmp_path, monkeypatch, cache
 class FakeExporter:
     calls: ClassVar[list] = []
     refusal: ClassVar[str | None] = None
+    counts: ClassVar[tuple[int, int]] = (0, 0)
 
     def __init__(self, base_url: str | None = None) -> None:
         pass
@@ -1407,6 +1415,8 @@ class FakeExporter:
             subject=subject,
             parts=[ExportPart(name="materials", size=2_500_000, count=12)],
             sentence=f"this bundle contains only the files indexed in {subject}",
+            waiting=self.counts[0],
+            failed=self.counts[1],
         )
 
     def export(self, subject, to, parts=None):
@@ -1420,6 +1430,7 @@ def exporter(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     FakeExporter.calls.clear()
     FakeExporter.refusal = None
+    FakeExporter.counts = (0, 0)
     return FakeExporter
 
 
@@ -1577,6 +1588,8 @@ def test_text_from_the_server_is_printed_without_control_characters(importer, mo
                     indexed=True,
                     mapped=False,
                     created_at="t",
+                    waiting=0,
+                    failed=0,
                 )
             ],
             broken=[],
@@ -1593,13 +1606,14 @@ def test_text_from_the_server_is_printed_without_control_characters(importer, mo
         text=HOSTILE,
         score=1.0,
         available=True,
-        stale=False,
         handle="0" * 16,
     )
     monkeypatch.setattr(
         FakeImporter,
         "search",
-        lambda self, *a, **k: SearchResult(subject="apd", query="q", hits=[hit]),
+        lambda self, *a, **k: SearchResult(
+            subject="apd", query="q", hits=[hit], waiting=0, failed=0
+        ),
         raising=False,
     )
     r = CliRunner().invoke(app, ["search", "apd", "q"])
@@ -1633,3 +1647,119 @@ def test_export_to_a_folder_that_is_not_there_is_refused_before_core_is_asked(
 def test_job_help_covers_import_jobs(verb):
     help_text = " ".join(CliRunner().invoke(app, ["jobs", verb, "--help"]).output.split())
     assert "import" in help_text
+
+
+@pytest.mark.parametrize(
+    ("waiting", "failed", "said"),
+    [
+        (0, 0, None),
+        (1, 0, "1 file is waiting to be indexed."),
+        (12, 0, "12 files are waiting to be indexed."),
+        (0, 1, "1 file failed to be indexed."),
+        (0, 12, "12 files failed to be indexed."),
+        (1, 1, "1 file is waiting to be indexed and 1 failed."),
+        (1, 12, "1 file is waiting to be indexed and 12 failed."),
+        (12, 1, "12 files are waiting to be indexed and 1 failed."),
+        (12, 12, "12 files are waiting to be indexed and 12 failed."),
+    ],
+)
+def test_the_counts_read_as_a_sentence(waiting, failed, said):
+    assert cli._left_out(waiting, failed) == said
+
+
+@pytest.mark.parametrize("found", [True, False])
+def test_search_says_what_its_results_lack(monkeypatch, found):
+    hit = SearchHit(
+        uri="groundly://apd/course/a.pdf#page=1",
+        text="words",
+        score=1.0,
+        heading_path="",
+        page=1,
+        handle="h",
+        source="course",
+        relative_path="a.pdf",
+        available=True,
+    )
+    counts = {"waiting": 12, "failed": 1}
+
+    class Searching:
+        def search(self, subject, query, k, **_):
+            return SearchResult(subject=subject, query=query, hits=[hit] if found else [], **counts)
+
+    monkeypatch.setattr(cli, "Client", Searching)
+    note = (
+        "12 files are waiting to be indexed and 1 failed. Their text is not in these results. "
+        "Run `groundly index apd`."
+    )
+    r = CliRunner().invoke(app, ["search", "apd", "q"])
+    assert r.exit_code == 0, r.output
+    assert r.output.splitlines()[-1] == note
+    assert r.output.count(note) == 1 and (len(r.output.splitlines()) > 1) is found
+
+    counts.update(waiting=0, failed=0)
+    assert "groundly index" not in CliRunner().invoke(app, ["search", "apd", "q"]).output
+
+
+def test_subjects_shows_waiting_and_failed(monkeypatch):
+    def info(name, waiting, failed):
+        return SubjectInfo(
+            name=name,
+            title=None,
+            materials=20,
+            sources=[SourceInfo(name="corpus", available=False)],
+            indexed=True,
+            mapped=False,
+            created_at="t",
+            waiting=waiting,
+            failed=failed,
+        )
+
+    class Listing:
+        def subjects(self):
+            infos = [info("a", 12, 1), info("b", 1, 0), info("c", 0, 2)]
+            return SubjectList(subjects=infos, broken=[])
+
+    monkeypatch.setattr(cli, "Client", Listing)
+    r = CliRunner().invoke(app, ["subjects"])
+    assert r.exit_code == 0, r.output
+    start = "20 materials  unavailable: corpus"
+    assert r.stdout.splitlines() == [
+        f"a  {start}  12 waiting  1 failed",
+        f"b  {start}  1 waiting",
+        f"c  {start}  2 failed",
+    ]
+
+
+@pytest.mark.parametrize("flags", [[], ["-y"]], ids=["asked", "yes"])
+def test_export_says_what_the_bundle_lacks(exporter, tmp_path, flags):
+    exporter.counts = (12, 1)
+    (tmp_path / "apd.groundly").write_bytes(b"old")
+    r = CliRunner().invoke(app, ["export", "apd", *flags], input="y\n")
+    assert r.exit_code == 0, r.output
+    note = (
+        "12 files are waiting to be indexed and 1 failed. They are not in this bundle. "
+        "Run `groundly index apd`."
+    )
+    assert r.output.index("12 files\n") < r.output.index(note) < r.output.index("wrote ")
+    if not flags:
+        assert r.output.index(note) < r.output.index("Replace ")
+
+    exporter.counts = (0, 0)
+    assert "groundly index" not in CliRunner().invoke(app, ["export", "apd", "-y"]).output
+
+
+def _commands(command, path: tuple[str, ...] = ()):
+    yield path
+    for name, sub in getattr(command, "commands", {}).items():
+        yield from _commands(sub, (*path, name))
+
+
+def test_no_command_mentions_stale():
+    paths = list(_commands(typer.main.get_command(app)))
+    assert ("search",) in paths
+    for path in paths:
+        r = CliRunner().invoke(app, [*path, "--help"])
+        assert r.exit_code == 0, r.output
+        assert "stale" not in r.output.lower(), path
+    for source in Path(cli.__file__).parent.glob("*.py"):
+        assert "stale" not in source.read_text(encoding="utf-8").lower(), source.name

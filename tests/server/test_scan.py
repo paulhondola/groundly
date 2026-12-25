@@ -13,8 +13,10 @@ from groundly_server.modules.indexing.domain import (
     CopyFailed,
     DiskFile,
     FileClass,
+    IgnoreRules,
     Recorded,
     SourcePlan,
+    parse_rules,
     plan_source,
 )
 from groundly_server.modules.subjects.application import link_source
@@ -48,7 +50,6 @@ def test_classification_after_edits_additions_and_deletions():
         "d": FileClass.NEW,
     }
     assert [f.relative_path for f in plan.files] == ["a", "b", "c", "d"]
-    assert [f.relative_path for f in plan.to_index()] == ["b", "d"]
 
 
 def test_the_fast_path_never_reads_an_unchanged_file():
@@ -66,14 +67,18 @@ def test_a_failed_file_is_retried_even_on_the_fast_path():
     recorded = {"a": _rec("x", status="failed")}
     plan = plan_source("s", {"a": DiskFile("a", P, 5, 9)}, recorded, _no_read)
     assert plan.files[0].cls is FileClass.RETRY
-    assert plan.to_index() == plan.files
+
+
+def test_a_file_without_an_outcome_is_retried_even_when_it_returns():
+    recorded = {"a": Recorded("x", 5, 9, None, False)}
+    plan = plan_source("s", {"a": DiskFile("a", P, 5, 9)}, recorded, _no_read)
+    assert plan.files[0].cls is FileClass.RETRY
 
 
 def test_a_returned_file_is_marked_available_without_reprocessing():
     recorded = {"a": _rec("x", available=False)}
     plan = plan_source("s", {"a": DiskFile("a", P, 5, 9)}, recorded, _no_read)
     assert plan.files[0].cls is FileClass.RETURNED
-    assert plan.to_index() == []
 
 
 def test_a_missing_source_folder_marks_nothing_missing():
@@ -92,8 +97,7 @@ def test_an_unreadable_file_is_named():
 
     plan = plan_source("s", {"a": DiskFile("a", P, 5, 9)}, {}, denied)
     assert plan.files[0].cls is FileClass.UNREADABLE
-    assert plan.files[0].error is not None and plan.files[0].error.startswith("cannot read: ")
-    assert plan.to_index() == []
+    assert plan.files[0].error == "cannot read: PermissionError"
 
 
 def test_the_walk_skips_tooling_and_reports_symlinks(tmp_path: Path):
@@ -164,6 +168,47 @@ def test_a_root_that_resolves_elsewhere_is_not_walked(tmp_path):
     (real / "a.md").write_text("a")
     (tmp_path / "link").symlink_to(real)
     assert walk_source(tmp_path / "link") is None
+
+
+def _rules(text: str) -> IgnoreRules:
+    rules, faults = parse_rules(text.encode())
+    assert rules is not None, faults
+    return rules
+
+
+def _tree(root: Path, *files: str) -> Path:
+    for rel in files:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(rel)
+    return root
+
+
+def test_an_ignored_folder_is_not_entered(tmp_path: Path):
+    root = _tree(tmp_path.resolve(), "a.md", "lab/b.md", "locked/c.md", "other/d.md")
+    (root / "linked").symlink_to(root / "other")
+    (root / "kept").symlink_to(root / "other")
+    (root / "locked").chmod(0)
+    try:
+        walk = walk_source(root, _rules("lab/\nlocked/\nlinked\nkept/\n"))
+    finally:
+        (root / "locked").chmod(0o700)
+    assert list(walk.files) == ["a.md", "other/d.md"]
+    # `kept/` names folders only, and a link to one is not a folder.
+    assert walk.symlinks == ["kept"]
+    assert walk.unlisted == []
+
+
+def test_no_rule_brings_back_a_fixed_exclusion(tmp_path: Path):
+    root = _tree(tmp_path.resolve(), "node_modules/x.md", ".hidden/y.md", ".a.pdf", "b.md")
+    walk = walk_source(root, _rules("!node_modules/\n!.hidden/\n!.a.pdf\n"))
+    assert list(walk.files) == ["b.md"]
+
+
+def test_a_known_file_under_an_unlisted_folder_is_missing_once_a_rule_covers_it():
+    recorded = {"sub/a.pdf": _rec("x"), "sub/b.md": _rec("y")}
+    ignored = _rules("*.pdf\n").covers
+    plan = plan_source("s", {}, recorded, _no_read, unlisted=["sub"], ignored=ignored)
+    assert [(f.relative_path, f.cls) for f in plan.files] == [("sub/a.pdf", FileClass.MISSING)]
 
 
 class Copied:
@@ -390,6 +435,66 @@ async def test_an_empty_folder_fails_while_the_copy_holds_files(tmp_path: Path):
     with pytest.raises(CopyFailed, match=f"{c.folder} holds no file"):
         await c.mirror()
     assert _snapshot(c.copy) == before
+
+
+def _copy_holds(c: Copied) -> dict[str, bytes]:
+    return {k: v[0] for k, v in _files(c.copy).items()}
+
+
+async def test_the_mirror_applies_the_originals_rules_and_keeps_them(tmp_path: Path):
+    c = Copied(
+        tmp_path,
+        {"a.md": "a", "draft.md": "d", "lab/b.md": "b", ".groundly/ignore": "draft.md\nlab/\n"},
+    )
+    run = await c.mirror()
+    assert _copy_holds(c) == {"a.md": b"a", ".groundly/ignore": b"draft.md\nlab/\n"}
+    assert [f.relative_path for f in run.result.files] == ["a.md"]
+
+
+async def test_a_copy_without_rules_drops_the_old_ones(tmp_path: Path):
+    c = Copied(tmp_path, {"a.md": "a", "draft.md": "d", ".groundly/ignore": "draft.md\n"})
+    await c.mirror()
+    (c.folder / ".groundly" / "ignore").unlink()
+    run = await c.mirror()
+    assert _copy_holds(c) == {"a.md": b"a", "draft.md": b"d"}
+    assert {f.relative_path: f.status for f in run.result.files} == {
+        "a.md": "unchanged",
+        "draft.md": "indexed",
+    }
+
+
+async def test_rules_that_ignore_everything_empty_the_copy(tmp_path: Path):
+    c = Copied(tmp_path, {"a.md": "a", "lab/b.md": "b"})
+    await c.mirror()
+    c.write({".groundly/ignore": "*.md\n"})
+    run = await c.mirror()
+    assert _copy_holds(c) == {".groundly/ignore": b"*.md\n"}
+    assert {f.relative_path: f.status for f in run.result.files} == {
+        "a.md": "missing",
+        "lab/b.md": "missing",
+    }
+    assert c.world.rag.held == {}
+
+
+@pytest.mark.parametrize("rules", [None, "lab/\n"], ids=["no rules", "an ignored empty folder"])
+async def test_an_empty_original_still_fails(tmp_path: Path, rules):
+    c = Copied(tmp_path, {"a.md": "a"})
+    await c.mirror()
+    before = _snapshot(c.copy)
+    (c.folder / "a.md").unlink()
+    if rules:
+        (c.folder / "lab").mkdir()
+        c.write({".groundly/ignore": rules})
+    with pytest.raises(CopyFailed, match=f"{c.folder} holds no file"):
+        await c.mirror()
+    assert _snapshot(c.copy) == before and c.staging() == []
+
+
+async def test_the_copy_gets_the_bytes_that_were_checked(tmp_path, monkeypatch):
+    c = Copied(tmp_path, {"a.md": "a", "b.md": "b", ".groundly/ignore": "# checked\n"})
+    _on_second_copy(monkeypatch, lambda: c.write({".groundly/ignore": "*.md\n"}))
+    await c.mirror()
+    assert _copy_holds(c) == {"a.md": b"a", "b.md": b"b", ".groundly/ignore": b"# checked\n"}
 
 
 async def test_a_swap_whose_second_rename_fails_puts_the_copy_back(tmp_path, monkeypatch):

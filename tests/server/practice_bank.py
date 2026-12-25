@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 
 from groundly_server.infra.progress_db import ProgressDatabase
-from groundly_server.infra.subject_db import SubjectDatabase, materials_table
+from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.grounding import RemoveQuestions
 from groundly_server.modules.grounding.adapters import SqlBankStore, SqlMapStore, SqlQuestionStore
 from groundly_server.modules.grounding.application import BankReader, RemoveQuestionsHandler
@@ -43,7 +43,9 @@ from groundly_server.modules.practice.application import (
 from groundly_server.modules.subjects import Manifest, Source
 from groundly_server.modules.subjects.adapters import FileRegistry
 from groundly_server.modules.subjects.application import SubjectCatalog
-from sqlalchemy import insert, text, update
+from sqlalchemy import text
+
+from tests.server.material_rows import change_material, insert_material
 
 KINDS = ("single", "single", "multiple", "single", "open")
 OPTIONS = {
@@ -131,19 +133,7 @@ class Bank:
     async def build(self):
         for path in ("a.pdf", "b.pdf"):
             with self.subject_db.engine("os").begin() as conn:
-                conn.execute(
-                    insert(materials_table).values(
-                        source="course",
-                        relative_path=path,
-                        sha256="s1",
-                        size=1,
-                        mtime_ns=1,
-                        status="indexed",
-                        available=True,
-                        chunks=1,
-                        indexed_at="t",
-                    )
-                )
+                insert_material(conn, path)
         subs = tuple(PlannedTopic(None, t, t, (passage(f"t-{t}"),), ()) for t in ("One", "Two"))
         await self.maps.replace("os", [PlannedTopic(None, "Big", "Big", (), subs)], ())
         (big,) = await self.maps.read("os")
@@ -226,11 +216,7 @@ class Bank:
 
     def change(self, path, **values):
         with self.subject_db.engine("os").begin() as conn:
-            conn.execute(
-                update(materials_table)
-                .where(materials_table.c.relative_path == path)
-                .values(**values)
-            )
+            change_material(conn, path, **values)
 
     def replace_bank(self):
         """The marker of a subject removed and added again."""

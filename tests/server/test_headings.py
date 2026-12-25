@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 from groundly_contracts.api import CourseOutline
 from groundly_contracts.rag import (
@@ -85,7 +87,7 @@ async def test_an_outline_path_reaches_rag_as_source_and_prefix(tmp_path, path, 
         w.rag.add(relative_path)
     result = await _headings(w, path)
     assert w.rag.requests == [RagHeadingsRequest(subject="demo", source="corpus", prefix=prefix)]
-    assert result.files and all(f.path.startswith(path) and not f.stale for f in result.files)
+    assert result.files and all(f.path.startswith(path) for f in result.files)
     assert all(f.path.startswith("corpus/") for f in result.files)
     assert result.files[0].headings[0].heading_path == "1 Processes"
     assert result.omitted == [] and result.not_indexed == [] and not result.truncated
@@ -120,17 +122,15 @@ async def test_an_unknown_subject_is_named(tmp_path):
         await _headings(w, "corpus", subject="nope")
 
 
-async def test_only_files_core_still_has_are_listed_and_edited_ones_are_stale(tmp_path):
+async def test_only_searchable_files_at_their_revision_are_listed(tmp_path):
     w = await _demo(tmp_path, "kept.md", "edited.md", **{"deleted.md": True})
     w.rag.add("kept.md")
     w.rag.add("edited.md", sha256=OLD)
     w.rag.add("deleted.md")
     w.rag.add("unknown.md")
     result = await _headings(w, "corpus")
-    assert [(f.path, f.stale) for f in result.files] == [
-        ("corpus/edited.md", True),
-        ("corpus/kept.md", False),
-    ]
+    assert [f.path for f in result.files] == ["corpus/kept.md"]
+    assert result.not_indexed == ["corpus/edited.md"]
 
 
 async def test_a_file_on_an_unplugged_source_is_listed(tmp_path):
@@ -158,29 +158,72 @@ async def test_headings_stop_at_the_budget_and_name_the_rest(tmp_path):
     assert whole.omitted == []
 
 
-async def test_files_the_index_lacks_are_named(tmp_path):
+async def test_found_files_without_text_are_named(tmp_path):
+    statuses = {"b-failed.md": "failed", "a-skipped.md": "skipped", "new.md": None}
     w = await _demo(
         tmp_path,
-        "b-failed.md",
-        "a-skipped.md",
-        "c-pending.md",
-        "edited.md",
+        *statuses,
+        "c-lost.md",
+        "kept.md",
         "Other/x.md",
-        statuses={"b-failed.md": "failed", "a-skipped.md": "skipped"},
+        statuses=statuses,
         **{"gone.md": True},
     )
-    w.rag.add("edited.md", sha256=OLD)
+    # The index still holds text of files that are not searchable.
+    for name in ("b-failed.md", "new.md", "gone.md", "kept.md"):
+        w.rag.add(name)
     result = await _headings(w, "corpus")
+    assert [f.path for f in result.files] == ["corpus/kept.md"]
     assert result.not_indexed == [
         "corpus/Other/x.md",
         "corpus/a-skipped.md",
         "corpus/b-failed.md",
-        "corpus/c-pending.md",
+        "corpus/c-lost.md",
+        "corpus/new.md",
     ]
-    assert [(f.path, f.stale) for f in result.files] == [("corpus/edited.md", True)]
     assert not result.truncated
     only = await _headings(w, "corpus/Other")
     assert only.not_indexed == ["corpus/Other/x.md"]
+
+
+async def test_a_path_whose_files_all_wait_never_asks_rag(tmp_path):
+    statuses = {"Lab/a.md": None, "Lab/b.md": "failed"}
+    w = await _demo(tmp_path, *statuses, "kept.md", statuses=statuses)
+    result = await _headings(w, "corpus/Lab")
+    assert (result.files, result.omitted) == ([], [])
+    assert result.not_indexed == ["corpus/Lab/a.md", "corpus/Lab/b.md"]
+    assert w.rag.requests == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"sha256": OLD, "status": None}, {"sha256": OLD}],
+    ids=["waiting", "indexed again"],
+)
+async def test_headings_of_a_file_that_changed_meanwhile_are_not_returned(tmp_path, change):
+    w = await _demo(tmp_path, "a.md", "b.md")
+    w.rag.add("a.md")
+    w.rag.add("b.md")
+    answer = w.rag.headings
+
+    async def scanned_meanwhile(request):
+        row = next(m for m in await w.store.materials("demo") if m.relative_path == "a.md")
+        await w.store.save("demo", [replace(row, **change)])
+        return await answer(request)
+
+    w.rag.headings = scanned_meanwhile
+    result = await _headings(w, "corpus")
+    assert [f.path for f in result.files] == ["corpus/b.md"]
+    assert result.not_indexed == ["corpus/a.md"]
+
+
+@pytest.mark.parametrize("path", ["corpus", "corpus/Lab", "corpus/Lab/gone.md"])
+async def test_a_path_without_a_found_file_is_unknown(tmp_path, path):
+    w = await _demo(tmp_path, **{"Lab/gone.md": True})
+    w.rag.add("Lab/gone.md")
+    with pytest.raises(UnknownPath):
+        await _headings(w, path)
+    assert w.rag.requests == []
 
 
 async def test_a_file_on_an_unplugged_source_that_the_index_lacks_is_listed(tmp_path):
@@ -221,3 +264,10 @@ async def test_a_file_larger_than_the_budget_comes_whole(tmp_path):
     result = await _headings(w, "corpus")
     assert [f.path for f in result.files] == [f"corpus/{names[0]}"]
     assert result.omitted and result.truncated
+
+
+async def test_an_unlisted_source_is_listed_until_the_next_scan(tmp_path):
+    w = await _demo(tmp_path, "a.md")
+    w.rag.add("a.md")
+    (tmp_path / "home" / "subjects" / "demo" / "sources.toml").write_text("")
+    assert [f.path for f in (await _headings(w, "corpus")).files] == ["corpus/a.md"]

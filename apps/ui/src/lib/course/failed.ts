@@ -43,7 +43,22 @@ function coveringItems(source: string, jobs: JobInfo[], details: Map<number, Job
   return [];
 }
 
-/** The outline's failures joined with those of the job that covered each source. */
+/** Adds each file below `node` to `found`, by source and path. */
+function statuses(
+  node: Schemas["OutlineNode"],
+  source: string,
+  path: string,
+  found: Map<string, string | null | undefined>,
+) {
+  for (const child of node.children ?? []) {
+    const below = path ? `${path}/${child.name}` : child.name;
+    if (child.kind === "file") found.set(`${source}\0${below}`, child.status);
+    else statuses(child, source, below, found);
+  }
+}
+
+/** The outline's failures joined with those of the job that covered each source. A file the
+ * outline's tree shows as anything but failed has changed since that job, and is left out. */
 export function failedFiles(
   outline: Schemas["SubjectOutline"],
   jobs: JobInfo[],
@@ -62,5 +77,9 @@ export function failedFiles(
         add({ source: name, path: item.relative_path, error: item.error });
     }
   }
-  return [...found.values()];
+  const shown = new Map<string, string | null | undefined>();
+  for (const source of outline.sources) statuses(source, source.name, "", shown);
+  return [...found]
+    .filter(([key]) => !shown.has(key) || shown.get(key) === "failed")
+    .map(([, file]) => file);
 }

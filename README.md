@@ -25,6 +25,21 @@ Version 2 is a rebuild in progress. It isn't released, but it runs from this che
 
 Agent runs from the page work on macOS and on Linux: Ubuntu 26.04, Debian 12 and 13, and Ubuntu 24.04 once its own bubblewrap profile is loaded, on x86-64 and arm64; not WSL. On Linux they also need a claude.ai sign-in and Node.js 22 or later. They are not available on Windows or WSL.
 
+## Keeping files out of a course
+
+Put a file of rules at `.groundly/ignore`, at the top of the folder you index. Its syntax is `.gitignore`'s, with paths relative to that folder, and the last rule that matches decides. This keeps every PDF under `old-exams` out of the course, except one:
+
+```gitignore
+old-exams/**/*.pdf
+!old-exams/sample.pdf
+```
+
+Then run `uv run groundly index <course>`. A file the rules leave out is treated like a deleted one: the job lists it as `missing`, and search and page reads no longer return its text. A rule Groundly can't read fails the run, which names the file and line and changes nothing.
+
+Ignoring a file doesn't remove the passages the topic map or the questions already cite. They stay visible there, and a bundle that holds the map or the questions carries them. With `index --copy`, write the rules in the original folder, because each copy replaces the copied ones.
+
+Search results and the course list count the files that are **waiting**: the last run found them, but their current text isn't indexed, because they are new or changed, or the run stopped before reaching them. Search leaves them out until you run `uv run groundly index <course>` with their folder connected. Failed files, whose text couldn't be read, are counted separately.
+
 ## Python development
 
 Run these commands from the worktree root with uv. The workspace shares one lockfile and defaults to Python 3.14. Members support Python 3.11 through 3.14.

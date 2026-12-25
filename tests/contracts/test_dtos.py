@@ -102,9 +102,8 @@ def test_explain_dtos_validate_bounds_and_extra_fields():
         text="t",
         score=0.9,
         available=True,
-        stale=False,
     )
-    res = SearchResult(subject="s", query="q", hits=[hit], explain=[pub])
+    res = SearchResult(subject="s", query="q", hits=[hit], explain=[pub], waiting=0, failed=0)
     assert res.explain == [pub]
     assert RagSearchRequest(subject="s", query="q").explain is False
     assert RagSearchRequest(subject="s", query="q").rerank is True

@@ -249,6 +249,7 @@
           mapFailed={tree.isError}
           indexed={course?.indexed}
           listFailed={subjects.isError}
+          unindexed={course?.waiting ?? 0}
           {strips}
           {mastery}
           bind:selectedId

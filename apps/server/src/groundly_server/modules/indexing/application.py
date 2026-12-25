@@ -7,6 +7,7 @@ import hashlib
 import logging
 import os
 import shutil
+import stat
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import aclosing
 from dataclasses import dataclass, field, replace
@@ -16,6 +17,7 @@ from typing import Literal
 from uuid import uuid4
 
 from groundly_contracts.api import CacheWarning, FileOutcome, IndexResult
+from groundly_contracts.paths import without_path
 from groundly_contracts.rag import (
     RagFile,
     RagFileOutcome,
@@ -29,13 +31,17 @@ from mediary.cqrs import Command, command
 from groundly_server.infra.threads import run_to_end
 from groundly_server.infra.workers import RagFailed, RagUnavailable
 from groundly_server.modules.indexing.domain import (
+    MAX_RULES_BYTES,
     CopyFailed,
     DiskFile,
     FileClass,
+    IgnoreRules,
+    IgnoreRulesFaulty,
     PlannedFile,
     Recorded,
     SourcePlan,
     UnknownSource,
+    parse_rules,
     plan_source,
 )
 from groundly_server.modules.indexing.ports import (
@@ -66,16 +72,102 @@ class Walk:
     unlisted: list[str]
 
 
-def walk_source(root: Path) -> Walk | None:
+_JUNCTION = 0xA0000003  # st_reparse_tag of a Windows junction
+_RULES_FLAGS = (
+    os.O_RDONLY
+    | getattr(os, "O_NOFOLLOW", 0)
+    | getattr(os, "O_NONBLOCK", 0)
+    | getattr(os, "O_BINARY", 0)
+)
+
+
+def _reachable(root: Path) -> bool:
+    """Whether a source's folder is a directory that is itself and can be listed and entered."""
+    try:
+        if not root.is_dir() or root.resolve() != root:
+            return False
+        with os.scandir(root):
+            pass
+    except OSError:
+        return False
+    return os.access(root, os.X_OK)
+
+
+def _is_link(st: os.stat_result) -> bool:
+    return stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) == _JUNCTION
+
+
+def _links_elsewhere(folder: Path) -> bool:
+    """A symlink or a Windows junction. A folder gone since it was listed is neither."""
+    try:
+        return _is_link(os.lstat(folder))
+    except OSError:
+        return False
+
+
+def read_rules(root: Path) -> tuple[IgnoreRules | None, list[str]]:
+    """The rules of a source's folder, or None without a file. The second item is what is wrong
+    with the file, each entry with its path."""
+    folder = root / ".groundly"
+    path = folder / "ignore"
+    looked_at = folder
+    # Both are looked at before anything is opened, so a pipe or device never is.
+    try:
+        st = os.lstat(folder)
+        if _is_link(st):
+            return None, [f"{folder} is a link — replace it with a folder"]
+        if not stat.S_ISDIR(st.st_mode):
+            return None, [f"{folder} is not a folder — rename or remove it"]
+        looked_at = path
+        st = os.lstat(path)
+        if _is_link(st):
+            return None, [f"{path} is a link — replace it with a file"]
+        not_text = f"{path} is not a text file — replace it with one"
+        if not stat.S_ISREG(st.st_mode):
+            return None, [not_text]
+        fd = os.open(path, _RULES_FLAGS)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None, [not_text]
+            with os.fdopen(fd, "rb", closefd=False) as file:
+                raw = file.read(MAX_RULES_BYTES + 1)
+        finally:
+            os.close(fd)
+    except FileNotFoundError:
+        return None, []
+    except OSError as exc:
+        return None, [f"{looked_at} cannot be read: {exc.strerror} — check its permissions"]
+    rules, faults = parse_rules(raw)
+    return rules, [f"{path}, {f}" if f.startswith("line ") else f"{path} {f}" for f in faults]
+
+
+def check_rules(folders: Mapping[str, Path]) -> dict[str, IgnoreRules | None]:
+    """By source, the rules of each folder that can be reached: one that can't is left out.
+    Raises IgnoreRulesFaulty with the faults of all of them."""
+    checked: dict[str, IgnoreRules | None] = {}
+    faults: list[str] = []
+    for name, root in folders.items():
+        if not _reachable(root):
+            continue
+        rules, wrong = read_rules(root)
+        # A folder unplugged during the read would look like one without a file.
+        if not _reachable(root):
+            continue
+        checked[name] = rules
+        faults += wrong
+    if faults:
+        raise IgnoreRulesFaulty(faults)
+    return checked
+
+
+def walk_source(root: Path, rules: IgnoreRules | None = None) -> Walk | None:
     """The regular, non-hidden files below a source folder, keyed by relative POSIX path. Hidden
-    and IGNORED_DIRS folders are not entered and symlinks are listed, never followed. None when
-    `root` is not a directory, resolves elsewhere or cannot be listed."""
-    if not root.is_dir():
-        return None
-    real_root = root.resolve()
+    and IGNORED_DIRS folders are not entered and links are listed, never followed. What
+    `rules` ignore is left out unmentioned, a folder without being entered. None when `root` is
+    not a directory, resolves elsewhere or cannot be listed."""
     # ponytail: the root is resolved once and must be itself; a swap between this check and
     # os.walk is still followed. os.fwalk from an O_NOFOLLOW dir fd closes it if that matters.
-    if real_root != root:
+    if not _reachable(root):
         return None
     files: dict[str, DiskFile] = {}
     symlinks: list[str] = []
@@ -96,25 +188,32 @@ def walk_source(root: Path) -> Walk | None:
         for d in sorted(dirnames):
             if d.startswith(".") or d in IGNORED_DIRS:
                 continue
-            if (here / d).is_symlink():
-                symlinks.append((here / d).relative_to(root).as_posix())
+            rel = (here / d).relative_to(root).as_posix()
+            link = _links_elsewhere(here / d)
+            if rules is not None and rules.ignores(rel, folder=not link):
+                continue
+            if link:
+                symlinks.append(rel)
             else:
                 kept.append(d)
         dirnames[:] = kept
         for name in sorted(filenames):
             path = here / name
             rel = path.relative_to(root).as_posix()
-            if name.startswith("."):
+            if name.startswith(".") or (rules is not None and rules.ignores(rel, folder=False)):
                 continue
             if path.is_symlink():
                 symlinks.append(rel)
                 continue
             if not path.is_file():
                 continue
-            if not path.resolve().is_relative_to(real_root):
+            if not path.resolve().is_relative_to(root):
                 outside.append(rel)
                 continue
-            st = path.stat()
+            try:
+                st = path.stat()
+            except FileNotFoundError:  # gone since `is_file`
+                continue
             files[rel] = DiskFile(rel, path, st.st_size, st.st_mtime_ns)
     if "." in unlisted:  # the root itself cannot be listed: the source is unreachable
         return None
@@ -129,11 +228,22 @@ def _copy(source: Path, target: Path) -> None:
         os.chflags(target, 0, follow_symlinks=False)
 
 
+def _write_rules(copy: Path, raw: bytes) -> None:
+    (copy / ".groundly").mkdir(parents=True, exist_ok=True)
+    (copy / ".groundly" / "ignore").write_bytes(raw)
+
+
+def _unreachable(folder: Path) -> CopyFailed:
+    return CopyFailed(f"cannot reach {folder} — is its drive plugged in? the copy is unchanged")
+
+
 def digest(f: DiskFile) -> str:
     """The file's sha256; raises OSError when it cannot be read."""
     with open(f.path, "rb") as fh:
         return hashlib.file_digest(fh, "sha256").hexdigest()
 
+
+_UNSHOWN_WORKER_CAUSE = "the file couldn't be read — index the subject again"
 
 Status = Literal["indexed", "failed", "skipped", "unchanged", "missing", "returned"]
 
@@ -156,10 +266,27 @@ def _outcome(
     )
 
 
+def _folder(root: Path) -> os.stat_result | None:
+    try:
+        return os.stat(root)
+    except OSError:
+        return None
+
+
+def _stayed(root: Path, before: os.stat_result | None) -> bool:
+    """Whether `root` can still be reached and is the folder `before` describes. A drive unplugged
+    during a scan drops names from the walk, fails reads, or leaves an empty folder behind."""
+    after = _folder(root)
+    if before is None or after is None:
+        return False
+    return os.path.samestat(before, after) and _reachable(root)
+
+
 def _scan(
     sources: list[Source],
     recorded: dict[str, dict[str, Recorded]],
     indexed: dict[str, dict[str, str]],
+    checked: Mapping[str, IgnoreRules | None],
 ) -> tuple[list[SourcePlan], list[FileOutcome]]:
     """A plan per source, and the paths the walk itself refused: symlinks, files resolving
     outside the source and folders that could not be listed."""
@@ -181,20 +308,28 @@ def _scan(
                 )
             )
             continue
-        walk = walk_source(source.path)
+        # A source `checked` lacks was unreachable then: its rules were not read, so it waits.
+        rules = checked.get(source.name)
+        before = _folder(source.path)
+        walk = walk_source(source.path, rules) if source.name in checked else None
         if walk is None:
             plans.append(plan_source(source.name, None, known, digest))
             continue
-        plans.append(
-            plan_source(
-                source.name,
-                walk.files,
-                known,
-                digest,
-                unlisted=walk.unlisted,
-                indexed=indexed.get(source.name, {}),
-            )
+        plan = plan_source(
+            source.name,
+            walk.files,
+            known,
+            digest,
+            unlisted=walk.unlisted,
+            indexed=indexed.get(source.name, {}),
+            ignored=rules.covers if rules is not None else lambda _: False,
         )
+        # Asked only once the files are hashed: what was read of a folder that did not stay
+        # says nothing about it.
+        if not _stayed(source.path, before):
+            plans.append(plan_source(source.name, None, known, digest))
+            continue
+        plans.append(plan)
         name = source.name
         refused += [
             _outcome(name, p, "skipped", error="symlink — not followed") for p in walk.symlinks
@@ -238,52 +373,87 @@ class IndexRun:
 def _reconciliation_targets(
     plans: list[SourcePlan],
     rows: dict[tuple[str, str], Material],
-    committed_indexed: dict[tuple[str, str], str],
-    newly_skipped: set[tuple[str, str]],
-    recorded: dict[str, dict[str, Recorded]],
+    checked: Mapping[str, IgnoreRules | None],
 ) -> tuple[list[RagIndexedFile], list[RelativeFile]]:
-    """Collect confirmed current file revisions and explicit removals from available plans only."""
+    """From the materials as indexing left them: the searchable revisions of the files found, and
+    the files whose passages go. A plan that found no file removes only what a rule covers: an
+    unplugged drive can leave an empty folder behind."""
     current: list[RagIndexedFile] = []
     removed: list[RelativeFile] = []
     for plan in plans:
+        found = [f for f in plan.files if f.cls is not FileClass.MISSING]
         if not plan.available:
             continue
-        disk_keys: set[tuple[str, str]] = set()
-        for f in plan.files:
-            key = (f.source, f.relative_path)
-            if f.cls is not FileClass.MISSING:
-                disk_keys.add(key)
-            if f.cls in (FileClass.UNCHANGED, FileClass.RETURNED):
-                row = rows[key]
-                if row.status == "indexed" and f.sha256 is not None:
-                    current.append(
-                        RagIndexedFile(
-                            source=f.source, relative_path=f.relative_path, sha256=f.sha256
-                        )
+        rules = checked.get(plan.source)
+        for f in found:
+            row = rows.get((f.source, f.relative_path))
+            if row is None:
+                continue
+            if row.searchable:
+                current.append(
+                    RagIndexedFile(
+                        source=f.source, relative_path=f.relative_path, sha256=row.sha256
                     )
-                elif row.status == "skipped":
-                    removed.append(RelativeFile(source=f.source, relative_path=f.relative_path))
-            elif f.cls in (FileClass.NEW, FileClass.MODIFIED, FileClass.RETRY):
-                if key in committed_indexed:
-                    current.append(
-                        RagIndexedFile(
-                            source=f.source,
-                            relative_path=f.relative_path,
-                            sha256=committed_indexed[key],
-                        )
-                    )
-                elif key in newly_skipped:
-                    removed.append(RelativeFile(source=f.source, relative_path=f.relative_path))
-            elif f.cls is FileClass.MISSING:
+                )
+            elif row.status == "skipped":
                 removed.append(RelativeFile(source=f.source, relative_path=f.relative_path))
-        for rel, r in recorded.get(plan.source, {}).items():
-            if (
-                not r.available
-                and (plan.source, rel) not in disk_keys
-                and not any(rel.startswith(u + "/") for u in plan.unlisted)
-            ):
-                removed.append(RelativeFile(source=plan.source, relative_path=rel))
+        for (source, rel), row in rows.items():
+            if source != plan.source or row.available:
+                continue
+            unlisted = any(rel.startswith(u + "/") for u in plan.unlisted)
+            if (found and not unlisted) or (rules is not None and rules.covers(rel)):
+                removed.append(RelativeFile(source=source, relative_path=rel))
     return current, removed
+
+
+def _scanned(
+    plans: list[SourcePlan],
+    rows: dict[tuple[str, str], Material],
+    listed: set[str],
+    now: str,
+) -> list[Material]:
+    """The rows as this scan leaves them. A new revision has no status, so the outcome of the
+    revision before it is kept."""
+    scanned: list[Material] = []
+    for f in (f for plan in plans for f in plan.files):
+        row = rows.get((f.source, f.relative_path))
+        if f.cls in (FileClass.NEW, FileClass.MODIFIED):
+            scanned.append(
+                Material(
+                    f.source,
+                    f.relative_path,
+                    str(f.sha256),
+                    f.size,
+                    f.mtime_ns,
+                    None,
+                    True,
+                    None,
+                    0,
+                    None,
+                    None,
+                )
+            )
+        elif row is None:  # a new file that cannot be read has no revision to record
+            continue
+        elif f.cls is FileClass.MISSING:
+            scanned.append(replace(row, available=False))
+        elif f.cls is FileClass.UNREADABLE:
+            # Size and time stay as recorded, so the next run reads the file again.
+            scanned.append(
+                replace(
+                    row,
+                    available=True,
+                    status="failed",
+                    pages=None,
+                    chunks=0,
+                    error=f.error,
+                    indexed_at=now,
+                )
+            )
+        else:
+            scanned.append(replace(row, size=f.size, mtime_ns=f.mtime_ns, available=True))
+    scanned += [replace(m, available=False) for m in rows.values() if m.source not in listed]
+    return scanned
 
 
 OnOutcome = Callable[[FileOutcome], Awaitable[None]]
@@ -307,9 +477,9 @@ class SourceIndexer:
     ) -> IndexRun:
         """`mirror` names, by source, the folders to copy into copied sources before the scan.
 
-        Every outcome is recorded in subject.db before it is reported to `on_outcome`; each
-        file the RAG service commits is its own unit of work, so a run that stops keeps every
-        file recorded so far. Setting `cancel` asks the RAG service to stop after its current
+        The whole scan is recorded before anything is sent, so a run that stops leaves the files it
+        did not reach waiting. Every outcome is recorded in subject.db before it is reported to
+        `on_outcome`; each file the RAG service commits is its own unit of work. Setting `cancel` asks the RAG service to stop after its current
         file; the stream is still read to its end."""
         subject = SubjectName.parse(subject)
         if not self._catalog.exists(subject):
@@ -319,7 +489,7 @@ class SourceIndexer:
         for name in sources or []:
             if name not in by_name:
                 raise UnknownSource(subject, name, list(by_name))
-        rows = {(m.source, m.relative_path): m for m in await self._catalog.materials(subject)}
+        rows = await self._rows(subject)
         recorded: dict[str, dict[str, Recorded]] = {}
         for m in rows.values():
             recorded.setdefault(m.source, {})[m.relative_path] = Recorded(
@@ -328,22 +498,36 @@ class SourceIndexer:
         # What the representation holds decides as much as subject.db: a file whose chunks were
         # lost with the index is indexed again.
         indexed: dict[str, dict[str, str]] = {}
-        for held in await self._rag.indexed(subject):
-            indexed.setdefault(held.source, {})[held.relative_path] = held.sha256
+        held = await self._rag.indexed(subject)
+        for f in held:
+            indexed.setdefault(f.source, {})[f.relative_path] = f.sha256
         # A rebuilt index lost every source, not only the chosen ones: a source whose indexed
         # files the representation no longer holds is indexed again with them.
         lost = {
             source
             for source, files in recorded.items()
             for rel, r in files.items()
-            if r.status == "indexed" and indexed.get(source, {}).get(rel) != r.sha256
+            if r.available
+            and r.status == "indexed"
+            and indexed.get(source, {}).get(rel) != r.sha256
         }
         wanted = by_name if sources is None else dict.fromkeys([*sources, *sorted(lost)])
         chosen = [by_name[n] for n in wanted if n in by_name]
+        mirrored = {
+            s.name: Path(mirror[s.name])
+            for s in chosen
+            if s.mode == "copied" and mirror is not None and s.name in mirror
+        }
+        # The rules of the whole run, read before anything changes: a fault stops it here.
+        checked = await asyncio.to_thread(
+            check_rules, {s.name: mirrored.get(s.name, s.path) for s in chosen}
+        )
         for source in chosen:
-            folder = (mirror or {}).get(source.name)
-            if folder is None or source.mode != "copied":
+            folder = mirrored.get(source.name)
+            if folder is None:
                 continue
+            if source.name not in checked:
+                raise _unreachable(folder)
             # A mirrored file can keep its size and time and hold other content. The times are
             # forgotten before the swap, so this run's scan or a later one reads every file.
             stale = [replace(m, mtime_ns=-1) for m in rows.values() if m.source == source.name]
@@ -352,18 +536,30 @@ class SourceIndexer:
                 rows[m.source, m.relative_path] = m
                 known = recorded[m.source]
                 known[m.relative_path] = replace(known[m.relative_path], mtime_ns=-1)
-            if await self._mirror(subject, source, Path(folder), cancel):
+            if await self._mirror(subject, source, folder, cancel, checked[source.name]):
                 nothing = IndexResult(
                     subject=subject, linked=None, files=[], unavailable_sources=[]
                 )
                 return IndexRun(nothing, stopped_on_cancel=True)
         # Walking and hashing a course folder can take minutes: never on the event loop.
-        plans, early = await asyncio.to_thread(_scan, chosen, recorded, indexed)
+        plans, early = await asyncio.to_thread(_scan, chosen, recorded, indexed, checked)
         planned = [f for plan in plans for f in plan.files]
-        sent: dict[tuple[str, str], PlannedFile] = {
-            (f.source, f.relative_path): f for plan in plans for f in plan.to_index()
-        }
         now = datetime.now(UTC).isoformat()
+        scanned = _scanned(plans, rows, set(by_name), now)
+        if rows or scanned:  # a subject with neither gets no subject.db
+            await self._catalog.record_scan(
+                subject, scanned, [(f.source, f.relative_path, f.sha256) for f in held]
+            )
+        rows = await self._rows(subject)
+        # What the scan found is sent for what its row now says, not for its class: an edit that
+        # was undone is searchable again through the outcome it kept.
+        sent: dict[tuple[str, str], PlannedFile] = {}
+        for f in planned:
+            row = rows.get((f.source, f.relative_path))
+            if f.path is None or f.cls is FileClass.UNREADABLE or row is None:
+                continue
+            if row.waiting or row.failed:
+                sent[f.source, f.relative_path] = f
         outcomes: list[FileOutcome] = []
 
         async def report(o: FileOutcome) -> None:
@@ -371,37 +567,27 @@ class SourceIndexer:
             if on_outcome is not None:
                 await on_outcome(o)
 
-        # What the scan alone decides is recorded and reported before the RAG call.
-        kept: list[Material] = []
-        missing: list[tuple[str, str]] = []
+        # What the scan alone decides is reported before the RAG call.
         for f in planned:
             key = (f.source, f.relative_path)
             if f.cls is FileClass.UNREADABLE:
-                early.append(_outcome(f.source, f.relative_path, "failed", error=f.error))
-            elif f.cls is FileClass.MISSING:
-                missing.append(key)
+                early.append(_outcome(*key, "failed", error=f.error))
+            elif key not in sent:
                 row = rows[key]
-                early.append(_outcome(*key, "missing", row.pages, row.chunks, row.error))
-            elif f.cls in (FileClass.UNCHANGED, FileClass.RETURNED):
-                row = rows[key]
-                if (row.size, row.mtime_ns, row.available) != (f.size, f.mtime_ns, True):
-                    kept.append(replace(row, size=f.size, mtime_ns=f.mtime_ns, available=True))
-                status: Status = "unchanged" if f.cls is FileClass.UNCHANGED else "returned"
+                status: Status = (
+                    "missing"
+                    if f.cls is FileClass.MISSING
+                    else "returned"
+                    if f.cls is FileClass.RETURNED
+                    else "unchanged"
+                )
                 early.append(_outcome(*key, status, row.pages, row.chunks, row.error))
-        if kept:
-            await self._catalog.save(subject, kept)
-        await self._catalog.set_available(subject, missing, False)
         for o in early:
             await report(o)
 
-        committed_indexed: dict[tuple[str, str], str] = {}
-        newly_skipped: set[tuple[str, str]] = set()
-
         async def commit(f: PlannedFile, o: RagFileOutcome) -> None:
-            if o.status == "indexed" and o.sha256 is not None:
-                committed_indexed[(f.source, f.relative_path)] = o.sha256
-            elif o.status == "skipped":
-                newly_skipped.add((f.source, f.relative_path))
+            # A stored cause holds no absolute path, whatever the worker answered.
+            o = o.model_copy(update={"error": without_path(o.error, _UNSHOWN_WORKER_CAUSE)})
             await self._catalog.save(subject, [_material(f, o, now)])
             await report(FileOutcome(**o.model_dump(exclude={"sha256"})))
 
@@ -414,10 +600,10 @@ class SourceIndexer:
                 stopped = await self._index(subject, sent, commit, cancel)
 
         cache_warnings: list[CacheWarning] = []
-        # A completed scan keeps its outcome, but cancellation skips optional maintenance.
-        if not stopped and (cancel is None or not cancel.is_set()):
-            current, removed = _reconciliation_targets(
-                plans, rows, committed_indexed, newly_skipped, recorded
+        # A run that no cancel stopped is complete, so it cleans up, however late the cancel came.
+        if not stopped:
+            current, removed = await asyncio.to_thread(
+                _reconciliation_targets, plans, await self._rows(subject), checked
             )
             try:
                 for warning in await self._rag.prune_cache(subject, current, removed):
@@ -440,24 +626,37 @@ class SourceIndexer:
         )
         return IndexRun(result, stopped, cache_warnings)
 
+    async def _rows(self, subject: str) -> dict[tuple[str, str], Material]:
+        return {(m.source, m.relative_path): m for m in await self._catalog.materials(subject)}
+
     async def _mirror(
-        self, subject: str, source: Source, folder: Path, cancel: asyncio.Event | None
+        self,
+        subject: str,
+        source: Source,
+        folder: Path,
+        cancel: asyncio.Event | None,
+        rules: IgnoreRules | None,
     ) -> bool:
-        """Copy the files a scan of `folder` would read and swap them in as the source's copy.
-        True when cancel stopped it first. Raises CopyFailed; either way the copy stays."""
+        """Copy the files a scan of `folder` would read under `rules`, and the rules, and swap
+        them in as the source's copy. True when cancel stopped it first. Raises CopyFailed; either
+        way the copy stays."""
 
         def cancelled() -> bool:
             return cancel is not None and cancel.is_set()
 
         kept = "the copy is unchanged"
         try:
-            walk = await asyncio.to_thread(walk_source, folder)
+            walk = await asyncio.to_thread(walk_source, folder, rules)
             if walk is None:
-                raise CopyFailed(f"cannot reach {folder} — is its drive plugged in? {kept}")
+                raise _unreachable(folder)
             if walk.unlisted:
                 unlisted = folder / walk.unlisted[0]
                 raise CopyFailed(f"cannot list {unlisted} — check its permissions; {kept}")
-            if not walk.files:
+            empty = not walk.files
+            if empty and rules is not None:
+                bare = await asyncio.to_thread(walk_source, folder)
+                empty = bare is None or not bare.files  # else the rules left every file out
+            if empty:
                 # An unplugged drive often leaves an empty folder behind.
                 held = await asyncio.to_thread(walk_source, source.path)
                 if held is not None and held.files:
@@ -471,6 +670,8 @@ class SourceIndexer:
                     if cancelled():
                         break
                     await run_to_end(_copy, f.path, staged / relative_path)
+                if rules is not None:
+                    await run_to_end(_write_rules, staged, rules.raw)
                 if cancelled():
                     return True
                 swapping = True

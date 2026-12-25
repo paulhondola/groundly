@@ -23,6 +23,8 @@ from groundly_server.modules.subjects import (
     SubjectBusy,
     SubjectNotFound,
     build_outline,
+    coverage,
+    unread_cause,
 )
 from groundly_server.modules.subjects.adapters import FileRegistry, SqlSubjectStore
 from groundly_server.modules.subjects.application import (
@@ -86,7 +88,7 @@ def test_the_outline_lists_folders_before_files_each_by_name():
         [
             material("corpus", "z.md"),
             material("corpus", "Lectures/02.pdf", pages=4),
-            material("corpus", "Labs/b.png", pages=1, available=False),
+            material("corpus", "Labs/b.png", pages=1),
             material("corpus", "Labs/a.md", status="failed"),
             material("other", "x.md"),
         ],
@@ -101,8 +103,56 @@ def test_the_outline_lists_folders_before_files_each_by_name():
     labs = root.children[0]
     assert [(c.name, c.available, c.pages, c.status) for c in labs.children] == [
         ("a.md", True, None, "failed"),
-        ("b.png", False, 1, "indexed"),
+        ("b.png", True, 1, "indexed"),
     ]
+
+
+def test_the_outline_shows_waiting_files_and_drops_deleted_ones():
+    (root,) = build_outline(
+        [("corpus", True)],
+        [
+            material("corpus", "new.md", status=None),
+            material("corpus", "gone.md", available=False),
+            material("corpus", "Old/gone.md", available=False),
+        ],
+    )
+    assert [(c.name, c.status) for c in root.children] == [("new.md", "waiting")]
+
+
+async def _course(tmp_path, materials):
+    registry, store = FileRegistry(tmp_path / "home"), InMemorySubjectStore()
+    subject(registry, tmp_path)
+    await store.save("demo", materials)
+    (found,) = (
+        await ListSubjectsHandler(registry, store, _NoMaps()).handle(ListSubjects())
+    ).subjects
+    return found
+
+
+async def test_the_course_list_counts_waiting_and_failed_files(tmp_path):
+    found = await _course(
+        tmp_path,
+        [
+            material("corpus", "read.md"),
+            material("corpus", "new.md", status=None),
+            material("corpus", "broken.md", status="failed"),
+            material("corpus", "big.md", status="skipped"),
+            material("corpus", "gone.md", status=None, available=False),
+        ],
+    )
+    assert (found.materials, found.indexed, found.waiting, found.failed) == (4, True, 1, 1)
+
+
+async def test_a_course_whose_files_all_wait_is_not_indexed(tmp_path):
+    found = await _course(
+        tmp_path,
+        [
+            material("corpus", "a.md", status=None),
+            material("corpus", "b.md", status=None),
+            material("corpus", "gone.md", available=False),
+        ],
+    )
+    assert (found.materials, found.indexed, found.waiting, found.failed) == (2, False, 2, 0)
 
 
 def test_an_unavailable_source_marks_every_file_unavailable():
@@ -212,6 +262,42 @@ async def test_the_outline_names_the_subject_and_its_title(tmp_path):
     outline = await OutlineHandler(registry, store).handle(Outline("demo"))
     assert (outline.subject, outline.title) == ("demo", None)
     assert outline.sources[0].children[0].children[0].name == "a.md"
+
+
+@pytest.mark.parametrize(
+    "before, now, counts",
+    [
+        (None, [("s", True, "indexed")], (0, 0)),
+        (None, [("s", True, None)], (1, 0)),
+        (None, [("s", True, "failed")], (0, 1)),
+        (None, [("s", True, "skipped")], (0, 0)),
+        (None, [("s", False, None)], (0, 0)),
+        ([("s", True, None)], [("s", True, "indexed")], (1, 0)),  # became indexed meanwhile
+        ([("r", True, "indexed")], [("s", True, "indexed")], (1, 0)),  # changed meanwhile
+        ([("s", True, "indexed")], [("s", True, "failed")], (0, 1)),  # failed meanwhile
+        ([("s", True, "skipped")], [("s", True, "skipped")], (0, 0)),
+        ([("s", True, "indexed")], [("s", False, "indexed")], (0, 0)),  # deleted meanwhile
+        ([], [("s", True, "indexed")], (1, 0)),  # new meanwhile
+        ([("s", True, "indexed")], [("s", True, "indexed")], (0, 0)),
+    ],
+)
+def test_coverage_counts_each_state_once(before, now, counts):
+    def rows(states):
+        return [
+            Material("c", "a.pdf", sha, 1, 1, status, available, None, 0, None, None)
+            for sha, available, status in states
+        ]
+
+    result = coverage(rows(now), None if before is None else rows(before))
+    assert (result.waiting, result.failed) == counts
+
+
+def test_the_cause_of_each_state():
+    then = "connect its source if it is unplugged, then run `groundly index apd`"
+    assert unread_cause("apd", None, True, None) == f"changed since it was indexed — {then}"
+    assert unread_cause("apd", None, False, None) == f"isn't indexed yet — {then}"
+    assert unread_cause("apd", "failed", False, "locked") == "couldn't be read: locked"
+    assert unread_cause("apd", "skipped", False, "a video") == "isn't read: a video"
 
 
 async def _listed(registry, store):

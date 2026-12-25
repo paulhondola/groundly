@@ -12,9 +12,9 @@ from groundly_contracts.api import QuestionReason as PublicReason
 from groundly_contracts.rag import (
     RagBatchSearchResponse,
     RagHit,
-    RagIndexedFile,
     RagPassage,
     RagPassagesResponse,
+    RelativeFile,
 )
 from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.infra.workers import RagCrashed, RagFailed
@@ -75,12 +75,9 @@ class FakeRag:
 
     def __init__(self):
         self.known = {_handle(n): _passage(n) for n in PATHS}
-        self.held = [
-            RagIndexedFile(source="course", relative_path=f"{p}.pdf", sha256=SHA) for p in "ab"
-        ]
         self.silent: set[str] = set()
         self.only: dict[str, list[str]] = {}
-        self.lookups, self.searches, self.indexed_calls = [], [], 0
+        self.lookups, self.searches = [], []
         self.during = None
 
     async def passages(self, request):
@@ -129,10 +126,6 @@ class FakeRag:
             )
         return RagBatchSearchResponse(results=results)
 
-    async def indexed(self, subject):
-        self.indexed_calls += 1
-        return self.held
-
     @property
     def calls(self):
         return [*self.lookups, *self.searches]
@@ -162,8 +155,8 @@ class Demo:
         self.rag = FakeRag()
         link_source(self.registry, "os", folder, None)
 
-    async def file(self, path, sha=SHA, available=True, status="indexed"):
-        material = Material("course", path, sha, 1, 1, status, available, 1, 1, None, "now")
+    async def file(self, path, sha=SHA, available=True, status="indexed", error=None):
+        material = Material("course", path, sha, 1, 1, status, available, 1, 1, error, "now")
         await self.files.save("os", [material])
 
     async def leaf(self, title="Leaf", *subtopics):
@@ -176,7 +169,6 @@ class Demo:
         return SubmitQuestionsHandler(
             self.catalog,
             self.maps,
-            self.rag,
             self.rag,
             self.rag,
             questions or self.questions,
@@ -302,48 +294,87 @@ async def test_a_malformed_handle_is_never_sent_to_rag(demo, bad):
     assert lookup.handles == [H1] and demo.rag.searches == []
 
 
-async def test_a_missing_handle_is_index_incomplete_when_an_indexed_file_is_missing(demo):
+async def test_an_unknown_handle_with_files_waiting_is_index_incomplete(demo):
     topic = await demo.leaf()
-    await demo.file("c.pdf")
-    result = await demo.submit(topic, _q("one", MISSING))
-    (rejected,) = result.rejected
-    assert rejected.reason == "index_incomplete"
-    assert rejected.detail.startswith("the index is missing some of this course's files")
-    assert "`groundly index os`" in rejected.detail
-    assert demo.rag.indexed_calls == 1
-
-    demo.rag.held[0] = RagIndexedFile(source="course", relative_path="a.pdf", sha256=NEW)
-    demo.rag.held.append(RagIndexedFile(source="course", relative_path="c.pdf", sha256=SHA))
-    result = await demo.submit(topic, _q("two", MISSING))
-    assert [r.reason for r in result.rejected] == ["index_incomplete"]  # a.pdf is at another one
-
-    result = await demo.submit(topic, _q("three", "abc", MISSING), _q("four", MISSING))
+    await demo.file("c.pdf", status=None)
+    result = await demo.submit(topic, _q("one", "abc", MISSING), _q("two", MISSING))
     assert [r.reason for r in result.rejected] == ["unknown_passage", "index_incomplete"]
-    assert demo.rag.indexed_calls == 3  # once per call, and only when a handle is missing
+    detail = result.rejected[1].detail
+    assert detail.startswith("some of this course's files are waiting to be indexed")
+    assert "`groundly index os`" in detail
 
 
 @pytest.mark.parametrize(
-    "status, available", [("failed", True), ("skipped", True), ("indexed", False)]
+    "status, available",
+    [("failed", True), ("skipped", True), ("indexed", True), (None, False)],
 )
-async def test_a_file_that_cannot_be_indexed_is_not_an_incomplete_index(demo, status, available):
+async def test_an_unknown_handle_with_nothing_waiting_is_an_unknown_passage(
+    demo, status, available
+):
     topic = await demo.leaf()
     await demo.file("c.pdf", status=status, available=available)
     result = await demo.submit(topic, _q("one", MISSING))
     assert [r.reason for r in result.rejected] == ["unknown_passage"]
 
 
-async def test_the_index_is_not_asked_when_every_handle_is_found(demo):
-    await demo.submit(await demo.leaf(), _q("one"))
-    assert demo.rag.indexed_calls == 0
-
-
-async def test_a_citation_of_a_changed_deleted_or_unknown_file_is_outdated_and_not_searched(demo):
+async def test_a_passage_of_a_changed_file_is_outdated_and_names_it(demo):
     topic = await demo.leaf()
-    await demo.file("a.pdf", sha=NEW)
+    await demo.file("a.pdf", sha=NEW, status=None)
     await demo.file("b.pdf", available=False)
     result = await demo.submit(topic, _q("changed", H1), _q("deleted", H3), _q("unknown", GHOST))
     assert [r.reason for r in result.rejected] == ["sources_outdated"] * 3
+    changed, deleted, unknown = (r.detail for r in result.rejected)
+    assert changed.startswith("a.pdf changed since it was indexed — ")
+    assert "`groundly index os`" in changed
+    assert deleted.startswith("b.pdf is no longer in the course's folders")
+    assert unknown.startswith("ghost.pdf is no longer in the course's folders")
     assert demo.rag.searches == []
+
+
+async def test_a_passage_of_a_file_the_scan_could_not_read_is_outdated(demo):
+    """Its revision is unchanged: only the status says the text is not usable."""
+    topic = await demo.leaf()
+    await demo.file("a.pdf", status="failed", error="it is locked")
+    result = await demo.submit(topic, _q("on a", H1))
+    (rejected,) = result.rejected
+    assert rejected.reason == "sources_outdated"
+    assert rejected.detail == "a.pdf couldn't be read: it is locked"
+    assert demo.rag.searches == []
+
+
+async def test_the_search_leaves_out_the_files_of_the_second_read(demo):
+    topic = await demo.leaf()
+    lookup = demo.rag.passages
+
+    async def change_during_lookup(request):
+        await demo.file("c.pdf", status=None)
+        return await lookup(request)
+
+    demo.rag.passages = change_during_lookup
+    await demo.submit(topic, _q("one"))
+    (search,) = demo.rag.searches
+    assert search.leave_out == [RelativeFile(source="course", relative_path="c.pdf")]
+
+
+@pytest.mark.parametrize(
+    "status, why",
+    [
+        (None, "a.pdf changed since it was indexed"),
+        ("indexed", "a.pdf changed during this check — search again"),
+        ("failed", "a.pdf couldn't be read: it is locked"),
+    ],
+    ids=["waiting", "indexed again", "unread"],
+)
+async def test_only_questions_citing_the_changed_file_are_refused_at_the_commit(demo, status, why):
+    topic = await demo.leaf()
+    sha = SHA if status == "failed" else NEW
+    error = "it is locked" if status == "failed" else None
+    demo.rag.during = lambda: demo.file("a.pdf", sha=sha, status=status, error=error)
+    result = await demo.submit(topic, _q("on a", H1), _q("on b", H3))
+    assert [(r.index, r.reason) for r in result.rejected] == [(0, "sources_outdated")]
+    assert result.rejected[0].detail.startswith(why)
+    assert [a.index for a in result.accepted] == [1]
+    assert await demo.bank() == ["on b"]
 
 
 async def test_a_file_on_an_unplugged_source_is_accepted(demo):
@@ -410,15 +441,6 @@ async def test_a_subject_replaced_during_the_search_gets_no_question(demo):
     assert len((await demo.submit(topic, _q("for the new topic"))).accepted) == 1
 
 
-async def test_a_file_that_changes_during_the_search_outdates_only_its_questions(demo):
-    topic = await demo.leaf()
-    demo.rag.during = lambda: demo.file("a.pdf", sha=NEW)
-    result = await demo.submit(topic, _q("on a", H1), _q("on b", H3))
-    assert [(r.index, r.reason) for r in result.rejected] == [(0, "sources_outdated")]
-    assert [a.index for a in result.accepted] == [1]
-    assert await demo.bank() == ["on b"]
-
-
 async def test_the_search_holds_no_admission_and_no_transaction(demo):
     topic = await demo.leaf()
     checked = []
@@ -428,7 +450,7 @@ async def test_the_search_holds_no_admission_and_no_transaction(demo):
             pass
         with sqlite3.connect(demo.home / "subjects" / "os" / "subject.db", timeout=0) as conn:
             conn.execute("BEGIN IMMEDIATE")
-            conn.execute("UPDATE materials SET chunks = 2")
+            conn.execute("UPDATE materials SET size = 2")
         checked.append(True)
 
     demo.rag.during = probe
@@ -585,7 +607,7 @@ async def test_a_removal_waits_for_a_commit(demo, gate):
     events, entered, release = [], asyncio.Event(), asyncio.Event()
     if gate == "tree":
         holding = Holding(demo.maps, "replace", events, entered, release)
-        write = SubmitTreeHandler(demo.catalog, demo.rag, holding, demo.rag, runner).handle(
+        write = SubmitTreeHandler(demo.catalog, demo.rag, holding, runner).handle(
             SubmitTree("os", (TopicDraft("New", "about it"),))
         )
     else:

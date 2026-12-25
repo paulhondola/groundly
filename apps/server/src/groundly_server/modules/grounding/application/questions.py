@@ -14,8 +14,10 @@ from groundly_contracts.rag import RagBatchSearchRequest, RagPassagesRequest
 from mediary.cqrs import Command, command
 
 from groundly_server.modules.grounding.application.evidence import (
-    index_incomplete,
+    file_states,
+    files_waiting,
     known_subject,
+    leave_out,
 )
 from groundly_server.modules.grounding.domain import (
     MAX_QUESTIONS,
@@ -23,7 +25,6 @@ from groundly_server.modules.grounding.domain import (
     REPRESENTATION,
     Checked,
     Fault,
-    FileState,
     Passage,
     QuestionDraft,
     Topic,
@@ -37,7 +38,6 @@ from groundly_server.modules.grounding.domain import (
 from groundly_server.modules.grounding.ports import (
     Admissions,
     CourseFiles,
-    HeldFiles,
     MapStore,
     PassageLookup,
     PassageSearch,
@@ -51,7 +51,7 @@ _NOT_INDEXED = (
     "of the result"
 )
 _INCOMPLETE = (
-    "the index is missing some of this course's files — connect any unplugged source, run "
+    "some of this course's files are waiting to be indexed — connect any unplugged source, run "
     "`groundly index {subject}` and let it finish, then submit again"
 )
 
@@ -85,7 +85,6 @@ class SubmitQuestionsHandler:
         maps: MapStore,
         lookup: PassageLookup,
         search: PassageSearch,
-        held: HeldFiles,
         questions: QuestionStore,
         admissions: Admissions,
     ) -> None:
@@ -93,7 +92,6 @@ class SubmitQuestionsHandler:
         self._maps = maps
         self._lookup = lookup
         self._search = search
-        self._held = held
         self._questions = questions
         self._admissions = admissions
 
@@ -133,6 +131,7 @@ class SubmitQuestionsHandler:
         # At most 50 questions cite 5 handles each: one lookup takes them all.
         wanted = list(dict.fromkeys(h for _, q in sound for h in q.handles if _HANDLE.fullmatch(h)))
         found: dict[str, Passage] = {}
+        before = await self._files.materials(subject)
         if wanted:
             response = await self._lookup.passages(
                 RagPassagesRequest(subject=subject, representation=REPRESENTATION, handles=wanted)
@@ -143,9 +142,9 @@ class SubmitQuestionsHandler:
                 )
                 for p in response.passages
             }
-        materials = await self._files.materials(subject)
-        files = {(m.source, m.relative_path): FileState(m.sha256, m.available) for m in materials}
-        incomplete: bool | None = None  # asked once, and only for a handle that is missing
+        after = await self._files.materials(subject)
+        files = file_states(subject, after)
+        waiting = files_waiting(before, after)
 
         checked: list[Checked] = []
         for index, q in sound:
@@ -154,13 +153,10 @@ class SubmitQuestionsHandler:
             fault: Fault | None = None
             if missing:
                 fault = Fault("unknown_passage", _NOT_INDEXED.format(handles=_named(missing)))
-                if all(_HANDLE.fullmatch(h) for h in q.handles):
-                    if incomplete is None:
-                        incomplete = await index_incomplete(subject, materials, self._held)
-                    if incomplete:
-                        fault = Fault("index_incomplete", _INCOMPLETE.format(subject=subject))
+                if waiting and all(_HANDLE.fullmatch(h) for h in q.handles):
+                    fault = Fault("index_incomplete", _INCOMPLETE.format(subject=subject))
             else:
-                fault = outdated(passages, files, subject)
+                fault = outdated(passages, files)
             checked.append(Checked(index, q, passages, fault, False))
 
         asked = [c for c in checked if c.fault is None]
@@ -172,6 +168,7 @@ class SubmitQuestionsHandler:
                     queries=[question_query(c.question) for c in asked],
                     k=QUESTION_POOL,
                     rerank=False,
+                    leave_out=leave_out(after),
                 )
             )
             by_index = {

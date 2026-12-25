@@ -16,16 +16,20 @@ _SCOPED = (
     " Skip the skill's connection, subject and map checks. Use only the supplied tools, and use"
     " `progress` where the skill or a tool says `outline`."
 )
+_LEAVE_OUT = (
+    " If `submit_questions` refuses a question with `index_incomplete`, leave it out, submit the"
+    " rest, and tell the student what is missing."
+)
 _LEAF = (
     'This is a page run. Follow the groundly-questions skill for subject "os-101", topic id 7:'
     " bring that topic to 10 usable questions. Usable questions are `question_count` minus"
-    " `changed_question_count`." + _SCOPED + _END
+    " `changed_question_count`." + _SCOPED + _LEAVE_OUT + _END
 )
 _BIG = (
     'This is a page run. Follow the groundly-questions skill for subject "os-101": for each'
     " subtopic of topic id 7 that has fewer than 10 usable questions (see `progress`), bring it"
     " to 10 usable questions. Usable questions are `question_count` minus"
-    " `changed_question_count`." + _SCOPED + _END
+    " `changed_question_count`." + _SCOPED + _LEAVE_OUT + _END
 )
 _GRADE = (
     'This is a page run. Follow the groundly-grade skill for subject "os-101": review every'
@@ -37,7 +41,10 @@ _MAP = (
     'This is a page run. Create the first topic map for subject "os-101" using the packaged '
     'groundly-map skill. Start directly with outline for "os-101". Skip the interactive '
     "connection and subject checks, indexing, subagents, and remapping. Use only the supplied "
-    "tools. If outline shows a map or submit_tree returns map_already_exists, stop." + _END
+    "tools. Files may still be waiting to be indexed, and this run can't index them. If "
+    "submit_tree refuses topics with `index_incomplete`, leave those topics out, submit the "
+    "rest, and tell the student which topics are missing. If no topic is left, stop and say so. "
+    "If outline shows a map or submit_tree returns map_already_exists, stop." + _END
 )
 
 

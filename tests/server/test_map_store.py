@@ -5,7 +5,11 @@ import sqlite3
 import threading
 
 import pytest
-from groundly_server.infra.subject_db import SubjectDatabase, materials_table
+from groundly_server.infra.subject_db import (
+    SubjectDatabase,
+    index_outcomes_table,
+    materials_table,
+)
 from groundly_server.modules.grounding import MapChanged, MaterialChanged
 from groundly_server.modules.grounding.adapters import SqlMapStore
 from groundly_server.modules.grounding.adapters import topics as topic_adapters
@@ -18,8 +22,10 @@ from groundly_server.modules.grounding.domain import (
 )
 from groundly_server.modules.subjects import Manifest
 from groundly_server.modules.subjects.adapters import FileRegistry
-from sqlalchemy import insert, update
+from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError
+
+from tests.server.material_rows import change_material, insert_material
 
 
 @pytest.fixture
@@ -38,26 +44,12 @@ def store(database):
 
 def _file(database, path, sha="s1", available=True, status="indexed"):
     with database.engine("os").begin() as conn:
-        conn.execute(
-            insert(materials_table).values(
-                source="course",
-                relative_path=path,
-                sha256=sha,
-                size=1,
-                mtime_ns=1,
-                status=status,
-                available=available,
-                chunks=1,
-                indexed_at="t",
-            )
-        )
+        insert_material(conn, path, sha, available, status)
 
 
 def _change(database, path, **values):
     with database.engine("os").begin() as conn:
-        conn.execute(
-            update(materials_table).where(materials_table.c.relative_path == path).values(**values)
-        )
+        change_material(conn, path, **values)
 
 
 def _passage(handle, path="a.pdf", sha="s1", page=1, score=2.0):
@@ -220,7 +212,7 @@ async def test_two_submissions_at_once_store_one_whole_map(store):
     assert [t.title for t in await store.read("os")] in (["A1", "A2"], ["B1", "B2"])
 
 
-@pytest.mark.parametrize("change", [{"available": False}, {"sha256": "s2"}])
+@pytest.mark.parametrize("change", [{"available": False}, {"sha256": "s2"}, {"status": "failed"}])
 async def test_submit_tree_names_a_material_removed_during_the_check(database, store, change):
     await store.replace("os", [_topic("Kept")], ())
     before = _everything(database)
@@ -341,6 +333,16 @@ async def test_the_present_handle_follows_the_evidence(database, store):
     assert await _present(store) == (None, True, "removed")
     _change(database, "a.pdf", sha256="s1", available=True)
     assert await _present(store) == ("h1", True, "current")
+
+
+async def test_evidence_of_a_waiting_or_lost_file_reads_by_its_state(database, store):
+    await store.replace("os", [_topic("One", _passage("h1"))], ())
+    with database.engine("os").begin() as conn:
+        conn.execute(delete(index_outcomes_table))  # lost: the revision is unchanged
+    assert await _present(store) == (None, False, "current")
+    with database.engine("os").begin() as conn:
+        conn.execute(update(materials_table).values(sha256="s2"))  # waiting: a new revision
+    assert await _present(store) == (None, False, "changed")
 
 
 async def test_a_confirmation_without_a_handle_waits_until_it_gets_one(database, store):

@@ -4,7 +4,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from groundly_server.infra.subject_db import SubjectDatabase, materials_table
+from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.grounding import BankOverview
 from groundly_server.modules.grounding.adapters import SqlBankStore, SqlMapStore, SqlQuestionStore
 from groundly_server.modules.grounding.application import BankReader, GetTree, GetTreeHandler
@@ -18,7 +18,8 @@ from groundly_server.modules.grounding.domain import (
 )
 from groundly_server.modules.subjects import Manifest, Source
 from groundly_server.modules.subjects.adapters import FileRegistry
-from sqlalchemy import insert, update
+
+from tests.server.material_rows import change_material, insert_material
 
 
 class _Files:
@@ -44,19 +45,7 @@ def database(tmp_path):
     database = SubjectDatabase(tmp_path)
     for path in ("a.pdf", "b.pdf", "c.pdf"):
         with database.engine("os").begin() as conn:
-            conn.execute(
-                insert(materials_table).values(
-                    source="course",
-                    relative_path=path,
-                    sha256="s1",
-                    size=1,
-                    mtime_ns=1,
-                    status="indexed",
-                    available=True,
-                    chunks=1,
-                    indexed_at="t",
-                )
-            )
+            insert_material(conn, path)
     return database
 
 
@@ -79,9 +68,7 @@ def _checked(index, stem, *passages, kind="single", options=None, **draft):
 
 def _change(database, path, **values):
     with database.engine("os").begin() as conn:
-        conn.execute(
-            update(materials_table).where(materials_table.c.relative_path == path).values(**values)
-        )
+        change_material(conn, path, **values)
 
 
 def _reader(database, present=None):

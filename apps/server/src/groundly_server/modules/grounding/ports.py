@@ -8,7 +8,6 @@ from typing import Any, Literal, Protocol, TypeAlias, TypeVar
 from groundly_contracts.rag import (
     RagBatchSearchRequest,
     RagBatchSearchResponse,
-    RagIndexedFile,
     RagPageRequest,
     RagPageResponse,
     RagPassagesRequest,
@@ -60,12 +59,6 @@ class PassageSearch(Protocol):
 class PassageLookup(Protocol):
     async def passages(self, request: RagPassagesRequest) -> RagPassagesResponse:
         """Only the passages the index holds; an unknown handle is left out."""
-        ...
-
-
-class HeldFiles(Protocol):
-    async def indexed(self, subject: str) -> list[RagIndexedFile]:
-        """Every file the index holds, with the revision of its chunks."""
         ...
 
 

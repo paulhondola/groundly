@@ -850,6 +850,8 @@ export interface components {
     Empty: Record<string, never>;
     /** ExportInfo */
     ExportInfo: {
+      /** Failed */
+      failed: number;
       /** File Name */
       file_name: string;
       /** Parts */
@@ -858,6 +860,8 @@ export interface components {
       sentence: string;
       /** Subject */
       subject: string;
+      /** Waiting */
+      waiting: number;
     };
     /** ExportPart */
     ExportPart: {
@@ -1224,8 +1228,6 @@ export interface components {
       heading_path: string | null;
       /** Page */
       page: number | null;
-      /** Stale */
-      stale: boolean;
       /** Text */
       text: string;
       /** Uri */
@@ -1368,11 +1370,6 @@ export interface components {
       score: number;
       /** Source */
       source: string;
-      /**
-       * Stale
-       * @description The passage comes from an earlier revision of the file than the one on disk: the file changed and could not be indexed again yet.
-       */
-      stale: boolean;
       /** Text */
       text: string;
       /** Uri */
@@ -1382,12 +1379,22 @@ export interface components {
     SearchResult: {
       /** Explain */
       explain?: components["schemas"]["HitExplain"][] | null;
+      /**
+       * Failed
+       * @description Files whose text could not be read.
+       */
+      failed: number;
       /** Hits */
       hits: components["schemas"]["SearchHit"][];
       /** Query */
       query: string;
       /** Subject */
       subject: string;
+      /**
+       * Waiting
+       * @description Files whose text is not in this result yet.
+       */
+      waiting: number;
     };
     /** ServiceStatus */
     ServiceStatus: {
@@ -1468,6 +1475,11 @@ export interface components {
     SubjectInfo: {
       /** Created At */
       created_at: string;
+      /**
+       * Failed
+       * @description Files whose text could not be read.
+       */
+      failed: number;
       /** Indexed */
       indexed: boolean;
       /** Mapped */
@@ -1480,6 +1492,11 @@ export interface components {
       sources: components["schemas"]["SourceInfo"][];
       /** Title */
       title: string | null;
+      /**
+       * Waiting
+       * @description Files not indexed yet: search leaves their text out.
+       */
+      waiting: number;
     };
     /** SubjectList */
     SubjectList: {

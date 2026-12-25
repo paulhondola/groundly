@@ -399,7 +399,7 @@ class HttpRag:
             "pruning the extraction cache",
             "/cache/prune",
             RagCachePruneRequest(subject=subject, current=current, removed=removed),
-            timeout=60,
+            timeout=None,  # deleting hundreds of files' passages takes as long as it takes
         )
         if response.status_code != 200:
             raise self._fail(response)

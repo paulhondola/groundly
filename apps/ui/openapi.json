@@ -762,6 +762,10 @@
       "ExportInfo": {
         "additionalProperties": false,
         "properties": {
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
           "file_name": {
             "title": "File Name",
             "type": "string"
@@ -780,13 +784,19 @@
           "subject": {
             "title": "Subject",
             "type": "string"
+          },
+          "waiting": {
+            "title": "Waiting",
+            "type": "integer"
           }
         },
         "required": [
           "file_name",
           "subject",
           "parts",
-          "sentence"
+          "sentence",
+          "waiting",
+          "failed"
         ],
         "title": "ExportInfo",
         "type": "object"
@@ -1802,10 +1812,6 @@
             ],
             "title": "Page"
           },
-          "stale": {
-            "title": "Stale",
-            "type": "boolean"
-          },
           "text": {
             "title": "Text",
             "type": "string"
@@ -1821,8 +1827,7 @@
           "page",
           "heading_path",
           "text",
-          "available",
-          "stale"
+          "available"
         ],
         "title": "PageChunk",
         "type": "object"
@@ -2293,11 +2298,6 @@
             "title": "Source",
             "type": "string"
           },
-          "stale": {
-            "description": "The passage comes from an earlier revision of the file than the one on disk: the file changed and could not be indexed again yet.",
-            "title": "Stale",
-            "type": "boolean"
-          },
           "text": {
             "title": "Text",
             "type": "string"
@@ -2316,8 +2316,7 @@
           "heading_path",
           "text",
           "score",
-          "available",
-          "stale"
+          "available"
         ],
         "title": "SearchHit",
         "type": "object"
@@ -2339,6 +2338,11 @@
             ],
             "title": "Explain"
           },
+          "failed": {
+            "description": "Files whose text could not be read.",
+            "title": "Failed",
+            "type": "integer"
+          },
           "hits": {
             "items": {
               "$ref": "#/components/schemas/SearchHit"
@@ -2353,12 +2357,19 @@
           "subject": {
             "title": "Subject",
             "type": "string"
+          },
+          "waiting": {
+            "description": "Files whose text is not in this result yet.",
+            "title": "Waiting",
+            "type": "integer"
           }
         },
         "required": [
           "subject",
           "query",
-          "hits"
+          "hits",
+          "waiting",
+          "failed"
         ],
         "title": "SearchResult",
         "type": "object"
@@ -2603,6 +2614,11 @@
             "title": "Created At",
             "type": "string"
           },
+          "failed": {
+            "description": "Files whose text could not be read.",
+            "title": "Failed",
+            "type": "integer"
+          },
           "indexed": {
             "title": "Indexed",
             "type": "boolean"
@@ -2636,6 +2652,11 @@
               }
             ],
             "title": "Title"
+          },
+          "waiting": {
+            "description": "Files not indexed yet: search leaves their text out.",
+            "title": "Waiting",
+            "type": "integer"
           }
         },
         "required": [
@@ -2645,7 +2666,9 @@
           "sources",
           "indexed",
           "mapped",
-          "created_at"
+          "created_at",
+          "waiting",
+          "failed"
         ],
         "title": "SubjectInfo",
         "type": "object"
