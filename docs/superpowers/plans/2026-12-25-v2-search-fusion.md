@@ -35,7 +35,7 @@ Run with `/deliver`.
 - No index is rebuilt and no database schema changes.
 - From Task 9 on, a commit that can change what Task 9 recorded, a review fix included, repeats these steps of it before the next review, with a new copy of the material:
   - `R/fusion/`, `R/channels.py`, `R/retrieval.py`, `R/profiles.py`: steps 2, 3 and 5.
-  - `R/app.py`, `C/rag.py`, `S/infra/rag.py`, `S/modules/grounding/`, `S/modules/retrieval/`: step 2.
+  - `R/app.py`, `C/rag.py`, `S/infra/rag.py`, `S/modules/grounding/`, `S/modules/retrieval/`, the route `search` in `S/hosts/api.py`, `Client.search`: step 2.
   - `bench/topic_gate.py`, `bench/question_gate.py`, `bench/acceptance/gate_decisions.py`: step 2. If what they save changed, the base runs again too, with the changed scripts on Task 1's last commit in a temporary worktree.
   - `bench/retrieval/fusion.py`, or a helper it uses in `bench/retrieval/{run,comparison}.py`: step 3, and "Result" is written again.
   - A commit made because of `score-sum`, whatever file it changes, gets its row in the extension table in a commit of its own, which also says whether the claim still holds.
@@ -288,7 +288,7 @@ async def test_broken_passages_leave_every_search_answering(tmp_path, ...): ...
 
   `test_a_gate_ignores_the_default_profile` replaces `profiles.find` with one that returns `Profile("test", ("bm25",), 5, "reversed", 30)` for `None`. Both gates still get the recorded answers. As a check on the test itself, an ordinary search changes for at least one of the three queries when only one of the four values is swapped: channels, depth and method with `k=20, rerank=False`, the pool with `k=12, rerank=True`.
 
-  `test_broken_passages_leave_every_search_answering` puts Task 3's three broken passages through the routes: `POST /search` with `explain` under every name in `METHODS`, and both gate requests, answer 200, and the passage has no place in the broken channel.
+  `test_broken_passages_leave_every_search_answering` puts Task 3's three broken passages through the routes: `POST /search` with `explain` under every name in `METHODS`, and both gate requests, answer 200. In the explained searches `k` is large enough to return every passage, and the broken one has no place in its channel.
 
   In `tests/contracts/test_http_rag.py`: a 422 with a text for a request that names a profile raises `UnknownProfile` with that text; a 422 for one without a profile, or for `/search/batch`, stays `RagFailed`; a reply whose `settings.profile` isn't the requested one raises `RagFailed("the RAG service used another profile than requested")`; a reply without `settings` is refused.
 
@@ -345,7 +345,7 @@ assert "   other methods: a 1.7400 (#1)   b 0.5000 (#4)" in lines   # for {"a": 
   - `tests/integration/test_core_paths.py`: `?profile=nope` answers 422 with the sentence as a text, on a course with an index. On a course that doesn't exist it stays 404. Without `profile`, `settings.profile` is `rrf`. `"profile"` isn't in the properties of the MCP tool `search`, and its result has no `settings`. Its hits equal those of a search without a profile.
   - `tests/integration/test_traces.py`, `test_a_profile_is_not_traced`: after an explained search with `profile=rrf` and one with `profile=nope` that answers 422, no column of the table `spans` holds `rrf` or `nope`. The refusal's type, `UnknownProfile`, may stand there, as every refusal's does.
 
-- [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/cli/test_cli.py tests/client/test_client.py tests/integration/test_core_paths.py tests/integration/test_traces.py -q`. Expected: no option `--profile`, and no parameter `profile`, so nothing refuses `nope` yet, in the trace test either.
+- [ ] **Step 2: Watch them fail.** `uv run --locked pytest tests/cli/test_cli.py tests/client/test_client.py tests/integration/test_core_paths.py tests/integration/test_traces.py -q`. Expected: no option `--profile`, and no parameter `profile`, so nothing refuses `nope` yet, in the trace test either. What the tests say about a course that doesn't exist, a search without `profile` and the MCP tool holds already: it pins today's behavior.
 
 - [ ] **Step 3: Implement.**
   - `_STATUS` gains `UnknownProfile: 422`. `Search` carries the profile to `RagSearchRequest`. The parameter has no pattern and no list of values, so that the refusal is always RAG's sentence.
@@ -412,7 +412,7 @@ def test_score_sum_at_its_edges(rankings, fused): ...
 - Create: `bench/retrieval/fusion.py`, `tests/bench/test_fusion_comparison.py`
 
 **Interfaces:**
-- Consumes: `query_ranks` from `bench/retrieval/comparison.py`; `metrics`, `validate_corpus`, `_pinned_models`, `_hardware_info`, `_temporary_groundly_home`, `_start_and_prepare`, `_stop_server`, `_groundly_executable`, `_percentile`, `RESULTS_DIR` from `bench/retrieval/run.py`; `_prepare_models` from `bench/topic_gate.py`; `SearchResult.settings` and `other_methods`
+- Consumes: `query_ranks` from `bench/retrieval/comparison.py`; `metrics`, `validate_corpus`, `_pinned_models`, `_hardware_info`, `_temporary_groundly_home`, `_start_and_prepare`, `_stop_server`, `_groundly_executable`, `_percentile`, `DEFAULT_CORPUS`, `DEFAULT_QUERIES`, `RESULTS_DIR` from `bench/retrieval/run.py`; `_prepare_models` from `bench/topic_gate.py`; `SearchResult.settings` and `other_methods`
 - Produces: `uv run --locked python -m bench.retrieval.fusion`, a result file in `bench/results/` and a table in Markdown on the screen
 - Produces: `BASELINE = "rrf"`; `methods_of(result: SearchResult) -> list[str]`, the used method first; `reciprocal(labelled, hits) -> list[float]`, which reads all 50 places through `query_ranks(labelled, hits, k=50)`, whose own default is 8; `sign_test(better: int, worse: int) -> float`; `against(base: list[float], other: list[float]) -> dict`
 
@@ -458,7 +458,7 @@ def test_methods_come_from_the_reply(): ...
 
 ### Task 9: Check it for real
 
-No real Claude runs. Use the Mac that ran Task 1's benchmarks. If a check fails on something the spec decides, fix it with a test and repeat the check, also the ones the fix affects. The Global Constraints say which steps a fix repeats. Never change the formula of `score-sum` because of a measurement.
+No real Claude runs. Use the Mac that ran Task 1's benchmarks. If a check fails on something the spec decides, fix it with a test and repeat the check, also the ones the fix affects. The Global Constraints say which steps a fix repeats. Never change the formula of `score-sum` because of a measurement. Tick this task's boxes only in step 6: the comparison records whether the checkout was clean.
 
 **Files:**
 - Modify: `docs/superpowers/specs/2026-12-25-v2-search-fusion-design.md` (the table under "Proving the extension", and "Result")
@@ -483,4 +483,4 @@ No real Claude runs. Use the Mac that ran Task 1's benchmarks. If a check fails 
 
 - [ ] **Step 5: Fill the table under "Proving the extension".** One row at a time, from `git show --numstat` of this branch's commits. "Base" is the commit before Task 2's first. Task 1 belongs to "Gate benchmark scripts" and Task 7 to "Comparison script", each with its tests. "Documents" holds Task 8's files, and names this spec without counting its lines, because this step changes it. These three rows don't decide the claim. Count generated files (`openapi.json`, `schema.d.ts`) apart in the same cell. The extension's row holds the file and the table's lines, "Its tests" the tests of the same commit. "Later fixes" says "none", or names each. Below the table, one sentence says whether the claim held, by the spec's own rule, and what the supporting changes were for.
 
-- [ ] **Step 6: Commit.** The message says which commit each check ran on, what was run and what was seen. Remove `bench/reference` from this checkout: it is a copy.
+- [ ] **Step 6: Commit.** The message says which commit each check ran on, what was run and what was seen. Copy the result files of steps 2 and 3 to `bench/results/` of the main checkout, where `index-presets` finds the decisions it compares with. They are never committed. Then remove `bench/reference` from this checkout: it is a copy.
