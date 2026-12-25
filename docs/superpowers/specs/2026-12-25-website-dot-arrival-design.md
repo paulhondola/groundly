@@ -1,6 +1,6 @@
 # Website: the dots arrive
 
-Status: waiting for approval.
+Status: approved on 2026-12-25.
 
 When a page opens, its dots gather into the first shape. When a visitor moves between pages, the dots of the shape they were looking at become the new page's shape.
 
