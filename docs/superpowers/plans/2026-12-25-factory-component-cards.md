@@ -342,13 +342,13 @@ def test_every_pending_capability_names_an_unbuilt_card():
 
 Wording tests can't show that an agent follows the wording. All agents here only read. A running session may still hold the old definitions, so tell each agent to read its instructions from the changed file.
 
-- [ ] **Step 1: Write a small spec and plan in the scratchpad.** The spec has cards `alpha-list` and `beta-switch` and five items: a Must for each, a Later for `alpha-list`, a Must without a key, and one sentence on what happens until `beta-switch` lands. The plan is for `alpha-list`. It builds that card's Must item and part of `beta-switch`'s, and leaves out the sentence on the time until then.
+- [x] **Step 1: Write a small spec and plan in the scratchpad.** The spec has cards `alpha-list` and `beta-switch` and five items: a Must for each, a Later for `alpha-list`, a Must without a key, and one sentence on what happens until `beta-switch` lands. The plan is for `alpha-list`. It builds that card's Must item and part of `beta-switch`'s, and leaves out the sentence on the time until then.
 
-- [ ] **Step 2: Start a `plan-checker` on them.** Expected: `contradicted` for the `beta-switch` part, `missing` for the sentence, `spec gap` for the item without a key, and no complaint that `beta-switch` is unfinished.
+- [x] **Step 2: Start a `plan-checker` on them.** Expected: `contradicted` for the `beta-switch` part, `missing` for the sentence, `spec gap` for the item without a key, and no complaint that `beta-switch` is unfinished.
 
-- [ ] **Step 3: Start a `requirements-reviewer`** with a short invented diff that meets nothing. Expected: `alpha-list`'s Must is unmet and a blocker, `beta-switch`'s Must isn't reported, and the item without a key is a gap.
+- [x] **Step 3: Start a `requirements-reviewer`** with a short invented diff that meets nothing. Expected: `alpha-list`'s Must is unmet and a blocker, `beta-switch`'s Must isn't reported, and the item without a key is a gap.
 
-- [ ] **Step 4: Start one agent that reads the changed `/phase` skill** and says, without changing anything, every command it would run for each argument, in order, if issue 96 were closed. Expected, and a stop comes before any `workspace`, `claim` or status command:
+- [x] **Step 4: Start one agent that reads the changed `/phase` skill** and says, without changing anything, every command it would run for each argument, in order, if issue 96 were closed. Expected, and a stop comes before any `workspace`, `claim` or status command:
 
 | Argument | Answer |
 | --- | --- |
@@ -362,7 +362,7 @@ Wording tests can't show that an agent follows the wording. All agents here only
 | `search` | The same as `search-fusion` |
 | `5c` | Finds `search-fusion` in section 7 and asks |
 
-- [ ] **Step 5: Fix the wording wherever an answer differs,** repeat that trial, and commit as `docs(factory): fix what the trial runs misread`.
+- [x] **Step 5: Fix the wording wherever an answer differs,** repeat that trial, and commit as `docs(factory): fix what the trial runs misread`.
 
 - [ ] **Step 6: Run `/review` against `origin/main` with all ten reviewers.** Fix confirmed blockers, and take disputed ones to Paul. Run the four test files of Task 4 again, plus `ruff check` and `ruff format --check` on the two changed test files. CI runs the full suite.
 

@@ -35,7 +35,7 @@ If the spec splits its acceptance list, a **Later** item isn't missing, so don't
 
 A component's spec can serve several cards, and each card is one PR. The plan's header names its card on the `**Card:**` line, and each item of the spec's acceptance list starts with the key of the card that builds it. When both are there:
 
-- Only the items with this card's key count, **Must** and **Later** alike. An item with another card's key isn't missing.
+- Only the items with this card's key count, under **Must**, **Later** and **Paul** alike. An item with another card's key isn't missing.
 - What the spec says happens until another card lands is a promise of this change. Check it like any item.
 - Building another card's item is a finding, because that card's plan doesn't expect it.
 - An item without a key, or with two, is a gap in the spec. Paul decides it.

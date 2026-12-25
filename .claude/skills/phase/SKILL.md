@@ -15,11 +15,11 @@ Otherwise find out what the argument is. "The board" in `docs/agents/issue-track
 
 | Argument | What this session does |
 | --- | --- |
-| Nothing | Shows the Ready cards in order of priority, from `gh project item-list 6 --owner paulhondola --limit 100 --format json`, and asks which one |
+| Nothing | Shows the Ready cards in order of priority and the components whose cards still wait for a spec, and asks which one |
 | A card that is its component's only card | Steps 1 to 6, with spec and plan together on the card's branch. If its spec is already on `main`, it starts at step 5 |
 | A card of a component with several | Reads the spec on `main`, explores what changed since, tests doubts, then does steps 5 and 6. If the spec isn't on `main`, or its items have no keys, it stops and names `/phase <component>` |
 | A component with several cards | Steps 1 to 4 for all of its unbuilt cards, then "Land a component's spec". It writes no plan |
-| A component with one card | The same as that card |
+| A component with one card | The same as that card, with its checks and its key as the ID |
 | An old phase number | Looks it up in section 7 of the architecture spec and asks which card |
 | An idea | Steps 1 to 6 |
 
@@ -31,7 +31,7 @@ For a card, check these in order before anything is written, a status or a works
 2. It has no open blocker.
 3. If it has the label `page`, no other `page` card is in progress or in review.
 
-Then set the card to `In progress`. A component or an idea has none of these checks.
+Then set the card to `In progress`. A component with several cards, or an idea, has no checks and no status to set.
 
 A card's scope is its issue, **Takes over** included, as far as the spec agrees. A component's **Settle in the spec** list holds open items for step 1. If a card's session has to change the shared spec, Paul approves the change, it goes on the card's branch, and the session names the other open cards it touches.
 
