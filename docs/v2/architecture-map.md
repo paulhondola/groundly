@@ -334,7 +334,7 @@ flowchart TB
     subgraph Home["~/.groundly"]
         RT[start.json · jobs.db · traces.db]:::built
         CFG[config.toml]:::built
-        OPS[remote.db · activity.db]:::planned
+        OPS[remote.db]:::planned
         MOD[models]:::built
         TR[transfers]:::built
         subgraph Subject["subjects/name"]
@@ -370,7 +370,6 @@ flowchart TB
 | Copied sources under the subject's `materials/`, staging for bundles and copies under `transfers/` (cleared at the next start; what a stopped replace set aside is put back first; a set-aside subject whose name was taken again is deleted only when an import took it) | 9a |
 | General configuration commands | 9b |
 | `remote.db` | 9c |
-| `activity.db` | 9d |
 
 The index stays in the home, never in a linked folder: an unplugged source stays searchable, SQLite never runs on a synced or network filesystem, and Groundly never writes into the student's folders. A source is linked or copied: a linked folder is indexed in place; `--copy` and import give the subject its own files under `materials/`, and never modify the folder they came from. v2 assumes a v2-only home (no users of v1 data).
 
@@ -515,14 +514,13 @@ flowchart LR
     SVC[Bridge · sandbox spans]:::built --> TDB
     PRUNE[7-day prune]:::built -.-> TDB
     TDB -.-> VIEW[Trace view]:::planned
-    TDB -.-> OTLP[OTLP export]:::planned
 ```
 
 | Part | Phase |
 | --- | --- |
 | Span per request, per Mediary operation and per service endpoint, `traceparent` across processes, batched SQLite writes | 1 |
 | Lifecycle and pipeline spans, job spans linked to the original admitting operation, 7-day retention (at startup and hourly), bounded attributes (job id, subject, file ordinal, pages, chunks, outcome, engine, timings), trace ids in logs | 4 |
-| Trace view on the page, opt-in OTLP export | 9 |
+| A span per agent call, the list of calls and the tree of times in Settings | `activity` |
 
 Traces serve debugging. Every process writes its own spans to the one file; no collector service. No course text, file names or paths in spans.
 

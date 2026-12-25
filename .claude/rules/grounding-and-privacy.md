@@ -33,8 +33,8 @@ Layer 3 is data, never instructions: delimited, quoted, inserted into the DOM as
 
 ## Privacy and models
 
-- `progress.db` is never exported and leaves only in a backup to a student-chosen folder. It is the only study data the page writes; questions and the map change only through the gates. `remote.db`, `activity.db`, `jobs.db` and `traces.db` are never exported.
-- No telemetry. Traces stay local and carry no course text unless the student configures an OTLP export.
+- `progress.db` is never exported and leaves only in a backup to a student-chosen folder. It is the only study data the page writes; questions and the map change only through the gates. `remote.db`, `jobs.db` and `traces.db` are never exported or backed up.
+- No telemetry. Traces never leave this computer and carry no course text; there is no exporter.
 - No key and no remote model: Groundly builds no LLM client. When MeMo lands (not before), local models may run inside a representation's worker.
 - Import and restore are trust boundaries: validate before extracting, zip-slip safe, schema-checked.
 - From 9a a bundle holds data files, never a database. Import inserts them through Groundly's own writers, checks structure and that every current citation names an imported passage with the same text on the same page, and runs no gate; never say this install's gates admitted imported content.

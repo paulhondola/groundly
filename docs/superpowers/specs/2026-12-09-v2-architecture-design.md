@@ -41,7 +41,7 @@ These v1 invariants stay binding; their wording at `d4cc0fb` (`.claude/rules/`, 
 
 - **Grounding.** Every `search` hit carries a citation (source, page or locator, heading path). Every stored question cites evidence that resolves. The question gate checks structure, then re-retrieves the item's text and requires one of its cited passages back. The topic gate chooses a node's sources itself and shows topicality only. Never call an answer key or a summary verified.
 - **Trust layers.** Chunk text, imported content and user input are layer-3 data: delimited, quoted, inert. They enter the DOM as text nodes only.
-- **Privacy.** `progress.db` is never exported and leaves only in a backup to a student-chosen folder. No telemetry, and the extraction process turns off ONNX Runtime's own. Traces stay local unless the student configures an OTLP export.
+- **Privacy.** `progress.db` is never exported and leaves only in a backup to a student-chosen folder. No telemetry, and the extraction process turns off ONNX Runtime's own. Traces never leave this computer: nothing exports them, no backup holds them, and no paired device reads them.
 - **No key, no remote model (decision 37).** Unchanged until MeMo is built (see §5, group 4).
 - **Embeddings pin.** `bge-m3` with `hf_revision` is the interchange contract. The engine (MLX on Apple Silicon, FlagEmbedding/torch elsewhere) stays within the recorded tolerance. On Apple Silicon no long-running process imports torch; docling extraction runs in a child process. With a CUDA device, both models run in fp16, and OCR runs on the GPU when the installed ONNX Runtime offers it. A page the GPU fails on fails its file; it is never indexed as blank.
 - **Local exposure.** The server binds 127.0.0.1 by default; Tailscale is opt-in with v1's per-socket perimeter. Write routes refuse a foreign Origin and a body that isn't JSON. The routes only the page uses (answer checks and test submission from Phase 7, starting a run from Phase 8a) also refuse a missing Origin. The CLI's routes accept one, because the CLI sends none.
@@ -118,7 +118,7 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 
 ```text
 ~/.groundly/
-├── config.toml   activity.db   jobs.db   traces.db   remote.db
+├── config.toml   jobs.db   traces.db   remote.db
 ├── models/<model>/<revision>/      # complete models only; fetches are staged beside them
 ├── transfers/                      # bundles being written or imported (9a); at start, a subject an unfinished replace set aside is put back, or kept if its name was taken; finished leftovers are deleted
 └── subjects/<name>/
@@ -154,7 +154,9 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 
 ### Group 8 — Observability, enforcement, testing
 
-- **OpenTelemetry** traces (Phase 1) and metrics (later) across Core and workers, trace context propagated over HTTP, written in batches to a local SQLite `traces.db`, which Core prunes to 7 days at startup and hourly (Phase 4); standard logging with trace and span ids. Phase 4 links background spans to job admission and traces lifecycle and pipeline stages. Spans carry bounded attributes (job id, subject, file ordinal, pages, chunks, outcome, engine, timings) and never course text, file names or paths. Traces serve debugging; every process writes its own spans, with no collector. Optional external OTLP export. A minimal trace view on the page comes late (9d).
+- **OpenTelemetry** traces (Phase 1) and metrics (later) across Core and workers, trace context propagated over HTTP, written in batches to a local SQLite `traces.db`, which Core prunes to 7 days at startup and hourly (Phase 4); standard logging with trace and span ids. Phase 4 links background spans to job admission and traces lifecycle and pipeline stages. Spans carry bounded attributes (job id, subject, file ordinal, pages, chunks, outcome, engine, timings) and never course text, file names or paths. Every process writes its own spans, with no collector, and records every one, whatever sampling a caller or the environment asks for. Traces serve debugging, and the page shows them as a tree of times for one call or one job ([`activity`](2026-12-25-v2-activity-design.md)).
+- **An agent's call is a span (`activity`).** Each MCP tool call has a span with the tool, the agent's own name for itself (cut to 64 characters), the course when the call succeeded, counts and the kind of error. Settings lists the newest. *Why:* pruning, background writes that can't fail a call and the filter on what may be stored exist already, and a call opens its own trace. *Cost:* a crash loses the last seconds, and Core can say when an agent last called but never that it is connected. *Alternative:* `activity.db`, as in v1: a second store with its own schema, owner and prune for the same facts.
+- **No OTLP export (`activity`).** *Why:* the filter that keeps course text out of traces is inside the SQLite writer, so a second exporter would bypass it, and nothing uses one. *Cost:* looking at traces in another tool means reading `traces.db`. *Alternative:* an opt-in exporter: a dependency, settings, set-up in four processes and a filter in front of both exporters.
 - **Enforcement level:** structural plus contractual, with selected conventions — import-linter layer contracts (packages and module layers; hosts reach only the mediator: they may not import a module's `application`, `ports`, `domain` or `adapters`, and a module's package exports only messages, their results, errors and domain values, which an architecture test checks), pyrefly, ruff, isolated per-package installs, OpenAPI drift checks, web lint import restrictions with cycle detection, architecture tests for storage ownership and grounding rules.
 - **Testing:** risk-based coverage. Mandatory behavioral tests for verification, evidence persistence, authorization, transactions, import/export and worker isolation. A security control is tested by its effect where it is received, and fakes record what they are sent. Small synthetic fixtures in git; realistic thesis datasets managed separately (`bench/`). CI on Linux; macOS for MLX; Windows for install, lifecycle, filesystem and CPU inference; Chromium, Firefox and WebKit for critical page flows: from 6b Playwright for Python runs the committed page against a real Core with stub models, in Chromium on every PR, and Phase 10 adds the other two. The alternative, component tests in the web project, needs Node and doesn't test the page students get.
 
@@ -172,8 +174,8 @@ Also considered and rejected for the RAG boundary: RAG in-process behind a port 
 | Provider quota display | Keep (8b, with the bridge's quota probes) |
 | Header status pill | Replaced in 8d by a line under each course and a group with Groundly's own state |
 | Devices popover | Keep, as a row in Settings (9c) |
-| Activity log | Keep, late (9d) |
-| Trace inspector (new) | Traces stored from Phase 1; minimal view in 9d |
+| Activity log | Keep, as the list of agent calls in Settings, from `traces.db` (`activity`) |
+| Trace inspector (new) | Traces stored from Phase 1; a tree of times for one call or job (`activity`) |
 | Agent sandbox (new) | Phase 8, the Sandbox service: macOS built in 8a, Linux built in 8c; page runs unavailable on Windows until a Windows sandbox exists, and on WSL, which is refused with its cause |
 | Code runs, MeMo (new) | Not built, and no interface is in the code |
 

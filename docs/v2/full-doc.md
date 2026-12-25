@@ -103,7 +103,7 @@ Material identity is immutable source name plus POSIX relative path. The content
 | Validated extraction streams from 5a | RAG, shared by compatible builds in a single subject. Disposable, excluded from exports and backups. |
 | Indexed text, chunks, vectors, lexical indexes | RAG, in a per-representation `index.db`. Rebuildable derived data. |
 | Attempts, grades, progress | Core, in `progress.db`. Student private. Included only in a backup to a student-chosen location. |
-| Jobs, traces, remote access, activity | Separate operational stores with their own retention. Excluded from subject exports. |
+| Jobs, traces, remote access | Separate operational stores with their own retention. Excluded from subject exports. |
 | Original files | Student-owned linked folders. Managed copies are a later import and packaging feature. |
 
 ```mermaid
@@ -171,7 +171,7 @@ The frontend uses SvelteKit and Svelte 5 as a static SPA served by Core. The bui
 
 ## 8. Observability, enforcement, and review evidence
 
-OpenTelemetry traces follow Core operations across HTTP into RAG. Groundly emits a span per Mediary operation with bounded failure categories and no automatic exception capture. Course content and raw exception text stay out of default spans. Local batches go to `traces.db` with retention limits, logs carry trace and span IDs, and external OTLP export is opt-in. The conversation explored a combined metrics, logs, and trace dashboard. The v2 spec scopes early work to traces, with metrics later and a minimal inspector in Phase 9.
+OpenTelemetry traces follow Core operations across HTTP into RAG. Groundly emits a span per Mediary operation with bounded failure categories and no automatic exception capture. Course content and raw exception text stay out of default spans. Local batches go to `traces.db` with retention limits, logs carry trace and span IDs, and nothing exports them. The conversation explored a combined metrics, logs, and trace dashboard. The v2 spec scopes early work to traces, with metrics later and a tree of times for one call or job in the `activity` card.
 
 Static checks enforce package and module dependencies, cycle restrictions, typing, formatting, and API drift. Contract and behavioral tests prove what import rules cannot: storage ownership, worker isolation and authentication, transactions, cancellation, evidence integrity, grounding, and import/export trust boundaries. Use deterministic fakes, real temporary SQLite, and in-process HTTP for routine tests. Run real OCR, embeddings, retrieval evaluation, and performance separately on versioned fixtures or controlled thesis datasets. Coverage prioritizes risks over a global percentage.
 
