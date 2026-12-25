@@ -26,7 +26,15 @@ This adds a dot effect, which the [SvelteKit port](2026-12-22-website-sveltekit-
 2. **Switch pages without reloading, with one shared canvas.** Seamless, but the stories would have to share a canvas outside the pages, and SvelteKit's routing can show the wrong page after Back when addresses end in `.html`.
 3. **Let the browser blend the pages.** Dropped: it fades between two pictures, and the dots don't move.
 
-**The gap in approach 1 is short.** On the published site, 24 page switches in headless Chromium on a fast Mac took a median of 28 ms (1440 px) and 25 ms (375 px) from the new page's first picture to its first dots. The longest were 108 and 88 ms, each the first switch of its run. All are inside the existing 150 ms fade. Slower devices, Safari and Firefox were not measured.
+**The gap in approach 1 shows.** It runs from the new page's first picture to its first dots. Before the work, 24 page switches on the published site took a median of 28 ms (1440 px) and 25 ms (375 px) in Chromium. The finished work was measured on a local build of the site, 12 switches each:
+
+| Browser | 1440 px, median (longest) | 375 px, median (longest) |
+| --- | --- | --- |
+| Chromium | 41 ms (98) | 37 ms (90) |
+| WebKit | 63 ms (152) | 64 ms (104) |
+| Chromium, processor slowed 4 times | 147 ms (369) | 150 ms (305) |
+
+The site without this work has about the same gap on the slowed processor (medians of 107 to 138 ms, against 117 to 144 ms in the same runs). But on film the old page's dots fade out before the new page's appear: for one 40 ms picture in Chromium and WebKit, and for about 240 ms on the slowed processor, which is longer than the fade. Playwright's WebKit is close to Safari but isn't Safari. Firefox was not measured.
 
 ## Design
 
