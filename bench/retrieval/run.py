@@ -817,7 +817,8 @@ def _stress_and_recovery(groundly_bin: str, *, pages: int = 120) -> dict[str, ob
                 traces = _traces_summary(home / "traces.db", t_start_ns, t_end_ns)
         finally:
             if started_by_us and not stopped:
-                subprocess.run([groundly_bin, "stop"], env=env, check=False)
+                with contextlib.suppress(SystemExit):  # the first error says more
+                    _stop_server(groundly_bin, env)
 
     mem_diag = sampler.diagnostics()
     corrupt_item = rec_by_path.get("a-corrupt.pdf")
@@ -995,7 +996,8 @@ def _run_phase_5a_trial(
             fixed_summary["staging_leftover_bytes"] = _tree_bytes(home / "staging")
         finally:
             if started_by_us and not stopped:
-                subprocess.run([groundly_bin, "stop"], env=env, check=False)
+                with contextlib.suppress(SystemExit):  # the first error says more
+                    _stop_server(groundly_bin, env)
 
     cold_mem_diag = cold_sampler.diagnostics()
     warm_mem_diag = warm_sampler.diagnostics()
@@ -1315,7 +1317,8 @@ def run_bench(
             stopped = True
         finally:
             if started_by_us and not stopped:
-                subprocess.run([groundly_bin, "stop"], env=env, check=False)
+                with contextlib.suppress(SystemExit):  # the first error says more
+                    _stop_server(groundly_bin, env)
 
     scored = metrics(labelled, hits, k=K)
     ranks = query_ranks(labelled, hits, k=K)

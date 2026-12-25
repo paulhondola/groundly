@@ -72,7 +72,8 @@ elif command == "stop":
     found = [e for e, name in machines.items() if args[1] in (e, name)]
     if not found:
         sys.exit(f"[colab] Session '{{args[1]}}' not found.")
-    del machines[found[0]]
+    if "stays" not in faults:
+        del machines[found[0]]
 elif command == "upload":
     shutil.copy(args[2], home / "sent" / Path(args[3]).name)
 elif command == "exec" and "job.poll" in stdin:
@@ -109,6 +110,7 @@ class FakeColab:
         program.chmod(0o755)
         (home / "machines.json").write_text("{}")
         self.faults()
+        self.replies({"exit": 1})
 
     def replies(self, *replies: dict | None) -> None:
         """What the polls get, in order. The last one is repeated without its log."""
@@ -206,6 +208,16 @@ def test_a_commit_github_does_not_have_is_refused(repo: Path) -> None:
         colab.commit_to_run(repo)
 
 
+def test_a_commit_of_a_branch_deleted_on_github_is_refused(repo: Path) -> None:
+    _git(repo, "checkout", "-qb", "side")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "two")
+    _git(repo, "push", "-q", "origin", "side")
+    assert colab.commit_to_run(repo) == _git(repo, "rev-parse", "HEAD")
+    _git(repo.parent / "origin.git", "branch", "-D", "side")
+    with pytest.raises(SystemExit, match="isn't on GitHub"):
+        colab.commit_to_run(repo)
+
+
 def test_the_archive_holds_every_file_under_the_folders_own_name(
     course: Path, tmp_path: Path
 ) -> None:
@@ -235,7 +247,7 @@ def test_a_yes_sends(monkeypatch: pytest.MonkeyPatch, course: Path, answer: str)
     colab.ask(course, colab.Packed(2, 8, 0))
 
 
-@pytest.mark.parametrize("answer", ["\n", "n\n", ""])
+@pytest.mark.parametrize("answer", ["\n", "n\n", "x\n", ""])
 def test_only_a_yes_sends(monkeypatch: pytest.MonkeyPatch, course: Path, answer: str) -> None:
     _answer(monkeypatch, answer)
     with pytest.raises(SystemExit, match="Nothing was sent"):
@@ -279,11 +291,26 @@ def test_a_missing_folder_is_refused(repo: Path, tmp_path: Path) -> None:
         colab.main(["index", str(tmp_path / "none"), "--name", "os"])
 
 
-def test_without_a_yes_nothing_is_rented_or_sent(
+@pytest.mark.parametrize("folder", ["home/subjects/os", "home", ".", "alias"])
+def test_groundlys_own_folder_is_never_sent(
+    repo: Path, tmp_path: Path, fake: FakeColab, monkeypatch: pytest.MonkeyPatch, folder: str
+) -> None:
+    """It holds the test history, which never leaves this computer but in a backup."""
+    (tmp_path / "home" / "subjects" / "os").mkdir(parents=True)
+    (tmp_path / "alias").symlink_to(tmp_path / "home" / "subjects")
+    monkeypatch.setenv("GROUNDLY_HOME", str(tmp_path / "home"))
+    _answer(monkeypatch, "y\n")
+    with pytest.raises(SystemExit, match="Groundly's own folder"):
+        colab.main(["index", str(tmp_path / folder), "--name", "os"])
+    assert fake.calls == []
+
+
+def test_a_test_history_elsewhere_is_never_sent(
     repo: Path, course: Path, fake: FakeColab, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _answer(monkeypatch, "n\n")
-    with pytest.raises(SystemExit, match="Nothing was sent"):
+    (course / ".x" / "progress.db").write_text("history")
+    _answer(monkeypatch, "y\n")
+    with pytest.raises(SystemExit, match=r"progress\.db"):
         colab.main(["index", str(course), "--name", "os"])
     assert fake.calls == []
 
@@ -393,6 +420,15 @@ def test_a_machine_that_will_not_stop_is_reported(fake: FakeColab) -> None:
         assert part in str(failed.value)
 
 
+def test_a_stop_that_leaves_the_machine_listed_is_reported(
+    fake: FakeColab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.faults(stays=True)
+    with pytest.raises(SystemExit, match="may still be running"), colab.rented("m1"):
+        pass
+    assert "Machine stopped" not in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(("unlisted", "named"), [("once", "gpu-t4-m1"), ("always", "m1")])
 def test_a_machine_without_a_known_endpoint_is_never_called_stopped(
     fake: FakeColab, capsys: pytest.CaptureFixture[str], unlisted: str, named: str
@@ -459,6 +495,27 @@ def index(
     """Indexes the small course as `algo`, with a yes."""
     _answer(monkeypatch, "y\n")
     return lambda: colab.main(["index", str(course), "--name", "algo"])
+
+
+@pytest.mark.parametrize("command", ["bench", "index"])
+def test_without_a_yes_nothing_is_rented_or_sent(
+    request: pytest.FixtureRequest,
+    fake: FakeColab,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+) -> None:
+    run = request.getfixturevalue(command)
+    _answer(monkeypatch, "n\n")
+    with pytest.raises(SystemExit, match="Nothing was sent"):
+        run()
+    assert fake.calls == []
+
+
+def test_the_phase_5a_suite_is_refused(bench: Callable[..., None], fake: FakeColab) -> None:
+    """Its acceptance needs a memory reading only macOS has, so the job would always fail."""
+    with pytest.raises(SystemExit, match="macOS"):
+        bench("--", "--phase-5a")
+    assert fake.calls == []
 
 
 def _result(run: int, **more: object) -> dict[str, str]:
@@ -569,6 +626,78 @@ def test_ocr_on_the_cpu_is_refused(bench: Callable[..., None], fake: FakeColab) 
     assert fake.machines == {}
 
 
+def test_a_failed_stop_does_not_hide_why_the_run_failed(
+    bench: Callable[..., None], fake: FakeColab
+) -> None:
+    record = '"worker"\n' + CPU
+    fake.replies({"files": [fake.finished(1, {**_result(1), "ocr.txt": record})], "log": "a\n"})
+    fake.faults(fail=["stop"])
+    with pytest.raises(SystemExit, match="ran on the CPU(.|\n)*may still be running"):
+        bench("--runs", "1")
+
+
+def test_a_result_can_not_leave_the_results_folder(
+    bench: Callable[..., None], fake: FakeColab, tmp_path: Path
+) -> None:
+    run = fake.finished(1, {"results/../../escaped.json": "{}"})
+    fake.replies({"files": [run], "exit": 0})
+    bench("--runs", "1")
+    assert list(tmp_path.rglob("escaped.json")) == [colab.RESULTS_DIR / "escaped.json"]
+
+
+# One Identity node from x to y, both a float tensor of one element.
+def _field(number: int, value: bytes | int) -> bytes:
+    if isinstance(value, int):
+        return bytes([number << 3, value])
+    return bytes([number << 3 | 2, len(value)]) + value
+
+
+def _onnx_model() -> bytes:
+    shape = _field(2, _field(1, _field(1, 1)))
+    kind = _field(2, _field(1, _field(1, 1) + shape))
+    node = _field(1, b"x") + _field(2, b"y") + _field(4, b"Identity")
+    graph = _field(1, node) + _field(2, b"g")
+    graph += _field(11, _field(1, b"x") + kind) + _field(12, _field(1, b"y") + kind)
+    return _field(1, 8) + _field(7, graph) + _field(8, _field(2, 13))
+
+
+def test_ocr_that_falls_back_during_a_run_is_recorded(tmp_path: Path) -> None:
+    """ONNX Runtime moves a session to the CPU when the GPU fails while it runs, and says so
+    only in a print. The recorder of the job script has to notice."""
+    recorder = colab.JOB.read_text().split("sitecustomize.py <<'PY'\n")[1].split("\nPY\n")[0]
+    (tmp_path / "sitecustomize.py").write_text(recorder)
+    (tmp_path / "model.onnx").write_bytes(_onnx_model())
+    worker = tmp_path / "groundly_rag" / "extraction" / "extract_worker.py"
+    worker.parent.mkdir(parents=True)
+    for package in (worker.parent, worker.parent.parent):
+        (package / "__init__.py").touch()
+    worker.write_text(
+        textwrap.dedent("""
+        import numpy, onnxruntime
+        from onnxruntime.capi import _pybind_state
+
+        class Failing:
+            def __init__(self, real):
+                self.real = real
+
+            def __getattr__(self, name):
+                return getattr(self.real, name)
+
+            def run(self, *args):
+                raise _pybind_state.EPFail("CUDA failed")
+
+        session = onnxruntime.InferenceSession("model.onnx", providers=["CPUExecutionProvider"])
+        session._sess = Failing(session._sess)
+        assert session.run(["y"], {"x": numpy.ones(1, numpy.float32)})[0] == 1
+        """)
+    )
+    env = {**os.environ, "PYTHONPATH": str(tmp_path), "OCR_RECORD": str(tmp_path / "ocr.txt")}
+    module = "groundly_rag.extraction.extract_worker"
+    subprocess.run([sys.executable, "-m", module], cwd=tmp_path, env=env, check=True)
+    record = [json.loads(line) for line in (tmp_path / "ocr.txt").read_text().splitlines()]
+    assert record == ["worker", ["CPUExecutionProvider"], ["CPUExecutionProvider"]]
+
+
 def test_ocr_providers() -> None:
     assert colab.ocr_providers(GPU_OCR) == "3 of 3 sessions on CUDA"
     assert colab.ocr_providers('"worker"\n') == "no page needed OCR"
@@ -615,6 +744,26 @@ def test_a_course_with_a_broken_file_comes_back(index: Callable[[], None], fake:
     assert (colab.RESULTS_DIR / "algo.groundly").read_text() == "a course"
 
 
+def test_a_failure_in_the_last_part_of_the_log_counts(
+    index: Callable[[], None], fake: FakeColab
+) -> None:
+    files = _bundle(fake, "a course")
+    late = {"files": files, "log": "failed   os/a.pdf  — broken\n", "exit": 0}
+    fake.replies({"files": files, "log": "indexed  os/.x/b.md\n", "exit": 0}, late)
+    with pytest.raises(SystemExit, match=r"os/a\.pdf  — broken"):
+        index()
+
+
+def test_a_saved_bundle_is_named_even_if_the_stop_fails(
+    index: Callable[[], None], fake: FakeColab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.replies({"files": _bundle(fake, "a course"), "log": "one\n", "exit": 0})
+    fake.faults(fail=["stop"])
+    with pytest.raises(SystemExit, match="may still be running"):
+        index()
+    assert f"Saved {colab.RESULTS_DIR / 'algo.groundly'}" in capsys.readouterr().out
+
+
 def test_an_existing_bundle_is_not_replaced(index: Callable[[], None], fake: FakeColab) -> None:
     colab.RESULTS_DIR.mkdir()
     (colab.RESULTS_DIR / "algo.groundly").write_text("old")
@@ -641,6 +790,24 @@ def test_a_job_without_an_end_is_given_up(
     with pytest.raises(SystemExit, match=cause):
         bench()
     assert fake.machines == {}
+
+
+def test_one_lost_answer_after_a_long_sleep_does_not_end_the_job(
+    bench: Callable[..., None], fake: FakeColab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = iter(range(0, 10**9, colab.QUIET_S + 1))
+    monkeypatch.setattr(colab, "LIMIT_S", 10**9)
+    monkeypatch.setattr(colab.time, "time", lambda: next(clock))
+    fake.replies({}, None, {"files": [fake.finished(1, _result(1))], "exit": 0})
+    bench("--runs", "1")
+    assert list(_results()) == ["2026-r1.json"]
+
+
+def test_a_failed_upload_is_tried_again(bench: Callable[..., None], fake: FakeColab) -> None:
+    fake.faults(fail_times={"upload": 2})
+    fake.replies({"files": [fake.finished(1, _result(1))], "exit": 0})
+    bench("--runs", "1")
+    assert list(_results()) == ["2026-r1.json"]
 
 
 def test_a_failed_download_ends_the_run(

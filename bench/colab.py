@@ -25,11 +25,12 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from groundly_contracts.rag import SubjectName
+from groundly_contracts.runtime import home
 from pydantic import TypeAdapter, ValidationError
 
+from bench.retrieval.run import DEFAULT_CORPUS as CORPUS
 from bench.retrieval.run import RESULTS_DIR, ROOT, validate_corpus
 
-CORPUS = ROOT / "bench" / "reference" / "apd-materials"
 JOB = Path(__file__).with_name("colab_job.sh")
 CONTENT = "/content"
 # `colab` puts a whole file in one request, so a large one travels in parts.
@@ -62,7 +63,8 @@ def _git(root: Path, *args: str) -> str:
 def commit_to_run(root: Path) -> str:
     if _git(root, "status", "--porcelain", "--untracked-files=no"):
         raise SystemExit("there are uncommitted changes, and the machine would run without them")
-    _git(root, "fetch", "-q", "origin")
+    # A branch deleted on GitHub must not count: the machine's clone wouldn't have its commits.
+    _git(root, "fetch", "-q", "--prune", "origin")
     commit = _git(root, "rev-parse", "HEAD")
     if not _git(root, "branch", "-r", "--contains", commit):
         raise SystemExit(f"commit {commit[:8]} isn't on GitHub, where the machine gets it: push it")
@@ -72,6 +74,17 @@ def commit_to_run(root: Path) -> str:
 def onnxruntime_version(root: Path) -> str:
     packages = tomllib.loads((root / "uv.lock").read_text())["package"]
     return next(p["version"] for p in packages if p["name"] == "onnxruntime")
+
+
+def refuse_groundlys_own(folder: Path) -> None:
+    """Groundly's folder holds the test history and other data that is never exported. Core
+    refuses to link it too, but on the machine Core can't know where the files came from."""
+    own = home()
+    if own.exists() and (
+        any(parent.samefile(own) for parent in (folder, *folder.parents))
+        or any(parent.samefile(folder) for parent in own.resolve().parents)
+    ):
+        raise SystemExit(f"{folder} overlaps Groundly's own folder, {own}, which is never sent")
 
 
 def pack(folder: Path, archive: Path) -> Packed:
@@ -93,6 +106,8 @@ def pack(folder: Path, archive: Path) -> Packed:
                 for path in sorted(Path(here, name) for name in [*folders, *names]):
                     if path.is_symlink():
                         links += 1
+                    elif path.name == "progress.db":
+                        raise SystemExit(f"{path} is a Groundly test history, which is never sent")
                     elif path.is_file():
                         out.add(path, Path(folder.name, path.relative_to(folder)), filter=anonymous)
                         files += 1
@@ -140,6 +155,17 @@ def _colab(*args: str, code: str | None = None, timeout: float = 600) -> str:
     return done.stdout
 
 
+def _transfer(*args: str) -> None:
+    for attempt in range(3):
+        try:
+            _colab(*args)
+            return
+        except ColabError:
+            if attempt == 2:
+                raise
+            time.sleep(RETRY_S)
+
+
 def _machines() -> dict[str, str]:
     """Endpoint to name. The name is `?` once `colab` has lost it on this computer."""
     lines = re.findall(r"^\[(.+?)\] (\S+) \|", _colab("sessions", timeout=60), re.MULTILINE)
@@ -179,17 +205,10 @@ class Machine:
         return _colab("exec", "-s", self.name, code=code, timeout=120)
 
     def send(self, local: Path, remote: str) -> None:
-        _colab("upload", "-s", self.name, str(local), remote)
+        _transfer("upload", "-s", self.name, str(local), remote)
 
     def fetch(self, remote: str, local: Path) -> None:
-        for attempt in range(3):
-            try:
-                _colab("download", "-s", self.name, remote, str(local))
-                return
-            except ColabError:
-                if attempt == 2:
-                    raise
-                time.sleep(RETRY_S)
+        _transfer("download", "-s", self.name, remote, str(local))
 
     def stop(self) -> None:
         """Stops the machine and checks that it is gone. An empty list alone proves nothing:
@@ -210,6 +229,7 @@ class Machine:
             f"The machine {self.name} may still be running and costing compute units. "
             f"Check with `colab sessions`, and stop it with: "
             + " or ".join(f"colab stop -s {target}" for target in targets)
+            + "\nAn empty list can also mean that `colab` is no longer signed in."
         )
 
     def _told_to_stop(self) -> bool:
@@ -317,8 +337,9 @@ def _sha256(path: Path) -> str:
 
 def follow(machine: Machine, log: list[str], receive: Callable[[str, list[str]], None]) -> int:
     """Prints the job's log until it ends and hands each finished run to `receive` once.
-    A poll or a download that fails is tried again until nothing has worked for QUIET_S."""
-    start = good = time.time()  # not monotonic, which stands still while a Mac sleeps
+    A poll or a download that fails is tried again until all of them failed for QUIET_S."""
+    start = time.time()  # not monotonic, which stands still while a Mac sleeps
+    failing_since: float | None = None
     offset = 0
     received: set[str] = set()
     while True:
@@ -334,9 +355,11 @@ def follow(machine: Machine, log: list[str], receive: Callable[[str, list[str]],
                     received.add(name)
             if state["exit"] is not None and not state["log"]:
                 return state["exit"]
-            good = time.time()
+            failing_since = None
         except (ColabError, json.JSONDecodeError) as exc:
-            if time.time() - good >= QUIET_S:
+            now = time.time()
+            failing_since = failing_since or now
+            if now - failing_since >= QUIET_S:
                 raise ColabError(f"the machine gave no usable answer: {exc}") from None
         if time.time() - start >= LIMIT_S:
             raise ColabError(f"the job wasn't done after {LIMIT_S / 3600:g} hours")
@@ -408,12 +431,16 @@ def _run_job(archive: Path, args: list[str], receive: Callable[..., None]) -> st
             if code != 0:
                 raise ColabError(f"the job on the machine failed with exit code {code}")
     except (ColabError, SystemExit) as exc:
+        cause = str(exc)
+        # A failed stop replaces the error that ended the run, so say both.
+        if isinstance(exc.__context__, ColabError | SystemExit) and not exc.__suppress_context__:
+            cause = f"{exc.__context__}\n{cause}"
         if not log:
-            raise SystemExit(str(exc)) from None
+            raise SystemExit(cause) from None
         RESULTS_DIR.mkdir(parents=True, exist_ok=True)
         saved = RESULTS_DIR / time.strftime("%Y%m%dT%H%M%S-colab-failed.log")
         saved.write_text("".join(log))
-        raise SystemExit(f"{exc}\nThe job's log: {saved}") from None
+        raise SystemExit(f"{cause}\nThe job's log: {saved}") from None
     except KeyboardInterrupt:
         raise SystemExit(130) from None
     return "".join(log)
@@ -457,6 +484,7 @@ def run_index(archive: Path, commit: str, subject: str, folder: str, bundle: Pat
             raise SystemExit("the bundle's SHA-256 changed on the way, so it wasn't kept")
         RESULTS_DIR.mkdir(parents=True, exist_ok=True)
         shutil.move(whole, bundle)
+        print(f"Saved {bundle}", flush=True)
         ran_on.update(facts)
 
     args = [commit, onnxruntime_version(ROOT), "index", subject, folder]
@@ -488,6 +516,8 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "bench":
         if args.runs < 1:
             raise SystemExit("--runs must be at least 1")
+        if "--phase-5a" in extra:
+            raise SystemExit("--phase-5a needs a memory reading that only macOS has: run it there")
         folder = CORPUS
         validate_corpus(folder)
     else:
@@ -500,6 +530,7 @@ def main(argv: list[str] | None = None) -> None:
         folder = args.folder.expanduser().resolve()
         if not folder.is_dir():
             raise SystemExit(f"no folder at {folder}")
+        refuse_groundlys_own(folder)
         bundle = RESULTS_DIR / f"{args.name}.groundly"
         if bundle.exists():
             raise SystemExit(f"{bundle} exists: move it, or choose another --name")

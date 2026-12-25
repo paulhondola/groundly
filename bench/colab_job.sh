@@ -34,8 +34,9 @@ PY
 export PATH=$PWD/.venv/bin:$PATH
 lap install
 
-# Writes down the providers of every model the extraction worker opens. The first line shows that
-# the worker was watched, so an empty record can't pass for "no OCR".
+# Writes down the providers of every model the extraction worker opens, and again when ONNX Runtime
+# moves one to the CPU because the GPU failed, which it does without an error. The first line shows
+# that the worker was watched, so an empty record can't pass for "no OCR".
 cat >/content/spy/sitecustomize.py <<'PY'
 import json
 import os
@@ -48,13 +49,13 @@ if "groundly_rag.extraction.extract_worker" in sys.orig_argv and os.environ.get(
         with open(os.environ["OCR_RECORD"], "a") as file:
             file.write(json.dumps(value) + "\n")
 
-    opened = onnxruntime.InferenceSession.__init__
+    create = onnxruntime.InferenceSession._create_inference_session
 
-    def init(self, *args, **kwargs):
-        opened(self, *args, **kwargs)
+    def recorded(self, *args, **kwargs):
+        create(self, *args, **kwargs)
         record(self.get_providers())
 
-    onnxruntime.InferenceSession.__init__ = init
+    onnxruntime.InferenceSession._create_inference_session = recorded
     record("worker")
 PY
 
