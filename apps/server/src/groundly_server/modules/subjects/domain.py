@@ -362,15 +362,15 @@ class TreeNode:
 
 
 def build_outline(sources: list[tuple[str, bool]], materials: list[Material]) -> list[TreeNode]:
-    """One tree per listed source, in the given order: folders before files, each by name. A
-    file is available only when its row and its source are; materials of unlisted sources are
-    left out."""
+    """One tree per listed source, in the given order: folders before files, each by name. It
+    holds the files the last scan found, available when their source is; materials of unlisted
+    sources are left out."""
     roots = []
     for name, available in sources:
         root = TreeNode(name, "source", available)
         folders: dict[tuple[str, ...], TreeNode] = {(): root}
         for m in materials:
-            if m.source != name:
+            if m.source != name or not m.available:
                 continue
             *parts, file = m.relative_path.split("/")
             for depth in range(1, len(parts) + 1):
@@ -379,7 +379,7 @@ def build_outline(sources: list[tuple[str, bool]], materials: list[Material]) ->
                     folders[key] = TreeNode(key[-1], "folder", available)
                     folders[key[:-1]].children.append(folders[key])
             folders[tuple(parts)].children.append(
-                TreeNode(file, "file", available and m.available, m.pages, m.status)
+                TreeNode(file, "file", available, m.pages, m.status or "waiting")
             )
         for node in folders.values():
             node.children.sort(key=lambda c: (c.kind != "folder", c.name))

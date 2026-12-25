@@ -38,7 +38,13 @@ from groundly_server.modules.retrieval.ports import (
     RagSearcher,
     UnknownMaterial,
 )
-from groundly_server.modules.subjects import Material, SubjectName, SubjectNotFound, unread_cause
+from groundly_server.modules.subjects import (
+    Material,
+    SubjectName,
+    SubjectNotFound,
+    coverage,
+    unread_cause,
+)
 
 log = logging.getLogger(__name__)
 
@@ -78,7 +84,8 @@ class SearchHandler:
             )
         )
         present = await self._catalog.source_availability(subject)
-        rows = {(m.source, m.relative_path): m for m in await self._catalog.materials(subject)}
+        after = await self._catalog.materials(subject)
+        rows = {(m.source, m.relative_path): m for m in after}
         hits: list[SearchHit] = []
         explain: list[HitExplain] | None = [] if q.explain else None
         for h in response.hits:
@@ -113,10 +120,17 @@ class SearchHandler:
                     text=h.text,
                     score=h.score,
                     available=present.get(h.source, False),
-                    stale=False,
                 )
             )
-        return SearchResult(subject=subject, query=q.query, hits=hits, explain=explain)
+        left_out = coverage(after, before)
+        return SearchResult(
+            subject=subject,
+            query=q.query,
+            hits=hits,
+            explain=explain,
+            waiting=left_out.waiting,
+            failed=left_out.failed,
+        )
 
 
 @query
@@ -158,7 +172,6 @@ class GetPageHandler:
                 heading_path=ch.heading_path,
                 text=ch.text,
                 available=present.get(c.source, False),
-                stale=False,
             )
             for ch in response.chunks
         ]
@@ -241,7 +254,6 @@ class GetHeadingsHandler:
                 continue
             entry = FileHeadings(
                 path=f"{source}/{file.relative_path}",
-                stale=False,
                 headings=[
                     PageHeading(page=h.page, heading_path=h.heading_path) for h in file.headings
                 ],

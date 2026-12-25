@@ -45,6 +45,7 @@ from groundly_server.modules.subjects.domain import (
     broken,
     build_outline,
     check_link,
+    coverage,
     failed_files,
     within,
 )
@@ -89,14 +90,17 @@ async def _info(
 ) -> SubjectInfo:
     presence = await _source_presence(registry.sources(manifest.name))
     materials = await store.materials(manifest.name)
+    unread = coverage(materials)
     return SubjectInfo(
         name=manifest.name,
         title=manifest.title,
-        materials=len(materials),
-        indexed=any(m.status == "indexed" for m in materials),
+        materials=sum(m.available for m in materials),
+        indexed=any(m.searchable for m in materials),
         mapped=await maps.mapped(manifest.name),
         sources=[SourceInfo(name=s.name, available=a, mode=s.mode) for s, a in presence.items()],
         created_at=manifest.created_at,
+        waiting=unread.waiting,
+        failed=unread.failed,
     )
 
 

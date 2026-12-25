@@ -88,7 +88,7 @@ def test_the_outline_lists_folders_before_files_each_by_name():
         [
             material("corpus", "z.md"),
             material("corpus", "Lectures/02.pdf", pages=4),
-            material("corpus", "Labs/b.png", pages=1, available=False),
+            material("corpus", "Labs/b.png", pages=1),
             material("corpus", "Labs/a.md", status="failed"),
             material("other", "x.md"),
         ],
@@ -103,8 +103,56 @@ def test_the_outline_lists_folders_before_files_each_by_name():
     labs = root.children[0]
     assert [(c.name, c.available, c.pages, c.status) for c in labs.children] == [
         ("a.md", True, None, "failed"),
-        ("b.png", False, 1, "indexed"),
+        ("b.png", True, 1, "indexed"),
     ]
+
+
+def test_the_outline_shows_waiting_files_and_drops_deleted_ones():
+    (root,) = build_outline(
+        [("corpus", True)],
+        [
+            material("corpus", "new.md", status=None),
+            material("corpus", "gone.md", available=False),
+            material("corpus", "Old/gone.md", available=False),
+        ],
+    )
+    assert [(c.name, c.status) for c in root.children] == [("new.md", "waiting")]
+
+
+async def _course(tmp_path, materials):
+    registry, store = FileRegistry(tmp_path / "home"), InMemorySubjectStore()
+    subject(registry, tmp_path)
+    await store.save("demo", materials)
+    (found,) = (
+        await ListSubjectsHandler(registry, store, _NoMaps()).handle(ListSubjects())
+    ).subjects
+    return found
+
+
+async def test_the_course_list_counts_waiting_and_failed_files(tmp_path):
+    found = await _course(
+        tmp_path,
+        [
+            material("corpus", "read.md"),
+            material("corpus", "new.md", status=None),
+            material("corpus", "broken.md", status="failed"),
+            material("corpus", "big.md", status="skipped"),
+            material("corpus", "gone.md", status=None, available=False),
+        ],
+    )
+    assert (found.materials, found.indexed, found.waiting, found.failed) == (4, True, 1, 1)
+
+
+async def test_a_course_whose_files_all_wait_is_not_indexed(tmp_path):
+    found = await _course(
+        tmp_path,
+        [
+            material("corpus", "a.md", status=None),
+            material("corpus", "b.md", status=None),
+            material("corpus", "gone.md", available=False),
+        ],
+    )
+    assert (found.materials, found.indexed, found.waiting, found.failed) == (2, False, 2, 0)
 
 
 def test_an_unavailable_source_marks_every_file_unavailable():

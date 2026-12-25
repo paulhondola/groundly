@@ -381,7 +381,6 @@ def test_search_explain_formats_absent_channels_and_optional_rerank(monkeypatch)
                         text="first chunk",
                         score=0.91,
                         available=True,
-                        stale=False,
                     ),
                     SearchHit(
                         uri="groundly://demo/corpus/b.pdf#page=2",
@@ -393,7 +392,6 @@ def test_search_explain_formats_absent_channels_and_optional_rerank(monkeypatch)
                         text="second chunk",
                         score=1 / 61,
                         available=True,
-                        stale=False,
                     ),
                 ],
                 explain=[
@@ -410,6 +408,8 @@ def test_search_explain_formats_absent_channels_and_optional_rerank(monkeypatch)
                         rerank_score=None,
                     ),
                 ],
+                waiting=0,
+                failed=0,
             )
 
     monkeypatch.setattr(cli, "Client", FakeSearchClient)
@@ -441,6 +441,8 @@ class FakeSubjects:
                     indexed=True,
                     mapped=True,
                     created_at="t",
+                    waiting=0,
+                    failed=0,
                     sources=[
                         SourceInfo(name="corpus", available=False),
                         SourceInfo(name="labs", available=True),
@@ -454,6 +456,8 @@ class FakeSubjects:
                     indexed=False,
                     mapped=False,
                     created_at="t",
+                    waiting=0,
+                    failed=0,
                 ),
             ],
             broken=[BrokenSubject(name="ml", error="sources.toml: file: bad")],
@@ -469,6 +473,8 @@ class FakeSubjects:
             indexed=False,
             mapped=False,
             created_at="t",
+            waiting=0,
+            failed=0,
         )
 
     def remove(self, subject):
@@ -1577,6 +1583,8 @@ def test_text_from_the_server_is_printed_without_control_characters(importer, mo
                     indexed=True,
                     mapped=False,
                     created_at="t",
+                    waiting=0,
+                    failed=0,
                 )
             ],
             broken=[],
@@ -1593,13 +1601,14 @@ def test_text_from_the_server_is_printed_without_control_characters(importer, mo
         text=HOSTILE,
         score=1.0,
         available=True,
-        stale=False,
         handle="0" * 16,
     )
     monkeypatch.setattr(
         FakeImporter,
         "search",
-        lambda self, *a, **k: SearchResult(subject="apd", query="q", hits=[hit]),
+        lambda self, *a, **k: SearchResult(
+            subject="apd", query="q", hits=[hit], waiting=0, failed=0
+        ),
         raising=False,
     )
     r = CliRunner().invoke(app, ["search", "apd", "q"])

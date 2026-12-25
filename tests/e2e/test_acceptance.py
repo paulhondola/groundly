@@ -328,7 +328,7 @@ async def test_8_get_page_opens_the_cited_page_through_the_relay(started, corpus
     async with Client(transport) as relay:
         hits = (
             await relay.call_tool("search", {"subject": "demo", "query": MEMORY_QUERY})
-        ).structured_content["result"]
+        ).structured_content["hits"]
         assert hits
         hit = hits[0]
         assert hit["uri"] == "groundly://demo/corpus/Lectures/02-memory.pdf#page=1"

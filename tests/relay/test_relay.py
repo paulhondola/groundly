@@ -1,6 +1,7 @@
 import shutil
 from pathlib import Path
 
+import jsonschema
 import pytest
 from fastmcp import Client
 from fastmcp.client.transports import FastMCPTransport, StreamableHttpTransport
@@ -39,7 +40,7 @@ async def test_the_relay_returns_the_servers_hits(core, tmp_path):
     direct = (await client.get("/api/subjects/demo/search", params={"q": QUERY})).json()["hits"]
     async with Client(build_relay(lambda: FastMCPTransport(app.state.mcp))) as relay:
         result = await relay.call_tool("search", {"subject": "demo", "query": QUERY})
-    assert result.structured_content["result"] == direct
+    assert result.structured_content["hits"] == direct
 
 
 async def test_no_server_means_every_call_names_it():
@@ -103,9 +104,24 @@ async def test_a_server_started_after_the_relay_is_found(core, tmp_path):
         target = FastMCPTransport(app.state.mcp)
         result = await relay.call_tool("search", {"subject": "demo", "query": QUERY})
     assert (
-        result.structured_content["result"][0]["uri"]
+        result.structured_content["hits"][0]["uri"]
         == "groundly://demo/lectures/01-processes.pdf#page=3"
     )
+
+
+async def test_search_works_for_an_agent_that_listed_the_tools_before_groundly_started(
+    core, tmp_path
+):
+    app, client = core
+    await indexed(client, "demo", path=lectures(tmp_path))
+    target = None
+    async with Client(build_relay(lambda: target)) as relay:
+        (search,) = [t for t in await relay.list_tools() if t.name == "search"]
+        assert "`waiting`" in search.description and "`failed`" in search.description
+        target = FastMCPTransport(app.state.mcp)
+        result = await relay.call_tool("search", {"subject": "demo", "query": QUERY})
+    jsonschema.validate(result.structured_content, search.output_schema)
+    assert result.structured_content["hits"]
 
 
 async def test_a_server_that_went_away_still_lists_the_tools():
@@ -125,7 +141,7 @@ async def test_get_page_works_through_the_relay(core, tmp_path):
     async with Client(build_relay(lambda: FastMCPTransport(app.state.mcp))) as relay:
         hits = (
             await relay.call_tool("search", {"subject": "demo", "query": QUERY})
-        ).structured_content["result"]
+        ).structured_content["hits"]
         page = (await relay.call_tool("get_page", {"uri": hits[0]["uri"]})).structured_content[
             "result"
         ]

@@ -58,12 +58,12 @@ async def _submit(url: str, subject: str, tree: list[dict]) -> tuple[dict[str, A
 
 
 def _separate(client: Client, subject: str, tree: list[dict]) -> dict[tuple[str, ...], bool]:
-    """Whether each topic searched alone has an available, current hit at the cutoff or above."""
+    """Whether each topic searched alone has an available hit at the cutoff or above."""
     decided = {}
     for path, topic in _paths(tree):
         query = f"{topic['title'].strip()}\n{topic['summary'].strip()}"
         hits = client.search(subject, query, k=POOL).hits
-        decided[path] = any(h.available and not h.stale and h.score >= CUTOFF for h in hits)
+        decided[path] = any(h.available and h.score >= CUTOFF for h in hits)
     return decided
 
 

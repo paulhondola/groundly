@@ -40,11 +40,11 @@ def _offline() -> FastMCP:
     mcp = FastMCP("groundly", instructions=SERVER_INSTRUCTIONS)
 
     @mcp.tool
-    async def search(
-        subject: str, query: str, k: Annotated[int, Field(ge=1, le=50)] = 8
-    ) -> list[dict]:
-        """Search this course's own materials. Groundly isn't running, so this names how to
-        start it."""
+    async def search(subject: str, query: str, k: Annotated[int, Field(ge=1, le=50)] = 8) -> dict:
+        """Search this course's own materials. Returns `hits`, plus `waiting` and `failed`,
+        which count files whose text is not in the results, not indexed yet or unreadable: when
+        either isn't 0, tell the student. Groundly isn't running, so this names how to start
+        it."""
         raise ToolError(NOT_RUNNING)
 
     @mcp.tool

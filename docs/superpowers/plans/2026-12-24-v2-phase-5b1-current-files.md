@@ -698,21 +698,21 @@ class SubjectInfo(_Strict):
 - The MCP tool `search` returns `CourseHits`. So does the relay's own copy of it, whose return type becomes `dict`: it stands in while Core is off, and a host keeps the description it listed first. For the same reason its docstring also says what `waiting` and `failed` count, and to tell the student when either isn't 0.
 - Descriptions: `search` drops the sentence about `stale` and says that `waiting` and `failed` count files whose text is not in the results, and to tell the student when either isn't 0. `list_subjects` names the two counts. `outline` drops `stale` and the remark that new files can be missing from `not_indexed`, and says that `waiting` marks a file not indexed yet. The field descriptions in `C/api.py` that speak of older revisions change with them.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_a_search_counts_the_files_it_left_out`, over HTTP and as a tool, with a file waiting and one failed; `test_a_file_that_finished_indexing_during_the_search_is_still_counted`; `test_the_course_list_counts_waiting_and_failed_files`; `test_a_course_whose_files_all_wait_is_not_indexed`; `test_the_outline_shows_waiting_files_and_drops_deleted_ones`; `test_no_contract_or_description_mentions_stale`: every field name in the OpenAPI document and every tool's description, input and output schema. In `test_relay.py`: `test_search_works_for_an_agent_that_listed_the_tools_before_groundly_started`: list the tools through the relay with Core off, check that `search`'s description names both counts, validate the later reply against the output schema of that listing, start Core, search.
 
 Readers of the tool's reply move from `["result"]` to `["hits"]`, for `search` only: `get_page` stays a list. The literals that build `SearchResult`, `SubjectInfo` and `SearchHit` follow. A test for `sources_outdated` in the map skill changes in Task 10.
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 `uv run --locked pytest tests/integration/test_core_paths.py tests/relay/test_relay.py tests/server/test_subject_commands.py -q`
 
-- [ ] **Step 3: Implement, regenerate the OpenAPI files and build the page**
+- [x] **Step 3: Implement, regenerate the OpenAPI files and build the page**
 
-- [ ] **Step 4: Run `tests/server`, `tests/integration`, `tests/relay`, `tests/contracts`, `tests/client`, `tests/cli`, `tests/architecture` and `tests/browser` and see them pass**
+- [x] **Step 4: Run `tests/server`, `tests/integration`, `tests/relay`, `tests/contracts`, `tests/client`, `tests/cli`, `tests/architecture` and `tests/browser` and see them pass**
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `feat: count the files a search leaves out`
 

@@ -189,10 +189,6 @@ class SearchHit(_Strict):
     text: str
     score: float
     available: bool
-    stale: bool = Field(
-        description="The passage comes from an earlier revision of the file than the one on "
-        "disk: the file changed and could not be indexed again yet."
-    )
 
 
 class HitExplain(_Strict):
@@ -209,6 +205,16 @@ class SearchResult(_Strict):
     query: str
     hits: list[SearchHit]
     explain: list[HitExplain] | None = None
+    waiting: int = Field(description="Files whose text is not in this result yet.")
+    failed: int = Field(description="Files whose text could not be read.")
+
+
+class CourseHits(_Strict):
+    """What the MCP tool `search` returns."""
+
+    hits: list[SearchHit]
+    waiting: int = Field(description="Files whose text is not in `hits` yet.")
+    failed: int = Field(description="Files whose text could not be read.")
 
 
 class PageChunk(_Strict):
@@ -218,7 +224,6 @@ class PageChunk(_Strict):
     heading_path: str | None
     text: str
     available: bool
-    stale: bool
 
 
 class PageResult(_Strict):
@@ -301,6 +306,8 @@ class SubjectInfo(_Strict):
     indexed: bool
     mapped: bool
     created_at: str  # from the manifest: tells a course from an earlier one of the same name
+    waiting: int = Field(description="Files not indexed yet: search leaves their text out.")
+    failed: int = Field(description="Files whose text could not be read.")
 
 
 class BrokenSubject(_Strict):
@@ -400,9 +407,6 @@ class FileHeadings(_Strict):
     """One file's page headings. `path` is written as in the outline: source, then file."""
 
     path: str
-    stale: bool = Field(
-        description="The headings come from an earlier revision of the file than the one on disk."
-    )
     headings: list[PageHeading]
 
 
@@ -473,7 +477,6 @@ RejectionReason = Literal[
     "too_deep",
     "unknown_topic_id",
     "duplicate_topic_id",
-    "sources_outdated",
     "below_relevance_cutoff",
     "topic_has_questions",
     "index_incomplete",

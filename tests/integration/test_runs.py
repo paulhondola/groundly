@@ -711,7 +711,7 @@ async def _fill(
     topic's first."""
     if source:
         found = await _tool(rc, "search", subject="demo", query=source[1])
-        passage = next(s for s in found["result"] if source[0] in s["uri"])
+        passage = next(s for s in found["hits"] if source[0] in s["uri"])
     else:
         passage = (await _tool(rc, "topic", subject="demo", topic_id=topic_id))["sources"][0]
     words = " ".join(passage["text"].split()[:12])

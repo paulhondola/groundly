@@ -172,10 +172,6 @@
             {hit.uri}
           {/if}
           {#if !hit.available}<span class="ml-2 rounded border border-destructive px-1 text-destructive">unavailable</span>{/if}
-          {#if hit.stale}<span
-              class="ml-2 rounded border px-1"
-              title="From an earlier version of the file: it changed and has not been indexed again yet">stale</span
-            >{/if}
         </div>
         {#if hit.heading_path}<div class="mt-1 text-sm font-medium">{hit.heading_path}</div>{/if}
         <p class="mt-2 text-sm whitespace-pre-wrap">{hit.text}</p>

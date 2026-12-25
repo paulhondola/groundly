@@ -995,6 +995,21 @@ async def test_past_the_last_page_is_empty(tmp_path):
     assert (await GetPageHandler(w.catalog, Ended()).handle(GetPage(_page_uri()))).chunks == []
 
 
+async def test_a_file_that_finished_indexing_during_the_search_is_still_counted(tmp_path):
+    w, _ = await _indexed_demo(tmp_path)
+    await _set(w, "late.md", status=None)
+
+    class Finishes(FakeRag):
+        async def search(self, request):
+            await _set(w, "late.md", status="indexed")
+            return await super().search(request)
+
+    result = await SearchHandler(w.catalog, Finishes()).handle(Search("demo", "deadlock"))
+
+    assert [h.relative_path for h in result.hits] == [LECTURE]
+    assert (result.waiting, result.failed) == (1, 0)
+
+
 async def test_search_drops_unknown_file_together_with_its_explain_entry(tmp_path, caplog):
     w, _ = await _indexed_demo(tmp_path)
 

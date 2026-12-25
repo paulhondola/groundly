@@ -353,7 +353,7 @@ def search(
         raise _fail(str(exc)) from exc
     explains = result.explain or []
     for n, hit in enumerate(result.hits, 1):
-        mark = ("" if hit.available else "  [unavailable]") + ("  [stale]" if hit.stale else "")
+        mark = "" if hit.available else "  [unavailable]"
         _echo(f"{n}. {hit.uri}  ({hit.score:.3f}){mark}")
         if explain and n - 1 < len(explains):
             _echo(_format_explain(explains[n - 1]))
