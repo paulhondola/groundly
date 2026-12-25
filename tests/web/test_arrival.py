@@ -150,6 +150,26 @@ async def test_leaving_without_the_shape_on_screen_starts_scattered(
     assert apart(opened, await finished("research.html")) > 40
 
 
+async def test_dots_saved_before_back_are_not_used(recorded, site, finished):
+    """Back can restore a page from memory. This browser never does, so the events are sent by hand."""
+    await recorded.goto(site + "index.html")
+    await recorded.wait_for_timeout(ARRIVED)
+    left = await recorded.evaluate(
+        """() => {
+          const dots = [...latest];
+          dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+          dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+          const [one, two] = [...document.querySelectorAll(".story")].map((story) => story.getBoundingClientRect());
+          scrollTo({ top: scrollY + (one.bottom + two.top - innerHeight) / 2, behavior: "instant" });
+          return dots;
+        }"""
+    )
+    await recorded.wait_for_timeout(500)
+    opened = await follow(recorded, "Research")
+    assert apart(opened, left) > 40
+    assert apart(opened, await finished("research.html")) > 40
+
+
 async def test_a_story_off_screen_does_not_arrive(recorded, site, finished):
     await recorded.goto(site + "research.html#results")
     pictures = [await first(recorded), await finished("research.html#results")]

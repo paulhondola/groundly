@@ -243,6 +243,8 @@ test("the dots arrive in 1.3 s", () => {
     const swarm = swarmOn();
     swarm.arrive(corner);
     const picture = run(swarm, frames);
+    // Once they have landed, idle frames are skipped again.
+    expect(play(START + 5000, 4).every(Boolean)).toBe(!landed);
     swarm.destroy();
     const away = furthest(picture, plain(frames));
     if (landed) expect(away).toBeLessThan(LANDED);
@@ -253,7 +255,7 @@ test("the dots arrive in 1.3 s", () => {
 test("dots already in place stay there", () => {
   const before = swarmOn();
   before.pause(false);
-  let last = run(before, 10);
+  let last = run(before, 300); // long enough for the orb to have turned away from where a new one starts
   const spots = before.where();
   before.destroy();
   const swarm = swarmOn();
@@ -264,6 +266,8 @@ test("dots already in place stay there", () => {
     expect(furthest(next, last)).toBeLessThan(LANDED);
     last = next;
   }
+  swarm.destroy();
+  expect(furthest(last, plain(390))).toBeLessThan(LANDED);
 });
 
 test("scrolling during the arrival causes no jump", () => {

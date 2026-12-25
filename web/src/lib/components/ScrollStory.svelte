@@ -73,9 +73,14 @@
     const spots = onScreen() && swarm?.where();
     if (spots) keep(spots);
   }
+
+  /** Back can bring this page from memory. The dots it saved on leaving are then old, so they are dropped. */
+  function comeBack(event: PageTransitionEvent) {
+    if (event.persisted) take(count);
+  }
 </script>
 
-<svelte:window onscroll={follow} onresize={follow} onpagehide={leave} />
+<svelte:window onscroll={follow} onresize={follow} onpagehide={leave} onpageshow={comeBack} />
 
 <div class="story" {id} bind:this={story}>
   <div class="track">
