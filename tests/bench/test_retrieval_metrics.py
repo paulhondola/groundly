@@ -1,8 +1,11 @@
 import math
+import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+import psutil
 import pytest
+from groundly_contracts.runtime import read_start
 
 from bench.retrieval.comparison import (
     compare,
@@ -14,6 +17,8 @@ from bench.retrieval.comparison import (
 )
 from bench.retrieval.run import (
     MemorySampler,
+    _groundly_executable,
+    _stop_server,
     _temporary_groundly_home,
     metrics,
     parse_ps_tree_footprint_mb,
@@ -202,6 +207,18 @@ def test_temporary_groundly_home_sets_isolated_home_and_free_port(
         assert os.environ["GROUNDLY_PORT"] == str(port)
     assert os.environ["GROUNDLY_HOME"] == "/tmp/original-home"
     assert os.environ["GROUNDLY_PORT"] == "8765"
+
+
+def test_stop_server_returns_only_once_core_has_exited() -> None:
+    """Core still writes its traces after `groundly stop`, and its home is deleted next."""
+    groundly = _groundly_executable()
+    with _temporary_groundly_home() as (_, env, _port):
+        subprocess.run([groundly, "start"], env=env, check=True)
+        running = read_start()
+        assert running is not None
+        core = psutil.Process(running.pid)
+        _stop_server(groundly, env)
+        assert not core.is_running()
 
 
 def _make_report(
