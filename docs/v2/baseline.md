@@ -47,3 +47,16 @@ Search latency and peak RSS are read from `bench/results/bench.duckdb` (`query.l
 | `hit_exact@8` / `mrr_within1@8` | retrieval run output | 0.94 / 0.835 |
 
 All five index runs returned 0 with no failed or timed-out files.
+
+## v2: search with files left out (Phase 5b1)
+
+Measured on 25 December 2026 on the same machine, macOS 27.3, with `bench/acceptance/current_files.py`. Not comparable with the v1 rows above, which used another corpus layout, chunking and server.
+
+`search` as it ships (`k=8`, reranked) on apd: 200 files and 2,186 passages, indexed twice as two courses on one server, one of them with 100 files (1,119 passages) left out as waiting. 50 queries, five counted rounds after one that isn't, the two courses alternating. The 1-minute load was 2.8 before the run, which includes the second indexing, and 9.9 after it.
+
+| Course | Median (ms) |
+|---|---|
+| No file left out | 566.8 |
+| 100 files left out | 572.3 |
+
+The ratio is 1.010, within the bound of 1.10. Against `main` before the phase (`d89539b5`), on one home upgraded in place, the 50 queries returned the same passages in the same order, with the same scores.

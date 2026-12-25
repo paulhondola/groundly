@@ -836,15 +836,15 @@ With a run stopped as in `tests/browser/test_jobs_panel.py`, where the file held
 - **Gates (criterion 15).** `uv run --locked python -m bench.topic_gate` and `-m bench.question_gate` exit 0, with the counts of 17 December: topics 79 of 80 and 47 of 47, foreign maps refused with 77 and 46 topics, real questions 78 of 80, new questions 20 of 20, wrong citations 8 of 350 accepted.
 - **Documents.** The README gains "Keeping files out of a course": where `.groundly/ignore` goes, that its syntax is `.gitignore`'s with one example, what "waiting" means and what to run, that ignoring a file doesn't remove passages the map or questions already cite, and that with `--copy` the rules belong in the original folder, because each copy replaces them. In `architecture-map.md` §9 and §10: `index_outcomes`, and searchable, waiting and failed in place of the `stale` flag. In `parity.md`: `search` becomes `redesigned` with "5b1 spec: an object with `hits`, `waiting` and `failed`"; the rows of `list_subjects`, `get_page`, `outline`, `groundly index`, `groundly search`, `groundly list`, `/` and `/s/{subject}` gain 5b1's decision and tests where it changed them. `baseline.md` gains the two medians.
 
-- [ ] **Step 1: Write `current_files.py`, and run the comparison and the timing**
+- [x] **Step 1: Write `current_files.py`, and run the comparison and the timing**
 
-- [ ] **Step 2: Run both gate benches and compare their counts with those above**
+- [x] **Step 2: Run both gate benches and compare their counts with those above**
 
-- [ ] **Step 3: Update the documents, and check that `git grep -n -i stale -- apps packages docs/v2 bench ':!apps/server/src/groundly_server/static'` finds only the meanings the constraints keep, words with another sense (a leftover copy, a timer, a file the index lost), and history: the two dated reviews and the v1 test name in `parity.md`**
+- [x] **Step 3: Update the documents, and check that `git grep -n -i stale -- apps packages docs/v2 bench ':!apps/server/src/groundly_server/static'` finds only the meanings the constraints keep, words with another sense (a leftover copy, a timer, a file the index lost), and history: the two dated reviews and the v1 test name in `parity.md`**
 
-- [ ] **Step 4: Run the whole suite and every check listed in `AGENTS.md`, `git diff --check`, and confirm that regenerating the OpenAPI files, the types and the build changes nothing**
+- [x] **Step 4: Run the whole suite and every check listed in `AGENTS.md`, `git diff --check`, and confirm that regenerating the OpenAPI files, the types and the build changes nothing**
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `docs(5b1): record the measurements and explain ignore rules`
 
