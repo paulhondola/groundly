@@ -1,12 +1,20 @@
 """Subjects and their materials. A subject's name is its ID: strict, used in paths and URIs."""
 
 import errno
+import logging
 import re
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from groundly_contracts.api import BrokenSubject
+
+logger = logging.getLogger(__name__)
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+
+
+UNREADABLE = "This course's data can't be read"
 
 
 class InvalidSubjectName(ValueError):
@@ -78,13 +86,62 @@ class Material:
     sha256: str
     size: int
     mtime_ns: int
-    status: Literal["indexed", "failed", "skipped"]
-    available: bool
+    status: Literal["indexed", "failed", "skipped"] | None  # None: no outcome at `sha256`
+    available: bool  # the last recorded scan found the file
     pages: int | None
     chunks: int
     error: str | None
-    indexed_at: str
+    indexed_at: str | None
     id: int | None = None
+    changed: bool = False  # status is None and an outcome exists at another revision
+
+    @property
+    def searchable(self) -> bool:
+        return self.available and self.status == "indexed"
+
+    @property
+    def waiting(self) -> bool:
+        return self.available and self.status is None
+
+    @property
+    def failed(self) -> bool:
+        return self.available and self.status == "failed"
+
+
+@dataclass(frozen=True)
+class Coverage:
+    waiting: int
+    failed: int
+
+
+def coverage(now: Iterable[Material], before: Iterable[Material] | None = None) -> Coverage:
+    """How many files a read left out. `before` is what was read before RAG was asked."""
+    searched = (
+        None
+        if before is None
+        else {(m.source, m.relative_path, m.sha256) for m in before if m.searchable}
+    )
+    waiting = failed = 0
+    for m in now:
+        if not m.available or m.status == "skipped":
+            continue
+        if m.failed:
+            failed += 1
+        elif not m.searchable or (
+            searched is not None and (m.source, m.relative_path, m.sha256) not in searched
+        ):
+            waiting += 1
+    return Coverage(waiting, failed)
+
+
+def unread_cause(subject: str, status: str | None, changed: bool, error: str | None) -> str:
+    """Why a found file that isn't searchable has no text to read, to follow the file's name."""
+    if status == "failed":
+        return f"couldn't be read: {error}"
+    if status == "skipped":
+        return f"isn't read: {error}"
+    what = "changed since it was indexed" if changed else "isn't indexed yet"
+    return f"{what} — connect its source if it is unplugged, then run `groundly index {subject}`"
 
 
 class InvalidSourceName(ValueError):
@@ -190,6 +247,29 @@ class SourcesFileInvalid(ValueError):
         self.path, self.entry, self.fault = path, entry, fault
 
 
+# The faults whose own text a student may read. Any other error's text is never passed on: a
+# database error quotes SQL, and a file system error names paths.
+_NAMED_FAULTS = (InvalidSubjectName, SourcesFileInvalid, StoreTooNew)
+
+
+def broken(name: str, error: Exception) -> BrokenSubject | None:
+    """How a course that could not be read is reported; None when it no longer exists."""
+    if isinstance(error, SubjectNotFound):
+        return None
+    if isinstance(error, _NAMED_FAULTS):
+        return BrokenSubject(name=name, error=str(error))
+    logger.warning("reading a course failed: %s", type(error).__name__)
+    return BrokenSubject(name=name, error=UNREADABLE)
+
+
+@dataclass(frozen=True)
+class Unreadable:
+    """A course whose files could not be read at all; `broken()` says what may be told."""
+
+    name: str
+    error: Exception
+
+
 class SourceName:
     @staticmethod
     def parse(raw: str) -> str:
@@ -260,6 +340,17 @@ def check_link(
         raise SourceNameTaken(subject, name)
 
 
+def failed_files(sources: Sequence[str], materials: Sequence[Material]) -> list[Material]:
+    """The failed materials that a listed source's last scan still found, in source order,
+    then by path."""
+    return [
+        m
+        for name in sources
+        for m in sorted(materials, key=lambda m: m.relative_path)
+        if m.source == name and m.status == "failed" and m.available
+    ]
+
+
 @dataclass
 class TreeNode:
     name: str
@@ -271,15 +362,15 @@ class TreeNode:
 
 
 def build_outline(sources: list[tuple[str, bool]], materials: list[Material]) -> list[TreeNode]:
-    """One tree per listed source, in the given order: folders before files, each by name. A
-    file is available only when its row and its source are; materials of unlisted sources are
-    left out."""
+    """One tree per listed source, in the given order: folders before files, each by name. It
+    holds the files the last scan found, available when their source is; materials of unlisted
+    sources are left out."""
     roots = []
     for name, available in sources:
         root = TreeNode(name, "source", available)
         folders: dict[tuple[str, ...], TreeNode] = {(): root}
         for m in materials:
-            if m.source != name:
+            if m.source != name or not m.available:
                 continue
             *parts, file = m.relative_path.split("/")
             for depth in range(1, len(parts) + 1):
@@ -288,7 +379,7 @@ def build_outline(sources: list[tuple[str, bool]], materials: list[Material]) ->
                     folders[key] = TreeNode(key[-1], "folder", available)
                     folders[key[:-1]].children.append(folders[key])
             folders[tuple(parts)].children.append(
-                TreeNode(file, "file", available and m.available, m.pages, m.status)
+                TreeNode(file, "file", available, m.pages, m.status or "waiting")
             )
         for node in folders.values():
             node.children.sort(key=lambda c: (c.kind != "folder", c.name))

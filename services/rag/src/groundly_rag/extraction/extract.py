@@ -53,12 +53,20 @@ def _is_strict_int(value: object) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _stderr_tail(path: Path, start: int = 0) -> str:
-    """The last non-empty line written to `path` at or after byte `start`."""
+def _stderr_tail(path: Path, start: int = 0, sent: str | None = None) -> str:
+    """The last non-empty line written to `path` at or after byte `start`, with the file `sent`
+    to the worker named without its folders. A line cut at its start is not given: a cut path
+    no longer looks like one."""
     with open(path, "rb") as f:
-        f.seek(max(start, path.stat().st_size - STDERR_TAIL_BYTES))
+        begin = f.seek(max(start, path.stat().st_size - STDERR_TAIL_BYTES))
         lines = [ln for ln in f.read().decode(errors="replace").strip().splitlines() if ln.strip()]
-    return lines[-1] if lines else ""
+    if not lines or (begin > start and len(lines) == 1):
+        return ""
+    tail = lines[-1]
+    if sent is not None:
+        for written in (sent, repr(sent)[1:-1]):
+            tail = tail.replace(written, Path(sent).name)
+    return tail
 
 
 def _pump(stream: IO[str], replies: queue.Queue) -> None:
@@ -126,6 +134,8 @@ class SubprocessExtractor:
                 "GROUNDLY_MAX_IMAGE_PIXELS": str(int(self.max_image_pixels)),
                 "GROUNDLY_MAX_PAGES": str(int(self.max_pages)),
                 "HF_DEACTIVATE_ASYNC_LOAD": "1",
+                # on by default in its official builds: a device ID and uploads to Microsoft
+                "ORT_DISABLE_TELEMETRY": "1",
             }
             if self._docling is not None:
                 env["HF_HUB_CACHE"] = str(self._docling)
@@ -275,7 +285,7 @@ class SubprocessExtractor:
                     )
                 return status, tmp, start
             rc = _reap(proc)
-            tail = _stderr_tail(tmp / "stderr.log", start)
+            tail = _stderr_tail(tmp / "stderr.log", start, in_path)
             self.close()
             # A death with nothing said since this request may have happened before the
             # worker read it: resend once to a fresh worker. A file that kills workers
@@ -332,7 +342,7 @@ class SubprocessExtractor:
         except BaseException:
             dest.unlink(missing_ok=True)
             raise
-        tail = _stderr_tail(tmp / "stderr.log", start)
+        tail = _stderr_tail(tmp / "stderr.log", start, str(path.resolve()))
         if status != "ok":
             dest.unlink(missing_ok=True)
         self._raise_for_status(status, path, tail)

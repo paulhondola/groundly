@@ -1,6 +1,6 @@
 # Groundly website
 
-Draft for the [website](../website/src/routes/+page.svelte). Product status checked against [v2 through Phase 7](https://github.com/paulhondola/groundly/tree/a7f5a72ac3d3).
+Draft for the [website](../web/src/routes/+page.svelte). Product status checked against [v2 through Phase 7](https://github.com/paulhondola/groundly/tree/a7f5a72ac3d3).
 
 ## One question, three ways in
 
@@ -9,8 +9,8 @@ Use a single example throughout. A student missed a question about how OpenMP as
 | Page | Visitor’s question | First meaningful action |
 | --- | --- | --- |
 | Home · Student work | What should I study next? | Try a question and open its source |
-| [Research](../website/src/routes/research/+page.svelte) · Thesis notebook | Why did this passage come up? | Change one retrieval setting and compare ranks |
-| [Engineering](../website/src/routes/engineering/+page.svelte) · Portfolio | How did the request reach that passage? | Trace a search from the study page through Core and RAG |
+| [Research](../web/src/routes/research/+page.svelte) · Thesis notebook | Why did this passage come up? | Change one retrieval setting and compare ranks |
+| [Engineering](../web/src/routes/engineering/+page.svelte) · Portfolio | How did the request reach that passage? | Trace a search from the study page through Core and RAG |
 
 Keep Research and Engineering in the header. Each page works as a direct entry point and links back to the same example.
 

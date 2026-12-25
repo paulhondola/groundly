@@ -193,11 +193,16 @@ def _entries(path: Path) -> dict[str, bytes]:
         return {name: bundle.read(name) for name in bundle.namelist()}
 
 
-async def test_the_bundle_lists_only_indexed_materials_the_last_scan_found(tmp_path):
+async def test_a_bundle_lists_only_searchable_files(tmp_path):
     course = _Course(tmp_path, "a.pdf")
     course.add("failed.pdf", status="failed")
     course.add("skipped.pdf", status="skipped")
     course.add("gone.pdf", available=False)
+    course.add("waiting.pdf", status=None)
+    course.add("replaced.pdf", status=None, changed=True)
+    summary = await _info(course)
+    assert (summary.waiting, summary.failed) == (2, 1)
+    course.asked.clear()
     exported = await _export(course)
     entries = _entries(exported.path)
     manifest = read_manifest(entries["bundle.json"])
@@ -294,15 +299,17 @@ async def test_an_export_without_index_never_calls_rag(tmp_path):
     assert read_manifest(_entries(exported.path)["bundle.json"]).pin is None
 
 
-@pytest.mark.parametrize(("count", "start"), [(3, "3 files changed"), (12, "12 files changed")])
-async def test_a_changed_file_refuses_the_export_and_names_it(tmp_path, count, start):
+@pytest.mark.parametrize(("count", "start"), [(1, "1 file"), (3, "3 files"), (12, "12 files")])
+async def test_an_index_that_lost_files_is_named(tmp_path, count, start):
     names = [f"f{n:02}.pdf" for n in range(count)]
     course = _Course(tmp_path, *names)
     course.stale = names
     with pytest.raises(SubjectStale) as refused:
         await _export(course)
     message = str(refused.value)
-    assert message.startswith(f"{start} since they were indexed — run `groundly index apd`")
+    assert message.startswith(
+        f"the index no longer holds {start} of apd — run `groundly index apd`: "
+    )
     assert [n for n in names if f"course/{n}" in message] == names[:10]
     assert course.staging() == []
 

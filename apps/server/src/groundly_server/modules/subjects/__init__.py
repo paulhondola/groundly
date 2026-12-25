@@ -7,7 +7,9 @@ from groundly_server.modules.subjects.application import (
     SetTitle,
 )
 from groundly_server.modules.subjects.domain import (
+    UNREADABLE,
     CopyFromElsewhere,
+    Coverage,
     FolderNotAbsolute,
     FolderNotFound,
     FolderOverlapsHome,
@@ -34,14 +36,19 @@ from groundly_server.modules.subjects.domain import (
     SubjectName,
     SubjectNotFound,
     TreeNode,
+    broken,
     build_outline,
     check_link,
+    coverage,
     own_spelling,
+    unread_cause,
 )
 from groundly_server.modules.subjects.ports import MaterialUnreadable
 
 __all__ = [
+    "UNREADABLE",
     "CopyFromElsewhere",
+    "Coverage",
     "FolderNotAbsolute",
     "FolderNotFound",
     "FolderOverlapsHome",
@@ -75,7 +82,10 @@ __all__ = [
     "SubjectName",
     "SubjectNotFound",
     "TreeNode",
+    "broken",
     "build_outline",
     "check_link",
+    "coverage",
     "own_spelling",
+    "unread_cause",
 ]

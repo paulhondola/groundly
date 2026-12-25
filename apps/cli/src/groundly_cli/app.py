@@ -194,9 +194,12 @@ def _run_line(job: JobInfo, run: RunInfo) -> list[str]:
     parts = [f"{run.flow} run"]
     if run.topic_id is not None:
         parts.append(f"topic {run.topic_id}")
-    # None until the run ends, and for one that a crashed Core left.
+    # Counts so far while it works; None for a queued run and one that a crashed Core left.
     if (writes := run.gate_writes) is not None:
-        if run.flow == "map":
+        stored = {"map": writes.maps, "write": writes.questions, "grade": writes.reviews}
+        if job.state in ("running", "cancelling") and not stored[run.flow]:
+            pass  # a working run that stored nothing yet shows no counts
+        elif run.flow == "map":
             parts.append(_count(writes.maps, "map"))
         elif run.flow == "write":
             parts.append(f"{_count(writes.questions, 'question')}, {writes.rejected} rejected")
@@ -331,6 +334,17 @@ def _format_explain(explain: HitExplain) -> str:
     return "   " + "   ".join(parts)
 
 
+def _left_out(waiting: int, failed: int) -> str | None:
+    """The counts of files a read or a bundle lacks, as one sentence."""
+    if not waiting:
+        if not failed:
+            return None
+        return f"{failed} {'file' if failed == 1 else 'files'} failed to be indexed."
+    what = "file is" if waiting == 1 else "files are"
+    and_failed = f" and {failed} failed" if failed else ""
+    return f"{waiting} {what} waiting to be indexed{and_failed}."
+
+
 @app.command()
 def search(
     subject: str,
@@ -350,18 +364,20 @@ def search(
         raise _fail(str(exc)) from exc
     explains = result.explain or []
     for n, hit in enumerate(result.hits, 1):
-        mark = ("" if hit.available else "  [unavailable]") + ("  [stale]" if hit.stale else "")
+        mark = "" if hit.available else "  [unavailable]"
         _echo(f"{n}. {hit.uri}  ({hit.score:.3f}){mark}")
         if explain and n - 1 < len(explains):
             _echo(_format_explain(explains[n - 1]))
         if hit.heading_path:
             _echo(f"   {hit.heading_path}")
         _echo(f"   {hit.text[:300]}")
+    if note := _left_out(result.waiting, result.failed):
+        _echo(f"{note} Their text is not in these results. Run `groundly index {result.subject}`.")
 
 
 @app.command()
 def subjects() -> None:
-    """List subjects with their titles, materials and unavailable sources."""
+    """List subjects with their titles, materials, unavailable sources and unindexed files."""
     try:
         result = Client().subjects()
     except GroundlyError as exc:
@@ -370,6 +386,10 @@ def subjects() -> None:
         parts = [s.name, *([s.title] if s.title else []), f"{s.materials} materials"]
         if unavailable := [src.name for src in s.sources if not src.available]:
             parts.append(f"unavailable: {', '.join(unavailable)}")
+        if s.waiting:
+            parts.append(f"{s.waiting} waiting")
+        if s.failed:
+            parts.append(f"{s.failed} failed")
         _echo("  ".join(parts))
     for b in result.broken:
         _echo(f"{b.name}: {b.error}", err=True)
@@ -439,6 +459,8 @@ def export(
         for part in info.parts:
             unit = _EXPORT_UNITS.get(part.name, "")
             _echo(f"  {part.name:<9}  {_format_bytes(part.size):>9}  {part.count} {unit}")
+        if note := _left_out(info.waiting, info.failed):
+            _echo(f"{note} They are not in this bundle. Run `groundly index {info.subject}`.")
         if target.exists() and not yes:
             typer.confirm(_inert(f"Replace {target}?"), abort=True)
         client.export(subject, target, parts)

@@ -1,11 +1,15 @@
 """A student takes a test over HTTP on a real index: draw, check, submit, read back."""
 
 import json
+import logging
+import shutil
 import sqlite3
 from contextlib import asynccontextmanager
 
 import pytest
 from groundly_server.infra.workers import RagUnavailable
+from groundly_server.modules.practice.adapters import SqlAttemptStore
+from groundly_server.modules.subjects import UNREADABLE
 
 from tests.integration.test_questions import ANSWER, OPTIONS, _call, _mapping, _read, _three
 from tests.worker import FixedWorker
@@ -224,3 +228,107 @@ async def test_the_practice_routes_never_need_rag(core, tmp_path, monkeypatch):
             assert made.status_code == 200, made.text
             for path in ("progress", "attempts", f"attempts/{made.json()['id']}"):
                 assert (await client.get(f"/api/subjects/demo/{path}")).status_code == 200, path
+
+
+def _second(tmp_path):
+    """A copy of the course under another name, never yet opened."""
+    subjects = tmp_path / "home" / "subjects"
+    other = shutil.copytree(subjects / "demo", subjects / "other")
+    manifest = json.loads((other / "manifest.json").read_text())
+    (other / "manifest.json").write_text(json.dumps({**manifest, "name": "other"}))
+    return other
+
+
+async def _standings(client):
+    r = await client.get("/api/progress")
+    assert r.status_code == 200, r.text
+    reply = r.json()
+    return {s["subject"]: s for s in reply["subjects"]}, {
+        b["name"]: b["error"] for b in reply["broken"]
+    }
+
+
+@pytest.mark.parametrize("damage", ["newer", "bytes"])
+async def test_a_broken_progress_file_costs_only_its_own_standing(core, tmp_path, damage):
+    async with _course(core, tmp_path) as (_mcp, client, _topic_id, _ids):
+        file = _second(tmp_path) / "progress.db"
+        if damage == "newer":
+            with sqlite3.connect(file) as conn:
+                conn.execute("PRAGMA user_version = 99")
+        else:
+            file.write_bytes(b"not a database " * 100)
+        subjects, broken = await _standings(client)
+        assert list(subjects) == ["demo"] and subjects["demo"]["topics"] > 0
+        assert list(broken) == ["other"] and "progress.db" in broken["other"]
+        own = await client.get("/api/subjects/other/progress")
+        assert own.json()["detail"] == broken["other"]
+
+
+@pytest.mark.parametrize("fault", ["subject.db", "sources.toml", "manifest.json"])
+async def test_a_damaged_subject_costs_only_its_own_standing(core, tmp_path, caplog, fault):
+    async with _course(core, tmp_path) as (_mcp, client, _topic_id, _ids):
+        other = _second(tmp_path)
+        if fault == "subject.db":
+            for extra in ("-wal", "-shm"):
+                (other / f"subject.db{extra}").unlink(missing_ok=True)
+            (other / "subject.db").write_bytes(b"not a database " * 100)
+        elif fault == "sources.toml":
+            (other / "sources.toml").write_text("[[sources")
+        else:  # a manifest that names another course
+            shutil.copy(other.parent / "demo" / "manifest.json", other / "manifest.json")
+        with caplog.at_level(logging.DEBUG):
+            subjects, broken = await _standings(client)
+        assert list(subjects) == ["demo"] and subjects["demo"]["topics"] > 0
+        listed = (await client.get("/api/subjects")).json()["broken"]
+        assert broken == {b["name"]: b["error"] for b in listed} and list(broken) == ["other"]
+        if fault == "subject.db":
+            assert broken["other"] == UNREADABLE
+        for text in (broken["other"] if fault == "subject.db" else "", caplog.text):
+            assert "SELECT" not in text and "PRAGMA" not in text and "[SQL" not in text
+        assert str(tmp_path) not in caplog.text
+
+
+async def test_the_standings_list_the_broken_courses_the_course_list_does(core, tmp_path):
+    async with _course(core, tmp_path) as (_mcp, client, _topic_id, _ids):
+        other = _second(tmp_path)
+        other.rename(other.parent / "bad name")
+        subjects, broken = await _standings(client)
+        listed = (await client.get("/api/subjects")).json()["broken"]
+        assert list(subjects) == ["demo"] and list(broken) == ["bad name"]
+        assert broken == {b["name"]: b["error"] for b in listed}
+
+
+async def test_a_damaged_answer_keeps_its_error_text_out_of_the_reply(core, tmp_path, caplog):
+    async with _course(core, tmp_path) as (_mcp, client, _topic_id, ids):
+        body = {
+            "token": "t",
+            "bank": (await _draw(client))["bank"],
+            "answers": [{"question_id": ids[0], "selected": [0]}],
+        }
+        made = await client.post("/api/subjects/demo/attempts", json=body, headers=ORIGIN)
+        assert made.status_code == 200, made.text
+        with sqlite3.connect(_second(tmp_path) / "progress.db") as conn:
+            conn.execute("UPDATE answers SET response = 'PRIVATE_ANSWER'")
+        with caplog.at_level(logging.DEBUG):
+            r = await client.get("/api/progress")
+        assert r.status_code == 200, r.text
+        assert r.json()["broken"] == [{"name": "other", "error": UNREADABLE}]
+        assert [s["subject"] for s in r.json()["subjects"]] == ["demo"]
+        assert "PRIVATE_ANSWER" not in r.text + caplog.text
+
+
+async def test_a_course_removed_during_the_standings_is_left_out(core, tmp_path, monkeypatch):
+    async with _course(core, tmp_path) as (_mcp, client, _topic_id, _ids):
+        other = _second(tmp_path)
+        read, removed = SqlAttemptStore.read, []
+
+        async def remove_then_read(self, subject):
+            if subject == "other":
+                shutil.rmtree(other)
+                removed.append(subject)
+            return await read(self, subject)
+
+        monkeypatch.setattr(SqlAttemptStore, "read", remove_then_read)
+        subjects, broken = await _standings(client)
+        assert removed == ["other"]
+        assert list(subjects) == ["demo"] and broken == {}

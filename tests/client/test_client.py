@@ -128,7 +128,7 @@ def test_a_run_job_round_trips():
 def test_subject_calls_use_their_routes():
     sent = []
     info = {"name": "os", "title": "OS", "materials": 0, "sources": []}
-    info |= {"indexed": False, "mapped": False}
+    info |= {"indexed": False, "mapped": False, "created_at": "t", "waiting": 0, "failed": 0}
     replies = {
         "/api/subjects": {"subjects": [info], "broken": []},
         "/api/subjects/os/title": info,
@@ -174,7 +174,6 @@ def test_page_calls_the_page_route_with_uri_query():
         "heading_path": "1.1",
         "text": "round robin",
         "available": True,
-        "stale": False,
     }
 
     def answer(request):
@@ -204,9 +203,8 @@ def test_search_sends_explain_only_when_requested():
             if request.url.params.get("explain") == "true"
             else None
         )
-        return httpx.Response(
-            200, json={"subject": "demo", "query": "q", "hits": [], "explain": explain}
-        )
+        found = {"subject": "demo", "query": "q", "hits": [], "waiting": 0, "failed": 0}
+        return httpx.Response(200, json=found | {"explain": explain})
 
     client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(answer))
     plain = client.search("demo", "q")
@@ -412,7 +410,14 @@ def test_export_info_asks_for_the_parts_without_a_timeout():
         seen.append(request)
         return httpx.Response(
             200,
-            json={"file_name": "apd.groundly", "subject": "apd", "parts": [], "sentence": "s"},
+            json={
+                "file_name": "apd.groundly",
+                "subject": "apd",
+                "parts": [],
+                "sentence": "s",
+                "waiting": 0,
+                "failed": 0,
+            },
         )
 
     client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(handle))

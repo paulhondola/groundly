@@ -456,7 +456,7 @@ def test_formats_skip_reason_and_sha256_refuse_symlinks_and_fifos(tmp_path: Path
         def run_skip() -> None:
             try:
                 results.append(formats.skip_reason(fifo_txt))
-            except OSError as exc:  # pragma: no cover - diagnostic
+            except OSError as exc:
                 results.append(exc)
 
         def run_sha() -> None:
@@ -469,7 +469,7 @@ def test_formats_skip_reason_and_sha256_refuse_symlinks_and_fifos(tmp_path: Path
         t_skip.start()
         t_skip.join(timeout=0.5)
         assert not t_skip.is_alive(), "formats.skip_reason blocked on FIFO"
-        assert results == ["not a regular file"]
+        assert [r.strerror for r in results] == ["not a regular file"]
 
         results.clear()
         t_sha = threading.Thread(target=run_sha, daemon=True)

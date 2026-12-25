@@ -230,63 +230,79 @@ def checked(index: int, stem: str, **changes) -> Checked:
     return Checked(**{**base.__dict__, **changes})
 
 
-FILES = {("course", "a.pdf"): FileState(SHA, True)}
+def _file(sha=SHA, present=True, indexed=True, cause=None):
+    return {("course", "a.pdf"): FileState(sha, present, indexed, cause)}
+
+
+FILES = _file()
 
 
 def test_of_two_questions_with_one_stem_the_second_is_the_duplicate():
-    accepted, rejected = settle([checked(0, "Why?"), checked(1, " why? ")], set(), 0, FILES, "os")
+    accepted, rejected = settle([checked(0, "Why?"), checked(1, " why? ")], set(), 0, FILES)
     assert [c.index for c in accepted] == [0]
     assert [(i, f.reason) for i, f in rejected] == [(1, "duplicate_question")]
 
 
 def test_a_rejected_question_does_not_make_its_twin_a_duplicate():
     fault = checked(0, "Why?", found=False)
-    accepted, rejected = settle([fault, checked(1, "Why?")], set(), 0, FILES, "os")
+    accepted, rejected = settle([fault, checked(1, "Why?")], set(), 0, FILES)
     assert [c.index for c in accepted] == [1]
     assert [i for i, _ in rejected] == [0]
 
 
 def test_accepted_questions_fill_the_bank():
-    accepted, rejected = settle([checked(0, "One"), checked(1, "Two")], set(), 199, FILES, "os")
+    accepted, rejected = settle([checked(0, "One"), checked(1, "Two")], set(), 199, FILES)
     assert [c.index for c in accepted] == [0]
     assert [(i, f.reason) for i, f in rejected] == [(1, "bank_full")]
 
 
 @pytest.mark.parametrize(
-    "files",
+    "files, why",
     [
-        {("course", "a.pdf"): FileState("b" * 64, True)},
-        {("course", "a.pdf"): FileState(SHA, False)},
-        {},
+        (
+            _file("b" * 64, indexed=False, cause="changed since it was indexed"),
+            "a.pdf changed since it was indexed",
+        ),
+        (
+            _file(indexed=False, cause="couldn't be read: locked"),
+            "a.pdf couldn't be read: locked",
+        ),
+        (_file(present=False), "a.pdf is no longer in the course's folders"),
+        ({}, "a.pdf is no longer in the course's folders"),
+        (
+            _file("b" * 64),
+            (
+                "a.pdf changed during this check — search again and cite a passage from the new "
+                "results"
+            ),
+        ),
     ],
+    ids=["waiting", "unread", "not found", "unknown", "indexed again"],
 )
-def test_a_passage_whose_file_changed_is_gone_or_unknown_is_outdated(files):
-    _, rejected = settle([checked(0, "Why?")], set(), 0, files, "os")
+def test_a_passage_that_is_not_usable_is_outdated_and_says_why(files, why):
+    _, rejected = settle([checked(0, "Why?")], set(), 0, files)
     [(index, fault)] = rejected
     assert (index, fault.reason) == (0, "sources_outdated")
-    assert "a.pdf" in fault.detail and "`groundly index os`" in fault.detail
+    assert fault.detail.startswith(why)
 
 
 def test_a_question_whose_search_found_no_cited_passage_is_not_answerable():
-    _, rejected = settle([checked(0, "Why?", found=False)], set(), 0, FILES, "os")
+    _, rejected = settle([checked(0, "Why?", found=False)], set(), 0, FILES)
     assert [f.reason for _, f in rejected] == ["not_answerable_from_sources"]
 
 
 def test_when_several_faults_apply_the_order_is_fixed():
     missing = Fault("unknown_passage", "gone")
     everything = checked(0, "Why?", fault=missing, found=False)
-    changed = {("course", "a.pdf"): FileState("b" * 64, True)}
+    changed = _file("b" * 64)
 
     def first(stems, stored, files):
-        _, rejected = settle([everything], stems, stored, files, "os")
+        _, rejected = settle([everything], stems, stored, files)
         return rejected[0][1].reason
 
     assert first({same_text("Why?")}, 200, changed) == "duplicate_question"
     assert first(set(), 200, changed) == "bank_full"
     assert first(set(), 0, changed) == "unknown_passage"
     outdated_only = checked(0, "Why?", found=False)
-    assert settle([outdated_only], set(), 0, changed, "os")[1][0][1].reason == "sources_outdated"
-    assert (
-        settle([outdated_only], set(), 0, FILES, "os")[1][0][1].reason
-        == "not_answerable_from_sources"
-    )
+    assert settle([outdated_only], set(), 0, changed)[1][0][1].reason == "sources_outdated"
+    assert settle([outdated_only], set(), 0, FILES)[1][0][1].reason == "not_answerable_from_sources"

@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 
 from groundly_server.infra.progress_db import ProgressDatabase
-from groundly_server.infra.subject_db import SubjectDatabase, materials_table
+from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.grounding import RemoveQuestions
 from groundly_server.modules.grounding.adapters import SqlBankStore, SqlMapStore, SqlQuestionStore
 from groundly_server.modules.grounding.application import BankReader, RemoveQuestionsHandler
@@ -22,6 +22,7 @@ from groundly_server.modules.practice import (
     DrawTest,
     GetAnswersToReview,
     GetAttempt,
+    GetStandings,
     Given,
     Review,
     ReviewAnswers,
@@ -34,13 +35,17 @@ from groundly_server.modules.practice.application import (
     GetAnswersToReviewHandler,
     GetAttemptHandler,
     GetProgressHandler,
+    GetStandingsHandler,
     ListAttemptsHandler,
     ReviewAnswersHandler,
     SubmitAttemptHandler,
 )
 from groundly_server.modules.subjects import Manifest, Source
 from groundly_server.modules.subjects.adapters import FileRegistry
-from sqlalchemy import insert, text, update
+from groundly_server.modules.subjects.application import SubjectCatalog
+from sqlalchemy import text
+
+from tests.server.material_rows import change_material, insert_material
 
 KINDS = ("single", "single", "multiple", "single", "open")
 OPTIONS = {
@@ -74,6 +79,12 @@ class Files:
 
     def sources(self, subject):
         return list(self.linked)
+
+    def names(self):
+        return SubjectCatalog(self._registry, None).names()  # pyrefly: ignore
+
+    def faults(self):
+        return SubjectCatalog(self._registry, None).faults()  # pyrefly: ignore
 
     async def source_presence(self, sources):
         present = await self.source_availability("os")
@@ -109,6 +120,7 @@ class Bank:
         self.draws = DrawTestHandler(self.files, self.reader, self.attempts, self.admissions)
         self.checks = CheckAnswerHandler(self.files, self.reader, self.admissions)
         self.progress = GetProgressHandler(self.files, self.reader, self.attempts, self.admissions)
+        self.standings_handler = GetStandingsHandler(self.files, self.reader, self.attempts)
         self.history = ListAttemptsHandler(self.files, self.reader, self.attempts, self.admissions)
         self.results = GetAttemptHandler(self.files, self.reader, self.attempts, self.admissions)
         self.waiting_handler = GetAnswersToReviewHandler(
@@ -121,19 +133,7 @@ class Bank:
     async def build(self):
         for path in ("a.pdf", "b.pdf"):
             with self.subject_db.engine("os").begin() as conn:
-                conn.execute(
-                    insert(materials_table).values(
-                        source="course",
-                        relative_path=path,
-                        sha256="s1",
-                        size=1,
-                        mtime_ns=1,
-                        status="indexed",
-                        available=True,
-                        chunks=1,
-                        indexed_at="t",
-                    )
-                )
+                insert_material(conn, path)
         subs = tuple(PlannedTopic(None, t, t, (passage(f"t-{t}"),), ()) for t in ("One", "Two"))
         await self.maps.replace("os", [PlannedTopic(None, "Big", "Big", (), subs)], ())
         (big,) = await self.maps.read("os")
@@ -166,6 +166,9 @@ class Bank:
 
     async def marker(self):
         return (await self.reader.overview("os")).marker
+
+    async def standings(self):
+        return await self.standings_handler.handle(GetStandings())
 
     async def draw(self, topic=None, n=20):
         return await self.draws.handle(DrawTest("os", topic, n))
@@ -213,11 +216,7 @@ class Bank:
 
     def change(self, path, **values):
         with self.subject_db.engine("os").begin() as conn:
-            conn.execute(
-                update(materials_table)
-                .where(materials_table.c.relative_path == path)
-                .values(**values)
-            )
+            change_material(conn, path, **values)
 
     def replace_bank(self):
         """The marker of a subject removed and added again."""

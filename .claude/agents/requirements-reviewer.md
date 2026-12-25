@@ -21,4 +21,4 @@ mattpocock-skills:code-review spec comparison criteria only. Do not launch its r
 
 ## Evidence
 
-Return a compact criterion → location → met, unmet or uncertain map. A completed index without promised progress reporting can leave a requirement unmet. Missing evidence alone means uncertainty.
+Return a compact criterion → location → met, unmet or uncertain map. A completed index without promised progress reporting can leave a requirement unmet. Missing evidence alone means uncertainty. Evidence of a live check in a commit message counts for its criterion. That criterion is uncertain if a later commit changed what was checked, and unmet if something the step lists wasn't seen.

@@ -4,13 +4,19 @@ agent, its relay and socket, /mcp with the run's token and the gates, all real b
 import asyncio
 import json
 import logging
+import os
 import sqlite3
+import sys
+from pathlib import Path
 
 import httpx
 import psutil
 import pytest
 from fastmcp import Client
 from groundly_bridge.profiles import Unavailable
+from groundly_contracts import sandbox as contracts
+from groundly_contracts.sandbox import SandboxSupport
+from groundly_sandbox import support as sandbox_support
 from groundly_server.infra.bridge import HttpBridge
 from groundly_server.infra.workers import BridgeUnavailable, SandboxUnavailable
 from groundly_server.modules.jobs import application as jobs_application
@@ -143,6 +149,31 @@ async def test_a_write_run_stores_questions_through_the_gate(served):
     assert len(topic["questions"]) == 1
 
 
+async def test_the_list_shows_what_a_working_run_has_stored(served):
+    rc = served
+    topic_id, question = await _mapped(rc)
+    rc.script(_submit_questions(topic_id, question), {"sleep": 60})
+    job_id = await rc.start("write", topic_id=topic_id)
+
+    async def listed() -> dict:
+        jobs = (await rc.client.get("/api/jobs")).json()["jobs"]
+        return next(j for j in jobs if j["id"] == job_id)
+
+    async def counted() -> bool:
+        writes = (await listed())["run"]["gate_writes"]
+        return bool(writes and writes["questions"])
+
+    await _until(counted)
+    job = await listed()
+    assert job["state"] == "running"
+    assert job["run"]["gate_writes"] == _writes(questions=1)
+    assert job["run"]["isolation"] is None
+    detail = (await rc.client.get(f"/api/jobs/{job_id}")).json()
+    assert detail["run"]["gate_writes"] == _writes(questions=1)
+    await rc.client.post(f"/api/jobs/{job_id}/cancel", json={})
+    assert (await rc.finished(job_id))["run"]["gate_writes"] == _writes(questions=1)
+
+
 async def test_a_grade_run_records_reviews(served):
     rc = served
     answer_id = await _answered(rc)
@@ -227,7 +258,7 @@ async def _idle(rc: RunCore) -> bool:
 @pytest.mark.parametrize("why", ["no_sandbox", "no_adapter"])
 async def test_no_agent_answers_503_with_the_cause(tmp_path, cached_models, why):
     options = (
-        {"no_sandbox": "there is no sandbox here"}
+        {"no_sandbox": SandboxSupport(supported=False, cause="there is no sandbox here")}
         if why == "no_sandbox"
         else {"missing": Unavailable("the adapter is missing", INSTALL)}
     )
@@ -251,6 +282,103 @@ async def test_no_agent_answers_503_with_the_cause(tmp_path, cached_models, why)
             "install_command": command,
         }
     ]
+
+
+def _quick(platform="linux", processor="x86_64", kernel="6.14", distro="ubuntu", bwrap=True):
+    """Core's quick check on such a computer."""
+
+    def cause(patch: pytest.MonkeyPatch, _tmp_path: Path) -> SandboxSupport:
+        patch.setattr(sys, "platform", platform)
+        patch.setattr(contracts, "machine", lambda: processor)
+        patch.setattr(contracts, "release", lambda: kernel)
+        patch.setattr(contracts, "freedesktop_os_release", lambda: {"ID": distro})
+        patch.setattr(contracts, "_BWRAP", "/bin/sh" if bwrap else "/no/bwrap")
+        return contracts.platform_support()
+
+    return cause
+
+
+def _trial(line: str, profile: bool = False):
+    """The trial's cause on an Ubuntu that restricts namespaces."""
+
+    def cause(patch: pytest.MonkeyPatch, tmp_path: Path) -> SandboxSupport:
+        restrict, loaded = tmp_path / "restrict", tmp_path / "bwrap-userns-restrict"
+        restrict.write_text("1\n")
+        if profile:
+            loaded.touch()
+        patch.setattr(sandbox_support, "APPARMOR_SWITCH", restrict)
+        patch.setattr(sandbox_support, "APPARMOR_PROFILE", loaded)
+        return sandbox_support.explained(line)
+
+    return cause
+
+
+_LOOPBACK = "loopback: Failed RTM_NEWADDR: Operation not permitted"
+
+
+@pytest.mark.parametrize(
+    "found, cause, command",
+    [
+        (_quick(bwrap=False), "bubblewrap, which isn't installed", "sudo apt install bubblewrap"),
+        (_quick(bwrap=False, distro="fedora"), "bubblewrap, which isn't installed", None),
+        (_trial(_LOOPBACK), "until its own profile is loaded", "apt install apparmor-profiles"),
+        (_trial(_LOOPBACK, profile=True), "a security profile on this computer blocks", None),
+        (_trial("boom"), "bubblewrap can't start here: boom", None),
+        (_quick(kernel="5.15.153.1-microsoft-standard-WSL2"), "supported on WSL yet", None),
+        (_quick(processor="riscv64"), "need an x86-64 or arm64 processor", None),
+        (_quick(platform="win32"), "Groundly has none for Windows yet", None),
+    ],
+    ids=["no-bwrap", "no-bwrap-fedora", "profile", "blocked", "other", "wsl", "processor", "win"],
+)
+async def test_each_cause_reaches_the_page_with_its_command(
+    tmp_path, cached_models, found, cause, command
+):
+    # The patches end before Core starts: a patched platform would mislead everything else.
+    with pytest.MonkeyPatch.context() as patch:
+        support = found(patch, tmp_path)
+    assert support.cause and cause in support.cause
+    if command is None:
+        assert support.install_command is None
+    else:
+        assert support.install_command and command in support.install_command
+
+    async with run_core(tmp_path, cached_models, no_sandbox=support) as rc:
+        await rc.course()
+        r = await rc.request("map")
+        (listed,) = (await rc.client.get("/api/runs/agents")).json()["agents"]
+    assert r.status_code == 503, r.text
+    expected = {"detail": support.cause}
+    if support.install_command:
+        expected["install_command"] = support.install_command
+    assert r.json() == expected
+    assert (listed["available"], listed["cause"]) == (False, support.cause)
+    assert listed["install_command"] == support.install_command
+
+
+@pytest.mark.parametrize("damage", ["malformed", "no_permission"])
+async def test_an_unreadable_sources_file_fails_the_run_and_starts_no_agent(served, damage):
+    """Every subject's linked folders must stay closed, so another subject's file counts."""
+    rc = served
+    if damage == "no_permission" and hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root reads a file without permissions")
+    if damage == "no_permission" and sys.platform == "win32":
+        pytest.skip("Windows has no mode 000")
+    await rc.course("other")
+    await rc.course()
+    sources = rc.home / "subjects" / "other" / "sources.toml"
+    assert sources.is_file()
+    if damage == "malformed":
+        sources.write_text("[[sources]\n")
+    else:
+        sources.chmod(0)
+
+    job = await rc.finished(await rc.start("map"))
+
+    assert job["state"] == "failed", job
+    assert str(sources) in job["error"]
+    assert rc.seen == {}, "no agent was started"
+    health = await rc.sandbox._client.get("/health")
+    assert health.json()["working"] == []
 
 
 async def test_a_map_run_whose_subject_got_a_map_while_it_waited_stores_nothing(
@@ -583,7 +711,7 @@ async def _fill(
     topic's first."""
     if source:
         found = await _tool(rc, "search", subject="demo", query=source[1])
-        passage = next(s for s in found["result"] if source[0] in s["uri"])
+        passage = next(s for s in found["hits"] if source[0] in s["uri"])
     else:
         passage = (await _tool(rc, "topic", subject="demo", topic_id=topic_id))["sources"][0]
     words = " ".join(passage["text"].split()[:12])

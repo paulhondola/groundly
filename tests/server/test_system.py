@@ -11,7 +11,7 @@ import pytest
 from groundly_contracts.api import ServiceStatus
 from groundly_contracts.rag import WorkerHealth
 from groundly_contracts.runtime import VERSION
-from groundly_contracts.sandbox import SandboxSupport
+from groundly_contracts.sandbox import SandboxHealth, SandboxSupport
 from groundly_server.app import build_app
 from groundly_server.infra.rag import RAG_PROTOCOL
 from groundly_server.infra.supervisor import Supervisor
@@ -229,12 +229,12 @@ async def test_status_handles_mid_probe_crash_and_caps_long_cause(
     class _CrashingMidProbeWorker(_FakeWorker):
         async def health(self) -> WorkerHealth | None:
             self.health_calls += 1
-            self._state = WorkerState("stopped", None, "x" * 260)
+            self._state = WorkerState("stopped", None, "x" * 260, "failed")
             return None
 
     worker = _CrashingMidProbeWorker(worker_state=WorkerState("running", 222, None))
     status = await _status(worker, _FakeJobs(), memory).handle(GetStatus())
-    assert status.rag.state == "stopped"
+    assert (status.rag.state, status.rag.ended) == ("stopped", "failed")
     assert status.rag.cause is not None and len(status.rag.cause) == 200
     assert status.rag.memory_mb is None
     assert status.rag.children_mb is None
@@ -254,11 +254,16 @@ async def test_status_fits_every_clients_probe() -> None:
             memory_mb=999_999,
             children_mb=999_999,
             models=["bge-m3", "bge-reranker-v2-m3"],
+            ended="failed",
         ),
         jobs=JobCounts(running=999_999, queued=999_999),
         bridge=(
             service := ServiceStatus(
-                state="not_answering", cause="x" * 200, memory_mb=999_999, children_mb=999_999
+                state="not_answering",
+                cause="x" * 200,
+                memory_mb=999_999,
+                children_mb=999_999,
+                ended="failed",
             )
         ),
         sandbox=service,
@@ -474,6 +479,21 @@ async def test_status_names_the_cause_on_a_platform_with_no_sandbox(supported_pl
     assert sandbox.use_calls == 0
 
 
+async def test_status_names_the_trials_cause_while_the_service_runs(supported_platform) -> None:
+    support = SandboxSupport(supported=False, cause="bubblewrap can't start here: boom")
+    sandbox = _FakeWorker(
+        health=SandboxHealth(working=[], support=support),
+        worker_state=WorkerState("running", 222, None),
+    )
+    handler = _status(_FakeWorker(), _FakeJobs(), _FakeMemory(), sandbox=sandbox)
+
+    status = await handler.handle(GetStatus())
+
+    assert (status.sandbox.state, status.sandbox.cause) == ("running", support.cause)
+    assert status.sandbox.ended is None
+    assert sandbox.use_calls == 0
+
+
 @pytest.mark.parametrize("name", ["bridge", "sandbox"])
 async def test_an_idle_bridge_and_sandbox_are_stopped_by_a_dispatched_command(
     tmp_path: Path, name: str
@@ -501,3 +521,45 @@ async def test_job_counts_cover_both_lanes(supported_platform) -> None:
     jobs = _FakeJobs(running_job=(7, "os"), queued_count=3, working=4)
     status = await _status(_FakeWorker(), jobs, _FakeMemory()).handle(GetStatus())
     assert (status.jobs.running, status.jobs.queued) == (4, 3)
+
+
+async def test_status_says_how_a_service_ended(supported_platform) -> None:
+    rag = _FakeWorker(worker_state=WorkerState("stopped", None, "unloaded", "asleep"))
+    bridge = _FakeWorker(worker_state=WorkerState("stopped", None, "SIGKILL", "failed"))
+    sandbox = _FakeWorker(worker_state=WorkerState("starting", 222, "SIGKILL", "failed"))
+    handler = _status(rag, _FakeJobs(), _FakeMemory(), bridge, sandbox)
+
+    status = await handler.handle(GetStatus())
+
+    assert (status.rag.ended, status.bridge.ended, status.sandbox.ended) == (
+        "asleep",
+        "failed",
+        None,
+    )
+
+
+@pytest.mark.parametrize("ended", ["asleep", "failed", None])
+async def test_a_computer_without_a_sandbox_has_no_ending(supported_platform, ended) -> None:
+    supported_platform("Groundly has no sandbox here")
+    sandbox = _FakeWorker(worker_state=WorkerState("stopped", None, "SIGKILL", ended))
+    handler = _status(_FakeWorker(), _FakeJobs(), _FakeMemory(), sandbox=sandbox)
+
+    status = await handler.handle(GetStatus())
+
+    assert status.sandbox.ended is None
+
+
+async def test_three_silent_services_are_asked_together(supported_platform) -> None:
+    class _Silent(_FakeWorker):
+        async def health(self) -> WorkerHealth | None:
+            await asyncio.Event().wait()
+            return None
+
+    def silent() -> _Silent:
+        return _Silent(worker_state=WorkerState("running", 222, None))
+
+    handler = _status(silent(), _FakeJobs(), _FakeMemory(), silent(), silent())
+
+    status = await asyncio.wait_for(handler.handle(GetStatus()), timeout=1.5)
+
+    assert [s.state for s in (status.rag, status.bridge, status.sandbox)] == ["not_answering"] * 3

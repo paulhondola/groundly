@@ -13,7 +13,7 @@ from fastmcp import FastMCP
 from groundly_bridge.app import create_app
 from groundly_bridge.profiles import Launch, Profile
 from groundly_contracts.acp import Address, BridgeEvent, BridgeEvents, BridgeRunRequest
-from groundly_contracts.sandbox import SandboxSupport
+from groundly_contracts.sandbox import LaunchRequest, SandboxSupport
 from groundly_sandbox.app import create_app as create_sandbox
 
 FAKE_AGENT = Path(__file__).parents[1] / "fake_agent.py"
@@ -103,6 +103,7 @@ class Bridge:
         self, client: httpx.AsyncClient, sandbox: httpx.AsyncClient, core: Core, app
     ) -> None:
         self.client, self.sandbox, self.core, self.app = client, sandbox, core, app
+        self.launched: list[LaunchRequest] = []  # as the sandbox service received them
 
     def request(self, run_id: int = 1, agent: str = "fake", **change) -> BridgeRunRequest:
         fields = {
@@ -147,9 +148,15 @@ class Bridge:
 
 @asynccontextmanager
 async def bridge(*fakes: Fake, **kwargs):
+    launched: list[LaunchRequest] = []
+
+    def confine(request: LaunchRequest, folder: Path) -> list[str]:
+        launched.append(request)
+        return request.argv
+
     box = create_sandbox(
         token="s",
-        confine=lambda request, folder: request.argv,
+        confine=confine,
         supported=SandboxSupport(supported=True, cause=None),
     )
 
@@ -173,7 +180,9 @@ async def bridge(*fakes: Fake, **kwargs):
         client(app, "http://bridge", "b") as http,
         client(box, "http://sandbox", "s") as sandbox_http,
     ):
-        yield Bridge(http, sandbox_http, stand_in, app)
+        found = Bridge(http, sandbox_http, stand_in, app)
+        found.launched = launched
+        yield found
 
 
 def of(events: list[BridgeEvent], type: str) -> list[BridgeEvent]:

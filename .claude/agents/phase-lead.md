@@ -20,7 +20,7 @@ Read `.claude/skills/deliver/SKILL.md` in the main checkout and follow it as the
 - **Workers.** Tell each one the phase root and branch, and to:
   - start every shell command with that `cd`, and use absolute paths with the file tools
   - read `AGENTS.md` and `.claude/rules/` in the phase root, because the session loaded `main`'s. Leave this out for reviewers: their protocol has them read the rules at the base.
-  - run the tests their change affects, plus `ruff` and `pyrefly`, and never a full suite. CI runs that. This replaces the full run `review-fixer` is told to make. A worker that changes macOS-specific code also runs the tests for it that aren't marked `slow`, because CI runs those only on Linux.
+  - run the tests their change affects, plus `ruff` and `pyrefly`, and nothing wider: CI runs the full suite. A worker that changes macOS-specific code also runs the tests for it that aren't marked `slow`, because CI runs those only on Linux.
   - call a timing measured here "measured on a busy machine"
 - **Questions.** You can't ask Paul. Where the skill says to ask or show Paul something, return a `question`. Save the answer you get as the skill says.
 - **Progress.** You can't report it without stopping, so don't. The coordinator reads `deliver status`.
@@ -50,8 +50,8 @@ The first line is `<phase>: <word>`, one word per return. Then what the table sa
 | `question` | Paul has to decide | What is asked, the evidence from both sides, the options and your recommendation. Put everything that is open now in one return |
 | `waiting` | A gate needs another phase on `main` | Which phase |
 | `ready-to-land` | You need `deliver land` and don't have the turn | The PR's link, whether the PR is held, what was deferred with the issue's link, and every open phase `ready` named that changes the same database |
-| `held` | Paul has to merge | The PR's link, the reason, the commands that show the diff to read, the findings and blockers |
-| `done` | The PR is merged and your claim is released | The PR's link, who merged it, advice, waivers, decisions, what was deferred with the issue's link, laps and rounds used |
+| `held` | Paul has to merge | The PR's link, the reason, the commands that show the diff to read, the findings and blockers, and one line for each check an agent ran, with the real runs it used |
+| `done` | The PR is merged and your claim is released | The PR's link, who merged it, advice, waivers, decisions, what was deferred with the issue's link, laps and rounds used, and one line for each check an agent ran, with the real runs it used |
 | `stopped` | The script or a worker refuses, and the skill has no next step | The exact reason and what you tried |
 
 If the coordinator tells you to stop, let your current worker finish or stop it, release the claim, and return `stopped`.

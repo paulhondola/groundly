@@ -145,3 +145,107 @@ def test_a_wave_is_started_by_a_person_and_its_leads_run_on_opus():
         assert f"`{word}`" in wave and f"`{word}`" in lead, word
     assert ".claude/skills/deliver/SKILL.md" in lead
     assert "git push origin <branch>" in lead
+
+
+def test_deliver_acts_on_ci_before_it_ends():
+    deliver = (ROOT / ".claude/skills/deliver/SKILL.md").read_text()
+    rows = {line.split("`")[1]: line for line in deliver.splitlines() if line.startswith("| `")}
+    assert all(f"`{word}`" in rows["ci"] for word in ("review", "failing", "since"))
+    assert all(
+        f"`{word}`" in rows["fix-ci"]
+        for word in ("deliver ci --wait", "gh run view <id> --log-failed", "blockers")
+    )
+    assert "open blockers" in rows["check-fix"]
+    fixer = (ROOT / ".claude/agents/ci-fixer.md").read_text()
+    assert "--allow-escape-sequences" in fixer and "actions/jobs/<job id>/logs" in fixer
+    protocol = (ROOT / ".claude/skills/review/protocol.md").read_text()
+    assert "CI that hasn't finished isn't a gap" in protocol
+
+
+def test_ci_runs_the_full_suite_and_agents_do_not():
+    for path in (
+        "AGENTS.md",
+        ".claude/agents/implementer.md",
+        ".claude/agents/review-fixer.md",
+        ".claude/agents/ci-fixer.md",
+        ".claude/agents/phase-lead.md",
+        ".claude/agents/plan-checker.md",
+        ".claude/skills/phase/SKILL.md",
+        ".claude/skills/review/protocol.md",
+    ):
+        assert "CI runs the full suite" in (ROOT / path).read_text(), path
+    for folder in ("agents", "skills"):
+        for path in (ROOT / ".claude" / folder).rglob("*.md"):
+            ordered = re.search(r"(?i)(?<!never )run the full suite", path.read_text())
+            assert not ordered, path
+
+
+def test_agents_run_every_check_they_can():
+    text = {
+        name: (ROOT / ".claude" / path).read_text()
+        for name, path in {
+            "phase": "skills/phase/SKILL.md",
+            "deliver": "skills/deliver/SKILL.md",
+            "implementer": "agents/implementer.md",
+            "review-fixer": "agents/review-fixer.md",
+            "plan-checker": "agents/plan-checker.md",
+        }.items()
+    }
+    # The only reasons to leave a check to Paul.
+    for words in ("**Judgment:**", "**Access:**", "**Consequences:**", "Check it for real"):
+        assert words in text["phase"], words
+    assert [name for name, body in text.items() if "**Approved runs:**" not in body] == []
+    assert "## Live checks" in text["implementer"]
+    assert "Live checks" in text["review-fixer"]
+    for folder in ("agents", "skills"):
+        for path in (ROOT / ".claude" / folder).rglob("*.md"):
+            body = path.read_text()
+            assert "needs Paul when it uses an account or quota" not in body, path
+            assert "A gate that needs Paul, or inputs" not in body, path
+
+
+def test_a_plan_names_its_shared_code():
+    for path in (".claude/skills/phase/SKILL.md", ".claude/agents/plan-checker.md"):
+        assert "**Shared code:**" in (ROOT / path).read_text(), path
+
+
+def test_a_pr_waits_for_every_check_left_to_paul():
+    deliver = (ROOT / ".claude/skills/deliver/SKILL.md").read_text()
+    rows = {line.split("`")[1]: line for line in deliver.splitlines() if line.startswith("| `")}
+    # A session can end between creating the PR and the answer, so asking once isn't enough.
+    assert "only then" not in rows["publish"]
+    assert "without a saved answer" in rows["publish"]
+    assert "without a saved answer" in rows["ready"]
+    assert rows["ready"].index("without a saved answer") < rows["ready"].index("`deliver ready`")
+
+
+def test_a_live_check_never_reaches_pauls_groundly():
+    implementer = (ROOT / ".claude/agents/implementer.md").read_text()
+    checks = implementer.split("## Live checks", 1)[1].split("\n## ", 1)[0]
+    # An export doesn't last between an agent's commands, and without it `groundly` uses ~/.groundly.
+    assert "GROUNDLY_HOME=<home> GROUNDLY_PORT=<port>" in checks
+    assert "on every `groundly` command" in checks
+    assert "`groundly status`" in checks and "`HOME`" in checks
+    assert "run no further `groundly` command" in checks
+    assert "Never use Paul's own courses or progress" in checks
+
+
+def test_a_live_check_is_repeated_when_the_code_it_covered_changes():
+    deliver = (ROOT / ".claude/skills/deliver/SKILL.md").read_text()
+    rows = {line.split("`")[1]: line for line in deliver.splitlines() if line.startswith("| `")}
+    assert "repeat that check" in rows["review"]
+    # A commit here would make the script refuse the report, and lose its waivers.
+    assert "commit nothing" in rows["review"]
+
+
+def test_a_wave_reports_the_checks_its_agents_ran():
+    lead = (ROOT / ".claude/agents/phase-lead.md").read_text()
+    rows = {line.split("`")[1]: line for line in lead.splitlines() if line.startswith("| `")}
+    for word in ("held", "done"):
+        assert "each check an agent ran" in rows[word], word
+
+
+def test_unfinished_ci_is_excused_only_inside_a_delivery():
+    # Outside `/deliver` nothing stops a merge while CI runs.
+    protocol = (ROOT / ".claude/skills/review/protocol.md").read_text()
+    assert "In a delivery, CI that hasn't finished isn't a gap" in protocol

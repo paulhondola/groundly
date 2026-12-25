@@ -9,7 +9,7 @@ from collections import defaultdict
 
 import pytest
 from groundly_contracts.api import SubtopicRef, TopicRef
-from groundly_contracts.rag import RagBatchSearchResponse, RagHit, RagIndexedFile
+from groundly_contracts.rag import RagBatchSearchResponse, RagHit, RelativeFile
 from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.grounding import (
     GetTopic,
@@ -78,18 +78,6 @@ def _hit(query, score):
     )
 
 
-class FakeHeld:
-    """The files the index holds; `calls` counts how often it was asked."""
-
-    def __init__(self):
-        self.files = [RagIndexedFile(source="course", relative_path="a.pdf", sha256=SHA)]
-        self.calls = 0
-
-    async def indexed(self, subject):
-        self.calls += 1
-        return self.files
-
-
 class Admissions:
     def __init__(self):
         self._locks = defaultdict(asyncio.Lock)
@@ -111,7 +99,6 @@ class Demo:
         self.questions = SqlQuestionStore(database)
         self.admissions = Admissions()
         self.search = FakeSearch()
-        self.held = FakeHeld()
         link_source(self.registry, "os", folder, None)
 
     async def file(self, sha=SHA, available=True, path="a.pdf", status="indexed"):
@@ -119,9 +106,7 @@ class Demo:
         await self.files.save("os", [material])
 
     async def submit(self, *tree, subject="os", first_map=False):
-        handler = SubmitTreeHandler(
-            self.catalog, self.search, self.maps, self.held, self.admissions
-        )
+        handler = SubmitTreeHandler(self.catalog, self.search, self.maps, self.admissions)
         return await handler.handle(SubmitTree(subject, tree, first_map))
 
     async def tree(self, subject="os"):
@@ -215,11 +200,59 @@ async def test_a_weak_match_rejects_the_map_and_names_the_nearest_passage(demo):
 
 async def test_a_material_that_changes_during_the_search_is_named(demo):
     await demo.stored_elsewhere("Kept")
-    before = await demo.topics()
-    demo.search.during = lambda: demo.file(sha=NEW)
+    demo.search.during = lambda: demo.file(sha=NEW, status=None)
+    (rejection,) = (await demo.submit(_draft("Processes"))).rejections
+    assert rejection.reason == "index_incomplete"
+    assert [t.title for t in await demo.topics()] == ["Kept"]
+
+
+async def test_a_file_changed_before_the_commit_stores_nothing(demo):
+    """After the gate's second read, so only the check under the write lock can see it."""
+    await demo.stored_elsewhere("Kept")
+    replace = demo.maps.replace
+
+    async def change_then_replace(*args):
+        await demo.file(sha=NEW, status=None)
+        await replace(*args)
+
+    demo.maps.replace = change_then_replace
     with pytest.raises(MaterialChanged, match="a.pdf changed"):
         await demo.submit(_draft("Processes"))
-    assert [t.title for t in await demo.topics()] == [t.title for t in before] == ["Kept"]
+    assert [t.title for t in await demo.topics()] == ["Kept"]
+
+
+async def test_files_that_are_not_searchable_are_named_to_the_search(demo, tmp_path):
+    await demo.file(path="waiting.pdf", status=None)
+    await demo.file(path="failed.pdf", status="failed")
+    await demo.file(path="skipped.pdf", status="skipped")
+    await demo.file(path="gone.pdf", available=False)
+    shutil.rmtree(demo.folder)  # an unplugged source leaves nothing out
+    await demo.submit(_draft("Processes"))
+    (request,) = demo.search.requests
+    assert request.leave_out == [
+        RelativeFile(source="course", relative_path=f"{name}.pdf")
+        for name in ("failed", "gone", "skipped", "waiting")
+    ]
+
+
+@pytest.mark.parametrize("finishes", [False, True], ids=["still waiting", "indexed meanwhile"])
+async def test_a_topic_whose_only_source_waits_is_index_incomplete(demo, finishes):
+    """The fake returns the waiting file's passage: Core refuses it without RAG's help."""
+    await demo.file(sha=SHA, path="b.pdf")
+    await demo.file(sha=NEW, status=None)
+    if finishes:
+        demo.search.during = lambda: demo.file(sha=NEW)
+    (rejection,) = (await demo.submit(_draft("Processes"))).rejections
+    assert (rejection.reason, rejection.score) == ("index_incomplete", None)
+    assert "waiting to be indexed" in rejection.detail
+    assert "`groundly index os`" in rejection.detail
+
+
+@pytest.mark.parametrize("status", ["failed", "skipped"])
+async def test_failed_files_alone_leave_the_topic_below_the_cutoff(demo, status):
+    await demo.file(status=status)
+    (rejection,) = (await demo.submit(_draft("Processes"))).rejections
+    assert (rejection.reason, rejection.nearest) == ("below_relevance_cutoff", None)
 
 
 async def test_a_map_stored_during_the_search_wins(demo):
@@ -264,7 +297,7 @@ async def test_the_search_holds_no_admission_and_no_transaction(demo):
             pass
         with sqlite3.connect(demo.home / "subjects" / "os" / "subject.db", timeout=0) as conn:
             conn.execute("BEGIN IMMEDIATE")
-            conn.execute("UPDATE materials SET chunks = 2")
+            conn.execute("UPDATE materials SET size = 2")
         checked.append(True)
 
     demo.search.during = probe
@@ -389,36 +422,19 @@ async def test_a_tree_that_would_lose_questions_never_reaches_search(demo):
     assert [t.title for t in await demo.topics()] == ["Kept"]
 
 
-async def test_a_topic_that_matches_nothing_is_index_incomplete_when_a_file_is_missing(demo):
+async def test_a_waiting_file_makes_a_weak_match_index_incomplete(demo):
     demo.search.score = 0.5
-    demo.held.files = []
+    await demo.file(path="c.pdf", status=None)
     (rejection,) = (await demo.submit(_draft("Volcanoes"))).rejections
     assert (rejection.reason, rejection.score) == ("index_incomplete", 0.5)
     assert rejection.nearest.uri == "groundly://os/course/a.pdf#page=1"
-    assert "the index is missing some of this course's files, so this topic's passages" in (
-        rejection.detail
-    )
-    assert "`groundly index os`" in rejection.detail
-
-    demo.held.files = [RagIndexedFile(source="course", relative_path="a.pdf", sha256=SHA)]
-    (rejection,) = (await demo.submit(_draft("Volcanoes"))).rejections
-    assert rejection.reason == "below_relevance_cutoff"
-
-
-async def test_the_index_is_read_only_for_a_topic_below_the_cutoff(demo):
-    assert (await demo.submit(_draft("Processes"))).accepted
-    assert demo.held.calls == 0
-
-    await demo.file(sha=NEW)  # the matching passages now come from an older revision
-    (rejection,) = (await demo.submit(_draft("Processes"))).rejections
-    assert rejection.reason == "sources_outdated" and demo.held.calls == 0
 
 
 async def test_a_file_indexed_during_the_search_makes_the_index_incomplete(demo):
     demo.search.score = 0.5
     demo.search.during = lambda: demo.file(path="c.pdf")
     (rejection,) = (await demo.submit(_draft("Volcanoes"))).rejections
-    assert rejection.reason == "index_incomplete" and demo.held.calls == 1
+    assert rejection.reason == "index_incomplete"
 
 
 @pytest.mark.parametrize(

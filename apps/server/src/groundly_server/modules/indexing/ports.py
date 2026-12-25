@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Collection
 from pathlib import Path
 from typing import Protocol
 
@@ -24,9 +24,12 @@ class SourceCatalog(Protocol):
 
     async def save(self, subject: str, materials: list[Material]) -> None: ...
 
-    async def set_available(
-        self, subject: str, keys: list[tuple[str, str]], available: bool
-    ) -> None: ...
+    async def record_scan(
+        self, subject: str, materials: list[Material], held: Collection[tuple[str, str, str]]
+    ) -> None:
+        """One transaction: `save`, then delete every `indexed` outcome of the subject, of any
+        source, whose (source, relative path, the outcome's own sha256) isn't in `held`."""
+        ...
 
     def transfer(self, prefix: str) -> Path:
         """A new empty private folder to stage into."""
@@ -66,5 +69,6 @@ class RagIndexer(Protocol):
     async def prune_cache(
         self, subject: str, current: list[RagIndexedFile], removed: list[RelativeFile]
     ) -> list[CacheWarning]:
-        """Prune obsolete cache revisions and explicitly removed files for `subject`."""
+        """Delete the passages of the `removed` files of `subject`, then prune their cached
+        extractions and obsolete revisions. What fails comes back as a warning."""
         ...

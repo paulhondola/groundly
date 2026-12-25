@@ -1,8 +1,10 @@
 """jobs.db through SQLAlchemy imperative mapping of the plain Job dataclass."""
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from groundly_contracts.api import CacheStats, FileOutcome
+from groundly_contracts.paths import UNSHOWN_CAUSE, without_path
 from sqlalchemy import (
     JSON,
     Column,
@@ -12,7 +14,9 @@ from sqlalchemy import (
     MetaData,
     Table,
     Text,
+    func,
     insert,
+    or_,
     select,
     text,
 )
@@ -83,7 +87,8 @@ class SqlJobStore:
     def _engine(self) -> Engine:
         if self._engine_ is not None:
             return self._engine_
-        engine = sqlite_engine(self._path)
+        # a failed write's error must hold no file or folder name
+        engine = sqlite_engine(self._path, hide_parameters=True)
         with engine.begin() as conn:
             version = conn.execute(text("PRAGMA user_version")).scalar() or 0
             if version > SCHEMA_VERSION:
@@ -160,6 +165,54 @@ class SqlJobStore:
     async def recent(self, limit: int = 50) -> list[Job]:
         return await self._select(select(Job).order_by(jobs_table.c.id.desc()).limit(limit))
 
+    async def listed(self, limit: int) -> list[Job]:
+        c = jobs_table.c
+        ended = (
+            select(
+                c.id,
+                func.row_number()
+                .over(
+                    # only an index job has sources, stored sorted; null is a group of its own
+                    partition_by=(c.subject, c.kind, c.flow, c.sources),
+                    order_by=(c.finished_at.desc(), c.id.desc()),
+                )
+                .label("place"),
+            )
+            .where(c.state.in_(("succeeded", "failed", "interrupted")))
+            .subquery()
+        )
+        newest = select(c.id).order_by(c.id.desc()).limit(limit)
+        return await self._select(
+            select(Job)
+            .where(
+                or_(
+                    c.id.in_(newest),
+                    c.state.not_in(FINISHED),
+                    c.id.in_(select(ended.c.id).where(ended.c.place == 1)),
+                )
+            )
+            .order_by(c.id.desc())
+        )
+
+    async def file_counts(self, job_ids: Sequence[int]) -> dict[int, tuple[int, int]]:
+        engine = self._engine()
+        c = items_table.c
+        query = (
+            select(
+                c.job_id,
+                func.count().filter(c.status == "indexed"),
+                func.count().filter(c.status == "failed"),
+            )
+            .where(c.job_id.in_(job_ids))
+            .group_by(c.job_id)
+        )
+
+        def work(_check) -> dict[int, tuple[int, int]]:
+            with engine.connect() as conn:
+                return {job_id: (read, failed) for job_id, read, failed in conn.execute(query)}
+
+        return await run_unit_of_work(work)
+
     async def since(self, created_at: str) -> list[Job]:
         return await self._select(
             select(Job)
@@ -226,7 +279,11 @@ class SqlJobStore:
                         status=r.status,
                         pages=r.pages,
                         chunks=r.chunks,
-                        error=r.error,
+                        # An earlier version's row can hold a path. "." is a source folder,
+                        # whose cause names where it now leads.
+                        error=r.error
+                        if r.relative_path == "."
+                        else without_path(r.error, UNSHOWN_CAUSE),
                         cache=CacheStats()
                         if r.cache_stats is None
                         else CacheStats.model_validate(r.cache_stats),

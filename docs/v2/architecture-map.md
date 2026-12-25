@@ -2,7 +2,7 @@
 
 The architecture as decided, one diagram per concern, each part marked with the phase that builds it. After a phase merges, update the marks here and the Planned labels on the website; the [architecture spec](../superpowers/specs/2026-12-09-v2-architecture-design.md) stays the source of truth for decisions and their reasons.
 
-**Legend.** Green marks features built through Phase 8a and in 9a. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
+**Legend.** Green marks features built through Phase 8a, in 8c, in 8d and in 9a. Grey dashed outlines mark planned features. The table under each diagram identifies when each behavior arrives.
 
 **Principle.** Core holds the business state and rules and routes every operation through Mediary. Everything that computes, loads a model or runs an untrusted process is an isolated service: a child process of Core on loopback with its own token, started on demand, reached only from a handler Mediary dispatched.
 
@@ -41,6 +41,7 @@ flowchart TB
     P --> AST[AST service]:::planned
     ACP --> SB
     SB --> AGENT[Agent CLI]:::built
+    AGENT -. Linux .-> PROXY[Egress proxy in the Sandbox service]:::built
     RAG --> EXT[Extraction child]:::built
 ```
 
@@ -51,7 +52,7 @@ flowchart TB
 | RAG service, extraction child | 1; started on demand from 4 |
 | Supervisor (on-demand start, idle stop, restart on next use after a crash, unload) | 4 |
 | Remote device over Tailscale | 9c |
-| ACP bridge, Sandbox service, agent runs | 8a–8c |
+| ACP bridge, Sandbox service, agent runs | 8a–[8c](../superpowers/specs/2026-12-24-v2-phase-8c-linux-sandbox-design.md) (Linux) |
 | MeMo service, AST service | future |
 
 `recall` is MeMo's own tool, separate from `search`. Open: whether a combined-context pipeline is added; if so, the host agent combines the two, and Core never merges generated text into `search`.
@@ -177,7 +178,8 @@ flowchart LR
     classDef built fill:#dcfce7,stroke:#16a34a
     classDef planned fill:#f3f4f6,stroke:#9ca3af,stroke-dasharray:4 3
 
-    ST[groundly status · page header]:::built --> GS[GetStatus]:::built
+    ST[groundly status]:::built --> GS[GetStatus]:::built
+    SG[status group on the page]:::built --> GS
     GS --> SYS[system module]:::built
     SYS --> RAG[RAG]:::built
     RAG --> KIDS[extraction · models]:::built
@@ -192,6 +194,7 @@ flowchart LR
 | --- | --- |
 | `GetStatus` (version, RAG ready or down) | 1 |
 | Status tree with component state, cause, process memory, loaded models and job counts | 4 (bridge and sandbox 8a, remote 9, MeMo future) |
+| Status group in the page's sidebar; how a stopped service ended, `asleep` or `failed`; the three services asked at once | 8d |
 
 A probe never starts anything: a stopped service reports stopped. A running service reports its own children through `/health`. Memory is the physical footprint on macOS, where resident size misses MLX weights, and resident size through `psutil` elsewhere.
 
@@ -234,7 +237,9 @@ flowchart TB
 | Health with loaded models and work in progress, the fetch process, model list, install and uninstall | 4 |
 | Verified snapshots, RAG-owned chunking, cache and index orchestration outside `app.py` | 5a |
 | Passages and vectors as data files: export of the listed files, build of a staged index through the indexing writer, passage lookup in it; folders under `transfers/` only | 9a |
-| Named profiles, representation compatibility and activation | 5b |
+| Files left out of each channel before ranking | 5b1 |
+| Named presets, several representations and activation | 5b2 |
+| Retrieval profiles | 5c |
 | Fusion protocol, OCR extensions, experimental semantic chunker | 5c–5e |
 
 A lean pipeline: no Mediary, no layers. Extension lives in protocols (embedder, channel, reranker; later extractor, chunker, fusion) and a registry by name in Phase 5.
@@ -252,8 +257,10 @@ sequenceDiagram
     P->>C: POST /api/subjects/{subject}/runs (queued job)
     C->>C: the run lane sends StartRun
     C->>B: POST /runs + run token
+    B->>B: Linux: claude auth status, outside the sandbox
     B->>X: launch agent, confined
-    X->>A: spawn (no ~/.groundly, no loopback)
+    X->>A: spawn (no ~/.groundly, nothing of this computer's network)
+    A->>X: Linux: the provider, through the egress proxy
     A->>B: MCP over the run's socket
     B->>C: /mcp + run token
     B-->>C: events
@@ -267,9 +274,10 @@ sequenceDiagram
 | ACP bridge, speaking ACP v2 (Claude profile, binary checks, permission seam, the run's socket, neutral events) | 8a |
 | More profiles, model catalog, usage | 8b |
 | Sandbox service on macOS (Seatbelt; home and temp folders closed) | 8a |
-| Sandbox service on Linux (bubblewrap, egress proxy) | 8c |
+| Sandbox service on Linux (bubblewrap, egress proxy): Ubuntu 26.04, Debian 12 and 13, and Ubuntu 24.04 once its own bubblewrap profile is loaded, on x86-64 and arm64; not WSL | [8c](../superpowers/specs/2026-12-24-v2-phase-8c-linux-sandbox-design.md) |
 | Code runs through the sandbox (code questions stay refused until then) | future |
 | Runs on Windows | unavailable until a Windows sandbox exists |
+| Runs on WSL | refused with its cause |
 
 Bridge endpoints: `GET /providers`, `POST /runs`, `GET /runs/{id}/events`, `POST /runs/{id}/stop`, and from 8b `GET /providers/{id}/usage`. Core imports no ACP SDK. The agent never holds the run token: the bridge adds it outside the sandbox. Core attributes every gate write to its run from the token, so bridge tool events are display only. The bridge writes its own spans; it receives none from agents.
 
@@ -354,7 +362,8 @@ flowchart TB
 | `start.json`, `jobs.db`, `traces.db`, `manifest.json`, `sources.toml`, `subject.db` (materials), `index.db`, `models/` | 1–2 |
 | Idle settings in `config.toml`, complete models in `models/<model>/<revision>/` | 4 |
 | Subject-local extraction cache shared across RAG builds | 5a |
-| Representation catalog and per-file outcomes in `subject.db` | 5b |
+| Per-file outcomes for each representation in `subject.db` | 5b1 |
+| Representation catalog and the active one | 5b2 |
 | Evidence and topics in `subject.db` (schema 2, upgraded in place) | 6a |
 | Questions in `subject.db` | 6b |
 | `progress.db` (attempts and answers, owned by `infra/progress_db.py`, used only by `practice`) | 7 |
@@ -367,6 +376,7 @@ The index stays in the home, never in a linked folder: an unplugged source stays
 
 ```mermaid
 erDiagram
+    MATERIALS ||--o{ INDEX_OUTCOMES : "P5b1"
     MATERIALS ||--o{ EVIDENCE : "P6"
     EVIDENCE }o--o{ QUESTIONS : "P6"
     EVIDENCE }o--o{ TOPICS : "P6"
@@ -378,8 +388,12 @@ erDiagram
         text source
         text relative_path
         text sha256
-        text status
         bool available
+    }
+    INDEX_OUTCOMES {
+        text representation
+        text sha256
+        text status
     }
     FILES {
         text source
@@ -388,9 +402,9 @@ erDiagram
     }
 ```
 
-`MATERIALS`, `EVIDENCE`, `QUESTIONS` and `TOPICS` live in `subject.db` (Core); the rest in `index.db` (RAG). The file tree is `(source, relative_path)`; no folder table. Both sides record the revision: Core's is what it scanned, RAG's is what the chunks came from, and a mismatch flags a hit `stale` until 5b. In 5b search requires a current active representation.
+`MATERIALS`, `INDEX_OUTCOMES`, `EVIDENCE`, `QUESTIONS` and `TOPICS` live in `subject.db` (Core); the rest in `index.db` (RAG). The file tree is `(source, relative_path)`; no folder table. Both sides record the revision: `materials` holds what the last scan found, `index_outcomes` what an index did with each file and at which revision, and RAG what the chunks came from. A file is searchable when the last scan found it and its outcome is indexed at its present revision, waiting when it has no outcome at that revision, and failed when the outcome there is a failure. Only searchable files are searched or read.
 
-`vectors` carries no partition column until filtered search arrives; `index.db` rebuilds cleanly on a schema bump when it does. A knowledge-only bundle holds the `index` part without `materials` ([9a](../superpowers/specs/2026-12-21-v2-phase-9a-bundles-design.md#parts)).
+`vectors` carries no partition column: from 5b1 search leaves files out by passage id, without a rebuild. A knowledge-only bundle holds the `index` part without `materials` ([9a](../superpowers/specs/2026-12-21-v2-phase-9a-bundles-design.md#parts)).
 
 ## 10. Source to evidence
 
@@ -402,7 +416,7 @@ flowchart LR
     F[Linked or copied file]:::built --> SCAN[Scan plan]:::built
     SCAN --> IDX[Index per revision]:::built
     IDX --> HIT[Hit + revision]:::built
-    HIT --> FLAG[stale · available]:::built
+    HIT --> FLAG[searchable · available]:::built
     FLAG --> URI[groundly:// URI]:::built
     URI --> PAGE[get_page]:::built
     FLAG --> TG[Topic gate]:::built
@@ -415,12 +429,13 @@ flowchart LR
 
 | Part | Phase |
 | --- | --- |
-| Scan (new, modified, unchanged, retry, missing, returned, unreadable), per-revision index, stale and available flags, URI | 2 |
+| Scan (new, modified, unchanged, retry, missing, returned, unreadable), per-revision index, available flag, URI | 2 |
 | `get_page` and the `groundly://` resource | 3 |
+| Searchable, waiting and failed files, the counts of the last two, `.groundly/ignore` | 5b1 |
 | Passage handle (digest of source, path, revision, position, page, text) in the index, topic gate, evidence snapshot, historical evidence, revalidation by exact text | 6a |
 | Handle in public results, question gate | 6b |
 
-Both gates refuse passages of changed files not yet indexed again and of deleted files, and accept files on an unplugged source. Phase 5b also excludes old revisions and removed files from search.
+Search, page reads, headings and both gates use only searchable files: a changed, deleted or ignored file's old text leaves them at the scan that sees it. All of them accept a file on an unplugged source.
 
 ## 11. Contracts and frontend
 
@@ -465,6 +480,10 @@ flowchart LR
     CORE --> SVC[Services: token, loopback]:::built
     subgraph Sandbox["Sandbox service"]
         AG[Agent]:::built
+        LS[Linux sandbox: bubblewrap]:::built
+        EP[Egress proxy, Linux]:::built
+        LS --> AG
+        AG --> EP
         CODE[Code run]:::planned
     end
     SVC --> Sandbox
@@ -476,6 +495,7 @@ flowchart LR
 | --- | --- |
 | Perimeter (Host allowlist, foreign Origin refused, JSON on API writes), service tokens, `trust_env=False`, symlink refusal, course text as data | 1–2 |
 | Run token, permission seam, sandbox | 8a |
+| Linux sandbox and egress proxy | 8c |
 | Import trust boundary | 9a |
 | Restore trust boundary | 9b |
 | Tailscale socket | 9c |
@@ -517,14 +537,17 @@ See the [full feature roadmap](../superpowers/specs/2026-12-09-v2-architecture-d
 | 3 | Increment 1 (`get_page`) also brings the narrow ports, per-module import contracts and worker errors in infra. |
 | 4 | On-demand services, idle settings, `groundly models`, offline use once installed, status tree, linked job spans, trace retention and lifecycle measurements. |
 | [5a](../superpowers/specs/2026-12-14-v2-phase-5a-pipeline-design.md) | Verified snapshots, shared extraction cache, `groundly cache`, structural chunking and fixed-size benchmark windows. |
-| 5b | Select indexes and profiles, validate source settings, block searches on outdated indexes and expose chunker choice. |
+| [5b1](../superpowers/specs/2026-12-22-v2-phase-5b1-current-files-design.md) | Search only files at their last scanned revision, count the files left out, and read ignore rules. |
+| [5b2](../superpowers/specs/2026-12-22-v2-phase-5b2-several-indexes-design.md) | Keep several indexes, choose the chunker by preset, switch the active one and match saved citations by text. |
 | 5c | Select and explain an alternative to RRF on a compatible index. |
 | 5d | Add Granite-Docling and optional MinerU2.5 indexing and model management. |
 | 5e | Compare experimental semantic splitting against structural and fixed-size chunks. |
+| 5f | The research lab, a page that compares experiments in one table. |
 | [6a](../superpowers/specs/2026-12-17-v2-phase-6a-topic-map-design.md) | `grounding` module, evidence snapshots and revalidation, topic gate with batched search, one owner for `subject.db`, map on the page. |
 | 6b | Question gate on passage handles, question bank. |
 | [7](../superpowers/specs/2026-12-18-v2-phase-7-tests-and-mastery-design.md) | `practice` module and `progress.db`: tests on the page, attempts, mastery, `progress`, `answers_to_review` and `review_answers`, the `groundly-grade` skill. |
 | [8a](../superpowers/specs/2026-12-21-v2-phase-8a-agent-runs-design.md) | ACP bridge (ACP v2, Claude) and Sandbox service (macOS), with v1's permission seam and its isolation tests kept inside the sandbox; the run token held by the bridge, never the agent; runs as jobs; one running job per subject; `/api/events`; runs unavailable on Linux until 8c and on Windows, recorded as a deliberate parity change. |
+| [8d](../superpowers/specs/2026-12-22-v2-phase-8d-new-page-design.md) | Delivered: a sidebar of courses with a live line each, three tabs for a course, the topic to study next, Groundly's state on the page, Settings, dark and light; `GET /api/progress` for every course's mastery. |
 | 8b | Codex, the agent switcher, usage and the quota check; Antigravity when it speaks ACP v2. |
-| 8c | The Linux sandbox. |
+| [8c](../superpowers/specs/2026-12-24-v2-phase-8c-linux-sandbox-design.md) | The Linux sandbox. |
 | [9a](../superpowers/specs/2026-12-21-v2-phase-9a-bundles-design.md) | Delivered: `sharing` module, bundles of data files in parts, export and import, import as a job, copied sources with `index --copy`. No page change. |

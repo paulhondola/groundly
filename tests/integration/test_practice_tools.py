@@ -59,6 +59,19 @@ async def test_an_agent_grades_a_test(core, tmp_path, through_relay):
         assert COMMENT in json.dumps(result)
 
 
+async def test_the_tool_and_the_page_name_the_same_topic(core, tmp_path):
+    async with _course(core, tmp_path) as (mcp, client, topic_id, ids):
+        named = []
+        for submit in (False, True):
+            if submit:
+                await _submit_written(client, topic_id, ids, "tab-1")
+            page = (await client.get("/api/subjects/demo/progress")).json()["study_next"]
+            assert (await _call(mcp, "progress"))["study_next"] == page
+            named.append(page)
+        assert named[0]["id"] == topic_id and named[0]["last_practised_at"] is None
+        assert named[1]["last_practised_at"] is not None
+
+
 async def test_the_practice_tools_answer_while_rag_is_unreachable(core, tmp_path, monkeypatch):
     async with _course(core, tmp_path) as (mcp, client, topic_id, ids):
         await _submit_written(client, topic_id, ids, "tab-1")

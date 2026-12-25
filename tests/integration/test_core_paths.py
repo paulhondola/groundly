@@ -8,6 +8,7 @@ import httpx
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ResourceError, ToolError
+from groundly_mcp import build_relay
 from groundly_server.app import build_app
 from groundly_server.infra.subject_db import SubjectDatabase
 from groundly_server.modules.retrieval import citation_uri
@@ -78,7 +79,7 @@ async def test_mcp_search_returns_the_same_hits_as_http(core, tmp_path):
     http_hits = (await client.get("/api/subjects/demo/search", params={"q": QUERY})).json()["hits"]
     async with Client(app.state.mcp) as mcp:
         result = await mcp.call_tool("search", {"subject": "demo", "query": QUERY})
-    assert result.structured_content["result"] == http_hits
+    assert result.structured_content["hits"] == http_hits
 
 
 async def test_unknown_and_malformed_subjects_are_named_and_create_nothing(core, tmp_path):
@@ -210,6 +211,7 @@ async def test_outline_keeps_the_folder_tree(core, tmp_path):
     }
     async with Client(app.state.mcp) as mcp:
         result = await mcp.call_tool("outline", {"subject": "demo"})
+    assert body.pop("failed") == []
     assert result.structured_content == {
         **body,
         "topics": [],
@@ -399,7 +401,7 @@ async def test_http_search_explain_stays_off_mcp_search(core, tmp_path):
         assert "rerank" not in tools["search"]["properties"]
         mcp_hits = (
             await mcp.call_tool("search", {"subject": "demo", "query": QUERY})
-        ).structured_content["result"]
+        ).structured_content["hits"]
     assert mcp_hits == explained["hits"]
 
 
@@ -448,7 +450,7 @@ async def test_context_is_never_cited(core, tmp_path):
             await mcp.call_tool(
                 "search", {"subject": "demo", "query": "Sentence 45 semaphore invariants"}
             )
-        ).structured_content["result"]
+        ).structured_content["hits"]
         assert mcp_hits == http_hits
         mcp_page_chunks = (
             await mcp.call_tool("get_page", {"uri": md_hit["uri"]})
@@ -457,7 +459,7 @@ async def test_context_is_never_cited(core, tmp_path):
 
         pdf_hits = (
             await mcp.call_tool("search", {"subject": "demo", "query": QUERY})
-        ).structured_content["result"]
+        ).structured_content["hits"]
         assert pdf_hits
         pdf_hit = pdf_hits[0]
         pdf_base_uri = pdf_hit["uri"].partition("#")[0]
@@ -481,7 +483,7 @@ async def test_a_passage_has_one_handle_wherever_it_is_read(core, tmp_path):
     async with Client(app.state.mcp) as mcp:
         mcp_search = (
             await mcp.call_tool("search", {"subject": "demo", "query": QUERY})
-        ).structured_content["result"]
+        ).structured_content["hits"]
         mcp_page = (await mcp.call_tool("get_page", {"uri": hit["uri"]})).structured_content[
             "result"
         ]
@@ -494,5 +496,67 @@ async def test_a_passage_has_one_handle_wherever_it_is_read(core, tmp_path):
 
     with sqlite3.connect(tmp_path / "home/subjects" / "demo" / "subject.db") as c:
         c.execute("update materials set sha256 = ?", ("0" * 64,))
-    again = (await client.get("/api/subjects/demo/search", params={"q": QUERY})).json()["hits"][0]
-    assert again["stale"] is True and again["handle"] == hit["handle"]
+    again = await client.get("/api/subjects/demo/search", params={"q": QUERY})
+    assert again.json()["hits"] == []
+
+
+async def test_a_refused_page_says_why_on_every_host(core, tmp_path):
+    app, client = core
+    await indexed(client, "demo", path=str(corpus(tmp_path)))
+    uri = "groundly://demo/corpus/Lectures/01-processes.pdf"
+    with sqlite3.connect(tmp_path / "home/subjects" / "demo" / "subject.db") as c:
+        c.execute("update materials set sha256 = ?", ("0" * 64,))
+
+    refused = await client.get("/api/page", params={"uri": uri})
+    assert refused.status_code == 409
+    detail = refused.json()["detail"]
+    assert detail.startswith(
+        "corpus/Lectures/01-processes.pdf changed since it was indexed"
+    ) and detail.endswith("`groundly index demo`")
+
+    async with Client(app.state.mcp) as mcp:
+        with pytest.raises(ToolError) as tool:
+            await mcp.call_tool("get_page", {"uri": uri})
+        with pytest.raises(MCPError) as resource:
+            await mcp.read_resource(uri)
+    assert str(tool.value) == detail
+    assert detail in str(resource.value)
+
+
+async def test_a_search_counts_the_files_it_left_out(core, tmp_path):
+    app, client = core
+    folder = corpus(tmp_path)
+    for name in ("waits.md", "breaks.md"):
+        (folder / name).write_text(f"# {name}\n\nA page fault occurs.")
+    await indexed(client, "demo", path=str(folder))
+    whole = (await client.get("/api/subjects/demo/search", params={"q": QUERY})).json()
+    assert (whole["waiting"], whole["failed"]) == (0, 0)
+
+    of_path = "material_id in (select id from materials where relative_path = ?)"
+    with sqlite3.connect(tmp_path / "home/subjects/demo/subject.db") as c:
+        c.execute(f"delete from index_outcomes where {of_path}", ("waits.md",))
+        c.execute(
+            f"update index_outcomes set status = 'failed', error = 'broken' where {of_path}",
+            ("breaks.md",),
+        )
+
+    found = (await client.get("/api/subjects/demo/search", params={"q": "page fault"})).json()
+    assert (found["waiting"], found["failed"]) == (1, 1)
+    assert {h["relative_path"] for h in found["hits"]} == {"Lectures/01-processes.pdf"}
+    async with Client(app.state.mcp) as mcp:
+        result = await mcp.call_tool("search", {"subject": "demo", "query": "page fault"})
+    assert result.structured_content == {"hits": found["hits"], "waiting": 1, "failed": 1}
+
+
+async def test_no_contract_or_description_mentions_stale(core):
+    app, _client = core
+    said = [json.dumps(app.openapi())]
+    for transport in (app.state.mcp, build_relay(lambda: None)):
+        async with Client(transport) as mcp:
+            said += [
+                json.dumps([t.name, t.description, t.input_schema, t.output_schema])
+                for t in await mcp.list_tools()
+            ]
+    assert [
+        m for text in said for m in re.findall(r".{0,60}\bstale\b.{0,60}", text, re.IGNORECASE)
+    ] == []

@@ -40,6 +40,7 @@ from groundly_server.modules.subjects.adapters import FileRegistry
 from groundly_server.modules.subjects.application import SubjectCatalog
 from groundly_telemetry import setup_tracing, shutdown_tracing
 from mediary import Mediator
+from sqlalchemy.exc import OperationalError
 
 from tests.server.fakes import InMemoryJobStore, InMemorySubjectStore
 
@@ -342,10 +343,24 @@ async def test_a_rag_failure_fails_the_job_with_its_cause():
     got = await finished(store, rag.id)
     assert (got.state, got.error) == ("failed", str(RagUnavailable()))
     got = await finished(store, odd.id)
-    assert (got.state, got.error) == ("failed", "unexpected error: boom")
+    assert (got.state, got.error) == ("failed", "unexpected error (ValueError)")
     # The worker survives both and runs the next job.
     assert (await finished(store, ok.id)).state == "succeeded"
     await runner.shutdown()
+
+
+async def test_an_unexpected_index_error_keeps_only_its_kind(caplog):
+    broken = OperationalError(
+        "INSERT INTO chunks VALUES (?)", ("CANARY-NAME.pdf",), sqlite3.OperationalError("locked")
+    )
+    runner, store, _ = await make(raising(broken))
+    job = await runner.enqueue_index("os", None)
+    got = await finished(store, job.id)
+    await runner.shutdown()
+    assert got.error == "unexpected error (OperationalError)"
+    assert "OperationalError" in caplog.text
+    for text in ("INSERT", "CANARY"):
+        assert text not in caplog.text
 
 
 async def test_one_files_failure_never_aborts_the_job():
@@ -422,13 +437,14 @@ async def test_core_runs_jobs_through_the_mediator(core, tmp_path):
             await mediator.send(EnqueueIndex("nobody", None))
         job = (await mediator.send(EnqueueIndex("ghost", None))).job
         for _ in range(200):
-            got, items = await mediator.send(GetJob(job.id))
+            listed, items = await mediator.send(GetJob(job.id))
+            got = listed.job
             if got.state in FINISHED:
                 break
             await asyncio.sleep(0.01)
         assert (got.state, items) == ("failed", [])
         assert "sources.toml" in got.error
-        assert [j.id for j in await mediator.send(ListJobs())] == [job.id]
+        assert [j.job.id for j in await mediator.send(ListJobs())] == [job.id]
         assert (await mediator.send(CancelJob(job.id))).state == "failed"
         retry = await mediator.send(RetryJob(job.id))
         assert retry.retry_of == job.id

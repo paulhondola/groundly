@@ -56,27 +56,18 @@ _BINARY_BYTES = bytes(set(range(32)) - set(b"\t\n\r\f\v\x1b"))
 
 def skip_reason(path: Path) -> str | None:
     """None when `path` is a known Docling/notebook format or probes as plain text, else
-    why it is skipped, naming the cause. Refuses symlinks and non-regular files atomically."""
+    why it is skipped, naming the cause. Raises OSError for a file it cannot open or read, and
+    for a symlink or a non-regular file, which it refuses atomically."""
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     if not getattr(os, "O_NOFOLLOW", 0) and path.is_symlink():
         raise OSError(errno.ELOOP, "symbolic link not followed", str(path))
     suffix = path.suffix.lower()
-    try:
-        fd = os.open(path, flags)
-    except OSError as e:
-        if e.errno in (errno.ENOENT, errno.ENOTDIR):
-            return "not a regular file"
-        if e.errno == errno.ELOOP:
-            raise
-        if suffix in DOCLING_SUFFIXES or suffix in NOTEBOOK_SUFFIXES:
-            raise
-        return f"cannot read: {e.strerror}"
-
+    fd = os.open(path, flags)
     fd_owned = True
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
-            return "not a regular file"
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
         if suffix in SECRET_SUFFIXES or path.name in SECRET_NAMES:
             return "looks like a key or credentials file — never indexed, it would ship in exports"
         if suffix in DOCLING_SUFFIXES or suffix in NOTEBOOK_SUFFIXES:
@@ -94,11 +85,8 @@ def skip_reason(path: Path) -> str | None:
         if fd_owned:
             os.close(fd)
 
-    try:
-        with f:
-            chunk = f.read(PLAIN_TEXT_PROBE_BYTES)
-    except OSError as e:
-        return f"cannot read: {e.strerror}"
+    with f:
+        chunk = f.read(PLAIN_TEXT_PROBE_BYTES)
     if b"\x00" in chunk:
         return "binary content, or text in UTF-16/UTF-32 (save it as UTF-8)"
     try:

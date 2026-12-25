@@ -14,23 +14,37 @@ from groundly_contracts.api import (
     SearchHit,
     SearchResult,
 )
-from groundly_contracts.rag import RagHeadingsRequest, RagPageRequest, RagSearchRequest
+from groundly_contracts.rag import (
+    RagHeadingsRequest,
+    RagHeadingsResponse,
+    RagPageRequest,
+    RagSearchRequest,
+    RelativeFile,
+)
 from mediary.cqrs import Query, query
 
 from groundly_server.infra.workers import RagFailed
 from groundly_server.modules.retrieval.domain import (
     HEADINGS_BUDGET,
     PATHS_BUDGET,
+    Citation,
     UnknownPath,
     citation_uri,
     parse_citation_uri,
 )
 from groundly_server.modules.retrieval.ports import (
     MaterialCatalog,
+    NotSearchable,
     RagSearcher,
     UnknownMaterial,
 )
-from groundly_server.modules.subjects import SubjectName, SubjectNotFound
+from groundly_server.modules.subjects import (
+    Material,
+    SubjectName,
+    SubjectNotFound,
+    coverage,
+    unread_cause,
+)
 
 log = logging.getLogger(__name__)
 
@@ -54,13 +68,24 @@ class SearchHandler:
         subject = SubjectName.parse(q.subject)
         if not self._catalog.exists(subject):
             raise SubjectNotFound(subject)
+        before = await self._catalog.materials(subject)
         response = await self._rag.search(
             RagSearchRequest(
-                subject=subject, query=q.query, k=q.k, explain=q.explain, rerank=q.rerank
+                subject=subject,
+                query=q.query,
+                k=q.k,
+                explain=q.explain,
+                rerank=q.rerank,
+                leave_out=[
+                    RelativeFile(source=m.source, relative_path=m.relative_path)
+                    for m in before
+                    if not m.searchable
+                ],
             )
         )
         present = await self._catalog.source_availability(subject)
-        rows = {(m.source, m.relative_path): m for m in await self._catalog.materials(subject)}
+        after = await self._catalog.materials(subject)
+        rows = {(m.source, m.relative_path): m for m in after}
         hits: list[SearchHit] = []
         explain: list[HitExplain] | None = [] if q.explain else None
         for h in response.hits:
@@ -69,6 +94,9 @@ class SearchHandler:
                 # Every hit must be citable to a material Core knows; one it does not is the
                 # RAG service out of step with subject.db, never evidence.
                 log.warning("search in %s returned a passage of an unknown file", subject)
+                continue
+            # A scan may have been recorded while the search ran.
+            if not row.searchable or h.sha256 != row.sha256:
                 continue
             if explain is not None:
                 if h.explain is None:
@@ -91,11 +119,18 @@ class SearchHandler:
                     heading_path=h.heading_path,
                     text=h.text,
                     score=h.score,
-                    available=bool(row.available and present.get(h.source)),
-                    stale=h.sha256 != row.sha256,
+                    available=present.get(h.source, False),
                 )
             )
-        return SearchResult(subject=subject, query=q.query, hits=hits, explain=explain)
+        left_out = coverage(after, before)
+        return SearchResult(
+            subject=subject,
+            query=q.query,
+            hits=hits,
+            explain=explain,
+            waiting=left_out.waiting,
+            failed=left_out.failed,
+        )
 
 
 @query
@@ -113,16 +148,7 @@ class GetPageHandler:
         c = parse_citation_uri(q.uri)
         if not self._catalog.exists(c.subject):
             raise SubjectNotFound(c.subject)
-        row = next(
-            (
-                m
-                for m in await self._catalog.materials(c.subject)
-                if (m.source, m.relative_path) == (c.source, c.relative_path)
-            ),
-            None,
-        )
-        if row is None:
-            raise UnknownMaterial(c.subject, c.source, c.relative_path)
+        row = await self._readable(c)
         response = await self._rag.page(
             RagPageRequest(
                 subject=c.subject,
@@ -131,8 +157,13 @@ class GetPageHandler:
                 page=c.page,
             )
         )
+        # Again, also for an empty reply: an empty list means "past the end".
+        now = await self._readable(c)
+        if now.sha256 != row.sha256 or any(ch.sha256 != row.sha256 for ch in response.chunks):
+            raise NotSearchable(
+                c.source, c.relative_path, unread_cause(c.subject, None, True, None)
+            )
         present = await self._catalog.source_availability(c.subject)
-        available = bool(row.available and present.get(c.source))
         chunks = [
             PageChunk(
                 uri=citation_uri(c.subject, c.source, c.relative_path, ch.page),
@@ -140,8 +171,7 @@ class GetPageHandler:
                 page=ch.page,
                 heading_path=ch.heading_path,
                 text=ch.text,
-                available=available,
-                stale=ch.sha256 != row.sha256,
+                available=present.get(c.source, False),
             )
             for ch in response.chunks
         ]
@@ -149,6 +179,23 @@ class GetPageHandler:
             uri=citation_uri(c.subject, c.source, c.relative_path, c.page),
             chunks=chunks,
         )
+
+    async def _readable(self, c: Citation) -> Material:
+        """The cited file's row, if its text can be read now."""
+        row = next(
+            (
+                m
+                for m in await self._catalog.materials(c.subject)
+                if (m.source, m.relative_path) == (c.source, c.relative_path)
+            ),
+            None,
+        )
+        if row is None or not row.available:
+            raise UnknownMaterial(c.subject, c.source, c.relative_path)
+        if not row.searchable:
+            cause = unread_cause(c.subject, row.status, row.changed, row.error)
+            raise NotSearchable(c.source, c.relative_path, cause)
+        return row
 
 
 @query
@@ -170,28 +217,43 @@ class GetHeadingsHandler:
         if not self._catalog.exists(subject):
             raise SubjectNotFound(subject)
         source, separator, prefix = q.path.partition("/")
-        sources = await self._catalog.source_availability(subject)
-        rows = {
-            m.relative_path: m for m in await self._catalog.materials(subject) if m.source == source
-        }
-        # Only a path the outline shows reaches the RAG service.
-        if source not in sources or (
-            separator and not any(p == prefix or p.startswith(f"{prefix}/") for p in rows)
-        ):
-            raise UnknownPath(subject, q.path)
-        response = await self._rag.headings(
-            RagHeadingsRequest(subject=subject, source=source, prefix=prefix if separator else None)
-        )
+
+        async def found() -> dict[str, Material]:
+            """The found files at or under the path; a path without one is unknown."""
+            rows = {
+                m.relative_path: m
+                for m in await self._catalog.materials(subject)
+                if m.source == source
+                and m.available
+                and (
+                    not separator
+                    or m.relative_path == prefix
+                    or m.relative_path.startswith(f"{prefix}/")
+                )
+            }
+            if not rows:
+                raise UnknownPath(subject, q.path)
+            return rows
+
+        rows = await found()
+        response = RagHeadingsResponse(files=[])
+        # With nothing to list there may be no index to ask.
+        if any(m.searchable for m in rows.values()):
+            response = await self._rag.headings(
+                RagHeadingsRequest(
+                    subject=subject, source=source, prefix=prefix if separator else None
+                )
+            )
+            rows = await found()
         files: list[FileHeadings] = []
         omitted: list[str] = []
         used = 0
         for file in sorted(response.files, key=lambda f: f.relative_path):
             row = rows.get(file.relative_path)
-            if row is None or not row.available:
+            if row is None or not row.searchable or file.sha256 != row.sha256:
                 continue
             entry = FileHeadings(
                 path=f"{source}/{file.relative_path}",
-                stale=file.sha256 != row.sha256,
                 headings=[
                     PageHeading(page=h.page, heading_path=h.heading_path) for h in file.headings
                 ],
@@ -202,14 +264,8 @@ class GetHeadingsHandler:
                 omitted.append(entry.path)
             else:
                 files.append(entry)
-        indexed = {f.relative_path for f in response.files}
-        missing = [
-            f"{source}/{path}"
-            for path, row in sorted(rows.items())
-            if row.available
-            and path not in indexed
-            and (not separator or path == prefix or path.startswith(f"{prefix}/"))
-        ]
+        named = {f.path for f in files} | set(omitted)
+        missing = [name for path in sorted(rows) if (name := f"{source}/{path}") not in named]
         # `omitted` fills the path budget first; the first name that doesn't fit ends both lists.
         paths_used = 0
         fits = True

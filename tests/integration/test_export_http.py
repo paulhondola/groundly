@@ -12,7 +12,7 @@ import pytest
 from groundly_server.modules.sharing import DATA_ENTRIES, PARTS, read_manifest
 from groundly_telemetry import setup_tracing, shutdown_tracing
 
-from tests.conftest import indexed
+from tests.conftest import indexed, wait_job
 from tests.integration.test_practice_http import _course
 
 ROUTE = "/api/subjects/demo/export"
@@ -162,3 +162,30 @@ async def test_an_export_traces_counts_sizes_and_the_outcome_only(core, tmp_path
     assert recorded["groundly.chunks"] == manifest.passages
     assert recorded["groundly.bytes"] > 0
     assert manifest.files[0].relative_path not in repr(spans)
+
+
+async def test_a_passage_of_an_ignored_file_travels_with_the_map(core, tmp_path):
+    async with _course(core, tmp_path) as (_mcp, client, *_):
+        folder = tmp_path / "corpus"
+        (folder / "notes.md").write_text("# Notes\n\nOne kept line about semaphores.\n")
+        (folder / ".groundly").mkdir()
+        (folder / ".groundly/ignore").write_text("Lectures/\n")
+        job = await indexed(client, "demo")
+        assert job["state"] == "succeeded", job
+        entries = await _export(client)
+        manifest = read_manifest(entries["bundle.json"])
+        assert [f.relative_path for f in manifest.files] == ["notes.md"]
+        assert b"Lectures/" not in entries["index/passages.jsonl"]
+        assert b"Lectures/" in entries["map/evidence.jsonl"]
+        assert not any("Lectures" in name for name in entries)
+
+        bundle = tmp_path / "demo.groundly"
+        bundle.write_bytes((await client.get(ROUTE)).content)
+        r = await client.post("/api/import", json={"path": str(bundle), "name": "copy"})
+        assert r.status_code == 202, r.text
+        assert (await wait_job(client, r.json()["id"]))["state"] == "succeeded"
+        tree = (await client.get("/api/subjects/copy/tree")).json()
+
+    [source, *_] = tree["topics"][0]["sources"]
+    assert (source["state"], source["uri"]) == ("removed", None)
+    assert source["text"]

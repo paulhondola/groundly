@@ -1,5 +1,6 @@
 """In-memory stand-ins for Core's outbound ports."""
 
+from collections.abc import Collection, Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -9,8 +10,12 @@ from groundly_server.modules.subjects import Material
 
 
 class InMemorySubjectStore:
+    """Outcomes are kept apart from rows, as the real store keeps them. `rows` holds each
+    material as it reads."""
+
     def __init__(self) -> None:
         self.rows: dict[str, dict[tuple[str, str], Material]] = {}
+        self._outcomes: dict[tuple[str, str, str], Material] = {}
 
     def at(self, home: Path) -> "InMemorySubjectStore":
         return self
@@ -21,16 +26,38 @@ class InMemorySubjectStore:
         )
 
     async def save(self, subject: str, materials: list[Material]) -> None:
-        rows = self.rows.setdefault(subject, {})
         for m in materials:
-            rows[(m.source, m.relative_path)] = m
+            key = (m.source, m.relative_path)
+            if m.status is not None:
+                self._outcomes[subject, *key] = replace(m)
+            self._put(subject, m)
 
-    async def set_available(
-        self, subject: str, keys: list[tuple[str, str]], available: bool
+    async def record_scan(
+        self, subject: str, materials: list[Material], held: Collection[tuple[str, str, str]]
     ) -> None:
-        for key in keys:
-            if m := self.rows.get(subject, {}).get(key):
-                m.available = available
+        await InMemorySubjectStore.save(self, subject, materials)
+        for key, outcome in list(self._outcomes.items()):
+            if (
+                key[0] == subject
+                and outcome.status == "indexed"
+                and (outcome.source, outcome.relative_path, outcome.sha256) not in held
+            ):
+                del self._outcomes[key]
+        for m in list(self.rows.get(subject, {}).values()):
+            self._put(subject, m)
+
+    def _put(self, subject: str, m: Material) -> None:
+        outcome = self._outcomes.get((subject, m.source, m.relative_path))
+        current = outcome if outcome is not None and outcome.sha256 == m.sha256 else None
+        self.rows.setdefault(subject, {})[m.source, m.relative_path] = replace(
+            m,
+            status=current.status if current else None,
+            pages=current.pages if current else None,
+            chunks=current.chunks if current else 0,
+            error=current.error if current else None,
+            indexed_at=current.indexed_at if current else None,
+            changed=outcome is not None and current is None,
+        )
 
 
 class RecordingRevalidator:
@@ -65,6 +92,24 @@ class InMemoryJobStore:
 
     async def recent(self, limit: int = 50) -> list[Job]:
         return [replace(j) for j in sorted(self.jobs.values(), key=lambda j: -(j.id or 0))][:limit]
+
+    async def listed(self, limit: int) -> list[Job]:
+        jobs = await self.recent(len(self.jobs))
+        last: dict[tuple, Job] = {}
+        for job in sorted(jobs, key=lambda j: (j.finished_at or "", j.id or 0)):
+            if job.state in ("succeeded", "failed", "interrupted"):
+                sources = None if job.sources is None else tuple(job.sources)
+                last[job.subject, job.kind, job.flow, sources] = job
+        kept = {j.id for j in [*jobs[:limit], *last.values()]}
+        return [j for j in jobs if j.id in kept or j.state not in FINISHED]
+
+    async def file_counts(self, job_ids: Sequence[int]) -> dict[int, tuple[int, int]]:
+        counts = {}
+        for job_id in job_ids:
+            if items := self.outcomes.get(job_id):
+                statuses = [i.status for i in items]
+                counts[job_id] = (statuses.count("indexed"), statuses.count("failed"))
+        return counts
 
     async def since(self, created_at: str) -> list[Job]:
         return [j for j in await self.recent(len(self.jobs)) if j.created_at >= created_at]

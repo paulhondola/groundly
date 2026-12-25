@@ -5,9 +5,15 @@ import sqlite3
 import threading
 
 import pytest
-from groundly_server.infra.subject_db import SubjectDatabase, materials_table
+from groundly_server.infra.subject_db import (
+    SubjectDatabase,
+    index_outcomes_table,
+    materials_table,
+    question_evidence_table,
+)
 from groundly_server.modules.grounding.adapters import SqlMapStore, SqlQuestionStore
 from groundly_server.modules.grounding.adapters import questions as question_adapters
+from groundly_server.modules.grounding.adapters.evidence import evidence_by_owner
 from groundly_server.modules.grounding.domain import (
     Checked,
     Option,
@@ -21,8 +27,10 @@ from groundly_server.modules.grounding.domain import (
 )
 from groundly_server.modules.subjects import Manifest
 from groundly_server.modules.subjects.adapters import FileRegistry
-from sqlalchemy import insert, update
+from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError
+
+from tests.server.material_rows import change_material, insert_material
 
 
 @pytest.fixture
@@ -31,19 +39,7 @@ def database(tmp_path):
     database = SubjectDatabase(tmp_path)
     for path in ("a.pdf", "b.pdf"):
         with database.engine("os").begin() as conn:
-            conn.execute(
-                insert(materials_table).values(
-                    source="course",
-                    relative_path=path,
-                    sha256="s1",
-                    size=1,
-                    mtime_ns=1,
-                    status="indexed",
-                    available=True,
-                    chunks=1,
-                    indexed_at="t",
-                )
-            )
+            insert_material(conn, path)
     return database
 
 
@@ -59,9 +55,7 @@ def store(database):
 
 def _change(database, path, **values):
     with database.engine("os").begin() as conn:
-        conn.execute(
-            update(materials_table).where(materials_table.c.relative_path == path).values(**values)
-        )
+        change_material(conn, path, **values)
 
 
 def _passage(handle, path="a.pdf", sha="s1", page=1, text=None):
@@ -239,6 +233,44 @@ async def test_a_file_changed_meanwhile_rejects_only_the_questions_citing_it(dat
     assert [(i, f.reason) for i, f in rejected] == [(0, "sources_outdated")]
     assert [r[0] for r in _rows(database, "SELECT stem FROM questions")] == ["From a"]
     assert [r[0] for r in _rows(database, "SELECT handle FROM evidence WHERE handle = 'h2'")] == []
+
+
+@pytest.mark.parametrize(
+    "change, state, handled",
+    [
+        ({"sha256": "s2", "status": "failed"}, "changed", False),
+        ({"status": "failed"}, "current", False),
+        ({"status": "skipped"}, "current", False),
+        ({"available": False}, "removed", False),
+    ],
+    ids=["failed new revision", "unread", "skipped", "removed"],
+)
+async def test_evidence_of_a_file_without_text_reads_by_its_state(
+    database, maps, store, change, state, handled
+):
+    topic = await _leaf(maps)
+    await store.add("os", topic, [_checked(0, "Why?", _passage("h1"))])
+    _change(database, "a.pdf", **change)
+    with database.engine("os").connect() as conn:
+        (sources,) = evidence_by_owner(conn, question_evidence_table, "question_id").values()
+    assert [(e.state, e.handle is not None) for e in sources] == [(state, handled)]
+
+
+async def test_evidence_of_a_waiting_or_lost_file_reads_by_its_state(database, maps, store):
+    topic = await _leaf(maps)
+    await store.add("os", topic, [_checked(0, "Why?", _passage("h1"))])
+
+    def read():
+        with database.engine("os").connect() as conn:
+            (sources,) = evidence_by_owner(conn, question_evidence_table, "question_id").values()
+        return [(e.state, e.handle) for e in sources]
+
+    with database.engine("os").begin() as conn:
+        conn.execute(delete(index_outcomes_table))  # lost: the revision is unchanged
+    assert read() == [("current", None)]
+    with database.engine("os").begin() as conn:
+        conn.execute(update(materials_table).values(sha256="s2"))  # waiting: a new revision
+    assert read() == [("changed", None)]
 
 
 async def _cancel_before_commit(monkeypatch, call):

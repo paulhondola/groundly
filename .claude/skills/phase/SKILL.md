@@ -46,6 +46,14 @@ Split the acceptance list in two, so the phase builds only what its main job nee
 - **Must:** everything that breaks one of the words in "What a blocker breaks" in `.claude/skills/review/protocol.md` when it is missing. When in doubt, it goes here.
 - **Later:** the rest. Each item says in a few words what happens until it is built, such as a plain error. `/deliver` puts these in the phase's issue. A v1 capability can go here only if its parity row moves to Phase 10 in the same commit.
 
+An agent runs every check, live ones on the page with the real Claude included, unless it is one of these:
+
+- **Judgment:** whether something reads well, looks right or helps in a real study session. An agent still checks everything around it that can be observed, such as the layout at phone width.
+- **Access:** a sign-in, a password, a system dialog, a device the agent can't reach, or a command only a person can type, such as `/wave`.
+- **Consequences:** anything that costs money, publishes something or can't be undone.
+
+"It uses the page", "it uses the real Claude" and "it is a manual check" aren't reasons. A check an agent can run is an ordinary criterion. Only the others stand under "Paul", each with its reason beside it.
+
 Put any changed decision in the architecture spec, and in `.claude/rules/` where a rule follows from it, in the same commit. If the phase is too big for one PR, propose the split. Give each separately delivered part its own phase ID. Keep the current checkout and drafts for the first part using the guarded `workspace rename <first-id>` command before delivery.
 
 Read it once as a builder who wasn't in this conversation, and close the gaps. Show Paul the spec, the split and the decisions you filled in yourself. Commit it once Paul approves it, marked as approved.
@@ -58,7 +66,10 @@ Use the `superpowers:writing-plans` skill, with these differences because `/deli
 
 - Each `### Task N: Title` goes to a new agent that sees only the plan, the spec, the commits and short notes. State everything it needs.
 - Every checkbox belongs to a numbered task, and an agent can finish it without Paul. Put Paul's decisions and inputs before the first task. If one has to come later, write it as a gate that stops the task.
-- If the phase talks to an outside program, such as an agent, a real run of it comes as soon as the path works from end to end, never only after the last task. Write it as a gate at the start of the next task: what to run, what to look for, and that it needs Paul when it uses an account or quota. Fakes record what they are sent, and a test of a security control reads that record.
+- Each task names the tests it needs, and "watch it fail" names only the new ones. CI runs the full suite, so no task orders one, the last one included.
+- If the phase talks to an outside program, such as an agent, its first real run is the first step of the next task, as soon as the path works from end to end. Fakes record what they are sent, and a test of a security control reads that record.
+- The remaining checks an agent can run form the last task, "Check it for real", which comes before the review. Every live check step, there or earlier, says what to prepare (a temporary home has no models, so also where those come from), what to do, what to look for, and the most real runs it may use. A behavior that a test can cover still gets its test: a live check is for what tests with fakes can't show.
+- Set the limit on real runs of Claude yourself, without asking: what each check needs, plus one repeat. Put it on one line in the plan's header: ``**Approved runs:** Task 8: Create topic map, at most 2 runs``.
 - If the phase changes a database, its task says "the next version after `main`'s", not a fixed number, and names any open phase that changes the same database.
 - Publishing, CI, the review and the merge belong to `/deliver`, so they aren't tasks.
 - If other phases must be merged before this one lands, the plan's header names them on one line: ``**Lands after:** `<phase>`, `<phase>` ``. A task that needs another phase's code comes last, behind a gate that names the phase and says that `main` is taken in there. That phase is also on the header line. Approving the plan approves taking `main` in there.
@@ -68,10 +79,12 @@ Use the `superpowers:writing-plans` skill, with these differences because `/deli
 
 Then check the plan against the checkout. Every path, name, signature and command it mentions exists or is created by an earlier task, and every **Must** criterion in the spec has a task that proves it. Run `node factory/src/cli.ts plan <plan>` and fix what it refuses.
 
+Compare the plan's files with every other open plan and phase branch (`git worktree list`, `gh pr list`, `git diff origin/main...<branch>`). Name each function that both change, and which phase lands second, on one line in the plan's header: ``**Shared code:** `<path>` `<function>` with `<phase>`; `<phase>` lands second``. The second can be this phase. Generated files don't count.
+
 Last, commit the plan and start two `plan-checker` agents on that commit, separately, because each finds problems the other misses. Give each the plan path and the expected absolute worktree root, branch and commit. Require it to verify all three before reading the plan. You wrote the plan, so you would read it the way you meant it. Check each problem they report against both texts. Correct the plan where they are right, and take every `spec gap` to Paul.
 
 After any later edit to the plan, the spec or a rule, however small, commit it and run one `plan-checker` on the new commit. The handover refuses a plan that changed after its last check. Done when the last check covers the committed text and every problem is corrected, decided by Paul or shown to be wrong.
 
 ## 6. Hand over
 
-Run guarded `node factory/src/cli.ts workspace plan <plan-path> <checked-commit>` with the commit the last `plan-checker` read, to bind the plan to this phase. Check that the branch contains the current `origin/main` and has nothing uncommitted. Give Paul the link to the plan, its task list, the rule files it declares, what you and the `plan-checker` agents corrected in step 5 and the remaining risks. Release the writing claim with `claim release`, using its token. End with the workspace path to open and, in a code block of its own, only the `/deliver <plan>` line. Say that it has to be typed in a new session started in that folder, because pasted text doesn't run a command. Keep notes for the run out of that block, to be sent once it has started. Several plans can also run at once: `/wave <plan>`, typed in a session started in the main checkout, takes one or more plans and does the same for each. Typing either line approves the plan. Pushing and starting the run are up to Paul.
+Run guarded `node factory/src/cli.ts workspace plan <plan-path> <checked-commit>` with the commit the last `plan-checker` read, to bind the plan to this phase. Check that the branch contains the current `origin/main` and has nothing uncommitted. Give Paul the link to the plan, its task list, the rule files it declares, the approved runs, the checks left to them with each reason, the shared code, what you and the `plan-checker` agents corrected in step 5 and the remaining risks. Release the writing claim with `claim release`, using its token. End with the workspace path to open and, in a code block of its own, only the `/deliver <plan>` line. Say that it has to be typed in a new session started in that folder, because pasted text doesn't run a command. Keep notes for the run out of that block, to be sent once it has started. Several plans can also run at once: `/wave <plan>`, typed in a session started in the main checkout, takes one or more plans and does the same for each. Typing either line approves the plan and its approved runs. Pushing and starting the run are up to Paul.

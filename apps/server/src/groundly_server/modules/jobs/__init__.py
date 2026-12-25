@@ -4,6 +4,7 @@ from groundly_server.modules.jobs.application import (
     EnqueueIndex,
     GetJob,
     JobChanged,
+    ListedJob,
     ListJobs,
     RetryJob,
 )
@@ -45,6 +46,7 @@ __all__ = [
     "JobNotFound",
     "JobState",
     "ListJobs",
+    "ListedJob",
     "NotRetryable",
     "ReplaceRetryRefused",
     "RetryJob",

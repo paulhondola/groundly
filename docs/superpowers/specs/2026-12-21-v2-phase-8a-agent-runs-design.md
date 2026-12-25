@@ -353,7 +353,7 @@ Automated tests use a fake agent: a small ACP v2 program whose script the test w
 28. It has none of Core's or a service's environment variables.
 29. A launch whose allowance would open the Groundly home is refused.
 30. The fake agent, confined, completes a run through the relay and the socket.
-31. Killing a sandbox leaves no process of its tree and no run folder.
+31. Killing a sandbox leaves no process of its tree and no run folder. *Two limits, accepted on 23 December ([issue 78](https://github.com/paulhondola/groundly/issues/78)):* see the risks.
 32. On another platform the service reports unsupported with the cause, and Core offers no agent.
 
 **Events and the page**
@@ -393,6 +393,8 @@ Automated tests use a fake agent: a small ACP v2 program whose script the test w
 - **The real Claude is tested only by Paul's two checks.** CI cannot log in, so sign-in, token refresh and a turn with a fresh config folder are unproven until then.
 - **A run can still write the Keychain folder** and `.credentials.json`, and can read Claude's own sign-in with the internet open.
 - **The page finds a run among the 50 newest jobs.** Once 50 newer jobs exist, finished ones included, a run's strip is gone, whether the run still waits, works or has ended. A second click on a live one gets the duplicate refusal with its job id.
+- **Hostile code in a run can outlive Stop on macOS.** A process that detaches itself and changes its working folder, or stays in the run's folder with a very long path, isn't found by parent, process group or folder. It stays confined and the run's token is revoked, but it keeps the IPv4 internet, the Keychain folder and `.credentials.json`. Course text alone can't cause it.
+- **Hostile code can keep the run's folder on disk**, or make its removal slow, with locked, unchangeable or deeply nested folders. What stays is the run's own temporary files.
 - **A killed Sandbox service leaves its runs behind.** The run's folder stays on disk, also after `groundly stop`, and an agent that was hung at that moment keeps running. An agent that is not hung exits when its input closes. Nothing is cleaned up at the next start: a sweep of the temp folder could reach another Core's live runs.
 - **A development checkout inside the home** makes Groundly's own source readable to the agent, because the relay runs from it.
 

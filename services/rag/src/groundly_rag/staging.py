@@ -86,7 +86,9 @@ def _safe_basename(path: Path) -> str:
 
 def _check_owned_dir(path: Path) -> None:
     if is_link(path):
-        raise StagingWriteError(errno.ELOOP, f"{path} is a link — staging refuses links", str(path))
+        raise StagingWriteError(
+            errno.ELOOP, "a staging folder is a link — staging refuses links", str(path)
+        )
 
 
 def _safe_rmtree(path: Path, owned_root: Path) -> None:

@@ -14,6 +14,7 @@ from typing import Generic, Protocol, TypeVar
 
 import httpx
 import psutil
+from groundly_contracts.api import Ended
 from groundly_telemetry import inject_headers, traced
 
 from groundly_server.modules.system import WorkerState
@@ -236,6 +237,7 @@ class Supervisor(Generic[_Health]):
         self._client_users: dict[httpx.AsyncClient, int] = {}
         self._start_task: _StartTask | None = None
         self._cause: str | None = None
+        self._ended: Ended | None = None
         self._timer: asyncio.TimerHandle | None = None
         self._timer_token: object | None = None
         self._idle_task: asyncio.Task[None] | None = None
@@ -248,9 +250,9 @@ class Supervisor(Generic[_Health]):
         proc = self._proc
         if start_task is not None and not start_task.done():
             pid = proc.pid if proc is not None else None
-            return WorkerState("starting", pid, self._cause)
+            return WorkerState("starting", pid, self._cause, self._ended)
         if proc is None:
-            return WorkerState("stopped", None, self._cause)
+            return WorkerState("stopped", None, self._cause, self._ended)
         rc = proc.poll()
         if rc is None:
             return WorkerState("running", proc.pid, None)
@@ -258,9 +260,9 @@ class Supervisor(Generic[_Health]):
         # Check identity before mutating so an intentional stop is never overwritten.
         if self._proc is proc:
             self._proc = None
-            self._cause = cause
+            self._record(cause, "failed")
             _close_stdin(proc)
-        return WorkerState("stopped", None, cause)
+        return WorkerState("stopped", None, cause, "failed")
 
     @asynccontextmanager
     async def use(self, work: str) -> AsyncIterator[httpx.AsyncClient]:
@@ -421,6 +423,10 @@ class Supervisor(Generic[_Health]):
             idle_task.cancel()
             await asyncio.gather(idle_task, return_exceptions=True)
 
+    def _record(self, cause: str | None, ended: Ended | None) -> None:
+        self._cause = cause
+        self._ended = ended
+
     def _cancel_timer(self) -> None:
         if self._timer is not None:
             self._timer.cancel()
@@ -488,7 +494,7 @@ class Supervisor(Generic[_Health]):
     async def _reap_dead_locked(self) -> None:
         proc = self._proc
         if proc is not None and (rc := proc.poll()) is not None:
-            self._cause = _exit_cause(rc)
+            self._record(_exit_cause(rc), "failed")
             self._proc = None
             _close_stdin(proc)
         if self._proc is None:
@@ -498,7 +504,7 @@ class Supervisor(Generic[_Health]):
         # Clear _proc and record cause synchronously before SIGTERM so lock-free state() never
         # misreports an intentional stop as a SIGTERM crash.
         proc, self._proc = self._proc, None
-        self._cause = cause
+        self._record(cause, "asleep")
         await self._retire_client_locked()
         if proc is not None:
             with traced(f"{self._protocol.name} stop"):
@@ -524,7 +530,7 @@ class Supervisor(Generic[_Health]):
         async with self._lock:
             if self._proc is proc:
                 self._proc = None
-                self._cause = cause
+                self._record(cause, "failed")
                 _close_stdin(proc)
             if self._proc is None:
                 await self._retire_client_locked()
@@ -556,7 +562,7 @@ class Supervisor(Generic[_Health]):
                 if self._start_task is current_task and not self._closed:
                     self._proc = None
                     self._start_task = None
-                    self._cause = cause
+                    self._record(cause, "failed")
             raise self._protocol.start_failed(cause, self._log_path) from exc
 
         # Stored before any await so shutdown() can kill the child and descendants mid-start.
@@ -627,7 +633,7 @@ class Supervisor(Generic[_Health]):
                 if self._closed or self._start_task is not current_task:
                     raise asyncio.CancelledError
                 self._client = client
-                self._cause = None
+                self._record(None, None)
                 self._start_task = None
                 if not self._uses:
                     self._arm_timer_locked()
@@ -639,7 +645,7 @@ class Supervisor(Generic[_Health]):
                 if self._start_task is current_task and not self._closed:
                     self._proc = None
                     self._start_task = None
-                    self._cause = fail.cause
+                    self._record(fail.cause, "failed")
             raise self._protocol.start_failed(fail.cause, self._log_path) from fail
 
         except BaseException:

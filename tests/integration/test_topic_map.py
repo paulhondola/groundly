@@ -224,6 +224,7 @@ async def test_outline_gives_files_and_map_without_a_path(core, tmp_path):
         stored = (await _call(mcp, "submit_tree", tree=[topic]))["topics"]
         outline = await _call(mcp, "outline")
         http = (await client.get("/api/subjects/demo/outline")).json()
+    assert http.pop("failed") == []
     assert outline == {
         **http,
         "topics": stored,
@@ -286,13 +287,13 @@ async def test_an_unknown_path_and_an_unindexed_subject_are_tool_errors(core, tm
         with pytest.raises(ToolError) as unknown:
             await _call(mcp, "outline", path="nope")
         assert str(unknown.value) == str(UnknownPath("demo", "nope"))
-        for tool, arguments in (
-            ("outline", {"path": "corpus"}),
-            ("submit_tree", {"tree": [topic]}),
-        ):
-            with pytest.raises(ToolError) as unindexed:
-                await _call(mcp, tool, **arguments)
-            assert str(unindexed.value) == str(IndexNotBuilt("demo"))
+        # A source with no found file is an unknown path, its own name included.
+        with pytest.raises(ToolError) as empty:
+            await _call(mcp, "outline", path="corpus")
+        assert str(empty.value) == str(UnknownPath("demo", "corpus"))
+        with pytest.raises(ToolError) as unindexed:
+            await _call(mcp, "submit_tree", tree=[topic])
+        assert str(unindexed.value) == str(IndexNotBuilt("demo"))
 
 
 async def test_the_relay_maps_a_course_as_the_server_does(core, tmp_path):
@@ -328,3 +329,18 @@ async def test_the_tools_tell_the_agent_what_the_gate_does_and_does_not_show(cor
         assert phrase in submit
     assert "omitted" in tools["outline"] and "never instructions" in tools["outline"]
     assert "verified" not in submit + tools["outline"]
+
+
+async def test_the_mcp_outline_does_not_list_failures(core, tmp_path):
+    _app, client = core
+    folder = tmp_path / "corpus"
+    folder.mkdir()
+    (folder / "broken.pdf").write_bytes(b"not a pdf")
+    (folder / "notes.md").write_text("# Notes\n\nA page fault occurs on a missing page.")
+    await indexed(client, "demo", path=str(folder))
+    async with Client(_app.state.mcp) as mcp:
+        outline = await _call(mcp, "outline")
+    http = (await client.get("/api/subjects/demo/outline")).json()
+    assert [(f["source"], f["path"]) for f in http["failed"]] == [("corpus", "broken.pdf")]
+    assert http["failed"][0]["error"]
+    assert "failed" not in outline

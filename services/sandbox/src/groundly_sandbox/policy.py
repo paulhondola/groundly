@@ -4,8 +4,9 @@ last rule that matches, so the order of the profile is the policy."""
 import os
 import re
 import sys
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
+from typing import TypeVar
 
 from groundly_contracts.sandbox import LaunchRequest
 
@@ -50,6 +51,21 @@ class Refused(ValueError):
     """The launch asks for something no run may have; the message names the path and the rule."""
 
 
+# A path on a folder that has gone can block for ever. Each check tells `note` the path, as the
+# request or the service spells it, before anything looks at it, so the block can be named.
+Note = Callable[[str], None]
+_Path = TypeVar("_Path", str, Path)
+
+
+def _unnoted(path: str) -> None:
+    pass
+
+
+def _noted(path: _Path, note: Note) -> _Path:
+    note(str(path))
+    return path
+
+
 def _real(path: str | Path) -> str:
     """The path as Seatbelt will match it: links resolved and, on macOS, each name spelled as
     it is on disk, so that another spelling of a closed folder cannot pass the check."""
@@ -80,7 +96,9 @@ def _written(path: str) -> str:
     return os.path.join(_real(folder), name)
 
 
-def check(request: LaunchRequest, home: Path, closed: Sequence[Path]) -> None:
+def check(
+    request: LaunchRequest, home: Path, closed: Sequence[Path], note: Note = _unnoted
+) -> None:
     if not os.path.isabs(request.argv[0]):
         raise Refused(f"{request.argv[0]}: a program is named by its absolute path")
     for name in request.env:
@@ -89,18 +107,38 @@ def check(request: LaunchRequest, home: Path, closed: Sequence[Path]) -> None:
     for path in (*request.read, *request.write, *request.deny):
         if not os.path.isabs(path):
             raise Refused(f"{path}: a path must be absolute")
-    user_home = _real(home)
-    kept = [_real(folder) for folder in closed]
-    judged = [(path, _real(path)) for path in request.read]
+    user_home = _real(_noted(home, note))
+    kept = [_real(_noted(folder, note)) for folder in closed]
+    judged = [(path, _real(_noted(path, note))) for path in request.read]
     for path in request.write:
         # A written link is judged by its own name, as the profile writes it: a run can plant
         # one. Anything else by its spelling on disk, so that another case cannot pass.
-        judged.append((path, _written(path) if os.path.islink(path.rstrip("/")) else _real(path)))
+        linked = os.path.islink(_noted(path, note).rstrip("/"))
+        judged.append((path, _written(path) if linked else _real(path)))
     for path, real in judged:
         if _within(user_home, real):
             raise Refused(f"{path}: an allowance may not open the home folder or one holding it")
         if any(_within(real, folder) or _within(folder, real) for folder in kept):
             raise Refused(f"{path}: an allowance may not open Groundly's own folder")
+
+
+def linux(
+    request: LaunchRequest,
+    closed: Sequence[Path],
+    opened: Sequence[str],
+    note: Note = _unnoted,
+) -> None:
+    """Linux mounts what a launch opens and cannot deny a folder inside it, so no closed folder
+    may contain an opened path or lie in one. `opened` is what the service opens by itself."""
+    if request.write:
+        raise Refused(f"{request.write[0]}: a run on Linux may write to no path of this computer")
+    kept = [(folder, _real(_noted(folder, note))) for folder in (*map(str, closed), *request.deny)]
+    for path in (*opened, *request.read):
+        real = _real(_noted(path, note))
+        for folder, kept_real in kept:
+            if _within(real, kept_real) or _within(kept_real, real):
+                # The folder first: only the first 200 characters reach the student.
+                raise Refused(f"{folder} must stay closed to a run, but the run would open {path}")
 
 
 def closing(request: LaunchRequest, closed: Sequence[Path]) -> LaunchRequest:
@@ -123,12 +161,12 @@ def _subpaths(paths: Iterable[str]) -> str:
     return " ".join(f"(subpath {_quoted(path)})" for path in paths)
 
 
-def _allowed(paths: Iterable[str], written: Sequence[str]) -> str:
+def _allowed(paths: Iterable[str], files: set[str]) -> str:
     """A written path that is not a folder also takes the siblings named after it with a dot,
     because a program replaces or locks such a file through them."""
     filters = []
     for path in paths:
-        if path in written and not os.path.isdir(path):
+        if path in files:
             pattern = "^" + re.sub(r"([.^$*+?()\[\]{}|\\])", r"\\\1", path) + r"(\.[^/]*)?$"
             filters.append(f"(literal {_quoted(path)}) (regex {_quoted(pattern)})")
         else:
@@ -157,14 +195,26 @@ def _links(path: str) -> Iterator[str]:
             rest = [*target.parts, *rest]
 
 
-def seatbelt_profile(request: LaunchRequest, home: Path, folder: Path) -> str:
-    read = [_real(path) for path in request.read]
-    write = [_written(path) for path in request.write]
-    deny = [_real(path) for path in request.deny]
-    run = _real(folder)
+def seatbelt_profile(
+    request: LaunchRequest, home: Path, folder: Path, note: Note = _unnoted
+) -> str:
+    user_home = _real(_noted(home, note))
+    read = [_real(_noted(path, note)) for path in request.read]
+    write = [_written(_noted(path, note)) for path in request.write]
+    deny = [_real(_noted(path, note)) for path in request.deny]
+    run = _real(_noted(folder, note))
+    files = set()
+    for path, real in zip(request.write, write, strict=True):
+        note(path)
+        if not os.path.isdir(real):
+            files.add(real)
     # A link in a closed folder must itself be readable, or nothing can be followed through it.
     links = sorted(
-        {link for path in (request.argv[0], *request.read, *request.write) for link in _links(path)}
+        {
+            link
+            for path in (request.argv[0], *request.read, *request.write)
+            for link in _links(_noted(path, note))
+        }
     )
     ancestors = sorted(
         {str(p) for path in (*read, *write, *links, run) for p in Path(path).parents}
@@ -175,7 +225,7 @@ def seatbelt_profile(request: LaunchRequest, home: Path, folder: Path) -> str:
         "(allow default)",
         "(deny file-write*)",
         f"(allow file-write* {_DEVICES})",
-        f"(deny file-read* file-write* {_subpaths([_real(home), '/Volumes', '/Users/Shared'])})",
+        f"(deny file-read* file-write* {_subpaths([user_home, '/Volumes', '/Users/Shared'])})",
         f"(deny file-read* file-write* {_subpaths(_TEMP)})",
         "(allow file-read-metadata "
         + " ".join(f"(literal {_quoted(path)})" for path in ancestors)
@@ -186,9 +236,9 @@ def seatbelt_profile(request: LaunchRequest, home: Path, folder: Path) -> str:
         literals = " ".join(f"(literal {_quoted(link)})" for link in links)
         lines.append(f"(allow file-read* {literals})")
     if read or write:
-        lines.append(f"(allow file-read* {_allowed([*read, *write], write)})")
+        lines.append(f"(allow file-read* {_allowed([*read, *write], files)})")
     if write:
-        lines.append(f"(allow file-write* {_allowed(write, write)})")
+        lines.append(f"(allow file-write* {_allowed(write, files)})")
     lines.append(f"(allow file-read* file-write* {_subpaths([run])})")
     if deny:
         lines.append(f"(deny file-read* file-write* {_subpaths(deny)})")

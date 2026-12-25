@@ -9,7 +9,7 @@ from groundly_server.modules.grounding.domain.evidence import (
     Evidence,
     Files,
     Passage,
-    evidence_state,
+    usable,
 )
 from groundly_server.modules.grounding.domain.questions import Question
 
@@ -24,7 +24,6 @@ Reason = Literal[
     "too_deep",
     "unknown_topic_id",
     "duplicate_topic_id",
-    "sources_outdated",
     "below_relevance_cutoff",
     "topic_has_questions",
     "index_incomplete",
@@ -38,13 +37,9 @@ _BELOW_CUTOFF = (
     "course's own terms, or drop it"
 )
 INDEX_INCOMPLETE = (
-    "the index is missing some of this course's files, so this topic's passages may not be in it "
-    "yet — connect any unplugged source, run `groundly index {subject}` and let it finish, then "
-    "submit again"
-)
-_OUTDATED = (
-    "the passages that match come from files that changed or were deleted since they were "
-    "indexed — run `groundly index {subject}`, then submit again"
+    "some of this course's files are waiting to be indexed, so this topic's passages may not be "
+    "in the index yet — connect any unplugged source, run `groundly index {subject}` and let it "
+    "finish, then submit again"
 )
 
 
@@ -213,7 +208,7 @@ def queries(tree: Sequence[TopicDraft]) -> list[str]:
 
 
 def plan(
-    tree: Sequence[TopicDraft], results: Sequence[Sequence[Passage]], files: Files, subject: str
+    tree: Sequence[TopicDraft], results: Sequence[Sequence[Passage]], files: Files
 ) -> tuple[list[PlannedTopic], list[Rejection]]:
     """Choose each topic's sources from its search results. One rejected topic rejects the whole
     tree, so no topics come back with rejections."""
@@ -225,24 +220,14 @@ def plan(
         for topic in topics:
             path = (*parent, topic.title)
             passages = sorted(next(hits), key=lambda p: p.score, reverse=True)
-            eligible = [
-                p
-                for p in passages
-                if evidence_state(p.sha256, None, files.get((p.source, p.relative_path)))
-                == "current"
-            ]
+            eligible = [p for p in passages if usable(p, files)]
             sources = tuple(p for p in eligible if p.score >= CUTOFF)[:MAX_SOURCES]
             if not sources:
                 nearest = eligible[0] if eligible else None
                 score = nearest.score if nearest else None
-                if any(p.score >= CUTOFF for p in passages):
-                    detail = _OUTDATED.format(subject=subject)
-                    rejection = Rejection(path, "sources_outdated", detail, score, nearest)
-                else:
-                    rejection = Rejection(
-                        path, "below_relevance_cutoff", _BELOW_CUTOFF, score, nearest
-                    )
-                rejections.append(rejection)
+                rejections.append(
+                    Rejection(path, "below_relevance_cutoff", _BELOW_CUTOFF, score, nearest)
+                )
             subtopics = tuple(choose(topic.subtopics, path))
             planned.append(PlannedTopic(topic.id, topic.title, topic.summary, sources, subtopics))
         return planned

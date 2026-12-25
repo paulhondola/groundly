@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from groundly_contracts.api import CacheStats, CacheWarning
+from groundly_contracts.paths import without_path
 from groundly_contracts.rag import (
     RagFile,
     RagFileOutcome,
@@ -50,6 +51,8 @@ from groundly_rag.spool import stage_vectors
 from groundly_rag.staging import SnapshotMismatch, StagingWriteError
 
 _TOKEN_RE = re.compile(r"\S+")
+_UNREADABLE = "cannot read the file — check that it opens on this computer"
+_UNSTAGED = "cannot stage the file — Groundly's staging folder can't be used"
 _logger = logging.getLogger(__name__)
 
 
@@ -179,7 +182,9 @@ class IndexPipeline:
         error: str | None = None,
         cache: CacheStats | None = None,
         cache_warnings: list[CacheWarning] | None = None,
+        fallback: str = "the file couldn't be read — index the subject again",
     ) -> RagFileOutcome:
+        """`fallback` is the cause given in place of an `error` that holds a path."""
         if status != "indexed":
             # The file's earlier chunks no longer match it: they stop being citable.
             # best effort: the outcome still names the cause
@@ -191,7 +196,7 @@ class IndexPipeline:
             status=status,  # type: ignore[arg-type]
             pages=pages,
             chunks=chunks,
-            error=error,
+            error=without_path(error, fallback),
             sha256=file.sha256 if status == "indexed" else None,
             cache=cache if cache is not None else CacheStats(),
             cache_warnings=list(cache_warnings) if cache_warnings else [],
@@ -215,8 +220,18 @@ class IndexPipeline:
             if code not in warnings:
                 warnings.append(code)
 
+        suffix = Path(file.relative_path).suffix.lower()
+        unparsed = (
+            "parser failed: the file couldn't be opened or read — it may be damaged, "
+            f"password-protected or not really a {suffix or 'text'} file"
+        )
+
         def outcome(
-            status: str, pages: int | None = None, chunks: int = 0, error: str | None = None
+            status: str,
+            pages: int | None = None,
+            chunks: int = 0,
+            error: str | None = None,
+            fallback: str = unparsed,
         ) -> RagFileOutcome:
             return self._outcome(
                 file,
@@ -226,6 +241,7 @@ class IndexPipeline:
                 error=error,
                 cache=CacheStats(**cache_counts),
                 cache_warnings=warnings,
+                fallback=fallback,
             )
 
         def _extract_and_validate(
@@ -289,7 +305,9 @@ class IndexPipeline:
             try:
                 reason = formats.skip_reason(path)
             except OSError as exc:
-                return outcome("failed", error=f"cannot read the file — {exc.strerror}")
+                return outcome(
+                    "failed", error=f"cannot read the file — {exc.strerror}", fallback=_UNREADABLE
+                )
             if reason is not None:
                 return outcome("skipped", error=reason)
             changed = "the file changed after the scan — index the subject again"
@@ -418,7 +436,9 @@ class IndexPipeline:
             except SnapshotMismatch as exc:
                 return outcome("failed", error=str(exc))
             except StagingWriteError as exc:
-                return outcome("failed", error=f"cannot stage the file — {exc.strerror}")
+                return outcome(
+                    "failed", error=f"cannot stage the file — {exc.strerror}", fallback=_UNSTAGED
+                )
             except (ModelUnavailable, ModelMissing) as exc:
                 # The environment, not the file: its earlier chunks, with their own revision, stay
                 # until a retry succeeds.
@@ -428,16 +448,25 @@ class IndexPipeline:
                     status="failed",
                     pages=None,
                     chunks=0,
-                    error=str(exc),
+                    error=without_path(
+                        str(exc),
+                        "the extraction model couldn't be loaded — run `groundly models install`",
+                    ),
                 )
             except ExtractionFailure as exc:
                 return outcome("failed", error=str(exc))
             except InvalidDocument as exc:
                 return outcome("failed", error=f"parser failed: {exc}")
             except OSError as exc:
-                return outcome("failed", error=f"cannot read the file — {exc.strerror}")
+                return outcome(
+                    "failed", error=f"cannot read the file — {exc.strerror}", fallback=_UNREADABLE
+                )
             except Exception as exc:  # noqa: BLE001
-                return outcome("failed", error=f"indexing failed — {exc}")
+                return outcome(
+                    "failed",
+                    error=f"indexing failed — {exc}",
+                    fallback=f"indexing failed — an internal error ({type(exc).__name__})",
+                )
             finally:
                 if spool_path is not None:
                     with contextlib.suppress(OSError):
@@ -490,6 +519,7 @@ class IndexPipeline:
                             file,
                             "failed",
                             error=f"cannot read the file — {file_exc.strerror}",
+                            fallback=_UNREADABLE,
                         )
                         continue
                     if reason is not None:
@@ -499,6 +529,7 @@ class IndexPipeline:
                             file,
                             "failed",
                             error=f"cannot stage the file — {exc.strerror}",
+                            fallback=_UNSTAGED,
                         )
             else:
                 with self._make_extractor() as extractor:

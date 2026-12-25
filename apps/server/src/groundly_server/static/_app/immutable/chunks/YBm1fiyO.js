@@ -1,1 +1,0 @@
-function e(e){if(e.state===`not_started`)return null;let t=e.subtopics.length;return t>0?`${e.subtopics_mastered??0} of ${t} ${t===1?`subtopic`:`subtopics`} mastered`:e.state===`mastered`?`mastered`:e.graded>=10?`${e.recent_correct} of last 10 correct`:`${e.graded} answered`}function t(e){let t=[5,10,20];return t.filter((n,r)=>e>0&&(r===0||e>t[r-1]))}export{e as n,t};

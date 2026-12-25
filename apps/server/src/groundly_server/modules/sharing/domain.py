@@ -427,10 +427,14 @@ def _named(paths: Sequence[str]) -> str:
 
 
 class SubjectStale(RuntimeError):
+    """The index lost listed files since the last scan: the files themselves didn't change."""
+
     def __init__(self, subject: str, paths: Sequence[str]) -> None:
-        changed = "1 file changed since it was" if len(paths) == 1 else None
-        changed = changed or f"{len(paths)} files changed since they were"
-        super().__init__(f"{changed} indexed — run `groundly index {subject}`: {_named(paths)}")
+        files = "1 file" if len(paths) == 1 else f"{len(paths)} files"
+        super().__init__(
+            f"the index no longer holds {files} of {subject} — run `groundly index {subject}`: "
+            f"{_named(paths)}"
+        )
 
 
 class MaterialsUnavailable(RuntimeError):
@@ -467,6 +471,8 @@ class ExportSummary:
     subject: str
     parts: tuple[ExportPart, ...]
     sentence: str
+    waiting: int  # files the bundle lacks, counted when it was gathered
+    failed: int
 
 
 @dataclass(frozen=True)

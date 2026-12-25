@@ -1,0 +1,1 @@
+import{A as e,Dt as t,L as n,Ot as r,R as i,T as a,X as o}from"../chunks/OdisCfaz.js";function s(s,c){r(c,!0);var l=i(),u=o(l);a(u,()=>c.params.subject,t=>{var r=i(),a=o(r);e(a,()=>c.children),n(t,r)}),n(s,l),t()}export{s as component};

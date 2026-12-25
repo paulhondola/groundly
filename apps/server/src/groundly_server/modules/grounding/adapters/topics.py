@@ -6,9 +6,11 @@ from sqlalchemy.dialects.sqlite import insert
 
 from groundly_server.infra.db import run_unit_of_work
 from groundly_server.infra.subject_db import (
+    CURRENT_OUTCOME,
     SubjectDatabase,
     evidence_confirmations_table,
     evidence_table,
+    index_outcomes_table,
     materials_table,
     topic_evidence_table,
     topics_table,
@@ -67,7 +69,7 @@ class SqlMapStore:
                 # The write lock comes before anything is read, so what is checked here still
                 # holds at the commit.
                 conn.exec_driver_sql("BEGIN IMMEDIATE")
-                _replace(conn, topics, expected, first_map)
+                _replace(conn, subject, topics, expected, first_map)
                 check()
 
         await run_unit_of_work(work)
@@ -86,13 +88,13 @@ class SqlMapStore:
                 _evidence.text,
             )
             .select_from(
-                evidence_table.join(materials_table, SAME_FILE).outerjoin(
-                    evidence_confirmations_table
-                )
+                evidence_table.join(materials_table, SAME_FILE)
+                .join(index_outcomes_table, CURRENT_OUTCOME)
+                .outerjoin(evidence_confirmations_table)
             )
             .where(
                 _materials.available,
-                _materials.status == "indexed",
+                index_outcomes_table.c.status == "indexed",
                 _materials.sha256 != _evidence.sha256,
                 # no confirmation, one at another revision, or one made before handles were kept
                 or_(
@@ -174,7 +176,11 @@ def _loses_questions(stored: list[Topic], topics: list[PlannedTopic]) -> bool:
 
 
 def _replace(
-    conn: Connection, topics: list[PlannedTopic], expected: MapShape, first_map: bool
+    conn: Connection,
+    subject: str,
+    topics: list[PlannedTopic],
+    expected: MapShape,
+    first_map: bool,
 ) -> None:
     stored = read_map(conn)
     if first_map and stored:
@@ -183,7 +189,7 @@ def _replace(
         raise MapChanged()
     passages = {p.handle: p for big in topics for t in (big, *big.subtopics) for p in t.sources}
     check_stored(conn, list(passages.values()))
-    check_files(conn, list(passages.values()))
+    check_files(conn, subject, list(passages.values()))
     evidence_ids = store_evidence(conn, list(passages.values()), PROFILE)
 
     conn.execute(delete(topic_evidence_table))

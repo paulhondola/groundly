@@ -35,6 +35,7 @@ from groundly_rag.lifeline import parent_requests
 from groundly_rag.pins import DEFAULT_READER, validate_ocr_lang
 
 if TYPE_CHECKING:
+    from docling.datamodel.base_models import ErrorItem
     from docling_core.types.doc import DoclingDocument
 
 # Silence the fast-tokenizer advisory HybridChunker triggers, and disable transformers'
@@ -60,6 +61,8 @@ INFERENCE_THREADS = 8
 PAGE_BATCH = 32
 PAGED_SUFFIXES: frozenset[str] = frozenset({".pdf", *IMAGE_SUFFIXES})
 PROTOCOL_VERSION = 2
+# docling's names for the stages that share the GPU
+_GPU_STAGES: frozenset[str] = frozenset({"ocr", "layout", "table"})
 _READER_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 ALLOWED_SETTINGS: frozenset[str] = frozenset({"max_image_pixels", "max_pages"})
 ALLOWED_REQUEST_KEYS: frozenset[str] = frozenset(
@@ -165,7 +168,18 @@ def _first_frame(path: Path, max_image_pixels: int | None = None) -> Path:
 
 
 @functools.cache
-def _converter(ocr_lang: str | None):
+def _cuda_ocr() -> bool:
+    """Whether the installed onnxruntime offers CUDA for OCR, its libraries loaded if so."""
+    import onnxruntime
+
+    if "CUDAExecutionProvider" not in onnxruntime.get_available_providers():
+        return False
+    onnxruntime.preload_dlls()
+    return True
+
+
+@functools.cache
+def _converter(ocr_lang: str | None, cuda_ocr: bool = False):
     """One DocumentConverter per OCR language, kept for the process: docling caches the
     loaded pipeline inside it, so a serving worker pays model load once."""
     from docling.datamodel.accelerator_options import AcceleratorOptions
@@ -178,14 +192,17 @@ def _converter(ocr_lang: str | None):
     # (decision 15) is also passed as Rec.lang_type, because docling maps ISO codes to a
     # "latin" model group that rapidocr's default multilingual rec model rejects. Any model
     # fetch is sha256-pinned and happens in initialize_pipeline (EXIT_MODEL_UNAVAILABLE).
+    # docling never turns CUDA on for this engine. The option is left out without CUDA, where
+    # RapidOCR would log warnings into the stderr that names a file's failure.
+    cuda_params: dict[str, Any] = {"EngineConfig.onnxruntime.use_cuda": True} if cuda_ocr else {}
     ocr_options = (
         RapidOcrOptions(
             backend="onnxruntime",
             lang=[ocr_lang],
-            rapidocr_params={"Rec.lang_type": ocr_lang},
+            rapidocr_params={"Rec.lang_type": ocr_lang, **cuda_params},
         )
         if ocr_lang
-        else RapidOcrOptions(backend="onnxruntime")
+        else RapidOcrOptions(backend="onnxruntime", rapidocr_params=cuda_params)
     )
     pipeline_options = PdfPipelineOptions(
         do_ocr=True,
@@ -213,20 +230,43 @@ def _page_runs(pages: list[int]) -> list[tuple[int, int]]:
     return runs
 
 
+def _exit_on_gpu_failure(errors: "Iterable[ErrorItem]") -> None:
+    """Refuse a conversion that lost pages to the GPU, most likely to its memory running out.
+    docling returns those pages blank, so the file would be indexed and cached without them. The
+    file isn't at fault, so it exits like a model that can't load."""
+    for error in errors:
+        if error.module_name in _GPU_STAGES:
+            # RapidOCR hands on a whole traceback; its last line names the cause
+            cause = error.error_message.strip().splitlines()[-1]
+            print(
+                f"the GPU failed while reading page {error.page_no} ({error.module_name}): {cause}",
+                file=sys.stderr,
+            )
+            sys.exit(EXIT_MODEL_UNAVAILABLE)
+
+
 def _docling_batches(
     path: Path, pages: list[int] | None, ocr_lang: str | None
 ) -> "Iterator[tuple[int, int, DoclingDocument]]":
     """Convert `path` with docling + RapidOCR in PAGE_BATCH runs without filtering pages."""
-    from docling.datamodel.base_models import InputFormat
+    from docling.datamodel.base_models import ConversionStatus, InputFormat
 
     input_format = InputFormat(DOCLING_FORMATS[path.suffix.lower()])
-    converter = _converter(ocr_lang)
+    cuda_ocr = _model_step(_cuda_ocr)
+    converter = _converter(ocr_lang, cuda_ocr)
     # models load before the document is touched: a fetch failure is retryable, never this
     # document's parse failure
     _model_step(lambda: converter.initialize_pipeline(input_format))
 
     def convert(start: int, end: int):
-        return converter.convert(path, page_range=(start, end))
+        if not cuda_ocr:
+            return converter.convert(path, page_range=(start, end))
+        # not raising keeps the failed stage's name when every page failed
+        result = converter.convert(path, page_range=(start, end), raises_on_error=False)
+        _exit_on_gpu_failure(result.errors)
+        if result.status is ConversionStatus.FAILURE:
+            raise RuntimeError("; ".join(e.error_message for e in result.errors))
+        return result
 
     if pages is not None:
         for start, end in _page_runs(pages):
@@ -321,7 +361,7 @@ def _notebook_markdown(path: Path) -> str:
                 source = f"{fence}\n{source}\n{fence}"
             parts.append(source)
     except (ValueError, LookupError, TypeError) as exc:
-        sys.exit(f"not a readable nbformat 4 notebook: {exc!r}")
+        sys.exit(f"not a readable nbformat 4 notebook: {type(exc).__name__}: {exc}")
     return "\n\n".join(parts)
 
 

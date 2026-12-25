@@ -1,0 +1,261 @@
+<script lang="ts">
+  import { createQueries, createQuery } from "@tanstack/svelte-query";
+  import CircleAlert from "@lucide/svelte/icons/circle-alert";
+  import { untrack } from "svelte";
+  import { page } from "$app/state";
+  import { Button } from "#lib/components/ui/button/index.js";
+  import { UNREACHABLE } from "#lib/api/client.js";
+  import { candidates, failedFiles } from "#lib/course/failed.js";
+  import MapTab from "#lib/course/MapTab.svelte";
+  import MaterialTab from "#lib/course/MaterialTab.svelte";
+  import PracticeTab from "#lib/course/PracticeTab.svelte";
+  import { endedReading, jobsOf } from "#lib/courses/line.js";
+  import { markSeen, openCourse } from "#lib/courses/seen.svelte.js";
+  import { endedBadly, type JobInfo, jobQuery, jobsQuery } from "#lib/jobs/queries.js";
+  import { progressQuery, attemptsQuery, treeQuery } from "#lib/practice/queries.js";
+  import { stripOf } from "#lib/runs/visit.svelte.js";
+  import { write } from "#lib/storage.js";
+  import { outlineQuery, subjectsQuery } from "#lib/subjects/queries.js";
+  import type { PageProps } from "./$types.js";
+
+  let { params }: PageProps = $props();
+
+  const TABS = [
+    { id: "map", name: "Map", query: "" },
+    { id: "practice", name: "Practice", query: "?tab=practice" },
+    { id: "material", name: "Material", query: "?tab=material" },
+  ] as const;
+  const tab = $derived(TABS.find((t) => t.id === page.url.searchParams.get("tab"))?.id ?? "map");
+
+  const outline = createQuery(() => outlineQuery(params.subject));
+  const tree = createQuery(() => treeQuery(params.subject));
+  const progress = createQuery(() => progressQuery(params.subject));
+  const attempts = createQuery(() => attemptsQuery(params.subject));
+  const subjects = createQuery(() => subjectsQuery());
+
+  const course = $derived(subjects.data?.subjects.find((s) => s.name === params.subject));
+  const broken = $derived(subjects.data?.broken.find((s) => s.name === params.subject));
+  // A list read before this page was opened may predate the course.
+  const gone = $derived(!!subjects.data && subjects.isFetchedAfterMount && !course && !broken);
+
+  // `/` comes back here. A mistyped address doesn't replace the course opened last.
+  $effect(() => {
+    if (course) write("groundly:last", course.name);
+  });
+
+  const jobs = createQuery(() => jobsQuery());
+  const courseJobs = $derived(jobsOf(params.subject, subjects.data, jobs.data?.jobs ?? []));
+  // The time kept before this opening. It changes only with the course, not as jobs are marked.
+  const name = $derived(params.subject);
+  const opened = $derived.by(() => {
+    const shown = name;
+    return untrack(() => openCourse(shown));
+  });
+  $effect(() => {
+    void opened; // read before anything is marked
+    const shown = name;
+    const latest = courseJobs
+      .flatMap((j) => j.finished_at ?? [])
+      .sort()
+      .at(-1);
+    if (latest) untrack(() => markSeen(shown, latest));
+  });
+
+  // One strip for each chore and topic.
+  const strips = $derived.by(() => {
+    const chores = new Map<string, JobInfo[]>();
+    for (const job of courseJobs) {
+      if (!job.run) continue;
+      const chore = `${job.run.flow}/${job.run.topic_id}`;
+      chores.set(chore, [...(chores.get(chore) ?? []), job]);
+    }
+    return [...chores.values()].flatMap((runs) => stripOf(runs, opened) ?? []);
+  });
+
+  // Read here and not on Material: the number on its tab needs them on every tab.
+  const readings = $derived([
+    ...new Set(
+      (outline.data?.sources ?? []).flatMap((s) => candidates(s.name, courseJobs).map((j) => j.id)),
+    ),
+  ]);
+  const details = createQueries(() => ({ queries: readings.map((id) => jobQuery(id)) }));
+  const failed = $derived(
+    outline.data
+      ? failedFiles(
+          outline.data,
+          courseJobs,
+          new Map(details.flatMap((d) => (d.data ? [[d.data.id, d.data] as const] : []))),
+        )
+      : [],
+  );
+
+  // The panel goes beside the map when the content, not the window, has room for both.
+  let width = $state(0);
+  let selectedId = $state<number | null>(null);
+
+  const topics = $derived(tree.data?.topics);
+  const usableAnywhere = $derived(
+    !!topics?.some((t) => t.question_count > t.changed_question_count),
+  );
+
+  // TanStack Query refetches when the tab is shown again, not when a visible window gets focus,
+  // which is how a student comes back from the agent beside it. A search is never repeated.
+  function refresh() {
+    void outline.refetch();
+    void tree.refetch();
+    void progress.refetch();
+    void attempts.refetch();
+  }
+
+  function again() {
+    refresh();
+    void subjects.refetch();
+    void jobs.refetch();
+    for (const detail of details) void detail.refetch();
+  }
+
+  // Mastery by topic id, for the map and the panel. What was read stays while Core is gone.
+  const mastery = $derived(
+    new Map(
+      (progress.isError && progress.error.message !== UNREACHABLE ? [] : (progress.data?.topics ?? []))
+        .flatMap((t) => [t, ...t.subtopics])
+        .map((t) => [t.id, t]),
+    ),
+  );
+
+  const attemptsNotFound = $derived(
+    attempts.data && "notFound" in attempts.data ? new Error(attempts.data.notFound) : null,
+  );
+  const pastAttempts = $derived(
+    attempts.data && !("notFound" in attempts.data) ? attempts.data.attempts : undefined,
+  );
+  const waiting = $derived(
+    progress.data?.awaiting_review ??
+      (pastAttempts ?? []).reduce((sum, a) => sum + a.score.awaiting, 0),
+  );
+
+  const badly = $derived({
+    map: strips.some((j) => j.run?.flow !== "grade" && endedBadly(j)),
+    practice: strips.some((j) => j.run?.flow === "grade" && endedBadly(j)),
+    material: endedReading(course, courseJobs) !== null,
+  });
+  const counts = $derived({
+    map: null,
+    practice: waiting ? [waiting, waiting === 1 ? "answer not graded" : "answers not graded"] : null,
+    material: failed.length
+      ? [failed.length, failed.length === 1 ? "file couldn't be read" : "files couldn't be read"]
+      : null,
+  });
+
+  // The open tab's failures. Reads that fail with the same text show it once.
+  const alerts = $derived.by(() => {
+    const reads: Record<typeof tab, [Error | null, string?][]> = {
+      map: [[tree.error], [progress.error], [subjects.error]],
+      practice: [[attempts.error ?? attemptsNotFound], [progress.error]],
+      material: [
+        [jobs.error],
+        [subjects.error],
+        ...details.map((d): [Error | null] => [d.error]),
+        [outline.error, "Files: "],
+      ],
+    };
+    const shown = new Map<string, string>();
+    for (const [error, prefix = ""] of reads[tab]) {
+      if (error && !shown.has(error.message)) shown.set(error.message, prefix + error.message);
+    }
+    return [...shown.values()];
+  });
+</script>
+
+<svelte:head>
+  <title>{outline.data?.title || params.subject} · Groundly</title>
+</svelte:head>
+
+<svelte:window onfocus={refresh} />
+
+<main class="mx-auto flex max-w-6xl flex-col gap-6 p-4 md:p-8">
+  <a href="/" class="self-start text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground md:hidden">
+    Courses
+  </a>
+  <header class="flex flex-wrap items-start justify-between gap-3">
+    <div class="flex min-w-0 flex-col gap-1 [overflow-wrap:anywhere]">
+      <h1 class="text-xl font-semibold">{outline.data?.title || params.subject}</h1>
+      {#if outline.data?.title}
+        <p class="font-mono text-xs text-muted-foreground">{params.subject}</p>
+      {/if}
+    </div>
+    {#if usableAnywhere && !broken && !gone}
+      <Button href={`/s/${encodeURIComponent(params.subject)}/test?n=10`} size="sm">
+        Test the whole course
+      </Button>
+    {/if}
+  </header>
+
+  {#if broken}
+    <p class="text-destructive [overflow-wrap:anywhere]">{broken.error}</p>
+  {:else if gone}
+    <p class="[overflow-wrap:anywhere]">There is no course named {params.subject}</p>
+  {:else}
+    <nav aria-label="Course" class="flex gap-5 border-b border-border text-sm">
+      {#each TABS as t (t.id)}
+        {@const count = counts[t.id]}
+        <a
+          href={`/s/${encodeURIComponent(params.subject)}${t.query}`}
+          aria-current={tab === t.id ? "page" : undefined}
+          data-sveltekit-reset="false"
+          class="-mb-px flex items-center gap-1.5 border-b-2 border-transparent py-2 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground aria-[current=page]:border-foreground aria-[current=page]:font-semibold aria-[current=page]:text-foreground"
+        >
+          <span>{t.name}</span>
+          {#if count}
+            <span class="rounded-full border border-edge px-1.5 text-xs font-normal tabular-nums">
+              {count[0]}<span class="sr-only">{count[1]}</span>
+            </span>
+          {/if}
+          {#if badly[t.id]}
+            <CircleAlert aria-hidden="true" class="size-4 text-destructive" />
+            <span class="sr-only">ended badly</span>
+          {/if}
+        </a>
+      {/each}
+    </nav>
+
+    <div class="flex flex-col gap-4" bind:clientWidth={width}>
+      {#if alerts.length > 0}
+        {#each alerts as alert (alert)}
+          <div class="flex flex-col items-start gap-2">
+            <p class="text-destructive" role="alert">{alert}</p>
+            <Button variant="outline" size="sm" onclick={again}>Try again</Button>
+          </div>
+        {/each}
+      {/if}
+      {#if tab === "practice"}
+        <PracticeTab subject={params.subject} {opened} {waiting} attempts={pastAttempts} />
+      {:else if tab === "material"}
+        <MaterialTab
+          subject={params.subject}
+          {course}
+          jobs={courseJobs}
+          ready={jobs.data !== undefined && subjects.data !== undefined}
+          {failed}
+          outline={outline.data}
+          outlinePending={outline.isPending}
+        />
+      {:else}
+        <MapTab
+          subject={params.subject}
+          {opened}
+          {topics}
+          pending={tree.isPending}
+          mapFailed={tree.isError}
+          indexed={course?.indexed}
+          listFailed={subjects.isError}
+          unindexed={course?.waiting ?? 0}
+          {strips}
+          {mastery}
+          bind:selectedId
+          beside={width >= 760}
+        />
+      {/if}
+    </div>
+  {/if}
+</main>

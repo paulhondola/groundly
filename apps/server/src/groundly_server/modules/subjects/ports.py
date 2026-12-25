@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import BinaryIO, Protocol
@@ -7,6 +8,7 @@ from groundly_server.modules.subjects.domain import (
     Material,
     Source,
     SourcesFileInvalid,
+    Unreadable,
 )
 
 
@@ -29,10 +31,11 @@ class SubjectStore(Protocol):
         """Create the db on first use; upsert on (source, relative_path), in one unit of work."""
         ...
 
-    async def set_available(
-        self, subject: str, keys: list[tuple[str, str]], available: bool
+    async def record_scan(
+        self, subject: str, materials: list[Material], held: Collection[tuple[str, str, str]]
     ) -> None:
-        """Flip availability of (source, relative_path) rows; outcomes stay untouched."""
+        """One transaction: `save`, then delete every `indexed` outcome of the subject, of any
+        source, whose (source, relative path, the outcome's own sha256) isn't in `held`."""
         ...
 
     def at(self, home: Path) -> "SubjectStore":
@@ -47,13 +50,19 @@ class SubjectRegistry(Protocol):
 
     def manifest(self, subject: str) -> Manifest | None:
         """None when the subject does not exist; raises SourcesFileInvalid when its
-        manifest.json cannot be read."""
+        manifest.json is not a manifest, and OSError when it cannot be reached."""
         ...
 
     def write_manifest(self, manifest: Manifest) -> None: ...
 
-    def manifests(self) -> list[Manifest | SourcesFileInvalid]:
-        """Sorted by name; a subject whose files are broken comes back as its error."""
+    def manifests(self) -> list[Manifest | SourcesFileInvalid | Unreadable]:
+        """Sorted by folder; a subject whose files are broken or cannot be read comes back as
+        its error, and so does one whose manifest names another folder."""
+        ...
+
+    def present(self, subject: str) -> bool:
+        """False only when this folder name surely holds no manifest.json. Never raises for a
+        folder that cannot be reached, and takes names outside the subject charset."""
         ...
 
     def sources(self, subject: str) -> list[Source]:

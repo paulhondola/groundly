@@ -3,18 +3,26 @@
 import logging
 from typing import Any
 
-from groundly_contracts.rag import RagPageRequest
+from groundly_contracts.rag import RagPageRequest, RelativeFile
 
 from groundly_server.infra.workers import RagFailed
 from groundly_server.modules.grounding.domain import (
     REPRESENTATION,
     Confirmation,
     Evidence,
+    Files,
+    FileState,
     Unconfirmed,
 )
-from groundly_server.modules.grounding.ports import CourseFiles, HeldFiles, MapStore, PassagePages
+from groundly_server.modules.grounding.ports import CourseFiles, MapStore, PassagePages
 from groundly_server.modules.retrieval import citation_uri
-from groundly_server.modules.subjects import Material, SubjectName, SubjectNotFound
+from groundly_server.modules.subjects import (
+    Material,
+    SubjectName,
+    SubjectNotFound,
+    coverage,
+    unread_cause,
+)
 
 log = logging.getLogger(__name__)
 
@@ -62,15 +70,32 @@ class Revalidator:
             await self._store.confirm(subject, confirmations)
 
 
-async def index_incomplete(subject: str, materials: list[Material], held: HeldFiles) -> bool:
-    """True when Core has an available, indexed file that the index lacks or holds at another
-    revision: a handle the index doesn't know may then be a passage not indexed yet."""
-    present = {(f.source, f.relative_path, f.sha256) for f in await held.indexed(subject)}
-    return any(
-        (m.source, m.relative_path, m.sha256) not in present
+def file_states(subject: str, materials: list[Material]) -> Files:
+    return {
+        (m.source, m.relative_path): FileState(
+            m.sha256,
+            m.available,
+            m.status == "indexed",
+            unread_cause(subject, m.status, m.changed, m.error)
+            if m.available and not m.searchable
+            else None,
+        )
         for m in materials
-        if m.available and m.status == "indexed"
-    )
+    }
+
+
+def leave_out(materials: list[Material]) -> list[RelativeFile]:
+    """The files a gate's search must not return."""
+    return [
+        RelativeFile(source=m.source, relative_path=m.relative_path)
+        for m in materials
+        if not m.searchable
+    ]
+
+
+def files_waiting(before: list[Material], after: list[Material]) -> bool:
+    """Whether a file was waiting at either read, so that what a gate didn't find may be in it."""
+    return any(m.waiting for m in before) or coverage(after, before).waiting > 0
 
 
 def topic_source(subject: str, present: dict[str, bool], s: Evidence) -> dict[str, Any]:

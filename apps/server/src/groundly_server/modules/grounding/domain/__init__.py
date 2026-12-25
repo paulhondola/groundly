@@ -10,6 +10,7 @@ from groundly_server.modules.grounding.domain.evidence import (
     PassageMismatch,
     Unconfirmed,
     evidence_state,
+    usable,
 )
 from groundly_server.modules.grounding.domain.questions import (
     MAX_ANSWER,
@@ -122,4 +123,5 @@ __all__ = [
     "shape",
     "structural_fault",
     "structural_rejections",
+    "usable",
 ]
