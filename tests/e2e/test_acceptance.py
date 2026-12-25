@@ -1,3 +1,4 @@
+import contextlib
 import hashlib
 import json
 import os
@@ -7,6 +8,7 @@ import signal
 import sqlite3
 import subprocess
 import time
+import zipfile
 
 import httpx
 import pytest
@@ -453,3 +455,20 @@ def test_a_subject_round_trips_through_a_bundle(started, corpus, tmp_path, monke
     assert (rag.state, rag.models) == ("running", [])
 
     assert hits("demo2") == original
+
+    # An outcome that is missing leaves its file waiting.
+    with contextlib.closing(sqlite3.connect(home / "subjects/demo/subject.db")) as db, db:
+        db.execute(
+            "DELETE FROM index_outcomes WHERE material_id = "
+            "(SELECT id FROM materials WHERE relative_path = 'Lectures/02-memory.pdf')"
+        )
+    exported = groundly("export", "demo", "--to", str(bundle), "-y")
+    assert exported.returncode == 0, exported.stdout + exported.stderr
+    assert (
+        "1 file is waiting to be indexed. They are not in this bundle. Run `groundly index demo`."
+        in exported.stdout
+    )
+    with zipfile.ZipFile(bundle) as packed:
+        names = packed.namelist()
+    assert any(n.startswith("materials/") for n in names)
+    assert not any(n.endswith("Lectures/02-memory.pdf") for n in names)

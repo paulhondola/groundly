@@ -735,19 +735,19 @@ Readers of the tool's reply move from `["result"]` to `["hits"]`, for `search` o
 - **`groundly-map`:** step 2 reads `waiting` and `failed` from `list_subjects`, tells the student the counts, and has the waiting files indexed before mapping. Step 4 drops the sentence about `stale`. In step 13, a topic marked `source_changed` may only be waiting for its file: have the waiting files indexed and look again before you reword or drop it. `index_incomplete` says that files are waiting: have the student connect any unplugged source and run `groundly index <subject>`, then submit the same tree. `sources_outdated` goes.
 - **`groundly-questions`:** step 2 as above. The bullet about `stale` goes. `index_incomplete` as above, then call `topic` again. `sources_outdated` says to do what `detail` says: run `groundly index <subject>` only when it asks for that, and otherwise search or call `topic` again for a passage to cite. Both skills say to pass on the counts a `search` returns when either isn't 0. Neither gains the word "verified", and both keep the form of their "If the … tools are not available" sentence, because tests read them.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_the_counts_read_as_a_sentence`, a table of 0, 1 and 12 for both; `test_search_says_what_its_results_lack`, with hits and without; `test_subjects_shows_waiting_and_failed`; `test_export_says_what_the_bundle_lacks`, with a question and with `-y`; `test_no_command_mentions_stale` (the help of every command and the source of the CLI's messages). In `test_export.py`: `test_a_bundle_lists_only_searchable_files`; `test_a_passage_of_an_ignored_file_travels_with_the_map`; `test_an_index_that_lost_files_is_named`. In `test_skill.py`, both skills name `waiting` and `index_incomplete` and hold neither `stale` nor, in the map skill, `sources_outdated`. In the questions skill the entry for `sources_outdated` names `detail`.
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 `uv run --locked pytest tests/cli tests/server/test_export.py -q`
 
-- [ ] **Step 3: Implement and regenerate the OpenAPI files**
+- [x] **Step 3: Implement and regenerate the OpenAPI files**
 
-- [ ] **Step 4: Run `tests/cli`, `tests/client`, `tests/contracts`, `tests/server`, `tests/integration/test_export_http.py`, `tests/integration/test_import_http.py`, `tests/architecture` and `tests/e2e` and see them pass**
+- [x] **Step 4: Run `tests/cli`, `tests/client`, `tests/contracts`, `tests/server`, `tests/integration/test_export_http.py`, `tests/integration/test_import_http.py`, `tests/architecture` and `tests/e2e` and see them pass**
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `feat(cli): say which files a search or a bundle lacks`
 

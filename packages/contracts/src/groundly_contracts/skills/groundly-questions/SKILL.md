@@ -10,7 +10,7 @@ Write questions from a course's own material and store them in Groundly's questi
 ## Before you start
 
 1. **Check the connection.** If the `list_subjects`, `outline`, `topic`, `progress` and `submit_questions` tools are not available, tell the student to connect Groundly (`claude mcp add --scope user groundly -- groundly mcp` in Claude Code, `codex mcp add groundly -- groundly mcp` in Codex, or `"groundly": {"command": "groundly", "args": ["mcp"]}` under `mcpServers` in `~/.gemini/config/mcp_config.json` in Antigravity), then restart their agent. Stop there. If a tool says Groundly isn't running, tell the student to run `groundly start`.
-2. **Check the subject.** Call `list_subjects` and match the student's wording against `subject` or `title`. If the subject is not listed, ask for the folder holding the materials and tell the student to run `groundly index <subject> <path>`. A listed subject still needs `groundly index <subject>` when the student added or edited materials since. Wait for indexing to finish before writing.
+2. **Check the subject.** Call `list_subjects` and match the student's wording against `subject` or `title`. If the subject is not listed, ask for the folder holding the materials and tell the student to run `groundly index <subject> <path>`. On a subject, `waiting` counts the files that are not indexed yet and `failed` those that could not be indexed. When either isn't 0, tell the student the counts: nothing can be written from those files. Have the waiting files indexed first (connect any unplugged source, then `groundly index <subject>`). A listed subject also needs `groundly index <subject>` when the student added or edited materials since. Wait for indexing to finish before writing.
 3. **Check the map.** Call `outline(subject)`. An empty `topics` means the subject has no map yet: map it first with the `groundly-map` skill, then come back.
 
 ## Pick topics
@@ -26,8 +26,7 @@ Write questions from a course's own material and store them in Groundly's questi
     - A passage whose `uri` has no `#page` comes from a whole file (plain text, a notebook, most Markdown and Word files). Never open it with `get_page`, which returns the entire file. Work from the passage text `topic` gave you, and `search` its `heading_path` for the passages around it.
     - A passage whose `uri` is null can't be opened. Its `state` says why. `changed` or `removed`: its file changed or was deleted since the topic was mapped, so work from its text only if the topic's other passages support it. `current`: the course still says this, but the file's last indexing failed, was skipped or hasn't finished, so tell the student to run `groundly index <subject>`.
     - A passage whose `handle` is null can't be cited. `search` for its text and cite the hit with the same text, if there is one.
-    - A hit or page chunk marked `stale` was read from an older revision of its file. It can't be cited either.
-8. **Fill the gaps.** `search` the topic's title and the key terms of its summary for material the passages miss. Keep only what is about this topic.
+8. **Fill the gaps.** `search` the topic's title and the key terms of its summary for material the passages miss. Keep only what is about this topic. When a `search` returns `waiting` or `failed` above 0, pass the counts on to the student: those files were not searched.
 9. **A topic with no passages** (its material was removed) is written from `search` on its title and summary alone.
 
 ## Write
@@ -65,8 +64,8 @@ Write questions from a course's own material and store them in Groundly's questi
     - `duplicate_question`: the stem already exists in this topic or earlier in this call. Write a different question.
     - `bank_full`: the topic holds the most it can. Stop writing for it.
     - `unknown_passage`: a handle isn't in the course's index, often a typo or a changed letter case. `search` for the passage's text and copy the handle of the hit.
-    - `sources_outdated`: a cited passage comes from a file that changed or was deleted since it was indexed. Rewording will not help. Tell the student to run `groundly index <subject>` and wait for it to finish, then call `topic` again for new handles and write again.
-    - `index_incomplete`: the index is missing some of the course's files. Tell the student to connect any unplugged source, run `groundly index <subject>` and let it finish, then call `topic` again for new handles.
+    - `sources_outdated`: a cited passage can't be used as its file is now, and `detail` names the file and says why. Rewording will not help. Do what `detail` says: tell the student to run `groundly index <subject>` only when it asks for that, wait for it to finish, then call `topic` again. Otherwise `search` or call `topic` again for a passage to cite.
+    - `index_incomplete`: files of the course are waiting to be indexed, and the passage may be in them. Index the waiting files first: tell the student to connect any unplugged source, run `groundly index <subject>` and let it finish, then call `topic` again for new handles.
     - `not_answerable_from_sources`: the question's own text doesn't find any passage it cites. Cite the passages it is drawn from, or rewrite it from them. Drop a question the course does not support.
 23. **If the call itself fails:**
     - With "was removed or given subtopics", nothing was stored for that topic. Call `outline` and choose again.

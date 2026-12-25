@@ -410,7 +410,14 @@ def test_export_info_asks_for_the_parts_without_a_timeout():
         seen.append(request)
         return httpx.Response(
             200,
-            json={"file_name": "apd.groundly", "subject": "apd", "parts": [], "sentence": "s"},
+            json={
+                "file_name": "apd.groundly",
+                "subject": "apd",
+                "parts": [],
+                "sentence": "s",
+                "waiting": 0,
+                "failed": 0,
+            },
         )
 
     client = Client("http://127.0.0.1:1", transport=httpx.MockTransport(handle))

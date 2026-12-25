@@ -321,7 +321,6 @@ def test_the_mapping_skill_text_teaches_the_whole_flow():
         "too_deep",
         "unknown_topic_id",
         "duplicate_topic_id",
-        "sources_outdated",
         "below_relevance_cutoff",
         "topic_has_questions",
         "index_incomplete",
@@ -398,3 +397,24 @@ def test_the_questions_skill_text_teaches_the_whole_flow():
     head = _head(text)
     assert "write questions" in head
     assert "test me" in head and "quiz me" in head
+
+
+@pytest.mark.parametrize("skill", [MAP, QUESTIONS])
+def test_the_writing_skills_speak_of_waiting_files(skill):
+    text = _text(skill)
+    for needed in ("`waiting`", "`failed`", "`index_incomplete`", "`search` returns"):
+        assert needed in text, needed
+    assert "stale" not in text.lower()
+
+
+def test_no_skill_mentions_stale(name):
+    assert "stale" not in _text(name).lower()
+
+
+def test_the_map_skill_has_no_outdated_sources():
+    assert "sources_outdated" not in _text(MAP)
+
+
+def test_an_outdated_source_sends_the_agent_to_the_detail():
+    [entry] = [s for s in _text(QUESTIONS).splitlines() if s.startswith("    - `sources_outdated`")]
+    assert "`detail`" in entry and "only when it asks" in entry

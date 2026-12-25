@@ -850,6 +850,8 @@ export interface components {
     Empty: Record<string, never>;
     /** ExportInfo */
     ExportInfo: {
+      /** Failed */
+      failed: number;
       /** File Name */
       file_name: string;
       /** Parts */
@@ -858,6 +860,8 @@ export interface components {
       sentence: string;
       /** Subject */
       subject: string;
+      /** Waiting */
+      waiting: number;
     };
     /** ExportPart */
     ExportPart: {

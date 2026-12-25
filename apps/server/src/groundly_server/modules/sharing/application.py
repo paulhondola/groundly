@@ -61,6 +61,7 @@ from groundly_server.modules.sharing.ports import (
     SubjectFiles,
 )
 from groundly_server.modules.subjects import (
+    Coverage,
     Imported,
     LeftoverSubjectData,
     Manifest,
@@ -69,6 +70,7 @@ from groundly_server.modules.subjects import (
     SubjectExists,
     SubjectName,
     SubjectNotFound,
+    coverage,
     own_spelling,
 )
 
@@ -124,9 +126,10 @@ class _Export:
 
     async def _gather(
         self, subject: str, parts: tuple[str, ...]
-    ) -> tuple[Path, BundleManifest, dict[str, Path]]:
-        """A new staging folder holding the data entries, the manifest and each source's folder,
-        all read under the subject's admission. A refusal leaves no folder."""
+    ) -> tuple[Path, BundleManifest, dict[str, Path], Coverage]:
+        """A new staging folder holding the data entries, the manifest, each source's folder and
+        the count of files left out, all read under the subject's admission. A refusal leaves
+        no folder."""
         async with self._admissions.admission(subject):
             manifest = self._subjects.manifest(subject)
             if manifest is None:
@@ -135,13 +138,9 @@ class _Export:
             subject = own_spelling(subject, manifest.name)
             if (active := self._admissions.active(subject)) is not None:
                 raise SubjectBusy(*active)
+            rows = await self._subjects.materials(subject)
             materials = sorted(
-                (
-                    m
-                    for m in await self._subjects.materials(subject)
-                    if m.status == "indexed" and m.available
-                ),
-                key=lambda m: (m.source, m.relative_path),
+                (m for m in rows if m.searchable), key=lambda m: (m.source, m.relative_path)
             )
             roots = {s.name: s.path for s in self._subjects.sources(subject)}
             files = tuple(
@@ -181,7 +180,7 @@ class _Export:
             except BaseException:
                 _remove(folder)
                 raise
-        return folder, bundle, roots
+        return folder, bundle, roots, coverage(rows)
 
     async def _export_passages(
         self, subject: str, folder: Path, files: Sequence[BundleFile], parts: Sequence[str]
@@ -213,7 +212,7 @@ def _record(bundle: BundleManifest, size: int) -> None:
         span.set_attribute("groundly.outcome", "succeeded")
 
 
-def _summary(bundle: BundleManifest) -> ExportSummary:
+def _summary(bundle: BundleManifest, left_out: Coverage) -> ExportSummary:
     counts = {
         "materials": len(bundle.files),
         "index": bundle.passages,
@@ -236,6 +235,8 @@ def _summary(bundle: BundleManifest) -> ExportSummary:
         bundle.subject,
         parts,
         sentence(bundle.subject, bundle.parts),
+        left_out.waiting,
+        left_out.failed,
     )
 
 
@@ -243,11 +244,11 @@ class GetExportInfoHandler(_Export):
     async def handle(self, q: GetExportInfo) -> ExportSummary:
         parts, subject = parse_parts(q.parts), SubjectName.parse(q.subject)
         try:
-            folder, bundle, _ = await self._gather(subject, parts)
+            folder, bundle, _, left_out = await self._gather(subject, parts)
         except OSError as e:
             raise _write_failure(subject, e) from None
         _remove(folder)
-        summary = _summary(bundle)
+        summary = _summary(bundle, left_out)
         _record(bundle, sum(p.size for p in summary.parts))
         return summary
 
@@ -267,7 +268,7 @@ class ExportBundleHandler(_Export):
     async def handle(self, q: ExportBundle) -> Exported:
         parts, subject = parse_parts(q.parts), SubjectName.parse(q.subject)
         try:
-            folder, bundle, roots = await self._gather(subject, parts)
+            folder, bundle, roots, _ = await self._gather(subject, parts)
             # The admission is released: copying the files can take long.
             try:
                 target = folder / f"{bundle.subject}.groundly"

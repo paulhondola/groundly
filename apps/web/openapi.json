@@ -762,6 +762,10 @@
       "ExportInfo": {
         "additionalProperties": false,
         "properties": {
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
           "file_name": {
             "title": "File Name",
             "type": "string"
@@ -780,13 +784,19 @@
           "subject": {
             "title": "Subject",
             "type": "string"
+          },
+          "waiting": {
+            "title": "Waiting",
+            "type": "integer"
           }
         },
         "required": [
           "file_name",
           "subject",
           "parts",
-          "sentence"
+          "sentence",
+          "waiting",
+          "failed"
         ],
         "title": "ExportInfo",
         "type": "object"

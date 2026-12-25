@@ -348,6 +348,8 @@ class ExportInfo(_Strict):
     subject: str
     parts: list[ExportPart]
     sentence: str
+    waiting: int  # files the bundle lacks
+    failed: int
 
 
 class ImportInfoBody(_Strict):
