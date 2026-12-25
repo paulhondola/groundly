@@ -35,16 +35,16 @@ Run `gh issue view <number> --comments`.
 
 ## The board
 
-Unbuilt v2 work is on the [board](https://github.com/users/paulhondola/projects/6).
+Unbuilt v2 work is on the [board](https://github.com/users/paulhondola/projects/6). The repository is public, so leave security and privacy holes, private paths, course text and student data out of every issue.
 
 - **Component:** an issue labelled `component`. Its key is its title in lower case with hyphens, such as `backup-and-sharing`. Its **Spec:** line links its spec once that is on `main`.
-- **Card:** an issue titled `<key>: ...` under a component. Its key is its ID everywhere: `/phase <key>`, the worktree, the branch and `**Lands after:**`.
+- **Card:** an issue titled `<key>: ...` under a component, with the label `page` if it changes the page. Its key is its ID everywhere: `/phase <key>`, the worktree, the branch and `**Lands after:**`.
 - **Not a card:** an issue whose body starts with `**Parked`, and one titled `<key>: later` or `Later: ...`. Don't go by the label `later`, because the card `sandbox-leftovers` has it.
 
 | Status | Meaning | Set by |
 | --- | --- | --- |
-| Backlog | Blocked, or its component's spec isn't on `main` yet | The board, when the issue is added |
-| Ready | Nothing blocks it, what it waits for has merged, and its component's spec is on `main`. A component's only card needs no spec first, because `/phase` writes it | The session that merged the spec or the last blocker |
+| Backlog | It can't start yet | The board, when the issue is added |
+| Ready | It can start, as below | The session that merged the spec or the last blocker |
 | In progress | An agent plans or builds it | `/phase`, when it starts the card |
 | In review | Its PR is ready or held for Paul | `/deliver` |
 | Done | Its PR is merged | The board, when the issue closes |
@@ -56,7 +56,7 @@ gh project item-edit 6 --owner paulhondola --url <issue URL> --field Status --va
 gh issue view <number> --json projectItems --jq '.projectItems[0].status.name'
 ```
 
-The second command reads it back. If the first fails, say so and go on: the board never stops a delivery.
+The second command reads it back. If the first fails, say so and go on: the board never stops a delivery. When Paul gives up a card or its PR, set it back to `Ready` or `Backlog`, because a `page` card left at work blocks the others.
 
 ### What can start
 
@@ -64,20 +64,20 @@ A card can start, and is Ready, when all of these hold:
 
 - It has no open blocker.
 - It isn't parked.
-- Its component's spec is on `main` and has items with this card's key, or it is its component's only card. An only card never had another card beside it, closed ones included. A parked issue isn't a card, so it doesn't count here.
+- Its component's spec is on `main` and has items with this card's key, or it is its component's only card, whose spec `/phase` writes with the plan. An only card never had another card beside it, closed ones included. A parked issue isn't a card, so it doesn't count here.
 
 List the components with their keys, one component's issues with the parked ones marked, and the Ready cards by priority:
 
 ```sh
 gh issue list --label component --state open --json number,title --jq '.[] | "\(.number) \(.title | ascii_downcase | gsub(" ";"-"))"'
-gh api 'repos/{owner}/{repo}/issues/<component>/sub_issues' --jq '.[] | {number, state, title, parked: (.body | startswith("**Parked"))}'
-gh project item-list 6 --owner paulhondola --limit 100 --format json --jq '[.items[] | select(.status == "Ready") | "\(.priority) \(.title)"] | sort | .[]'
+gh api 'repos/{owner}/{repo}/issues/<component>/sub_issues' --jq '.[] | {number, state, title, parked: ((.body // "") | startswith("**Parked"))}'
+gh project item-list 6 --owner paulhondola --query 'status:Ready' --limit 100 --format json --jq '[.items[] | "\(.priority) \(.title)" + (if ((.labels // []) | index("page")) then " (page)" else "" end)] | sort | .[]'
 ```
 
 Look up a card, what it blocks, and the `page` cards at work:
 
 ```sh
-gh issue list --state open --limit 200 --json number,title,labels,parent,blockedBy,projectItems --jq '.[] | select(.title | startswith("<key>: ") and (endswith(": later") | not)) | {number, parent: .parent.number, page: any(.labels[]; .name=="page"), blockedBy: [.blockedBy.nodes[] | select(.state=="OPEN") | .number], status: .projectItems[0].status.name}'
+gh issue list --state open --limit 200 --json number,title,body,labels,parent,blockedBy,projectItems --jq '.[] | select(.title | startswith("<key>: ") and (endswith(": later") | not)) | {number, parked: (.body | startswith("**Parked")), parent: .parent.number, page: any(.labels[]; .name=="page"), blockedBy: [.blockedBy.nodes[] | select(.state=="OPEN") | .number], status: .projectItems[0].status.name}'
 gh issue view <number> --json blocking --jq '.blocking.nodes[] | "\(.number) \(.title)"'
 gh issue list --label page --state open --json number,title,projectItems --jq '.[] | select(.projectItems[0].status.name == "In progress" or .projectItems[0].status.name == "In review") | "\(.number) \(.title)"'
 ```

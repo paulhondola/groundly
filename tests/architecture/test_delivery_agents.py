@@ -265,7 +265,16 @@ SHARED_SPEC_READERS = (
 def test_a_card_is_judged_on_its_own_items():
     protocol = (ROOT / ".claude/skills/review/protocol.md").read_text()
     section = protocol.split(f"## {SHARED_SPEC}\n", 1)[1].split("\n## ", 1)[0]
-    for words in ("`**Card:**`", "isn't missing", "until another card lands", "whole list"):
+    for words in (
+        "`**Card:**`",
+        "Only the items with this card's key count",
+        "isn't missing",
+        "merging this card without it breaks something",
+        "until another card lands",
+        "An item without a key, or with two",
+        "it still counts here unless Paul's decision",
+        "whole list",
+    ):
         assert words in section, words
     for path in SHARED_SPEC_READERS:
         assert SHARED_SPEC in (ROOT / path).read_text(), path
@@ -278,24 +287,45 @@ def test_the_board_has_one_home():
     assert "### What can start" in board
     for status in ("Backlog", "Ready", "In progress", "In review", "Done"):
         assert f"| {status} |" in board, status
+    # Skills write to these issues, and anyone can read them.
+    for words in ("The repository is public", "security and privacy holes", "student data"):
+        assert words in board, words
+    # A limit counted before the filter drops the newest cards without a word.
+    assert "--query 'status:Ready'" in board
+    assert "the label `page` if it changes the page" in board
     assert "docs/agents/issue-tracker.md" in (ROOT / ".claude/skills/phase/SKILL.md").read_text()
 
 
 def test_a_component_spec_lands_from_its_own_session():
     phase = (ROOT / ".claude/skills/phase/SKILL.md").read_text()
     assert "**Card:**" in phase and "`In progress`" in phase
-    # A refused card must leave no worktree or claim behind.
-    assert phase.index("## What is being planned\n") < phase.index("cli.ts workspace <phase-id>`")
+    # A refused card must leave no worktree, claim or status behind.
+    order = [
+        "`git fetch origin`",
+        "no open blocker",
+        "If it has the label `page`",
+        "cli.ts workspace <phase-id>`",
+        "cli.ts claim acquire phase",
+        "set the card to `In progress`",
+    ]
+    assert [phase.index(words) for words in order] == sorted(map(phase.index, order))
     landing = phase.split("## Land a component's spec\n", 1)[1].split("\n## ", 1)[0]
     # Nobody reviews this PR, so it holds documents only and merges only what Paul approved.
-    for words in (
-        "`docs/`",
-        "gh pr checks",
+    # Without `--no-renames`, a rule moved into `docs/` shows only its new path.
+    assert "`git diff --no-renames --name-only origin/main...HEAD`" in landing
+    assert "`docs/superpowers/specs/` and `docs/v2/`" in landing
+    assert "Repeat step 1 on the approved commit" in landing
+    assert "never with `--admin`" in landing
+    # Another check can be green while CI never ran, and removing a worktree deletes ignored files.
+    steps = [
+        "gh run list --workflow ci.yml --commit",
+        "gh run watch",
+        "gh pr merge",
         "--match-head-commit",
-        "git fetch",
+        "ls-files --others --ignored",
         "git worktree remove",
-    ):
-        assert words in landing, words
+    ]
+    assert [landing.index(words) for words in steps] == sorted(map(landing.index, steps))
     assert "holds only a component's spec" in (ROOT / "AGENTS.md").read_text()
 
 
@@ -307,8 +337,10 @@ def test_a_delivery_closes_its_card_and_keeps_one_later_issue():
     assert "`Ready`" in rows["done"]
     assert "`<id>: later`" in deliver and "--parent" in deliver
     assert "docs/agents/issue-tracker.md" in deliver
-    # The session can end before the merge, and then only `/retro` can update the board.
-    assert "`**Card:**`" in (ROOT / ".claude/skills/retro/SKILL.md").read_text()
+    assert "`**Moved items:**`" in rows["done"]
+    # The session can end around the merge, and then only `/retro` can update the board.
+    retro = (ROOT / ".claude/skills/retro/SKILL.md").read_text()
+    assert "`**Card:**`" in retro and "ended before the merge" not in retro
     lead = (ROOT / ".claude/agents/phase-lead.md").read_text()
     returned = next(line for line in lead.splitlines() if line.startswith("| `done` |"))
     assert "`Ready`" in returned

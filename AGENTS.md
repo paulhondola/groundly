@@ -55,7 +55,7 @@ uv run --locked ruff format --check .
 - A card builds what its main job needs. Work that breaks neither its main path, study data, citations, privacy nor security can wait in its `later` issue, and doesn't hold its PR.
 - Run the tests a change affects: the ones the plan names, and those of any other module the change touched. CI runs the full suite. A change to macOS-specific code also runs its macOS tests that aren't marked `slow`, because CI runs those only on Linux.
 - A decision change updates the v2 architecture spec in the same commit.
-- At PR completion run the [project review skill](.claude/skills/review/SKILL.md) once (`/review`). Dispatch all ten independent reviewers. If a built-in command takes precedence, ask the host to follow `.claude/skills/review/SKILL.md` and dispatch all ten. Inside a delivery, a round after a fix runs fewer reviewers, as the skill says. Skip per-task reviews. A PR that holds only a component's spec, files under `docs/`, gets no review: Paul approves the spec in the `/phase` session, and that yes covers the merge.
+- At PR completion run the [project review skill](.claude/skills/review/SKILL.md) once (`/review`). Dispatch all ten independent reviewers. If a built-in command takes precedence, ask the host to follow `.claude/skills/review/SKILL.md` and dispatch all ten. Inside a delivery, a round after a fix runs fewer reviewers, as the skill says. Skip per-task reviews. A PR that holds only a component's spec, files under `docs/superpowers/specs/` and `docs/v2/`, gets no review: Paul approves the spec in the `/phase` session, and that yes covers the merge.
 - Never commit `docs/refactoring-draft.md`, `bench/results/`, `bench/reference/` or course material.
 
 ## Skills and agents
