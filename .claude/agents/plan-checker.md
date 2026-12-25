@@ -17,6 +17,7 @@ The implementers see one task each and do what it says, so a wrong condition in 
 6. For every check, yes or id a step relies on, ask what happens if the thing changes before the action that depends on it. If neither document says, that is a `spec gap`.
 7. For every security control, find the step that proves its effect where it is received, not that the value was built. Check that each fake records what it is sent. A control nothing proves is `missing`.
 8. If the phase talks to an outside program, find the gate that runs the real one once, as soon as the path works from end to end. If there is none, or it comes after the last task, that is `missing`.
+9. CI runs the full suite. A step that orders a full suite, or tests its task can't affect, is a `conflict`.
 
 If you get a commit and a first open task, `main` was taken in halfway through the plan. Check only that task and the ones after it, against the code at that commit: every path, name and signature they rely on, and every outcome that code now changes.
 

@@ -220,9 +220,9 @@ def shared_docling(request, shared_extractors):
 - Modify: `AGENTS.md` (Working rules), `.claude/agents/implementer.md` (step 5), `review-fixer.md`, `ci-fixer.md`, `phase-lead.md`, `plan-checker.md`, `.claude/skills/phase/SKILL.md` (step 5), `.claude/skills/review/protocol.md` (Safe checks)
 - Test: `tests/architecture/test_delivery_agents.py`
 
-- [ ] **Step 1: Write the failing test** `test_ci_runs_the_full_suite_and_agents_do_not`: each of the eight files contains "CI runs the full suite". No `.md` file in `.claude/agents` or `.claude/skills` matches `(?i)(?<!never )run the full suite`.
-- [ ] **Step 2: Run it.** Expected: it fails, because the phrase is missing.
-- [ ] **Step 3: Edit the text.** `AGENTS.md` holds the rule, and the others say their own part of it. Each of the eight contains the words "CI runs the full suite":
+- [x] **Step 1: Write the failing test** `test_ci_runs_the_full_suite_and_agents_do_not`: each of the eight files contains "CI runs the full suite". No `.md` file in `.claude/agents` or `.claude/skills` matches `(?i)(?<!never )run the full suite`.
+- [x] **Step 2: Run it.** Expected: it fails, because the phrase is missing.
+- [x] **Step 3: Edit the text.** `AGENTS.md` holds the rule, and the others say their own part of it. Each of the eight contains the words "CI runs the full suite":
   - **`AGENTS.md`:** "Run the tests a change affects: the ones the plan names, and those of any other module the change touched. CI runs the full suite. A change to macOS-specific code also runs its macOS tests that aren't marked `slow`, because CI runs those only on Linux." In the Checks block, `uv run --locked pytest` gets the comment `# the full suite: CI runs it, agents don't`.
   - **`implementer`:** the tests the task names, those of any other module its change touched, and `ruff` and `pyrefly` on changed Python.
   - **`review-fixer`:** the sentence "Run the full suite once, …" goes. The one before it stays.
@@ -231,8 +231,8 @@ def shared_docling(request, shared_extractors):
   - **`phase`**, in the plan rules: each task names the tests it needs, "watch it fail" names only the new ones, and no task orders a full suite, the last one included.
   - **`plan-checker`**, a new check: a step that orders a full suite, or tests its task can't affect, is a `conflict`.
   - **Protocol:** reviewers run single tests, never a whole folder.
-- [ ] **Step 4: Run** the test file and `tests/architecture/test_agent_rules.py`. Expected: pass.
-- [ ] **Step 5: Commit**, `docs(factory): leave the full test suite to CI`.
+- [x] **Step 4: Run** the test file and `tests/architecture/test_agent_rules.py`. Expected: pass.
+- [x] **Step 5: Commit**, `docs(factory): leave the full test suite to CI`.
 
 ### Task 7: Agents run the checks, and plans name shared code
 

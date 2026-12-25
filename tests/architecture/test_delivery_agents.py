@@ -160,3 +160,21 @@ def test_deliver_acts_on_ci_before_it_ends():
     assert "--allow-escape-sequences" in fixer and "actions/jobs/<job id>/logs" in fixer
     protocol = (ROOT / ".claude/skills/review/protocol.md").read_text()
     assert "CI that hasn't finished isn't a gap" in protocol
+
+
+def test_ci_runs_the_full_suite_and_agents_do_not():
+    for path in (
+        "AGENTS.md",
+        ".claude/agents/implementer.md",
+        ".claude/agents/review-fixer.md",
+        ".claude/agents/ci-fixer.md",
+        ".claude/agents/phase-lead.md",
+        ".claude/agents/plan-checker.md",
+        ".claude/skills/phase/SKILL.md",
+        ".claude/skills/review/protocol.md",
+    ):
+        assert "CI runs the full suite" in (ROOT / path).read_text(), path
+    for folder in ("agents", "skills"):
+        for path in (ROOT / ".claude" / folder).rglob("*.md"):
+            ordered = re.search(r"(?i)(?<!never )run the full suite", path.read_text())
+            assert not ordered, path

@@ -20,7 +20,7 @@ Read `.claude/skills/deliver/SKILL.md` in the main checkout and follow it as the
 - **Workers.** Tell each one the phase root and branch, and to:
   - start every shell command with that `cd`, and use absolute paths with the file tools
   - read `AGENTS.md` and `.claude/rules/` in the phase root, because the session loaded `main`'s. Leave this out for reviewers: their protocol has them read the rules at the base.
-  - run the tests their change affects, plus `ruff` and `pyrefly`, and never a full suite. CI runs that. This replaces the full run `review-fixer` is told to make. A worker that changes macOS-specific code also runs the tests for it that aren't marked `slow`, because CI runs those only on Linux.
+  - run the tests their change affects, plus `ruff` and `pyrefly`, and nothing wider: CI runs the full suite. A worker that changes macOS-specific code also runs the tests for it that aren't marked `slow`, because CI runs those only on Linux.
   - call a timing measured here "measured on a busy machine"
 - **Questions.** You can't ask Paul. Where the skill says to ask or show Paul something, return a `question`. Save the answer you get as the skill says.
 - **Progress.** You can't report it without stopping, so don't. The coordinator reads `deliver status`.

@@ -58,6 +58,7 @@ Use the `superpowers:writing-plans` skill, with these differences because `/deli
 
 - Each `### Task N: Title` goes to a new agent that sees only the plan, the spec, the commits and short notes. State everything it needs.
 - Every checkbox belongs to a numbered task, and an agent can finish it without Paul. Put Paul's decisions and inputs before the first task. If one has to come later, write it as a gate that stops the task.
+- Each task names the tests it needs, and "watch it fail" names only the new ones. CI runs the full suite, so no task orders one, the last one included.
 - If the phase talks to an outside program, such as an agent, a real run of it comes as soon as the path works from end to end, never only after the last task. Write it as a gate at the start of the next task: what to run, what to look for, and that it needs Paul when it uses an account or quota. Fakes record what they are sent, and a test of a security control reads that record.
 - If the phase changes a database, its task says "the next version after `main`'s", not a fixed number, and names any open phase that changes the same database.
 - Publishing, CI, the review and the merge belong to `/deliver`, so they aren't tasks.
