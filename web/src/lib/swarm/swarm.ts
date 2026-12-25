@@ -1,5 +1,5 @@
 /* The renderer: dots on a 2D canvas that morph from one object to another. */
-import { clamp, ease, mix } from "#lib/maths.ts";
+import { clamp, ease, mix, seeded } from "#lib/maths.ts";
 import { colour } from "#lib/theme.ts";
 
 import { buildDots, dotAt, TAU, type AgentId, type Dot, type SwarmObject } from "./dots.ts";
@@ -12,9 +12,12 @@ export type SwarmOptions = {
   frame?: () => Frame;
   still?: boolean;
 };
+/** Every dot as it was last drawn: x, y, size and light for each in turn, in the window's px. t is the swarm's clock. */
+export type Spots = { t: number; dots: ArrayLike<number> };
 type Shape = { object: SwarmObject; dots: Dot[] };
 
 const IDLE = 30; // ms between two pictures while nothing happens but the dots' own motion
+const PACE = 1.3; // seconds a morph or an arrival takes
 
 export class Swarm {
   private canvas: HTMLCanvasElement;
@@ -37,6 +40,10 @@ export class Swarm {
   private dot: HTMLCanvasElement;
   private from: Shape;
   private to: Shape;
+  private spots: Float32Array; // as Spots, but in the canvas's px
+  private drawn = false;
+  private start?: Float32Array; // where the dots arrive from, as spots, while they do
+  private a = 0; // how far the arrival is
   private sizes: ResizeObserver;
   private sight: IntersectionObserver;
 
@@ -58,6 +65,7 @@ export class Swarm {
     this.order = Array.from({ length: count }, (_, i) => i).sort(
       (a, b) => ((a * 0.7548776) % 1) - ((b * 0.7548776) % 1),
     );
+    this.spots = new Float32Array(count * 4);
     this.dot = document.createElement("canvas");
     this.dot.width = this.dot.height = 16;
     const d = this.dot.getContext("2d")!;
@@ -70,6 +78,7 @@ export class Swarm {
     this.sight = new IntersectionObserver((entries) => {
       this.seen = entries[entries.length - 1].isIntersecting;
       if (this.seen) this.wake();
+      else this.start = undefined; // or it would play later, over whatever is shown then
     });
     this.sight.observe(canvas);
   }
@@ -91,20 +100,41 @@ export class Swarm {
     this.wake();
   }
 
+  /** Where the dots were last drawn, or undefined before the first picture. */
+  where(): Spots | undefined {
+    if (!this.drawn) return;
+    const { left, top } = this.canvas.getBoundingClientRect();
+    return { t: this.t, dots: this.spots.map((v, i) => v + [left, top, 0, 0][i % 4]) };
+  }
+
+  /** Lets the dots gather into whatever is being drawn, from the given places or from a scatter around it. */
+  arrive(spots?: Spots): void {
+    if (this.still) return;
+    if (spots) {
+      const { left, top } = this.canvas.getBoundingClientRect();
+      this.start = Float32Array.from(spots.dots, (v, i) => v - [left, top, 0, 0][i % 4]);
+      this.t = spots.t;
+    } else this.start = this.scatter();
+    this.a = 0;
+    this.wake();
+  }
+
   pause(on: boolean): void {
     this.paused = on;
+    if (on) this.start = undefined;
     this.wake();
   }
 
   /** Follows the reduced motion setting. While it is on, a change of object happens at once. */
   calm(on: boolean): void {
     this.still = on;
+    if (on) this.start = undefined;
     if (on && !this.held) this.p = 1;
     this.wake();
   }
 
   draw(): void {
-    const { canvas, ctx, from, to, p } = this,
+    const { canvas, ctx, from, to, p, spots, start } = this,
       W = canvas.clientWidth,
       H = canvas.clientHeight,
       dpr = Math.min(2, devicePixelRatio || 1);
@@ -131,11 +161,30 @@ export class Swarm {
         q[1] += w * Math.sin(h);
       }
       const s = 1 / (1 - 0.2 * q[2]),
-        d = base * s * s * q[4];
-      ctx.globalAlpha = clamp(q[3], 0.02, 1);
-      ctx.drawImage(this.dot, W * f.x + q[0] * k * s - d / 2, H * f.y - q[1] * k * s - d / 2, d, d);
+        o = i * 4;
+      let x = W * f.x + q[0] * k * s,
+        y = H * f.y - q[1] * k * s,
+        d = base * s * s * q[4],
+        light = clamp(q[3], 0.02, 1);
+      if (start) {
+        const h = ease(this.a * 1.4 - this.delay[i] * 0.4),
+          bend = 0.15 * Math.sin(Math.PI * h), // a curved path, and none for a dot already in place
+          dx = x - start[o],
+          dy = y - start[o + 1];
+        x = start[o] + dx * h - dy * bend;
+        y = start[o + 1] + dy * h + dx * bend;
+        d = mix(start[o + 2], d, h);
+        light = mix(start[o + 3], light, h);
+      }
+      spots[o] = x;
+      spots[o + 1] = y;
+      spots[o + 2] = d;
+      spots[o + 3] = light;
+      ctx.globalAlpha = light;
+      ctx.drawImage(this.dot, x - d / 2, y - d / 2, d, d);
     }
     ctx.globalAlpha = 1;
+    this.drawn = true;
   }
 
   destroy(): void {
@@ -143,6 +192,21 @@ export class Swarm {
     cancelAnimationFrame(this.request);
     this.sizes.disconnect();
     this.sight.disconnect();
+  }
+
+  /** Faint dots spread evenly over a disc a little larger than the shape, so that they stay clear of a story's text. */
+  private scatter(): Float32Array {
+    const { clientWidth: W, clientHeight: H } = this.canvas,
+      f = this.frame(),
+      R = 1.25 * Math.min(H * f.h, W * f.w),
+      next = seeded(7),
+      dots = new Float32Array(this.count * 4);
+    for (let o = 0; o < dots.length; o += 4) {
+      const r = R * Math.sqrt(next()),
+        turn = next() * TAU;
+      dots.set([W * f.x + r * Math.cos(turn), H * f.y + r * Math.sin(turn), 1.5, 0.25], o);
+    }
+    return dots;
   }
 
   /** An object's dots, built once, in the order that spreads a morph evenly over them. */
@@ -192,10 +256,16 @@ export class Swarm {
       if (!this.paused) this.t += dt;
       const morph = !this.held && this.p < 1;
       if (morph) {
-        this.p = Math.min(1, this.p + dt / 1.3);
+        this.p = Math.min(1, this.p + dt / PACE);
         this.due = true;
       }
       this.draw();
+      // After the drawing, so that the first picture is exactly where the dots start.
+      if (this.start) {
+        this.a += dt / PACE;
+        if (this.a >= 1) this.start = undefined;
+        this.due = true;
+      }
       if (!this.paused || morph) this.next();
     });
   }
