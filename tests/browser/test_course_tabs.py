@@ -195,7 +195,9 @@ async def test_search_stays_in_the_course(site, page):
     assert all("/api/subjects/demo/search" in url for url in requests), requests
 
     route = "**/api/subjects/demo/search*"
-    await page.route(route, lambda r: r.fulfill(json={"subject": "demo", "hits": []}))
+    await page.route(
+        route, lambda r: r.fulfill(json={"subject": "demo", "hits": [], "waiting": 0, "failed": 0})
+    )
     await search(page, "nothing like it")
     await expect(page.get_by_text("No hits.")).to_be_visible()
     await page.route(route, lambda r: r.fulfill(status=409, json={"detail": "index first"}))

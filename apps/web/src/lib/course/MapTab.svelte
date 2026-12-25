@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import StudyNext from "#lib/course/StudyNext.svelte";
-  import type { JobInfo } from "#lib/jobs/queries.js";
+  import { FINISHED, type JobInfo } from "#lib/jobs/queries.js";
   import type { TopicNode } from "#lib/map/filter.js";
   import TopicMap from "#lib/map/TopicMap.svelte";
   import TopicPanel from "#lib/map/TopicPanel.svelte";
@@ -19,6 +19,8 @@
     /** Core's word that there is indexed material; undefined while that is unknown. */
     indexed: boolean | undefined;
     listFailed: boolean;
+    /** How many of the course's files wait to be indexed. */
+    unindexed: number;
     /** The course's strips, one for each chore and topic. */
     strips: JobInfo[];
     mastery: Map<number, TopicProgress>;
@@ -36,6 +38,7 @@
     mapFailed,
     indexed,
     listFailed,
+    unindexed,
     strips,
     mastery,
     selectedId = $bindable(),
@@ -50,6 +53,12 @@
       (run) => run.run?.flow === "write" && run.run.topic_id !== null && run.run.topic_id !== selected?.id,
     ),
   );
+  const offer = $derived(indexed === true && !listFailed && !mapFailed && topics?.length === 0);
+  // Only while the button is there to press: not while a run is already making the map.
+  const warn = $derived(
+    offer && unindexed > 0 && !strips.some((j) => j.run?.flow === "map" && !FINISHED.has(j.state)),
+  );
+
   // No title until the map was read: only then can a topic be said to be gone.
   const titleOf = (id: number) =>
     topics && (all.find((t) => t.id === id)?.title ?? "Removed topic");
@@ -89,10 +98,18 @@
       {subject}
       {opened}
       flow="map"
-      offer={indexed === true && !listFailed && !mapFailed && topics?.length === 0}
+      {offer}
       label="Create topic map"
       sentence={`map my ${subject} course`}
     />
+    {#if warn}
+      <p class="text-sm">
+        {unindexed} {unindexed === 1 ? "file is" : "files are"} waiting to be indexed. Topics found
+        only in {unindexed === 1 ? "it" : "them"} will be missing. Read the folder again on
+        <a href="?tab=material" class="underline underline-offset-4 hover:opacity-75">Material</a>
+        first to include {unindexed === 1 ? "it" : "them"}.
+      </p>
+    {/if}
     {#each above as run (`${subject}/${run.run?.topic_id}`)}
       <div
         tabindex="-1"

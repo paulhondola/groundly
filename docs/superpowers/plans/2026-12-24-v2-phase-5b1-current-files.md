@@ -807,19 +807,19 @@ Readers of the tool's reply move from `["result"]` to `["hits"]`, for `search` o
 - `failedFiles` leaves out a file that the outline's tree shows with another status than `failed`. A file the tree doesn't show stays, because a new file that can't be read has no row.
 - The notes are plain text, without the role `status` or `alert`. The counts are read again when a job ends or the window gets focus, as the queries behind them already are.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 With a run stopped as in `tests/browser/test_jobs_panel.py`, where the file held at the embedder is still indexed, so another changed file must sort before the ones under test: `test_the_results_say_which_files_they_lack`, with hits and without; `test_material_counts_and_marks_waiting_files`; `test_the_map_tab_says_what_a_first_map_would_miss`, and Create topic map can still be pressed; `test_the_notes_go_after_a_complete_run`, without a reload; `test_a_replaced_file_reads_as_waiting_and_not_as_failed`: a file fails, is replaced, and the run is stopped after its scan; `test_the_page_never_says_stale`, over the text of each tab.
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 `uv run --locked pytest tests/browser/test_waiting_files.py -q`
 
-- [ ] **Step 3: Implement and build**
+- [x] **Step 3: Implement and build**
 
-- [ ] **Step 4: Run `tests/browser`, `tests/integration/test_page.py` and `tests/architecture` and see them pass**
+- [x] **Step 4: Run `tests/browser`, `tests/integration/test_page.py` and `tests/architecture` and see them pass**
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 `feat(web): show which files are waiting`
 

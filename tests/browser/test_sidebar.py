@@ -35,6 +35,8 @@ def info(name: str = "demo", **over) -> dict:
         "indexed": True,
         "mapped": True,
         "sources": [source],
+        "waiting": 0,
+        "failed": 0,
     } | over
 
 
