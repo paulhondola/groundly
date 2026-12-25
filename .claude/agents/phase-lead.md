@@ -50,7 +50,7 @@ The first line is `<phase>: <word>`, one word per return. Then what the table sa
 | `question` | Paul has to decide | What is asked, the evidence from both sides, the options and your recommendation. Put everything that is open now in one return |
 | `waiting` | A gate needs another phase on `main` | Which phase |
 | `ready-to-land` | You need `deliver land` and don't have the turn | The PR's link, whether the PR is held, what was deferred with the issue's link, and every open phase `ready` named that changes the same database |
-| `held` | Paul has to merge | The PR's link, the reason, the commands that show the diff to read, the findings and blockers, and one line for each check an agent ran, with the real runs it used |
+| `held` | Paul has to merge | The PR's link, the reason, the commands that show the diff to read, the findings and blockers, every phase on the plan's `**Lands after:**` line that isn't merged, and one line for each check an agent ran, with the real runs it used |
 | `done` | The PR is merged and your claim is released | The PR's link, who merged it, advice, waivers, decisions, what was deferred with the issue's link, the cards you set to `Ready`, a component with no open card left, laps and rounds used, and one line for each check an agent ran, with the real runs it used |
 | `stopped` | The script or a worker refuses, and the skill has no next step | The exact reason and what you tried |
 

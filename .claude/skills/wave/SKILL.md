@@ -24,7 +24,7 @@ This role belongs on Opus. The setting above covers only the turn that typed the
 1. The session's Git root must be the main checkout, on `main`, with nothing uncommitted. Otherwise start nothing and say which folder to open the session in, or what is uncommitted. Note the commit it is on.
 2. Find the worktrees with `git worktree list --porcelain`, and each one's phase with `workspace current`. In the worktree of each plan, run `locate <plan>`. Report a plan that fails and go on with the others.
 3. Read each plan's `**Lands after:**` line. Refuse a circular wait before starting anything. If a named phase isn't merged and isn't in this wave, ask Paul before you start that plan.
-4. Start one `phase-lead` per plan, in the background, all in one reply, each described as `Deliver <phase>`. Say that Paul typed `/wave` with that plan, and give it the phase, the plan, the worktree's absolute path, the branch and the main checkout's path. Start a plan that waits for another phase too. It stops by itself where its plan says so.
+4. Start one `phase-lead` per plan, in the background, all in one reply, each described as `Deliver <phase>`. Say that Paul typed `/wave` with that plan, and give it the phase, the plan, the worktree's absolute path, the branch, the main checkout's path and any answer Paul gave in step 3. Start a plan that waits for another phase too. It stops by itself where its plan says so.
 
 At most three leads work at once. A lead that has returned doesn't count. When a place frees, continue a returned lead that can go on before you start a new plan. Take new plans in the order given. `/wave <plan>` typed again in this session adds that plan.
 
@@ -49,23 +49,23 @@ After each return, check that the main checkout is still on the noted commit wit
 
 ## Order
 
-- A phase gets its turn to land only when every phase on its `**Lands after:**` line is merged. If a named phase isn't merged and isn't in this wave, or its lead has stopped, or its PR was closed, ask Paul.
+- A phase whose PR isn't held gets its turn to land only when every phase on its `**Lands after:**` line is merged. If a named phase isn't merged and isn't in this wave, or its lead has stopped, or its PR was closed, ask Paul, unless they already said to land without it. Give the lead that answer together with the turn, because it checks the same line and would ask again.
 - One phase lands at a time. The turn starts when you give it and ends with that lead's next return. A phase that had to ask something while landing gets another turn together with the answer.
 - When several may land, the one that became ready first goes first. A held PR that waits for Paul holds up only the phases that must land after it.
 - Phases that can merge go before held ones. A held PR gets a turn to take `main` in when it conflicts with `main`, or when Paul is about to merge it. A held phase that returns `ready-to-land` always gets one, because only then can Paul be shown what to read. Not after every landing: the script allows five laps per phase.
 
 ## Held phases
 
-1. Show Paul the reason, the diff to read, the findings and the blockers. If `main` moves after that, say that the PR is behind, and that one word from them before merging brings it up to date.
+1. Show Paul the reason, the diff to read, the findings, the blockers and any phase that this PR has to wait for. If `main` moves after that, say that the PR is behind, and that one word from them before merging brings it up to date.
 2. Turn on Auto-fix for the PR as `.claude/skills/deliver/SKILL.md` describes, unless Paul turned it off. If the app can't watch several PRs, say which ones aren't watched.
 3. Wait in the background, one command per PR: `f=0; while [ $f -lt 5 ]; do if s=$(gh pr view <n> --json state -q .state); then f=0; [ "$s" = OPEN ] || break; else f=$((f+1)); fi; sleep 300; done; echo "$s, $f failures"`. After five failures in a row it stops, so you see the error.
-4. When it ends, read the PR's state again. Merged: continue the lead, which closes the run and returns `done`. That needs no turn. Closed without a merge: ask Paul. `gh` kept failing: show Paul the error. Anything else: start the command again.
+4. When it ends, read the PR's state again. Merged: continue the lead, which closes the run and returns `done`. That needs no turn. Closed without a merge: ask Paul. `gh` kept failing: show Paul the error and start the command again. Anything else: start the command again.
 
 Pass Auto-fix events and review comments to that phase's lead. If the fix needs `deliver land`, the lead needs the turn first.
 
 ## Updates
 
-Whenever a lead returns or Paul asks, run `status` for each phase, piped through `jq 'del(.notes[] | select(contains("deferred") | not))'` because the notes of three phases would fill your context. Tell Paul which phases finished their tasks, finished a review round, landed or need a decision since your last update, and what a finished review round deferred, which `status` lists under `deferred` and, for differences from the spec, in the notes that say `deferred`. Not per task, agent or reviewer.
+Whenever a lead returns or Paul asks, run `status` for each phase, piped through `jq 'if . then .notes |= (to_entries | map(select(.value | test("deferred|Breaks: none")) | "\(.key + 1): \(.value)")) else . end'` because the notes of three phases would fill your context. Each note it keeps starts with its number, so `Decided 3: deferred` belongs to note 3. Tell Paul which phases finished their tasks, finished a review round, landed or need a decision since your last update, and what a finished review round deferred, which `status` lists under `deferred` and, for differences from the spec, in the notes that say `deferred`. Not per task, agent or reviewer.
 
 If Paul says that a deferred item can't wait, pass that to the phase's lead at once, before you give it the turn to land.
 

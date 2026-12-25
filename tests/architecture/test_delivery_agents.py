@@ -1,4 +1,6 @@
+import json
 import re
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -243,6 +245,57 @@ def test_a_wave_reports_the_checks_its_agents_ran():
     rows = {line.split("`")[1]: line for line in lead.splitlines() if line.startswith("| `")}
     for word in ("held", "done"):
         assert "each check an agent ran" in rows[word], word
+
+
+def test_a_wave_reads_every_status_and_numbers_the_notes_it_keeps():
+    wave = (ROOT / ".claude/skills/wave/SKILL.md").read_text()
+    (keep,) = re.findall(r"`jq '(.+?)'`", wave)
+
+    def filtered(status):
+        ran = subprocess.run(
+            ["jq", keep], input=json.dumps(status), capture_output=True, text=True, check=True
+        )
+        return json.loads(ran.stdout)
+
+    # `status` prints null while a phase has no run yet.
+    assert filtered(None) is None
+    assert filtered({"notes": [], "head": "a"}) == {"notes": [], "head": "a"}
+    # "Decided 3" counts the notes from 1, so a kept note needs its place in the full list.
+    notes = [
+        "Task 1 is done",
+        "Task 2: Differs from the spec: no page. Breaks: privacy",
+        "Task 3: Differs from the spec: a shorter message. Breaks: none",
+        "Decided 3: deferred, https://github.com/o/r/issues/1",
+    ]
+    assert filtered({"notes": notes})["notes"] == [f"3: {notes[2]}", f"4: {notes[3]}"]
+
+
+def test_a_wave_keeps_watching_a_held_pr_and_passes_on_the_landing_order():
+    wave = (ROOT / ".claude/skills/wave/SKILL.md").read_text()
+    order = wave.split("## Order")[1].split("## Held phases")[0]
+    held = wave.split("## Held phases")[1].split("## Updates")[0]
+    rule = next(line for line in order.splitlines() if "**Lands after:**" in line)
+    # The lead checks the same line, so without the answer Paul is asked twice.
+    assert "unless they already said" in rule and "answer together with the turn" in rule
+    # A held PR's turn is how Paul learns what it waits for, so that line can't hold it back.
+    assert "whose PR isn't held" in rule
+    failed = held.split("`gh` kept failing:")[1].split("Anything else:")[0]
+    assert "start the command again" in failed
+
+
+def test_a_held_pr_names_the_phases_it_has_to_wait_for():
+    # A PR held since `ready` never reaches the `land` step, which checks that line.
+    for path in (".claude/skills/deliver/SKILL.md", ".claude/agents/phase-lead.md"):
+        held = next(
+            line for line in (ROOT / path).read_text().splitlines() if line.startswith("| `held` |")
+        )
+        assert "`**Lands after:**`" in held, path
+    wave = (ROOT / ".claude/skills/wave/SKILL.md").read_text()
+    show = wave.split("## Held phases")[1].split("\n2. ")[0]
+    assert "wait for" in show
+    # The report can't contradict an answer Paul gave before the PR was held.
+    deliver = (ROOT / ".claude/skills/deliver/SKILL.md").read_text()
+    assert "unless Paul already said to land without it" in deliver
 
 
 def test_unfinished_ci_is_excused_only_inside_a_delivery():
