@@ -296,8 +296,9 @@ def test_a_folder_gone_while_its_rules_were_read_is_left_out(
     assert check_rules({"s": root}) == {}
 
 
+# Plain text: the cases below are about the scan, not the parser.
 _CITED = "zebrafish quorum ledger harmonica lantern"
-_WORDS = {"a.md": "pelican abacus marigold tundra", "b.md": _CITED, "c.md": "quokka marmalade"}
+_WORDS = {"a.txt": "pelican abacus marigold tundra", "b.txt": _CITED, "c.txt": "quokka marmalade"}
 
 
 async def _mapped(app, client, tmp_path: Path, **index) -> Path:
@@ -345,7 +346,7 @@ async def test_a_source_unplugged_during_a_scan_loses_nothing(core, tmp_path, mo
             resolve = Path.resolve
 
             def resolving(path, strict=False):
-                if path.name == "b.md":
+                if path.name == "b.txt":
                     unplug()
                 return resolve(path, strict)
 
@@ -383,9 +384,9 @@ async def test_a_source_that_stays_is_scanned_as_it_is(core, tmp_path, copy):
     app, client = core
     mirror = {"copy": True} if copy else {}
     folder = await _mapped(app, client, tmp_path, **mirror)
-    (folder / "a.md").unlink()
-    (folder / "c.md").write_text("# c\n\nedited words\n")
+    (folder / "a.txt").unlink()
+    (folder / "c.txt").write_text("# c\n\nedited words\n")
     job = await indexed(client, "demo", **({"path": str(folder), **mirror} if copy else {}))
     assert job["unavailable_sources"] == []
     statuses = {i["relative_path"]: i["status"] for i in job["items"]}
-    assert statuses == {"a.md": "missing", "b.md": "unchanged", "c.md": "indexed"}
+    assert statuses == {"a.txt": "missing", "b.txt": "unchanged", "c.txt": "indexed"}
