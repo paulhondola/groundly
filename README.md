@@ -11,7 +11,7 @@ Version 2 is a rebuild in progress. It isn't released, but it runs from this che
 | `apps/server` | Core application, HTTP API and worker lifecycle |
 | `apps/cli` | Launcher and terminal commands |
 | `apps/mcp` | MCP adapter for Groundly's HTTP API |
-| `apps/web` | SvelteKit application and static assets |
+| `apps/ui` | SvelteKit application and static assets |
 | `services/rag` | Document extraction, indexing, retrieval and reranking |
 | `services/bridge` | ACP v2 client that runs an agent for a page chore |
 | `services/sandbox` | Confines that agent with the operating system's sandbox |

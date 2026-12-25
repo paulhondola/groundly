@@ -1,10 +1,10 @@
-name: website
+name: web
 
-# Publishes website/ to GitHub Pages. ci.yml tests it, on the pull request.
+# Publishes web/ to GitHub Pages. ci.yml tests it, on the pull request.
 on:
   push:
     branches: [main]
-    paths: [website/**, .github/workflows/website.yml]
+    paths: [web/**, .github/workflows/web.yml]
   workflow_dispatch:
 
 concurrency:
@@ -19,24 +19,24 @@ jobs:
       contents: read
     defaults:
       run:
-        working-directory: website
+        working-directory: web
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
         with:
-          package_json_file: website/package.json
+          package_json_file: web/package.json
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*
           cache: pnpm
-          cache-dependency-path: website/pnpm-lock.yaml
+          cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
         env:
           BASE_PATH: /groundly # the site is at <owner>.github.io/groundly/
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: website/build
+          path: web/build
 
   deploy:
     needs: build

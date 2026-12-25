@@ -76,11 +76,11 @@ jobs:
             models-${{ runner.os }}-
       - run: uv run --locked pytest tests/browser -q
 
-  web:
+  ui:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: apps/web
+        working-directory: apps/ui
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -90,7 +90,7 @@ jobs:
         with:
           node-version: lts/*
           cache: pnpm
-          cache-dependency-path: apps/web/pnpm-lock.yaml
+          cache-dependency-path: apps/ui/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec vp lint
       - run: pnpm exec vp fmt --check
@@ -103,11 +103,11 @@ jobs:
           git add -N ../server/src/groundly_server/static
           git diff --exit-code ../server/src/groundly_server/static
 
-  website:
+  web:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: website
+        working-directory: web
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -117,7 +117,7 @@ jobs:
         with:
           node-version: lts/*
           cache: pnpm
-          cache-dependency-path: website/pnpm-lock.yaml
+          cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec vp lint
       - run: pnpm exec vp fmt --check
@@ -131,7 +131,7 @@ jobs:
         working-directory: .
       - run: uv run --locked playwright install --with-deps --only-shell chromium
         working-directory: .
-      - run: uv run --locked pytest tests/website -q
+      - run: uv run --locked pytest tests/web -q
         working-directory: .
 
   factory:

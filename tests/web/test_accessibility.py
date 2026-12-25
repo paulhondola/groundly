@@ -6,7 +6,7 @@ import base64
 import pytest
 from playwright.async_api import expect
 
-from tests.website.test_study import PICTURE, STORY
+from tests.web.test_study import PICTURE, STORY
 
 PAGES = ["index.html", "research.html", "engineering.html"]
 PHONES = [(390, 844), (320, 640), (768, 1024), (844, 390)]

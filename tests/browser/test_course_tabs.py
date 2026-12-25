@@ -621,7 +621,7 @@ async def test_an_unavailable_copied_source_has_no_files_included(site, page):
     source = files(page).locator("summary").filter(has_text="corpus")
     await expect(source).to_contain_text("unavailable")
     await page.route("**/api/subjects", copied)
-    await focus(page)
+    await page.reload()
     await expect(source).to_contain_text("Files not included")
     await expect(source).not_to_contain_text("unavailable")
 
