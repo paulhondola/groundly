@@ -66,7 +66,7 @@ const h = ease(a * 1.4 - this.delay[i] * 0.4), // staggered like a morph
 ```
 
 - `next()` draws first and then adds `dt / 1.3` to `a`, so the first picture is exactly the start. While the arrival runs, and for the one frame after it, `due` stays true. At 1 the arrival is dropped, so `draw()` is back to its normal path.
-- `pause(true)` and `calm(true)` drop the arrival. `scrub` and `show` leave it alone.
+- `arrive` wakes the swarm. `pause(true)`, `calm(true)` and the canvas going out of sight drop the arrival, so it can't play later over the scroll morph. `scrub` and `show` leave it alone.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -83,6 +83,7 @@ function run(frames: number, from = START) {
   play(from, frames);
   drawn = [];
   tick(from + (frames * 1000) / 60);
+  expect(drawn.length).toBe(50); // an empty picture would pass every comparison
   return centres();
 }
 const swarmAt = (top = 0) =>
@@ -91,7 +92,7 @@ const swarmAt = (top = 0) =>
 const corner = { t: 2, dots: Array.from({ length: 50 }, () => [10, 20, 2, 0.5]).flat() };
 ```
 
-"Plain" is a swarm without an arrival, run for the same frames. Its clock can be a frame behind, because it skips idle frames, so "lands on" means `furthest` < 3 px.
+"Plain" is a swarm without an arrival, woken with `pause(false)` and run for the same frames. The frame after them may be one it skips, so wake it again before the last. Swarms in one test share `drawn` and `pending`: destroy one before running the next. Its clock can be a frame behind, because it skips idle frames, so "lands on" means `furthest` < 3 px.
 
 | Test name | Assertions |
 | --- | --- |
@@ -100,8 +101,9 @@ const corner = { t: 2, dots: Array.from({ length: 50 }, () => [10, 20, 2, 0.5]).
 | `dots already in place stay there` | Run a swarm 10 frames, pass its `where()` to a new swarm's `arrive`; in each of the next 90 frames no dot moves more than 3 px from the frame before |
 | `scrolling during the arrival causes no jump` | `scrub(orb, book, 0)`, `arrive(corner)`, 30 frames, then `scrub(orb, book, 0.01)`: the next frame is within 25 px of the last, and more than 25 px from a swarm at the same scrub without an arrival |
 | `without places the dots start scattered around the shape` | After `arrive()` and one tick, every centre is within `1.25 * 111` px of (200, 150), light is 0.25, and `furthest` from a swarm without an arrival is > 50 |
-| `pausing or reduced motion ends the arrival` | For `pause(true)` and `calm(true)` after 10 frames: the next picture lands on plain, and `pending.size` is then 0 |
-| `reduced motion has no arrival` | With `still: true`, the picture after `arrive(corner)` equals the one without it |
+| `pausing or reduced motion ends the arrival` | For `pause(true)` and `calm(true)` after 10 frames: the next picture lands on plain. After `pause(true)`, `pending.size` is then 0. (`calm` alone doesn't pause; `SwarmCanvas` does that) |
+| `an arrival out of sight doesn't play later` | 10 frames, `sight` false, then `sight` true: the next picture lands on plain |
+| `reduced motion has no arrival` | With `still: true`, an explicit `draw()` gives the same picture before and after `arrive(corner)` |
 | `where gives the dots in the air` | `where()` is undefined before the first picture. 20 frames into an arrival, `where().dots` equals the drawn centres (3 digits) |
 | `places are the window's, not the canvas's` | `swarmAt(-300)`: after `arrive(corner)` and one tick, y is drawn at 320 and `where()` gives 20 |
 | `resizing during the arrival lands on the new layout` | Change the fake's `clientWidth` to 200 after 20 frames; after 90 more it lands on a plain swarm 200 px wide |
@@ -164,7 +166,7 @@ export function take(count: number): Spots | undefined;
 
 **Decisions**
 
-- `onScreen()`: the story's box has `top < innerHeight && bottom > 0`.
+- `onScreen()`: the middle of the shape is in the window. That is the top of the canvas's stage plus `view().y` of its height, between 0 and `innerHeight`. A sliver of the story doesn't count: its dots are above the window, and the next page would open empty.
 - A new `$effect` that reads only `swarm`, placed after the one that calls `follow`: when there is a swarm and `onScreen()`, call `swarm.arrive(take(count))`, inside `untrack`. It runs once, before the first picture.
 - `onpagehide` on the existing `<svelte:window>`: if `onScreen()` and `swarm?.where()` gives spots, `keep` them.
 - `SwarmCanvas.svelte` does not change.
@@ -178,11 +180,12 @@ export function take(count: number): Spots | undefined;
 | `test_a_reload_starts_scattered` | After Study, Research by link, then a reload: > 40 px from `test-last` |
 | `test_another_site_starts_scattered` | Study on `site`, then `subsite`'s Study (another port, so another origin), then `location.href` back to `site`'s Research: > 40 px from both `test-last` and calm |
 | `test_leaving_with_no_dots_on_screen_starts_scattered` | On Study, scroll to halfway between the two stories, check that no `.story` is on screen, and click Research in the top bar: > 40 px from both `test-last` and calm |
+| `test_leaving_with_a_sliver_of_the_story_starts_scattered` | The same with the last 50 px of the first story still showing |
 | `test_a_story_off_screen_does_not_arrive` | `research.html#results`: the first frame of the first story is < 15 px from calm |
 | `test_reduced_motion_has_no_arrival` | With reduced motion, Study to Research by link: the first frame equals calm, < 0.01 px |
-| `test_blocked_storage_is_no_error` | An init script makes `sessionStorage` throw; Study to Research by link shows its `h1` and draws (`DRAWN`), and the `problems` fixture stays empty |
+| `test_blocked_storage_is_no_error` | Without the recorder, which needs storage itself. An init script makes `sessionStorage` throw; Study to Research by link shows its `h1` and draws (`DRAWN`), and the `problems` fixture stays empty |
 
-- [ ] **Step 2: Run them.** In `web/`: `pnpm run build:test`. From the root: `uv run --locked pytest tests/web/test_arrival.py -q`. Expected: the first five fail and the last three pass already.
+- [ ] **Step 2: Run them.** In `web/`: `pnpm run build:test`. From the root: `uv run --locked pytest tests/web/test_arrival.py -q`. Expected: the first six fail and the last three pass already.
 - [ ] **Step 3: Implement** the change to `ScrollStory.svelte` and the README row.
 - [ ] **Step 4: Make the easing test wait for the arrival.** Before its first `scrollOn`, click `pause`, wait three frames, click it again and wait three more. Pausing ends the arrival, so the test measures only the easing. Its assertions stay as they are.
 - [ ] **Step 5: Build again and run the whole folder.** `uv run --locked pytest tests/web -q`. Expected: all pass, no skips. Then run `test_arrival.py` five times; all must pass.
