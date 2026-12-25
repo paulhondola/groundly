@@ -700,9 +700,19 @@ def _start_and_prepare(groundly_bin: str, home: Path, env: dict[str, str], port:
 
 
 def _stop_server(groundly_bin: str, env: dict[str, str]) -> None:
+    """Waits for Core to exit too. `groundly stop` returns as soon as start.json is gone, while
+    Core is still ending its services and writing to the home the caller reads or deletes next."""
+    running = read_start()
     stop_res = subprocess.run([groundly_bin, "stop"], env=env, check=False)
     if stop_res.returncode != 0:
         raise SystemExit(f"groundly stop failed with exit code {stop_res.returncode}")
+    if running is not None:
+        try:
+            psutil.Process(running.pid).wait(timeout=60)
+        except psutil.NoSuchProcess:
+            pass
+        except psutil.TimeoutExpired:
+            raise SystemExit("Core was still running 60 s after groundly stop") from None
 
 
 def _run_retrieval(
@@ -1301,9 +1311,7 @@ def run_bench(
 
             job_counts = _collect_job_counts(client)
 
-            stop_res = subprocess.run([groundly_bin, "stop"], env=env, check=False)
-            if stop_res.returncode != 0:
-                raise SystemExit(f"groundly stop failed with exit code {stop_res.returncode}")
+            _stop_server(groundly_bin, env)
             stopped = True
         finally:
             if started_by_us and not stopped:
