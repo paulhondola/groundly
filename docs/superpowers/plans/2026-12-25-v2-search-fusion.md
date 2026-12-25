@@ -33,7 +33,7 @@ Run with `/deliver`.
 - The MCP tools, their descriptions and results don't change, and neither does the page.
 - Nothing from the spec's Later list: no `pm` comparison, no contribution of each channel in `--explain`.
 - No index is rebuilt and no database schema changes.
-- From Task 9 on, a commit that can change what Task 9 recorded, a review fix included, repeats these steps of it before the next review, with a new copy of the material:
+- From Task 9 on, a commit that can change what Task 9 recorded, a review fix included, repeats these steps of it before the next review, with a new copy of the material that is removed again afterwards:
   - `R/fusion/`, `R/channels.py`, `R/retrieval.py`, `R/profiles.py`: steps 2, 3 and 5.
   - `R/app.py`, `C/rag.py`, `S/infra/rag.py`, `S/modules/grounding/`, `S/modules/retrieval/`, the route `search` in `S/hosts/api.py`, `Client.search`: step 2.
   - `bench/topic_gate.py`, `bench/question_gate.py`, `bench/acceptance/gate_decisions.py`: step 2. If what they save changed, the base runs again too, with the changed scripts on Task 1's last commit in a temporary worktree.
@@ -483,4 +483,4 @@ No real Claude runs. Use the Mac that ran Task 1's benchmarks. If a check fails 
 
 - [ ] **Step 5: Fill the table under "Proving the extension".** One row at a time, from `git show --numstat` of this branch's commits. "Base" is the commit before Task 2's first. Task 1 belongs to "Gate benchmark scripts" and Task 7 to "Comparison script", each with its tests. "Documents" holds Task 8's files, and names this spec without counting its lines, because this step changes it. These three rows don't decide the claim. Count generated files (`openapi.json`, `schema.d.ts`) apart in the same cell. The extension's row holds the file and the table's lines, "Its tests" the tests of the same commit. "Later fixes" says "none", or names each. Below the table, one sentence says whether the claim held, by the spec's own rule, and what the supporting changes were for.
 
-- [ ] **Step 6: Commit.** The message says which commit each check ran on, what was run and what was seen. Copy the result files of steps 2 and 3 to `bench/results/` of the main checkout, where `index-presets` finds the decisions it compares with. They are never committed. Then remove `bench/reference` from this checkout: it is a copy.
+- [ ] **Step 6: Remove the material and commit.** Remove `bench/reference` from this checkout: it is a copy. The commit's message says which commit each check ran on, what was run and what was seen.
