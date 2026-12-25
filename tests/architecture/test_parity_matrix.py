@@ -111,3 +111,23 @@ def test_phase_eight_a_capabilities_name_v2_tests():
     for name in eight_a:
         _, _, _, phase, status, _, tests = rows[name]
         assert phase == "8" and status == "redesigned" and tests, name
+
+
+def test_phase_eight_d_capabilities_name_v2_tests():
+    eight_d = {
+        "/": "tests/browser/test_sidebar.py::test_the_root_opens_the_last_course_or_the_first_that_opens",
+        "/s/{subject}": "tests/browser/test_course_tabs.py::test_the_open_tab_is_in_the_address",
+        "Header status pill": "tests/browser/test_status_group.py::test_the_group_shows_each_state",
+        "Appearance: dark, light or the computer's setting": (
+            "tests/browser/test_appearance.py::test_a_stored_choice_beats_the_computers_setting"
+        ),
+        "Run queue": "tests/browser/test_sidebar.py::test_stop_on_a_row_stops_its_run",
+        "progress": "tests/integration/test_practice_tools.py::test_the_tool_and_the_page_name_the_same_topic",
+        "GET /api/subjects": "tests/server/test_subject_commands.py::test_a_damaged_database_costs_only_its_own_course",
+    }
+    rows = {row[0]: row for row in _table("Capabilities")}
+    for name, evidence in eight_d.items():
+        _, _, _, _, status, decision, tests = rows[name]
+        assert status == "redesigned" and "8d" in decision and evidence in tests, name
+    for name in ("Header status pill", "Appearance: dark, light or the computer's setting"):
+        assert rows[name][3] == "8", name

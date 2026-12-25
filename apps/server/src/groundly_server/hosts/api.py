@@ -24,6 +24,7 @@ from groundly_contracts.api import (
     DrawnTest,
     Empty,
     ExportInfo,
+    FileCounts,
     ImportBody,
     ImportInfo,
     ImportInfoBody,
@@ -38,6 +39,7 @@ from groundly_contracts.api import (
     RunEvent,
     RunRequest,
     SearchResult,
+    Standings,
     Status,
     SubjectInfo,
     SubjectList,
@@ -86,6 +88,7 @@ from groundly_server.modules.practice import (
     DrawTest,
     GetAttempt,
     GetProgress,
+    GetStandings,
     Given,
     InvalidTest,
     ListAttempts,
@@ -215,6 +218,11 @@ async def _needs_origin(request: Request) -> None:
         raise HTTPException(403, "this route is for the page")
 
 
+@router.get("/progress")
+async def standings(mediator: FromDishka[Mediator]) -> Standings:
+    return await mediator.send(GetStandings())
+
+
 @router.get("/subjects/{subject}/progress")
 async def progress(subject: str, mediator: FromDishka[Mediator]) -> SubjectProgress:
     return await mediator.send(GetProgress(subject))
@@ -298,10 +306,14 @@ def _job_data(job: Job, **detail: object) -> dict[str, object]:
     return data
 
 
-def _job_info(job: Job, linked: str | None = None) -> JobInfo:
+def _files(counts: tuple[int, int] | None) -> FileCounts | None:
+    return None if counts is None else FileCounts(read=counts[0], failed=counts[1])
+
+
+def _job_info(job: Job, linked: str | None = None, files: tuple[int, int] | None = None) -> JobInfo:
     data = _job_data(job)
     data.pop("cache_warnings", None)
-    return JobInfo.model_validate({**data, "linked": linked})
+    return JobInfo.model_validate({**data, "linked": linked, "files": _files(files)})
 
 
 @router.post("/subjects/{subject}/index", status_code=202)
@@ -321,12 +333,14 @@ async def index(subject: str, body: IndexBody, mediator: FromDishka[Mediator]) -
 
 @router.get("/jobs")
 async def jobs(mediator: FromDishka[Mediator]) -> JobList:
-    return JobList(jobs=[_job_info(j) for j in await mediator.send(ListJobs())])
+    listed = await mediator.send(ListJobs())
+    return JobList(jobs=[_job_info(j.job, files=j.files) for j in listed])
 
 
 @router.get("/jobs/{job_id}")
 async def job(job_id: int, mediator: FromDishka[Mediator]) -> JobDetail:
-    found, items = await mediator.send(GetJob(job_id))
+    listed, items = await mediator.send(GetJob(job_id))
+    found = listed.job
     cache = CacheStats(
         hits=sum(i.cache.hits for i in items),
         misses=sum(i.cache.misses for i in items),
@@ -340,6 +354,7 @@ async def job(job_id: int, mediator: FromDishka[Mediator]) -> JobDetail:
     return JobDetail.model_validate(
         {
             **_job_data(found, steps=steps, summary=summary),
+            "files": _files(listed.files),
             "items": items,
             "cache": cache,
             "cache_warnings": found.cache_warnings or [],

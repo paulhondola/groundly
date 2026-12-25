@@ -440,13 +440,20 @@ class FakeSubjects:
                     materials=4,
                     indexed=True,
                     mapped=True,
+                    created_at="t",
                     sources=[
                         SourceInfo(name="corpus", available=False),
                         SourceInfo(name="labs", available=True),
                     ],
                 ),
                 SubjectInfo(
-                    name="db", title=None, materials=0, sources=[], indexed=False, mapped=False
+                    name="db",
+                    title=None,
+                    materials=0,
+                    sources=[],
+                    indexed=False,
+                    mapped=False,
+                    created_at="t",
                 ),
             ],
             broken=[BrokenSubject(name="ml", error="sources.toml: file: bad")],
@@ -455,7 +462,13 @@ class FakeSubjects:
     def title(self, subject, title):
         self.calls.append(("title", subject, title))
         return SubjectInfo(
-            name=subject, title=title, materials=0, sources=[], indexed=False, mapped=False
+            name=subject,
+            title=title,
+            materials=0,
+            sources=[],
+            indexed=False,
+            mapped=False,
+            created_at="t",
         )
 
     def remove(self, subject):
@@ -1246,6 +1259,22 @@ def test_jobs_lists_a_run_with_its_flow_and_counts(fake, monkeypatch):
     assert fake.calls == [], "a run needs no request of its own"
 
 
+def test_a_working_run_that_stored_nothing_shows_no_counts(fake, monkeypatch):
+    listed = [
+        _run(3, "running", "write", _writes(rejected=3), topic_id=3),
+        _run(2, "cancelling", "map", _writes()),
+        _run(1, "running", "grade", _writes(reviews=2)),
+    ]
+    monkeypatch.setattr(fake, "jobs", lambda self: JobList(jobs=listed))
+    r = CliRunner().invoke(app, ["jobs"])
+    assert r.exit_code == 0, r.output
+    assert r.output.splitlines() == [
+        "3  run  os  running  write run  topic 3",
+        "2  run  os  cancelling  map run",
+        "1  run  os  running  grade run  2 reviews",
+    ]
+
+
 def test_retrying_a_run_prints_the_refusal_and_exits_1(fake, monkeypatch):
     refusal = "job 7 is an agent run — start it again from the page"
 
@@ -1547,6 +1576,7 @@ def test_text_from_the_server_is_printed_without_control_characters(importer, mo
                     sources=[],
                     indexed=True,
                     mapped=False,
+                    created_at="t",
                 )
             ],
             broken=[],

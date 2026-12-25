@@ -25,8 +25,8 @@ Read these before changing code. Claude Code loads them automatically; other age
 | `apps/server` | Core: application, HTTP API, `/mcp`, job manager, worker lifecycle |
 | `apps/cli` | Terminal commands, an HTTP client of Core |
 | `apps/mcp` | Stdio relay to Core's `/mcp` |
-| `apps/web` | SvelteKit static SPA, built output committed into the server package |
-| `website` | Public website: a standalone, pre-rendered SvelteKit project, never part of the install |
+| `apps/ui` | SvelteKit static SPA, built output committed into the server package |
+| `web` | Public website: a standalone, pre-rendered SvelteKit project, never part of the install |
 | `services/rag` | Extraction, indexing, embeddings, retrieval, reranking |
 | `services/bridge` | ACP bridge: agent profiles, binary checks, the permission seam, a run's events |
 | `services/sandbox` | Sandbox: starts an agent confined, relays its stdio, ends its process tree |

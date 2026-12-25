@@ -1,6 +1,6 @@
 # Swarm objects
 
-Every object the silver dots become on the website. Run the site and open `/swarm` to see them all. The shapes are in [website/src/lib/swarm/objects/](../../../website/src/lib/swarm/objects/), one file each, and the renderer is in [swarm.ts](../../../website/src/lib/swarm/swarm.ts).
+Every object the silver dots become on the website. Run the site and open `/swarm` to see them all. The shapes are in [web/src/lib/swarm/objects/](../../../web/src/lib/swarm/objects/), one file each, and the renderer is in [swarm.ts](../../../web/src/lib/swarm/swarm.ts).
 
 | Object | Id | Action | Status |
 | --- | --- | --- | --- |
@@ -28,4 +28,4 @@ swarm.show(connectPlug, 'terminal')
 swarm.scrub(book, connectPlug, .4, 'terminal') // hold a morph 40% of the way, for scrolling
 ```
 
-To add an object, add a file to `website/src/lib/swarm/objects/` that exports it, with a `build` that returns the dots, a line in `website/src/lib/swarm/catalogue.ts`, and a row here.
+To add an object, add a file to `web/src/lib/swarm/objects/` that exports it, with a `build` that returns the dots, a line in `web/src/lib/swarm/catalogue.ts`, and a row here.

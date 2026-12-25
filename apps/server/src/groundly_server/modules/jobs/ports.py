@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Protocol
 
@@ -21,6 +21,16 @@ class JobStore(Protocol):
 
     async def recent(self, limit: int = 50) -> list[Job]:
         """Newest first."""
+        ...
+
+    async def listed(self, limit: int) -> list[Job]:
+        """Newest first, each once: the newest `limit` jobs, every unfinished job, and the job
+        that finished last without being cancelled of each subject, kind, flow and set of
+        sources."""
+        ...
+
+    async def file_counts(self, job_ids: Sequence[int]) -> dict[int, tuple[int, int]]:
+        """Files read and failed by job id; a job without items is absent."""
         ...
 
     async def since(self, created_at: str) -> list[Job]:

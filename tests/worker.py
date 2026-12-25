@@ -20,11 +20,13 @@ class FixedWorker:
 
     def __init__(self, client: httpx.AsyncClient) -> None:
         self._client = client
+        self.now = WorkerState("running", None, None)  # a test may set what the status reads
+        self.mute = False  # set it, and the health probe gets no answer
         self.on_idle: Callable[[], Awaitable[None]] | None = None
 
     @property
     def state(self) -> WorkerState:
-        return WorkerState("running", None, None)
+        return self.now
 
     @asynccontextmanager
     async def use(self, work: str) -> AsyncIterator[httpx.AsyncClient]:
@@ -36,6 +38,8 @@ class FixedWorker:
             raise RagUnavailable() from exc
 
     async def health(self) -> WorkerHealth | None:
+        if self.mute:
+            return None
         try:
             response = await self._client.get("/health", headers=inject_headers({}), timeout=0.5)
         except (httpx.HTTPError, RuntimeError):
@@ -65,16 +69,19 @@ class FixedService:
     ) -> None:
         self._client = client
         self._unavailable = unavailable
-        self._state = state
+        self.now = WorkerState(state, None, None)  # a test may set what the status reads
+        self.answers = False  # whether the health probe gets an answer
+        self.used: list[str] = []  # the work of every use, which would start the real service
         self.broken: RuntimeError | None = None  # set it, and every use fails with it
         self.on_idle: Callable[[], Awaitable[None]] | None = None
 
     @property
     def state(self) -> WorkerState:
-        return WorkerState(self._state, None, None)
+        return self.now
 
     @asynccontextmanager
     async def use(self, work: str) -> AsyncIterator[httpx.AsyncClient]:
+        self.used.append(work)
         if self.broken is not None:
             raise self.broken
         try:
@@ -85,7 +92,7 @@ class FixedService:
             raise self._unavailable() from exc
 
     async def health(self) -> object | None:
-        return None
+        return "answered" if self.answers else None
 
     async def stop_if_idle(self) -> bool:
         return False
