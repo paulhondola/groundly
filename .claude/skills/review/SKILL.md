@@ -30,6 +30,8 @@ Use the host's native agent tool with these exact types. Start fresh contexts wi
 - usability-reviewer
 - requirements-reviewer
 
+If the plan's header names a card, tell every reviewer which one. "A spec that covers several cards" in the protocol then says which items of the spec count.
+
 Run all ten, even for small changes, except in a later round of a delivery. Start them in one reply so they run in parallel, or as many at a time as the host allows. Retry failed dispatch once where possible. Do not silently substitute generic reviews. Record a missing brief, exhausted dispatch, empty reply, wrong role or wrong revision as failed. Never infer approval from silence. A missing optional plugin alone is fine when equivalent checks are documented.
 
 ## Later rounds of a delivery

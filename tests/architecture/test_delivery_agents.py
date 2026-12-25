@@ -249,3 +249,21 @@ def test_unfinished_ci_is_excused_only_inside_a_delivery():
     # Outside `/deliver` nothing stops a merge while CI runs.
     protocol = (ROOT / ".claude/skills/review/protocol.md").read_text()
     assert "In a delivery, CI that hasn't finished isn't a gap" in protocol
+
+
+SHARED_SPEC = "A spec that covers several cards"
+SHARED_SPEC_READERS = (
+    ".claude/skills/review/SKILL.md",
+    ".claude/agents/requirements-reviewer.md",
+    ".claude/agents/plan-checker.md",
+    ".claude/agents/implementer.md",
+)
+
+
+def test_a_card_is_judged_on_its_own_items():
+    protocol = (ROOT / ".claude/skills/review/protocol.md").read_text()
+    section = protocol.split(f"## {SHARED_SPEC}\n", 1)[1].split("\n## ", 1)[0]
+    for words in ("`**Card:**`", "isn't missing", "until another card lands", "whole list"):
+        assert words in section, words
+    for path in SHARED_SPEC_READERS:
+        assert SHARED_SPEC in (ROOT / path).read_text(), path

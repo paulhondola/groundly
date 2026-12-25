@@ -59,9 +59,9 @@ Not included: [issue 85](https://github.com/paulhondola/groundly/issues/85). The
 **Interfaces:**
 - Produces: the protocol section `## A spec that covers several cards`, the plan header line `**Card:** `<key>`, [#<number>](<issue URL>)`, and the test tuple `SHARED_SPEC_READERS`, which Tasks 2 and 3 extend.
 
-- [ ] **Step 1: Prepare the branch.** If `git status` shows anything but this plan, or the reflog shows another session at work, stop and ask Paul. Then `git switch feature-cards`, `git merge origin/main`, and commit this plan alone. Expected: a clean merge that adds only the design and the board plan to `main`.
+- [x] **Step 1: Prepare the branch.** If `git status` shows anything but this plan, or the reflog shows another session at work, stop and ask Paul. Then `git switch feature-cards`, `git merge origin/main`, and commit this plan alone. Expected: a clean merge that adds only the design and the board plan to `main`.
 
-- [ ] **Step 2: Write the failing test**
+- [x] **Step 2: Write the failing test**
 
 ```python
 SHARED_SPEC = "A spec that covers several cards"
@@ -82,9 +82,9 @@ def test_a_card_is_judged_on_its_own_items():
         assert SHARED_SPEC in (ROOT / path).read_text(), path
 ```
 
-- [ ] **Step 3: Run it.** `uv run --locked pytest tests/architecture/test_delivery_agents.py -q`. Expected: this test fails with `IndexError`, and the others pass.
+- [x] **Step 3: Run it.** `uv run --locked pytest tests/architecture/test_delivery_agents.py -q`. Expected: this test fails with `IndexError`, and the others pass.
 
-- [ ] **Step 4: Add the section to `protocol.md`,** between "What a blocker breaks" and "Reply", with this text:
+- [x] **Step 4: Add the section to `protocol.md`,** between "What a blocker breaks" and "Reply", with this text:
 
 ```markdown
 ## A spec that covers several cards
@@ -100,15 +100,15 @@ A component's spec can serve several cards, and each card is one PR. The plan's 
 Without the `**Card:**` line, or when no item has a key, the whole list counts.
 ```
 
-- [ ] **Step 5: Point the readers to it.** Each names the section and its file, and adds only this:
+- [x] **Step 5: Point the readers to it.** Each names the section and its file, and adds only this:
   - `review/SKILL.md`, "Independent assignments": if the plan names a card, tell every reviewer which.
   - `requirements-reviewer.md`: only this card's **Must** items are mandatory, and the criterion map lists only this card's. "Separate future phases" also covers other cards. The spec outranks the card's issue, as it outranks the plan.
   - `plan-checker.md`, step 1: read the whole spec, then list only the statements of this card: its items, the design text they rest on, and what happens until other cards land. Step 10: only the checks left to Paul that count for this card. Return: `contradicted` also covers building another card's item, and `spec gap` covers an item without one clear card and design text whose card can't be told.
   - `implementer.md`, step 3: an item with another card's key isn't a difference from the spec, and isn't built, like a **Later** item.
 
-- [ ] **Step 6: Run the file again.** Expected: all pass. Run `ruff check` and `ruff format --check` on the test file.
+- [x] **Step 6: Run the file again.** Expected: all pass. Run `ruff check` and `ruff format --check` on the test file.
 
-- [ ] **Step 7: Commit** as `docs(factory): judge a card on its own items of a shared spec`.
+- [x] **Step 7: Commit** as `docs(factory): judge a card on its own items of a shared spec`.
 
 ### Task 2: Plan a card or a component
 
