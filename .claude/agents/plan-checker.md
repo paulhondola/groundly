@@ -16,8 +16,10 @@ The implementers see one task each and do what it says, so a wrong condition in 
 5. Look for gaps in the spec itself: a state the design introduces in one place and forgets in another.
 6. For every check, yes or id a step relies on, ask what happens if the thing changes before the action that depends on it. If neither document says, that is a `spec gap`.
 7. For every security control, find the step that proves its effect where it is received, not that the value was built. Check that each fake records what it is sent. A control nothing proves is `missing`.
-8. If the phase talks to an outside program, find the gate that runs the real one once, as soon as the path works from end to end. If there is none, or it comes after the last task, that is `missing`.
+8. If the phase talks to an outside program, find the step that runs the real one once, as soon as the path works from end to end. If there is none, or it comes after the last task, that is `missing`.
 9. CI runs the full suite. A step that orders a full suite, or tests its task can't affect, is a `conflict`.
+10. Look at every check left to Paul, in the spec and the plan. The only reasons are the three in step 4 of `.claude/skills/phase/SKILL.md`: Judgment, Access and Consequences. One without such a reason, or that an agent could run, is a `conflict`. Using the page, using the real Claude or being manual isn't a reason. A real run of Claude without a limit on the header's `**Approved runs:**` line, or a check step that doesn't say what to look for, is `missing`.
+11. Compare the plan's files with every other open plan and phase branch (`git worktree list`, `gh pr list`, `git diff origin/main...<branch>`). A function both change that the header's `**Shared code:**` line doesn't name is `missing`. Generated files don't count.
 
 If you get a commit and a first open task, `main` was taken in halfway through the plan. Check only that task and the ones after it, against the code at that commit: every path, name and signature they rely on, and every outcome that code now changes.
 

@@ -248,18 +248,18 @@ def shared_docling(request, shared_extractors):
   - ``**Shared code:** `<path>` `<function>` with `<phase>`; `<phase>` lands second``, where the second can be this phase
 - Produces: the heading `## Live checks` in `implementer.md`. `review-fixer.md` points to it.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_agents_run_every_check_they_can`: the phase skill contains `**Judgment:**`, `**Access:**`, `**Consequences:**` and `Check it for real`. `**Approved runs:**` is in the phase skill, the deliver skill, the implementer, the `review-fixer` and the plan-checker. `## Live checks` is in the implementer, and `Live checks` in the `review-fixer`. No `.md` file in `.claude/agents` or `.claude/skills` contains "needs Paul when it uses an account or quota" or "A gate that needs Paul, or inputs".
   - `test_a_plan_names_its_shared_code`: `**Shared code:**` is in the phase skill and the plan-checker.
-- [ ] **Step 2: Run them.** `uv run --locked pytest tests/architecture/test_delivery_agents.py -q`. Expected: both fail.
-- [ ] **Step 3: Edit `phase`.**
+- [x] **Step 2: Run them.** `uv run --locked pytest tests/architecture/test_delivery_agents.py -q`. Expected: both fail.
+- [x] **Step 3: Edit `phase`.**
   - **Step 4, Spec:** an agent runs every check, unless it is one of the three kinds in the design's "Who runs a check", copied with their bold names. Using the page, using the real Claude or being manual isn't a reason. A check an agent can run is an ordinary criterion. Only the others stand under "Paul", each with its reason beside it.
   - **Step 5, the rule about outside programs:** the first real run is the first step of the next task, as soon as the path works from end to end. "and that it needs Paul when it uses an account or quota" goes. The sentence about fakes stays.
   - **Step 5, a new rule:** the remaining agent checks form the last task, "Check it for real". Each check step says what to prepare, what to do, what to look for and the most real runs it may use. A behavior that a test can cover still gets its test.
   - **Step 5, a new rule:** `/phase` sets the limit on `**Approved runs:**` without asking: what the check needs, plus one repeat.
   - **Step 5, before the two plan-checkers start:** compare the plan's files with every other open plan and phase branch (`git worktree list`, `gh pr list`, `git diff origin/main...<branch>`). Name each function both change, and which phase lands second, on `**Shared code:**`. Generated files don't count.
   - **Step 6:** show Paul the approved runs, the checks left to them with each reason, and the shared code. Typing `/deliver` or `/wave` approves the runs with the plan.
-- [ ] **Step 4: Edit the delivery texts.**
+- [x] **Step 4: Edit the delivery texts.**
   - **`implementer`, step 2:** "A gate that needs Paul, or inputs you don't have" becomes: a gate that only Paul can pass, or inputs you don't have. A live check within `**Approved runs:**` isn't a reason to return `blocked`.
   - **`implementer`, new section `## Live checks`:** the design's "How an agent runs one", in full. Add that every started run counts, also a failed or stopped one, that the number used goes into the commit message and the note, also when the task isn't finished, and that a used-up limit, an unknown count or a failed sign-in is `blocked`.
   - **`review-fixer`:** a fix that can change what a live check covered repeats that check as `## Live checks` in `.claude/agents/implementer.md` says, within what is left of `**Approved runs:**`.
@@ -270,7 +270,7 @@ def shared_docling(request, shared_extractors):
   - **`plan-checker`, new checks:** a check left to Paul without one of the three reasons, or that an agent could run, is a `conflict`. A real run without a limit on `**Approved runs:**`, or a check step that doesn't say what to look for, is `missing`. So is a function that another open plan or phase branch also changes and `**Shared code:**` doesn't name. Check 8 stays, with "gate" replaced by "step".
   - **README:** Plan gets one sentence each for the approved runs, the checks left to Paul and the shared code. Deliver says that agents run the live checks and record what they saw.
   - **Newest retrospective**, two "Check next time" lines. First: compare CI failures and test time with 8a and 9a. If failures that a local run would have caught cost more than the rules save, change the rules. Second: list every question Paul was asked that an agent could have settled, and every fault Paul found that an agent's check had passed. Any of the second kind reopens the idea of a separate checker agent.
-- [ ] **Step 5: Run** `uv run --locked pytest tests/architecture/test_delivery_agents.py -q`. Expected: pass.
+- [x] **Step 5: Run** `uv run --locked pytest tests/architecture/test_delivery_agents.py -q`. Expected: pass.
 - [ ] **Step 6: Try the new `plan-checker`** on `docs/superpowers/plans/2026-12-22-v2-phase-8d-new-page.md`, on `main` by then. A session keeps the agent files it started with, so start a `plan-checker` that is told to read the changed `.claude/agents/plan-checker.md` first and follow it. Expected: it reports the gate of Task 10 as a check an agent can run, and accepts criterion 41, the real study session, as Paul's. If not, correct its text and try once more. The 8d plan stays as it is.
 - [ ] **Step 7: Commit**, `docs(factory): let agents run every check they can`.
 - [ ] **Step 8: Run the project review** (`/review`), fix confirmed blockers, and ask Paul to push and open the PR. Paul merges it.

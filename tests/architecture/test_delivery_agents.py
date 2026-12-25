@@ -178,3 +178,32 @@ def test_ci_runs_the_full_suite_and_agents_do_not():
         for path in (ROOT / ".claude" / folder).rglob("*.md"):
             ordered = re.search(r"(?i)(?<!never )run the full suite", path.read_text())
             assert not ordered, path
+
+
+def test_agents_run_every_check_they_can():
+    text = {
+        name: (ROOT / ".claude" / path).read_text()
+        for name, path in {
+            "phase": "skills/phase/SKILL.md",
+            "deliver": "skills/deliver/SKILL.md",
+            "implementer": "agents/implementer.md",
+            "review-fixer": "agents/review-fixer.md",
+            "plan-checker": "agents/plan-checker.md",
+        }.items()
+    }
+    # The only reasons to leave a check to Paul.
+    for words in ("**Judgment:**", "**Access:**", "**Consequences:**", "Check it for real"):
+        assert words in text["phase"], words
+    assert [name for name, body in text.items() if "**Approved runs:**" not in body] == []
+    assert "## Live checks" in text["implementer"]
+    assert "Live checks" in text["review-fixer"]
+    for folder in ("agents", "skills"):
+        for path in (ROOT / ".claude" / folder).rglob("*.md"):
+            body = path.read_text()
+            assert "needs Paul when it uses an account or quota" not in body, path
+            assert "A gate that needs Paul, or inputs" not in body, path
+
+
+def test_a_plan_names_its_shared_code():
+    for path in (".claude/skills/phase/SKILL.md", ".claude/agents/plan-checker.md"):
+        assert "**Shared code:**" in (ROOT / path).read_text(), path
