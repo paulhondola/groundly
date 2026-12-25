@@ -2,14 +2,18 @@
 refused. Runs on Windows too."""
 
 import os
+import sqlite3
 import time
 import unicodedata
 from pathlib import Path
 
 import pytest
+from fastmcp import Client
 from groundly_server.modules.indexing import IgnoreRulesFaulty, application
 from groundly_server.modules.indexing.application import check_rules, read_rules
 from groundly_server.modules.indexing.domain import MAX_RULES_BYTES, parse_rules
+
+from tests.conftest import indexed
 
 
 def _nfd(text: str) -> str:
@@ -290,3 +294,98 @@ def test_a_folder_gone_while_its_rules_were_read_is_left_out(
 
     monkeypatch.setattr(application, "read_rules", unplug)
     assert check_rules({"s": root}) == {}
+
+
+_CITED = "zebrafish quorum ledger harmonica lantern"
+_WORDS = {"a.md": "pelican abacus marigold tundra", "b.md": _CITED, "c.md": "quokka marmalade"}
+
+
+async def _mapped(app, client, tmp_path: Path, **index) -> Path:
+    """Subject `demo` over a folder of three files, with a topic that cites b.md."""
+    folder = tmp_path / "corpus"
+    folder.mkdir()
+    for name, words in _WORDS.items():
+        (folder / name).write_text(f"# {name[0]}\n\n{words}\n")
+    await indexed(client, "demo", path=str(folder), **index)
+    async with Client(app.state.mcp) as mcp:
+        tree = [{"title": "zebrafish quorum ledger", "summary": _CITED}]
+        r = await mcp.call_tool("submit_tree", {"subject": "demo", "tree": tree})
+        assert r.structured_content["accepted"], r.structured_content
+    return folder
+
+
+async def _kept(client, tmp_path: Path):
+    """The rows, the passages and the state of the topic's evidence."""
+    subject = tmp_path / "home" / "subjects" / "demo"
+    found = []
+    for db, tables in (("subject.db", ("materials", "index_outcomes")), ("index.db", ("chunks",))):
+        conn = sqlite3.connect(next(subject.rglob(db)))
+        found += [conn.execute(f"SELECT * FROM {t} ORDER BY 1").fetchall() for t in tables]
+        conn.close()
+    tree = (await client.get("/api/subjects/demo/tree")).json()
+    return found, [s["state"] for s in tree["topics"][0]["sources"]]
+
+
+@pytest.mark.parametrize("when", ["walk", "walk, empty folder left", "stat", "hash"])
+async def test_a_source_unplugged_during_a_scan_loses_nothing(core, tmp_path, monkeypatch, when):
+    app, client = core
+    folder = await _mapped(app, client, tmp_path)
+    before = await _kept(client, tmp_path)
+    assert before[1] == ["current"]
+    away = tmp_path / "away"
+
+    def unplug():
+        if not away.exists():
+            folder.rename(away)
+            if when == "walk, empty folder left":
+                folder.mkdir()
+
+    with monkeypatch.context() as patched:
+        if when == "stat":  # between the walk's `is_file` and its `stat`
+            resolve = Path.resolve
+
+            def resolving(path, strict=False):
+                if path.name == "b.md":
+                    unplug()
+                return resolve(path, strict)
+
+            patched.setattr(Path, "resolve", resolving)
+        else:
+            name = "digest" if when == "hash" else "DiskFile"
+            real = getattr(application, name)
+            if when == "hash":
+                for file in folder.iterdir():
+                    os.utime(file, (1, 1))  # a new time: the scan hashes the file again
+
+            def unplugging(*args):
+                unplug()
+                return real(*args)
+
+            patched.setattr(application, name, unplugging)
+        job = await indexed(client, "demo")
+    assert away.exists()
+    assert (job["state"], job["items"], job["unavailable_sources"]) == ("succeeded", [], ["corpus"])
+    assert await _kept(client, tmp_path) == before
+
+    if folder.exists():
+        folder.rmdir()
+    away.rename(folder)
+    job = await indexed(client, "demo")
+    assert job["unavailable_sources"] == []
+    assert [i["status"] for i in job["items"]] == ["unchanged"] * 3
+    assert (await _kept(client, tmp_path))[1] == ["current"]
+
+
+@pytest.mark.parametrize("copy", [False, True])
+async def test_a_source_that_stays_is_scanned_as_it_is(core, tmp_path, copy):
+    """A deleted file is missing, and neither the folder nor the copy that replaced another one
+    counts as unplugged."""
+    app, client = core
+    mirror = {"copy": True} if copy else {}
+    folder = await _mapped(app, client, tmp_path, **mirror)
+    (folder / "a.md").unlink()
+    (folder / "c.md").write_text("# c\n\nedited words\n")
+    job = await indexed(client, "demo", **({"path": str(folder), **mirror} if copy else {}))
+    assert job["unavailable_sources"] == []
+    statuses = {i["relative_path"]: i["status"] for i in job["items"]}
+    assert statuses == {"a.md": "missing", "b.md": "unchanged", "c.md": "indexed"}

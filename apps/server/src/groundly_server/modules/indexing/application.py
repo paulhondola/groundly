@@ -17,6 +17,7 @@ from typing import Literal
 from uuid import uuid4
 
 from groundly_contracts.api import CacheWarning, FileOutcome, IndexResult
+from groundly_contracts.paths import without_path
 from groundly_contracts.rag import (
     RagFile,
     RagFileOutcome,
@@ -209,7 +210,10 @@ def walk_source(root: Path, rules: IgnoreRules | None = None) -> Walk | None:
             if not path.resolve().is_relative_to(root):
                 outside.append(rel)
                 continue
-            st = path.stat()
+            try:
+                st = path.stat()
+            except FileNotFoundError:  # gone since `is_file`
+                continue
             files[rel] = DiskFile(rel, path, st.st_size, st.st_mtime_ns)
     if "." in unlisted:  # the root itself cannot be listed: the source is unreachable
         return None
@@ -239,6 +243,8 @@ def digest(f: DiskFile) -> str:
         return hashlib.file_digest(fh, "sha256").hexdigest()
 
 
+_UNSHOWN_WORKER_CAUSE = "the file couldn't be read — index the subject again"
+
 Status = Literal["indexed", "failed", "skipped", "unchanged", "missing", "returned"]
 
 
@@ -258,6 +264,22 @@ def _outcome(
         chunks=chunks,
         error=error,
     )
+
+
+def _folder(root: Path) -> os.stat_result | None:
+    try:
+        return os.stat(root)
+    except OSError:
+        return None
+
+
+def _stayed(root: Path, before: os.stat_result | None) -> bool:
+    """Whether `root` can still be reached and is the folder `before` describes. A drive unplugged
+    during a scan drops names from the walk, fails reads, or leaves an empty folder behind."""
+    after = _folder(root)
+    if before is None or after is None:
+        return False
+    return os.path.samestat(before, after) and _reachable(root)
 
 
 def _scan(
@@ -288,21 +310,26 @@ def _scan(
             continue
         # A source `checked` lacks was unreachable then: its rules were not read, so it waits.
         rules = checked.get(source.name)
+        before = _folder(source.path)
         walk = walk_source(source.path, rules) if source.name in checked else None
         if walk is None:
             plans.append(plan_source(source.name, None, known, digest))
             continue
-        plans.append(
-            plan_source(
-                source.name,
-                walk.files,
-                known,
-                digest,
-                unlisted=walk.unlisted,
-                indexed=indexed.get(source.name, {}),
-                ignored=rules.covers if rules is not None else lambda _: False,
-            )
+        plan = plan_source(
+            source.name,
+            walk.files,
+            known,
+            digest,
+            unlisted=walk.unlisted,
+            indexed=indexed.get(source.name, {}),
+            ignored=rules.covers if rules is not None else lambda _: False,
         )
+        # Asked only once the files are hashed: what was read of a folder that did not stay
+        # says nothing about it.
+        if not _stayed(source.path, before):
+            plans.append(plan_source(source.name, None, known, digest))
+            continue
+        plans.append(plan)
         name = source.name
         refused += [
             _outcome(name, p, "skipped", error="symlink — not followed") for p in walk.symlinks
@@ -559,6 +586,8 @@ class SourceIndexer:
             await report(o)
 
         async def commit(f: PlannedFile, o: RagFileOutcome) -> None:
+            # A stored cause holds no absolute path, whatever the worker answered.
+            o = o.model_copy(update={"error": without_path(o.error, _UNSHOWN_WORKER_CAUSE)})
             await self._catalog.save(subject, [_material(f, o, now)])
             await report(FileOutcome(**o.model_dump(exclude={"sha256"})))
 

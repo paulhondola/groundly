@@ -69,7 +69,7 @@ A run goes through these steps:
 
 1. **Check the ignore files** of every source the run will scan, including sources added because the index lost their files. [Any fault](#ignore-rules) fails the job. Nothing has changed at that point: no scan recorded, no copy replaced, no model loaded, no file sent. The rules read here are the ones the whole run uses.
 2. **Mirror** a `--copy` source (9a). An original that couldn't be reached in step 1 fails the copy, even if it is back by now.
-3. **Scan**, as today, with the ignore rules applied. A source that couldn't be reached in step 1 stays unavailable for this run, even if it is back by now, because its rules weren't read.
+3. **Scan**, as today, with the ignore rules applied. A source that couldn't be reached in step 1 stays unavailable for this run, even if it is back by now, because its rules weren't read. So does a source whose folder, once its files are hashed, is gone, can't be listed or entered, or is no longer the folder the scan started on: a drive unplugged during a scan loses no file.
 4. **Record the scan** in one transaction, before any file is sent to RAG: every new row and revision, size and time, which files were found, and which weren't.
    - The transaction also clears outcomes the index has lost, for every source of the subject, unplugged ones included. An outcome is lost when it is `indexed` and the index doesn't hold that file at the outcome's own revision. Failed and skipped outcomes stay, because the index never holds those files.
    - It also marks the files of a source no longer in `sources.toml` as not found.

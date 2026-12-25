@@ -208,6 +208,40 @@ async def test_a_sent_file_with_no_outcome_fails_when_the_run_finished(tmp_path)
     assert b.error == "the RAG service returned no outcome for this file"
 
 
+@pytest.mark.parametrize(
+    ("cause", "stored"),
+    [
+        (
+            "cannot open /Users/ana/os/a.md",
+            "the file couldn't be read — index the subject again",
+        ),
+        ("parser failed: no text", "parser failed: no text"),
+    ],
+)
+async def test_a_workers_cause_is_stored_and_reported_without_a_path(tmp_path, cause, stored):
+    failed = RagFileOutcome(
+        source="corpus",
+        relative_path="a.md",
+        status="failed",
+        pages=None,
+        chunks=0,
+        error=cause,
+        sha256=None,
+    )
+    events = [failed, _indexed("b.md"), RagIndexDone(done=True, cancelled=False)]
+    w = World(tmp_path, FakeRag(events=events))
+    await w.link("os", _two_files(tmp_path))
+    reported = []
+
+    async def on_outcome(o):
+        reported.append(o)
+
+    result = (await _run(w, "os", on_outcome)).result
+    assert (await _rows(w))["corpus", "a.md"].error == stored
+    for outcomes in (reported, result.files):
+        assert {o.relative_path: o.error for o in outcomes} == {"a.md": stored, "b.md": None}
+
+
 async def test_a_cancelled_run_reports_only_the_files_it_processed(tmp_path):
     rag = FakeRag(events=[_indexed("a.md"), RagIndexDone(done=True, cancelled=True)])
     result = await World(tmp_path, rag).link_and_index("os", _two_files(tmp_path))
