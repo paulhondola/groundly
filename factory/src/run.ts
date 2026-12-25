@@ -3,7 +3,7 @@ import { bindWorkspacePlan, phaseWorkspace, stateDirectory, workspaceRoots } fro
 import { basename, dirname, join } from "node:path";
 
 import { branch, fetchMain, git, head, isAncestor, isClean, ownMerge, requireCondition } from "./git.ts";
-import { findPr, type PullRequest } from "./github.ts";
+import { findPr, type CiOutcome, type PullRequest } from "./github.ts";
 import { parsePlan, type Plan } from "./plan.ts";
 import { requireRenumbered, schemaClashes } from "./schema.ts";
 
@@ -84,7 +84,8 @@ export interface Run {
 
 export type Next =
   | { step: "task" | "check-task"; task: number; title: string }
-  | { step: "fix-ci"; runId: number; attempt: number }
+  // `blockers` are what a review of the same commit left open.
+  | { step: "fix-ci"; runId: number; attempt: number; blockers?: Finding[] }
   | { step: "fix-review"; blockers: Finding[] }
   | { step: "ask"; reason: string }
   | { step: "resolve"; target: string; conflicts: string[] }
@@ -132,11 +133,12 @@ export function save(root: string, run: Run): Run {
 }
 
 // Adds a command to its run's history, which later runs never overwrite.
-export function remember(root: string, command: string[], { refused }: { refused?: string }): void {
+// `outcome` is what `ci` returned without recording it.
+export function remember(root: string, command: string[], { refused, outcome }: { refused?: string; outcome?: CiOutcome }): void {
   const run = load(root);
   if (!run) return;
   const [name = ""] = command;
-  const result = !refused && (name === "ci" || name === "review") ? { [name]: run[name] } : {};
+  const result = outcome ? { outcome } : !refused && (name === "ci" || name === "review") ? { [name]: run[name] } : {};
   const entry = { at: new Date().toISOString(), head: run.head, command, refused, ...result };
   appendFileSync(join(dirname(recordPath(root)), `${basename(run.plan, ".md")}.jsonl`), JSON.stringify(entry) + "\n");
 }
@@ -442,6 +444,10 @@ export function round(root: string, kind: RoundKind, { extra = false } = {}): Ru
 export const openBlockers = (review: Review) =>
   review.findings.filter((finding) => finding.severity === "blocker" && !finding.waived && !finding.deferred);
 
+// The open blockers of a review of the run's current commit.
+export const knownBlockers = (run: Run): Finding[] =>
+  run.review?.head === run.head ? openBlockers(run.review) : [];
+
 function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision: string): Next {
   if (!pr && run.pr) return { step: "ask", reason: `The delivery's PR could not be found: ${run.pr.url}` };
   // `land` closes the record of a PR that was merged after it was ready.
@@ -454,16 +460,18 @@ function nextAfterTasks(root: string, run: Run, pr: PullRequest | null, revision
   const { landing } = run;
   if (landing?.resolving) return { step: "resolve", ...landing.resolving };
   if (pr?.headRefOid !== revision) return { step: "publish" };
+  const open = openDifferences(run);
+  const undecided: Next | null = open.length ? { step: "ask", reason: "Paul hasn't decided on these differences from the spec:\n" +
+    open.map((number) => `${number}: ${run.notes[number - 1]}`).join("\n") } : null;
+  // Before landing, CI runs during the question.
+  if (undecided && !landing) return undecided;
   if (run.ci?.head !== revision) return { step: "ci" };
   if (run.ci.result === "failed") {
     if (landing?.fixed.includes("ci")) return { step: "ask", reason: "CI failed again after a fix made while landing" };
-    return { step: "fix-ci", runId: run.ci.runId, attempt: run.ci.attempt };
+    const blockers = landing ? [] : knownBlockers(run);
+    return { step: "fix-ci", runId: run.ci.runId, attempt: run.ci.attempt, ...(blockers.length ? { blockers } : {}) };
   }
-  const open = openDifferences(run);
-  if (open.length) {
-    return { step: "ask", reason: "Paul hasn't decided on these differences from the spec:\n" +
-      open.map((number) => `${number}: ${run.notes[number - 1]}`).join("\n") };
-  }
+  if (undecided) return undecided;
   if (landing) {
     if (!landing.hold) {
       return landing.reviewed === revision ? { step: "land" }

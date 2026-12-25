@@ -45,7 +45,7 @@ In all, 427 integration, security and browser tests ran with it. One failed, `te
 - The implementer runs those, plus the tests of any other module its change touched. Fixers run the tests their fix affects. Reviewers run single tests, never a whole folder.
 - Exception: a change to macOS code also runs its macOS tests that aren't marked `slow`, because CI runs those only on Linux.
 
-**Stops that need Paul.** `/phase` lists every one with its task number, just before the last plan check, and again at the handover. Where a stop needs only permission, such as a real agent run that uses quota, Paul can give it there. The plan records what may run and how often, and `/deliver` then doesn't stop. A stop that needs Paul's hands or eyes stays.
+**Stops that need Paul.** Replaced on the same day by [Checks that agents run themselves](2026-12-24-agent-run-checks-design.md): an agent runs every check it can, within a limit the plan sets.
 
 **Code shared with other work.** Before the handover, `/phase` compares the plan with every other open plan and branch. The plan's header names each function both change and which one lands second. `plan-checker` checks the list. This would have found the clash between 8c and 8d in `GetStatusHandler._service`.
 
@@ -79,7 +79,7 @@ The cost: when a slow job fails after the review started, that review was partly
 | Where | Change |
 | --- | --- |
 | `tests/conftest.py`, `.github/workflows/ci.yml` | Part 1 |
-| `.claude/skills/phase`, `plan-checker` | Test width, stops and shared code |
+| `.claude/skills/phase`, `plan-checker` | Test width, checks and shared code |
 | `implementer`, `review-fixer`, `ci-fixer`, `phase-lead`, `AGENTS.md` | Test width. `ci-fixer` also reads one job's log during a run |
 | `.claude/skills/deliver`, `.claude/skills/review` (protocol) | Part 3, reviewers' test width, and permissions recorded in a plan |
 | `factory/src/github.ts`, `run.ts`, `cli.ts`, `factory/README.md` | Part 3 |

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 
 import { acquireClaim, currentClaim, releaseClaim, withClaim, type Activity } from "./claim.ts";
 import { git } from "./git.ts";
-import { ci, ready, review } from "./github.ts";
+import { ci, ready, review, type CiOutcome } from "./github.ts";
 import { land, update } from "./land.ts";
 import { archiveRetrospective, removePhaseWorkspace, resolveRetrospective } from "./retrospective.ts";
 import { draftPlan, fix, note, recordSession, registerPhasePlan, remember, round, start, status, task, validateWorkspacePlan, type RoundKind } from "./run.ts";
@@ -72,18 +72,20 @@ async function main(args: string[]): Promise<unknown> {
   if (name === "plan" && value && args.length === 2) return draftPlan(root, value);
   if (name === "start" && value) validateWorkspacePlan(root, value);
   try {
-    if ((name === "ci" || name === "ready") && args.length === 1) {
+    const whole = name === "ci" && value === "--wait";
+    if ((name === "ci" || name === "ready") && args.length === (whole ? 2 : 1)) {
       write(() => undefined);
       let recorded = false;
       const saveResult = <T>(operation: () => T) => write(() => {
         const saved = operation();
-        remember(root, args, {});
+        const outcome = saved as CiOutcome;
+        remember(root, args, name === "ci" && !["passed", "failed"].includes(outcome.result) ? { outcome } : {});
         recorded = true;
         return saved;
       });
-      const result = name === "ci" ? await ci(root, { write: saveResult, bind: write }) : await ready(root, { write: saveResult });
+      const result = name === "ci" ? await ci(root, { write: saveResult, bind: write, whole }) : await ready(root, { write: saveResult });
       if (!recorded) write(() => remember(root, args, {}));
-      if ("result" in result && result.result !== "passed") process.exitCode = 1;
+      if ("result" in result && !["passed", "review"].includes(result.result)) process.exitCode = 1;
       return result;
     }
     return write(() => {

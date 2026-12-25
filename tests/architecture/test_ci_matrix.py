@@ -25,3 +25,18 @@ def test_every_test_file_is_run_by_exactly_one_ci_job() -> None:
     assert stray == []
     assert uncovered == []
     assert duplicated == []
+
+
+def test_the_jobs_a_review_does_not_wait_for_exist() -> None:
+    """`deliver ci` starts the review before these end. A renamed job would hold it back for good."""
+    script = (ROOT / "factory/src/github.ts").read_text()
+    listed = script.split("export const SLOW_JOBS = [", 1)[1].split("]", 1)[0]
+    slow = re.findall(r'"([^"]+)"', listed)
+    assert slow == ["workspace", "browser", "macos"]
+    ci = (ROOT / ".github/workflows/ci.yml").read_text()
+    jobs = dict(
+        re.findall(r"^  ([\w-]+):\n((?:    .*\n|\n)+)", ci.split("\njobs:\n", 1)[1], re.MULTILINE)
+    )
+    for name in slow:
+        # With a matrix or a name of its own, GitHub reports the job as something else.
+        assert not re.search(r"^    (strategy|name):", jobs[name], re.MULTILINE), name

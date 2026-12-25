@@ -41,7 +41,7 @@ Checks, from the repository root:
 
 ```sh
 uv sync --locked
-uv run --locked pytest
+uv run --locked pytest  # the full suite: CI runs it, agents don't
 uv run --locked --all-packages lint-imports --no-cache
 uv run --locked --all-packages pyrefly check
 uv run --locked --all-packages ruff check src apps packages services tests
@@ -53,6 +53,7 @@ uv run --locked ruff format --check .
 - Develop on phase branches and merge main phases directly into `main`. Commit finished, tested work.
 - A delivery merges its own PR when its update from `main` needed no conflict resolution, CI is green and no blocker was waived. Otherwise Paul merges.
 - A phase builds what its main job needs. Work that breaks neither its main path, study data, citations, privacy nor security can wait in the phase's `later` issue, and doesn't hold its PR.
+- Run the tests a change affects: the ones the plan names, and those of any other module the change touched. CI runs the full suite. A change to macOS-specific code also runs its macOS tests that aren't marked `slow`, because CI runs those only on Linux.
 - A decision change updates the v2 architecture spec in the same commit.
 - At PR completion run the [project review skill](.claude/skills/review/SKILL.md) once (`/review`). Dispatch all ten independent reviewers. If a built-in command takes precedence, ask the host to follow `.claude/skills/review/SKILL.md` and dispatch all ten. Inside a delivery, a round after a fix runs fewer reviewers, as the skill says. Skip per-task reviews.
 - Never commit `docs/refactoring-draft.md`, `bench/results/`, `bench/reference/` or course material.
